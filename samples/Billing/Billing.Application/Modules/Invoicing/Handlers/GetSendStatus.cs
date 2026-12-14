@@ -26,4 +26,4 @@ public sealed class GetSendStatus(ISqlSession db, ICurrentUser user)
 
 /// <summary>The current account has no invoice with the id.</summary>
 [DeclaredError("invoices.not_found", ErrorKind.NotFound, Message = "The invoice does not exist.")]
-public sealed record InvoiceNotFound(Guid InvoiceId);
+public sealed partial record InvoiceNotFound(Guid InvoiceId);

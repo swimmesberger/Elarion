@@ -13,4 +13,14 @@
        diagnostics to WarningsNotAsErrors. A module whose application holds the snapshot sets ElarionSqlSchemaSnapshot
        to that file. -->
   <Import Project="$(MSBuildThisFileDirectory)../src/Elarion.Sql/buildTransitive/Elarion.Sql.targets"/>
+
+  <!-- The contracts generator, which writes what a [DeclaredError] type says about itself (ADR-0210). A package consumer
+       gets it with Elarion.Abstractions, in every assembly that has that package in its graph, a contract assembly
+       included; the samples reference the project, so it is referenced here for all of them. It writes nothing for an
+       assembly that declares no error. An Aspire host is left out: it treats every project reference as a resource. -->
+  <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.csproj' and '$(IsAspireHost)' != 'true'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Elarion.Abstractions.Generators/Elarion.Abstractions.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+  </ItemGroup>
 </Project>

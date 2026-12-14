@@ -50,10 +50,10 @@ public sealed class SqlWritesGeneratorTests {
     private const string Errors =
         """
         [DeclaredError("clients.email_taken", ErrorKind.Conflict)]
-        public sealed record EmailTaken(string Email);
+        public sealed partial record EmailTaken(string Email);
 
         [DeclaredError("clients.name_taken", ErrorKind.Conflict)]
-        public sealed record NameTaken {
+        public sealed partial record NameTaken {
             public required string Name { get; init; }
         }
         """;
@@ -125,7 +125,7 @@ public sealed class SqlWritesGeneratorTests {
         var result = Generate(Record(Errors + """
 
             [DeclaredError("clients.unbuildable", ErrorKind.Conflict)]
-            public sealed record Unbuildable(int Code);
+            public sealed partial record Unbuildable(int Code);
 
             [SqlRecord("clients")]
             """ + attributes + """
@@ -312,7 +312,12 @@ public sealed class SqlWritesGeneratorTests {
 
     private static GeneratorDriver Driver(SchemaSnapshot snapshot) {
         return CSharpGeneratorDriver.Create(
-            [new SqlRecordMapperGenerator().AsSourceGenerator()],
+            // The contracts generator writes what the declared errors of the source say about themselves, as in an
+            // application, so the generated writes compile over them.
+            [
+                new SqlRecordMapperGenerator().AsSourceGenerator(),
+                new Elarion.Abstractions.Generators.DeclaredErrorGenerator().AsSourceGenerator()
+            ],
             [new InMemoryText("/app/" + SchemaSnapshot.FileName, snapshot.ToJson())], ParseOptions);
     }
 

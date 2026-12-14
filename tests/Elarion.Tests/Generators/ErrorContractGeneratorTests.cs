@@ -628,10 +628,10 @@ public sealed class ErrorContractGeneratorTests {
         public sealed record Hold(string Holder);
 
         [DeclaredError("seats.taken", ErrorKind.Conflict)]
-        public sealed record SeatTaken(Hold By);
+        public sealed partial record SeatTaken(Hold By);
 
         [DeclaredError("seats.unknown", ErrorKind.NotFound, Message = "No such seat.")]
-        public sealed record SeatUnknown;
+        public sealed partial record SeatUnknown;
         """;
 
     [Fact]
@@ -657,7 +657,8 @@ public sealed class ErrorContractGeneratorTests {
 
     [Fact]
     public void ACaseFromAContractAssembly_IsReadFromMetadata() {
-        // The case lives in an assembly the generator never ran on, like a module's contract assembly.
+        // The case lives in an assembly without handlers, like a module's contract assembly: the handler's generators
+        // never ran there, so its declaration is read from metadata.
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var ct = TestContext.Current.CancellationToken;
         var contract = CSharpCompilation.Create(
@@ -667,7 +668,7 @@ public sealed class ErrorContractGeneratorTests {
                 using Elarion.Abstractions;
                 namespace Sample.Contracts;
                 [DeclaredError("seats.taken", ErrorKind.Conflict)]
-                public sealed record SeatTaken(int Row);
+                public sealed partial record SeatTaken(int Row);
                 """, parseOptions, cancellationToken: ct)],
             CreateCompilation([]).References,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
@@ -687,31 +688,53 @@ public sealed class ErrorContractGeneratorTests {
     }
 
     [Fact]
-    public void AHandlerWithDeclaredErrors_IsRegisteredBehindAConversionAndAsItsOwnResult() {
+    public void AHandlerWithDeclaredErrors_IsRegisteredAsItsOwnResult_AndBehindOneAdapterForTheTransports() {
         var generated = RunRegistration(UnionHandler(SeatCases, "SeatTaken, SeatUnknown"), out var diagnostics);
 
         diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
-        generated.Should().Contain("new global::Elarion.Pipeline.ErrorUnionHandler<")
-            .And.Contain("new global::Elarion.Pipeline.ErrorUnionCaller<")
-            .And.Contain("\"seats.taken\"").And.Contain("\"No such seat.\"")
-            // A case without a message of its own or in its declaration gets its kind's sentence.
-            .And.Contain("\"The request conflicts with the current state.\"");
+        const string request = "global::Sample.Union.BookSeat.Query";
+        const string value = "global::Sample.Union.BookSeat.Response";
+        const string union =
+            $"global::Elarion.Abstractions.Result<{value}, global::Sample.Union.SeatTaken, global::Sample.Union.SeatUnknown>";
+        // The pipeline is the handler's own result (ADR-0210): every stage is closed over it, and a caller in process
+        // resolves it.
+        generated.Should()
+            .Contain($"typeof(global::Elarion.Abstractions.IHandler<{request}, {union}>),\n            sp => BuildPipeline(sp),")
+            .And.Contain($"private static global::Elarion.Abstractions.IHandler<{request}, {union}> BuildPipeline(")
+            .And.Contain($"global::Elarion.Abstractions.IHandler<{request}, {union}> handler =");
+        // The transports resolve Result<T>: the pipeline behind the one adapter, which needs nothing generated.
+        generated.Should().Contain(
+            $"sp => new global::Elarion.Pipeline.ErrorUnionHandler<{request}, {value}, {union}>("
+            + $"sp.GetRequiredService<global::Elarion.Abstractions.IHandler<{request}, {union}>>()),");
+        generated.Should().NotContain("ErrorUnionCaller").And.NotContain("__ToResult").And.NotContain("__FromResult")
+            .And.NotContain("No such seat.");
     }
 
     [Theory]
     [InlineData("public sealed record Plain;", "Plain", "ELRPC017")]
     [InlineData("", "AppError", "ELRPC018")]
-    [InlineData("[DeclaredError(\"seats.taken\", ErrorKind.Conflict)] public sealed record Taken;", "Taken, Taken", "ELRPC018")]
+    [InlineData("[DeclaredError(\"seats.taken\", ErrorKind.Conflict)] public sealed partial record Taken;", "Taken, Taken", "ELRPC018")]
     [InlineData(
-        "[DeclaredError(\"seats.taken\", ErrorKind.Conflict)] public sealed record A; "
-        + "[DeclaredError(\"seats.taken\", ErrorKind.Conflict)] public sealed record B;",
+        "[DeclaredError(\"seats.taken\", ErrorKind.Conflict)] public sealed partial record A; "
+        + "[DeclaredError(\"seats.taken\", ErrorKind.Conflict)] public sealed partial record B;",
         "A, B", "ELRPC019")]
-    [InlineData("[DeclaredError(\"Seats.Taken\", ErrorKind.Conflict)] public sealed record Taken;", "Taken", "ELRPC020")]
-    [InlineData("[DeclaredError(\"seats.ask\", ErrorKind.DecisionRequired)] public sealed record Ask;", "Ask", "ELRPC020")]
     public void AnUnusableCase_IsReported(string cases, string errors, string id) {
         RunRegistration(UnionHandler(cases, errors), out var diagnostics);
 
         diagnostics.Should().Contain(d => d.Id == id && d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Theory]
+    [InlineData("[DeclaredError(\"Seats.Taken\", ErrorKind.Conflict)] public sealed partial record Taken;", "Taken")]
+    [InlineData("[DeclaredError(\"seats.ask\", ErrorKind.DecisionRequired)] public sealed partial record Ask;", "Ask")]
+    public void ACaseWhoseDeclarationIsInvalid_IsReportedWhereItIsDeclared_AndJoinsNoContract(string cases, string errors) {
+        // ELRPC020 is the contracts generator's, at the declaration (DeclaredErrorGeneratorTests); the handler's
+        // generators say nothing more and publish no error for the case.
+        RunRegistration(UnionHandler(cases, errors), out var diagnostics);
+        var manifest = Run(UnionHandler(cases, errors), out _);
+
+        diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        ContractOf(manifest, "seats.book").Should().BeEmpty();
     }
 
     [Fact]

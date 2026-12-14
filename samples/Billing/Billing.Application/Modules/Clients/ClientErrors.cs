@@ -8,8 +8,8 @@ namespace Billing.Application.Modules.Clients;
 /// switches over it.
 /// </summary>
 [DeclaredError("clients.not_found", ErrorKind.NotFound, Message = "The client does not exist.")]
-public sealed record ClientNotFound(Guid ClientId);
+public sealed partial record ClientNotFound(Guid ClientId);
 
 /// <summary>The current account already has a client with the email.</summary>
 [DeclaredError("clients.email_taken", ErrorKind.Conflict, Message = "A client with this email already exists.")]
-public sealed record ClientEmailTaken(string Email);
+public sealed partial record ClientEmailTaken(string Email);

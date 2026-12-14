@@ -9,6 +9,7 @@ using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Results;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Sql;
 
@@ -70,10 +71,12 @@ public sealed class CreateInvoice(
 
         // Cross-module domain call (ADR-0002): ask the Core module's published account-standing policy whether
         // this customer may be invoiced, through its [ModuleContract] — not by reaching into Core's internals
-        // or reimplementing the credit rule here.
+        // or reimplementing the credit rule here. The switch names every case of the policy's result: when the policy
+        // declares a further error, this handler stops building until it decides what to do with it (ELRPC032).
         switch (await accountStanding.EnsureCanInvoiceAsync(command.ClientId, command.AmountCents, ct)) {
             case CreditLimitExceeded refused: return refused;
             case AppError error: return error;
+            case Unit: break;
         }
 
         var count = await db.QueryValueAsync<long>(
@@ -116,4 +119,4 @@ public sealed class CreateInvoice(
 
 /// <summary>No client of the current account has the id the invoice names.</summary>
 [DeclaredError("invoices.client_not_found", ErrorKind.NotFound, Message = "The invoice names a client that does not exist.")]
-public sealed record InvoiceClientNotFound(Guid ClientId);
+public sealed partial record InvoiceClientNotFound(Guid ClientId);

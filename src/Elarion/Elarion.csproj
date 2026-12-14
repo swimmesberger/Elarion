@@ -9,8 +9,12 @@
 
   <ItemGroup>
     <!-- Transport-agnostic: core depends only on Abstractions. The JSON-RPC transport (Elarion.JsonRpc) is a
-         sibling that references Abstractions too; core does not reference any transport. -->
-    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+         sibling that references Abstractions too; core does not reference any transport.
+         PrivateAssets leaves analyzers out of what the dependency excludes, so the contracts generator that
+         Elarion.Abstractions bundles reaches an assembly that references this package (ADR-0210). NuGet hands the
+         analyzers of the whole restore graph to the compiler today whatever a dependency excludes; declaring it keeps
+         the rule true if that changes. -->
+    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj" PrivateAssets="contentfiles;build"/>
   </ItemGroup>
 
   <ItemGroup>
@@ -18,11 +22,10 @@
     <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
 
-  <!-- Bundle the Elarion source generator's analyzer into this runtime package. NuGet analyzer assets
-       are not transitive, so the generator must live in a package each code-generating assembly
-       references directly. Elarion is that single home: application libraries reference it for the
-       runtime, and hosts reference it directly too (they already depend on it transitively via
-       Elarion.AspNetCore). Keeping the generator in exactly one package avoids it running twice.
+  <!-- Bundle the Elarion source generator's analyzer into this runtime package. Elarion is its single
+       home: application libraries reference it for the runtime, and hosts reference it directly too
+       (they already depend on it transitively via Elarion.AspNetCore). Keeping the generator in exactly
+       one package avoids it running twice.
        ReferenceOutputAssembly=false keeps it off the runtime surface; PrivateAssets=all keeps it from
        becoming a downstream package dependency. -->
   <ItemGroup>

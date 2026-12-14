@@ -99,7 +99,7 @@ public sealed partial class HandlerRegistrationGenerator {
             return;
 
         sb.AppendLine(
-            $"                handler = new global::Elarion.Pipeline.PreviewDecorator<{handler.RequestFqn}, {handler.PreviewOutcomeFqn}>(");
+            $"                handler = new global::Elarion.Pipeline.PreviewDecorator<{handler.RequestFqn}, {handler.ResponseFqn}, {handler.PreviewOutcomeFqn}>(");
         sb.AppendLine("                    handler,");
         sb.AppendLine("                    sp.GetService<global::Elarion.Abstractions.Pipeline.IUnitOfWork>(),");
         // An outcome with members visible by permission is fingerprinted as the caller sees it (ADR-0103/0104), so the
@@ -122,6 +122,6 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine("                    handler: __handlerMetadata,");
         sb.AppendLine(
             "                    loggerFactory: sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
-        AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.PreviewDecorator<,>", false);
+        AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.PreviewDecorator<,,>", false);
     }
 }

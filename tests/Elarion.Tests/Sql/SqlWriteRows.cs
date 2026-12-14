@@ -5,11 +5,11 @@ namespace Elarion.Tests.SqlMapping;
 
 /// <summary>The declared error of a taken e-mail address (spec 0040, FR-001).</summary>
 [DeclaredError("writes.email_taken", ErrorKind.Conflict, Message = "The e-mail address is taken.")]
-public sealed record WriteClientEmailTaken(string Email);
+public sealed partial record WriteClientEmailTaken(string Email);
 
 /// <summary>The declared error of a taken handle, which the index compares without case.</summary>
 [DeclaredError("writes.handle_taken", ErrorKind.Conflict)]
-public sealed record WriteClientHandleTaken {
+public sealed partial record WriteClientHandleTaken {
     public required string Handle { get; init; }
 }
 
@@ -31,7 +31,7 @@ public sealed partial record WriteClient {
 
 /// <summary>The declared error of a taken label.</summary>
 [DeclaredError("writes.label_taken", ErrorKind.Conflict)]
-public sealed record WriteTagLabelTaken(string Code, string Label);
+public sealed partial record WriteTagLabelTaken(string Code, string Label);
 
 /// <summary>A record without a version, written by upsert, overwrite and insert-or-get, with a mapped unique index.</summary>
 [SqlRecord("write_tags")]

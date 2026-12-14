@@ -1033,6 +1033,40 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: the pipeline carries the handler's own result, and a declared error is a partial type**
+  (`Elarion.Abstractions`, `Elarion`, ADR-0210, spec 0038). The pipeline of a handler that returns
+  `Result<T, TError1, …>` was built over `Result<T>`: its innermost stage turned a declared error into an `AppError`,
+  and a caller in process got the case back through a second conversion. The pipeline is now built over the handler's
+  result, so a declared error passes through every stage as itself and allocates nothing on the way; the transports
+  resolve `IHandler<TRequest, Result<T>>` as before, behind one adapter. What an application changes:
+  - Every type marked `[DeclaredError]` needs the `partial` modifier, and so does each type that contains it
+    (`ELRPC031`). `Elarion.Abstractions` now bundles a generator that writes the code and the kind into the type as
+    static members (`IDeclaredError<TSelf>`), in a contract assembly as in any other; each `TError` of a result is
+    constrained to that interface. `ELRPC020` (an invalid code, the kind `DecisionRequired`) is reported where the
+    error is declared. A declared error that is a class must be `sealed` (`ELRPC033`): a derived error passed as its
+    base would be read as the base's case.
+  - A `switch` expression that misses a case no longer builds: the `Elarion` package adds the compiler's `CS8509` to
+    `WarningsAsErrors`, for every switch expression of an assembly that has the package in its graph, over an
+    enumeration as much as over a result. Add the missing arm, or add `CS8509` to `WarningsNotAsErrors` to get the
+    warning back. A `switch` statement over a result that leaves a case unhandled is the new error `ELRPC032`. A
+    catch-all (`default`, `_`, `var`) handles the remaining cases unless it can only throw; one that throws is
+    reported with the cases it hides, in a statement and in an expression (`_ => throw …`). After a statement whose
+    sections all return, throw behind the `switch`.
+  - A handler is registered under the result it returns, and under `Result<T>`. Code that names
+    `IHandler<TRequest, X>` with other declared errors than the handler's compiled before and failed when it was
+    resolved; it is now the error `ELRPC034`, which is how a caller that injects a handler directly learns that the
+    handler gained or lost a declared error.
+  - An application decorator (`[HandlerDecorator]`) around a handler with declared errors is closed over the handler's
+    result, not over `Result<T>`. One written over `TResponse : IResultError` needs no change. One that tests
+    `response is Result<Order>` in its body still compiles, and the test is false for such a handler: write it over
+    `IValueResult<TResponse, Order>`, the new interface with `Value`, `Success(value)` and `Failure(error)` that
+    `Result<T>` and every `Result<T, TError…>` implement.
+  - `VisibilityDecorator` and `PreviewDecorator` take the response as a third type argument
+    (`VisibilityDecorator<TRequest, TResponse, TValue>`); `ErrorUnionCaller` is removed and `ErrorUnionHandler` takes
+    no conversion delegate. Generated code names them, so only code that constructs them by hand changes.
+  - An `AppError` that is exactly what a declared error is described as (the error as `Data`, with its code, kind and
+    message) is that case when it enters a result with declared errors, also when the handler returns it itself. An
+    error whose kind or message was changed stays an `AppError`.
 - **Upload `Location` headers and the cross-origin protection follow the public base URL** (`Elarion.Blobs.Tus`,
   `Elarion.AspNetCore`, spec 0054). The tus endpoints start their `Location` header with `IPublicBaseUrl` when the host
   knows one, and build it from the request as before when it does not. The cross-origin protection treats the public
@@ -1597,6 +1631,12 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A stored failure keeps a declared error** (`Elarion.Abstractions`, `Elarion`, ADR-0210, spec 0038). An idempotent
+  command that stores its failures (`StoreFailures`) and failed with a declared error could not store it: the envelope
+  is written with the framework's JSON metadata, which knows no module's types, so the write threw
+  `NotSupportedException`. The error's data is now written with the metadata of its own type, and a replay reads it
+  back as its case, for a caller in process as for a transport. A failure stored before the error's kind, message or
+  shape changed is replayed as the error that was stored.
 - **A module's settings need no JSON context of their own** (`Elarion.Generators`). The settings manager stores each
   value as JSON, but a module's generated JSON metadata held only its contract types, so saving a module's `bool?`
   setting failed at run time until the module declared a `JsonSerializerContext` listing it. The module's generated
@@ -1747,6 +1787,13 @@ minor releases may include breaking changes.
 - The EF Core and Identity packages move to 10.0.16, and `Elarion.AspNetCore.ProxyIdentity` references `Microsoft.Bcl.Cryptography` 10.0.16, the patched releases of [GHSA-47j5-f64q-w7xc](https://github.com/advisories/GHSA-47j5-f64q-w7xc) and [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg). JwtBearer's IdentityModel still pulls the vulnerable `Microsoft.Bcl.Cryptography` 10.0.2, so the reference raises the floor for every application that uses the package; an application that uses JwtBearer directly needs the same reference.
 
 ### Documentation
+- **A bundled generator runs wherever its package is in the restore graph.** The pages on installation, project and
+  solution structure, hosting, the tutorial, troubleshooting and the package reference said NuGet analyzer assets are
+  not transitive, so a generator would run only in an assembly that references its package directly. Measured on the
+  packed packages (ADR-0210): the generators of `Elarion`, `Elarion.Sql` and `Elarion.Abstractions`, and the
+  `buildTransitive` files, reach an assembly through another package and through a project reference alike. The pages
+  now say so. The advice to reference a package directly where its attributes are used stays, for the reason that
+  holds: the dependency is stated where it is used.
 - **The Billing sample and the tutorial send the invoice email after the commit** (`samples/Billing`,
   `docs/tutorial/background-work.mdx`, `docs/tutorial/frontend.mdx`). `CreateInvoice` enqueued the in-memory send job
   inside its transaction, so the job could run before the invoice committed, find nothing and drop the email. It now

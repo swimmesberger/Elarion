@@ -6,7 +6,7 @@ using Elarion.Abstractions.Authorization;
 namespace Elarion.Pipeline;
 
 /// <summary>
-/// The collection and wrapper copies generated <see cref="VisibilityDecorator{TRequest, TValue}"/> code uses to hide
+/// The collection and wrapper copies generated <see cref="VisibilityDecorator{TRequest, TResponse, TValue}"/> code uses to hide
 /// <see cref="VisibleWithAttribute"/> members nested in a response: each applies the element's generated copy function
 /// and returns a new instance of the declared shape. Not meant to be called by hand.
 /// </summary>

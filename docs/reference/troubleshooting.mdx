@@ -10,7 +10,7 @@ rather than a runtime failure. This table maps the common symptoms to fixes.
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `Add{Module}Handlers` is missing | The assembly does not reference the `Elarion` package directly (analyzer assets are not transitive), sets `ElarionGeneration=false`, or, inside a repository that references the generator as a project, does not import `buildTransitive/Elarion.targets`. | Reference `Elarion` directly, or the generator project as an analyzer; remove `ElarionGeneration=false`. |
+| `Add{Module}Handlers` is missing | The assembly does not have the `Elarion` package in its restore graph, sets `ElarionGeneration=false`, or, inside a repository that references the generator as a project, does not reference the generator project as an analyzer itself (unlike a package's analyzers, such a reference reaches only the project that declares it) or does not import `buildTransitive/Elarion.targets`. | Reference `Elarion`, or the generator project as an analyzer; remove `ElarionGeneration=false`. |
 | `Add{Module}Services` is missing | No `[Service]` classes found in the module namespace, or the analyzer reference is missing. | Annotate service classes with `[Service]`, verify the analyzer reference. |
 | A handler is not registered | The class does not implement `Elarion.Abstractions.IHandler<TRequest, TResponse>`, or it is outside the module namespace. | Check the interface namespace and module namespace containment. |
 | A service is not registered | `[Service]` class is outside the module namespace, the explicit contract is invalid, or no contract could be resolved. | Move it under the module namespace; verify contract resolution. |

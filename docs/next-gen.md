@@ -206,7 +206,8 @@ Each is revisable and becomes an ADR when its slice begins. The slice that carri
    it, or to the module its assembly names with `[assembly: ModulePart]` or `[assembly: ModuleContracts]`.
    Rejected: matching by namespace prefix across assemblies (today's rule for transports only, so a service in
    a provider assembly falls outside its module). A constraint for the plan: a contract assembly references
-   only `Elarion.Abstractions`, which bundles no generator, so nothing writes a manifest for it; the reader of
+   only `Elarion.Abstractions`, which bundles no generator that writes a manifest (its one generator writes the
+   members of declared errors, ADR-0210), so nothing writes a manifest for it; the reader of
    referenced assemblies must read these two attributes from metadata itself.
 2. **Dependencies between modules are derived, not declared** [A]. A module that injects a contract of another
    module depends on it. The generator records the dependency in the manifest; the bootstrapper orders modules

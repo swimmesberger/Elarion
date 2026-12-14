@@ -1,16 +1,25 @@
 namespace Elarion.Abstractions;
 
 /// <summary>
-/// Marks a type as a declared error: a failure a handler names as a case of its result
+/// Marks a partial type as a declared error: a failure a handler names as a case of its result
 /// (<see cref="Result{T, TError1}"/> and its wider forms), with the stable <see cref="Code"/> and the
 /// <see cref="Kind"/> it fails with. The handler's error contract is derived from these cases, so the schema export and
-/// the generated client describe them, and a caller in process switches over them exhaustively.
+/// the generated client describe them, and a caller in process switches over them.
 /// </summary>
 /// <remarks>
 /// <para>
-/// When a handler returns a declared error, the generated pipeline turns it into an <see cref="AppError"/> with this
-/// code and kind, whose <see cref="AppError.Data"/> is the error itself: its members are the error's <c>data</c> on
-/// every transport. A caller that injects the handler with its declared result gets the error back as its case.
+/// The type must be <see langword="partial"/> (<c>ELRPC031</c>): the generator that comes with
+/// <c>Elarion.Abstractions</c> writes a second part that implements <see cref="IDeclaredError{TSelf}"/>, with this
+/// code and kind as static members. A result's error types are constrained to that interface, so the code and the kind
+/// are read without reflection and without a lookup. A class must be <see langword="sealed"/> (<c>ELRPC033</c>): a
+/// result finds the case of an error by the type it is given as, so a derived error passed as its base would be read
+/// as the base's case.
+/// </para>
+/// <para>
+/// The pipeline carries the handler's result with the error in it. A stage or a transport that asks the result for
+/// its failure reads an <see cref="AppError"/> with this code and kind, whose <see cref="AppError.Data"/> is the error
+/// itself: its members are the error's <c>data</c> on every transport. A caller that injects the handler with its
+/// declared result gets the error the handler returned.
 /// </para>
 /// <para>
 /// The message is the error's own <c>Message</c> property when it declares a readable <see cref="string"/> one, else
@@ -19,15 +28,14 @@ namespace Elarion.Abstractions;
 /// <c>[JsonIgnore]</c>.
 /// </para>
 /// <para>
-/// A declared error needs no Elarion generator in its own assembly, so a module's contract assembly, which references
-/// <c>Elarion.Abstractions</c> only, may hold it. Its JSON metadata is generated with the module of the handler that
-/// declares it.
+/// A module's contract assembly, which references <c>Elarion.Abstractions</c> only, may hold a declared error: the
+/// generator comes with that package. Its JSON metadata is generated with the module of the handler that declares it.
 /// </para>
 /// </remarks>
 /// <example>
 /// <code>
 /// [DeclaredError("clients.not_found", ErrorKind.NotFound, Message = "The client does not exist.")]
-/// public sealed record ClientNotFound(Guid ClientId);
+/// public sealed partial record ClientNotFound(Guid ClientId);
 ///
 /// [Handler("clients.get")]
 /// public sealed class GetClient(ISqlSession db) : IHandler&lt;GetClient.Query, Result&lt;GetClient.Response, ClientNotFound&gt;&gt; { ... }

@@ -49,7 +49,7 @@ public sealed class PreviewDecoratorIntegrationTests(PostgreSqlUnitOfWorkFixture
         if (withTransactionDecorator)
             handler = new TransactionDecorator<PreviewImportCommand, Result<PreviewImportOutcome>>(
                 handler, sp.GetRequiredService<IUnitOfWork>(), [], []);
-        handler = new PreviewDecorator<PreviewImportCommand, PreviewImportOutcome>(
+        handler = new PreviewDecorator<PreviewImportCommand, Result<PreviewImportOutcome>, PreviewImportOutcome>(
             handler, sp.GetService<IUnitOfWork>(), sp.GetRequiredService<IElarionJsonSerialization>());
         return await handler.HandleAsync(command, Ct);
     }
@@ -187,7 +187,7 @@ public sealed class PreviewIdempotencyIntegrationTests(PostgreSqlIdempotencyStor
         var unitOfWork = scope.UnitOfWork;
         var json = PreviewTestJson.Create();
         var decorator = new IdempotencyDecorator<PreviewImportCommand, Result<PreviewImportOutcome>>(
-            new PreviewDecorator<PreviewImportCommand, PreviewImportOutcome>(
+            new PreviewDecorator<PreviewImportCommand, Result<PreviewImportOutcome>, PreviewImportOutcome>(
                 new WriteDemoRow(scope.Get<StoreHostDbContext>()), unitOfWork, json),
             unitOfWork,
             scope.Get<IIdempotencyStore>(),

@@ -67,11 +67,13 @@ public abstract class SqlWritesTests {
         return new WriteClient { Id = Guid.CreateVersion7(), Email = email, Handle = handle, Name = "Client " + handle };
     }
 
-    private static object Case<T, TError1, TError2>(Result<T, TError1, TError2> result) {
+    private static object Case<T, TError1, TError2>(Result<T, TError1, TError2> result)
+        where TError1 : IDeclaredError<TError1>
+        where TError2 : IDeclaredError<TError2> {
         return ((Result<T, TError1, TError2>.IUnionMembers)result).Value!;
     }
 
-    private static object Case<T, TError1>(Result<T, TError1> result) {
+    private static object Case<T, TError1>(Result<T, TError1> result) where TError1 : IDeclaredError<TError1> {
         return ((Result<T, TError1>.IUnionMembers)result).Value!;
     }
 

@@ -14,4 +14,27 @@
     <InternalsVisibleTo Include="Elarion.Connections"/>
   </ItemGroup>
 
+  <!-- The contracts generator, which writes what a [DeclaredError] type says about itself (ADR-0210), is bundled into
+       this package as an analyzer, so a contract assembly, which references the contracts only, gets it. It is
+       bundled here and nowhere else: an assembly that references Elarion gets it through that package's dependency on
+       this one, once. ReferenceOutputAssembly=false keeps it off the runtime surface; PrivateAssets=all keeps it from
+       becoming a package dependency. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Abstractions.Generators\Elarion.Abstractions.Generators.csproj"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <Target Name="_BundleContractsGenerator" BeforeTargets="_GetPackageFiles">
+    <MSBuild Projects="..\Elarion.Abstractions.Generators\Elarion.Abstractions.Generators.csproj" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" ItemName="_ContractsGeneratorAnalyzer"/>
+    </MSBuild>
+    <ItemGroup>
+      <None Include="@(_ContractsGeneratorAnalyzer)"
+            Pack="true"
+            PackagePath="analyzers/dotnet/cs/"
+            Visible="false"/>
+    </ItemGroup>
+  </Target>
+
 </Project>

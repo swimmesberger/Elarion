@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Source generator for the Elarion contracts: writes the code and kind of a [DeclaredError] type as members of the type.</Description>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeSymbols>false</IncludeSymbols>
+    <DevelopmentDependency>true</DevelopmentDependency>
+    <NoPackageAnalysis>true</NoPackageAnalysis>
+    <!-- Not a standalone package; the analyzer DLL is bundled into the Elarion.Abstractions package (ADR-0210). -->
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all"/>
+    <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" PrivateAssets="all"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Shared incremental-generator helpers, compiled in (no cross-assembly reference). -->
+    <Compile Include="..\Elarion.Generators\Polyfills.cs" Link="Polyfills.cs"/>
+    <Compile Include="..\Elarion.Generators\EquatableArray.cs" Link="EquatableArray.cs"/>
+    <Compile Include="..\Elarion.Generators\SourceModels.cs" Link="SourceModels.cs"/>
+    <Compile Include="..\Elarion.Generators\SourceLiterals.cs" Link="SourceLiterals.cs"/>
+    <Compile Include="..\Elarion.Generators\HintNames.cs" Link="HintNames.cs"/>
+    <Compile Include="..\Elarion.Generators\ErrorCodeFormat.cs" Link="ErrorCodeFormat.cs"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <AdditionalFiles Include="AnalyzerReleases.Shipped.md"/>
+    <AdditionalFiles Include="AnalyzerReleases.Unshipped.md"/>
+  </ItemGroup>
+
+</Project>

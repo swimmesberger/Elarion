@@ -46,4 +46,4 @@ public sealed class ListReadings(ISqlSession db) : IHandler<ListReadings.Query, 
 
 /// <summary>The page cursor is of another list, or a client edited it: its own error, not a silent first page.</summary>
 [DeclaredError("telemetry.cursor_malformed", ErrorKind.Validation, Message = "The page cursor is not valid for this list.")]
-public sealed record CursorMalformed;
+public sealed partial record CursorMalformed;

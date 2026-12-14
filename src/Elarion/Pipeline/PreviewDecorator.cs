@@ -19,7 +19,8 @@ namespace Elarion.Pipeline;
 /// <remarks>
 /// <para>
 /// Auto-attached by the handler generator to every handler whose request implements
-/// <see cref="IPreviewableRequest"/> and whose response is <c>Result&lt;TOutcome&gt;</c>, just inside idempotency and
+/// <see cref="IPreviewableRequest"/> and whose response is <c>Result&lt;TOutcome&gt;</c> or a result with declared
+/// errors over that outcome, which it carries as it is (ADR-0210), just inside idempotency and
 /// outside the transaction stage (ADR-0146): under <c>[Idempotent]</c> its scope nests in the idempotency decorator's
 /// transaction (a savepoint), and the transaction stage inside it nests in its scope.
 /// </para>
@@ -50,9 +51,10 @@ namespace Elarion.Pipeline;
 /// </para>
 /// </remarks>
 /// <typeparam name="TRequest">The previewable request type.</typeparam>
-/// <typeparam name="TOutcome">The outcome type, the success value of the handler's <see cref="Result{T}"/>.</typeparam>
-public sealed class PreviewDecorator<TRequest, TOutcome>(
-    IHandler<TRequest, Result<TOutcome>> inner,
+/// <typeparam name="TResponse">The handler's result: <see cref="Result{T}"/> or a result with declared errors.</typeparam>
+/// <typeparam name="TOutcome">The outcome type, the success value of the handler's result.</typeparam>
+public sealed class PreviewDecorator<TRequest, TResponse, TOutcome>(
+    IHandler<TRequest, TResponse> inner,
     IUnitOfWork? unitOfWork,
     IElarionJsonSerialization json,
     IPermissionChecker? permissions = null,
@@ -61,8 +63,9 @@ public sealed class PreviewDecorator<TRequest, TOutcome>(
     IEnumerable<IConcurrencyFailureClassifier>? concurrencyFailureClassifiers = null,
     HandlerMetadata? handler = null,
     ILoggerFactory? loggerFactory = null
-) : IHandler<TRequest, Result<TOutcome>>
+) : IHandler<TRequest, TResponse>
     where TRequest : IPreviewableRequest
+    where TResponse : IValueResult<TResponse, TOutcome>
     where TOutcome : IPreviewOutcome<TOutcome> {
     // The container resolves IEnumerable<T> as an array, so the common case copies nothing.
     private readonly IUnitOfWorkFailureTranslator[] _failureTranslators =
@@ -76,19 +79,19 @@ public sealed class PreviewDecorator<TRequest, TOutcome>(
     /// Once the handler has succeeded the outcome is decided, so the flush, the fingerprint and the final commit or
     /// rollback run with <see cref="CancellationToken.None"/>, like the transaction decorator's finalizing commit.
     /// </remarks>
-    public ValueTask<Result<TOutcome>> HandleAsync(TRequest request, CancellationToken ct) {
+    public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
         // An ordinary call returns the inner task as is: no unit of work, no hashing, no async state machine.
         return !request.Preview && request.PreviewFingerprint is null
             ? inner.HandleAsync(request, ct)
             : PreviewOrCommitAsync(request, request.Preview, request.PreviewFingerprint, ct);
     }
 
-    private async ValueTask<Result<TOutcome>> PreviewOrCommitAsync(
+    private async ValueTask<TResponse> PreviewOrCommitAsync(
         TRequest request, bool preview, string? expected, CancellationToken ct) {
         // Fail closed: a unit of work whose rollback does nothing would commit what the caller was told is a preview.
         if (unitOfWork is not { SupportsRollback: true }) {
             RecordOutcome("unsupported");
-            return Result<TOutcome>.Failure(AppError.Internal(
+            return TResponse.Failure(AppError.Internal(
                 "This command cannot be previewed: the host has no unit of work that can roll back.",
                 ErrorCodes.PreviewUnsupported));
         }
@@ -100,7 +103,7 @@ public sealed class PreviewDecorator<TRequest, TOutcome>(
         // caller previews again.
         var afterCommitMark = AfterCommitWork.Mark();
         var ownsTransaction = false;
-        UnitOfWorkFailureAnswer<Result<TOutcome>> answer;
+        UnitOfWorkFailureAnswer<TResponse> answer;
         try {
             await using var scope = await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
             ownsTransaction = scope.OwnsTransaction;
@@ -117,9 +120,9 @@ public sealed class PreviewDecorator<TRequest, TOutcome>(
     }
 
     private HandlerMetadata Handler =>
-        handler ?? new HandlerMetadata(inner.GetType(), typeof(TRequest), typeof(Result<TOutcome>));
+        handler ?? new HandlerMetadata(inner.GetType(), typeof(TRequest), typeof(TResponse));
 
-    private async ValueTask<Result<TOutcome>> RunAsync(
+    private async ValueTask<TResponse> RunAsync(
         IUnitOfWork owner, IUnitOfWorkScope scope, TRequest request, bool preview, string? expected, int afterCommitMark,
         CancellationToken ct) {
         // After-commit work the handler enqueues runs only if this decorator commits (ADR-0123): every rollback below
@@ -139,19 +142,19 @@ public sealed class PreviewDecorator<TRequest, TOutcome>(
             RecordOutcome("previewed");
             AfterCommitWork.DiscardTo(afterCommitMark);
             await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-            return Result<TOutcome>.Success(stamped);
+            return TResponse.Success(stamped);
         }
 
         if (string.Equals(fingerprint, expected, StringComparison.Ordinal)) {
             await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             RecordOutcome("committed");
-            return Result<TOutcome>.Success(stamped);
+            return TResponse.Success(stamped);
         }
 
         RecordOutcome("changed");
         AfterCommitWork.DiscardTo(afterCommitMark);
         await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-        return Result<TOutcome>.Failure(AppError.Conflict(
+        return TResponse.Failure(AppError.Conflict(
             "The outcome changed since the preview; nothing was committed. Review the new outcome and confirm again.",
             ErrorCodes.PreviewChanged,
             stamped));
@@ -160,7 +163,7 @@ public sealed class PreviewDecorator<TRequest, TOutcome>(
     // The handler's writes are flushed by committing a nested scope (on EF: SaveChanges plus releasing a savepoint),
     // so they become real statements inside the decorator's transaction — and a flushed change tracker cannot write
     // them again when an outer scope (idempotency) later commits its own row after this scope rolled back.
-    private async ValueTask<Result<TOutcome>> RunInNestedScopeAsync(
+    private async ValueTask<TResponse> RunInNestedScopeAsync(
         IUnitOfWork transactional, TRequest request, CancellationToken ct) {
         await using var work = await transactional.BeginAsync(UnitOfWorkOptions.Default, ct).ConfigureAwait(false);
         var response = await inner.HandleAsync(request, ct).ConfigureAwait(false);

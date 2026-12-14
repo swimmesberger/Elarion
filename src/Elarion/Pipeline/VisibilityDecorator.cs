@@ -22,9 +22,14 @@ namespace Elarion.Pipeline;
 /// </para>
 /// </remarks>
 /// <typeparam name="TRequest">The request type.</typeparam>
-/// <typeparam name="TValue">The success value of the handler's <see cref="Result{T}"/>.</typeparam>
-public sealed class VisibilityDecorator<TRequest, TValue> : IHandler<TRequest, Result<TValue>> {
-    private readonly IHandler<TRequest, Result<TValue>> _inner;
+/// <typeparam name="TResponse">
+/// The handler's result: <see cref="Result{T}"/>, or a result with declared errors, which this stage carries as it is
+/// (ADR-0210).
+/// </typeparam>
+/// <typeparam name="TValue">The success value of the handler's result.</typeparam>
+public sealed class VisibilityDecorator<TRequest, TResponse, TValue> : IHandler<TRequest, TResponse>
+    where TResponse : IValueResult<TResponse, TValue> {
+    private readonly IHandler<TRequest, TResponse> _inner;
     private readonly IPermissionChecker _permissions;
     private readonly string[] _usedPermissions;
     private readonly Func<TValue, IPermissionChecker, TValue> _hide;
@@ -35,7 +40,7 @@ public sealed class VisibilityDecorator<TRequest, TValue> : IHandler<TRequest, R
     /// <param name="usedPermissions">Every permission a <see cref="VisibleWithAttribute"/> in the response names.</param>
     /// <param name="hide">The generated function that copies a value with the members the caller may not see hidden.</param>
     public VisibilityDecorator(
-        IHandler<TRequest, Result<TValue>> inner,
+        IHandler<TRequest, TResponse> inner,
         IPermissionChecker? permissions,
         string[] usedPermissions,
         Func<TValue, IPermissionChecker, TValue> hide) {
@@ -49,15 +54,19 @@ public sealed class VisibilityDecorator<TRequest, TValue> : IHandler<TRequest, R
     }
 
     /// <inheritdoc />
-    public async ValueTask<Result<TValue>> HandleAsync(TRequest request, CancellationToken ct) {
+    public async ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
         var result = await _inner.HandleAsync(request, ct).ConfigureAwait(false);
+        if (HoldsEveryUsedPermission())
+            return result;
+
         if (result.IsSuccess)
-            return HoldsEveryUsedPermission() ? result : Result<TValue>.Success(_hide(result.Value, _permissions));
+            return TResponse.Success(_hide(result.Value, _permissions));
 
-        if (result.Error.Data is TValue data && !HoldsEveryUsedPermission())
-            return Result<TValue>.Failure(result.Error with { Data = _hide(data, _permissions) });
-
-        return result;
+        // Read once: a result with declared errors describes a declared error anew on every read.
+        var error = result.Error;
+        return error.Data is TValue data
+            ? TResponse.Failure(error with { Data = _hide(data, _permissions) })
+            : result;
     }
 
     private bool HoldsEveryUsedPermission() {

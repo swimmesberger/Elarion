@@ -81,8 +81,8 @@ around it). A module may have several; they are contributed in the order of thei
 
 Two places are not searched:
 
-- **A `[assembly: ModuleContracts]` assembly.** It bundles no generator, and nothing scans the assemblies that
-  reference it. List its types in a context of the assembly whose handlers take and return them.
+- **A `[assembly: ModuleContracts]` assembly.** No generator writes JSON metadata there, and nothing scans the
+  assemblies that reference it. List its types in a context of the assembly whose handlers take and return them.
 - **A namespace under no module.** A context there (the host's own, a shared kernel's) is the host's to contribute
   with `ConfigureElarionJson` (see [shared-kernel types](#shared-kernel-types)).
 

@@ -31,4 +31,4 @@ public interface IAccountStanding {
 [ModuleContract]
 [DeclaredError("accounts.credit_limit_exceeded", ErrorKind.BusinessRule,
     Message = "The invoice would pass the customer's credit limit.")]
-public sealed record CreditLimitExceeded(long OutstandingCents, long AmountCents, long LimitCents);
+public sealed partial record CreditLimitExceeded(long OutstandingCents, long AmountCents, long LimitCents);

@@ -20,7 +20,7 @@ public sealed record AddItemCommand(string Name, string Owner) : ICommand;
 /// </summary>
 /// <param name="Owner">The unknown owner.</param>
 [DeclaredError("template_module.owner_unknown", ErrorKind.NotFound, Message = "Nobody of that name may own an item.")]
-public sealed record OwnerUnknown(string Owner);
+public sealed partial record OwnerUnknown(string Owner);
 
 /// <summary>Lists the items of an owner (<c>GET /template-module/items/{owner}</c>).</summary>
 /// <param name="Owner">Whose items.</param>

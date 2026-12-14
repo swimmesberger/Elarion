@@ -10,7 +10,8 @@
   </PropertyGroup>
 
   <!-- A contract assembly references Elarion.Abstractions and nothing else: it holds types only, and the host's
-       generators read [assembly: ModuleContracts] from its metadata. -->
+       generators read [assembly: ModuleContracts] from its metadata. The package brings the one generator that runs
+       here: it writes the code and kind of each [DeclaredError] into its partial type. -->
   <ItemGroup>
     <PackageReference Include="Elarion.Abstractions" Version="0.0.0-elarion" />
   </ItemGroup>

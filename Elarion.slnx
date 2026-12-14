@@ -8,6 +8,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Elarion.Abstractions/Elarion.Abstractions.csproj"/>
+    <Project Path="src/Elarion.Abstractions.Generators/Elarion.Abstractions.Generators.csproj"/>
     <Project Path="src/Elarion.AspNetCore/Elarion.AspNetCore.csproj"/>
     <Project Path="src/Elarion.AspNetCore.Identity/Elarion.AspNetCore.Identity.csproj"/>
     <Project Path="src/Elarion.AspNetCore.Mcp/Elarion.AspNetCore.Mcp.csproj"/>

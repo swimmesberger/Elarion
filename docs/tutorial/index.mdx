@@ -136,8 +136,9 @@ dotnet add src/Billing.AppHost        reference src/Billing.Api
 
 The source generators ship **inside** their runtime packages — the Elarion generator in `Elarion`,
 the SQL generator in `Elarion.Sql` — so there are no separate analyzer packages to install or mark
-`PrivateAssets="all"`. Because NuGet analyzer assets are not transitive, each project that needs a generator
-references its package directly.
+`PrivateAssets="all"`. A bundled generator runs in every project that has its package in its restore graph, also
+through another package or project. Each project that uses a package's attributes still references it directly, so the
+dependency is stated where it is used.
 
 The **application** project holds your modules, the SQL records and the migration scripts. It uses the SQL tier for
 data access and `Elarion.Validation` so the DataAnnotations input rules on request DTOs are enforced (and the

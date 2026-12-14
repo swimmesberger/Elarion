@@ -417,25 +417,7 @@ internal static class ErrorContractDiscovery {
     }
 
     internal static bool IsValidCode(string code) {
-        if (code.Length == 0 || code[0] < 'a' || code[0] > 'z') return false;
-
-        var segmentStart = true;
-        foreach (var character in code) {
-            if (character == '.') {
-                if (segmentStart) return false;
-
-                segmentStart = true;
-                continue;
-            }
-
-            if (!((character >= 'a' && character <= 'z') || (character >= '0' && character <= '9')
-                  || character == '_'))
-                return false;
-
-            segmentStart = false;
-        }
-
-        return !segmentStart;
+        return ErrorCodeFormat.IsValid(code);
     }
 
     /// <summary>

@@ -81,7 +81,7 @@ public sealed class GetClient(ISqlSession db)
 
 // A declared error: its code and kind; the type is the typed payload in the schema and the TS client (ADR-0170).
 [DeclaredError("clients.not_found", ErrorKind.NotFound, Message = "The client does not exist.")]
-public sealed record ClientNotFound(Guid ClientId);
+public sealed partial record ClientNotFound(Guid ClientId);
 ```
 
 **Register nothing.** Source generators discover handlers, services (`[Service]`), validators,
@@ -428,10 +428,16 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
 ## Rules that don't change
 
 - **Errors are values, and a handler's own errors are in its type** (ADR-0170). Return `Result<T>`, or
-  `Result<T, TError1, …>` (up to six) when the handler has errors of its own: each is a small type marked
-  `[DeclaredError("clients.not_found", ErrorKind.NotFound)]`, and the handler returns it directly
-  (`return new ClientNotFound(query.Id);`). The schema and the TS client take the cases as the operation's errors with
-  the case as typed `data`; a caller in process switches over the result exhaustively. `AppError.Validation /
+  `Result<T, TError1, …>` (up to six) when the handler has errors of its own: each is a small **`sealed partial`** type
+  marked `[DeclaredError("clients.not_found", ErrorKind.NotFound)]` (`ELRPC031` without `partial`, `ELRPC033` for a
+  class without `sealed`), and the handler returns it
+  directly (`return new ClientNotFound(query.Id);`). The schema and the TS client take the cases as the operation's
+  errors with the case as typed `data`; a caller in process switches over the result, and a switch that misses a case
+  does not build (`CS8509` for an expression, `ELRPC032` for a statement; ADR-0210). Never end such a switch in a
+  catch-all that throws (`default: throw …;`, `_ => throw …`): `ELRPC032` reports it, because it would hide the next
+  error the handler declares. Name every case, and throw behind a statement if the compiler asks for it. An
+  application decorator is closed over the handler's own result: constrain it to `IResultError`, or
+  `IValueResult<TResponse, Order>` to rebuild a value, and never test `response is Result<T>` in its body. `AppError.Validation /
   NotFound / Conflict / Forbidden / Unauthorized / BusinessRule / Internal` stays the open case, for what the handler
   does not own. Exceptions are for bugs; every transport translates `AppError` itself. `[ProducesError]` declares
   only what a case cannot: an error the handler forwards by code from a service (`paging.sort_key_unknown`,
@@ -635,7 +641,8 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   shared identity table, never an `(OwnerKind, OwnerId)` pair cleaned up in application code.
 - **In-process calls are typed.** Inject `IHandler<TReq, Result<TRes>>` (or `IHandlerSender`) so a
   rename is a compile error; never dispatch by string name. For a handler with declared errors, inject its own result
-  type (`IHandler<TReq, Result<TRes, ClientNotFound>>`) to get the case back and switch over it exhaustively. A request declared with a self-typed marker
+  type (`IHandler<TReq, Result<TRes, ClientNotFound>>`) to get the case the handler returned and switch over it; the
+  type must be exactly the handler's (`ELRPC034` otherwise, since no other is registered). A request declared with a self-typed marker
   (`Query : IQuery<Query, Response>`) gets fully inferred dispatch — `sender.SendAsync(new Query(id), ct)`
   with no generic arguments. Cross-module calls go through a
   `[ModuleContract]` — the analyzer (ELMOD002) flags reaching into another module's internals.

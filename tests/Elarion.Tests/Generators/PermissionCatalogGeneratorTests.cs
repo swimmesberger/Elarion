@@ -221,7 +221,7 @@ public sealed class PermissionCatalogGeneratorTests {
                                                }
 
                                                [DeclaredError("invoices.credit_refused", ErrorKind.BusinessRule)]
-                                               public sealed record CreditRefused;
+                                               public sealed partial record CreditRefused;
 
                                                // A result with declared errors (ADR-0170) can refuse a call like Result<T>.
                                                [Handler("invoices.create")]
@@ -299,7 +299,9 @@ public sealed class PermissionCatalogGeneratorTests {
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             new[] {
                 new PermissionCatalogGenerator().AsSourceGenerator(),
-                new ModuleDefaultServicesGenerator().AsSourceGenerator()
+                new ModuleDefaultServicesGenerator().AsSourceGenerator(),
+                // Writes what a declared error of the source says about itself, as in an application.
+                new Elarion.Abstractions.Generators.DeclaredErrorGenerator().AsSourceGenerator()
             },
             parseOptions: parseOptions);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, ct);

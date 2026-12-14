@@ -29,7 +29,7 @@ in [ADR-0153](../docs/decisions/0153-required-ports-and-extension-points.md). Bu
   (`E` for an extension point) for each port of its compilation.
 - `HostReferences` reads the manifest entries of every reference. `PortDiscovery.ReferencedContracts` walks the
   public interfaces of every referenced `[assembly: ModuleContracts]` assembly and reads their attributes from the
-  symbols, since such an assembly runs no generator. The bootstrapper adds its own compilation's ports from
+  symbols, since no generator writes a manifest in such an assembly. The bootstrapper adds its own compilation's ports from
   `PortDiscovery.Collect`.
 - The ports are sorted by module and type name, so the generated composition is deterministic.
 

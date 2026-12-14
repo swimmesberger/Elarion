@@ -27,7 +27,7 @@ namespace Elarion.Sql;
 /// <example>
 /// <code>
 /// [DeclaredError("clients.email_taken", ErrorKind.Conflict, Message = "The e-mail address is taken.")]
-/// public sealed record ClientEmailTaken(string Email);
+/// public sealed partial record ClientEmailTaken(string Email);
 ///
 /// [SqlRecord("clients")]
 /// [SqlUnique("ux_clients_email", typeof(ClientEmailTaken))]
