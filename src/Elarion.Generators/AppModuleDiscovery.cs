@@ -29,7 +29,8 @@ internal static class AppModuleDiscovery {
                 HasStaticMethod(type, "ConfigureServices", 2),
                 HasStaticMethod(type, "MapEndpoints", 1),
                 HasStaticMethod(type, "ConfigureEndpointGroup", 1),
-                ReadSchema(attr));
+                ReadSchema(attr),
+                ReadDatabase(attr));
         }
 
         return null;
@@ -42,6 +43,34 @@ internal static class AppModuleDiscovery {
                 return schema;
 
         return null;
+    }
+
+    /// <summary>
+    /// The database an <c>[AppModule]</c> or a <c>[ModulePart]</c> names (ADR-0209), as the name of its
+    /// <c>ElarionDatabaseKind</c> member, or <see langword="null"/> where the attribute does not set it.
+    /// </summary>
+    public static string? ReadDatabase(AttributeData attribute) {
+        foreach (var argument in attribute.NamedArguments)
+            if (argument.Key == "Database" && argument.Value.Value is int kind)
+                return DatabaseKindName(kind);
+
+        return null;
+    }
+
+    // The members of ElarionDatabaseKind; a value the generator does not know keeps its number, emitted as a cast.
+    private static string DatabaseKindName(int kind) {
+        return kind switch {
+            0 => "PostgreSql",
+            1 => "Sqlite",
+            2 => "InMemory",
+            _ => kind.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        };
+    }
+
+    /// <summary>The C# expression of a database kind <see cref="ReadDatabase"/> returned.</summary>
+    public static string DatabaseKindExpression(string kind) {
+        const string Enum = "global::Elarion.Abstractions.Hosting.ElarionDatabaseKind";
+        return kind.Length > 0 && char.IsDigit(kind[0]) ? $"({Enum}){kind}" : $"{Enum}.{kind}";
     }
 
     /// <summary>

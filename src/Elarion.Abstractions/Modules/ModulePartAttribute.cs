@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Hosting;
+
 namespace Elarion.Abstractions.Modules;
 
 /// <summary>
@@ -14,6 +16,13 @@ namespace Elarion.Abstractions.Modules;
 /// module it names does not build (<c>ELMOD013</c>).
 /// </para>
 /// <para>
+/// A module written for several databases (ADR-0209) has a part per database: the module reaches its data through an
+/// <c>internal</c> <c>[RequiredPort]</c> it declares in its own assembly and makes visible to its parts with
+/// <c>InternalsVisibleTo</c>, and each part implements it, carries that database's migration scripts and names the
+/// database with <see cref="Database"/>. A host references the part for its database;
+/// one that composes a part for another database, or parts for two, refuses to start before it migrates.
+/// </para>
+/// <para>
 /// Its public types are not exports: another module reaches the module through its contract assembly
 /// (<see cref="ModuleContractsAttribute"/>), so a public type here is reported (<c>ELMOD011</c>).
 /// </para>
@@ -22,10 +31,21 @@ namespace Elarion.Abstractions.Modules;
 /// <code>
 /// // Acme.TimeTracking.Excel, a provider of the TimeTracking module
 /// [assembly: ModulePart("TimeTracking")]
+///
+/// // Acme.TimeTracking.Sqlite, the module's store and migration scripts for SQLite
+/// [assembly: ModulePart("TimeTracking", Database = ElarionDatabaseKind.Sqlite)]
 /// </code>
 /// </example>
 [AttributeUsage(AttributeTargets.Assembly)]
 public sealed class ModulePartAttribute(string module) : Attribute {
     /// <summary>The name of the module, as its <see cref="AppModuleAttribute"/> declares it.</summary>
     public string Module { get; } = module;
+
+    /// <summary>
+    /// The database the part's stores and migration scripts are written for (ADR-0209). A host on another SQL database
+    /// refuses to start before it migrates, and so does a host that composes parts of one module for two databases.
+    /// Leaving it out makes no claim: a part whose code does not depend on the database names none.
+    /// </summary>
+    /// <remarks>The generators read the property where the attribute sets it; its value is meaningless where it does not.</remarks>
+    public ElarionDatabaseKind Database { get; init; }
 }

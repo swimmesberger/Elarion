@@ -30,6 +30,12 @@ public sealed record ElarionComposedAssembly {
     /// the commit it was built from when the build adds one), or its assembly version when it has none.
     /// </summary>
     public required string Version { get; init; }
+
+    /// <summary>
+    /// For a module part, the database it is written for (<c>[assembly: ModulePart(…, Database = …)]</c>, ADR-0209);
+    /// otherwise <see langword="null"/>.
+    /// </summary>
+    public ElarionDatabaseKind? Database { get; init; }
 }
 
 /// <summary>A module the host composes (ADR-0140), as the build saw it.</summary>
@@ -56,6 +62,12 @@ public sealed record ElarionComposedModule {
     public string? Schema { get; init; }
 
     /// <summary>
+    /// The database its stores and migration stream are written for (<c>[AppModule(…, Database = …)]</c>, ADR-0209), so
+    /// a host on another SQL database refuses to start; <see langword="null"/> when it names none.
+    /// </summary>
+    public ElarionDatabaseKind? Database { get; init; }
+
+    /// <summary>
     /// The modules whose read surfaces it reads as required sources (ADR-0171), derived at build time from the
     /// schema-qualified names its SQL text and its records name, sorted. They order its migration stream after theirs;
     /// unlike <see cref="DependsOn"/>, switching one off does not stop it, since a switched-off module keeps its tables.
@@ -71,7 +83,10 @@ public sealed record ElarionComposedModule {
     /// <summary>The relations of its schema it publishes as its read surface (<c>[ReadSurface]</c>, ADR-0171), sorted.</summary>
     public IReadOnlyList<string> ReadSurface { get; init; } = [];
 
-    /// <summary>Its required ports (<c>[RequiredPort]</c>), sorted by name.</summary>
+    /// <summary>
+    /// Its required ports (<c>[RequiredPort]</c>), sorted by name. A module-internal port (ADR-0209), which only the
+    /// module's parts implement, is not among them: the host cannot name it, and the module's own registrations declare it.
+    /// </summary>
     public IReadOnlyList<Type> RequiredPorts { get; init; } = [];
 
     /// <summary>Its extension points (<c>[ExtensionPoint]</c>), sorted by name.</summary>

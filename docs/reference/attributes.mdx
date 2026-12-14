@@ -23,6 +23,7 @@ behavior behind each attribute see the linked capability or concept page.
 | --- | --- | --- | --- |
 | `name` | `string` (ctor) | required | Unique module name; used for the switch key `Modules:{Name}:Enabled`, the assembly attributes below, and logging. |
 | `Schema` | `string?` (named) | `null` | The schema that holds the module's data, a plain identifier (`"time_tracking"`). It gives the module a [migration stream](/docs/capabilities/migrations#module-migration-streams) of its own: its own versions and its history in that schema. The generated `AddElarion` registers the stream with `AddElarionMigrationStream`, outside the module's switch, when the host references `Elarion.Migrations`. `null` keeps the module's steps in the application's stream. |
+| `Database` | `ElarionDatabaseKind` (named) | not set | The database the module's stores and migration stream are written for. A host on another SQL database refuses to start before it migrates; a host on `UseInMemory()` is not refused. Not set makes no claim. A module written for several databases sets it on its parts instead ([A module for more than one database](/docs/concepts/modules#a-module-for-more-than-one-database)). |
 
 The class may optionally implement convention-based statics: `ConfigureServices(IServiceCollection, IConfiguration)`, `MapEndpoints(IEndpointRouteBuilder)`, and `ConfigureEndpointGroup(IEndpointRouteBuilder)`. It declares no JSON hook: the `JsonSerializerContext` classes under the module's namespace are the module's ([serialization](/docs/capabilities/serialization#a-modules-json-contexts)).
 
@@ -45,6 +46,7 @@ See [Modules](/docs/concepts/modules).
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `module` | `string` (ctor) | required | The name of the module, as its `[AppModule]` names it. |
+| `Database` | `ElarionDatabaseKind` (named) | not set | The database the part's stores and migration scripts are written for. A host on another SQL database refuses to start, and so does a host that composes parts of one module for two databases. Not set makes no claim. |
 
 ### `[assembly: SwitchableModules]`
 

@@ -1,4 +1,5 @@
 using Elarion.Abstractions;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Modules;
 using Elarion.Sql;
 using Acme.Module.Contract;
@@ -14,8 +15,15 @@ namespace Acme.Module;
 /// The module owns the <c>template_module</c> schema, so its migrations are a stream of their own: the scripts in
 /// <c>Migrations/</c> have their own version sequence and their own history,
 /// <c>template_module.elarion_schema_history</c>. A host registers no script of the module; referencing it is enough.
+/// <para>
+/// Its scripts and its SQL are PostgreSQL's, and the module says so (<c>Database</c>): a host on SQLite refuses to start
+/// before it migrates, naming the module. To run on a second database, move the SQL behind an <c>internal</c>
+/// <c>[RequiredPort]</c> declared here and give each database a module part,
+/// <c>[assembly: ModulePart("TemplateModule", Database = …)]</c>, that implements it and carries that database's scripts,
+/// with <c>InternalsVisibleTo</c> for each part in this project (ADR-0209); the module then names no database itself.
+/// </para>
 /// </remarks>
-[AppModule("TemplateModule", Schema = "template_module")]
+[AppModule("TemplateModule", Schema = "template_module", Database = ElarionDatabaseKind.PostgreSql)]
 public static partial class TemplateModuleModule;
 
 /// <summary>A row of the module's <c>items</c> table, in the module's schema.</summary>

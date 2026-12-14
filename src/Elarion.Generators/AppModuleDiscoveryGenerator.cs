@@ -147,7 +147,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         bool HasMapEndpoints,
         bool HasConfigureEndpointGroup,
         bool EmitDefaultServices,
-        string? Schema
+        string? Schema,
+        string? Database
     ) {
         /// <summary>Whether the host names the module in <c>[assembly: SwitchableModules]</c>, so configuration can
         /// switch it off; set once the composition is known.</summary>
@@ -981,7 +982,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             module.HasMapEndpoints,
             module.HasConfigureEndpointGroup,
             emitDefaultServices,
-            module.Schema);
+            module.Schema,
+            module.Database);
     }
 
     /// <summary>
@@ -1496,10 +1498,10 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             sb.AppendLine($"                    Assembly = {ComposedAssembly(declared)},");
             if (assemblies.Of(module.ModuleName, ComposedAssemblies.Role.Contracts).FirstOrDefault() is { } contracts)
                 sb.AppendLine($"                    Contracts = {ComposedAssembly(contracts)},");
-            var parts = assemblies.Of(module.ModuleName, ComposedAssemblies.Role.Part).ToList();
+            var parts = assemblies.EntriesOf(module.ModuleName, ComposedAssemblies.Role.Part).ToList();
             if (parts.Count > 0)
                 sb.AppendLine(
-                    $"                    Parts = new {ComposedAssemblyFqn}[] {{ {string.Join(", ", parts.Select(ComposedAssembly))} }},");
+                    $"                    Parts = new {ComposedAssemblyFqn}[] {{ {string.Join(", ", parts.Select(ComposedPart))} }},");
             if (composition.Dependencies.TryGetValue(module.ModuleName, out var dependencies) && dependencies.Count > 0)
                 sb.AppendLine(
                     $"                    DependsOn = new string[] {{ {string.Join(", ", dependencies.Select(SourceString))} }},");
@@ -1507,6 +1509,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                 sb.AppendLine("                    IsSwitchable = true,");
             if (module.Schema is not null)
                 sb.AppendLine($"                    Schema = {SourceString(module.Schema)},");
+            if (module.Database is not null)
+                sb.AppendLine($"                    Database = {AppModuleDiscovery.DatabaseKindExpression(module.Database)},");
             AppendNames(sb, "                    ", "Reads", composition.Reads.Reads, module.ModuleName);
             AppendNames(sb, "                    ", "OptionalReads", composition.Reads.OptionalReads, module.ModuleName);
             AppendNames(sb, "                    ", "ReadSurface", composition.Reads.Surfaces, module.ModuleName);
@@ -1556,6 +1560,15 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
     private static string ComposedAssembly(ComposedAssemblies.Assembly assembly) {
         return $"new {ComposedAssemblyFqn} {{ Name = {SourceString(assembly.Name)}, Version = {SourceString(assembly.Version)} }}";
+    }
+
+    // A part, with the database it names (ADR-0209).
+    private static string ComposedPart(ComposedAssemblies.ModuleAssembly part) {
+        if (part.Database is null)
+            return ComposedAssembly(part.Assembly);
+
+        return $"new {ComposedAssemblyFqn} {{ Name = {SourceString(part.Assembly.Name)}, Version = {SourceString(part.Assembly.Version)}, "
+               + $"Database = {AppModuleDiscovery.DatabaseKindExpression(part.Database)} }}";
     }
 
     private static string CapabilityUse(string capability, string module, string handler) {

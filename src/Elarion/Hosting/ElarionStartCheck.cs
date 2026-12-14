@@ -8,8 +8,9 @@ namespace Elarion.Hosting;
 /// <summary>
 /// The composition's checks (ADR-0152, ADR-0153), one sentence per gap. Two run when the service provider is built,
 /// reading the service collection only, so they come before the container's own validation and before anything touches
-/// infrastructure: the host names a database, every capability a composed module uses has its provider, and every
-/// required port of a composed module has exactly one implementation. The rest run when the host starts, as its first
+/// infrastructure: the host names a database, every composed module and part is written for it (ADR-0209), every
+/// capability a composed module uses has its provider, and every required port of a composed module has exactly one
+/// implementation. The rest run when the host starts, as its first
 /// hosted service: the database's connection string, which a host that only builds (the schema export) may lack, and
 /// the checks packages added that read the built provider.
 /// </summary>
@@ -29,6 +30,9 @@ internal sealed class ElarionStartCheck(
         // a missing unit of work is the database check's to say when the host named no database. A required port is
         // said per module.
         var requirements = ElarionHostRequirements.All(services);
+        if (database is { IsSql: true })
+            DatabaseGaps(requirements, database.Kind, gaps);
+
         var capabilities = requirements
             .Where(static r => r is { Kind: ElarionHostRequirementKind.Capability, IsProvided: false })
             .GroupBy(static r => r.Capability!.Value);
@@ -57,6 +61,33 @@ internal sealed class ElarionStartCheck(
             gaps.Add($"Module {settings.Module} declares settings, and the settings subsystem is not registered: {settings.Remedy}.");
 
         return gaps;
+    }
+
+    // A module or a composed part written for another database (ADR-0209), said before anything migrates. Parts of one
+    // module for two databases are said once, as one gap, instead of a gap for the part that does not fit.
+    private static void DatabaseGaps(List<ElarionHostRequirement> requirements, ElarionDatabaseKind host, List<string> gaps) {
+        var hostName = ElarionDatabases.Display(host);
+        foreach (var module in requirements.Where(static r => r.Kind == ElarionHostRequirementKind.Database)
+                     .GroupBy(static r => r.Module, StringComparer.Ordinal)) {
+            if (module.FirstOrDefault(static r => r is { Part: null, IsProvided: false }) is { } own)
+                gaps.Add($"Module {own.Module} is written for {ElarionDatabases.Display(own.Database!.Value)}, and the host's "
+                         + $"database is {hostName}: {own.Remedy}.");
+
+            var parts = module.Where(static r => r.Part is not null).ToList();
+            var databases = parts.Select(static r => r.Database!.Value).Distinct().Order().ToList();
+            if (databases.Count > 1) {
+                var named = databases.Select(kind => $"{ElarionDatabases.Display(kind)} ("
+                                                    + string.Join(", ", parts.Where(r => r.Database == kind).Select(static r => r.Part))
+                                                    + ")").ToList();
+                gaps.Add($"Module {module.Key} has parts for {string.Join(", ", named[..^1])} and {named[^1]}: "
+                         + "reference only the part for the host's database.");
+                continue;
+            }
+
+            foreach (var part in parts.Where(static r => !r.IsProvided))
+                gaps.Add($"Module {part.Module}'s part {part.Part} is written for {ElarionDatabases.Display(part.Database!.Value)}, "
+                         + $"and the host's database is {hostName}: reference the module's part for {hostName} instead.");
+        }
     }
 
     /// <summary>Throws with every gap, or returns.</summary>

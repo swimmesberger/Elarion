@@ -21,8 +21,12 @@ internal sealed record ComposedAssemblies(ComposedAssemblies.Assembly Applicatio
         Contracts
     }
 
-    /// <summary>An assembly in one role for one module; an assembly that declares two modules is listed twice.</summary>
-    internal sealed record ModuleAssembly(Assembly Assembly, string Module, Role Role);
+    /// <summary>
+    /// An assembly in one role for one module; an assembly that declares two modules is listed twice. A part's
+    /// <paramref name="Database"/> is the <c>ElarionDatabaseKind</c> member its <c>[assembly: ModulePart]</c> names
+    /// (ADR-0209), if any.
+    /// </summary>
+    internal sealed record ModuleAssembly(Assembly Assembly, string Module, Role Role, string? Database = null);
 
     private const string InformationalVersionAttribute = "System.Reflection.AssemblyInformationalVersionAttribute";
 
@@ -41,6 +45,13 @@ internal sealed record ComposedAssemblies(ComposedAssemblies.Assembly Applicatio
                 yield return entry.Assembly;
     }
 
+    /// <summary>The entries of <paramref name="module"/> in <paramref name="role"/>, with what the role carries.</summary>
+    public IEnumerable<ModuleAssembly> EntriesOf(string module, Role role) {
+        foreach (var entry in References)
+            if (entry.Role == role && string.Equals(entry.Module, module, StringComparison.Ordinal))
+                yield return entry;
+    }
+
     private static ComposedAssemblies Read(Compilation compilation, CancellationToken ct) {
         var references = new List<ModuleAssembly>();
         foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols) {
@@ -53,7 +64,7 @@ internal sealed record ComposedAssemblies(ComposedAssemblies.Assembly Applicatio
 
             var role = named is null ? Role.Declares : Role.Part;
             foreach (var module in ModuleMembership.ImplementationModulesOf(assembly))
-                references.Add(new ModuleAssembly(Describe(assembly), module, role));
+                references.Add(new ModuleAssembly(Describe(assembly), module, role, named?.Database));
         }
 
         references.Sort(static (a, b) => {

@@ -9,6 +9,21 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A module names the database it is written for** (`Elarion.Abstractions`, `Elarion`, `Elarion.Templates`,
+  ADR-0209, spec 0060). `[AppModule(…, Database = ElarionDatabaseKind.PostgreSql)]` says which database a module's
+  stores and migration stream are written in, and a host on another SQL database refuses to start before anything
+  migrates: `Module AiGateway is written for PostgreSQL, and the host's database is SQLite: compose it into a host on
+  PostgreSQL.` A module written for several databases puts each in a module part,
+  `[assembly: ModulePart("TimeTracking", Database = ElarionDatabaseKind.Sqlite)]`, that implements an `internal`
+  `[RequiredPort]` the module declares beside its module class, through `InternalsVisibleTo`, and carries that
+  database's scripts; a host that composes the part for
+  another database, or parts for two, refuses to start with a sentence that names the parts. The database is a host
+  requirement of a new kind, `ElarionHostRequirementKind.Database`, listed by `ElarionHostRequirements` for a module
+  that is switched off too, since its migrations run either way, and the composition document names it on each
+  module and part (`"database"`). A host on `UseInMemory()` is not refused, and a module that names no database
+  composes as before. `dotnet new elarion-module` names PostgreSQL, so its README's host requirements list the
+  database. A port may now be `internal` in the assembly that declares its `[AppModule]` (no `ELMOD017`): the module's
+  own registrations require it, inside its switch, and the composition document lists it from the registrations.
 - **MCP tools and agents under Native AOT** (`Elarion.JsonRpc`, `Elarion.Schema`, `Elarion.AspNetCore.Mcp`, the agent
   packages, ADR-0208). A tool's input schema is built from the request's JSON metadata
   (`RpcMcpInputSchema.Build(JsonTypeInfo, …)`), with the one schema builder `rpc-schema.json` uses, so

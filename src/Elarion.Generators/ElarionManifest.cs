@@ -100,8 +100,9 @@ internal static class ElarionManifest {
 
     // An [AppModule] of the assembly. DependsOn holds the modules its types inject a type of (ADR-0140), derived by
     // ModuleDependencyDiscovery, sorted; the host bootstrapper orders the modules by it and checks it at start.
-    // Schema is the module's declared schema, which gives it a migration stream of its own (ADR-0143); it is the last
-    // field, and an entry without it decodes with none.
+    // Schema is the module's declared schema, which gives it a migration stream of its own (ADR-0143), and Database the
+    // ElarionDatabaseKind member it names (ADR-0209); they are the last fields, and an entry without them decodes with
+    // none.
     public sealed record Module(
         string ModuleName,
         string Namespace,
@@ -110,7 +111,8 @@ internal static class ElarionManifest {
         bool HasConfigureServices,
         bool HasMapEndpoints,
         bool HasConfigureEndpointGroup,
-        string? Schema = null
+        string? Schema = null,
+        string? Database = null
     );
 
     // The assembly is a part of a module ([assembly: ModulePart], ADR-0140): every entry of its manifest belongs to
@@ -279,7 +281,7 @@ internal static class ElarionManifest {
     }
 
     public static string EncodeModule(Module module) {
-        return ElarionManifestCodec.EncodeFields(
+        string?[] fields = [
             module.ModuleName,
             module.Namespace,
             module.TypeFqn,
@@ -287,7 +289,12 @@ internal static class ElarionManifest {
             EncodeBool(module.HasConfigureServices),
             EncodeBool(module.HasMapEndpoints),
             EncodeBool(module.HasConfigureEndpointGroup),
-            module.Schema);
+            module.Schema
+        ];
+        // A module that names no database keeps the eight fields it had before Database existed.
+        return module.Database is null
+            ? ElarionManifestCodec.EncodeFields(fields)
+            : ElarionManifestCodec.EncodeFields([.. fields, module.Database]);
     }
 
     public static string EncodeModuleEndpoints(ModuleEndpoints hooks) {
@@ -499,7 +506,7 @@ internal static class ElarionManifest {
 
     public static bool TryDecodeModule(string value, out Module? module) {
         module = null;
-        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (7 or 8))
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (7 or 8 or 9))
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null)
             return false;
@@ -517,7 +524,8 @@ internal static class ElarionManifest {
             hasConfigureServices,
             hasMapEndpoints,
             hasConfigureEndpointGroup,
-            fields.Count > 7 ? fields[7] : null);
+            fields.Count > 7 ? fields[7] : null,
+            fields.Count > 8 ? fields[8] : null);
         return true;
     }
 
