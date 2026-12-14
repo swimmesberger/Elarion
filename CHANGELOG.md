@@ -1758,6 +1758,13 @@ minor releases may include breaking changes.
 - The EF Core and Identity packages move to 10.0.16, and `Elarion.AspNetCore.ProxyIdentity` references `Microsoft.Bcl.Cryptography` 10.0.16, the patched releases of [GHSA-47j5-f64q-w7xc](https://github.com/advisories/GHSA-47j5-f64q-w7xc) and [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg). JwtBearer's IdentityModel still pulls the vulnerable `Microsoft.Bcl.Cryptography` 10.0.2, so the reference raises the floor for every application that uses the package; an application that uses JwtBearer directly needs the same reference.
 
 ### Documentation
+- **A bundled generator runs wherever its package is in the restore graph.** The pages on installation, project and
+  solution structure, hosting, the tutorial, troubleshooting and the package reference said NuGet analyzer assets are
+  not transitive, so a generator would run only in an assembly that references its package directly. Measured on the
+  packed packages (ADR-0210): the generators of `Elarion`, `Elarion.Sql` and `Elarion.Abstractions`, and the
+  `buildTransitive` files, reach an assembly through another package and through a project reference alike. The pages
+  now say so. The advice to reference a package directly where its attributes are used stays, for the reason that
+  holds: the dependency is stated where it is used.
 - **The Billing sample and the tutorial send the invoice email after the commit** (`samples/Billing`,
   `docs/tutorial/background-work.mdx`, `docs/tutorial/frontend.mdx`). `CreateInvoice` enqueued the in-memory send job
   inside its transaction, so the job could run before the invoice committed, find nothing and drop the email. It now

@@ -18,9 +18,9 @@
     <PackageReference Include="Sylvan.Data.Excel"/>
   </ItemGroup>
 
-  <!-- Bundle the record generator's analyzer into this package, as Elarion.Sql bundles its generator. NuGet analyzer
-       assets are not transitive, so shipping the generator inside the package that declares [SpreadsheetRecord] makes
-       the reference self-sufficient. ReferenceOutputAssembly=false keeps the generator off the runtime surface;
+  <!-- Bundle the record generator's analyzer into this package, as Elarion.Sql bundles its generator. Shipping the
+       generator inside the package that declares [SpreadsheetRecord] makes the reference self-sufficient: it runs in
+       every assembly that has the package in its restore graph. ReferenceOutputAssembly=false keeps the generator off the runtime surface;
        PrivateAssets=all keeps it from becoming a downstream package dependency. -->
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Spreadsheets.Generators\Elarion.Spreadsheets.Generators.csproj"

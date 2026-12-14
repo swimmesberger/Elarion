@@ -52,9 +52,10 @@ client generation and frontend contributions. You only install the pieces you us
 <Callout type="info">
   The source generators ship **inside** their runtime packages — the Elarion generator in `Elarion`,
   the SQL generator in `Elarion.Sql` and the EF Core generator in `Elarion.EntityFrameworkCore`. There are no
-  separate analyzer packages to install. Because NuGet analyzer assets are not transitive, every assembly that needs a
-  generator must reference its package **directly**: `Elarion` for handlers/modules/transports, `Elarion.Sql` for any
-  assembly that declares a `[SqlRecord]`, and, with EF Core, `Elarion.EntityFrameworkCore` for any assembly that
+  separate analyzer packages to install. A generator runs in every assembly that has its package in its restore
+  graph, directly or through another package or project. Reference the package **directly** in every assembly that
+  uses it, so the dependency is stated where it is used: `Elarion` for handlers/modules/transports, `Elarion.Sql` for
+  any assembly that declares a `[SqlRecord]`, and, with EF Core, `Elarion.EntityFrameworkCore` for any assembly that
   declares `[EntityConfiguration]`/`[GenerateDbSets]` types or holds the concrete `DbContext`.
 </Callout>
 
@@ -92,9 +93,9 @@ that references Elarion for its types only sets `<ElarionGeneration>false</Elari
 The ASP.NET Core host references your application, the ASP.NET Core integration and the provider of its database,
 which brings the migration plan. It also
 needs the Elarion generator (for the module bootstrapper and the `builder.AddElarion(…)` entry it emits in the host
-assembly, because the host is an executable), which lives in the `Elarion` package — and since analyzer assets are
-not transitive, the host references `Elarion` **directly** (it already depends on it transitively via
-`Elarion.AspNetCore`):
+assembly, because the host is an executable), which lives in the `Elarion` package. The host already depends on it
+through `Elarion.AspNetCore`, and the generator runs there either way; the host references `Elarion` **directly** to
+state that it uses it:
 
 ```xml
 <ItemGroup>

@@ -22,9 +22,13 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   migration plan (`Elarion.Migrations.EntityFrameworkCore`); EF-free NativeAOT hosts pair `Elarion.Sql` with
   `Elarion.Migrations` and exactly one migration provider. SQL scripts, C# code steps, and EF migrations share
   one version sequence, history, and lock (ADR-0081).
-- `Elarion` bundles `Elarion.Generators`, and `Elarion.EntityFrameworkCore` bundles its EF generator.
-  Analyzer assets are not transitive: every assembly that needs a bundled generator must reference the
-  appropriate public package directly.
+- `Elarion` bundles `Elarion.Generators`, `Elarion.Abstractions` the generator of declared errors, and
+  `Elarion.EntityFrameworkCore` its EF generator. A bundled generator runs in every assembly that has its package in
+  the restore graph: NuGet hands the compiler the analyzers and the `buildTransitive` files of the whole graph,
+  through packages and projects alike (measured for ADR-0210). Do not write that analyzer assets are not transitive.
+  Documentation and samples still reference the package directly in each assembly that uses its attributes, to state
+  the dependency where it is used. Inside this repository a generator project referenced as an analyzer reaches only
+  the project that references it, and a build property (`ElarionGeneration`) never travels with a reference.
 - Generator implementation projects are bundled implementation details, not independently selectable
   packages. Do not reconstruct a second package catalog here.
 - Runtime packages build for `net11.0` only (`Directory.Build.props`, ADR-0136); `*.Generators` projects stay

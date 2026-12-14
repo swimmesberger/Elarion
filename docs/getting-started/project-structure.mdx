@@ -32,9 +32,10 @@ the host compilation too, so `Program`, the modules, and the trigger can share o
 </Callout>
 
 <Callout type="warn">
-  The source generators ship **inside** their runtime packages, and NuGet analyzer assets are not
-  transitive — so every assembly that declares generator-driven types must reference the package
-  directly. For the SQL tier that is the assembly that declares the `[SqlRecord]` types, usually the
+  The source generators ship **inside** their runtime packages and run in every assembly that has the package in
+  its restore graph, directly or through another package or project. Reference the package directly in every
+  assembly that declares generator-driven types anyway, so the dependency is stated where it is used. For the SQL
+  tier that is the assembly that declares the `[SqlRecord]` types, usually the
   **application** project: reference **`Elarion.Sql`** there, and its generator writes each record's mapper and
   statements in place. The migration scripts are embedded resources of the same project
   (`<EmbeddedResource Include="Migrations/**/*.sql" />`): the database is application logic, not an infrastructure

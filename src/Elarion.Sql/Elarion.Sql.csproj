@@ -23,8 +23,8 @@
   </ItemGroup>
 
   <!-- Bundle the row-mapper source generator's analyzer into this package (single home, like Elarion core's
-       bundled generators). NuGet analyzer assets are not transitive, so shipping the generator inside the
-       package that declares [SqlRecord] makes the reference self-sufficient. ReferenceOutputAssembly=false
+       bundled generators). Shipping the generator inside the package that declares [SqlRecord] makes the
+       reference self-sufficient: it runs in every assembly that has the package in its restore graph. ReferenceOutputAssembly=false
        keeps the generator off the runtime surface; PrivateAssets=all keeps it from becoming a downstream
        package dependency. -->
   <ItemGroup>

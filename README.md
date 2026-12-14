@@ -149,8 +149,9 @@ public package, grouped by capability, with the reason to add each one.
 
 Package names follow capability boundaries: neutral contracts and runtimes do not pull provider or host
 dependencies; `.PostgreSql`, `.EntityFrameworkCore`, `.AspNetCore`, and other suffixes make those choices
-explicit. Reference `Elarion` directly in every assembly that needs source generation because analyzer
-assets are not transitive.
+explicit. Reference `Elarion` directly in every assembly that declares modules or handlers: its bundled
+generator also runs where the package arrives through another reference, and the direct reference states the
+dependency where it is used.
 
 <details>
 <summary>Where did the old package table go?</summary>

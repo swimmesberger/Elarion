@@ -167,10 +167,12 @@ assembly only earns its keep when **multiple host projects share the code**. Unt
 and reference.
 
 <Callout type="warn">
-  Whatever assembly declares `[SqlRecord]` types must reference **`Elarion.Sql`** (whose bundled generator emits
-  the mappers and the key statements), not merely depend on a project that does: NuGet analyzer assets are not
-  transitive. If you *do* split the records into their own project, that project needs the reference directly,
-  and the `ElarionSqlSchemaSnapshot` property that turns on the drift check goes into that project too. With EF
+  Whatever assembly declares `[SqlRecord]` types references **`Elarion.Sql`** (whose bundled generator emits
+  the mappers and the key statements) itself, not merely a project that does. The generator would run either way,
+  because NuGet hands the compiler the analyzers of a project's whole restore graph, but the direct reference states
+  the dependency where it is used and stays when the other project changes its references. A build property does not
+  travel with a reference: if you *do* split the records into their own project, the `ElarionSqlSchemaSnapshot`
+  property that turns on the drift check goes into that project. With EF
   Core, the same holds for `Elarion.EntityFrameworkCore` and the assembly that declares
   `[EntityConfiguration]`/`[GenerateDbSets]` types; see [Installation](/docs/getting-started/installation).
 </Callout>

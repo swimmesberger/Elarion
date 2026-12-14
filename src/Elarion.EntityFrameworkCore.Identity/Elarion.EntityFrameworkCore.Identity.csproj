@@ -18,9 +18,9 @@
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
   </ItemGroup>
 
-  <!-- Bundle the Identity model source generator's analyzer into this package. NuGet analyzer assets are not
-       transitive, so the generator lives in the package the annotated assembly (the one declaring
-       [GenerateElarionIdentity] on its DbContext) references directly. ReferenceOutputAssembly=false keeps it
+  <!-- Bundle the Identity model source generator's analyzer into this package. The generator lives in the package
+       that declares the attribute, so the annotated assembly (the one declaring [GenerateElarionIdentity] on its
+       DbContext) gets it with the reference it already has. ReferenceOutputAssembly=false keeps it
        off the runtime surface; PrivateAssets=all keeps it from becoming a downstream package dependency. -->
   <ItemGroup>
     <ProjectReference Include="..\Elarion.EntityFrameworkCore.Identity.Generators\Elarion.EntityFrameworkCore.Identity.Generators.csproj"

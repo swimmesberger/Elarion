@@ -24,8 +24,8 @@
     <ProjectReference Include="..\Elarion.Paging\Elarion.Paging.csproj"/>
   </ItemGroup>
 
-  <!-- Bundle the EF Core source generator's analyzer into this marker package. NuGet analyzer assets
-       are not transitive, so shipping the generator inside the package that a configuration assembly
+  <!-- Bundle the EF Core source generator's analyzer into this marker package. Shipping the generator
+       inside the package that a configuration assembly
        already references (the [EntityConfiguration] marker package) makes the marker reference
        self-sufficient: any assembly that declares [EntityConfiguration]/[GenerateDbSets] types emits its
        manifest without a separate analyzer package. ReferenceOutputAssembly=false keeps the generator off
