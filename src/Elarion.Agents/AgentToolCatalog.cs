@@ -28,8 +28,12 @@ public sealed record AgentTool {
     /// <summary>Whether the operation is a previewable command (<see cref="IPreviewableRequest"/>).</summary>
     public bool IsPreviewable { get; init; }
 
-    /// <summary>The codes of the failures the operation declares as decisions the person makes (<c>[RequiresDecision]</c>).</summary>
-    public IReadOnlyList<string> DecisionCodes { get; init; } = [];
+    /// <summary>
+    /// The failures the operation declares as decisions the person makes (<c>[RequiresDecision]</c>), by code, with their
+    /// options' wire names and whether each item is decided on its own.
+    /// </summary>
+    public IReadOnlyDictionary<string, DecisionContract> Decisions { get; init; } =
+        new Dictionary<string, DecisionContract>(StringComparer.Ordinal);
 }
 
 /// <summary>
@@ -91,7 +95,9 @@ public sealed class AgentToolCatalog {
                 InputSchema = RpcMcpInputSchema.Build(_json.GetTypeInfo(route.RequestType), metadata?.Parameters ?? []),
                 IsQuery = typeof(IQuery).IsAssignableFrom(route.RequestType),
                 IsPreviewable = typeof(IPreviewableRequest).IsAssignableFrom(route.RequestType),
-                DecisionCodes = route.Errors?.Where(static e => e.Decision is not null).Select(static e => e.Code).ToArray() ?? []
+                Decisions = route.Errors?.Where(static e => e.Decision is not null)
+                    .ToDictionary(static e => e.Code, static e => e.Decision!, StringComparer.Ordinal)
+                    ?? new Dictionary<string, DecisionContract>(StringComparer.Ordinal)
             });
         }
 

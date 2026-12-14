@@ -224,6 +224,8 @@ public sealed class CopilotAgentRuntime : IAgentRuntime, IAsyncDisposable {
 
         if (turn.Skills.Count > 0)
             available.Add("builtin:skill");
+        if (turn.Agent.AsksQuestions)
+            available.Add("builtin:ask_user");
 
         options.Model = $"{ProviderName}/{turn.Model.Name}";
         options.GitHub = new SessionGitHubOptions { Capi = new CapiSessionOptions { Enabled = false } };
@@ -254,6 +256,12 @@ public sealed class CopilotAgentRuntime : IAgentRuntime, IAsyncDisposable {
             : new SessionSkillOptions { Enabled = false };
         options.Permissions = new SessionPermissionOptions { OnRequest = binding.OnPermissionAsync };
         options.Events = new SessionEventOptions { Streaming = true, OnEvent = binding.OnEvent };
+        // Questions are input_required interrupts (ADR-0211): ask_user's choices and its form, and a remote MCP
+        // server's elicitation, all wait for the next run's resume. Without them the elicitation handler declines.
+        options.Interaction = new SessionInteractionOptions {
+            OnUserInputRequest = turn.Agent.AsksQuestions ? binding.OnUserInputAsync : null,
+            OnElicitationRequest = binding.OnElicitationAsync
+        };
         options.State = new SessionStateOptions {
             CreateSessionFsProvider = session => new AgentSessionFsProvider(_store, session.SessionId)
         };
@@ -276,7 +284,7 @@ public sealed class CopilotAgentRuntime : IAgentRuntime, IAsyncDisposable {
                 text.Append(name).Append('=').Append(value).Append(';');
         }
 
-        return text.Append('|').AppendJoin(',', turn.Skills).ToString();
+        return text.Append('|').AppendJoin(',', turn.Skills).Append('|').Append(turn.Agent.AsksQuestions).ToString();
     }
 
     private CopilotClientOptions ClientOptions() {

@@ -29,6 +29,8 @@
     <PackageReference Include="OpenFeature.Hosting"/>
     <!-- Test-only: validates written workbooks against the Open XML schema and inspects their cells (ADR-0108). -->
     <PackageReference Include="DocumentFormat.OpenXml"/>
+    <!-- The official AG-UI client drives the agent run endpoint in the interop tests (ADR-0211). -->
+    <PackageReference Include="AGUI.Client"/>
   </ItemGroup>
   <ItemGroup>
     <!-- Migration-runner test scripts: the runner discovers embedded .sql resources, scoped per scenario

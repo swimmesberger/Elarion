@@ -29,9 +29,16 @@ public sealed class AgentsOptions {
     public TimeSpan ModelListCacheDuration { get; set; } = TimeSpan.FromMinutes(1);
 
     /// <summary>
-    /// How long an approval waits for the user before it answers that no one is available (ADR-0207 decision 8).
+    /// How long an interrupt (an approval, a decision, a question) stays open for the user (ADR-0211): its
+    /// <c>expiresAt</c> is this long after it opened, and a turn whose interrupt expires is cancelled.
     /// </summary>
-    public TimeSpan ApprovalTimeout { get; set; } = TimeSpan.FromMinutes(10);
+    public TimeSpan InterruptTimeout { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// How many turns of one user may be open at once, running or waiting for the user, across their sessions on this
+    /// node (ADR-0211); a turn beyond it is refused with <c>agents.too_many_turns</c>.
+    /// </summary>
+    public int MaxTurnsPerUser { get; set; } = 5;
 
     /// <summary>
     /// The text every agent's system prompt starts with, before the agent's instructions (ADR-0207 decision 7).

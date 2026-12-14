@@ -26,6 +26,12 @@ public sealed record AgentDefinition {
 
     /// <summary>The model, or <see langword="null"/> for <see cref="AgentsOptions.DefaultModel"/>.</summary>
     public string? Model { get; init; }
+
+    /// <summary>
+    /// Whether the model may ask the user questions (the runtime's <c>ask_user</c>, and a remote MCP server's
+    /// elicitation), each an <c>input_required</c> interrupt (ADR-0211). On by default.
+    /// </summary>
+    public bool AsksQuestions { get; init; } = true;
 }
 
 /// <summary>
@@ -64,6 +70,7 @@ public sealed class AgentDefinitionBuilder {
     private readonly List<string> _skills = [];
     private string _instructions = "";
     private string? _model;
+    private bool _asksQuestions = true;
 
     internal AgentDefinitionBuilder(string name) {
         _name = name;
@@ -145,6 +152,16 @@ public sealed class AgentDefinitionBuilder {
         return this;
     }
 
+    /// <summary>
+    /// Keeps the model from asking the user questions: no <c>ask_user</c> tool, and a remote MCP server's elicitation
+    /// is declined (ADR-0211).
+    /// </summary>
+    /// <returns>The builder.</returns>
+    public AgentDefinitionBuilder WithoutQuestions() {
+        _asksQuestions = false;
+        return this;
+    }
+
     internal AgentDefinition Build() {
         return new AgentDefinition {
             Name = _name,
@@ -156,7 +173,8 @@ public sealed class AgentDefinitionBuilder {
             McpTools = _mcpTools.ToDictionary(static pair => pair.Key,
                 static IReadOnlyList<string> (pair) => pair.Value.ToArray(), StringComparer.Ordinal),
             Skills = _skills.ToArray(),
-            Model = _model
+            Model = _model,
+            AsksQuestions = _asksQuestions
         };
     }
 }

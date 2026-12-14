@@ -8,6 +8,8 @@ status: draft
 
 - Status: Proposed
 - Date: 2026-12-13
+- Amended by: [ADR-0211](0211-the-agent-turn-speaks-ag-ui.md) (the turn speaks AG-UI: the streamed turn, the
+  approval answer and an expired approval are decided there)
 - Related: [ADR-0017](0017-dependency-light-core.md), [ADR-0034](0034-abstractions-holds-contracts-not-implementations.md),
   [ADR-0152](0152-one-composition-entry-and-generation-on-reference.md), [ADR-0045](0045-handler-action-audit-trail.md),
   [spec 0058](../../specs/0058-agents.md)
@@ -64,7 +66,7 @@ takes them as given. Ten choices followed from them.
    a command asks; a previewable command runs as a preview first and the approval carries the outcome, the commit then
    sends its fingerprint; a `[RequiresDecision]` failure is answered by the person, never by the model. An approval
    stays open until answered, the turn is aborted (pending approvals are dropped), or the timeout (10 minutes) answers
-   that no one is available. A remote MCP server's tools ask through the same broker.
+   that no one is available. (ADR-0211: approvals are interrupts, and an expired one cancels the turn.) A remote MCP server's tools ask through the same broker.
 9. **Model limits come from configuration, then from the endpoint.** A limit configured for a model name wins;
    otherwise the endpoint's `GET /v1/models` entry, when it carries one (`context_length`, `max_input_tokens`,
    `max_output_tokens`, `max_tokens`); otherwise the runtime's defaults. The list is read at run time and cached
@@ -87,7 +89,8 @@ overflows a store's key column, and a truncated id, which can collide.
 The agent's own operations (`agents.sessions.create`, `agents.sessions.list`, `agents.sessions.delete`,
 `agents.models.list`, `agents.approvals.answer`, and the streamed turn `RunAgentTurn`) are a module, `Agents`, in
 `Elarion.Agents`: a host that references the package composes it, and its handlers run in the pipeline like any
-other. The turn is an `IStreamHandler`, which the host maps over SSE.
+other. The turn is an `IStreamHandler`, which the host maps over SSE. (ADR-0211 replaces the streamed turn and
+`agents.approvals.answer` with one AG-UI run endpoint.)
 
 ## Consequences
 

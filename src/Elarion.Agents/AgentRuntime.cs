@@ -8,13 +8,15 @@ namespace Elarion.Agents;
 
 /// <summary>
 /// The agent runtime (ADR-0207): runs one turn of a session's loop (model requests, tool calls, compaction) and
-/// streams its items. <c>Elarion.Agents.Copilot</c> implements it over the Copilot runtime.
+/// emits its items, which a run turns into AG-UI events (ADR-0211). <c>Elarion.Agents.Copilot</c> implements it over the Copilot runtime.
 /// </summary>
 /// <remarks>
 /// A runtime keeps a session's state in the registered <see cref="IAgentSessionStore"/>, so a fresh runtime, after a
 /// crash or on another node, resumes a session from the store alone. It calls the application's operations only
-/// through <see cref="AgentTurn.CallToolAsync"/>, which applies the approval policy and runs as the turn's user, and
-/// asks before a remote MCP server's tool through <see cref="AgentTurn.ApproveMcpCallAsync"/>.
+/// through <see cref="AgentTurn.CallToolAsync"/>, which applies the approval policy and runs as the turn's user, asks
+/// before a remote MCP server's tool through <see cref="AgentTurn.ApproveMcpCallAsync"/>, and asks the user a question
+/// through <see cref="AgentTurn.AskAsync"/>. Before a model message's tool calls run, it emits
+/// <see cref="AgentToolCallsRequested"/> with their ids.
 /// </remarks>
 public interface IAgentRuntime {
     /// <summary>
@@ -22,7 +24,8 @@ public interface IAgentRuntime {
     /// ended, after emitting <see cref="AgentTurnEnded"/> or <see cref="AgentTurnFailed"/>.
     /// </summary>
     /// <param name="turn">The turn.</param>
-    /// <param name="ct">Cancelled when the turn's consumer goes away; the runtime then aborts the turn.</param>
+    /// <param name="ct">Cancelled when the turn is cancelled (its consumer went away, its interrupts expired, or the host
+    /// stops); the runtime then aborts the turn.</param>
     Task RunTurnAsync(AgentTurn turn, CancellationToken ct);
 
     /// <summary>Forgets a session the store is about to delete: closes it, if the runtime holds it.</summary>
@@ -136,7 +139,7 @@ public sealed class AgentTurn {
     /// <param name="toolName">The tool's name, as the model called it.</param>
     /// <param name="arguments">The model's arguments, a JSON object.</param>
     /// <param name="toolCallId">The runtime's id of the tool call.</param>
-    /// <param name="ct">Cancelled when the turn is aborted; a pending approval is then dropped.</param>
+    /// <param name="ct">Cancelled when the turn is cancelled; an open interrupt is then dropped.</param>
     public Task<AgentToolReply> CallToolAsync(string toolName, JsonElement arguments, string toolCallId,
         CancellationToken ct) {
         return _host.CallToolAsync(this, toolName, arguments, toolCallId, ct);
@@ -155,36 +158,43 @@ public sealed class AgentTurn {
         string toolCallId, CancellationToken ct) {
         return _host.ApproveMcpCallAsync(this, server, toolName, arguments, toolCallId, ct);
     }
+
+    /// <summary>
+    /// Asks the user a question (ADR-0211): emits <see cref="AgentQuestionAsked"/>, which ends the run with an
+    /// <c>input_required</c> interrupt, and waits for the next run's resume.
+    /// </summary>
+    /// <param name="questionId">The runtime's id of the request, which becomes the interrupt's id.</param>
+    /// <param name="message">The question.</param>
+    /// <param name="responseSchema">A JSON Schema object the answer conforms to.</param>
+    /// <param name="toolCallId">The tool call that asks, or <see langword="null"/> when the runtime does not say.</param>
+    /// <param name="ct">Cancelled when the turn is cancelled.</param>
+    /// <returns>The answer, or a cancellation when the user dismissed the question.</returns>
+    public Task<AgentResumeAnswer> AskAsync(string questionId, string message, JsonElement responseSchema,
+        string? toolCallId, CancellationToken ct) {
+        return _host.AskQuestionAsync(this, questionId, message, responseSchema, toolCallId, ct);
+    }
 }
 
 /// <summary>
-/// The node-wide part of running turns: the runtime, the approval broker and policy, the catalogue and the invoker,
-/// and which sessions have a turn running.
+/// The node-wide part of running a turn's tools: the runtime, the interrupt broker and the approval policy, the
+/// invoker, and how long an interrupt stays open.
 /// </summary>
 public sealed class AgentTurnHost(
     IAgentRuntime runtime,
-    AgentApprovalBroker approvals,
+    AgentInterruptBroker interrupts,
     IAgentApprovalPolicy policy,
     AgentToolInvoker invoker,
     AgentsOptions options,
     TimeProvider time) {
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _running = new(StringComparer.Ordinal);
+    // A decision answered, then another declared decision of the same call: the bound keeps a handler that asks forever
+    // from holding the turn.
+    private const int MaxDecisionsPerCall = 8;
 
     internal IAgentRuntime Runtime => runtime;
 
-    internal AgentApprovalBroker Approvals => approvals;
+    internal AgentInterruptBroker Interrupts => interrupts;
 
-    internal bool IsRunning(string sessionId) {
-        return _running.ContainsKey(sessionId);
-    }
-
-    internal bool TryBegin(string sessionId) {
-        return _running.TryAdd(sessionId, 0);
-    }
-
-    internal void End(string sessionId) {
-        _running.TryRemove(sessionId, out _);
-    }
+    internal TimeProvider Time => time;
 
     internal async Task<AgentToolReply> CallToolAsync(AgentTurn turn, string toolName, JsonElement arguments,
         string toolCallId, CancellationToken ct) {
@@ -201,14 +211,15 @@ public sealed class AgentTurnHost(
             Agent = turn.Agent, User = turn.User, ToolName = tool.Name, Arguments = arguments, Tool = tool
         });
 
+        var decisions = new JsonArray();
         var effectiveArguments = arguments;
         if (mode is AgentApprovalMode.Ask or AgentApprovalMode.PreviewFirst) {
             JsonElement? preview = null;
             if (mode is AgentApprovalMode.PreviewFirst && tool.IsPreviewable) {
-                var previewReply = await invoker.InvokeAsync(tool, WithMember(arguments, "preview", true), turn.User,
-                    call with { ToolCallId = toolCallId + ":preview" }, ct).ConfigureAwait(false);
+                var previewReply = await InvokeDecidingAsync(turn, tool, WithMember(arguments, "preview", true),
+                    call with { ToolCallId = toolCallId + ":preview" }, decisions, ct).ConfigureAwait(false);
                 if (!previewReply.Succeeded)
-                    return Finish(turn, tool, toolCallId, arguments, previewReply);
+                    return Finish(turn, toolCallId, previewReply);
 
                 preview = previewReply.Data;
                 if (preview is { ValueKind: JsonValueKind.Object } outcome &&
@@ -217,14 +228,16 @@ public sealed class AgentTurnHost(
                     effectiveArguments = WithMember(arguments, "previewFingerprint", fingerprint.GetString()!);
             }
 
-            var answer = await AskAsync(turn, tool.Name, tool.Operation, arguments, preview, toolCallId, ct)
+            var answer = await AskApprovalAsync(turn, tool.Name, tool.Operation, arguments, preview, toolCallId, ct)
                 .ConfigureAwait(false);
             if (answer.Outcome is not AgentApprovalOutcome.Approved)
-                return Finish(turn, tool, toolCallId, arguments, Refusal(answer));
+                return Finish(turn, toolCallId, Refusal(answer));
         }
 
-        var reply = await invoker.InvokeAsync(tool, effectiveArguments, turn.User, call, ct).ConfigureAwait(false);
-        return Finish(turn, tool, toolCallId, arguments, reply);
+        if (decisions.Count > 0)
+            effectiveArguments = WithMember(effectiveArguments, "decisions", decisions.DeepClone());
+        var reply = await InvokeDecidingAsync(turn, tool, effectiveArguments, call, decisions, ct).ConfigureAwait(false);
+        return Finish(turn, toolCallId, reply);
     }
 
     internal async Task<AgentApprovalAnswer> ApproveMcpCallAsync(AgentTurn turn, string server, string toolName,
@@ -235,42 +248,97 @@ public sealed class AgentTurnHost(
         if (mode is AgentApprovalMode.RunWithoutAsking)
             return new AgentApprovalAnswer(AgentApprovalOutcome.Approved);
 
-        return await AskAsync(turn, toolName, null, arguments, null, toolCallId, ct).ConfigureAwait(false);
+        return await AskApprovalAsync(turn, toolName, null, arguments, null, toolCallId, ct).ConfigureAwait(false);
     }
 
-    private async Task<AgentApprovalAnswer> AskAsync(AgentTurn turn, string tool, string? operation,
-        JsonElement arguments, JsonElement? preview, string toolCallId, CancellationToken ct) {
-        var wait = approvals.WaitAsync(turn.Session.Id, toolCallId, options.ApprovalTimeout, ct);
-        turn.Emit(new AgentApprovalRequested {
-            ToolCallId = toolCallId, Tool = tool, Operation = operation, Arguments = arguments.Clone(), Preview = preview,
-            ExpiresAt = time.GetUtcNow() + options.ApprovalTimeout
+    internal async Task<AgentResumeAnswer> AskQuestionAsync(AgentTurn turn, string questionId, string message,
+        JsonElement responseSchema, string? toolCallId, CancellationToken ct) {
+        var wait = interrupts.WaitAsync(turn.Session.Id, questionId, ct);
+        turn.Emit(new AgentQuestionAsked {
+            InterruptId = questionId, ToolCallId = toolCallId, Message = message, ResponseSchema = responseSchema.Clone(),
+            ExpiresAt = time.GetUtcNow() + options.InterruptTimeout
         });
         return await wait.ConfigureAwait(false);
     }
 
-    private static AgentToolReply Refusal(AgentApprovalAnswer answer) {
-        return answer.Outcome is AgentApprovalOutcome.Declined
-            ? AgentToolReply.Error("approval.declined",
-                "The user declined this call; nothing ran." +
-                (answer.Reason is { Length: > 0 } reason ? $" Their reason: {reason}" : ""))
-            : AgentToolReply.Error("approval.unavailable",
-                "The call needed the user's approval and nobody answered in time; nothing ran.");
+    private async Task<AgentApprovalAnswer> AskApprovalAsync(AgentTurn turn, string tool, string? operation,
+        JsonElement arguments, JsonElement? preview, string toolCallId, CancellationToken ct) {
+        // The waiter is registered before the item is emitted, so a resume never finds the interrupt missing.
+        var wait = interrupts.WaitAsync(turn.Session.Id, toolCallId, ct);
+        turn.Emit(new AgentApprovalRequested {
+            InterruptId = toolCallId, ToolCallId = toolCallId, Tool = tool, Operation = operation,
+            Arguments = arguments.Clone(), Preview = preview, ExpiresAt = time.GetUtcNow() + options.InterruptTimeout
+        });
+        var answer = await wait.ConfigureAwait(false);
+        // The run checked the payload (ADR-0211): {approved, reason?}, no editedArgs.
+        if (!answer.Resolved)
+            return new AgentApprovalAnswer(AgentApprovalOutcome.Declined, "The user dismissed the approval.");
+        var payload = answer.Payload!.Value;
+        var approved = payload.TryGetProperty("approved", out var value) && value.ValueKind is JsonValueKind.True;
+        var reason = payload.TryGetProperty("reason", out var text) && text.ValueKind is JsonValueKind.String
+            ? text.GetString()
+            : null;
+        return new AgentApprovalAnswer(approved ? AgentApprovalOutcome.Approved : AgentApprovalOutcome.Declined, reason);
     }
 
-    private static AgentToolReply Finish(AgentTurn turn, AgentTool tool, string toolCallId, JsonElement arguments,
-        AgentToolReply reply) {
-        if (!reply.Succeeded && reply.ErrorCode is { } code && tool.DecisionCodes.Contains(code, StringComparer.Ordinal)) {
-            // A decision is the person's (ADR-0207 decision 8): the user is told, the model is not given the options.
+    // A declared decision is the person's (ADR-0207 decision 8, ADR-0211): the call waits for the user's choice, then
+    // runs again as the user with it. The model reads only the outcome, never the options.
+    private async Task<AgentToolReply> InvokeDecidingAsync(AgentTurn turn, AgentTool tool, JsonElement arguments,
+        AgentCall call, JsonArray decisions, CancellationToken ct) {
+        var reply = await invoker.InvokeAsync(tool, arguments, turn.User, call, ct).ConfigureAwait(false);
+        for (var round = 1; round <= MaxDecisionsPerCall; round++) {
+            if (reply.Succeeded || reply.ErrorCode is not { } code || !tool.Decisions.TryGetValue(code, out var contract))
+                return reply;
+
+            var interruptId = $"decision:{call.ToolCallId}:{round}";
+            var wait = interrupts.WaitAsync(turn.Session.Id, interruptId, ct);
             turn.Emit(new AgentDecisionRequired {
-                ToolCallId = toolCallId, Operation = tool.Operation, Code = code, Message = Message(reply),
-                Arguments = arguments.Clone(), Data = reply.Data
+                InterruptId = interruptId, ToolCallId = BaseToolCallId(call.ToolCallId), Operation = tool.Operation,
+                Code = code, Message = Message(reply), Arguments = arguments.Clone(), Data = reply.Data,
+                Options = contract.Options, PerItem = contract.PerItem,
+                ExpiresAt = time.GetUtcNow() + options.InterruptTimeout
             });
-            reply = AgentToolReply.Error("decision.required",
-                "This needs a decision only the user may make; it was shown to them. Tell them, and do not decide it " +
-                "or call the operation again yourself.") with { ErrorCode = code };
+            var answer = await wait.ConfigureAwait(false);
+            if (!answer.Resolved)
+                return AgentToolReply.Error("decision.declined",
+                    "The operation needed a decision only the user may make, and they chose not to make it; nothing ran.");
+
+            foreach (var decided in DecisionAnswers(code, answer.Payload!.Value))
+                decisions.Add(decided);
+            arguments = WithMember(arguments, "decisions", decisions.DeepClone());
+            reply = await invoker.InvokeAsync(tool, arguments, turn.User,
+                call with { ToolCallId = $"{call.ToolCallId}:decided:{round}" }, ct).ConfigureAwait(false);
         }
 
-        turn.Emit(new AgentToolCallFinished { ToolCallId = toolCallId, Succeeded = reply.Succeeded, ErrorCode = reply.ErrorCode });
+        return reply;
+    }
+
+    // The payload the run checked: {option} for the whole request, {answers:[{item, option}]} per item.
+    private static IEnumerable<JsonNode> DecisionAnswers(string code, JsonElement payload) {
+        if (payload.TryGetProperty("option", out var option))
+            yield return new JsonObject { ["code"] = code, ["option"] = option.GetString() };
+        if (payload.TryGetProperty("answers", out var answers))
+            foreach (var answer in answers.EnumerateArray())
+                yield return new JsonObject {
+                    ["code"] = code, ["item"] = answer.GetProperty("item").GetString(),
+                    ["option"] = answer.GetProperty("option").GetString()
+                };
+    }
+
+    private static string BaseToolCallId(string toolCallId) {
+        return toolCallId.EndsWith(":preview", StringComparison.Ordinal) ? toolCallId[..^":preview".Length] : toolCallId;
+    }
+
+    private static AgentToolReply Refusal(AgentApprovalAnswer answer) {
+        return AgentToolReply.Error("approval.declined",
+            "The user declined this call; nothing ran." +
+            (answer.Reason is { Length: > 0 } reason ? $" Their reason: {reason}" : ""));
+    }
+
+    private static AgentToolReply Finish(AgentTurn turn, string toolCallId, AgentToolReply reply) {
+        turn.Emit(new AgentToolCallFinished {
+            ToolCallId = toolCallId, Succeeded = reply.Succeeded, ErrorCode = reply.ErrorCode, Content = reply.Text
+        });
         return reply;
     }
 

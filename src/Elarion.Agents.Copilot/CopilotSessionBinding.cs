@@ -1,7 +1,10 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Microsoft.Copilot;
 using Microsoft.Copilot.Rpc;
+using UIElicitationResponseAction = Microsoft.Copilot.Rpc.UIElicitationResponseAction;
 
 namespace Elarion.Agents.Copilot;
 
@@ -55,6 +58,12 @@ internal sealed class CopilotSessionBinding {
                     _lastMessageId = message.MessageId;
                 }
 
+                // The message's tool calls, before they run: a run waiting for the user ends once each of them is
+                // finished or waits (FR-022), a signal, not a timing window.
+                if (message.ToolRequests is { Length: > 0 } requests)
+                    turn?.Emit(new AgentToolCallsRequested {
+                        ToolCallIds = requests.Select(static request => request.ToolCallId).ToArray()
+                    });
                 break;
             case AssistantUsageEvent { Data: { } usage }:
                 turn?.Emit(new AgentUsage {
@@ -73,7 +82,9 @@ internal sealed class CopilotSessionBinding {
             case ToolExecutionCompleteEvent { Data: { } complete } when _mcpCalls.TryRemove(complete.ToolCallId, out _):
                 turn?.Emit(new AgentToolCallFinished {
                     ToolCallId = complete.ToolCallId, Succeeded = complete.Success,
-                    ErrorCode = complete.Success ? null : "mcp.failed"
+                    ErrorCode = complete.Success ? null : "mcp.failed",
+                    // What the model received: the server's result, or the runtime's error.
+                    Content = complete.Result?.Content ?? complete.Error?.Message
                 });
                 break;
             case SessionIdleEvent:
@@ -100,7 +111,7 @@ internal sealed class CopilotSessionBinding {
                         AgentApprovalOutcome.Declined => PermissionDecision.Reject(answer.Reason is { Length: > 0 } reason
                             ? $"The user declined this call; nothing ran. Their reason: {reason}"
                             : "The user declined this call; nothing ran."),
-                        _ => PermissionDecision.UserNotAvailable()
+                        _ => PermissionDecision.Reject("The user declined this call; nothing ran.")
                     };
                 }
                 catch (OperationCanceledException) {
@@ -115,9 +126,60 @@ internal sealed class CopilotSessionBinding {
         }
     }
 
+    // ask_user's question with choices (ADR-0211): an input_required interrupt whose answer is one string, one of the
+    // choices unless free text is allowed.
+    public async Task<UserInputResponse> OnUserInputAsync(UserInputRequest request, UserInputInvocation invocation) {
+        if (Current is not { } turn)
+            return new UserInputResponse { Answer = "", WasFreeform = true };
+
+        var answer = new JsonObject { ["type"] = "string" };
+        if (request.Choices is { Count: > 0 } choices)
+            answer[request.AllowFreeform is false ? "enum" : "examples"] =
+                new JsonArray([.. choices.Select(static choice => (JsonNode)choice)]);
+        var schema = new JsonObject {
+            ["type"] = "object", ["properties"] = new JsonObject { ["answer"] = answer },
+            ["required"] = new JsonArray("answer")
+        };
+        var resume = await turn.AskAsync(request.RequestId ?? Guid.CreateVersion7().ToString("N"),
+            request.Question ?? "", Element(schema), null, _turnCancellation).ConfigureAwait(false);
+        var text = resume is { Resolved: true, Payload: { } payload } && payload.TryGetProperty("answer", out var value) &&
+                   value.ValueKind is JsonValueKind.String
+            ? value.GetString()!
+            : "";
+        return new UserInputResponse {
+            Answer = text, WasFreeform = request.Choices is not { Count: > 0 } || !request.Choices.Contains(text)
+        };
+    }
+
+    // ask_user's form variant and a remote MCP server's elicitation: the runtime's form schema is the interrupt's
+    // response schema as it is, in the runtime's vocabulary (ADR-0211). An agent without questions declines.
+    public async Task<ElicitationResult> OnElicitationAsync(ElicitationContext context) {
+        if (Current is not { } turn || !turn.Agent.AsksQuestions || context.RequestedSchema is null)
+            return new ElicitationResult { Action = UIElicitationResponseAction.Decline };
+
+        var schema = JsonSerializer.SerializeToElement(context.RequestedSchema, CopilotBindingJson.Default.ElicitationSchema);
+        var resume = await turn.AskAsync(context.RequestId ?? Guid.CreateVersion7().ToString("N"), context.Message ?? "",
+            schema, null, _turnCancellation).ConfigureAwait(false);
+        if (resume is not { Resolved: true, Payload: { } payload })
+            return new ElicitationResult { Action = UIElicitationResponseAction.Cancel };
+
+        var content = new Dictionary<string, object>(StringComparer.Ordinal);
+        foreach (var property in payload.EnumerateObject())
+            content[property.Name] = property.Value.Clone();
+        return new ElicitationResult { Action = UIElicitationResponseAction.Accept, Content = content };
+    }
+
+    private static JsonElement Element(JsonObject node) {
+        using var document = JsonDocument.Parse(node.ToJsonString());
+        return document.RootElement.Clone();
+    }
+
     private static TaskCompletionSource Completed() {
         var completed = new TaskCompletionSource();
         completed.SetResult();
         return completed;
     }
 }
+
+[JsonSerializable(typeof(ElicitationSchema))]
+internal sealed partial class CopilotBindingJson : JsonSerializerContext;

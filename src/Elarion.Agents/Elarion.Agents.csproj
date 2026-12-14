@@ -14,6 +14,11 @@
     <ProjectReference Include="..\Elarion.Validation\Elarion.Validation.csproj"/>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The agent run's wire is AG-UI 1.0 (ADR-0211): its types and source-generated serializer context, nothing else. -->
+    <PackageReference Include="AGUI.Abstractions"/>
+  </ItemGroup>
+
   <!-- The package declares the Agents module (its operations), so the Elarion generator runs on it, as on any module
        assembly. A package consumer gets the generator from the Elarion package; inside the repository it is a project
        reference, and the build file that makes the generation properties visible is imported below. -->
