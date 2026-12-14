@@ -71,11 +71,13 @@ jobs:
     # in memory, called through its handlers and over HTTP; spec 0055), its missing-port test, its requirements test,
     # which lists what a host gives the module in its README, and its schema test, which writes the module's schema; its UI package generates its client from
     # that schema with the repository's client generator and type-checks against the repository's contribution kit
-    # (spec 0051). The elarion-ui-package template's UI package does the same from that schema (spec 0062).
+    # (spec 0051). The elarion-ui-package template's UI package does the same from that schema (spec 0062). Then the
+    # module is packed with its built UI package and referenced from a web host, whose build copies the UI package into
+    # a web application that installs and type-checks it (spec 0063).
     name: Module template
     needs: dotnet
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
 
@@ -176,6 +178,87 @@ jobs:
             @tanstack/react-query@^5.108.6 react@^19.3.0 @types/react@^19.3.0 zod@^4.6.5 "${{ runner.temp }}"/swimmesberger-elarion-*.tgz
           npm run build
           test -f src/generated/vocabulary.ts
+
+      - name: Pack the module with its UI package and reference it from a host
+        run: |
+          # ADR-0215, spec 0063: the module's NuGet package carries its built UI package as static web assets; a web host
+          # that references the package copies it into its web application, which installs the copy by path and builds
+          # its routes into its own route tree, with one copy of the router's and React's types.
+          cd "${{ runner.temp }}/module/web"
+          npm run build
+          cd "${{ runner.temp }}/module"
+          dotnet pack --configuration Release -p:Version=1.4.0 --output "${{ runner.temp }}/suite-feed"
+          unzip -p "${{ runner.temp }}/suite-feed/Contoso.TimeTracking.1.4.0.nupkg" staticwebassets/elarion-ui/package.json \
+            | jq -e '.version == "1.4.0" and .elarion.module == "TimeTracking" and (has("devDependencies") | not)'
+          unzip -l "${{ runner.temp }}/suite-feed/Contoso.TimeTracking.1.4.0.nupkg" | grep -q 'staticwebassets/elarion-ui/dist/index.js'
+
+          mkdir -p "${{ runner.temp }}/app/web/src" && cd "${{ runner.temp }}/app"
+          dotnet new web --name Contoso.Host --output Host
+          cat > nuget.config <<EOF
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="build" value="${{ runner.temp }}/feed" />
+              <add key="suite" value="${{ runner.temp }}/suite-feed" />
+              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+            </packageSources>
+            <packageSourceMapping>
+              <packageSource key="build"><package pattern="Elarion" /><package pattern="Elarion.*" /></packageSource>
+              <packageSource key="suite"><package pattern="Contoso.*" /></packageSource>
+              <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+            </packageSourceMapping>
+          </configuration>
+          EOF
+          elarion_version=$(ls "${{ runner.temp }}"/feed/Elarion.AspNetCore.[0-9]*.nupkg | sed -E 's/.*Elarion\.AspNetCore\.(.*)\.nupkg/\1/')
+          dotnet add Host package Contoso.TimeTracking --version 1.4.0
+          dotnet add Host package Elarion.AspNetCore --version "$elarion_version"
+          sed -i 's#</TargetFramework>#</TargetFramework><ElarionUiPackagesDirectory>../web/.elarion/ui-packages/</ElarionUiPackagesDirectory>#' \
+            Host/Contoso.Host.csproj
+          dotnet build Host --configuration Release
+          test -f web/.elarion/ui-packages/Contoso.TimeTracking/dist/index.js
+          # The host serves none of it.
+          if grep -q elarion-ui Host/obj/Release/net11.0/staticwebassets.build.json; then
+            echo "The host serves the module's UI package." && exit 1
+          fi
+
+          cd web
+          cat > package.json <<'EOF'
+          {
+            "name": "contoso-web",
+            "private": true,
+            "type": "module",
+            "dependencies": {
+              "@contoso/time-tracking": "file:.elarion/ui-packages/Contoso.TimeTracking"
+            }
+          }
+          EOF
+          cat > tsconfig.json <<'EOF'
+          {
+            "compilerOptions": {
+              "target": "ES2022", "module": "preserve", "moduleResolution": "bundler", "jsx": "react-jsx",
+              "strict": true, "noEmit": true, "types": []
+            },
+            "include": ["src"]
+          }
+          EOF
+          cat > src/app.ts <<'EOF'
+          import { createRootRoute, createRouter } from "@tanstack/react-router"
+          import { createContributionRegistry, createStaticCapabilities } from "@swimmesberger/elarion-contributions"
+          import { moduleMounts } from "@swimmesberger/elarion-contributions/tanstack-router"
+          import { manifest, Modules, routes } from "@contoso/time-tracking"
+
+          const rootRoute = createRootRoute()
+          export const router = createRouter({ routeTree: rootRoute.addChildren([...routes(rootRoute, "hours")]) })
+          export const registry = createContributionRegistry([manifest], createStaticCapabilities(), { mounts: moduleMounts(router) })
+          export const name: "TimeTracking" = Modules.TimeTracking
+          EOF
+          # The template writes the Elarion version into the peer range; this build's npm packages carry the repository's
+          # own version until a release sets both, so the peers are installed explicitly.
+          npm install --legacy-peer-deps typescript@^6.0.3 @tanstack/react-router@^1.170.39 react@^19.3.0 \
+            @types/react@^19.3.0 zod@^4.6.5 "${{ runner.temp }}"/swimmesberger-elarion-contributions-*.tgz
+          npx tsc -p tsconfig.json
+          node -e 'import("@contoso/time-tracking").then(m => { if (m.manifest.name !== "TimeTracking") process.exit(1) })'
 
   aot:
     name: NativeAOT sample
