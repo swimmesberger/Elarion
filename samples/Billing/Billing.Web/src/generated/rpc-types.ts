@@ -128,6 +128,7 @@ export interface RpcMethods {
     result: {
     invoices: {
       id: string
+      clientId: string
       number: string
       amountCents: number
       currency: string

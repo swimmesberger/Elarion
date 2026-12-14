@@ -17,10 +17,10 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "npm run gen:rpc && tsc -p tsconfig.json",
+    "typecheck": "npm run gen:rpc && tsc --noEmit -p tsconfig.json",
     "test": "npm run typecheck",
-    "gen:rpc": "elarion-client-generator --schema ../rpc-schema.json --out src/generated --source-label \"TimeTracking module (rpc-schema.json)\""
+    "gen:rpc": "elarion-client-generator --schema rpc-schema.json --out src/generated --source-label \"TimeTracking module (rpc-schema.json)\""
   },
   "peerDependencies": {
     "@swimmesberger/elarion-contributions": ">=0.1.0",

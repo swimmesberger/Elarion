@@ -15,8 +15,7 @@ an application references the packages; inside the sample they build from source
 | `src/Acme.TimeTracking.Contract` | The contract assembly (`[assembly: ModuleContracts("TimeTracking")]`): the requests and responses, the declared errors, the `TimeBooked` integration event, and the `[RequiredPort]` `IBookingTargets`, the one thing the application must implement. It depends on `Elarion.Abstractions` alone. |
 | `src/Acme.TimeTracking` | The implementation: the module class, its handlers on the SQL tier, its migration stream in schema `time_tracking`, and its JSON context. Only the module class is public. |
 | `tests/Acme.TimeTracking.Tests` | The install tests: a reference host composes the module with a stub port and checks that it migrates in its own stream, books, lists, refuses what it must, and that a host without the port refuses to start. |
-| `rpc-schema.json` | The module's operations alone (`--module TimeTracking`), the input of the UI package's client. |
-| `web/` | The UI package `@acme/time-tracking`: its manifest, its route factory, its pages, the book-time sheet, its labels and its own generated client. |
+| `web/` | The UI package `@acme/time-tracking`: its manifest, its route factory, its pages, the book-time sheet, its labels, and `rpc-schema.json`, the module's operations alone, from which the build generates its own client. |
 
 ## The backend
 
@@ -71,7 +70,7 @@ After a change to an operation, regenerate the module's schema and client:
 dotnet build samples/Billing/Billing.Api
 dotnet run --project src/Elarion.AspNetCore.SchemaGeneration.Tool -- \
   --assembly samples/Billing/Billing.Api/bin/Debug/net11.0/Billing.Api.dll \
-  --output samples/Billing/suite/time-tracking/rpc-schema.json --module TimeTracking
+  --output samples/Billing/rpc-schema.json --ui-package samples/Billing/suite/time-tracking/web
 npm --prefix samples/Billing/suite/time-tracking/web run gen:rpc
 ```
 

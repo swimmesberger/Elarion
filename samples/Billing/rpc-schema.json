@@ -520,6 +520,10 @@
                   "type": "string",
                   "format": "uuid"
                 },
+                "clientId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
                 "number": {
                   "type": "string"
                 },
@@ -539,6 +543,7 @@
               },
               "required": [
                 "id",
+                "clientId",
                 "number",
                 "amountCents",
                 "currency",
