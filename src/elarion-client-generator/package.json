@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
-    "elarion-client-generator": "dist/cli.js"
+    "elarion-client-generator": "elarion-client-generator.js"
   },
   "exports": {
     ".": {
@@ -15,6 +15,7 @@
   },
   "files": [
     "dist",
+    "elarion-client-generator.js",
     "README.md"
   ],
   "scripts": {
