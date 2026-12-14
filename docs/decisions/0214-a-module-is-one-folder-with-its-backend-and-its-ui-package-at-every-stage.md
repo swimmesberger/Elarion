@@ -15,6 +15,8 @@ status: draft
   by their marker too; decision 6: a page gets its params as typed props from its route),
   [ADR-0201](0201-a-packaged-module-s-navigation-follows-where-the-application-mounts-it.md) (decision 5: the shell
   contract's navigation resolves a link into a module against its mount)
+- Amended by: [ADR-0215](0215-a-packaged-module-carries-its-ui-package-in-its-nuget-package.md) (stage 4: the UI package
+  travels in the module's NuGet package)
 - Related: [ADR-0002](0002-cross-module-communication.md) (`[ModuleContract]`, `ELMOD002`),
   [ADR-0007](0007-data-is-platform-module-as-plugin.md) (the shared data layer),
   [ADR-0014](0014-cross-assembly-generator-composition.md) and

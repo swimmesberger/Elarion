@@ -15,6 +15,7 @@ status: draft
   [ADR-0152](0152-one-composition-entry-and-generation-on-reference.md)
 - Amends: ADR-0214, decision 4 (stage 4: how the UI package is published), and
   [Packaged modules](../packaged-modules.md), section 8.1
+- Implemented by: [spec 0063](../../specs/0063-packaged-module-ui-in-nuget.md)
 
 ## Context
 
@@ -57,34 +58,43 @@ spike on SDK 11.0.100 (2026-12-14) established what that standard gives a module
 ## Decision
 
 1. **A packaged module's NuGet package carries its built UI package as static web assets.** The module's
-   implementation project (the one a host references, `Acme.TimeTracking`) gets the files of its UI package under
-   the asset path `elarion-ui/`: `package.json`, `rpc-schema.json` and `dist/` (the built JavaScript and its
-   declarations, the published shape of ADR-0214, stage 4). Elarion's `buildTransitive/Elarion.targets`, which every
-   module project already imports through the `Elarion` package, does this for an `ElarionUiPackage` item, the item
-   that already names a UI package to the schema export (spec 0062): it adds the static web assets SDK's behavior to
-   the project and links the files as `Content` under `wwwroot/elarion-ui/`. The UI package's source stays where
-   ADR-0214 puts it, in `web/`; nothing is copied into the module project.
-2. **The packed `package.json` carries the NuGet package's version.** Packing writes `$(PackageVersion)` into the
-   packed copy, as `Elarion.Templates` writes its version into the packed `template.json`. The UI package has no
-   version of its own to keep in step.
-3. **The application's host copies each referenced module's UI package into the web application.** Elarion's targets
-   in the host read the `StaticWebAsset` items whose source is a package and whose path starts with `elarion-ui/`
-   (primary assets only) and copy them, by their item identity, to
-   `$(ElarionUiPackagesDirectory)<package name>/`. The host names that folder once, inside the web application
+   implementation project (the one a host references, `Acme.TimeTracking`) declares the static web assets SDK,
+   `<Sdk Name="Microsoft.NET.Sdk.StaticWebAssets" />`, as a Razor class library does, and names its UI package with an
+   `ElarionUiPackage` item, the item that already names a UI package to the schema export (spec 0062). Elarion's
+   `buildTransitive/Elarion.targets`, which every module project imports through the `Elarion` package, then links the
+   UI package's `package.json`, `rpc-schema.json` and `dist/` (the built JavaScript and its declarations, the published
+   shape of ADR-0214, stage 4) as `Content` under `wwwroot/elarion-ui/`, and `dotnet pack` packs them in the SDK's
+   layout. The UI package's source stays where ADR-0214 puts it, in `web/`; nothing is copied into the module project.
+   A package cannot add an SDK to the project that references it, so the SDK line is the module's; a library that names
+   a UI package without it fails its build and is told what to add. In a host, which is no library, `ElarionUiPackage`
+   keeps its meaning of spec 0062.
+2. **The packed `package.json` is the published shape.** Packing writes `$(PackageVersion)` into it, as
+   `Elarion.Templates` writes its version into the packed `template.json`, so the UI package has no version of its own
+   to keep in step, and leaves out `scripts` and `devDependencies`, which belong to the source tree: npm installs the
+   development dependencies of a package it links by path, and theirs point at paths that only resolve in the suite.
+   A pack whose build took nothing from `dist/` fails: the package would carry a `package.json` without its code.
+3. **The application's host copies each referenced module's UI package into the web application.**
+   `Elarion.AspNetCore`'s `buildTransitive/Elarion.AspNetCore.targets` reads, after the SDK has resolved the package
+   assets, the `StaticWebAsset` items whose source is a package and whose path starts with `elarion-ui/`, and copies
+   them to `$(ElarionUiPackagesDirectory)<PackageId>/`. The host names that folder once, inside the web application
    (`<ElarionUiPackagesDirectory>../Billing.Web/.elarion/ui-packages/</ElarionUiPackagesDirectory>`), and the folder is
-   git-ignored. Inside the web application's folder tree, the copied package resolves React, the router and Elarion's
-   npm packages from the web application's own `node_modules`, as the npm workspace requires (ADR-0199).
-   The copy runs in the host's build. `dotnet msbuild -restore -t:ElarionUiPackages` runs it alone, for a pipeline
-   that builds the web application before the host.
-4. **The web application depends on the copy by path.** `"@acme/time-tracking": "file:.elarion/ui-packages/@acme/time-tracking"`
-   in its `package.json`. From there nothing changes: the Vite plugin finds the package among the dependencies by its
-   marker, the application registers its route factory with one line (ADR-0165), and Tailwind scans it. The host's
-   build warns when it copies a UI package the web application does not declare (an application may use a module's
-   backend alone), and fails when the web application declares a package in that folder that no referenced module
-   carries.
-5. **The copied UI packages are neither served nor published by the host.** Elarion's targets remove them from the
-   host's static web assets after copying, so `MapStaticAssets` does not serve `/_content/<PackageId>/elarion-ui/…`
-   and `dotnet publish` does not copy them. They are build input of the web application, not content of the host.
+   git-ignored. It is named after the NuGet package, which the asset carries, so MSBuild reads no JSON; a host
+   references a package once. Inside the web application's folder tree, the copy resolves React, the router and
+   Elarion's npm packages from the web application's own `node_modules`, as the npm workspace requires (ADR-0199). The
+   folder is the build's: it deletes files the packages no longer carry, and refuses, deleting nothing, a folder that
+   holds files it did not copy (it marks its own with a file). The copy runs in the host's build;
+   `dotnet msbuild -restore -t:ElarionUiPackages` runs it alone, for a pipeline that builds the web application first.
+4. **The web application depends on the copy by path.**
+   `"@acme/time-tracking": "file:.elarion/ui-packages/Acme.TimeTracking"` in its `package.json`. From there nothing
+   changes: the Vite plugin finds the package among the dependencies by its marker, the application registers its
+   route factory with one line (ADR-0165), and Tailwind scans it. A package the web application declares and no
+   referenced module carries any longer is deleted from the folder, so npm fails on it; a module whose UI package the
+   web application does not declare is the application's choice (it may use the backend alone).
+5. **The UI packages are neither served nor published by the host.** The host's build file removes every asset under
+   `elarion-ui/` that is not the host's own from its static web assets, with its endpoints, before the SDK compresses
+   them and writes its manifests, whether the module is referenced as a package or as a project. `MapStaticAssets` does
+   not serve `/_content/<PackageId>/elarion-ui/…`, and `dotnet publish` does not copy them. They are build input of the
+   web application, not content of the host.
 6. **The schema export checks a copied UI package.** A copied package's `rpc-schema.json` is the schema its client was
    generated from. When the host generates its schema (`ElarionGenerateSchema`), it exports the module's schema and
    compares it with the copy's, operations, their requests and results, their requirements and the vocabulary, but
@@ -92,8 +102,8 @@ spike on SDK 11.0.100 (2026-12-14) established what that standard gives a module
    module and the first operation that differs. For an application module's UI package, which the application owns,
    the export keeps writing the schema (spec 0062); for a copied one, which it does not own, it checks.
 7. **Project references stay workspace members.** At stages 1 to 3 (ADR-0214) the module's UI package is a member of
-   the npm workspace, referenced by path, with its sources and hot reload. Decisions 3 to 6 apply to modules a host
-   references as packages; a module referenced as a project is never copied.
+   the npm workspace, referenced by path, with its sources and hot reload. Decisions 3, 4 and 6 apply to modules a host
+   references as packages; a module referenced as a project is never copied, and decision 5 holds for it too.
 8. **npm stays possible, not required.** A suite may also publish the same built package to an npm registry, for a
    frontend that has no Elarion host to copy it. Elarion's tools do not depend on it.
 
@@ -105,15 +115,16 @@ spike on SDK 11.0.100 (2026-12-14) established what that standard gives a module
 - The host's build runs before the web application's `npm ci`. In an Elarion application both live in one
   repository and the web application already uses the host's schema, so the order is a step in the pipeline, not a
   new coupling; a pipeline that builds the web application first runs `ElarionUiPackages` alone.
-- npm records a `file:` dependency without a version or an integrity hash. The integrity is NuGet's: the package
-  hash in `packages.lock.json` when the application locks its NuGet dependencies, and the asset hashes in the static
-  web asset manifest.
+- npm records a `file:` dependency with the version its `package.json` carries, the NuGet package's, but without an
+  integrity hash. The integrity is NuGet's: the package hash in `packages.lock.json` when the application locks its
+  NuGet dependencies, and the asset hashes in the static web asset manifest.
 - The UI package's peer dependencies are still resolved by npm, from the web application's own lockfile. NuGet does
   not pin React or the router; the copied `package.json` states the ranges it accepts.
 - Packing a module needs its UI package built first. The suite's pipeline builds the npm side before `dotnet pack`.
 - The packaging follows a .NET standard that tools and people know: the layout, the manifest and the MSBuild items are
-  the SDK's. What Elarion adds is small: the link of `web/` into the assets, the version stamp, the copy into the web
-  application, the removal from the served assets, and the schema check.
+  the SDK's. What Elarion adds is small: the link of `web/` into the assets, the published `package.json` (an inline
+  task, since MSBuild has no JSON reader), the copy into the web application, the removal from the served assets, and
+  the schema check. The module's project adds one SDK line and one item.
 - Static web assets are meant to be served; this use reads them at build time and then removes them from what the
   host serves. If a later SDK makes that removal hard, decision 5 is the part to revisit, not the carrier.
 
@@ -138,17 +149,24 @@ spike on SDK 11.0.100 (2026-12-14) established what that standard gives a module
   its modules at build time (ADR-0032); loading a module's code at run time from the host is the run-time
   composition Elarion does not do.
 
-## Before acceptance
+## Implementation
 
-1. A module project with an `ElarionUiPackage` item packs `elarion-ui/package.json`, `rpc-schema.json` and `dist/**`
-   with their folders kept, and the packed `package.json` carries the package version.
-2. A host referencing the package copies them into `$(ElarionUiPackagesDirectory)`, and the web application builds
-   with the copy as a `file:` dependency, one copy of React and of the router's types.
-3. After the copy, `MapStaticAssets` serves nothing under `/_content/<PackageId>/elarion-ui/`, and `dotnet publish`
-   output has none of the files.
+[Spec 0063](../../specs/0063-packaged-module-ui-in-nuget.md) implements decisions 1 to 7. What the spike left open is
+now tested (`OperationSchemaGenerationToolTests`, and the `Module template` job in CI, which packs a module created
+from `dotnet new elarion-module --ui`, references it from a host created with `dotnet new web` and type-checks the
+copy in a web application):
+
+1. A module project packs `elarion-ui/package.json`, `rpc-schema.json` and `dist/**` with their folders kept, and no
+   content files; the packed `package.json` carries the package version, without `scripts` and `devDependencies`.
+2. A host referencing the package copies them into `$(ElarionUiPackagesDirectory)<PackageId>/`, and a web application
+   builds with the copy as a `file:` dependency, one copy of React and of the router's types.
+3. After the copy, the host's static web assets hold nothing under `elarion-ui/`, so `MapStaticAssets` serves none of
+   it and `dotnet publish` copies none of it.
 4. A copied package whose `rpc-schema.json` differs from the host's export of its module fails the host's build and
-   names the operation.
+   names the operation, writing no schema.
 5. A `ProjectReference` to the module copies nothing.
+
+Not built: decision 8, publishing the same package to npm.
 
 ## References
 
