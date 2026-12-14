@@ -105,6 +105,149 @@ public sealed class OperationSchemaGenerationToolTests {
             .Should().Equal("other.ping");
     }
 
+    // ADR-0214: each UI package's module schema is written from the host's one run.
+    [Fact]
+    public async Task Tool_ExportsEachUiPackageModuleInOneRun() {
+        var root = FindRepositoryRoot();
+        var projectDirectory = await CreateFixtureApplicationAsync(root, null);
+        var build = await RunDotnetAsync(projectDirectory, "build", "--configuration", TestConfiguration, "--nologo");
+        build.ExitCode.Should().Be(0, build.ToString());
+
+        var assemblyPath = Path.Combine(projectDirectory, "bin", TestConfiguration, CurrentTargetFramework, "FixtureApp.dll");
+        var schemaPath = Path.Combine(projectDirectory, "rpc-schema.json");
+        var fileListPath = Path.Combine(projectDirectory, "obj", "schema-files.txt");
+        var sampleFolder = WriteUiPackage(projectDirectory, "sample-web", MarkerFor("Sample"));
+        var otherFolder = WriteUiPackage(projectDirectory, "other-web", MarkerFor("Other"));
+
+        var result = await RunDotnetAsync(
+            projectDirectory,
+            GetToolPath(root),
+            "--assembly",
+            assemblyPath,
+            "--output",
+            schemaPath,
+            "--file-list",
+            fileListPath,
+            "--ui-package",
+            sampleFolder,
+            "--ui-package",
+            otherFolder);
+
+        result.ExitCode.Should().Be(0, result.ToString());
+        MethodsOf(schemaPath).Should().Equal("other.ping", "sample.ping");
+        MethodsOf(Path.Combine(sampleFolder, "rpc-schema.json")).Should().Equal("sample.ping");
+        MethodsOf(Path.Combine(otherFolder, "rpc-schema.json")).Should().Equal("other.ping");
+        using (var other = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(otherFolder, "rpc-schema.json"))))
+            other.RootElement.GetProperty("module").GetString().Should().Be("Other");
+        File.ReadAllBytes(Path.Combine(sampleFolder, "rpc-schema.json"))[0].Should().Be((byte)'{', "the schema is UTF-8 without a BOM");
+        File.ReadAllLines(fileListPath).Should().Equal(
+            schemaPath,
+            Path.Combine(sampleFolder, "rpc-schema.json"),
+            Path.Combine(otherFolder, "rpc-schema.json"));
+        result.StandardOutput.Should().Contain($"{Path.Combine(sampleFolder, "rpc-schema.json")} (1 operations)")
+            .And.Contain($"{schemaPath} (2 operations)");
+    }
+
+    [Fact]
+    public async Task Tool_FailsForUiPackageOfModuleWithoutOperations() {
+        var root = FindRepositoryRoot();
+        var projectDirectory = await CreateFixtureApplicationAsync(root, null);
+        var build = await RunDotnetAsync(projectDirectory, "build", "--configuration", TestConfiguration, "--nologo");
+        build.ExitCode.Should().Be(0, build.ToString());
+
+        var assemblyPath = Path.Combine(projectDirectory, "bin", TestConfiguration, CurrentTargetFramework, "FixtureApp.dll");
+        var folder = WriteUiPackage(projectDirectory, "missing-web", MarkerFor("Missing"));
+
+        var result = await RunDotnetAsync(
+            projectDirectory,
+            GetToolPath(root),
+            "--assembly",
+            assemblyPath,
+            "--output",
+            Path.Combine(projectDirectory, "rpc-schema.json"),
+            "--ui-package",
+            folder);
+
+        result.ExitCode.Should().Be(1, result.ToString());
+        result.StandardError.Should().Contain("error ELARIONRPCGEN").And.Contain(folder).And.Contain("module 'Missing'");
+        File.Exists(Path.Combine(folder, "rpc-schema.json")).Should().BeFalse();
+    }
+
+    // The markers are read before the host is loaded, so these runs need no built application.
+    [Theory]
+    [InlineData(null, "has no package.json")]
+    [InlineData("{ \"name\": ", "is not valid JSON")]
+    [InlineData("{ \"name\": \"@app/sample\" }", "has no marker naming its module")]
+    [InlineData("{ \"elarion\": { \"module\": 3 } }", "has no marker naming its module")]
+    public async Task Tool_FailsForUiPackageWithoutMarker(string? packageJson, string reason) {
+        var root = FindRepositoryRoot();
+        var directory = Path.Combine(Path.GetTempPath(), $"elarion-ui-package-{Guid.NewGuid():N}");
+        var folder = WriteUiPackage(directory, "web", packageJson);
+
+        var result = await RunDotnetAsync(
+            directory,
+            GetToolPath(root),
+            "--assembly",
+            Path.Combine(directory, "NotBuilt.dll"),
+            "--output",
+            Path.Combine(directory, "rpc-schema.json"),
+            "--ui-package",
+            folder);
+
+        result.ExitCode.Should().Be(1, result.ToString());
+        result.StandardError.Should().Contain("error ELARIONRPCGEN").And.Contain(folder).And.Contain(reason);
+    }
+
+    [Fact]
+    public async Task Tool_FailsForTwoUiPackagesOfOneModule() {
+        var root = FindRepositoryRoot();
+        var directory = Path.Combine(Path.GetTempPath(), $"elarion-ui-package-{Guid.NewGuid():N}");
+        var first = WriteUiPackage(directory, "first", MarkerFor("Sample"));
+        var second = WriteUiPackage(directory, "second", MarkerFor("Sample"));
+
+        var result = await RunDotnetAsync(
+            directory,
+            GetToolPath(root),
+            "--assembly",
+            Path.Combine(directory, "NotBuilt.dll"),
+            "--output",
+            Path.Combine(directory, "rpc-schema.json"),
+            "--ui-package",
+            first,
+            "--ui-package",
+            second);
+
+        result.ExitCode.Should().Be(1, result.ToString());
+        result.StandardError.Should().Contain(first).And.Contain(second).And.Contain("module 'Sample'");
+    }
+
+    [Fact]
+    public async Task Tool_RejectsUiPackageWithoutFolder() {
+        var root = FindRepositoryRoot();
+
+        var result = await RunDotnetAsync(
+            root,
+            GetToolPath(root),
+            "--assembly",
+            "App.dll",
+            "--output",
+            "rpc-schema.json",
+            "--ui-package");
+
+        result.ExitCode.Should().Be(2, result.ToString());
+        result.StandardError.Should().Contain("Missing value for option '--ui-package'");
+    }
+
+    [Fact]
+    public async Task Tool_HelpDocumentsUiPackage() {
+        var root = FindRepositoryRoot();
+
+        var result = await RunDotnetAsync(root, GetToolPath(root), "--help");
+
+        result.ExitCode.Should().Be(0, result.ToString());
+        result.StandardOutput.Should().Contain("--ui-package <folder>");
+    }
+
     [Fact]
     public async Task BuildTarget_GeneratesSchemaDuringBuild() {
         var root = FindRepositoryRoot();
@@ -117,7 +260,48 @@ public sealed class OperationSchemaGenerationToolTests {
         File.ReadAllText(Path.Combine(projectDirectory, "rpc-schema.json")).Should().Contain("\"sample.ping\"");
     }
 
-    private static async Task<string> CreateFixtureApplicationAsync(string root, PackedPackage? package) {
+    // FR-003: an item names a UI package by its package.json or by its folder.
+    [Fact]
+    public async Task BuildTarget_WritesUiPackageSchemasDuringBuild() {
+        var root = FindRepositoryRoot();
+        var package = await PackSchemaGenerationPackageAsync(root);
+        var projectDirectory = await CreateFixtureApplicationAsync(
+            root,
+            package,
+            """
+            <ElarionUiPackage Include="sample-web/package.json" />
+            <ElarionUiPackage Include="other-web/" />
+            """);
+        var sampleFolder = WriteUiPackage(projectDirectory, "sample-web", MarkerFor("Sample"));
+        var otherFolder = WriteUiPackage(projectDirectory, "other-web", MarkerFor("Other"));
+
+        var result = await RunDotnetAsync(projectDirectory, "build", "--configuration", TestConfiguration, "--nologo");
+
+        result.ExitCode.Should().Be(0, result.ToString());
+        MethodsOf(Path.Combine(projectDirectory, "rpc-schema.json")).Should().Equal("other.ping", "sample.ping");
+        MethodsOf(Path.Combine(sampleFolder, "rpc-schema.json")).Should().Equal("sample.ping");
+        MethodsOf(Path.Combine(otherFolder, "rpc-schema.json")).Should().Equal("other.ping");
+    }
+
+    private static string MarkerFor(string module) {
+        return $$"""{ "name": "@app/{{module.ToLowerInvariant()}}", "private": true, "elarion": { "module": "{{module}}" } }""";
+    }
+
+    // A UI package folder, with the given package.json or none.
+    private static string WriteUiPackage(string directory, string name, string? packageJson) {
+        var folder = Path.Combine(directory, name);
+        Directory.CreateDirectory(folder);
+        if (packageJson is not null) File.WriteAllText(Path.Combine(folder, "package.json"), packageJson);
+
+        return folder;
+    }
+
+    private static IReadOnlyList<string> MethodsOf(string schemaPath) {
+        using var schema = System.Text.Json.JsonDocument.Parse(File.ReadAllText(schemaPath));
+        return schema.RootElement.GetProperty("methods").EnumerateObject().Select(static m => m.Name).ToList();
+    }
+
+    private static async Task<string> CreateFixtureApplicationAsync(string root, PackedPackage? package, string? items = null) {
         var projectDirectory = Path.Combine(Path.GetTempPath(), $"elarion-schema-fixture-{Guid.NewGuid():N}");
         Directory.CreateDirectory(projectDirectory);
 
@@ -143,6 +327,7 @@ public sealed class OperationSchemaGenerationToolTests {
                           <ItemGroup>
                             <ProjectReference Include="{{Path.Combine(root, "src", "Elarion.AspNetCore", "Elarion.AspNetCore.csproj")}}" />
                             {{packageReference}}
+                            {{items}}
                           </ItemGroup>
                         </Project>
                         """;

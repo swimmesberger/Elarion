@@ -33,9 +33,24 @@
            Text="Elarion schema generation did not produce any documents."/>
   </Target>
 
+  <!-- An ElarionUiPackage item names a UI package by its package.json or its folder; the tool writes that module's
+       schema to <folder>/rpc-schema.json in the same run as the host's (ADR-0214). -->
+  <Target Name="_ElarionResolveUiPackages">
+    <ItemGroup>
+      <_ElarionUiPackageFolder Include="$([System.IO.Path]::GetDirectoryName('%(ElarionUiPackage.FullPath)'))"
+                               Condition="'%(ElarionUiPackage.Filename)%(ElarionUiPackage.Extension)' == 'package.json'"/>
+      <_ElarionUiPackageFolder Include="$([System.IO.Path]::TrimEndingDirectorySeparator('%(ElarionUiPackage.FullPath)'))"
+                               Condition="'%(ElarionUiPackage.Filename)%(ElarionUiPackage.Extension)' != 'package.json'"/>
+      <!-- No Include: inside a target this sets the metadata of every item already in the list. -->
+      <_ElarionUiPackageFolder Manifest="%(Identity)$([System.IO.Path]::DirectorySeparatorChar)package.json"
+                               Schema="%(Identity)$([System.IO.Path]::DirectorySeparatorChar)rpc-schema.json"/>
+    </ItemGroup>
+  </Target>
+
   <Target Name="GenerateElarionSchema"
-          Inputs="$(TargetPath)"
-          Outputs="$(_ElarionSchemaOutputPath)">
+          DependsOnTargets="_ElarionResolveUiPackages"
+          Inputs="$(TargetPath);@(_ElarionUiPackageFolder->'%(Manifest)')"
+          Outputs="$(_ElarionSchemaOutputPath);@(_ElarionUiPackageFolder->'%(Schema)')">
     <Error Condition="'$(ElarionGenerateSchema)' != 'true'"
            Text="Elarion schema generation is disabled. Add '&lt;ElarionGenerateSchema&gt;true&lt;/ElarionGenerateSchema&gt;' to the project."/>
     <Error Condition="'$(TargetFrameworkIdentifier)' != '.NETCoreApp'"
@@ -46,7 +61,8 @@
            Text="Application assembly '$(TargetPath)' does not exist. Build the application before generating the Elarion JSON-RPC schema."/>
 
     <PropertyGroup>
-      <_ElarionSchemaCommand>dotnet "$(_ElarionSchemaToolPath)" --assembly "$(TargetPath)" --output "$(_ElarionSchemaOutputPath)" --file-list "$(_ElarionSchemaCache)" --project "$(MSBuildProjectName)" --framework "$(TargetFrameworkMoniker)" --environment "$(ElarionSchemaEnvironment)" $(ElarionSchemaGenerationOptions)$(_ElarionSchemaApplicationArguments)</_ElarionSchemaCommand>
+      <_ElarionSchemaUiPackageArguments Condition="'@(_ElarionUiPackageFolder)' != ''">@(_ElarionUiPackageFolder->'--ui-package &quot;%(Identity)&quot;', ' ')</_ElarionSchemaUiPackageArguments>
+      <_ElarionSchemaCommand>dotnet "$(_ElarionSchemaToolPath)" --assembly "$(TargetPath)" --output "$(_ElarionSchemaOutputPath)" --file-list "$(_ElarionSchemaCache)" --project "$(MSBuildProjectName)" --framework "$(TargetFrameworkMoniker)" --environment "$(ElarionSchemaEnvironment)" $(_ElarionSchemaUiPackageArguments) $(ElarionSchemaGenerationOptions)$(_ElarionSchemaApplicationArguments)</_ElarionSchemaCommand>
     </PropertyGroup>
 
     <Message Importance="high" Text="%0AGenerateElarionSchema:"/>

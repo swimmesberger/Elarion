@@ -34,6 +34,8 @@ internal static class Program {
         var assemblyPath = Path.GetFullPath(options.AssemblyPath);
         var outputPath = Path.GetFullPath(options.OutputPath);
         var fileListPath = options.FileListPath is null ? null : Path.GetFullPath(options.FileListPath);
+        // Read before the host is loaded: a folder without its marker fails without starting the application.
+        var uiPackages = UiPackage.ReadAll(options.UiPackages);
 
         if (!File.Exists(assemblyPath))
             throw new FileNotFoundException($"Application assembly '{assemblyPath}' does not exist.", assemblyPath);
@@ -46,32 +48,53 @@ internal static class Program {
 
         using var environment = SchemaGenerationEnvironment.Apply(options.EnvironmentName, outputPath);
         using var loader = new ApplicationHostLoader(assemblyPath);
-        var count = 0;
+        var written = new List<(string Path, int Count)>(1 + uiPackages.Count);
         await loader.RunAsync(options.ApplicationArguments, async host => {
             var services = host.Services;
             // The vocabulary and the handler types are the host's (OperationSchemaExporter reads them from its
             // services); the prefix is read here, where the ASP.NET endpoints are known (ADR-0161), and the module
             // filter is the caller's (ADR-0162).
-            var exportOptions = new OperationSchemaExportOptions {
-                Prefix = OperationPrefix(services),
+            var prefix = OperationPrefix(services);
+            var schemaJson = OperationSchemaExporter.Generate(services, new OperationSchemaExportOptions {
+                Prefix = prefix,
                 Module = options.Module
-            };
-
-            var schemaJson = OperationSchemaExporter.Generate(services, exportOptions);
-            // Generate resolved the dispatcher already; it is a singleton, so this is the same instance.
-            count = services.GetRequiredService<HandlerDispatcher>().RoutesFor(Elarion.Abstractions.HandlerTransports.Rpc)
-                .Count(route => options.Module is null || route.Client?.Module == options.Module);
+            });
             await File.WriteAllTextAsync(outputPath, schemaJson, new UTF8Encoding(false));
+            written.Add((outputPath, CountOperations(services, options.Module)));
+
+            // Each UI package's module schema comes from the same host, so the application starts once (ADR-0214).
+            foreach (var package in uiPackages) {
+                string packageJson;
+                try {
+                    packageJson = OperationSchemaExporter.Generate(services, new OperationSchemaExportOptions {
+                        Prefix = prefix,
+                        Module = package.Module
+                    });
+                }
+                catch (InvalidOperationException ex) {
+                    throw new InvalidOperationException($"UI package '{package.Folder}': {ex.Message}", ex);
+                }
+
+                await File.WriteAllTextAsync(package.SchemaPath, packageJson, new UTF8Encoding(false));
+                written.Add((package.SchemaPath, CountOperations(services, package.Module)));
+            }
         });
 
         if (fileListPath is not null) {
             var fileListDirectory = Path.GetDirectoryName(fileListPath);
             if (!string.IsNullOrWhiteSpace(fileListDirectory)) Directory.CreateDirectory(fileListDirectory);
 
-            await File.WriteAllTextAsync(fileListPath, outputPath + Environment.NewLine, Encoding.UTF8);
+            await File.WriteAllLinesAsync(fileListPath, written.Select(static file => file.Path), Encoding.UTF8);
         }
 
-        Console.WriteLine($"Elarion operation schema written to {outputPath} ({count} operations)");
+        foreach (var (path, count) in written)
+            Console.WriteLine($"Elarion operation schema written to {path} ({count} operations)");
+    }
+
+    // Generate resolved the dispatcher already; it is a singleton, so this is the same instance.
+    private static int CountOperations(IServiceProvider services, string? module) {
+        return services.GetRequiredService<HandlerDispatcher>().RoutesFor(Elarion.Abstractions.HandlerTransports.Rpc)
+            .Count(route => module is null || route.Client?.Module == module);
     }
 
     /// <summary>
