@@ -1,31 +1,31 @@
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Threading.Channels;
+using AGUI.Abstractions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Results;
 using Elarion.Abstractions.Agents;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.MultiTenancy;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 
 namespace Elarion.Agents;
 
 /// <summary>
-/// The signed-in user's agent sessions (ADR-0207): open, list, delete, run a turn, answer an approval. Every call
-/// checks first that the session belongs to the user and the tenant; another user's session is not found.
+/// The signed-in user's agent sessions (ADR-0207, ADR-0211): open, list, read, delete, and run them over AG-UI. Every
+/// call checks first that the session belongs to the user and the tenant; another user's session is not found.
 /// </summary>
 /// <remarks>The <c>agents.*</c> operations call it; an application may inject it in its own handlers.</remarks>
 public sealed class AgentSessions(
     IAgentSessionStore store,
     AgentTurnHost host,
+    AgentRuns runs,
     AgentToolCatalog catalog,
     AgentModelCatalog models,
     AgentsOptions options,
     ICurrentUser user,
     AgentCaller caller,
     TimeProvider time,
-    ILogger<AgentSessions> logger,
     ITenantContext? tenant = null,
     IHostEnvironment? environment = null) {
     /// <summary>The error code of a session that does not exist or is not the caller's.</summary>
@@ -37,11 +37,19 @@ public sealed class AgentSessions(
     /// <summary>The error code of a turn sent while the session's previous turn still runs.</summary>
     public const string TurnRunning = "agents.turn_running";
 
-    /// <summary>The error code of an approval that does not wait (answered, expired, or its turn ended).</summary>
-    public const string ApprovalNotFound = "agents.approval_not_found";
-
     /// <summary>The code of a session refused because its agent's model cannot call tools.</summary>
     public const string ModelWithoutTools = "agents.model_without_tools";
+
+    /// <summary>
+    /// A session's owner asked for an access mode above the most its agent allows (ADR-0212).
+    /// </summary>
+    public const string AccessModeNotAllowed = "agents.access_mode_not_allowed";
+
+    /// <summary>
+    /// A tool call that writes, refused because the session is read-only (ADR-0212); the model reads it as the call's
+    /// error, so it can tell the user rather than retry.
+    /// </summary>
+    public const string NoWriteAccess = "agents.no_write_access";
 
     /// <summary>The agents the application defines.</summary>
     public IReadOnlyCollection<AgentDefinition> Agents => options.Agents.Values;
@@ -65,7 +73,8 @@ public sealed class AgentSessions(
             TenantId = tenant?.TenantId,
             Agent = agent,
             Title = title,
-            CreatedAt = time.GetUtcNow()
+            CreatedAt = time.GetUtcNow(),
+            AccessMode = definition.InitialAccessMode
         };
         await store.CreateAsync(session, ct).ConfigureAwait(false);
         return session;
@@ -92,6 +101,56 @@ public sealed class AgentSessions(
             : AppError.NotFound("There is no such session.", SessionNotFound);
     }
 
+    /// <summary>
+    /// Sets how much the agent may do in one of the signed-in user's sessions (ADR-0212), up to the most its agent
+    /// allows. It applies to the next tool call, also one of a turn that is running or waits on an approval.
+    /// </summary>
+    /// <param name="sessionId">The session.</param>
+    /// <param name="accessMode">The mode.</param>
+    /// <param name="ct">A cancellation token.</param>
+    public async ValueTask<Result<AgentSession>> SetAccessModeAsync(string sessionId, AgentAccessMode accessMode,
+        CancellationToken ct) {
+        var found = await GetAsync(sessionId, ct).ConfigureAwait(false);
+        if (!found.IsSuccess)
+            return found.Error;
+        var session = found.Value!;
+        var highest = MaxAccessMode(session.Agent);
+        if (!Enum.IsDefined(accessMode) || accessMode > highest)
+            return AppError.Forbidden(
+                $"Agent '{session.Agent}' allows at most {Name(highest)}; a session cannot be set to {Name(accessMode)}.",
+                AccessModeNotAllowed);
+
+        await store.SetAccessModeAsync(sessionId, accessMode, ct).ConfigureAwait(false);
+        return session with { AccessMode = accessMode };
+    }
+
+    /// <summary>The most a session with the agent may be allowed; read-only for an agent no longer defined.</summary>
+    /// <param name="agent">The agent's name.</param>
+    public AgentAccessMode MaxAccessMode(string agent) {
+        return options.Agents.TryGetValue(agent, out var definition) ? definition.MaxAccessMode : AgentAccessMode.ReadOnly;
+    }
+
+    /// <summary>
+    /// The mode a session's calls go by: the lower of the mode its owner chose and the most its agent allows now. An
+    /// application that lowers an agent's ceiling lowers every stored session with it (ADR-0212).
+    /// </summary>
+    /// <param name="session">The session.</param>
+    public AgentAccessMode EffectiveAccessMode(AgentSession session) {
+        return Bounded(session.AccessMode, MaxAccessMode(session.Agent));
+    }
+
+    internal static AgentAccessMode Bounded(AgentAccessMode chosen, AgentAccessMode ceiling) {
+        return chosen <= ceiling ? chosen : ceiling;
+    }
+
+    private static string Name(AgentAccessMode mode) {
+        return mode switch {
+            AgentAccessMode.ReadOnly => "read-only",
+            AgentAccessMode.ReadWrite => "read/write",
+            _ => mode.ToString()
+        };
+    }
+
     /// <summary>Deletes one of the signed-in user's sessions and everything the runtime kept for it.</summary>
     /// <param name="sessionId">The session.</param>
     /// <param name="ct">A cancellation token.</param>
@@ -100,58 +159,51 @@ public sealed class AgentSessions(
         if (!found.IsSuccess)
             return found.Error;
 
+        if (runs.Find(sessionId) is { } live)
+            await runs.CancelAsync(live, AgentRuns.ConsumerLeft).ConfigureAwait(false);
         await host.Runtime.ForgetSessionAsync(sessionId, ct).ConfigureAwait(false);
         await store.DeleteAsync(sessionId, ct).ConfigureAwait(false);
         return Unit.Value;
     }
 
-    /// <summary>Answers an approval a turn of one of the signed-in user's sessions waits for.</summary>
+    /// <summary>
+    /// Reads one of the signed-in user's sessions for a client that reloads it (ADR-0211): its transcript as AG-UI
+    /// messages, and the interrupts its turn waits on, which the next run's resume must answer.
+    /// </summary>
     /// <param name="sessionId">The session.</param>
-    /// <param name="toolCallId">The tool call the approval is for.</param>
-    /// <param name="approve">Whether the user approves.</param>
-    /// <param name="reason">The user's reason for declining, or <see langword="null"/>.</param>
     /// <param name="ct">A cancellation token.</param>
-    public async ValueTask<Result<Unit>> AnswerApprovalAsync(string sessionId, string toolCallId, bool approve,
-        string? reason, CancellationToken ct) {
+    public async ValueTask<Result<AgentSessionThread>> ReadAsync(string sessionId, CancellationToken ct) {
         var found = await GetAsync(sessionId, ct).ConfigureAwait(false);
         if (!found.IsSuccess)
             return found.Error;
 
-        var answer = new AgentApprovalAnswer(approve ? AgentApprovalOutcome.Approved : AgentApprovalOutcome.Declined, reason);
-        return host.Approvals.TryAnswer(sessionId, toolCallId, answer)
-            ? Unit.Value
-            : AppError.NotFound(
-                "No approval waits for that tool call on this node: it was answered, it timed out, its turn ended, or " +
-                "the turn runs on another node. A session's turns and the answers to its approvals must reach the " +
-                "same node.", ApprovalNotFound);
+        var messages = await AgentTranscript.ReadAsync(store, sessionId, ct).ConfigureAwait(false);
+        var interrupts = runs.Find(sessionId) is { } live
+            ? runs.OpenInterrupts(live).Select(static open => AgentRunEvents.ToJson(AgentRunEvents.Interrupt(open))).ToArray()
+            : [];
+        return new AgentSessionThread { Session = found.Value!, Messages = messages, Interrupts = interrupts };
     }
 
     /// <summary>
-    /// Runs a turn of one of the signed-in user's sessions and streams its items, ending with exactly one
-    /// <see cref="AgentTurnEnded"/> or <see cref="AgentTurnFailed"/>. Stopping the enumeration aborts the turn and drops
-    /// its pending approvals.
+    /// Runs one of the signed-in user's sessions (ADR-0211): the AG-UI input's thread is the session, and the run
+    /// streams AG-UI events. A run that ends on interrupts leaves its turn parked; the next run resumes it.
     /// </summary>
-    /// <param name="sessionId">The session.</param>
-    /// <param name="message">The user's message.</param>
+    /// <remarks>
+    /// The owner check answers before anything is streamed (FR-010). The server owns the conversation (FR-024): of the
+    /// input only the newest user message's text, on a run that resumes nothing, and the resume are read.
+    /// </remarks>
+    /// <param name="input">The run's input.</param>
     /// <param name="ct">A cancellation token.</param>
-    public async ValueTask<Result<IAsyncEnumerable<AgentTurnItem>>> RunTurnAsync(string sessionId, string message,
-        CancellationToken ct) {
-        var found = await GetAsync(sessionId, ct).ConfigureAwait(false);
+    public async ValueTask<Result<IAsyncEnumerable<BaseEvent>>> RunAsync(RunAgentInput input, CancellationToken ct) {
+        ArgumentNullException.ThrowIfNull(input);
+        var found = await GetAsync(input.ThreadId, ct).ConfigureAwait(false);
         if (!found.IsSuccess)
             return found.Error;
 
         var session = found.Value!;
         if (!options.Agents.TryGetValue(session.Agent, out var agent))
             return AppError.NotFound($"The session's agent '{session.Agent}' is no longer defined.", AgentNotFound);
-        // A running turn refuses the next one here; the session is taken only when the stream is read, so a result
-        // nobody enumerates holds nothing (Stream settles a race between two starts).
-        if (host.IsRunning(sessionId))
-            return AppError.Conflict("The session's previous turn still runs.", TurnRunning);
-
-        var turn = await PrepareAsync(session, agent, message, ct).ConfigureAwait(false);
-        if (turn.Turn.Model.SupportsTools is false)
-            return ModelRefusal(turn.Turn.Model.Name);
-        return Result<IAsyncEnumerable<AgentTurnItem>>.Success(Stream(turn.Turn, turn.Items, sessionId));
+        return Result<IAsyncEnumerable<BaseEvent>>.Success(Run(input, session, agent));
     }
 
     // A model the endpoint says cannot call tools cannot run an agent, whose every tool would go unused: the user learns
@@ -193,7 +245,11 @@ public sealed class AgentSessions(
             Agent = agent,
             Message = message,
             User = principal,
-            Tools = catalog.For(agent),
+            // The second layer of a read-only session (ADR-0212): the model is offered only queries. The first is the
+            // refusal when a call runs, which also covers a turn whose tools were set before the mode changed.
+            Tools = Bounded(session.AccessMode, agent.MaxAccessMode) >= AgentAccessMode.ReadWrite
+                ? catalog.For(agent)
+                : catalog.For(agent).Where(static tool => tool.IsQuery).ToArray(),
             SystemPrompt = AgentPrompt.Compose(options.BasePrompt, agent.Instructions),
             Model = await models.ResolveAsync(agent.Model ?? options.DefaultModel, ct).ConfigureAwait(false),
             Endpoint = new AgentEndpoint {
@@ -208,51 +264,140 @@ public sealed class AgentSessions(
         return (turn, items);
     }
 
-    private async IAsyncEnumerable<AgentTurnItem> Stream(AgentTurn turn, Channel<AgentTurnItem> items, string sessionId,
+    private async IAsyncEnumerable<BaseEvent> Run(RunAgentInput input, AgentSession session, AgentDefinition agent,
         [EnumeratorCancellation] CancellationToken ct = default) {
-        if (!host.TryBegin(sessionId)) {
-            yield return new AgentTurnFailed { Code = TurnRunning, Message = "The session's previous turn still runs." };
-            yield break;
+        var events = new AgentRunEvents(input.ThreadId, input.RunId);
+        yield return events.Started();
+
+        AgentLiveTurn live;
+        AGUIUserMessage? userMessage = null;
+        var live0 = runs.Find(session.Id);
+        if (input.Resume is { Count: > 0 } resume) {
+            var resumed = Resume(live0, resume);
+            if (!resumed.IsSuccess) {
+                yield return events.Error(resumed.Error!.Code!, resumed.Error.Message);
+                yield break;
+            }
+
+            live = resumed.Value!;
+        }
+        else {
+            if (live0 is not null) {
+                yield return runs.OpenInterrupts(live0).Count > 0
+                    ? events.Error(AgentRunErrors.InterruptsPending,
+                        "The thread waits for answers to its interrupts; resume them before sending a message.")
+                    : events.Error(TurnRunning, "The session's previous turn still runs.");
+                yield break;
+            }
+
+            var message = AgentRunInput.Message(input);
+            if (!message.IsSuccess) {
+                yield return events.Error(message.Error!.Code!, message.Error.Message);
+                yield break;
+            }
+
+            var (text, messageId) = message.Value;
+            var prepared = await PrepareAsync(session, agent, text, ct).ConfigureAwait(false);
+            if (prepared.Turn.Model.SupportsTools is false) {
+                var refused = ModelRefusal(prepared.Turn.Model.Name);
+                yield return events.Error(refused.Code!, refused.Message);
+                yield break;
+            }
+
+            var started = runs.Start(prepared.Turn, prepared.Items, OwnerKey());
+            if (!started.IsSuccess) {
+                yield return events.Error(started.Error!.Code!, started.Error.Message);
+                yield break;
+            }
+
+            live = started.Value!;
+            userMessage = new AGUIUserMessage { Id = messageId, Content = new AGUIContent(text) };
         }
 
-        using var abort = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var running = RunAsync(turn, items.Writer, abort.Token);
+        // From here the run reads the turn. It ends when the turn ends, or once every tool call of the model's message
+        // is finished or waits for the user (FR-022); a consumer that leaves before either cancels the turn (FR-012), and
+        // so does a failure, the user's message failing to reach the transcript included: no turn is left without a
+        // reader.
+        var settled = false;
         try {
-            await foreach (var item in items.Reader.ReadAllAsync(ct).ConfigureAwait(false)) {
-                yield return item;
-                if (item.EndsTurn)
+            if (userMessage is not null)
+                await AgentTranscript.AppendAsync(store, session.Id, [userMessage], ct).ConfigureAwait(false);
+
+            var reader = live.Items;
+            var ended = false;
+            while (!ended && await reader.WaitToReadAsync(ct).ConfigureAwait(false)) {
+                while (reader.TryRead(out var item)) {
+                    runs.Track(live, item);
+                    foreach (var e in events.Map(item))
+                        yield return e;
+                    if (item.EndsTurn) {
+                        ended = true;
+                        break;
+                    }
+                }
+
+                await AgentTranscript.AppendAsync(store, session.Id, events.TakeCompleted(), CancellationToken.None)
+                    .ConfigureAwait(false);
+                if (!ended && AgentRuns.Settled(live))
                     break;
+            }
+
+            foreach (var e in events.CloseText())
+                yield return e;
+            await AgentTranscript.AppendAsync(store, session.Id, events.TakeCompleted(), CancellationToken.None)
+                .ConfigureAwait(false);
+
+            if (ended) {
+                settled = true;
+                runs.Forget(live);
+                if (!events.Failed)
+                    yield return events.Finished([]);
+            }
+            else if (AgentRuns.Settled(live)) {
+                settled = true;
+                runs.Park(live);
+                yield return events.Finished(runs.OpenInterrupts(live));
+            }
+            else {
+                // The items ended without an end item: the turn was cancelled under this run (an interrupt expired, or
+                // the host stops).
+                settled = true;
+                await runs.WhenClosedAsync(session.Id).ConfigureAwait(false);
+                yield return live.CancelCode == AgentRuns.InterruptExpired
+                    ? events.Error(AgentRuns.InterruptExpired, "An interrupt expired; the turn was cancelled.")
+                    : events.Error(live.CancelCode ?? AgentRuns.HostStopping, "The turn was cancelled.");
             }
         }
         finally {
-            // The consumer went away or the turn ended: abort what still runs (pending approvals see the cancellation and
-            // are dropped), then wait for the runtime to let go of the session before the next turn may start.
-            await abort.CancelAsync().ConfigureAwait(false);
-            try {
-                await running.ConfigureAwait(false);
-            }
-            finally {
-                host.End(sessionId);
-            }
+            if (!settled)
+                await runs.CancelAsync(live, AgentRuns.ConsumerLeft).ConfigureAwait(false);
         }
     }
 
-    private async Task RunAsync(AgentTurn turn, ChannelWriter<AgentTurnItem> writer, CancellationToken ct) {
-        try {
-            await host.Runtime.RunTurnAsync(turn, ct).ConfigureAwait(false);
-            if (!turn.HasEnded && !ct.IsCancellationRequested)
-                turn.Emit(new AgentTurnFailed { Code = "agent.failed", Message = "The turn ended without an answer." });
+    // A resume (FR-022, FR-025, FR-026): checked whole against the open interrupts before anything acts.
+    private Result<AgentLiveTurn> Resume(AgentLiveTurn? live, IList<AGUIResume> resume) {
+        var open = live is null ? [] : runs.OpenInterrupts(live);
+        if (live is null || open.Count == 0)
+            return AppError.Conflict("The thread has no open interrupt; nothing is resumed.", AgentRunErrors.NothingToResume);
+
+        var checkedAnswers = AgentRunInput.CheckResume(open, resume, time.GetUtcNow());
+        if (!checkedAnswers.IsSuccess) {
+            if (checkedAnswers.Error!.Code == AgentRuns.InterruptExpired)
+                _ = runs.CancelAsync(live, AgentRuns.InterruptExpired);
+            return checkedAnswers.Error;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) {
-            // Aborted by the consumer: nobody reads the end item.
-        }
-        catch (Exception ex) {
-            logger.LogError(ex, "Turn of agent session {SessionId} failed", turn.Session.Id);
-            turn.Emit(new AgentTurnFailed { Code = "agent.failed", Message = "The turn failed." });
-        }
-        finally {
-            writer.TryComplete();
-        }
+
+        if (!runs.TryAttach(live))
+            return AppError.Conflict("Another run reads this thread's turn.", AgentRunErrors.RunAttached);
+        // What runs after the answers runs for the request that gave them: the same user (the session is theirs), with
+        // the claims they hold now, not those of the request that started the turn, which may be long gone (FR-009).
+        live.Turn.ActFor(caller.Principal);
+        runs.Answer(live, checkedAnswers.Value!);
+        return live;
+    }
+
+    private string OwnerKey() {
+        return $"{tenant?.TenantId}\n{user.UserId}";
     }
 
     private bool Owns(AgentSession session) {

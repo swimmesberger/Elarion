@@ -26,6 +26,9 @@ internal sealed partial record AgentSessionRow {
 
     /// <summary>When the session was opened.</summary>
     public required DateTimeOffset CreatedAt { get; init; }
+
+    /// <summary>The session's access mode by name, <c>readOnly</c> or <c>readWrite</c> (ADR-0212).</summary>
+    public required string AccessMode { get; init; }
 }
 
 /// <summary>

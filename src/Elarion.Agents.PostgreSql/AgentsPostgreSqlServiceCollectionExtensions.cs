@@ -30,6 +30,7 @@ public static class AgentsPostgreSqlServiceCollectionExtensions {
         services.AddSingleton<IAgentSessionStore, PostgreSqlAgentSessionStore>();
         StoreDatabase.AddStream(services, AgentMigrations.Stream);
         services.AddCodeMigration<AgentSessionTablesMigration>();
+        services.AddCodeMigration<AgentSessionAccessModeMigration>();
         return services;
     }
 }

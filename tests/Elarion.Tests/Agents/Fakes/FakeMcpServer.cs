@@ -87,6 +87,8 @@ public sealed class FakeMcpServer {
                         new JsonObject {
                             ["name"] = "fetch_page",
                             ["description"] = "Fetches a page.",
+                            // Declares itself read-only, which a read-only agent session goes by (ADR-0212).
+                            ["annotations"] = new JsonObject { ["readOnlyHint"] = true },
                             ["inputSchema"] = new JsonObject {
                                 ["type"] = "object",
                                 ["properties"] = new JsonObject { ["url"] = new JsonObject { ["type"] = "string" } }

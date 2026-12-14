@@ -4,6 +4,7 @@ using Elarion.Abstractions.Serialization;
 using Elarion.Agents;
 using Elarion.JsonRpc.Mcp;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 
 // A registration extension lives in the namespace of the type it extends (ADR-0189).
 // ReSharper disable once CheckNamespace
@@ -12,8 +13,8 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>Registers the agents' services (ADR-0207).</summary>
 public static class AgentsServiceCollectionExtensions {
     /// <summary>
-    /// Registers the agents' services with <paramref name="options"/>: the tool catalogue and invoker, the approval
-    /// broker and the default policy, the model catalogue, the session service, and the base-directory session store
+    /// Registers the agents' services with <paramref name="options"/>: the tool catalogue and invoker, the interrupt
+    /// broker and the default approval policy, the owner of open turns, the model catalogue, the session service, and the base-directory session store
     /// unless another <see cref="IAgentSessionStore"/> is registered. A host gets it from <c>builder.AddElarion()</c>
     /// when it references the package, configured with <c>UseAgents</c>; call it directly only in a host composed by
     /// hand. An agent runtime (<c>Elarion.Agents.Copilot</c>) is registered on its own.
@@ -35,10 +36,14 @@ public static class AgentsServiceCollectionExtensions {
             sp.GetRequiredService<IElarionJsonSerialization>(), sp.GetService<IRpcMcpMetadataSource>()));
         services.TryAddSingleton(sp => new AgentToolInvoker(sp.GetRequiredService<HandlerDispatcher>(), sp,
             sp.GetRequiredService<IElarionJsonSerialization>()));
-        services.TryAddSingleton<AgentApprovalBroker>();
+        services.TryAddSingleton<AgentInterruptBroker>();
         services.TryAddSingleton<IAgentApprovalPolicy, DefaultAgentApprovalPolicy>();
         services.TryAddSingleton<AgentModelCatalog>();
         services.TryAddSingleton<AgentTurnHost>();
+        services.TryAddSingleton<AgentRuns>();
+        // The parked turns' owner stops with the host: every open turn is cancelled (ADR-0211).
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, AgentRuns>(
+            static sp => sp.GetRequiredService<AgentRuns>()));
         services.TryAddScoped<AgentCaller>();
         services.TryAddScoped<AgentSessions>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IDispatchScopeInitializer, AgentCallScopeInitializer>());

@@ -1,6 +1,6 @@
 ---
 title: Agents
-description: Give the signed-in user an agent that calls the application's own operations as that user — the same pipeline, authorization and audit as every other transport, approvals before a command runs, sessions that belong to their user, and an agent runtime Elarion supervises.
+description: Give the signed-in user an agent that calls the application's own operations as that user — the same pipeline, authorization and audit as every other transport, approvals before a command runs, an AG-UI run endpoint any AG-UI client speaks, sessions that belong to their user, and an agent runtime Elarion supervises.
 ---
 
 An **agent** is a model behind a model endpoint that the signed-in user talks to, and whose tools are the
@@ -14,7 +14,7 @@ to the model endpoint, receives tool calls, and calls back into Elarion for each
 
 | Package | Role |
 | --- | --- |
-| `Elarion.Agents` | `UseAgents`, the agent catalogue, approvals, the **Agents module** (sessions, approvals, models and the streamed turn), the `IAgentRuntime` seam and the file-system session store. |
+| `Elarion.Agents` | `UseAgents`, the agent catalogue, approvals, the **Agents module** (sessions, models and the AG-UI run endpoint), the `IAgentRuntime` seam and the file-system session store. |
 | `Elarion.Agents.Copilot` | The agent runtime over `Microsoft.Copilot.SDK`: a child process per host that Elarion supervises, with its session state in the application's session store. |
 | `Elarion.Agents.PostgreSql` | The durable session store: sessions and their state in the application's PostgreSQL database, so a session resumes on any node. |
 
@@ -30,14 +30,16 @@ builder.AddElarion(elarion => elarion
         .Agent("assistant", agent => agent
             .Instructions("You help the user keep their invoices in order.")
             .Module("Billing")                    // every operation of the module an agent may call
-            .Except("invoices.purge")))
+            .Except("invoices.purge")
+            .AccessMode(AgentAccessMode.ReadWrite))) // the user may let it write; sessions start read-only
     .UseCopilotAgentRuntime(runtime => runtime.BaseDirectory = "agent-runtime"));
 
 var app = builder.Build();
 app.MapElarion();
-// The streamed turn, over SSE; closing the stream aborts the turn.
-app.MapPost("/agents/turn", (AgentTurnRequest request) =>
-        ElarionHttpResults.ToStreamResult<AgentTurnRequest, AgentTurnItem>(request))
+// The AG-UI run endpoint: the body is a RunAgentInput, the answer AG-UI events over SSE.
+app.MapPost("/agents/run", (JsonElement input) =>
+        ElarionHttpResults.ToStreamResult<AgentRunRequest, JsonElement>(new AgentRunRequest { Input = input },
+            SseKeepAlive.Comment))
     .RequireAuthorization();
 ```
 
@@ -74,7 +76,8 @@ An assembly built before agents existed offers agents nothing. The MCP server le
 may call (`Transports = HandlerTransports.Agent`).
 
 The tool calls of one turn run as the user who sent it: two users sharing one runtime each get their own calls'
-rights. An operation's error reaches the model as JSON with an `error` member (its code, message and field errors),
+rights. A call that waited for the user, an approved command or a decided operation, runs with the principal of the
+request that answered it, so a role the user lost in the meantime no longer counts. An operation's error reaches the model as JSON with an `error` member (its code, message and field errors),
 so the model can explain it or correct its call.
 
 ## Approvals
@@ -82,15 +85,35 @@ so the model can explain it or correct its call.
 | The call | What happens |
 | --- | --- |
 | A query | It runs without asking. |
-| A command | The user is asked (`approvalRequested`); it runs only when they approve. |
+| A command | The user is asked (a `tool_call` interrupt); it runs only when they approve. |
 | A previewable command (`IPreviewableRequest`) | It runs as a preview first; the user is asked with the preview's outcome, and an approved call commits with the preview's fingerprint. |
-| An operation that answers `[RequiresDecision]` | The decision goes to the user (`decisionRequired`), not the model. |
+| An operation that answers `[RequiresDecision]` | The decision goes to the user (an `elarion:decision` interrupt), not the model. |
 | A tool of a remote MCP server | The user is asked, unless the server sets `AskBeforeCalls = false`. |
 
-The user answers with `agents.approvals.answer`. A declined call answers the model with the code
-`approval.declined` and the user's reason. An approval nobody answers ends after `ApprovalTimeout` (10 minutes by
-default) and answers `approval.unavailable`; one the user leaves by closing the stream is dropped and runs nothing.
-The policy is replaceable: register an `IAgentApprovalPolicy`.
+The user answers by resuming the run (see [The run endpoint](#the-run-endpoint)). A declined call answers the model
+with the code `approval.declined` and the user's reason; a cancelled approval is a decline. The policy is replaceable:
+register an `IAgentApprovalPolicy`.
+
+## Access mode
+
+A session's **access mode** says how much the agent may do in it, and its owner chooses it (ADR-0212):
+
+| Mode | The agent may call |
+| --- | --- |
+| `ReadOnly` | The application's queries, and remote MCP tools that declare MCP's `readOnlyHint` or that the agent lists with `ReadOnlyMcpTools(server, tools…)` (no tools, or `*`, for the whole server). |
+| `ReadWrite` | Every tool the agent has, commands included. Approvals are unchanged: a command still asks. |
+
+The application sets the ceiling and the starting mode per agent with `AccessMode(highest, initial)`; both are
+`ReadOnly` when the definition says nothing, so an agent only reads until an application allows more. The owner
+switches a session with `agents.sessions.setAccessMode`, up to the ceiling (`agents.access_mode_not_allowed` above it);
+the user's own permissions bound every mode. The ceiling bounds sessions already stored too: lower it in a new deployment
+and a session its owner set to read/write is read-only, in its calls and its view.
+
+The mode is read when each call runs, not when the turn starts. In a read-only session a command does not run, nobody is
+asked, and the model reads `agents.no_write_access` with a message that tells it the user has not given write access,
+so it can say so. That holds for a call that waited on an approval or a decision while the owner switched to read-only.
+A read-only turn is also offered only queries; a turn already running keeps the tools it started with. Remote MCP tools
+stay offered in read-only, because the runtime learns a tool's hint only when it is called, and are refused then.
 
 ## The model endpoint and its models
 
@@ -145,27 +168,19 @@ A **session** is one conversation of one user with one agent. The packaged Agent
 
 | Operation | Does |
 | --- | --- |
-| `agents.sessions.create` | Opens a session with an agent. |
+| `agents.sessions.create` | Opens a session with an agent, in the agent's starting access mode. A session's view carries its `accessMode` and `maxAccessMode`. |
 | `agents.sessions.list` | The user's sessions, newest first, and the agents they may open. |
-| `agents.sessions.delete` | Deletes a session, its state, and the runtime's copy of it. |
-| `agents.approvals.answer` | Approves or declines a pending call. |
+| `agents.sessions.get` | A session with its messages and its open interrupts, as AG-UI JSON: what a client shows after a reload. |
+| `agents.sessions.setAccessMode` | Sets the session's access mode, up to the most its agent allows. |
+| `agents.sessions.delete` | Deletes a session, its state, and the runtime's copy of it; a turn still open is cancelled first. |
 | `agents.models.list` | The endpoint's models an agent can use, and their limits. |
 
 They run on the operation wire and over connections, for an authenticated user. A session belongs to the user and
-tenant that opened it: for anyone else it is not found (`agents.session_not_found`), whether they read, continue or
+tenant that opened it: for anyone else it is not found (`agents.session_not_found`), whether they read, run, resume or
 delete it.
 
-The streamed turn, `RunAgentTurn`, takes the session and the user's message and streams items, each with a `type`:
-`text` (text as it arrives), `toolCallStarted`, `approvalRequested`, `decisionRequired`, `toolCallFinished`, `usage`,
-and exactly one end: `ended` with the reply, or `failed` with a code. A second turn on a session whose turn still runs
-is refused (`agents.turn_running`).
-
-A model may make several tool calls in one message; each runs, and asks, on its own, so two approvals can be open at
-once.
-
 A tool-call id is opaque and can be several hundred characters long: a model endpoint may pack state it needs back
-into it. Elarion keeps it exact in the turn's items and in `agents.approvals.answer`, and hands it back to the runtime
-unchanged. What it derives from the id is bounded: the call's key, `AgentCall.KeyFor(sessionId, toolCallId)`, is
+into it. Elarion keeps it exact in the run's events and interrupts, and hands it back to the runtime unchanged. What it derives from the id is bounded: the call's key, `AgentCall.KeyFor(sessionId, toolCallId)`, is
 `agent-` and the SHA-256 of the session id and the tool-call id. An operation an agent runs records `agent.session_id`
 and `agent.tool_call_key` in its audit record's details, and the call's key is its idempotency key, so a call the
 runtime repeats does not run twice.
@@ -185,17 +200,73 @@ the session from the store alone.
 
 ### More than one node
 
-With more than one node, a session's turns and the answers to its approvals must reach the same node: route by session, or run agents on one node. The store makes a session's history available on every node, but three things stay with the node that
+With more than one node, a session's runs and resumes must reach the same node: route by session, or run agents on one node. The store makes a session's history available on every node, but three things stay with the node that
 runs its turns:
 
-- A turn's approvals wait on that node. `agents.approvals.answer` on another node finds nothing to answer and returns
-  `agents.approval_not_found`, and the approval then times out as if no one were there.
+- A parked turn waits on that node. A resume on another node finds nothing to resume (`agui.nothing_to_resume`), and
+  the turn is cancelled when its interrupts expire.
 - The guard that refuses a second turn while one runs (`agents.turn_running`) is per node, so two nodes can run turns of
   one session at once against the same stored state.
 - A node keeps the runtime's session open between turns. A turn that ran on another node in between is not in it.
 
 A session moves safely when the node that ran it is gone: the next node resumes it from the store. Route sticky by
 session id (a header or a path segment the load balancer hashes), or run agents on one node.
+
+## The run endpoint
+
+The agent turn speaks [AG-UI](https://docs.ag-ui.com) 1.0 (ADR-0211): `RunAgent` takes an AG-UI `RunAgentInput` and
+streams AG-UI events, so any AG-UI client (`@ag-ui/client`, the .NET `AGUI.Client`) drives an Elarion agent. The
+`threadId` is the session id. The session's ownership is checked before the first byte: another user's thread, or a
+body that is not a `RunAgentInput` (`agui.invalid_input`), is refused as a problem response, not a stream.
+
+**The server owns the conversation.** Of the input's messages only the newest user message is taken, and only its text
+parts (any other part ends the run with `agui.unsupported_content`). Assistant, tool, system and developer messages a
+client sends are ignored, as are client tools, `context`, `state` and `forwardedProperties`: a client cannot add a tool
+call, a tool result or an instruction the model did not make or receive.
+
+A run streams `RUN_STARTED`, the model's text (`TEXT_MESSAGE_*`), each tool call (`TOOL_CALL_START`, `_ARGS`, `_END`,
+with `metadata["elarion:operation"]`) and its result (`TOOL_CALL_RESULT`, the content the model received), and ends
+with one of:
+
+- `RUN_FINISHED` with no outcome: the turn ended.
+- `RUN_FINISHED` with an interrupt outcome: the turn waits for the user. It ends once every tool call of the model's
+  message waits, so two approvals of one message arrive in one run.
+- `RUN_ERROR` with a code: the turn failed or was cancelled.
+
+`RUN_FINISHED` and `RUN_ERROR` carry the turn's token usage per model. The stream carries nothing but AG-UI events:
+its keep-alive is an SSE comment (`SseKeepAlive.Comment`), which an AG-UI client skips.
+
+### Interrupts
+
+| `reason` | For | The resume's `payload` |
+| --- | --- | --- |
+| `tool_call` | An approval. `toolCallId` names the call; `metadata` carries `elarion:operation`, `elarion:arguments` and, for a previewable command, `elarion:preview`. | `{ "approved": true }`, or `false` with an optional `reason` (2,000 characters at most). |
+| `elarion:decision` | A decision an operation requires. `responseSchema` lists the options (`option`), or the items and options of a per-item decision (`answers`). | `{ "option": "keep" }`, or `{ "answers": [{ "item": "…", "option": "…" }] }`. |
+| `input_required` | A question the model asks the user (`ask_user`, or an MCP server's elicitation). `responseSchema` is the form. | An object the schema accepts, for `ask_user` `{ "answer": "…" }`. |
+
+The next run resumes them: `resume` answers each open interrupt, `resolved` with a payload or `cancelled`. A resume
+must cover every open interrupt (`agui.resume_incomplete`), names only open ones (`agui.unknown_interrupt`), and is
+checked whole before any of it is acted on (`agui.invalid_resume`). A message sent while interrupts are open is refused
+(`agui.interrupts_pending`); a resume with nothing open too (`agui.nothing_to_resume`). An approval with `editedArgs` is
+refused (`agui.edited_arguments_unsupported`) and stays open: the user approves or declines the call the model made.
+
+A cancelled decision answers the model `decision.declined`; a cancelled question answers that the user gave no answer.
+Questions are on for every agent; `WithoutQuestions()` turns them off, and the runtime's `ask_user` tool is then not
+offered. The form vocabulary of a question is the JSON Schema the model or the MCP server sends, which is narrower than
+JSON Schema: flat objects of strings (with options), booleans, numbers and multi-select arrays, without `maxLength`
+or `minimum`.
+
+### Parked turns
+
+Between the run that ends with interrupts and the run that resumes them, the turn is **parked**: held on the node,
+still inside its tool calls. `AgentRuns`, a hosted service, owns parked turns.
+
+- An interrupt open for `InterruptTimeout` (10 minutes by default) cancels the turn: no tool call of it runs, the open
+  calls are recorded as not run (`agents.interrupt_expired`), and the next run starts a new turn. The model is not told.
+- A user has at most `MaxTurnsPerUser` (5) turns running or parked; another run is refused (`agents.too_many_turns`).
+- Stopping the host cancels every parked turn (`agents.host_stopping`).
+- A run whose client leaves before the turn parks or ends cancels the turn (`agents.consumer_left`).
+- A second message while a turn runs is refused (`agents.turn_running`).
 
 ## The agent runtime
 
@@ -209,8 +280,8 @@ session id (a header or a path segment the load balancer hashes), or run agents 
 | `Environment` | empty | Variables for the child. It gets `PATH`, the proxy variables and these, nothing else of the host's environment. |
 | `HealthCheckInterval` | 5 s | How often a runtime with open turns is asked whether it still answers. |
 
-Elarion supervises the runtime. When it stops answering, or its process ends, every open turn ends with `failed`
-(`agent.runtime_lost`), and the next turn starts a new runtime that resumes the session from the store.
+Elarion supervises the runtime. When it stops answering, or its process ends, every open turn ends with
+`RUN_ERROR` (`agent.runtime_lost`), a parked one is closed with that code, and the next turn starts a new runtime that resumes the session from the store.
 
 ### Shipping the runtime
 

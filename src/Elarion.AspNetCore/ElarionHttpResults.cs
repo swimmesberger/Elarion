@@ -100,7 +100,26 @@ public static class ElarionHttpResults {
     /// <param name="request">The request passed to the generated stream-handler pipeline.</param>
     public static IResult ToStreamResult<TRequest, TItem>(TRequest request)
         where TRequest : notnull {
-        return new StreamHandlerSseResult<TRequest, TItem>(request);
+        return new StreamHandlerSseResult<TRequest, TItem>(request, SseKeepAlive.Event);
+    }
+
+    /// <summary>
+    /// Returns a lazy SSE result for a request-driven <see cref="IStreamHandler{TRequest,TItem}"/>, as
+    /// <see cref="ToStreamResult{TRequest,TItem}(TRequest)"/> does, with the keep-alive written in the style
+    /// <paramref name="keepAlive"/> names.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="SseKeepAlive.Comment"/> is for a stream whose clients parse every event's data, a protocol such as
+    /// AG-UI: each item is one <c>data:</c> frame with no event name, and the keep-alive is an SSE comment, which every
+    /// parser skips.
+    /// </remarks>
+    /// <typeparam name="TRequest">The handler request type.</typeparam>
+    /// <typeparam name="TItem">The streamed item type, present in a canonical source-generated JSON context.</typeparam>
+    /// <param name="request">The request passed to the generated stream-handler pipeline.</param>
+    /// <param name="keepAlive">How the stream keeps an idle connection open.</param>
+    public static IResult ToStreamResult<TRequest, TItem>(TRequest request, SseKeepAlive keepAlive)
+        where TRequest : notnull {
+        return new StreamHandlerSseResult<TRequest, TItem>(request, keepAlive);
     }
 
     /// <summary>Converts an <see cref="AppError"/> into an RFC 7807 ProblemDetails <see cref="IResult"/>.</summary>
@@ -205,7 +224,7 @@ public static class ElarionHttpResults {
             .ProducesProblem(StatusCodes.Status500InternalServerError);
     }
 
-    private sealed class StreamHandlerSseResult<TRequest, TItem>(TRequest request) : IResult
+    private sealed class StreamHandlerSseResult<TRequest, TItem>(TRequest request, SseKeepAlive keepAlive) : IResult
         where TRequest : notnull {
         public async Task ExecuteAsync(HttpContext context) {
             var dispatch = new DispatchScopeContext();
@@ -221,10 +240,14 @@ public static class ElarionHttpResults {
             var typeInfo = context.RequestServices.GetRequiredService<IElarionJsonSerialization>().GetTypeInfo<TItem>();
             var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
             try {
-                await StreamEndpointRouteBuilderExtensions.CreateHandlerStreamResult(
-                        invocation, typeInfo, timeProvider, context.RequestAborted)
-                    .ExecuteAsync(context)
-                    .ConfigureAwait(false);
+                if (keepAlive is SseKeepAlive.Comment)
+                    await StreamEndpointRouteBuilderExtensions.WriteHandlerStreamWithCommentsAsync(
+                        context, invocation, typeInfo, timeProvider, context.RequestAborted).ConfigureAwait(false);
+                else
+                    await StreamEndpointRouteBuilderExtensions.CreateHandlerStreamResult(
+                            invocation, typeInfo, timeProvider, context.RequestAborted)
+                        .ExecuteAsync(context)
+                        .ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) {
                 // Browser disconnects are normal termination; disposing the result releases the stream scope.
@@ -236,4 +259,19 @@ public static class ElarionHttpResults {
             }
         }
     }
+}
+
+/// <summary>How an SSE stream keeps an idle connection open.</summary>
+public enum SseKeepAlive {
+    /// <summary>
+    /// An event named <c>elarion.keepAlive</c> with empty data, every 15 seconds; Elarion's streams and client events
+    /// use it, and a client may listen for it.
+    /// </summary>
+    Event,
+
+    /// <summary>
+    /// An SSE comment (<c>: keep-alive</c>) every 15 seconds, which every SSE parser skips; items are <c>data:</c>
+    /// frames without an event name. For a stream whose clients parse every frame, such as an AG-UI run.
+    /// </summary>
+    Comment
 }

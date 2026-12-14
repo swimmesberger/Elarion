@@ -59,6 +59,10 @@
     <!-- Elarion.Agents.Copilot runs the agents on it (ADR-0207). Pinned exactly: its named providers, provider headers and
          permission decisions are experimental (MCPSDK001), so the package follows the SDK's releases one by one. -->
     <PackageVersion Include="Microsoft.Copilot.SDK" Version="[2.0.12]"/>
+    <!-- Elarion.Agents speaks AG-UI 1.0 on the agent run (ADR-0211): the protocol's types and its source-generated
+         serializer context. AGUI.Client is test-only: the interop tests drive the run endpoint with the official client. -->
+    <PackageVersion Include="AGUI.Abstractions" Version="1.0.1"/>
+    <PackageVersion Include="AGUI.Client" Version="1.0.1"/>
     <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.100"/>
     <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0"/>
     <PackageVersion Include="Npgsql" Version="10.0.3"/>

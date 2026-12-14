@@ -63,6 +63,22 @@ public abstract class AgentSessionStoreContract {
     }
 
     [Fact]
+    public async Task A_session_keeps_the_access_mode_it_was_created_with_and_the_one_set_later() {
+        var store = await CreateStoreAsync();
+        string plain = NewId(), writable = NewId();
+        await store.CreateAsync(Session(plain), Ct);
+        await store.CreateAsync(Session(writable) with { AccessMode = AgentAccessMode.ReadWrite }, Ct);
+
+        (await store.FindAsync(plain, Ct))!.AccessMode.Should().Be(AgentAccessMode.ReadOnly, "read-only is the default");
+        (await store.FindAsync(writable, Ct))!.AccessMode.Should().Be(AgentAccessMode.ReadWrite);
+        await store.SetAccessModeAsync(writable, AgentAccessMode.ReadOnly, Ct);
+        await store.SetAccessModeAsync(plain, AgentAccessMode.ReadWrite, Ct);
+        (await store.FindAsync(writable, Ct))!.AccessMode.Should().Be(AgentAccessMode.ReadOnly);
+        (await store.FindAsync(plain, Ct))!.AccessMode.Should().Be(AgentAccessMode.ReadWrite);
+        (await store.ListAsync("ed", null, Ct)).Single(s => s.Id == plain).AccessMode.Should().Be(AgentAccessMode.ReadWrite);
+    }
+
+    [Fact]
     public async Task A_file_is_written_appended_and_read_back_with_its_parents_implied() {
         var store = await CreateStoreAsync();
         var id = NewId();

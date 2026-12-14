@@ -25,7 +25,10 @@ public sealed class AgentToolTests {
         tools.Select(static t => t.Name).Should().Equal("notes_archive", "notes_create", "notes_import", "notes_list");
         tools.Single(static t => t.Name == "notes_list").IsQuery.Should().BeTrue();
         tools.Single(static t => t.Name == "notes_import").IsPreviewable.Should().BeTrue();
-        tools.Single(static t => t.Name == "notes_archive").DecisionCodes.Should().Equal("notes.archive_shared");
+        var decision = tools.Single(static t => t.Name == "notes_archive").Decisions.Should().ContainSingle().Subject;
+        decision.Key.Should().Be("notes.archive_shared");
+        decision.Value.Options.Should().Equal("keep", "archive");
+        decision.Value.PerItem.Should().BeFalse();
         tools.Single(static t => t.Name == "notes_create").InputSchema.GetProperty("properties")
             .TryGetProperty("title", out _).Should().BeTrue();
     }

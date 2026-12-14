@@ -1345,8 +1345,39 @@ _Avoid_: provider (except for the runtime's own provider setting), LLM, backend
 
 **Approval**:
 The signed-in user's yes or no to one tool call an agent wants to make, asked by the approval policy before the call
-runs; unanswered, it ends with the turn or after its timeout.
+runs. It reaches the user as an interrupt; unanswered, it ends with the turn, or at its expiry, which cancels the turn.
 _Avoid_: permission (that is authorization), consent, confirmation
+
+**Agent turn**:
+The agent's work on one user message: from the message until the model has nothing more to do. A turn that waits on
+the user spans several agent runs.
+_Avoid_: request, exchange
+
+**Agent run**:
+One AG-UI run on an agent session, from its `RunAgentInput` to `RUN_FINISHED` or `RUN_ERROR`. It starts a turn with a
+user message or resumes a parked one; the run's thread id is the session id.
+_Avoid_: call, stream (for the run as a whole)
+
+**Interrupt**:
+What a run ends with when its turn waits on the user: an approval, a decision or a question, each answered by an
+entry of the next run's resume. It is AG-UI's term.
+_Avoid_: prompt, pending item, approval request (for the general case)
+
+**Parked turn**:
+A turn whose run ended on interrupts, held in memory by `AgentRuns` until a resume continues it, its interrupts
+expire or the host stops; the latter two cancel it.
+_Avoid_: suspended turn, paused run
+
+**Transcript**:
+An agent session's conversation as the user saw it, the AG-UI messages Elarion appends to the session's store as runs
+stream; reading the session answers it. It is not what the model reads after compaction.
+_Avoid_: history (ambiguous with the runtime's event log), chat log
+
+**Access mode**:
+How much an agent may do in one agent session, chosen by the session's owner under the most its agent allows:
+read-only (the application's queries, and remote MCP tools that declare themselves read-only or that the agent lists)
+or read/write (commands too, each still approved). Read-only is the default.
+_Avoid_: permission level (permissions are the user's), write mode, agent role
 
 ### Repository
 

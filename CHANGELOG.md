@@ -9,6 +9,35 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **An agent session's access mode** (`Elarion.Abstractions`, `Elarion.Agents`, `Elarion.Agents.Copilot`,
+  `Elarion.Agents.PostgreSql`, ADR-0212, spec 0058). A session is read-only or read/write, and its owner chooses with
+  `agents.sessions.setAccessMode` under the most its agent allows: `AccessMode(highest, initial)` on the agent's
+  definition, read-only for both unless configured. Read-only runs the application's queries and the remote MCP tools
+  that declare `readOnlyHint` or that the agent lists with `ReadOnlyMcpTools`; a command is refused when it would run,
+  also after an approval or decision it waited for if the owner switched meanwhile, and the model reads
+  `agents.no_write_access`. A read-only turn is offered only queries. Read/write changes nothing about approvals. The
+  mode is kept with the session (`AgentSession.AccessMode`, `IAgentSessionStore.SetAccessModeAsync`; the PostgreSQL
+  store adds `access_mode` in version 2 of its migration stream) and returned in a session's view with
+  `maxAccessMode`. An agent defined without `AccessMode` now only reads: add `.AccessMode(AgentAccessMode.ReadWrite,
+  …)` to let its users allow commands.
+- **BREAKING: the agent turn speaks AG-UI** (`Elarion.Agents`, `Elarion.Agents.Copilot`, `Elarion.AspNetCore`,
+  ADR-0211, spec 0058). `RunAgent` takes an AG-UI 1.0 `RunAgentInput` (the `threadId` is the session id) and streams
+  AG-UI events, so any AG-UI client drives an agent; it replaces the streamed turn `RunAgentTurn` and its items.
+  Approvals, decisions and questions are interrupts the next run resumes: `tool_call` with the call's arguments and
+  preview, `elarion:decision` with the options in its `responseSchema`, and `input_required` for the model's
+  `ask_user` and an MCP server's elicitation, on by default (`WithoutQuestions()` turns them off). The server owns the
+  conversation: only the newest user message is taken, and a client's assistant and tool messages, client tools,
+  context and state have no effect. A resume must answer every open interrupt and is checked whole; `editedArgs` is
+  refused. A call that waited for an interrupt runs with the principal of the request that resumed it, so a right
+  the user lost meanwhile no longer counts. A turn waiting for its interrupts is held by `AgentRuns`, bounded by `MaxTurnsPerUser` (5) and cancelled
+  when an interrupt is open for `InterruptTimeout` (10 minutes) or the host stops. `TOOL_CALL_RESULT` carries what the
+  model received, `RUN_FINISHED` and `RUN_ERROR` carry the token usage, and `agents.sessions.get` returns a session's
+  messages and open interrupts for a reload. Protocol misuse ends a run with an `agui.*` code. `ElarionHttpResults
+  .ToStreamResult(request, SseKeepAlive.Comment)` keeps a stream alive with an SSE comment instead of an event.
+  To move: map the run endpoint (`AgentRunRequest`, `SseKeepAlive.Comment`) in place of the turn endpoint and use an
+  AG-UI client; answer approvals by resuming the run instead of calling `agents.approvals.answer`, which is removed;
+  rename `ApprovalTimeout` to `InterruptTimeout`. An unanswered approval no longer answers the model
+  `approval.unavailable`: the turn is cancelled.
 - **A module names the database it is written for** (`Elarion.Abstractions`, `Elarion`, `Elarion.Templates`,
   ADR-0209, spec 0060). `[AppModule(…, Database = ElarionDatabaseKind.PostgreSql)]` says which database a module's
   stores and migration stream are written in, and a host on another SQL database refuses to start before anything
@@ -48,7 +77,8 @@ minor releases may include breaking changes.
   `ApprovalTimeout` (10 minutes), and the policy is replaceable (`IAgentApprovalPolicy`). The package composes the
   **Agents module**, the first module a framework package ships: `agents.sessions.create`, `.list`, `.delete`,
   `agents.models.list` and `agents.approvals.answer` on the operation wire and over connections, and the streamed turn
-  `RunAgentTurn`, a stream handler the host maps over SSE. Sessions belong to their user and tenant; another user's
+  `RunAgentTurn`, a stream handler the host maps over SSE (replaced by the AG-UI run endpoint, with approvals answered
+  by a resume: see the AG-UI entry above). Sessions belong to their user and tenant; another user's
   session is not found. Session state goes through `IAgentSessionStore` (`Elarion.Abstractions.Agents`); the default
   keeps it under `AgentsOptions.SessionDirectory` on one node. An operation an agent runs records `agent.session_id`
   and `agent.tool_call_key` in its audit record's details (`AuditScope.SetCallDetail`). The call's key,

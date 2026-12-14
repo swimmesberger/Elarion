@@ -1078,10 +1078,11 @@ public sealed class ModuleBootstrapperTransportTests {
         const string ns = "global::Elarion.Abstractions.HandlerTransports";
 
         foreach (var operation in new[] {
-                     "agents.sessions.create", "agents.sessions.list", "agents.sessions.delete", "agents.models.list",
-                     "agents.approvals.answer"
+                     "agents.sessions.create", "agents.sessions.list", "agents.sessions.get", "agents.sessions.delete",
+                     "agents.sessions.setAccessMode", "agents.models.list"
                  })
             generated.Should().Contain($"(\"{operation}\", {ns}.Rpc | {ns}.Connection,");
+        generated.Should().NotContain("\"agents.approvals.answer\"", "approvals are answered by resuming the run (ADR-0211)");
         generated.Should().NotContain("GetAgentsMcpMetadata()");
         compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)

@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Claims;
 using System.Text.Json.Nodes;
+using AGUI.Abstractions;
 using AwesomeAssertions;
+using Elarion.Abstractions.Agents;
 using Elarion.Agents;
 using Elarion.Agents.Copilot;
 using Elarion.Tests.Agents.Fakes;
@@ -79,9 +81,7 @@ public sealed class CopilotAgentRuntimeTests {
         }
     }
 
-    private static string EndText(IEnumerable<AgentTurnItem> items) {
-        return items.OfType<AgentTurnEnded>().Should().ContainSingle().Subject.Text;
-    }
+    private static AGUIResume Approve(AGUIInterrupt interrupt) => AgentTestHost.Approve(interrupt);
 
     private static string SystemText(JsonObject body) {
         return body["system"] switch {
@@ -96,16 +96,17 @@ public sealed class CopilotAgentRuntimeTests {
         await using var rig = await Rig.StartAsync();
         var session = await rig.Host.OpenAsync(Ed);
 
-        var items = await rig.Host.RunAsync(Ed, session, "call notes_list {}");
+        var run = await rig.Host.RunAsync(Ed, session, "call notes_list {}");
 
-        EndText(items).Should().Contain("The tool answered").And.Contain("\"notes\"");
-        items.OfType<AgentTextDelta>().Should().NotBeEmpty();
-        items.OfType<AgentUsage>().Should().NotBeEmpty();
+        run.Text.Should().Contain("The tool answered").And.Contain("\"notes\"");
+        run.Events.OfType<TextMessageContentEvent>().Should().NotBeEmpty();
+        run.Finished!.Usage.Should().NotBeNullOrEmpty();
+        run.Results.Should().ContainSingle().Which.Content.ToString().Should().Contain("\"notes\"");
         rig.Host.Notes.Calls.Should().ContainSingle().Which.User.Should().Be("ed");
         var request = rig.Fakes.Model.Requests.First(static r => r.Path == "/v1/messages");
         SystemText(request.Body!).Should().Be(AgentPrompt.Compose(AgentPrompt.DefaultBaseText, "Help with notes."));
         request.Model.Should().Be("auto");
-        request.ToolNames.Should().BeEquivalentTo("notes_archive", "notes_create", "notes_import", "notes_list");
+        request.ToolNames.Should().BeEquivalentTo("notes_archive", "notes_create", "notes_import", "notes_list", "ask_user");
         request.Header("x-api-key").Should().NotContain("test-key", "the log redacts it, and the key was sent");
     }
 
@@ -117,13 +118,11 @@ public sealed class CopilotAgentRuntimeTests {
         var ritaSession = await rig.Host.OpenAsync(Rita);
 
         var turns = await Task.WhenAll(
-            rig.Host.RunAsync(Ed, edSession, """call notes_create {"title":"from ed"}""",
-                approval => rig.Host.AnswerAsync(Ed, edSession, approval.ToolCallId, true)),
-            rig.Host.RunAsync(Rita, ritaSession, """call notes_create {"title":"from rita"}""",
-                approval => rig.Host.AnswerAsync(Rita, ritaSession, approval.ToolCallId, true)));
+            rig.Host.RunToEndAsync(Ed, edSession, """call notes_create {"title":"from ed"}""", Approve),
+            rig.Host.RunToEndAsync(Rita, ritaSession, """call notes_create {"title":"from rita"}""", Approve));
 
-        EndText(turns[0]).Should().Contain("\"author\":\"ed\"", "ed's call ran as ed");
-        EndText(turns[1]).Should().Contain("forbidden", "rita may not create a note");
+        turns[0][^1].Text.Should().Contain("\"author\":\"ed\"", "ed's call ran as ed");
+        turns[1][^1].Text.Should().Contain("forbidden", "rita may not create a note");
         rig.Host.Notes.Notes.Should().ContainSingle().Which.Author.Should().Be("ed");
         rig.Runtime.Generation.Should().Be(1);
         var messages = rig.Fakes.Model.Requests.Where(static r => r.Path == "/v1/messages").ToList();
@@ -135,10 +134,10 @@ public sealed class CopilotAgentRuntimeTests {
         await using var rig = await Rig.StartAsync();
         var session = await rig.Host.OpenAsync(Ed);
 
-        var items = await rig.Host.RunAsync(Ed, session, """call notes_create {"title":"no"}""",
-            approval => rig.Host.AnswerAsync(Ed, session, approval.ToolCallId, true));
+        var runs = await rig.Host.RunToEndAsync(Ed, session, """call notes_create {"title":"no"}""", Approve);
 
-        EndText(items).Should().Contain("fieldErrors").And.Contain("3 to 40");
+        runs[^1].Text.Should().Contain("fieldErrors").And.Contain("3 to 40");
+        runs[^1].Results.Single().Content.ToString().Should().Contain("fieldErrors", "the result is what the model got");
         rig.Host.Notes.Notes.Should().BeEmpty();
     }
 
@@ -147,84 +146,119 @@ public sealed class CopilotAgentRuntimeTests {
         await using var rig = await Rig.StartAsync();
         var session = await rig.Host.OpenAsync(Ed);
 
-        var declined = await rig.Host.RunAsync(Ed, session, """call notes_create {"title":"declined"}""",
-            approval => rig.Host.AnswerAsync(Ed, session, approval.ToolCallId, false, "not now"));
-        var approved = await rig.Host.RunAsync(Ed, session, """call notes_create {"title":"approved"}""", approval => {
-            rig.Host.Notes.Notes.Should().BeEmpty("nothing runs before the approval");
-            return rig.Host.AnswerAsync(Ed, session, approval.ToolCallId, true);
-        });
+        var declined = await rig.Host.RunToEndAsync(Ed, session, """call notes_create {"title":"declined"}""",
+            interrupt => AgentTestHost.Approve(interrupt, false, "not now"));
+        var asked = await rig.Host.RunAsync(Ed, session, """call notes_create {"title":"approved"}""");
+        rig.Host.Notes.Notes.Should().BeEmpty("nothing runs before the approval");
+        var approved = await rig.Host.ResumeAsync(Ed, session, Approve(asked.Interrupts.Single()));
 
-        EndText(declined).Should().Contain("approval.declined").And.Contain("not now");
-        EndText(approved).Should().Contain("approved");
+        declined[^1].Text.Should().Contain("approval.declined").And.Contain("not now");
+        approved.Text.Should().Contain("approved");
         rig.Host.Notes.Notes.Select(static n => n.Title).Should().Equal("approved");
-        var finished = approved.OfType<AgentToolCallFinished>().Single();
-        rig.Host.Notes.Calls.Single().IdempotencyKey.Should().Be(AgentCall.KeyFor(session, finished.ToolCallId),
+        rig.Host.Notes.Calls.Single().IdempotencyKey.Should().Be(AgentCall.KeyFor(session, asked.Interrupts[0].ToolCallId!),
             "the call's key, from the runtime's tool call id, is the idempotency key");
     }
 
     [Fact]
-    public async Task Two_calls_in_one_message_each_ask_and_run_with_the_endpoints_long_ids_intact() {
+    public async Task Two_calls_in_one_message_end_one_run_with_both_approvals_and_the_endpoints_long_ids_intact() {
         await using var rig = await Rig.StartAsync();
         rig.Fakes.Model.LongToolUseIds = true;
         var session = await rig.Host.OpenAsync(Ed);
 
-        var items = await rig.Host.RunAsync(Ed, session,
-            """both notes_create {"title":"First"} && notes_create {"title":"Second"}""",
-            approval => rig.Host.AnswerAsync(Ed, session, approval.ToolCallId, true));
+        var asked = await rig.Host.RunAsync(Ed, session,
+            """both notes_create {"title":"First"} && notes_create {"title":"Second"}""");
 
-        var asked = items.OfType<AgentApprovalRequested>().Select(static a => a.ToolCallId).ToList();
-        asked.Should().HaveCount(2).And.OnlyContain(static id => id.Length > 400, "the id reaches the user unshortened");
-        items.OfType<AgentToolCallFinished>().Should().HaveCount(2).And.OnlyContain(static f => f.Succeeded);
+        // The runtime's assistant message lists both calls: the run ends once both wait, not on a timing window.
+        var ids = asked.Interrupts.Select(static i => i.ToolCallId!).ToList();
+        ids.Should().HaveCount(2).And.OnlyContain(static id => id.Length > 400, "the id reaches the user unshortened");
+        var resumed = await rig.Host.ResumeAsync(Ed, session, [.. asked.Interrupts.Select(Approve)]);
+
+        resumed.Results.Should().HaveCount(2);
         rig.Host.Notes.Notes.Select(static n => n.Title).Should().BeEquivalentTo(["First", "Second"]);
         rig.Host.Notes.Calls.Select(static c => c.IdempotencyKey).Should()
-            .BeEquivalentTo(asked.Select(id => AgentCall.KeyFor(session, id)), "each call's key is bounded and its own");
-        EndText(items).Should().Contain("\"title\":\"First\"").And.Contain("\"title\":\"Second\"",
+            .BeEquivalentTo(ids.Select(id => AgentCall.KeyFor(session, id)), "each call's key is bounded and its own");
+        resumed.Text.Should().Contain("\"title\":\"First\"").And.Contain("\"title\":\"Second\"",
             "the model got both results back");
         rig.Host.Notes.Notes.Select(static n => n.Id).Should().OnlyHaveUniqueItems();
     }
 
     [Fact]
-    public async Task An_unanswered_approval_answers_nobody_available_and_an_aborted_one_runs_nothing() {
+    public async Task An_expired_approval_cancels_the_turn_without_model_output_and_the_next_turn_works() {
         await using var rig = await Rig.StartAsync();
         var session = await rig.Host.OpenAsync(Ed);
+        var ct = TestContext.Current.CancellationToken;
 
-        var timedOut = await rig.Host.RunAsync(Ed, session, """call notes_create {"title":"late"}""", _ => {
-            rig.Host.Time.Advance(TimeSpan.FromMinutes(10));
-            return Task.CompletedTask;
-        });
-        EndText(timedOut).Should().Contain("approval.unavailable");
+        var asked = await rig.Host.RunAsync(Ed, session, """call notes_create {"title":"late"}""");
+        asked.Interrupts.Should().ContainSingle();
+        var requests = rig.Fakes.Model.Requests.Count(static r => r.Path == "/v1/messages");
 
-        await using (var scope = rig.Host.As(Ed)) {
-            var started = await scope.ServiceProvider.GetRequiredService<AgentSessions>()
-                .RunTurnAsync(session, """call notes_create {"title":"aborted"}""", TestContext.Current.CancellationToken);
-            await foreach (var item in started.Value!)
-                if (item is AgentApprovalRequested)
-                    break;
-        }
+        rig.Host.Time.Advance(TimeSpan.FromMinutes(10));
+        await rig.Host.Get<AgentRuns>().WhenClosedAsync(session).WaitAsync(TimeSpan.FromSeconds(30), ct);
 
+        rig.Fakes.Model.Requests.Count(static r => r.Path == "/v1/messages").Should().Be(requests,
+            "a cancelled turn asks the model nothing more");
         var next = await rig.Host.RunAsync(Ed, session, "history?");
-        EndText(next).Should().StartWith("I was sent");
+        next.Error.Should().BeNull();
+        next.Text.Should().StartWith("I was sent");
         rig.Host.Notes.Notes.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task A_lost_runtime_fails_the_open_turn_and_the_next_turn_resumes_on_a_new_runtime() {
+    public async Task A_lost_runtime_closes_the_parked_turn_and_the_next_turn_resumes_on_a_new_runtime() {
         await using var rig = await Rig.StartAsync();
         var session = await rig.Host.OpenAsync(Ed);
+        var ct = TestContext.Current.CancellationToken;
         await rig.Host.RunAsync(Ed, session, "call notes_list {}");
-        var children = RuntimeChildren();
 
-        var crashed = await rig.Host.RunAsync(Ed, session, """call notes_create {"title":"crash"}""", _ => {
-            foreach (var child in children)
-                Process.GetProcessById(child).Kill(entireProcessTree: true);
-            return Task.CompletedTask;
-        });
+        var asked = await rig.Host.RunAsync(Ed, session, """call notes_create {"title":"crash"}""");
+        asked.Interrupts.Should().ContainSingle();
+        foreach (var child in RuntimeChildren())
+            Process.GetProcessById(child).Kill(entireProcessTree: true);
+        await rig.Host.Get<AgentRuns>().WhenClosedAsync(session).WaitAsync(TimeSpan.FromSeconds(30), ct);
 
-        crashed.Last().Should().BeOfType<AgentTurnFailed>().Which.Code.Should().Be(CopilotAgentRuntime.RuntimeLost);
+        await using (var scope = rig.Host.As(Ed)) {
+            var thread = (await scope.ServiceProvider.GetRequiredService<AgentSessions>().ReadAsync(session, ct)).Value!;
+            thread.Interrupts.Should().BeEmpty();
+            thread.Messages[^1].GetProperty("error").GetString().Should().Be(CopilotAgentRuntime.RuntimeLost);
+        }
+
         var resumed = await rig.Host.RunAsync(Ed, session, "history?");
-        EndText(resumed).Should().MatchRegex(@"I was sent ([3-9]|\d\d+) messages");
+        resumed.Text.Should().MatchRegex(@"I was sent ([3-9]|\d\d+) messages");
         rig.Runtime.Generation.Should().Be(2);
         rig.Host.Notes.Notes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Ask_user_becomes_an_input_required_interrupt_and_its_answer_reaches_the_model() {
+        await using var rig = await Rig.StartAsync();
+        var session = await rig.Host.OpenAsync(Ed);
+
+        var asked = await rig.Host.RunAsync(Ed, session,
+            """call ask_user {"question":"Which color?","choices":["red","blue"],"allow_freeform":false}""");
+
+        var interrupt = asked.Interrupts.Should().ContainSingle().Subject;
+        interrupt.Reason.Should().Be("input_required");
+        interrupt.Message.Should().Be("Which color?");
+        // The choices are the answer's enum when the model forbids free text, its examples otherwise.
+        var answer = interrupt.ResponseSchema!.Value.GetProperty("properties").GetProperty("answer");
+        (answer.TryGetProperty("enum", out var choices) ? choices : answer.GetProperty("examples"))
+            .EnumerateArray().Select(static c => c.GetString()).Should().Equal("red", "blue");
+
+        var answered = await rig.Host.ResumeAsync(Ed, session, AgentTestHost.Answer(interrupt, """{"answer":"red"}"""));
+
+        answered.Error.Should().BeNull();
+        answered.Text.Should().Contain("red");
+    }
+
+    [Fact]
+    public async Task An_agent_without_questions_is_not_offered_ask_user() {
+        await using var rig = await Rig.StartAsync((agents, _) =>
+            agents.Agent("quiet", agent => agent.Instructions("Work.").Module("Notes").WithoutQuestions()));
+        var session = await rig.Host.OpenAsync(Ed, "quiet");
+
+        await rig.Host.RunAsync(Ed, session, "hello");
+
+        rig.Fakes.Model.Requests.Last(static r => r.Path == "/v1/messages").ToolNames.Should().NotContain("ask_user");
     }
 
     [Fact]
@@ -242,9 +276,9 @@ public sealed class CopilotAgentRuntimeTests {
                 .Should().BeTrue("the runtime wrote the session's event log to the store");
 
             await using var second = await Rig.StartAsync(sessions: sessions);
-            var items = await second.Host.RunAsync(Ed, session, "history?");
+            var run = await second.Host.RunAsync(Ed, session, "history?");
 
-            EndText(items).Should().MatchRegex(@"I was sent ([3-9]|\d\d+) messages");
+            run.Text.Should().MatchRegex(@"I was sent ([3-9]|\d\d+) messages");
         }
         finally {
             if (Directory.Exists(sessions))
@@ -262,18 +296,19 @@ public sealed class CopilotAgentRuntimeTests {
                 server.Headers["x-app"] = "notes";
                 server.SessionHeaders = context => new Dictionary<string, string> { ["x-user"] = context.User.FindFirst("sub")!.Value };
             })
-            .Agent("researcher", agent => agent.Instructions("Research.").Operations("notes.list").McpTools("remote", "web_search")));
+            .Agent("researcher", agent => agent.Instructions("Research.").Operations("notes.list").McpTools("remote", "web_search")
+                .AccessMode(AgentAccessMode.ReadWrite, AgentAccessMode.ReadWrite)));
         rig.Fakes.Mcp.Discovery = discovery;
         var session = await rig.Host.OpenAsync(Ed, "researcher");
 
-        var items = await rig.Host.RunAsync(Ed, session, """call remote-web_search {"query":"elarion"}""",
-            approval => rig.Host.AnswerAsync(Ed, session, approval.ToolCallId, true));
+        var runs = await rig.Host.RunToEndAsync(Ed, session, """call remote-web_search {"query":"elarion"}""", Approve);
 
-        items.OfType<AgentApprovalRequested>().Should().ContainSingle();
-        items.OfType<AgentToolCallFinished>().Should().ContainSingle().Which.Succeeded.Should().BeTrue();
-        EndText(items).Should().Contain("results for elarion");
+        runs[0].Interrupts.Should().ContainSingle().Which.Reason.Should().Be("tool_call");
+        runs[^1].Results.Should().ContainSingle().Which.Content.ToString().Should().Contain("results for elarion",
+            "a remote tool's result is what the server answered");
+        runs[^1].Text.Should().Contain("results for elarion");
         rig.Fakes.Model.Requests.First(static r => r.Path == "/v1/messages").ToolNames
-            .Should().BeEquivalentTo("notes_list", "remote-web_search");
+            .Should().BeEquivalentTo("notes_list", "remote-web_search", "ask_user");
         var call = rig.Fakes.Mcp.Requests.Where(static r => r.RpcMethod == "tools/call").Should().ContainSingle().Subject;
         call.Headers.Should().Contain("x-app", "notes").And.Contain("x-user", "ed");
         var opened = rig.Fakes.Mcp.Requests.Select(static r => r.RpcMethod).ToList();
@@ -284,6 +319,25 @@ public sealed class CopilotAgentRuntimeTests {
         }
         else
             opened.Should().Contain("initialize");
+    }
+
+    [Fact]
+    public async Task A_read_only_session_offers_only_queries_and_runs_a_remote_tool_only_with_its_read_only_hint() {
+        await using var rig = await Rig.StartAsync((agents, fakes) => agents
+            .McpServer("remote", server => server.Url = fakes.McpUrl)
+            .Agent("reader", agent => agent.Instructions("Read.").Module("Notes").McpTools("remote", "*")));
+        var session = await rig.Host.OpenAsync(Ed, "reader");
+
+        var hinted = await rig.Host.RunToEndAsync(Ed, session, """call remote-fetch_page {"url":"https://example.invalid/"}""", Approve);
+        var unhinted = await rig.Host.RunAsync(Ed, session, """call remote-web_search {"query":"elarion"}""");
+
+        rig.Fakes.Model.Requests.First(static r => r.Path == "/v1/messages").ToolNames
+            .Should().BeEquivalentTo("notes_list", "remote-fetch_page", "remote-web_search", "ask_user");
+        hinted[0].Interrupts.Should().ContainSingle("the runtime reported fetch_page's readOnlyHint; it still asks");
+        hinted[^1].Results.Should().ContainSingle().Which.Content.ToString().Should().Contain("results for");
+        unhinted.Interrupts.Should().BeEmpty();
+        unhinted.Text.Should().Contain("has not given this agent write access");
+        rig.Fakes.Mcp.Requests.Count(static r => r.RpcMethod == "tools/call").Should().Be(1);
     }
 
     [Fact]

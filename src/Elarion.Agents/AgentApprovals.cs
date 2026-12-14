@@ -72,76 +72,75 @@ public sealed class DefaultAgentApprovalPolicy(AgentsOptions options) : IAgentAp
     }
 }
 
-/// <summary>How a pending approval ended.</summary>
+/// <summary>How an approval ended.</summary>
 public enum AgentApprovalOutcome {
     /// <summary>The user approved the call.</summary>
     Approved,
 
-    /// <summary>The user declined the call.</summary>
+    /// <summary>The user declined the call, or dismissed the approval.</summary>
     Declined,
 
-    /// <summary>Nobody answered before the approval timed out.</summary>
-    Unavailable
+    /// <summary>
+    /// The call writes and the session is read-only (ADR-0212), before or after the user was asked: nothing runs.
+    /// </summary>
+    NoWriteAccess
 }
 
-/// <summary>The answer to a pending approval, with the user's reason when they gave one.</summary>
+/// <summary>The answer to an approval, with the user's reason when they gave one.</summary>
 /// <param name="Outcome">How it ended.</param>
 /// <param name="Reason">The user's reason for a decline, or <see langword="null"/>.</param>
 public readonly record struct AgentApprovalAnswer(AgentApprovalOutcome Outcome, string? Reason = null);
 
+/// <summary>One entry of a resume, checked against its interrupt: resolved with a payload, or cancelled.</summary>
+/// <param name="Resolved">Whether the user answered; <see langword="false"/> when they cancelled the interrupt.</param>
+/// <param name="Payload">The answer, a JSON object, when resolved.</param>
+public readonly record struct AgentResumeAnswer(bool Resolved, JsonElement? Payload);
+
 /// <summary>
-/// The approvals that wait for an answer, per session and tool call (ADR-0207 decision 8). An approval ends when it is
-/// answered, when its turn is aborted (the wait is cancelled and the approval dropped), or when its timeout passes.
+/// The interrupts a turn waits on, per session and interrupt id (ADR-0211): approvals, decisions and questions. An
+/// interrupt ends when a resume answers it or when its turn is cancelled (aborted, expired, or the host stops); the
+/// wait then throws and nothing acts on it.
 /// </summary>
 /// <remarks>
-/// Pending approvals live in the node that runs the turn: the answer must reach that node, which it does because the
-/// turn's stream is open there. A node that does not run the turn answers not-found.
+/// The interrupts live in the node that runs the turn: a resume must reach that node. Expiry is not the broker's: the
+/// parked turn's owner, <see cref="AgentRuns"/>, cancels the turn at the deadline.
 /// </remarks>
-public sealed class AgentApprovalBroker(TimeProvider time) {
-    private readonly ConcurrentDictionary<(string Session, string ToolCall), TaskCompletionSource<AgentApprovalAnswer>>
+public sealed class AgentInterruptBroker {
+    private readonly ConcurrentDictionary<(string Session, string Interrupt), TaskCompletionSource<AgentResumeAnswer>>
         _pending = new();
 
-    /// <summary>Waits for the answer to one tool call's approval.</summary>
+    /// <summary>Waits for the answer to one interrupt.</summary>
     /// <param name="sessionId">The session.</param>
-    /// <param name="toolCallId">The tool call, which is the approval's id.</param>
-    /// <param name="timeout">How long to wait before answering <see cref="AgentApprovalOutcome.Unavailable"/>.</param>
-    /// <param name="ct">Cancelled when the turn is aborted; the approval is then dropped.</param>
+    /// <param name="interruptId">The interrupt's id.</param>
+    /// <param name="ct">Cancelled when the turn is cancelled; the interrupt is then dropped.</param>
     /// <returns>The answer.</returns>
-    /// <exception cref="OperationCanceledException">The turn was aborted.</exception>
-    public async Task<AgentApprovalAnswer> WaitAsync(string sessionId, string toolCallId, TimeSpan timeout,
-        CancellationToken ct) {
-        var pending = new TaskCompletionSource<AgentApprovalAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var key = (sessionId, toolCallId);
+    /// <exception cref="OperationCanceledException">The turn was cancelled.</exception>
+    public async Task<AgentResumeAnswer> WaitAsync(string sessionId, string interruptId, CancellationToken ct) {
+        var pending = new TaskCompletionSource<AgentResumeAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var key = (sessionId, interruptId);
         if (!_pending.TryAdd(key, pending))
-            throw new InvalidOperationException($"Tool call '{toolCallId}' already waits for an approval.");
+            throw new InvalidOperationException($"Interrupt '{interruptId}' is already open.");
 
         try {
-            using var timeoutSource = new CancellationTokenSource(timeout, time);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutSource.Token);
-            try {
-                return await pending.Task.WaitAsync(linked.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeoutSource.IsCancellationRequested) {
-                return new AgentApprovalAnswer(AgentApprovalOutcome.Unavailable);
-            }
+            return await pending.Task.WaitAsync(ct).ConfigureAwait(false);
         }
         finally {
-            _pending.TryRemove(new KeyValuePair<(string, string), TaskCompletionSource<AgentApprovalAnswer>>(key, pending));
+            _pending.TryRemove(new KeyValuePair<(string, string), TaskCompletionSource<AgentResumeAnswer>>(key, pending));
         }
     }
 
-    /// <summary>Answers a pending approval; <see langword="false"/> when none waits under that id.</summary>
+    /// <summary>Answers an open interrupt; <see langword="false"/> when none is open under that id.</summary>
     /// <param name="sessionId">The session.</param>
-    /// <param name="toolCallId">The tool call.</param>
+    /// <param name="interruptId">The interrupt.</param>
     /// <param name="answer">The answer.</param>
-    public bool TryAnswer(string sessionId, string toolCallId, AgentApprovalAnswer answer) {
-        return _pending.TryGetValue((sessionId, toolCallId), out var pending) && pending.TrySetResult(answer);
+    public bool TryAnswer(string sessionId, string interruptId, AgentResumeAnswer answer) {
+        return _pending.TryGetValue((sessionId, interruptId), out var pending) && pending.TrySetResult(answer);
     }
 
-    /// <summary>Whether an approval waits under that id.</summary>
+    /// <summary>Whether an interrupt is open under that id.</summary>
     /// <param name="sessionId">The session.</param>
-    /// <param name="toolCallId">The tool call.</param>
-    public bool IsPending(string sessionId, string toolCallId) {
-        return _pending.ContainsKey((sessionId, toolCallId));
+    /// <param name="interruptId">The interrupt.</param>
+    public bool IsOpen(string sessionId, string interruptId) {
+        return _pending.ContainsKey((sessionId, interruptId));
     }
 }

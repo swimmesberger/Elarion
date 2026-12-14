@@ -1,6 +1,10 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using AGUI.Abstractions;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Agents;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Results;
@@ -10,7 +14,7 @@ namespace Elarion.Agents.Operations;
 /// <summary>
 /// The Agents module (ADR-0207): the signed-in user's agent sessions as operations. A host that references
 /// <c>Elarion.Agents</c> composes it. Its operations are on the operation wire and over connections, never on MCP or
-/// offered to an agent; the streamed turn is <see cref="RunAgentTurn"/>, which the host maps over SSE.
+/// offered to an agent; the agent run is <see cref="RunAgent"/>, an AG-UI stream the host maps over SSE (ADR-0211).
 /// </summary>
 [AppModule("Agents")]
 public static partial class AgentsModule {
@@ -32,8 +36,19 @@ public sealed record AgentSessionView {
     /// <summary>When the session was opened.</summary>
     public required DateTimeOffset CreatedAt { get; init; }
 
-    internal static AgentSessionView From(Abstractions.Agents.AgentSession session) {
-        return new AgentSessionView { Id = session.Id, Agent = session.Agent, Title = session.Title, CreatedAt = session.CreatedAt };
+    /// <summary>
+    /// How much the agent may do in the session (ADR-0212): the mode its owner chose, at most <see cref="MaxAccessMode"/>.
+    /// </summary>
+    public required AgentAccessMode AccessMode { get; init; }
+
+    /// <summary>The most the owner may choose: the most the session's agent allows.</summary>
+    public required AgentAccessMode MaxAccessMode { get; init; }
+
+    internal static AgentSessionView From(AgentSession session, AgentSessions sessions) {
+        return new AgentSessionView {
+            Id = session.Id, Agent = session.Agent, Title = session.Title, CreatedAt = session.CreatedAt,
+            AccessMode = sessions.EffectiveAccessMode(session), MaxAccessMode = sessions.MaxAccessMode(session.Agent)
+        };
     }
 }
 
@@ -57,7 +72,7 @@ public sealed class CreateAgentSessionHandler(AgentSessions sessions)
     /// <inheritdoc />
     public async ValueTask<Result<AgentSessionView>> HandleAsync(CreateAgentSession command, CancellationToken ct) {
         var created = await sessions.CreateAsync(command.Agent, command.Title, ct);
-        return created.IsSuccess ? AgentSessionView.From(created.Value!) : created.Error;
+        return created.IsSuccess ? AgentSessionView.From(created.Value!, sessions) : created.Error;
     }
 }
 
@@ -83,7 +98,7 @@ public sealed class ListAgentSessionsHandler(AgentSessions sessions) : IHandler<
         if (!listed.IsSuccess)
             return listed.Error;
         return new AgentSessionList {
-            Sessions = listed.Value!.Select(AgentSessionView.From).ToArray(),
+            Sessions = listed.Value!.Select(session => AgentSessionView.From(session, sessions)).ToArray(),
             Agents = sessions.Agents.Select(static agent => agent.Name).Order(StringComparer.Ordinal).ToArray()
         };
     }
@@ -106,31 +121,67 @@ public sealed class DeleteAgentSessionHandler(AgentSessions sessions) : IHandler
     }
 }
 
-/// <summary>Answers an approval a turn waits for.</summary>
-public sealed record AnswerAgentApproval : ICommand {
+/// <summary>Sets how much the agent may do in one of the signed-in user's sessions.</summary>
+public sealed record SetAgentSessionAccessMode : ICommand {
     /// <summary>The session's id.</summary>
     [Required, StringLength(64)]
     public required string SessionId { get; init; }
 
-    /// <summary>The tool call the approval is for, its id exactly as the turn's item gave it (it can be long).</summary>
-    [Required, StringLength(8192)]
-    public required string ToolCallId { get; init; }
-
-    /// <summary>Whether the user approves the call.</summary>
-    public required bool Approve { get; init; }
-
-    /// <summary>The user's reason for declining, which the model reads; <see langword="null"/> for none.</summary>
-    [StringLength(2000)]
-    public string? Reason { get; init; }
+    /// <summary>The mode, at most the session's <see cref="AgentSessionView.MaxAccessMode"/>.</summary>
+    public required AgentAccessMode AccessMode { get; init; }
 }
 
-/// <summary>Answers an approval one of the signed-in user's turns waits for.</summary>
-[Handler("agents.approvals.answer", Transports = AgentsModule.Transports)]
+/// <summary>
+/// Sets a session's access mode (ADR-0212): read-only lets the agent call only queries, read/write commands too, each
+/// still after the user's approval. The owner chooses, up to the most the agent allows; the next tool call goes by it.
+/// </summary>
+[Handler("agents.sessions.setAccessMode", Transports = AgentsModule.Transports)]
 [RequireAuthenticated]
-public sealed class AnswerAgentApprovalHandler(AgentSessions sessions) : IHandler<AnswerAgentApproval, Result<Unit>> {
+[Description("Sets how much the agent may do in a session: read-only or read/write.")]
+public sealed class SetAgentSessionAccessModeHandler(AgentSessions sessions)
+    : IHandler<SetAgentSessionAccessMode, Result<AgentSessionView>> {
     /// <inheritdoc />
-    public ValueTask<Result<Unit>> HandleAsync(AnswerAgentApproval command, CancellationToken ct) {
-        return sessions.AnswerApprovalAsync(command.SessionId, command.ToolCallId, command.Approve, command.Reason, ct);
+    public async ValueTask<Result<AgentSessionView>> HandleAsync(SetAgentSessionAccessMode command, CancellationToken ct) {
+        var set = await sessions.SetAccessModeAsync(command.SessionId, command.AccessMode, ct);
+        return set.IsSuccess ? AgentSessionView.From(set.Value!, sessions) : set.Error;
+    }
+}
+
+/// <summary>Reads one of the signed-in user's sessions, for a client that reloads its thread.</summary>
+public sealed record GetAgentSession : IQuery {
+    /// <summary>The session's id.</summary>
+    [Required, StringLength(64)]
+    public required string SessionId { get; init; }
+}
+
+/// <summary>
+/// A session's thread as a reloading client needs it (ADR-0211): the transcript as AG-UI messages, and the interrupts
+/// its turn waits on, which the client's next run must resume.
+/// </summary>
+public sealed record AgentSessionThreadView {
+    /// <summary>The session.</summary>
+    public required AgentSessionView Session { get; init; }
+
+    /// <summary>The transcript: AG-UI messages, in AG-UI's JSON, oldest first.</summary>
+    public required IReadOnlyList<JsonElement> Messages { get; init; }
+
+    /// <summary>The open interrupts, in AG-UI's JSON, as the last run's <c>RUN_FINISHED</c> carried them.</summary>
+    public required IReadOnlyList<JsonElement> Interrupts { get; init; }
+}
+
+/// <summary>Reads one of the signed-in user's sessions: its transcript and its open interrupts.</summary>
+[Handler("agents.sessions.get", Transports = AgentsModule.Transports)]
+[RequireAuthenticated]
+public sealed class GetAgentSessionHandler(AgentSessions sessions) : IHandler<GetAgentSession, Result<AgentSessionThreadView>> {
+    /// <inheritdoc />
+    public async ValueTask<Result<AgentSessionThreadView>> HandleAsync(GetAgentSession query, CancellationToken ct) {
+        var read = await sessions.ReadAsync(query.SessionId, ct);
+        if (!read.IsSuccess)
+            return read.Error;
+        var thread = read.Value!;
+        return new AgentSessionThreadView {
+            Session = AgentSessionView.From(thread.Session, sessions), Messages = thread.Messages, Interrupts = thread.Interrupts
+        };
     }
 }
 
@@ -179,25 +230,48 @@ public sealed class ListAgentModelsHandler(AgentModelCatalog models, AgentsOptio
     }
 }
 
-/// <summary>Sends a message to one of the signed-in user's sessions and streams the turn.</summary>
-public sealed record AgentTurnRequest : ICommand {
-    /// <summary>The session's id.</summary>
-    [Required, StringLength(64)]
-    public required string SessionId { get; init; }
-
-    /// <summary>The user's message.</summary>
-    [Required, StringLength(100_000, MinimumLength = 1)]
-    public required string Message { get; init; }
+/// <summary>An AG-UI run of one of the signed-in user's sessions: the body the client posts, AG-UI's <c>RunAgentInput</c>.</summary>
+public sealed record AgentRunRequest : ICommand {
+    /// <summary>The run's input, in AG-UI's JSON; its <c>threadId</c> is the session's id.</summary>
+    public required JsonElement Input { get; init; }
 }
 
 /// <summary>
-/// The streamed turn (ADR-0207): a stream handler, mapped by the host over SSE with
-/// <c>ElarionHttpResults.ToStreamResult&lt;AgentTurnRequest, AgentTurnItem&gt;</c>. Closing the stream aborts the turn.
+/// The agent run (ADR-0211): a stream handler, mapped by the host over SSE with
+/// <c>ElarionHttpResults.ToStreamResult&lt;AgentRunRequest, JsonElement&gt;(request, SseKeepAlive.Comment)</c>. Each item
+/// is one AG-UI event in AG-UI's own JSON, whatever naming policy the application gives its JSON.
 /// </summary>
+/// <remarks>
+/// A body that is not a <c>RunAgentInput</c>, and a thread that is not the caller's session, are refused before the
+/// stream starts; protocol misuse after that ends the run with <c>RUN_ERROR</c> and an <c>agui.*</c> code. A consumer that
+/// leaves before the run ends cancels the turn; a run that ended on interrupts leaves it parked for the resume.
+/// </remarks>
 [RequireAuthenticated]
-public sealed class RunAgentTurn(AgentSessions sessions) : IStreamHandler<AgentTurnRequest, AgentTurnItem> {
+public sealed class RunAgent(AgentSessions sessions) : IStreamHandler<AgentRunRequest, JsonElement> {
     /// <inheritdoc />
-    public ValueTask<Result<IAsyncEnumerable<AgentTurnItem>>> HandleAsync(AgentTurnRequest request, CancellationToken ct) {
-        return sessions.RunTurnAsync(request.SessionId, request.Message, ct);
+    public async ValueTask<Result<IAsyncEnumerable<JsonElement>>> HandleAsync(AgentRunRequest request, CancellationToken ct) {
+        RunAgentInput? input;
+        try {
+            input = request.Input.ValueKind is JsonValueKind.Object
+                ? request.Input.Deserialize(AGUIJsonSerializerContext.Default.RunAgentInput)
+                : null;
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException) {
+            return AppError.Validation($"The body is not an AG-UI RunAgentInput: {ex.Message}", AgentRunErrors.InvalidInput);
+        }
+
+        if (input is null || input.ThreadId.Length == 0)
+            return AppError.Validation("The body is not an AG-UI RunAgentInput with a threadId.", AgentRunErrors.InvalidInput);
+
+        var run = await sessions.RunAsync(input, ct);
+        return run.IsSuccess
+            ? Result<IAsyncEnumerable<JsonElement>>.Success(Serialize(run.Value!))
+            : run.Error;
+    }
+
+    private static async IAsyncEnumerable<JsonElement> Serialize(IAsyncEnumerable<BaseEvent> events,
+        [EnumeratorCancellation] CancellationToken ct = default) {
+        await foreach (var e in events.WithCancellation(ct).ConfigureAwait(false))
+            yield return AgentRunEvents.ToJson(e);
     }
 }

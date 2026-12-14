@@ -70,6 +70,13 @@ public sealed class FileSystemAgentSessionStore : IAgentSessionStore {
     }
 
     /// <inheritdoc />
+    public async ValueTask SetAccessModeAsync(string sessionId, AgentAccessMode accessMode, CancellationToken ct) {
+        using var _ = await LockAsync(sessionId, ct).ConfigureAwait(false);
+        if (await FindAsync(sessionId, ct).ConfigureAwait(false) is { } session)
+            await WriteRecordAsync(session with { AccessMode = accessMode }, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     public async ValueTask<bool> DeleteAsync(string sessionId, CancellationToken ct) {
         using var _ = await LockAsync(sessionId, ct).ConfigureAwait(false);
         var folder = SessionFolder(sessionId);
@@ -204,5 +211,5 @@ public sealed class FileSystemAgentSessionStore : IAgentSessionStore {
 }
 
 [JsonSerializable(typeof(AgentSession))]
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, UseStringEnumConverter = true)]
 internal sealed partial class AgentStoreJsonContext : JsonSerializerContext;

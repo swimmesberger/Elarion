@@ -2,11 +2,13 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions.Serialization;
 using Elarion.Streams;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -141,6 +143,37 @@ public static class StreamEndpointRouteBuilderExtensions {
         TimeProvider timeProvider,
         CancellationToken ct) {
         return TypedResults.ServerSentEvents(StreamHandlerEventsAsync(source, typeInfo, timeProvider, ct));
+    }
+
+    // SseFormatter writes no comment, so the comment style frames the stream itself: one data: line per line of the
+    // item's JSON, a blank line after it, and ": keep-alive" when the stream is idle.
+    internal static async Task WriteHandlerStreamWithCommentsAsync<T>(
+        HttpContext context,
+        IAsyncEnumerable<T> source,
+        JsonTypeInfo<T> typeInfo,
+        TimeProvider timeProvider,
+        CancellationToken ct) {
+        var response = context.Response;
+        response.ContentType = "text/event-stream";
+        response.Headers.CacheControl = "no-cache,no-store";
+        response.Headers.Pragma = "no-cache";
+        context.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+        await response.StartAsync(ct).ConfigureAwait(false);
+
+        var frame = new StringBuilder();
+        await foreach (var item in StreamHandlerEventsAsync(source, typeInfo, timeProvider, ct).ConfigureAwait(false)) {
+            frame.Clear();
+            if (item.EventType == KeepAliveEventType)
+                frame.Append(": keep-alive\n\n");
+            else {
+                foreach (var line in item.Data.Split('\n'))
+                    frame.Append("data: ").Append(line.TrimEnd('\r')).Append('\n');
+                frame.Append('\n');
+            }
+
+            await response.WriteAsync(frame.ToString(), ct).ConfigureAwait(false);
+            await response.Body.FlushAsync(ct).ConfigureAwait(false);
+        }
     }
 
     internal static async IAsyncEnumerable<SseItem<string>> StreamHandlerEventsAsync<T>(

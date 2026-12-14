@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Text.Json;
+using AGUI.Abstractions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Dispatch;
@@ -8,6 +9,7 @@ using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Previews;
 using Elarion.Abstractions.Results;
+using Elarion.Abstractions.Agents;
 using Elarion.Agents;
 using Elarion.Auditing;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,7 +39,9 @@ public sealed record ImportOutcome(int Count) : IPreviewOutcome<ImportOutcome> {
     public ImportOutcome WithPreviewFingerprint(string? fingerprint) => this with { PreviewFingerprint = fingerprint };
 }
 
-public sealed record ArchiveNote(int Id) : ICommand;
+public sealed record ArchiveNote(int Id) : ICommand, IDecidingRequest {
+    public IReadOnlyList<DecisionAnswer>? Decisions { get; init; }
+}
 
 public sealed record PurgeNotes : ICommand;
 
@@ -52,6 +56,8 @@ public sealed class NotesState {
     public ConcurrentQueue<(string Operation, string User, string? IdempotencyKey, AuditRecord? Audit)> Calls { get; } = new();
 
     public ConcurrentQueue<ImportNotes> Imports { get; } = new();
+
+    public ConcurrentQueue<ArchiveNote> Archives { get; } = new();
 }
 
 /// <summary>Captures the idempotency key a tool call seeds.</summary>
@@ -103,10 +109,14 @@ internal sealed class ImportNotesHandler(NotesState state) : IHandler<ImportNote
     }
 }
 
-internal sealed class ArchiveNoteHandler : IHandler<ArchiveNote, Result<Unit>> {
+internal sealed class ArchiveNoteHandler(NotesState state) : IHandler<ArchiveNote, Result<Unit>> {
     public ValueTask<Result<Unit>> HandleAsync(ArchiveNote command, CancellationToken ct) {
-        return ValueTask.FromResult<Result<Unit>>(AppError.DecisionRequired("notes.archive_shared",
-            "The note is shared; keep it for the others or archive it for everyone?"));
+        state.Archives.Enqueue(command);
+        // Asks until the person decided, as a [RequiresDecision] handler does.
+        return ValueTask.FromResult<Result<Unit>>(command.Decisions?.Any(static d => d.Code == "notes.archive_shared") is true
+            ? Unit.Value
+            : AppError.DecisionRequired("notes.archive_shared",
+                "The note is shared; keep it for the others or archive it for everyone?"));
     }
 }
 
@@ -118,7 +128,10 @@ internal sealed class PurgeNotesHandler : IHandler<PurgeNotes, Result<Unit>> {
 
 /// <summary>
 /// A scripted runtime: each line of the message is a step. <c>call &lt;tool&gt; &lt;json&gt;</c> calls a tool,
-/// <c>wait</c> waits until the turn is aborted, <c>throw</c> fails. The turn ends with the last tool's answer.
+/// <c>both &lt;call&gt; &amp;&amp; &lt;call&gt;</c> calls two at once, <c>ask &lt;question&gt;</c> asks the user,
+/// <c>mcp &lt;server&gt; &lt;tool&gt; [readonly]</c> calls a remote MCP tool (with its <c>readOnlyHint</c>),
+/// <c>wait</c> waits until the turn is cancelled, <c>throw</c> fails. The turn ends with the last step's answer. Like
+/// a real runtime, it announces a message's tool calls before they run.
 /// </summary>
 public sealed class ScriptedRuntime : IAgentRuntime {
     public ConcurrentQueue<AgentTurn> Turns { get; } = new();
@@ -127,6 +140,7 @@ public sealed class ScriptedRuntime : IAgentRuntime {
 
     public async Task RunTurnAsync(AgentTurn turn, CancellationToken ct) {
         Turns.Enqueue(turn);
+        var messageId = $"m-{Turns.Count}";
         var last = "";
         var step = 0;
         foreach (var line in turn.Message.Split('\n', StringSplitOptions.RemoveEmptyEntries)) {
@@ -142,6 +156,9 @@ public sealed class ScriptedRuntime : IAgentRuntime {
             if (line.StartsWith("both ", StringComparison.Ordinal)) {
                 // Two calls the model made in one message, open at once, as models do.
                 var calls = line["both ".Length..].Split(" && ");
+                turn.Emit(new AgentToolCallsRequested {
+                    ToolCallIds = calls.Select((_, index) => $"call-{step}{(char)('a' + index)}").ToArray()
+                });
                 var replies = await Task.WhenAll(calls.Select((call, index) => {
                     var callParts = call.Split(' ', 2);
                     var callArguments = JsonDocument.Parse(callParts.Length > 1 ? callParts[1] : "{}").RootElement;
@@ -151,14 +168,43 @@ public sealed class ScriptedRuntime : IAgentRuntime {
                 continue;
             }
 
+            if (line.StartsWith("mcp ", StringComparison.Ordinal)) {
+                // A remote tool, as the runtime asks for it: the host decides whether it runs, and the runtime runs it.
+                var mcp = line.Split(' ');
+                var id = $"call-{step}";
+                turn.Emit(new AgentToolCallsRequested { ToolCallIds = [id] });
+                using var none = JsonDocument.Parse("{}");
+                turn.Emit(new AgentToolCallStarted { ToolCallId = id, Tool = $"{mcp[1]}-{mcp[2]}", Arguments = none.RootElement.Clone() });
+                var approved = await turn.ApproveMcpCallAsync(mcp[1], mcp[2], none.RootElement, id,
+                    mcp.Length > 3 && mcp[3] == "readonly" ? true : null, ct);
+                last = approved.Outcome is AgentApprovalOutcome.Approved
+                    ? $"ran {mcp[2]}"
+                    : $"refused {mcp[2]}: {approved.Outcome}";
+                turn.Emit(new AgentToolCallFinished {
+                    ToolCallId = id, Succeeded = approved.Outcome is AgentApprovalOutcome.Approved, Content = last
+                });
+                continue;
+            }
+
+            if (line.StartsWith("ask ", StringComparison.Ordinal)) {
+                using var schema = JsonDocument.Parse("""
+                    {"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}
+                    """);
+                var answer = await turn.AskAsync($"q-{step}", line["ask ".Length..], schema.RootElement, null, ct);
+                last = answer is { Resolved: true, Payload: { } payload } ? "answer: " + payload.GetProperty("answer").GetString() : "no answer";
+                continue;
+            }
+
             var parts = line.Split(' ', 3);
+            turn.Emit(new AgentToolCallsRequested { ToolCallIds = [$"call-{step}"] });
             using var arguments = JsonDocument.Parse(parts.Length > 2 ? parts[2] : "{}");
             var reply = await turn.CallToolAsync(parts[1], arguments.RootElement, $"call-{step}", ct);
             last = reply.Text;
         }
 
-        turn.Emit(new AgentTextDelta { MessageId = "m1", Text = last });
-        turn.Emit(new AgentTurnEnded { MessageId = "m1", Text = last });
+        turn.Emit(new AgentUsage { Model = "scripted", InputTokens = 10, OutputTokens = 5, CacheReadTokens = 2 });
+        turn.Emit(new AgentTextDelta { MessageId = messageId, Text = last });
+        turn.Emit(new AgentTurnEnded { MessageId = messageId, Text = last });
     }
 
     public ValueTask ForgetSessionAsync(string sessionId, CancellationToken ct) {
@@ -206,11 +252,22 @@ public sealed class AgentTestHost : IAsyncDisposable {
         Action<IServiceCollection>? services = null, string? directory = null, Uri? endpoint = null) {
         var owned = directory is null;
         directory ??= Path.Combine(Path.GetTempPath(), "elarion-agents-" + Guid.CreateVersion7().ToString("N"));
+        var collection = new ServiceCollection();
+        collection.AddLogging();
+        collection.ConfigureElarionJson(json => json.EnableReflectionFallback = true);
+        Register(collection, directory, configure, runtime, services, endpoint);
+        return new AgentTestHost(collection.BuildServiceProvider(), directory, owned);
+    }
+
+    /// <summary>Registers the Notes application, the runtime and the agents' services, as <see cref="Create"/> does.</summary>
+    public static void Register(IServiceCollection collection, string directory, Action<AgentsBuilder>? configure = null,
+        IAgentRuntime? runtime = null, Action<IServiceCollection>? services = null, Uri? endpoint = null) {
         var options = new AgentsOptions();
         options.ModelEndpoint.BaseUrl = endpoint ?? new Uri("http://127.0.0.1:9/");
         options.Models["auto"] = new AgentModelLimits { ContextTokens = 150_000, MaxOutputTokens = 4096 };
         var builder = new AgentsBuilder(options);
-        builder.Agent("assistant", agent => agent.Instructions("Help with notes.").Module("Notes"));
+        builder.Agent("assistant", agent => agent.Instructions("Help with notes.").Module("Notes")
+            .AccessMode(AgentAccessMode.ReadWrite, AgentAccessMode.ReadWrite));
         configure?.Invoke(builder);
 
         var notes = new HandlerClientMetadata { Module = "Notes" };
@@ -227,9 +284,6 @@ public sealed class AgentTestHost : IAsyncDisposable {
             .Map<PurgeNotes, Unit>("notes.purge", HandlerTransports.All & ~HandlerTransports.Agent, client: notes)
             .Freeze();
 
-        var collection = new ServiceCollection();
-        collection.AddLogging();
-        collection.ConfigureElarionJson(json => json.EnableReflectionFallback = true);
         collection.AddElarionClaimsCurrentUser();
         collection.AddElarionAuditing();
         collection.AddSingleton(dispatcher);
@@ -246,7 +300,7 @@ public sealed class AgentTestHost : IAsyncDisposable {
         collection.AddScoped<IHandler<ArchiveNote, Result<Unit>>, ArchiveNoteHandler>();
         collection.AddScoped<IHandler<PurgeNotes, Result<Unit>>, PurgeNotesHandler>();
         collection.AddElarionAgents(options, directory);
-        return new AgentTestHost(collection.BuildServiceProvider(), directory, owned);
+        collection.AddScoped<IStreamHandler<Elarion.Agents.Operations.AgentRunRequest, JsonElement>, Elarion.Agents.Operations.RunAgent>();
     }
 
     /// <summary>Opens a session with <paramref name="agent"/> as <paramref name="user"/>.</summary>
@@ -257,32 +311,68 @@ public sealed class AgentTestHost : IAsyncDisposable {
         return created.Value!.Id;
     }
 
-    /// <summary>Runs a turn to its end, calling <paramref name="onApproval"/> for each approval it asks for.</summary>
-    public async Task<List<AgentTurnItem>> RunAsync(ClaimsPrincipal user, string sessionId, string message,
-        Func<AgentApprovalRequested, Task>? onApproval = null) {
-        await using var scope = As(user);
-        var started = await scope.ServiceProvider.GetRequiredService<AgentSessions>()
-            .RunTurnAsync(sessionId, message, TestContext.Current.CancellationToken);
-        if (!started.IsSuccess)
-            throw new InvalidOperationException($"The turn did not start: {started.Error!.Code}");
-        var items = new List<AgentTurnItem>();
-        await foreach (var item in started.Value!) {
-            items.Add(item);
-            if (item is AgentApprovalRequested approval && onApproval is not null)
-                await onApproval(approval);
-        }
-
-        return items;
+    /// <summary>The AG-UI input of a run that sends <paramref name="message"/>.</summary>
+    public static RunAgentInput Input(string sessionId, string message) {
+        return new RunAgentInput {
+            ThreadId = sessionId, RunId = Guid.CreateVersion7().ToString("N"),
+            Messages = [new AGUIUserMessage { Id = Guid.CreateVersion7().ToString("N"), Content = new AGUIContent(message) }]
+        };
     }
 
-    /// <summary>Answers an approval as <paramref name="user"/>.</summary>
-    public async Task AnswerAsync(ClaimsPrincipal user, string sessionId, string toolCallId, bool approve,
-        string? reason = null) {
+    /// <summary>Runs <paramref name="input"/> as <paramref name="user"/> and reads every event of the run.</summary>
+    public async Task<AgentRunResult> RunAsync(ClaimsPrincipal user, RunAgentInput input) {
         await using var scope = As(user);
-        var answered = await scope.ServiceProvider.GetRequiredService<AgentSessions>()
-            .AnswerApprovalAsync(sessionId, toolCallId, approve, reason, TestContext.Current.CancellationToken);
-        if (!answered.IsSuccess)
-            throw new InvalidOperationException($"The approval was not answered: {answered.Error!.Code}");
+        var started = await scope.ServiceProvider.GetRequiredService<AgentSessions>()
+            .RunAsync(input, TestContext.Current.CancellationToken);
+        if (!started.IsSuccess)
+            throw new InvalidOperationException($"The run did not start: {started.Error!.Code}");
+        var events = new List<BaseEvent>();
+        await foreach (var e in started.Value!.WithCancellation(TestContext.Current.CancellationToken))
+            events.Add(e);
+        return new AgentRunResult(events);
+    }
+
+    /// <summary>Runs a message as <paramref name="user"/>: one run, which may end on interrupts.</summary>
+    public Task<AgentRunResult> RunAsync(ClaimsPrincipal user, string sessionId, string message) {
+        return RunAsync(user, Input(sessionId, message));
+    }
+
+    /// <summary>Resumes the thread's open interrupts as <paramref name="user"/>.</summary>
+    public Task<AgentRunResult> ResumeAsync(ClaimsPrincipal user, string sessionId, params AGUIResume[] resume) {
+        return RunAsync(user, new RunAgentInput {
+            ThreadId = sessionId, RunId = Guid.CreateVersion7().ToString("N"), Resume = resume
+        });
+    }
+
+    /// <summary>
+    /// Runs a message, then resumes each run's interrupts with <paramref name="answer"/> until a run ends without any;
+    /// returns every run.
+    /// </summary>
+    public async Task<List<AgentRunResult>> RunToEndAsync(ClaimsPrincipal user, string sessionId, string message,
+        Func<AGUIInterrupt, AGUIResume> answer) {
+        var runs = new List<AgentRunResult> { await RunAsync(user, sessionId, message) };
+        while (runs[^1].Interrupts.Count > 0 && runs.Count < 10)
+            runs.Add(await ResumeAsync(user, sessionId, runs[^1].Interrupts.Select(answer).ToArray()));
+        return runs;
+    }
+
+    /// <summary>A resume entry that answers <paramref name="interrupt"/> with <paramref name="payload"/>.</summary>
+    public static AGUIResume Answer(AGUIInterrupt interrupt, string payload) {
+        using var document = JsonDocument.Parse(payload);
+        return new AGUIResume { InterruptId = interrupt.Id, Status = ResumeStatus.Resolved, Payload = document.RootElement.Clone() };
+    }
+
+    /// <summary>A resume entry that approves (or declines) an approval.</summary>
+    public static AGUIResume Approve(AGUIInterrupt interrupt, bool approved = true, string? reason = null) {
+        var payload = new System.Text.Json.Nodes.JsonObject { ["approved"] = approved };
+        if (reason is not null)
+            payload["reason"] = reason;
+        return Answer(interrupt, payload.ToJsonString());
+    }
+
+    /// <summary>A resume entry that cancels <paramref name="interrupt"/>.</summary>
+    public static AGUIResume Cancel(AGUIInterrupt interrupt) {
+        return new AGUIResume { InterruptId = interrupt.Id, Status = ResumeStatus.Cancelled };
     }
 
     /// <summary>A scope that runs as <paramref name="user"/>, as a transport's dispatch scope does.</summary>
@@ -297,4 +387,19 @@ public sealed class AgentTestHost : IAsyncDisposable {
         if (_ownsDirectory && System.IO.Directory.Exists(Directory))
             System.IO.Directory.Delete(Directory, true);
     }
+}
+
+/// <summary>The events of one run, with what the tests read off them.</summary>
+public sealed record AgentRunResult(List<BaseEvent> Events) {
+    public RunFinishedEvent? Finished => Events.OfType<RunFinishedEvent>().SingleOrDefault();
+
+    public RunErrorEvent? Error => Events.OfType<RunErrorEvent>().SingleOrDefault();
+
+    public IList<AGUIInterrupt> Interrupts => (Finished?.Outcome as RunFinishedInterruptOutcome)?.Interrupts ?? [];
+
+    public List<ToolCallResultEvent> Results => Events.OfType<ToolCallResultEvent>().ToList();
+
+    public string Text => string.Concat(Events.OfType<TextMessageContentEvent>().Select(static e => e.Delta));
+
+    public IEnumerable<string> Types => Events.Select(static e => e.Type);
 }
