@@ -32,10 +32,19 @@ public sealed record ElarionComposedAssembly {
     public required string Version { get; init; }
 
     /// <summary>
-    /// For a module part, the database it is written for (<c>[assembly: ModulePart(…, Database = …)]</c>, ADR-0209);
-    /// otherwise <see langword="null"/>.
+    /// For a module part, the database its module declares it for (<c>[ModuleDatabasePart]</c>, ADR-0209), matched by
+    /// the part's name; otherwise <see langword="null"/>.
     /// </summary>
     public ElarionDatabaseKind? Database { get; init; }
+}
+
+/// <summary>A module's part for one database (<c>[ModuleDatabasePart]</c>, ADR-0209).</summary>
+public sealed record ElarionModuleDatabasePart {
+    /// <summary>The database the part's store and migration scripts are written for.</summary>
+    public required ElarionDatabaseKind Database { get; init; }
+
+    /// <summary>The part's assembly name, which is its package's id when it ships as one.</summary>
+    public required string Assembly { get; init; }
 }
 
 /// <summary>A module the host composes (ADR-0140), as the build saw it.</summary>
@@ -66,6 +75,12 @@ public sealed record ElarionComposedModule {
     /// a host on another SQL database refuses to start; <see langword="null"/> when it names none.
     /// </summary>
     public ElarionDatabaseKind? Database { get; init; }
+
+    /// <summary>
+    /// The part it declares for each database it supports (<c>[ModuleDatabasePart]</c>, ADR-0209), composed or not; a
+    /// host on a SQL database composes the one for its database.
+    /// </summary>
+    public IReadOnlyList<ElarionModuleDatabasePart> DatabaseParts { get; init; } = [];
 
     /// <summary>
     /// The modules whose read surfaces it reads as required sources (ADR-0171), derived at build time from the

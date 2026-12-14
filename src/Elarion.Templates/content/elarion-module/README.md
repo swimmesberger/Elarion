@@ -31,10 +31,10 @@ It also offers:
 - **Permissions** `templateModule.addItem` and `templateModule.listItems`, named like the operations.
 - **Schema** `template_module`, with its own migration history; the host's migration plan runs it. Its scripts are
   PostgreSQL's. To run on SQLite as well, move the module's SQL behind an `internal` `[RequiredPort]` in
-  `src/Acme.Module` and add a module part per database,
-  `[assembly: ModulePart("TemplateModule", Database = ElarionDatabaseKind.Sqlite)]`, that implements it and carries that
-  database's scripts, with `<InternalsVisibleTo Include="…" />` for each part in `Acme.Module.csproj`; the module then
-  names no database itself.
+  `src/Acme.Module`, add a module part per database (`[assembly: ModulePart("TemplateModule")]`) that implements it and
+  carries that database's scripts, and declare each on the module class,
+  `[ModuleDatabasePart(ElarionDatabaseKind.Sqlite, "Acme.Module.Sqlite")]`, in place of `Database`; the generators
+  grant the declared parts the module's internals.
 - **Routes** `POST /template-module/items` and `GET /template-module/items/{owner}`, which a web host maps with
   `app.MapElarion()`.
 - **Settings**, once the module declares any (`[SettingDefinitions]`, kept `internal`): they come with the module,

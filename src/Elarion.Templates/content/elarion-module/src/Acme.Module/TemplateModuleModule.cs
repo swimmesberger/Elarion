@@ -18,9 +18,9 @@ namespace Acme.Module;
 /// <para>
 /// Its scripts and its SQL are PostgreSQL's, and the module says so (<c>Database</c>): a host on SQLite refuses to start
 /// before it migrates, naming the module. To run on a second database, move the SQL behind an <c>internal</c>
-/// <c>[RequiredPort]</c> declared here and give each database a module part,
-/// <c>[assembly: ModulePart("TemplateModule", Database = …)]</c>, that implements it and carries that database's scripts,
-/// with <c>InternalsVisibleTo</c> for each part in this project (ADR-0209); the module then names no database itself.
+/// <c>[RequiredPort]</c> declared here, give each database a module part that implements it and carries that
+/// database's scripts, and declare each here with <c>[ModuleDatabasePart(…)]</c> in place of <c>Database</c>
+/// (ADR-0209); the generators grant the declared parts this assembly's internals.
 /// </para>
 /// </remarks>
 [AppModule("TemplateModule", Schema = "template_module", Database = ElarionDatabaseKind.PostgreSql)]

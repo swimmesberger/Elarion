@@ -174,50 +174,72 @@ A module that leaves `Database` out makes no claim and composes as before; that 
 one whose migrations are EF Core operations the host's provider translates. A host on `UseInMemory()` runs no
 migrations and is not refused.
 
-A module written for several databases puts each in a [part](#a-module-in-several-assemblies) of its own. The module's
-assembly keeps its handlers and reaches its data through an `internal` `[RequiredPort]` it declares beside the module
-class, out of the contract assembly that other modules see, and grants its parts `InternalsVisibleTo`, so the store's
-rows and records stay `internal` too. Each part implements the port, carries that database's migration scripts, which
-are the module's stream on that database, and names the database:
+A module whose data access is an EF Core context needs none of what follows: its context takes the host's provider,
+so one module runs on either database
+([ADR-0203](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0203-a-module-s-ef-core-context-takes-its-provider-from-the-host.md)).
 
-```text
-Suite.TimeTracking              [AppModule("TimeTracking", Schema = "time_tracking")]       handlers, ITimeEntryStore
-Suite.TimeTracking.PostgreSql   [assembly: ModulePart("TimeTracking", Database = ElarionDatabaseKind.PostgreSql)]
-Suite.TimeTracking.Sqlite       [assembly: ModulePart("TimeTracking", Database = ElarionDatabaseKind.Sqlite)]
-```
+A module whose SQL is its own and that is written for several databases declares a
+[part](#a-module-in-several-assemblies) per database. The module's assembly keeps its handlers and reaches its data
+through an `internal` `[RequiredPort]` it declares beside the module class, out of the contract assembly that other
+modules see, so the store's rows and records stay `internal` too. Each part implements the port and carries that
+database's migration scripts, which are the module's stream on that database. The module says which part serves which
+database, by assembly name, and nothing else does:
 
 ```csharp
 // Suite.TimeTracking
+[AppModule("TimeTracking", Schema = "time_tracking")]
+[ModuleDatabasePart(ElarionDatabaseKind.PostgreSql, "Suite.TimeTracking.PostgreSql")]
+[ModuleDatabasePart(ElarionDatabaseKind.Sqlite, "Suite.TimeTracking.Sqlite")]
+public static partial class TimeTrackingModule;
+
 [RequiredPort]
 internal interface ITimeEntryStore {
     ValueTask<TimeEntryRow?> FindAsync(long id, CancellationToken ct);
 }
 ```
 
-```xml
-<!-- Suite.TimeTracking.csproj -->
-<ItemGroup>
-  <InternalsVisibleTo Include="Suite.TimeTracking.PostgreSql" />
-  <InternalsVisibleTo Include="Suite.TimeTracking.Sqlite" />
-</ItemGroup>
+```text
+Suite.TimeTracking              the module: handlers, internal ITimeEntryStore
+Suite.TimeTracking.PostgreSql   [assembly: ModulePart("TimeTracking")]: PostgresTimeEntryStore, Migrations/V1__….sql
+Suite.TimeTracking.Sqlite       [assembly: ModulePart("TimeTracking")]: SqliteTimeEntryStore, Migrations/V1__….sql
 ```
 
-An internal port is allowed only in the assembly that declares its `[AppModule]`; anywhere else a port is public
-(`ELMOD017`). The host cannot name it, so the module's own registrations require it, inside the module's switch, and
-the composition document lists it while the module is switched on.
+The generators grant every declared part the module's internals, so the module's project lists no
+`InternalsVisibleTo`; a strong-named module gives each part's public key, `PublicKey = "0024…"`. A module that declares
+database parts names no database itself, and declares one part per SQL database (`ELMOD031`). An internal port is
+allowed only in the assembly that declares its `[AppModule]`; anywhere else a port is public (`ELMOD017`). The host
+cannot name it, so the module's own registrations require it, inside the module's switch, and the composition document
+lists it while the module is switched on.
 
 A host references the module and the part for its database. Each database keeps its own history, so the two parts'
-scripts need not share versions. A host that composes the part for another database, or parts for two, refuses to
-start:
+scripts need not share versions. A host on a SQL database refuses to start, before it migrates, with one sentence for
+the module:
 
 ```text
-- Module TimeTracking's part Suite.TimeTracking.PostgreSql is written for PostgreSQL, and the host's database is SQLite: reference the module's part for SQLite instead.
+- Module TimeTracking's part for SQLite is not referenced: reference Suite.TimeTracking.Sqlite.
+- Module TimeTracking's part Suite.TimeTracking.PostgreSql is written for PostgreSQL, and the host's database is SQLite: reference Suite.TimeTracking.Sqlite instead.
 - Module TimeTracking has parts for PostgreSQL (Suite.TimeTracking.PostgreSql) and SQLite (Suite.TimeTracking.Sqlite): reference only the part for the host's database.
+- Module TimeTracking has no part for SQLite, only for PostgreSQL: compose it into a host on PostgreSQL.
+- Module TimeTracking's part Suite.TimeTracking.Sqlite is version 1.2.0, and the module is version 1.3.0: reference Suite.TimeTracking.Sqlite of the module's version.
 ```
 
-A host that references no part is refused as for any required port without an implementation. The database a module
-and its parts are written for is one of its [host requirements](/docs/capabilities/hosting#a-modules-host-requirements),
-and the [composition document](/docs/capabilities/hosting#the-composition-document) names it.
+The last is there because a part implements a seam internal to the module, which changes with the module: built
+against another version, the part would fail to load at run time. Versions compare without their build metadata
+(`+commit`). Ship the parts with the module, at its version; a part's package can depend on exactly that version
+(`[1.3.0]`). The database a module is written for, or its parts, is one of its
+[host requirements](/docs/capabilities/hosting#a-modules-host-requirements), and the
+[composition document](/docs/capabilities/hosting#the-composition-document) names them.
+
+A host on `UseInMemory()` runs no migrations and is never refused, but the module's store still needs an
+implementation there, and a SQL part's store needs a SQL session. A test host on `UseInMemory()` registers a fake store
+instead, from a test project the module grants `InternalsVisibleTo` itself.
+
+To test a module with a part per database:
+
+- its handlers, against a fake store in its test project, which the module's project grants
+  `<InternalsVisibleTo Include="Suite.TimeTracking.Tests" />`;
+- each part, with one contract test suite for the store that every part's tests run, on that part's database;
+- the composition, with one reference host per database, since a host that references both parts is refused.
 
 ### A packaged module from the template
 

@@ -74,9 +74,9 @@ public sealed class AppModuleAttribute(string name) : Attribute {
     /// The database the module's stores and migration stream are written for (ADR-0209): a host on another SQL database
     /// refuses to start, before it migrates, with a sentence that names the module. Leaving it out makes no claim, which
     /// suits a module without a schema and one whose migrations are EF Core operations the host's provider translates. A
-    /// module written for several databases names none here and puts each database's store and scripts in a module part
-    /// that names it (<see cref="ModulePartAttribute.Database"/>). A host without a SQL database (<c>UseInMemory()</c>)
-    /// runs no migrations and is not refused.
+    /// module written for several databases names none here and declares a module part per database instead
+    /// (<see cref="ModuleDatabasePartAttribute"/>). A host without a SQL database (<c>UseInMemory()</c>) runs no
+    /// migrations and is not refused.
     /// </summary>
     /// <remarks>The generators read the property where the attribute sets it; its value is meaningless where it does not.</remarks>
     public ElarionDatabaseKind Database { get; init; }

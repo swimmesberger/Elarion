@@ -284,8 +284,8 @@ The ports are found at build time: each assembly records its ports in its genera
 bootstrapper reads a referenced contract assembly's attributes directly, since a contract assembly may run no
 generator. A port that belongs to no module is `ELMOD016`, a port that is not public `ELMOD017`; both are errors. The
 one exception is a **module-internal port**: an `internal` port in the assembly that declares its `[AppModule]`, which
-only the module's parts implement, through `InternalsVisibleTo`, such as the store of a module with a part per database
-([A module for more than one database](/docs/concepts/modules#a-module-for-more-than-one-database)). The host cannot
+only the module's parts implement, such as the store of a module with a part per database, whose `[ModuleDatabasePart]`
+declarations grant each part the module's internals ([A module for more than one database](/docs/concepts/modules#a-module-for-more-than-one-database)). The host cannot
 name it, so the module's own generated registrations require it, inside its switch, and the host refuses it in the
 same words.
 The design and the rejected alternatives are in [ADR-0153](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0153-required-ports-and-extension-points.md).

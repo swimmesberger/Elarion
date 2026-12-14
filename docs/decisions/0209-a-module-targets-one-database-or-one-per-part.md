@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0209: A module targets one database, or one per part"
-description: "A packaged module's data access and migrations are written for one database, which the module names; a module that targets several puts each database's store and scripts in a module part of its own behind a seam, and the start check refuses a host whose database no composed part or module is written for."
+description: "A packaged module's data access and migrations are written for one database, which the module names; a module that targets several declares a module part per database, which implements its internal store and carries that database's scripts, and the start check refuses a host without the module's part for its database, at the module's version."
 status: draft
 ---
 # ADR-0209: A module targets one database, or one per part
@@ -63,21 +63,30 @@ the application already runs, SQLite for single-node and edge hosts.
    migrations are EF Core operations the host's provider translates
    ([ADR-0203](0203-a-module-s-ef-core-context-takes-its-provider-from-the-host.md)).
 
-2. **A module that targets several databases puts each in a part of its own.** The module's own assembly keeps its
-   handlers and logic and reaches its data through a seam it declares, a `[RequiredPort]` interface such as
-   `ITimeEntryStore`. Each database is a module part that implements the seam and carries that database's migration
-   scripts, and names its database on the part:
+2. **A module that targets several databases declares a part per database.** The module's own assembly keeps its
+   handlers and logic and reaches its data through a seam it declares, an `internal` `[RequiredPort]` interface such
+   as `ITimeEntryStore`. Each database is a module part that implements the seam and carries that database's
+   migration scripts. The module declares its parts, one per database, by assembly name:
+
+   ```csharp
+   [AppModule("TimeTracking", Schema = "time_tracking")]
+   [ModuleDatabasePart(ElarionDatabaseKind.PostgreSql, "Suite.TimeTracking.PostgreSql")]
+   [ModuleDatabasePart(ElarionDatabaseKind.Sqlite, "Suite.TimeTracking.Sqlite")]
+   public static partial class TimeTrackingModule;
+   ```
 
    ```text
-   Suite.TimeTracking              [AppModule("TimeTracking", Schema = "time_tracking")]    handlers, ITimeEntryStore
-   Suite.TimeTracking.PostgreSql   [assembly: ModulePart("TimeTracking", Database = ElarionDatabaseKind.PostgreSql)]
-   Suite.TimeTracking.Sqlite       [assembly: ModulePart("TimeTracking", Database = ElarionDatabaseKind.Sqlite)]
+   Suite.TimeTracking              the module: handlers, internal ITimeEntryStore
+   Suite.TimeTracking.PostgreSql   [assembly: ModulePart("TimeTracking")]: a store and scripts for PostgreSQL
+   Suite.TimeTracking.Sqlite       [assembly: ModulePart("TimeTracking")]: a store and scripts for SQLite
    ```
 
    The host references the module and the part for its database. The part's scripts are the module's stream on that
    database: each database has its own history, so the two parts' scripts need not keep the same versions. The seam
-   stays in the module's implementation assembly, internal, made visible to the parts with `InternalsVisibleTo`; it is
-   not in the contract assembly, which is what other modules see.
+   stays in the module's implementation assembly, internal; it is not in the contract assembly, which is what other
+   modules see. The generators grant every declared part the module's internals (`InternalsVisibleTo`, with the
+   part's public key for a strong-named module), so the module's project keeps no list of its own. The module is the
+   one place that says which part serves which database: the part names its module and nothing else.
 
 3. **The runner picks no script per database.** A stream is written in one database's SQL; the runner keeps running
    scripts as written ([ADR-0057](0057-postgresql-sql-migration-runner.md),
@@ -88,21 +97,32 @@ the application already runs, SQLite for single-node and edge hosts.
    ([spec 0055](../../specs/0055-module-web-host.md)). A host whose database is a SQL database refuses to start before
    it migrates, with the start check's other gaps, when:
 
-   - a module or a composed part names another database:
+   - a module names another database:
 
      ```text
      - Module AiGateway is written for PostgreSQL, and the host's database is SQLite: compose it into a host on PostgreSQL.
      ```
 
-   - parts of one module name different databases:
+   - a module with a part per database is composed without the part for the host's database, with the part for
+     another, with parts for two, or declares no part for the host's database:
 
      ```text
+     - Module TimeTracking's part for SQLite is not referenced: reference Suite.TimeTracking.Sqlite.
+     - Module TimeTracking's part Suite.TimeTracking.PostgreSql is written for PostgreSQL, and the host's database is SQLite: reference Suite.TimeTracking.Sqlite instead.
      - Module TimeTracking has parts for PostgreSQL (Suite.TimeTracking.PostgreSql) and SQLite (Suite.TimeTracking.Sqlite): reference only the part for the host's database.
+     - Module TimeTracking has no part for SQLite, only for PostgreSQL: compose it into a host on PostgreSQL.
      ```
 
-   A module whose seam no part implements is refused as any unprovided required port is; when the module has parts
-   for other databases than the one composed, the remedy names the part to reference. A host without a SQL database
-   (`UseInMemory()`) is not refused: it runs no migrations, as for any module.
+   - the composed part's version is not the module's. The part implements a seam internal to the module, which has no
+     compatibility discipline, so a part built against another version fails at run time instead:
+
+     ```text
+     - Module TimeTracking's part Suite.TimeTracking.Sqlite is version 1.2.0, and the module is version 1.3.0: reference Suite.TimeTracking.Sqlite of the module's version.
+     ```
+
+   Versions compare without their build metadata (`+commit`). One sentence is said per module, the first that applies;
+   the module's internal store, which the host can neither see nor implement, is not said as an unprovided port. A
+   host without a SQL database (`UseInMemory()`) is not refused: it runs no migrations, as for any module.
 
 The decision is revisable. In particular, whether a host may reference parts for several databases and compose the
 one for its database, instead of being refused, is left out until an application needs it.
@@ -118,13 +138,27 @@ one for its database, instead of being refused, is left out until an application
   database. Elarion pays it for two of its stores; a module should pay it only when a host needs it.
 - A host on the wrong database learns it before any stream migrates, from one sentence that names the module or the
   part, instead of from a SQL syntax error partway through the plan.
-- `ElarionDatabaseKind` moves into a module's public surface. `[AppModule]` and `[ModulePart]` live in
+- `ElarionDatabaseKind` moves into a module's public surface. `[AppModule]` and `[ModuleDatabasePart]` live in
   `Elarion.Abstractions`, as the enum does, so no dependency is added.
-- A part implements a seam that is internal to the module, so the module grants its parts `InternalsVisibleTo`; the
-  module documentation and the template say so when the check is built.
+- A part implements a seam that is internal to the module. The module knows its parts by name, which the friend list
+  would force anyway; declaring them makes that the design and lets the start check name the part a host lacks. The
+  set of parts is closed: a part's scripts follow the module's schema, so parts ship with their module.
+- A part is coupled to its module's version, and the check says so before a type fails to load.
 - Nothing changes for a module that names no database; existing modules keep composing as before.
 
 ## Rejected alternatives
+
+- **The part names its database** (`[assembly: ModulePart("TimeTracking", Database = …)]`), as this ADR first
+  proposed, with the friend list in the module's project. Rejected: the module must know its parts' names for
+  `InternalsVisibleTo` anyway, so the database said on the part is a second source of truth that can disagree; and a
+  host that composes no part learns only that an internal port it cannot see is unimplemented, since nothing names
+  the part it lacks.
+- **A public seam beside the module class**, exempted from the boundary warning. Rejected: a store's methods pass the
+  module's rows and records, which would then have to be public too, and its protection is warnings where
+  `InternalsVisibleTo` is the compiler's.
+- **A general module variant** chosen by a property of the host (blob provider, broker, cloud). Rejected: those are
+  seams the host provides, which a module consumes and never needs a variant of; the database is the one axis where
+  a module's own private artefacts, its SQL, history and concurrency tokens, are bound to the dialect.
 
 - **Scripts per database in one stream** (`V1__create.postgresql.sql` beside `V1__create.sqlite.sql`, an unmarked
   script running on both; the runner takes the one for the host's database). Rejected: it splits only the scripts,

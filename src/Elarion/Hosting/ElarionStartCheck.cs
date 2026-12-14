@@ -31,7 +31,14 @@ internal sealed class ElarionStartCheck(
         // said per module.
         var requirements = ElarionHostRequirements.All(services);
         if (database is { IsSql: true })
-            DatabaseGaps(requirements, database.Kind, gaps);
+            DatabaseGaps(requirements, gaps);
+
+        // A module whose part for the host's database is missing or wrong has its internal store unprovided: that is the
+        // part's sentence to say, since the host can neither see nor implement the port.
+        var withoutPart = requirements
+            .Where(static r => r is { Kind: ElarionHostRequirementKind.Database, IsProvided: false, DatabaseParts.Count: > 0 })
+            .Select(static r => r.Module)
+            .ToHashSet(StringComparer.Ordinal);
 
         var capabilities = requirements
             .Where(static r => r is { Kind: ElarionHostRequirementKind.Capability, IsProvided: false })
@@ -49,7 +56,8 @@ internal sealed class ElarionStartCheck(
                 + $"{ElarionComposition.Describe(group.Key)}, and no {first.Service.Name} is registered: {first.Remedy}.");
         }
 
-        foreach (var port in requirements.Where(static r => r is { Kind: ElarionHostRequirementKind.RequiredPort, IsProvided: false }))
+        foreach (var port in requirements.Where(r => r is { Kind: ElarionHostRequirementKind.RequiredPort, IsProvided: false }
+                                                     && !(withoutPart.Contains(r.Module) && !r.Service.IsVisible)))
             gaps.Add(port.Implementations.Count == 0
                 ? $"Module {port.Module} requires {port.Service.Name}, and no implementation is registered."
                 : $"Module {port.Module} requires exactly one {port.Service.Name}, and {port.Implementations.Count} "
@@ -63,31 +71,11 @@ internal sealed class ElarionStartCheck(
         return gaps;
     }
 
-    // A module or a composed part written for another database (ADR-0209), said before anything migrates. Parts of one
-    // module for two databases are said once, as one gap, instead of a gap for the part that does not fit.
-    private static void DatabaseGaps(List<ElarionHostRequirement> requirements, ElarionDatabaseKind host, List<string> gaps) {
-        var hostName = ElarionDatabases.Display(host);
-        foreach (var module in requirements.Where(static r => r.Kind == ElarionHostRequirementKind.Database)
-                     .GroupBy(static r => r.Module, StringComparer.Ordinal)) {
-            if (module.FirstOrDefault(static r => r is { Part: null, IsProvided: false }) is { } own)
-                gaps.Add($"Module {own.Module} is written for {ElarionDatabases.Display(own.Database!.Value)}, and the host's "
-                         + $"database is {hostName}: {own.Remedy}.");
-
-            var parts = module.Where(static r => r.Part is not null).ToList();
-            var databases = parts.Select(static r => r.Database!.Value).Distinct().Order().ToList();
-            if (databases.Count > 1) {
-                var named = databases.Select(kind => $"{ElarionDatabases.Display(kind)} ("
-                                                    + string.Join(", ", parts.Where(r => r.Database == kind).Select(static r => r.Part))
-                                                    + ")").ToList();
-                gaps.Add($"Module {module.Key} has parts for {string.Join(", ", named[..^1])} and {named[^1]}: "
-                         + "reference only the part for the host's database.");
-                continue;
-            }
-
-            foreach (var part in parts.Where(static r => !r.IsProvided))
-                gaps.Add($"Module {part.Module}'s part {part.Part} is written for {ElarionDatabases.Display(part.Database!.Value)}, "
-                         + $"and the host's database is {hostName}: reference the module's part for {hostName} instead.");
-        }
+    // A module, or a part, written for another database (ADR-0209), said before anything migrates: one sentence per
+    // module, which the requirement words.
+    private static void DatabaseGaps(List<ElarionHostRequirement> requirements, List<string> gaps) {
+        foreach (var requirement in requirements.Where(static r => r is { Kind: ElarionHostRequirementKind.Database, IsProvided: false }))
+            gaps.Add(requirement.Gap!);
     }
 
     /// <summary>Throws with every gap, or returns.</summary>

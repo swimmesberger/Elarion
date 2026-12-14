@@ -54,6 +54,10 @@ public sealed class CompositionDocumentTests : IDisposable {
                 ],
                 IsSwitchable = true,
                 Schema = "time_tracking",
+                DatabaseParts = [
+                    new ElarionModuleDatabasePart { Database = ElarionDatabaseKind.Sqlite, Assembly = "Acme.TimeTracking.Sqlite" },
+                    new ElarionModuleDatabasePart { Database = ElarionDatabaseKind.PostgreSql, Assembly = "Acme.TimeTracking.PostgreSql" }
+                ],
                 ReadSurface = ["time_tracking.weekly_hours"],
                 RequiredPorts = [typeof(IWorkerDirectory)],
                 ExtensionPoints = [typeof(ITimeEntryRule)],
@@ -115,6 +119,9 @@ public sealed class CompositionDocumentTests : IDisposable {
         timeTracking.GetProperty("parts")[0].GetProperty("database").ValueKind.Should().Be(JsonValueKind.Null);
         timeTracking.GetProperty("parts")[1].GetProperty("database").GetString().Should().Be("PostgreSql");
         timeTracking.GetProperty("database").ValueKind.Should().Be(JsonValueKind.Null);
+        timeTracking.GetProperty("databaseParts").EnumerateArray()
+            .Select(static p => (p.GetProperty("database").GetString(), p.GetProperty("assembly").GetString()))
+            .Should().Equal(("PostgreSql", "Acme.TimeTracking.PostgreSql"), ("Sqlite", "Acme.TimeTracking.Sqlite"));
         timeTracking.GetProperty("switch").GetString().Should().Be("Modules:TimeTracking:Enabled");
         timeTracking.GetProperty("enabled").GetBoolean().Should().BeTrue();
         timeTracking.GetProperty("schema").GetString().Should().Be("time_tracking");

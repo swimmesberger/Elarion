@@ -267,12 +267,12 @@ public sealed class ModuleModelGeneratorTests {
     // ADR-0209: the database a module and a part name reaches the description, which the start check reads; a module
     // reaches its store through an internal port, which the part for the database implements through InternalsVisibleTo.
     [Fact]
-    public void TheDatabaseAModuleAndItsPartName_AreDescribed_AndThePartImplementsTheModulesInternalPort() {
+    public void TheModulesPartsPerDatabase_AreDescribed_AndAPartImplementsTheModulesInternalPort_WithoutAFriendList() {
         var contract = Image(PricingContract, "Acme.Pricing.Contract");
-        var pricingSource =
-            "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Acme.Pricing.Sqlite\")]\n" +
-            PricingModule.Replace("[Elarion.Abstractions.Modules.AppModule(\"Pricing\")]",
-                "[Elarion.Abstractions.Modules.AppModule(\"Pricing\", Schema = \"pricing\", Database = Elarion.Abstractions.Hosting.ElarionDatabaseKind.PostgreSql)]",
+        var pricingSource = PricingModule.Replace("[Elarion.Abstractions.Modules.AppModule(\"Pricing\")]",
+                "[Elarion.Abstractions.Modules.AppModule(\"Pricing\", Schema = \"pricing\")]\n"
+                + "[Elarion.Abstractions.Modules.ModuleDatabasePart(Elarion.Abstractions.Hosting.ElarionDatabaseKind.Sqlite, \"Acme.Pricing.Sqlite\")]\n"
+                + "[Elarion.Abstractions.Modules.ModuleDatabasePart(Elarion.Abstractions.Hosting.ElarionDatabaseKind.PostgreSql, \"Acme.Pricing.PostgreSql\")]",
                 StringComparison.Ordinal) + """
 
                 namespace Acme.Pricing {
@@ -281,9 +281,10 @@ public sealed class ModuleModelGeneratorTests {
                 }
                 """;
         var pricing = Image(pricingSource, "Acme.Pricing", contract);
+        // Compiles only because the module's generated manifest grants the part its internals.
         var store = Image(
             """
-            [assembly: Elarion.Abstractions.Modules.ModulePart("Pricing", Database = Elarion.Abstractions.Hosting.ElarionDatabaseKind.Sqlite)]
+            [assembly: Elarion.Abstractions.Modules.ModulePart("Pricing")]
 
             namespace Acme.Pricing.Sqlite {
                 [Elarion.Abstractions.Service(typeof(Acme.Pricing.IPriceStore))]
@@ -301,14 +302,52 @@ public sealed class ModuleModelGeneratorTests {
             "Parts = new global::Elarion.Hosting.ElarionComposedAssembly[] { new global::Elarion.Hosting.ElarionComposedAssembly "
             + "{ Name = \"Acme.Pricing.Sqlite\", Version = \"0.0.0.0\", Database = global::Elarion.Abstractions.Hosting.ElarionDatabaseKind.Sqlite } },");
         compose.Should().Contain(
-            """
-                                Schema = "pricing",
-                                Database = global::Elarion.Abstractions.Hosting.ElarionDatabaseKind.PostgreSql,
-            """.ReplaceLineEndings("\n"));
+            "DatabaseParts = new global::Elarion.Hosting.ElarionModuleDatabasePart[] { "
+            + "new global::Elarion.Hosting.ElarionModuleDatabasePart { Database = global::Elarion.Abstractions.Hosting.ElarionDatabaseKind.Sqlite, Assembly = \"Acme.Pricing.Sqlite\" }, "
+            + "new global::Elarion.Hosting.ElarionModuleDatabasePart { Database = global::Elarion.Abstractions.Hosting.ElarionDatabaseKind.PostgreSql, Assembly = \"Acme.Pricing.PostgreSql\" } },");
         compose.Should().NotContain("IPriceStore", "the host cannot name a module-internal port; the module declares it");
-        GeneratedSources(pricingSource, "Acme.Pricing", contract).Should().Contain(static source => source.Contains(
+        var moduleSources = GeneratedSources(pricingSource, "Acme.Pricing", contract);
+        moduleSources.Should().Contain(static source => source.Contains(
             "Module = \"Pricing\", Type = typeof(global::Acme.Pricing.IPriceStore), IsRequired = true", StringComparison.Ordinal));
+        moduleSources.Should().Contain(static source => source.Contains(
+            "[assembly: global::System.Runtime.CompilerServices.InternalsVisibleToAttribute(\"Acme.Pricing.Sqlite\")]", StringComparison.Ordinal));
         run.AssertCompiles();
+    }
+
+    [Fact]
+    public void AStrongNamedModule_GrantsItsDatabasePartsByPublicKey() {
+        var contract = Image(PricingContract, "Acme.Pricing.Contract");
+        var pricingSource = PricingModule.Replace("[Elarion.Abstractions.Modules.AppModule(\"Pricing\")]",
+            "[Elarion.Abstractions.Modules.AppModule(\"Pricing\")]\n"
+            + "[Elarion.Abstractions.Modules.ModuleDatabasePart(Elarion.Abstractions.Hosting.ElarionDatabaseKind.Sqlite, \"Acme.Pricing.Sqlite\", PublicKey = \"0024ab\")]",
+            StringComparison.Ordinal);
+
+        GeneratedSources(pricingSource, "Acme.Pricing", contract).Should().Contain(static source => source.Contains(
+            "InternalsVisibleToAttribute(\"Acme.Pricing.Sqlite, PublicKey=0024ab\")]", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("[Elarion.Abstractions.Modules.AppModule(\"Pricing\", Database = Elarion.Abstractions.Hosting.ElarionDatabaseKind.PostgreSql)]\n"
+                + "[Elarion.Abstractions.Modules.ModuleDatabasePart(Elarion.Abstractions.Hosting.ElarionDatabaseKind.Sqlite, \"Acme.Pricing.Sqlite\")]",
+        "names the database PostgreSql and declares parts for databases")]
+    [InlineData("[Elarion.Abstractions.Modules.AppModule(\"Pricing\")]\n"
+                + "[Elarion.Abstractions.Modules.ModuleDatabasePart(Elarion.Abstractions.Hosting.ElarionDatabaseKind.Sqlite, \"Acme.Pricing.Sqlite\")]\n"
+                + "[Elarion.Abstractions.Modules.ModuleDatabasePart(Elarion.Abstractions.Hosting.ElarionDatabaseKind.Sqlite, \"Acme.Pricing.Lite\")]",
+        "declares 2 parts for Sqlite")]
+    [InlineData("[Elarion.Abstractions.Modules.AppModule(\"Pricing\")]\n"
+                + "[Elarion.Abstractions.Modules.ModuleDatabasePart(Elarion.Abstractions.Hosting.ElarionDatabaseKind.InMemory, \"Acme.Pricing.Memory\")]",
+        "declares a part for InMemory, which runs no migrations")]
+    [InlineData("[Elarion.Abstractions.Modules.AppModule(\"Pricing\")]\n"
+                + "[Elarion.Abstractions.Modules.ModuleDatabasePart(Elarion.Abstractions.Hosting.ElarionDatabaseKind.Sqlite, \"Acme.Pricing.Store\")]\n"
+                + "[Elarion.Abstractions.Modules.ModuleDatabasePart(Elarion.Abstractions.Hosting.ElarionDatabaseKind.PostgreSql, \"Acme.Pricing.Store\")]",
+        "declares 'Acme.Pricing.Store' as its part for more than one database")]
+    public void DatabasePartsThatAreNotOnePerSqlDatabase_AreABuildError(string attributes, string problem) {
+        var diagnostics = ManifestDiagnostics(
+            "namespace Acme.Pricing {\n" + attributes + "\npublic static class PricingModule { }\n}", "Acme.Pricing");
+
+        var error = diagnostics.Should().ContainSingle(d => d.Id == "ELMOD031").Subject;
+        error.Severity.Should().Be(DiagnosticSeverity.Error);
+        error.GetMessage(CultureInfo.InvariantCulture).Should().Contain($"Module 'Pricing' {problem};");
     }
 
     [Fact]

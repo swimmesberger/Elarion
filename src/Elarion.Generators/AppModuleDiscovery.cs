@@ -30,7 +30,8 @@ internal static class AppModuleDiscovery {
                 HasStaticMethod(type, "MapEndpoints", 1),
                 HasStaticMethod(type, "ConfigureEndpointGroup", 1),
                 ReadSchema(attr),
-                ReadDatabase(attr));
+                ReadDatabase(attr),
+                ReadDatabaseParts(type));
         }
 
         return null;
@@ -46,8 +47,8 @@ internal static class AppModuleDiscovery {
     }
 
     /// <summary>
-    /// The database an <c>[AppModule]</c> or a <c>[ModulePart]</c> names (ADR-0209), as the name of its
-    /// <c>ElarionDatabaseKind</c> member, or <see langword="null"/> where the attribute does not set it.
+    /// The database an <c>[AppModule]</c> names (ADR-0209), as the name of its <c>ElarionDatabaseKind</c> member, or
+    /// <see langword="null"/> where the attribute does not set it.
     /// </summary>
     public static string? ReadDatabase(AttributeData attribute) {
         foreach (var argument in attribute.NamedArguments)
@@ -55,6 +56,27 @@ internal static class AppModuleDiscovery {
                 return DatabaseKindName(kind);
 
         return null;
+    }
+
+    // The [ModuleDatabasePart] attributes of a module class, in declaration order (ADR-0209).
+    private static EquatableArray<ElarionManifest.DatabasePart> ReadDatabaseParts(INamedTypeSymbol type) {
+        var parts = new List<ElarionManifest.DatabasePart>();
+        foreach (var attribute in type.GetAttributes()) {
+            if (attribute.AttributeClass?.ToDisplayString() != ElarionGeneratorConventions.ModuleDatabasePartAttribute
+                || attribute.ConstructorArguments.Length != 2
+                || attribute.ConstructorArguments[0].Value is not int kind
+                || attribute.ConstructorArguments[1].Value is not string assembly)
+                continue;
+
+            string? publicKey = null;
+            foreach (var argument in attribute.NamedArguments)
+                if (argument.Key == "PublicKey" && argument.Value.Value is string key)
+                    publicKey = key;
+
+            parts.Add(new ElarionManifest.DatabasePart(DatabaseKindName(kind), assembly, publicKey));
+        }
+
+        return parts.ToEquatableArray();
     }
 
     // The members of ElarionDatabaseKind; a value the generator does not know keeps its number, emitted as a cast.

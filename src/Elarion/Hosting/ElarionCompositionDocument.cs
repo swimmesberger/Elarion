@@ -109,6 +109,15 @@ public static class ElarionCompositionDocument {
         json.WriteBoolean("enabled", !module.IsSwitchable || ModuleSwitches.IsEnabled(configuration, module.Name));
         json.WriteString("schema", module.Schema);
         json.WriteString("database", module.Database?.ToString());
+        json.WriteStartArray("databaseParts");
+        foreach (var part in module.DatabaseParts.OrderBy(static p => p.Database)) {
+            json.WriteStartObject();
+            json.WriteString("database", part.Database.ToString());
+            json.WriteString("assembly", part.Assembly);
+            json.WriteEndObject();
+        }
+
+        json.WriteEndArray();
         WriteStrings(json, "reads", module.Reads);
         WriteStrings(json, "optionalReads", module.OptionalReads);
         WriteStrings(json, "readSurface", module.ReadSurface);

@@ -45,6 +45,21 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Error,
         true);
 
+    /// <summary>
+    /// A module's <c>[ModuleDatabasePart]</c> declarations do not say one part per SQL database (ADR-0209): the module
+    /// names a database itself as well, declares two parts for one database, a part for a database that runs no
+    /// migrations, or a part with no assembly name. The start check matches a composed part to the module's declarations
+    /// by assembly name, so each must be unambiguous.
+    /// </summary>
+    public static readonly DiagnosticDescriptor InvalidDatabaseParts = new(
+        "ELMOD031",
+        "A module's database parts are invalid",
+        "Module '{0}' {1}; a module declares at most one part per SQL database, by its assembly name, and then names no "
+        + "database itself",
+        "Elarion.Modules",
+        DiagnosticSeverity.Error,
+        true);
+
     /// <summary>A discovered item plus the (value-equatable) diagnostics its transform produced — diagnostics
     /// are data (ADR-0006): raw <see cref="Diagnostic"/>s pin syntax trees and defeat caching.</summary>
     private sealed record ManifestItem<T>(T? Model, EquatableArray<DiagnosticInfo> Diagnostics);
@@ -368,6 +383,9 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
                 DependsOn = ModuleDependencyDiscovery.Of(model.Dependencies, module.ModuleName)
             })
             .ToList();
+        foreach (var module in modules)
+            ReportInvalidDatabaseParts(module, diagnostics);
+
         var modulePart = model.Part is { } part
             ? new ElarionManifest.ModulePart(
                 part.Name,
@@ -456,6 +474,16 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         foreach (var module in modules.OrderBy(static m => m.ModuleName, StringComparer.Ordinal)
                      .ThenBy(static m => m.TypeFqn, StringComparer.Ordinal))
             AppendAssemblyMetadata(sb, ElarionManifest.ModuleKey, ElarionManifest.EncodeModule(module));
+
+        // A module's parts for its databases implement its internal store (ADR-0209): the module's assembly grants each
+        // its internals, so the project lists no InternalsVisibleTo of its own.
+        foreach (var friend in modules.SelectMany(static m => m.DatabaseParts)
+                     .Where(static p => p.Assembly.Length > 0)
+                     .Select(static p => p.PublicKey is { Length: > 0 } key ? p.Assembly + ", PublicKey=" + key : p.Assembly)
+                     .Distinct(StringComparer.Ordinal)
+                     .OrderBy(static f => f, StringComparer.Ordinal))
+            sb.AppendLine(
+                $"[assembly: global::System.Runtime.CompilerServices.InternalsVisibleToAttribute({SymbolDisplay.FormatLiteral(friend, true)})]");
 
         foreach (var hooks in moduleEndpointHooks.OrderBy(static h => h.ModuleName, StringComparer.Ordinal)
                      .ThenBy(static h => h.TypeFqn, StringComparer.Ordinal))
@@ -558,6 +586,29 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         }
 
         return new AssemblyRoles(compilation.AssemblyName ?? string.Empty, part, contracts);
+    }
+
+    private static void ReportInvalidDatabaseParts(ElarionManifest.Module module, List<DiagnosticInfo> diagnostics) {
+        if (module.DatabaseParts.IsEmpty)
+            return;
+
+        void Report(string problem) {
+            diagnostics.Add(DiagnosticInfo.Create(InvalidDatabaseParts, (Location?)null, module.ModuleName, problem));
+        }
+
+        if (module.Database is not null)
+            Report($"names the database {module.Database} and declares parts for databases");
+        foreach (var group in module.DatabaseParts.GroupBy(static p => p.Database).Where(static g => g.Count() > 1))
+            Report($"declares {group.Count()} parts for {group.Key}");
+        foreach (var assembly in module.DatabaseParts.GroupBy(static p => p.Assembly, StringComparer.OrdinalIgnoreCase)
+                     .Where(static g => g.Key.Length > 0 && g.Select(static p => p.Database).Distinct().Count() > 1))
+            Report($"declares '{assembly.Key}' as its part for more than one database");
+        foreach (var part in module.DatabaseParts) {
+            if (part.Assembly.Trim().Length == 0)
+                Report($"declares a part for {part.Database} with no assembly name");
+            if (part.Database is not ("PostgreSql" or "Sqlite"))
+                Report($"declares a part for {part.Database}, which runs no migrations");
+        }
     }
 
     private static void ReportConflictingRoles(

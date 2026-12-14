@@ -15,11 +15,8 @@ namespace Elarion.Generators;
 /// their namespaces.
 /// </remarks>
 internal static class ModuleMembership {
-    /// <summary>
-    /// The module an assembly names, whether it names it as its contract, and the <c>ElarionDatabaseKind</c> member a
-    /// part names (ADR-0209), if any.
-    /// </summary>
-    internal sealed record AssemblyModule(string Name, bool IsContracts, string? Database = null);
+    /// <summary>The module an assembly names, and whether it names it as its contract.</summary>
+    internal sealed record AssemblyModule(string Name, bool IsContracts);
 
     private static readonly ConditionalWeakTable<IAssemblySymbol, Owners> Cache = new();
 
@@ -39,7 +36,7 @@ internal static class ModuleMembership {
 
             switch (attribute.AttributeClass?.ToDisplayString()) {
                 case ElarionGeneratorConventions.ModulePartAttribute:
-                    return new AssemblyModule(name, false, AppModuleDiscovery.ReadDatabase(attribute));
+                    return new AssemblyModule(name, false);
                 case ElarionGeneratorConventions.ModuleContractsAttribute:
                     contracts ??= new AssemblyModule(name, true);
                     break;
