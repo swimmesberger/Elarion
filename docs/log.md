@@ -4,6 +4,7 @@
 
 * **Update**: [spec 0009](../specs/0009-migration-designer-files.md) gains FR-020: `ELEFC005` reports the older of two snapshot-backed Designer files after a merge of two migration branches at build time
 * **Creation**: [spec 0061](../specs/0061-inverse-rule-check.md) (draft) reports a rule that cannot be inverted as `ELAUTH011` at build time
+* **Decision**: [ADR-0213](decisions/0213-a-rule-for-rights-held-by-everyone-or-by-a-member-row.md) (proposed) records the shape of a right given to everyone by a row's flag or to a caller by a member row, gated by a permission and withdrawn under a session claim, and the building block it would become, to be built when a second use appears
 * **Update**: [ADR-0211](decisions/0211-the-agent-turn-speaks-ag-ui.md) cites its spike as the closed pull request #298 instead of a spikes folder, which is not merged: the findings are in the ADR and the code replaced the spike's
 * **Decision**: [ADR-0212](decisions/0212-the-user-chooses-how-much-an-agent-may-do.md) (proposed): an agent session's access mode, read-only or read/write, chosen by its owner under the agent's ceiling, read-only by default; spec 0058 gains FR-031 to FR-036, the glossary the term access mode, and ADR-0211's concept map its row
 * **Update**: [ADR-0211](decisions/0211-the-agent-turn-speaks-ag-ui.md) maps Microsoft Agent Framework's concepts (agent, session, session store, history and context providers, middleware, AG-UI hosting) to Elarion's, and leaves open whether Elarion exposes Agent Framework's agent and session types
