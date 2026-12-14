@@ -28,8 +28,8 @@ results, usage on the run's end, and, in the stable spec, interrupts with resume
 MIT) targets net8.0 to net10.0 and is AOT-compatible. Clients exist that handle interrupts: the protocol's own
 `@ag-ui/client`, assistant-ui's AG-UI runtime and CopilotKit, used as a client only.
 
-A throwaway spike (`spikes/agents-agui`, 2026-12-14) mapped every turn item, ran approvals, decisions and questions
-as interrupts with all three clients against one endpoint, and published with NativeAOT at zero warnings. It found
+A throwaway spike ([#298](https://github.com/swimmesberger/Elarion/pull/298), 2026-12-14, a closed pull request,
+not merged) mapped every turn item, ran approvals, decisions and questions as interrupts with all three clients against one endpoint, and published with NativeAOT at zero warnings. It found
 what the switch costs and what it exposes: a turn waiting on the user must outlive the HTTP request, Elarion's SSE
 keep-alive breaks `@ag-ui/client`, a finished tool call carries no result for the user, and a decision's options never
 reach the user.
