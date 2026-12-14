@@ -6,6 +6,7 @@
  ELEFC002 | Elarion.EntityFrameworkCore | Warning  | Two entities map to the same DbSet property name; the colliding DbSet is not generated
  ELEFC003 | Elarion.EntityFrameworkCore | Info     | Data operation takes its column types from the migration's model
  ELEFC004 | Elarion.EntityFrameworkCore | Info     | Column operation takes its store type from the migration's model
+ ELEFC005 | Elarion.EntityFrameworkCore | Warning  | Migration takes its model from the snapshot although a later migration exists
  ELKEY001 | Elarion.EntityFrameworkCore | Error    | Keyset column does not match a property
  ELKEY002 | Elarion.EntityFrameworkCore | Error    | Keyset column type is not supported
  ELKEY003 | Elarion.EntityFrameworkCore | Error    | Keyset column must be non-nullable

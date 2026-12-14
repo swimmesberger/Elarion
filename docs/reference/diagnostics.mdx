@@ -202,6 +202,7 @@ EF Core entity configuration discovery for `[EntityConfiguration]`. See
 | --- | --- | --- | --- |
 | ELEFC001 | Warning | An `[EntityConfiguration]` class implements no `IEntityTypeConfiguration<T>`, so no `DbSet` or configuration is generated for it. | Make the class implement at least one `IEntityTypeConfiguration<T>`, or remove the `[EntityConfiguration]` attribute. |
 | ELEFC002 | Warning | Two `[EntityConfiguration]` entities share a short type name across namespaces and map to the same `DbSet` property name; the colliding `DbSet` is skipped (the first entity by name wins) to avoid a `CS0102` duplicate member. | Rename one of the entities, or place it in a differently-scoped context so the two never map onto the same context. |
+| ELEFC005 | Warning | A migration's Designer file takes its model from the model snapshot (written by `Elarion.EntityFrameworkCore.Design`) although a later migration of the same context exists, usually after a merge of two branches that each added a migration. Its model is wrong, and reading it throws. | Delete the newer migration's two files, restore the snapshot it was generated from and add it again with `dotnet ef migrations add`. See [Entity Framework Core](/docs/capabilities/entity-framework). |
 
 ## ELKEY — Keyset pagination
 

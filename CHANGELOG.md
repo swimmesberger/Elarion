@@ -14,6 +14,10 @@ minor releases may include breaking changes.
   `QueryAuthorizers.When` or an authorizer type without `IPrincipalQueryAuthorizer<T>` is a warning on the call,
   naming the part, wherever in the application's source the rule is composed; before, the call only threw
   `NotSupportedException` the first time it ran. A test that asserts that refusal suppresses the warning.
+- **`ELEFC005`: a merge of two migration branches is reported at build time** (`Elarion.EntityFrameworkCore`, spec
+  0009 FR-020). With `Elarion.EntityFrameworkCore.Design`, the older of two Designer files that take their model from
+  the snapshot is a warning naming the newer migration, which is added again; before, it threw only when its model was
+  read.
 - **An agent session's access mode** (`Elarion.Abstractions`, `Elarion.Agents`, `Elarion.Agents.Copilot`,
   `Elarion.Agents.PostgreSql`, ADR-0212, spec 0058). A session is read-only or read/write, and its owner chooses with
   `agents.sessions.setAccessMode` under the most its agent allows: `AccessMode(highest, initial)` on the agent's
