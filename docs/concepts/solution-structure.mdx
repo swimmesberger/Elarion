@@ -114,13 +114,36 @@ src/
       Clients/               ← vertical slice: handlers, services; behavior only
         ClientsModule.cs       [AppModule("Clients")]
         Handlers/ …
+        web/                   its UI package @myapp/clients (npm, not compiled by the project)
       Invoicing/
         InvoicingModule.cs     [AppModule("Invoicing")]
         Handlers/ …
+        web/                   its UI package @myapp/invoicing
   MyApp.Infrastructure/      ← intent-only mechanism adapters: IEmailSender (SMTP), external clients
   MyApp.Api/                 ← host: builder.AddElarion(…), UsePostgreSql + connection, AddElarionMigrations
     elarion-sql-schema.json    the schema snapshot, written by `db snapshot`
+  MyApp.Web/                 ← the web application: the shell, and one route line per module's UI package
 ```
+
+### A module is one folder, with its UI package
+
+A module's folder holds its backend and its user interface: `web/` is the module's
+[UI package](/docs/concepts/frontend-modules#a-modules-ui-package), a private package of the application's npm
+workspace that calls only its own module's operations
+([ADR-0214](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0214-a-module-is-one-folder-with-its-backend-and-its-ui-package-at-every-stage.md)).
+The module has one owner and one review from its first day. The folder stays inside the application project: one
+project compiles every module below it with the SDK's default globs, so a file's namespace follows its folder and the
+IDE creates files where they belong. The project leaves the UI packages to npm with one line:
+
+```xml title="MyApp.Application.csproj"
+<PropertyGroup>
+  <DefaultItemExcludes>$(DefaultItemExcludes);Modules/*/web/**</DefaultItemExcludes>
+</PropertyGroup>
+```
+
+A project per module is not needed until the module becomes [assemblies of its own](#graduating-to-a-bounded-context):
+until then its contract is the `[ModuleContract]` interfaces in its namespace, held by `ELMOD002`, and its tests are
+in the application's test project.
 
 <Callout type="info">
   **With EF Core instead**, the shared kernel holds entities, and a `Persistence` folder beside it holds the
@@ -195,13 +218,25 @@ disciplines keep the test green:
 ## Graduating to a bounded context
 
 The shared-kernel default is right until a cluster of tables becomes a **genuinely separate part with its own
-schema**: real *data* separation, not just feature separation. The graduation is incremental, not a rewrite:
+schema**: real *data* separation, not just feature separation. The graduation is incremental, not a rewrite, and the
+module's UI package goes along unchanged:
 
-| Stage | Layout |
-| --- | --- |
-| One application schema | Shared-kernel **namespace** for the records + the application's `Migrations` scripts |
-| A module owns its data | `[AppModule("Payroll", Schema = "payroll")]`: its records and scripts move into the module, its scripts form a [migration stream](/docs/capabilities/migrations#module-migration-streams) of their own, and other modules read it only through a [read surface](/docs/concepts/modules#reading-across-modules) |
-| The module becomes its own assembly group | A **`Payroll` / `Payroll.Contract`** pair ([a module in several assemblies](/docs/concepts/modules#a-module-in-several-assemblies)), owning its records, scripts and contracts |
+| Stage | Data | Backend | UI package |
+| --- | --- | --- | --- |
+| 1. An application module | Shared: records in the shared-kernel **namespace**, the application's `Migrations` scripts | A folder in the application project; its contracts are `[ModuleContract]` interfaces in its namespace | `web/` in the folder, private, exporting its sources; its schema written by the application's export (`--ui-package`) |
+| 2. The module owns its data | `[AppModule("Payroll", Schema = "payroll")]`: its records and scripts move into the module, its scripts form a [migration stream](/docs/capabilities/migrations#module-migration-streams) of their own, and other modules read it only through a [read surface](/docs/concepts/modules#reading-across-modules) | The same folder | Unchanged |
+| 3. Assemblies of its own | The same | A **`Payroll` / `Payroll.Contract`** pair ([a module in several assemblies](/docs/concepts/modules#a-module-in-several-assemblies)) and a test project that is its reference host, in a folder beside the application's projects | The same files at a new path; its schema written by its reference host's schema test |
+| 4. Packaged | The same | The folder moves into a [module suite](/docs/concepts/modules#a-packaged-module-from-the-template); project references become package references | `exports` points at a `dist` built with `NodeNext`, `private` goes, the version is the suite's |
+
+- **The UI package's files never change.** From stage 1 it has the marker, the public entry, the route factory, the
+  client of its own operations, its vocabulary, its labels and Elarion's packages as peers; graduating touches no
+  component. At stage 3 the folder it is in moves.
+- **The backend's files move once,** at stage 3, into `src/Payroll/` and `src/Payroll.Contract/`; what the module
+  took from the application (a shared-kernel type, a service) becomes a required port. From stage 3 to stage 4,
+  packaging is moving the folder and swapping references.
+- **The real work is the data,** at stage 2: replacing every foreign key and join across the new boundary with an id
+  and a contract call, a read surface or an integration event.
+- **Every stage is a resting place.** Most modules of a core domain stay at stage 1 for good.
 
 A module that owns its schema keeps its records private, publishes views for others to read (a write to another
 module's relation is `ELMOD021`), and leaves an orphaned stream rather than silently dropped data when it is
@@ -209,7 +244,7 @@ removed ([When the composition changes](/docs/capabilities/migrations#when-the-c
 reference discipline above is what keeps each promotion cheap. A module that owns its data collaborates with the
 rest of the system only through a [`[ModuleContract]`](/docs/concepts/cross-module-communication), its read
 surface and integration events (the outbox), exactly as modules already do, so promoting one is mostly moving
-files and moving its tables into the new schema. The last stage adds a boundary enforced by the compiler
+files and moving its tables into the new schema. Stage 3 adds a boundary enforced by the compiler
 (separate assemblies) rather than the analyzer, which is the heavier guarantee real data separation deserves.
 
 <Callout type="info">
@@ -231,5 +266,7 @@ files and moving its tables into the new schema. The last stage adds a boundary 
 - The runnable [`samples/Billing`](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing)
   app follows this layout: the shared SQL records (`[SqlRecord]`) in `Billing.Application.Domain`, the schema as
   migration scripts in `Billing.Application/Migrations`, and the SMTP adapter in `Billing.Infrastructure`.
+  Its Clients and Invoicing modules keep their UI packages in `Billing.Application/Modules/*/web`, and its
+  `suite/time-tracking` is a packaged module at stage 4.
   [`samples/TimeTracking`](https://github.com/swimmesberger/Elarion/tree/main/samples/TimeTracking) shows modules
   that own their schemas and read each other through read surfaces.

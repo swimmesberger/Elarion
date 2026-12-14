@@ -570,6 +570,12 @@ Findings, folded into decisions 2, 3, 4 and 6 and the consequences:
    above; `composite` adds TS6307 and the declarations.
 5. `tsBuildInfoFile` goes inside the output folder, so deleting that folder rebuilds the project.
 
+## Implementation
+
+[Spec 0062](../../specs/0062-module-ui-packages.md) implements decisions 1 to 3 and, of decision 6, items 1 to 6 and
+8 of "What Elarion must add", with the Billing sample's migration. Item 7, the command that performs the stage 3 move,
+is not implemented and needs a spec of its own. This record stays proposed until a person accepts it.
+
 ## Open questions
 
 - Whether the plugin should fail a build when a public entry exports a generated client. Today that is review.

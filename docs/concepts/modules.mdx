@@ -260,7 +260,7 @@ snake case, `time_tracking`:
 | `src/Contoso.TimeTracking.Contract` | `[assembly: ModuleContracts]`, the request and response types, a `[RequiredPort]` and an `[ExtensionPoint]`, on `Elarion.Abstractions` alone |
 | `src/Contoso.TimeTracking` | `[AppModule("TimeTracking", Schema = "time_tracking", Database = ElarionDatabaseKind.PostgreSql)]`, a SQL record, two handlers, and `Migrations/V1__create_items.sql`, the first step of the module's migration stream, written for PostgreSQL ([more than one database](#a-module-for-more-than-one-database)) |
 | `tests/Contoso.TimeTracking.Tests` | the module's reference host, its install test and its requirements test |
-| `web` (with `--ui`) | the UI package: the marker `"elarion": { "module": "TimeTracking" }` in its `package.json`, the module's manifest on the contribution kit, gated by the module and bound to its generated vocabulary, its route factory `routes(parent, path?)` with a first page at `/time-tracking`, and its client, generated from `web/rpc-schema.json` before every build. An application finds it among its dependencies with the `elarionUiModules()` Vite plugin ([Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules)) |
+| `web` (with `--ui`) | the UI package: the marker `"elarion": { "module": "TimeTracking" }` in its `package.json`, the module's manifest on the contribution kit, gated by the module and bound to its generated vocabulary, its route factory `routes(parent, path?)` with a first page at `/time-tracking`, and its client, generated from `web/rpc-schema.json` before every build. Its entry exports the module's vocabulary (`Modules`, `Permissions`, `Flags`, `ModuleVocabulary`), so a UI package that depends on it can gate on it. An application finds it among its dependencies with the `elarionUiModules()` Vite plugin ([Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules)) |
 
 The test project is the module's **reference host**: it sets `<ElarionBootstrapper>true</ElarionBootstrapper>`,
 composes the module alone with `AddElarion` on a `WebApplicationBuilder`, and registers a stub of every required port.
@@ -283,6 +283,37 @@ schema from the built host, without a database
 `web/rpc-schema.json` when the file is missing, and rewrites it and fails once when an operation changed it; the UI
 package's `build` and `typecheck` generate its client from it. `--elarion-version` picks the version of the Elarion
 packages; it defaults to the version of the template package.
+
+### An application module's UI package from the template
+
+An application module keeps its backend in the application project and its user interface in `web/` inside its
+folder ([a module's UI package](/docs/concepts/frontend-modules#a-modules-ui-package)). The item template
+`elarion-ui-package` creates that folder:
+
+```bash
+dotnet new elarion-ui-package --name Invoicing -o Modules/Invoicing/web    # --scope myapp names it @myapp/invoicing
+```
+
+`--name` is the module's name as its `[AppModule]` declares it; the package is `@<scope>/<module in kebab case>`
+(`--scope` defaults to `app`), and `--elarion-version` picks the version of the Elarion npm packages.
+
+| File | Holds |
+| --- | --- |
+| `package.json` | the marker `"elarion": { "module": "Invoicing" }`, `"private": true`, `exports` naming only `./src/index.ts`, Elarion's packages, React, the router, TanStack Query and Zod as peers, and `gen:rpc`, `typecheck` (`tsc -b`) and `build` |
+| `tsconfig.json` | a `composite` project with `bundler` resolution and declarations only, into `.tsbuild` |
+| `.gitignore` | `node_modules`, `src/generated` and `.tsbuild` |
+| `src/index.ts` | the public entry: the manifest, gated by the module, with a navigation item at `~/`, the route factory, the labels and the module's vocabulary; never the client |
+| `src/routes.tsx` | the route factory, its top route marked with the module and guarded by `redirectUnless` of `createRouteFactoryGuards`, and a lazy first page |
+| `src/client.ts` | the module's own client, over the shell's transport |
+| `src/kit.ts` | the contribution kit and the route guard, bound to the module's vocabulary |
+| `src/labels.ts` | the module's labels in its own namespace (`invoicing.*`) |
+
+The template writes no `rpc-schema.json`: the application's schema export writes it, with the package as an
+`ElarionUiPackage` item ([each UI package's schema](/docs/capabilities/transports/schema-generation#each-ui-packages-schema)).
+Then add the folder to the npm workspace, add the package to the web application's dependencies, its `references` and
+the step that generates its client before `tsc -b`, and register its routes with one line
+([packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules#its-own-client)); exclude `Modules/*/web/**`
+from the application project once ([solution structure](/docs/concepts/solution-structure#a-module-is-one-folder-with-its-ui-package)).
 
 ### A packaged module's EF Core context
 

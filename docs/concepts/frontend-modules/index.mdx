@@ -8,9 +8,9 @@ module's code. The **frontend contribution model**
 ([ADR-0032](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0032-frontend-contribution-model.md),
 shipped as [`@swimmesberger/elarion-contributions`](https://www.npmjs.com/package/@swimmesberger/elarion-contributions))
 extends that rule to the TypeScript app: a new sidebar item is one edit in the owning module's manifest, a
-new module is a new folder (its manifest glob-discovered; its routes one typed registration line — the
-`ProjectReference` grain), and a cross-module action is a manifest entry plus one token import — the shell
-never changes.
+new module is a [UI package](#a-modules-ui-package) in the module's folder (its manifest found by its marker; its
+routes one typed registration line — the `ProjectReference` grain), and a cross-module action is a manifest entry plus
+one token import — the shell never changes.
 
 ```bash
 npm install @swimmesberger/elarion-contributions
@@ -29,6 +29,9 @@ framework bindings and routing recipes are their own pages:
   <Card title="UI packages" href="/docs/concepts/frontend-modules/ui-packages">
     The shell contract, list and command state on the generated client, and the data table, command form and dialogs.
   </Card>
+  <Card title="Packaged UI modules" href="/docs/concepts/frontend-modules/packaged-ui-modules">
+    A module's UI package: its marker, route factory, own client, links into other modules, and the import checks.
+  </Card>
   <Card title="Angular" href="/docs/concepts/frontend-modules/angular">
     `provideContributions`, signal-based slots, and a self-owned `*extensionSlot` directive.
   </Card>
@@ -36,9 +39,10 @@ framework bindings and routing recipes are their own pages:
 
 ## The model in one pass
 
-- A frontend **module** is a folder that ships a **manifest** — plain data plus lazy component references —
-  from its public entry. There is no import-time `registry.register(...)`: manifests are inspectable
-  without executing module code, deterministic, and testable as plain arrays.
+- A frontend **module** ships a **manifest** — plain data plus lazy component references — from its public
+  entry. A module with a backend keeps it in its UI package, the folder `web/` beside its handlers. There is no
+  import-time `registry.register(...)`: manifests are inspectable without executing module code, deterministic,
+  and testable as plain arrays.
 - An **extension point** is a typed token (`defineExtensionPoint<TItem, TContext>`). Exporting one from a
   module's public entry is the frontend [`[ModuleContract]`](/docs/concepts/cross-module-communication):
   contributors import the token — an explicit, compile-checked, correctly-directed dependency — without
@@ -66,6 +70,75 @@ already exports. `canCall(rpcMethodInfo['invoices.approve'], capabilities)` deci
 permissions and roles, the signed-in state — so a button stays in step with the handler without repeating its
 permission (see [TypeScript client › Method requirements](/docs/capabilities/transports/typescript-client#method-requirements-and-ui-gating)).
 
+## A module's UI package
+
+A module keeps its user interface in its own folder, next to its backend, as a **UI package**: the folder `web/`, an
+npm package of the application's workspace
+([ADR-0214](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0214-a-module-is-one-folder-with-its-backend-and-its-ui-package-at-every-stage.md)).
+An application module and a [packaged module](/docs/concepts/modules#a-packaged-module-from-the-template) have the
+same package, so a module that leaves the application for a module suite takes its user interface with it unchanged.
+
+```text
+MyApp.Application/
+  MyApp.Application.csproj     <DefaultItemExcludes>$(DefaultItemExcludes);Modules/*/web/**</DefaultItemExcludes>
+  Modules/
+    Invoicing/
+      InvoicingModule.cs       [AppModule("Invoicing")]
+      Handlers/ …
+      web/                     @app/invoicing, a private workspace package
+        package.json           "elarion": { "module": "Invoicing" }, "exports": { ".": "./src/index.ts" }
+        rpc-schema.json        Invoicing's operations alone, committed
+        tsconfig.json          composite, bundler resolution
+        src/index.ts           the public entry
+        src/routes.tsx         the route factory
+        src/client.ts          the client of Invoicing's operations, over the shell's transport
+        src/kit.ts             the contribution kit and route guards on the module's vocabulary
+        src/labels.ts          invoicing.*
+        src/generated/         generated from rpc-schema.json, not committed
+MyApp.Web/                     the shell: router, layout, capability snapshot, merged labels
+```
+
+The web application depends on each UI package, finds its manifest by the marker with the `elarionUiModules()` Vite
+plugin, and registers its routes with one line. How the package is built, found, mounted and kept apart from the
+others is on [Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules);
+`dotnet new elarion-ui-package --name Invoicing -o Modules/Invoicing/web` creates one
+([the UI package template](/docs/concepts/modules#an-application-modules-ui-package-from-the-template)).
+
+### A module's UI package calls only its own module's operations
+
+**A module's UI package calls only the operations of its own module, and links only to its own pages by path. It
+neither calls another module's operations nor spells their URLs.** It has a client of its own, generated from the
+schema of its module's operations, and no client of the whole host to reach past it. The rule holds for application
+modules and packaged modules alike. When a module needs another module's data, the order of preference is:
+
+1. **Render the owner's UI entry.** A picker, a panel or a sheet that the owner exports from its public entry and that
+   calls the owner's operation with the owner's client. The caller needs the owner's permission, and the component
+   shows a designed state without it. One picker serves every module that needs one.
+2. **Meet at an extension point.** The owner renders, the contributor supplies
+   ([cross-module contribution](#cross-module-contribution)).
+3. **Call an operation of its own module**, when the module computes with the data, needs it in a shape the owner
+   does not offer, or must answer under its own permission. The operation's handler gets the data on the server: from
+   the shared tables, the owner's `[ModuleContract]`, its read surface or a required port. It returns no more of the
+   other module's data than its use case needs, since whoever holds the module's permission sees it.
+
+To link to another module's page, a module renders a **link component of the owner's UI entry**
+(`<ClientLink clientId={invoice.clientId}/>`); only the owner knows the shape of its paths, and the shell's
+navigation resolves them against where the application mounted it
+([links between modules](/docs/concepts/frontend-modules/packaged-ui-modules#links-between-modules)).
+
+**What a public entry exports:** the manifest, the route factory, the labels, the extension points, the vocabulary
+(`Modules`, `Permissions`, `Flags` and the `ModuleVocabulary` type) and the UI entry, whose components render or
+navigate with typed props. **What it never exports:** the module's client, a hook that returns an operation's result,
+or a path of its pages as a string literal. The package boundary and the Vite plugin refuse an import of another
+module's files or client; what the entry exports is a review rule.
+
+<Callout type="info">
+An application that keeps its modules as folders of the web application (`src/modules/*`), discovered with
+`import.meta.glob` and calling one client of the whole host, keeps working, and `elarionUiModules()` serves the UI
+packages beside it ([React & app shells](/docs/concepts/frontend-modules/react)). Such a module calls any module's
+operations, which the rule above forbids; move it into a UI package when its turn comes.
+</Callout>
+
 ## What you import vs. what you own
 
 The package ships the *machinery* with fixed semantics; the application owns its *points* and the shell — the
@@ -79,9 +152,11 @@ application may use or not:
 | The `when` evaluator and its strict AND semantics | The kit instantiation binding your (generated or hand-authored) vocabulary |
 | `createContributionRegistry` (filter + deterministic order + id validation) | The app shell that renders each slot |
 | `createStaticCapabilities` (the no-snapshot `CapabilityReader`) | The real snapshot wiring once `elarion.session` exists |
-| `ContributionProvider`, `useContributions`, `<ExtensionSlot context=…>` (`/react`) | Route composition and module discovery (the glob) |
+| `ContributionProvider`, `useContributions`, `<ExtensionSlot context=…>` (`/react`) | Route composition: one line per module's route factory |
 | `provideContributions`, `injectContributions`→`Signal` (`/angular`) | Slot rendering — an `@for` block, or a self-owned `*extensionSlot` directive |
-| `redirectUnless` route guard (`/tanstack-router`) | Everything else routing — TanStack's own API |
+| `redirectUnless` route guards, `createRouteGuards` and `createRouteFactoryGuards` (`/tanstack-router`) | Everything else routing — TanStack's own API |
+| `elarionUiModules()`, the discovery of UI packages and their import checks (`/vite`) | Which UI packages the web application depends on |
+| `MergeVocabularies` for a UI package that gates on a module it depends on | Which modules a UI package depends on |
 | `canCall(rpcMethodInfo[method], capabilities)` — action gating from the RPC contract | Which actions you grey out or hide |
 
 Keeping the machinery imported is what preserves review isolation: the semantics live in the framework and
@@ -111,7 +186,9 @@ rejects every value. A backend without permissions/flags/roles binds `{ module: 
 stray `when: { permission: … }` is a compile error — see
 [No auth, no session snapshot yet](#no-auth-no-session-snapshot-yet) for the full recipe.
 
-Declare points where the slot's owner lives — the shell for a sidebar, a module for its own surface. With the
+Declare points where the slot's owner lives — the shell for a sidebar, a module for its own surface. A UI package
+cannot import the web application, so a module contributes to the shell contract's points or to another module's,
+and a point the application declares in its own folder takes contributions from the application's code. With the
 [UI packages](/docs/concepts/frontend-modules/ui-packages), the shell's points are the shell contract's
 (`shellNavigation`, …), whose payloads Elarion defines so a packaged module can contribute to any application's
 shell. Without them, or for a place of your own, the payload shape is **yours**: whatever your shell needs to
@@ -130,21 +207,29 @@ export interface SidebarItem {
 export const sidebarItems = defineExtensionPoint<SidebarItem>("platform.sidebar")
 ```
 
-A module declares everything it adds in its manifest. A backend-paired module gates itself once at the
-manifest level, so disabling the backend module removes the whole frontend module:
+A module declares everything it adds in its manifest, on the kit its UI package binds to its own vocabulary. A
+backend-paired module gates itself once at the manifest level, so disabling the backend module removes the whole
+frontend module:
 
-```ts title="modules/invoicing/module.tsx"
-export const invoicingManifest = defineModule({
+```ts title="Modules/Invoicing/web/src/index.ts"
+import { shellNavigation } from "@swimmesberger/elarion-ui-headless/react"
+import { Modules, Permissions } from "./generated/vocabulary.js"
+import { contribute, defineModule } from "./kit.js"
+
+export const manifest = defineModule({
   name: Modules.Invoicing,
   when: { module: Modules.Invoicing },
   contributes: [
-    contribute(sidebarItems, [{
-      id: "invoices", label: "Invoices", icon: ReceiptText, to: "/invoices", order: 20,
-      when: { permission: Permissions.invoices.read },
+    contribute(shellNavigation, [{
+      id: "invoices", label: "invoicing.nav.invoices", icon: ReceiptText, to: "~/", order: 20,
+      when: { permission: Permissions.invoices.list },
     }]),
   ],
 })
 ```
+
+`~/` is the module's own top route, resolved against where the application mounted it
+([navigation that follows the mount](/docs/concepts/frontend-modules/packaged-ui-modules#navigation-that-follows-the-mount)).
 
 How manifests are discovered and handed to the registry is the composition root's job — see
 [React & app shells](/docs/concepts/frontend-modules/react) (and the same wiring in
@@ -194,14 +279,14 @@ A module publishes a point from its public entry; another module imports the tok
 Payloads carry **lazy component references**, so the contributed UI stays in the contributor's chunk and
 downloads on first use:
 
-```ts title="modules/invoicing/module.tsx"
-import { clientRowActions } from "@/modules/clients"   // the Clients module's published token
+```ts title="Modules/Invoicing/web/src/index.ts"
+import { clientRowActions } from "@app/clients"   // the Clients module's published token, from its public entry
 
 contribute(clientRowActions, [{
   id: "invoicing.create-invoice",   // module-prefixed: ids must be unique within the point
   label: "New invoice for this client",
   icon: FilePlus2,
-  component: lazy(() => import("./components/CreateInvoiceForClient")
+  component: lazy(() => import("./components/CreateInvoiceForClient.js")
     .then((m) => ({ default: m.CreateInvoiceForClient }))),
   when: { permission: Permissions.invoices.write },
 }])
@@ -209,8 +294,9 @@ contribute(clientRowActions, [{
 
 The slot owner renders whatever resolved — if Invoicing is disabled, the action simply never appears; if
 Clients is disabled, its slot never renders and the contribution is inert. Neither module sees the other's
-internals: the boundary is the public entry (`modules/{name}/index.ts` by convention; workspace packages
-with `exports` maps enforce the same rule at scale — the `ELMOD002` analog).
+internals: the boundary is the package's public entry, the only path `exports` names, and Invoicing declares
+`@app/clients` among its dependencies — the `ELMOD002` analog
+([keeping modules apart](/docs/concepts/frontend-modules/packaged-ui-modules#keeping-modules-apart)).
 
 ### Slot context: delivering what the point promises (`TContext`)
 
@@ -219,7 +305,7 @@ context-free slots like a sidebar. It is not advisory: reference it from the pay
 supply it through the slot's `context` prop, and the payload's signature, the point's declaration, and the
 slot site can never drift apart:
 
-```tsx title="modules/stacks/points.ts — a detail page's tab strip"
+```tsx title="@app/stacks: src/points.ts — a detail page's tab strip"
 import type { ContextOf } from "@swimmesberger/elarion-contributions"
 
 export interface StackTabContext {
@@ -234,7 +320,7 @@ export interface StackTab {
 export const stackDetailTabs = defineExtensionPoint<StackTab, StackTabContext>("stacks.detailTabs")
 ```
 
-```tsx title="modules/stacks/StackDetailPage.tsx — the tab host"
+```tsx title="@app/stacks: src/StackDetailPage.tsx — the tab host"
 <Tabs value={activeTab} onValueChange={setTab}>
   <ExtensionSlot
     point={stackDetailTabs}
@@ -289,10 +375,13 @@ unreachable. Elarion ships no shell layout: the tab bar and the sheet are the ap
 
 ## Reference usage
 
-The [Billing sample's web app](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing/Billing.Web) is
-the living reference: module folders, navigation contributed to the shell contract's `shellNavigation`, the
-cross-module row-action point, snapshot-gated routes, the composition root, and pages on the
-[UI packages](/docs/concepts/frontend-modules/ui-packages) — start a new app by copying its app-owned half.
+The [Billing sample](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) is the living reference:
+the Clients and Invoicing modules keep their UI packages (`@billing/clients`, `@billing/invoicing`) in
+`Billing.Application/Modules/*/web`, each calling only its own module's operations. Invoicing's form picks a client
+with Clients' `ClientField`, and its invoice table links each client with `ClientLink`. Both contribute to the shell
+contract's `shellNavigation` and to the cross-module row-action point, and both guard their routes with the factory
+guard. The web app `Billing.Web` keeps the shell and the composition root, with pages on the
+[UI packages](/docs/concepts/frontend-modules/ui-packages); start a new app by copying its app-owned half.
 
 ## See also
 

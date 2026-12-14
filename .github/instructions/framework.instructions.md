@@ -264,6 +264,13 @@ design language, so an application learns it once. `Elarion.Spreadsheets` (ADR-0
   takes the application's direct dependencies marked `"elarion": { "module": … }`, and a module mounts its pages
   through a route factory generic in the parent and the path, registered by the application with one typed line
   (ADR-0165). Do not add a runtime module loader or a route factory typed `AnyRoute`.
+- A module's UI package (`web/` in its module folder, ADR-0214) calls only its own module's operations, through its own
+  client generated from its module's `rpc-schema.json` over the shell's transport. Never import another module's
+  client or files, and never spell another module's URL: render the owner's UI entry, meet at an extension point, or
+  call an operation of the module's own; link through the owner's link component (`ShellLink` with `module`, a
+  module-relative `to` and `params`). A public entry never exports its client, a data hook or a page path. A route
+  factory guards with `createRouteFactoryGuards`, and a page gets its params as props from its route. A UI package's
+  `tsconfig.json` is `composite` with `bundler` resolution, never `NodeNext`.
 - The UI packages (ADR-0112, ADR-0148) are the one place Elarion ships UI. `@swimmesberger/elarion-ui-headless`
   holds the state of the framework's contracts and the shell contract, and its framework-free entry imports no UI
   framework; `@swimmesberger/elarion-ui` holds primitives and components bound to a framework contract. Elarion

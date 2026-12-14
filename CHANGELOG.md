@@ -66,6 +66,29 @@ minor releases may include breaking changes.
   composes as before. `dotnet new elarion-module` names PostgreSQL, so its README's host requirements list the
   database. A port may now be `internal` in the assembly that declares its `[AppModule]` (no `ELMOD017`): the module's
   own registrations require it, inside its switch, and the composition document lists it from the registrations.
+- **An application module's UI package** (`@swimmesberger/elarion-contributions`,
+  `@swimmesberger/elarion-ui-headless`, `Elarion.AspNetCore.SchemaGeneration`, `Elarion.Templates`, ADR-0214,
+  spec 0062). An application module can keep its user interface in `web/` inside its module folder, as a UI package
+  in the shape a packaged module's has, calling only its own module's operations through a client generated from its
+  module's schema. The schema export writes each UI package's schema in the host's one run: `--ui-package <folder>`
+  (repeatable), or an `ElarionUiPackage` item (a `package.json` or a folder), writes the schema of the module the
+  folder's marker `"elarion": { "module": … }` names to `<folder>/rpc-schema.json`, and fails naming the folder when
+  the marker is missing or the module has no operation on the wire. `ShellLink` and the shell's `navigate` take
+  `module` and `params` (`ShellNavigationTarget`, `ShellNavigateOptions`): with a module, `to` is relative to that
+  module's routes (`~/$clientId`) and resolves against where the application mounted it, so a module's link
+  component leads to its page wherever the application hangs it; `createRouterNavigation(router)` reads the mounts
+  from the router, and the default navigation, which knows none, throws for a link that names a module.
+  `resolveModuleLink(to, { module, params }, mounts)` does the resolution and throws for a module that is not mounted
+  or a param without a value. `createRouteFactoryGuards<V>()` of `/tanstack-router` is the route guard for a route
+  factory: its `redirectUnless` accepts any `beforeLoad` context, reads `context.caps`, and redirects without a
+  snapshot, saying so once in development. `MergeVocabularies<[A, B]>` merges the vocabularies of the modules a UI
+  package gates on, axis by axis. `elarionUiModules()` fails the build on a relative import from one UI module's folder
+  into another's and on an import of a UI module's package that the importer's `package.json` does not declare
+  (`checkImports: false` turns both off; `createImportCheck` is the check). The item template
+  `dotnet new elarion-ui-package --name Invoicing -o Modules/Invoicing/web` creates the package: the marker, `exports`
+  to its sources, a `composite` configuration with `bundler` resolution, its client over the shell's transport, its
+  kit and factory guard, its labels and its route factory. The module template's UI package entry exports its
+  vocabulary constants and `ModuleVocabulary`. The new props and options are optional; existing calls are unchanged.
 - **MCP tools and agents under Native AOT** (`Elarion.JsonRpc`, `Elarion.Schema`, `Elarion.AspNetCore.Mcp`, the agent
   packages, ADR-0208). A tool's input schema is built from the request's JSON metadata
   (`RpcMcpInputSchema.Build(JsonTypeInfo, …)`), with the one schema builder `rpc-schema.json` uses, so
@@ -1833,6 +1856,13 @@ minor releases may include breaking changes.
   `buildTransitive` files, reach an assembly through another package and through a project reference alike. The pages
   now say so. The advice to reference a package directly where its attributes are used stays, for the reason that
   holds: the dependency is stated where it is used.
+- **The Billing sample's modules keep their user interface in UI packages** (`samples/Billing`, ADR-0214, spec 0062).
+  The Clients and Invoicing UI moved from `Billing.Web/src/modules` into
+  `Billing.Application/Modules/{Clients,Invoicing}/web` (`@billing/clients`, `@billing/invoicing`), each with its own generated client, kit, labels and guarded route
+  factory. Invoicing picks a client with Clients' `ClientField` and links one with `ClientLink`, and calls no Clients
+  operation; Clients' book-time action gates on TimeTracking through `MergeVocabularies`. The web app generates the
+  packages' clients before `tsc -b` and keeps a client of the host for the shell alone. The time-tracking package's
+  schema moved to `suite/time-tracking/web/rpc-schema.json`, and its generated client is no longer committed.
 - **The Billing sample and the tutorial send the invoice email after the commit** (`samples/Billing`,
   `docs/tutorial/background-work.mdx`, `docs/tutorial/frontend.mdx`). `CreateInvoice` enqueued the in-memory send job
   inside its transaction, so the job could run before the invoice committed, find nothing and drop the email. It now
