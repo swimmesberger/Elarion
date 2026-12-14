@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-14
+
+* **Decision**: [ADR-0209](decisions/0209-a-module-targets-one-database-or-one-per-part.md) (proposed) records that a module targets one database, which it names on `[AppModule]`, or several through a module part per database behind a seam (`[assembly: ModulePart(..., Database = …)]`); the runner picks no script per database, and the start check refuses a host on a database no composed module or part is written for. It closes the last gap of the gateway module trial.
+
 ## 2026-12-13
 
 * **Update**: the agents spec is renumbered from 0057 to [0058](../specs/0058-agents.md), since main took 0057 for module settings first; its references follow
