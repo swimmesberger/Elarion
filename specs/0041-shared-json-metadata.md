@@ -113,7 +113,7 @@ the shared metadata instead, so a type is described once however many modules re
 
 - Finding the types modules of a referencing assembly reach from the shared assembly, which is compiled before them.
 - Marking single types as shared; the assembly is the unit (ADR-0187 rejects a per-type marker again).
-- Sharing between module assemblies through a `[assembly: ModuleContracts]` assembly, which runs no generator.
+- Sharing between module assemblies through a `[assembly: ModuleContracts]` assembly, where no generator writes JSON metadata.
 - Counting the types a hand-written shared context reaches without listing them.
 
 ## Decisions

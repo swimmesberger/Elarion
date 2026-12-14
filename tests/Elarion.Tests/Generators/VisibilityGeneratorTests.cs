@@ -108,7 +108,7 @@ public sealed class VisibilityGeneratorTests {
     public void AttachesTheDecoratorInsideAuthorization() {
         var generated = GetGenerated(Run(PreviewSample).Result, "Sample_App_PreviewImportHandler.g.cs");
 
-        generated.Should().Contain("global::Elarion.Pipeline.VisibilityDecorator<global::Sample.App.PreviewImport, global::Sample.App.Preview>(");
+        generated.Should().Contain("global::Elarion.Pipeline.VisibilityDecorator<global::Sample.App.PreviewImport, global::Elarion.Abstractions.Result<global::Sample.App.Preview>, global::Sample.App.Preview>(");
         generated.Should().Contain("private static readonly string[] __visiblePermissions = new string[] { \"banking.read\" };");
         // Emitted innermost first: the visibility decorator is wrapped by authorization, and wraps the feature gate.
         generated.IndexOf("VisibilityDecorator<", StringComparison.Ordinal)
@@ -155,7 +155,7 @@ public sealed class VisibilityGeneratorTests {
         var (result, diagnostics) = Run(CatalogSample);
         diagnostics.Should().BeEmpty();
         GetGenerated(result, "Sample_App_ShowAccountHandler.g.cs").Should()
-            .Contain("VisibilityDecorator<global::Sample.App.ShowAccount, global::Sample.App.Account>(")
+            .Contain("VisibilityDecorator<global::Sample.App.ShowAccount, global::Elarion.Abstractions.Result<global::Sample.App.Account>, global::Sample.App.Account>(")
             .And.Contain("permissions.Holds(global::VisibilityGeneratorTests.ElarionPermissions.Banking.Read)");
     }
 
@@ -333,7 +333,7 @@ public sealed class VisibilityGeneratorTests {
         diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         var generated = GetGenerated(result, "Sample_App_ImportHandler.g.cs");
         generated.Should().Contain(
-            "global::Elarion.Pipeline.PreviewDecorator<global::Sample.App.Import, global::Sample.App.Outcome>(\n"
+            "global::Elarion.Pipeline.PreviewDecorator<global::Sample.App.Import, global::Elarion.Abstractions.Result<global::Sample.App.Outcome>, global::Sample.App.Outcome>(\n"
             + "                    handler,\n"
             + "                    sp.GetService<global::Elarion.Abstractions.Pipeline.IUnitOfWork>(),\n"
             + "                    sp.GetRequiredService<global::Elarion.Abstractions.Serialization.IElarionJsonSerialization>(),\n"
@@ -435,7 +435,7 @@ public sealed class VisibilityGeneratorTests {
         var stale = new Holder("secret");
         var inner = new StubInnerHandler<string, Result<Holder>>(
             AppError.Conflict("Changed.", "preview.changed", stale));
-        var decorator = new VisibilityDecorator<string, Holder>(inner, null, ["banking.read"],
+        var decorator = new VisibilityDecorator<string, Result<Holder>, Holder>(inner, null, ["banking.read"],
             static (value, permissions) => value with { Secret = permissions.Holds("banking.read") ? value.Secret : null });
 
         var result = await decorator.HandleAsync("x", TestContext.Current.CancellationToken);
@@ -448,7 +448,7 @@ public sealed class VisibilityGeneratorTests {
     [Fact]
     public async Task WithoutACheckerEveryMarkedMemberIsHidden() {
         var inner = new StubInnerHandler<string, Result<Holder>>(new Holder("secret"));
-        var decorator = new VisibilityDecorator<string, Holder>(inner, null, ["banking.read"],
+        var decorator = new VisibilityDecorator<string, Result<Holder>, Holder>(inner, null, ["banking.read"],
             static (value, permissions) => value with { Secret = permissions.Holds("banking.read") ? value.Secret : null });
 
         var result = await decorator.HandleAsync("x", TestContext.Current.CancellationToken);
@@ -559,7 +559,7 @@ public sealed class VisibilityGeneratorTests {
             .Select(static path => SharedMetadataReferences.FromFile(path));
         return tpa.Concat([
             SharedMetadataReferences.FromFile(typeof(IHandler<,>).Assembly.Location),
-            SharedMetadataReferences.FromFile(typeof(VisibilityDecorator<,>).Assembly.Location),
+            SharedMetadataReferences.FromFile(typeof(VisibilityDecorator<,,>).Assembly.Location),
             SharedMetadataReferences.FromFile(typeof(IPermissionChecker).Assembly.Location),
             SharedMetadataReferences.FromFile(typeof(ClaimsPermissionChecker).Assembly.Location)
         ]).Distinct().ToArray();

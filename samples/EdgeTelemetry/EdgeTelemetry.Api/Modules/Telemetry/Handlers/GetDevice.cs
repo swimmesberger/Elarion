@@ -20,4 +20,4 @@ public sealed class GetDevice(ISqlSession db) : IHandler<GetDevice.Query, Result
 
 /// <summary>No device is registered under the id.</summary>
 [DeclaredError("telemetry.device_not_found", ErrorKind.NotFound, Message = "The device is not registered.")]
-public sealed record DeviceNotFound(string DeviceId);
+public sealed partial record DeviceNotFound(string DeviceId);

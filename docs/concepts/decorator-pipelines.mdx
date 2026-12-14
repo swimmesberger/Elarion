@@ -198,7 +198,7 @@ Its step in [the resolved pipeline](#inspecting-the-resolved-pipeline) is theref
 ### Turning an `AppError` into `TResponse`
 
 Generic decorators (like validation) sometimes need to construct a failure `TResponse` from an
-`AppError`. Both `Result<T>` and the non-generic `Result` implement
+`AppError`. `Result<T>`, the non-generic `Result` and every `Result<T, TError1, …>` implement
 `IResultFailureFactory<TSelf>`, which exposes a `static abstract TSelf Failure(AppError)`. Constrain
 the decorator's `TResponse` to that interface and call `TResponse.Failure(error)` directly — **no
 reflection**. The framework's own [`ValidationDecorator`](/docs/concepts/validation) is exactly this
@@ -228,6 +228,14 @@ static `Failure` call type-safe **and** scopes the decorator at compile time to 
 handlers — the generator [skips it](#filtering-by-request-kind) for any handler whose response does not
 satisfy the constraint, so you never hit a runtime "this handler doesn't return `Result<T>`" failure.
 Prefer this over a reflection-based helper.
+
+A decorator is closed over the handler's own result. For a handler with
+[declared errors](/docs/concepts/results-and-errors#declared-errors-the-cases-of-the-result) that is
+`Result<T, TError1, …>`, not `Result<T>`, so a decorator that names `Result<T>` in a constraint or in its body does not
+attach to it. Write the decorator over what it needs: `IResultLike` to ask whether the call succeeded, `IResultError`
+to read the failure, `IResultFailureFactory<TResponse>` to answer one, and `IValueResult<TResponse, TValue>` to read
+the value and build a new success (`TResponse.Success(value)`). A declared error then passes through the decorator as
+the case the handler returned.
 
 ### Declaring the errors a decorator adds
 

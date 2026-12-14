@@ -4,8 +4,10 @@
     <Description>TimeTracking sample — the contract assembly of the TimeTracking module: every public type here is what other modules and the host may depend on.</Description>
   </PropertyGroup>
 
-  <!-- A contract assembly references Elarion.Abstractions and nothing else: no generator runs here, so the host's
-       generators read [assembly: ModuleContracts] from this assembly's metadata (ADR-0140). -->
+  <!-- A contract assembly references Elarion.Abstractions and nothing else: no generator writes wiring here, so the
+       host's generators read [assembly: ModuleContracts] from this assembly's metadata (ADR-0140). The generator that
+       Elarion.Abstractions brings writes the members of the declared errors (ADR-0210); in this repository it is
+       referenced by samples/Directory.Build.targets, from NuGet it comes with the package. -->
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
   </ItemGroup>

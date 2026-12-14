@@ -1249,7 +1249,7 @@ public sealed class ModuleBootstrapperTransportTests {
     [Fact]
     public void Bootstrapper_RegistersDeclaredAndInheritedErrors_WithEachOperation() {
         // The cases of a handler's result (ADR-0170) and a decorator's declaration reach the registered contract, so the
-        // runtime check admits those codes and the schema export lists them; the generated conversions compile.
+        // runtime check admits those codes and the schema export lists them; the generated registration compiles.
         const string hostSource =
             """
             using System;
@@ -1264,7 +1264,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 public sealed record ConstraintProblem(string Constraint);
 
                 [DeclaredError("things.not_found", ErrorKind.NotFound, Message = "No such thing.")]
-                public sealed record ThingNotFound(Guid Id);
+                public sealed partial record ThingNotFound(Guid Id);
 
                 [HandlerDecorator(PipelineSlot.Outer)]
                 [ProducesError(ErrorKind.Conflict, typeof(ConstraintProblem))]
@@ -2075,7 +2075,9 @@ public sealed class ModuleBootstrapperTransportTests {
             [
                 new AppModuleDiscoveryGenerator().AsSourceGenerator(),
                 new ModuleServiceRegistrationGenerator().AsSourceGenerator(),
-                new ModuleDefaultServicesGenerator().AsSourceGenerator()
+                new ModuleDefaultServicesGenerator().AsSourceGenerator(),
+                // Writes what a declared error of the source says about itself, as in an application.
+                new Elarion.Abstractions.Generators.DeclaredErrorGenerator().AsSourceGenerator()
             ],
             parseOptions: parseOptions,
             optionsProvider: RootNamespaceOptions.Host);

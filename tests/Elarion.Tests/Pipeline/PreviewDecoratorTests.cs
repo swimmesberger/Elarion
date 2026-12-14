@@ -29,9 +29,9 @@ public sealed class PreviewDecoratorTests {
     private static readonly PreviewImportOutcome AsPreviewed = new(["a", "b"], []);
     private static readonly PreviewImportOutcome AfterTheDataChanged = new(["a"], ["b"]);
 
-    private static PreviewDecorator<PreviewImportCommand, PreviewImportOutcome> Decorate(
+    private static PreviewDecorator<PreviewImportCommand, Result<PreviewImportOutcome>, PreviewImportOutcome> Decorate(
         IHandler<PreviewImportCommand, Result<PreviewImportOutcome>> inner, IUnitOfWork? unitOfWork) {
-        return new PreviewDecorator<PreviewImportCommand, PreviewImportOutcome>(inner, unitOfWork, Json);
+        return new PreviewDecorator<PreviewImportCommand, Result<PreviewImportOutcome>, PreviewImportOutcome>(inner, unitOfWork, Json);
     }
 
     [Fact]
@@ -83,7 +83,7 @@ public sealed class PreviewDecoratorTests {
             permissions.Holds("banking.read") ? outcome : outcome with { HeldBack = [] };
 
         async Task<string?> FingerprintAsync(PreviewImportOutcome outcome, IPermissionChecker? permissions) {
-            var decorator = new PreviewDecorator<PreviewImportCommand, PreviewImportOutcome>(
+            var decorator = new PreviewDecorator<PreviewImportCommand, Result<PreviewImportOutcome>, PreviewImportOutcome>(
                 new DecidingHandler(outcome), new RecordingUnitOfWork(), Json, permissions, HideHeldBack);
             return (await decorator.HandleAsync(new PreviewImportCommand("s1", true), Ct)).Value.PreviewFingerprint;
         }
@@ -181,7 +181,7 @@ public sealed class PreviewDecoratorTests {
             CommitFailure = ConcurrencyFailureClassifierTests.Postgres(Npgsql.PostgresErrorCodes.SerializationFailure)
         };
 
-        var result = await new PreviewDecorator<PreviewImportCommand, PreviewImportOutcome>(
+        var result = await new PreviewDecorator<PreviewImportCommand, Result<PreviewImportOutcome>, PreviewImportOutcome>(
                 new DecidingHandler(AsPreviewed), unitOfWork, Json, failureTranslators: [],
                 concurrencyFailureClassifiers: [])
             .HandleAsync(new PreviewImportCommand("s1", PreviewFingerprint: PreviewTestJson.FingerprintOf(AsPreviewed)), Ct);
@@ -199,7 +199,7 @@ public sealed class PreviewDecoratorTests {
             CommitFailure = ConcurrencyFailureClassifierTests.Postgres(Npgsql.PostgresErrorCodes.DeadlockDetected)
         };
 
-        var result = await new PreviewDecorator<PreviewImportCommand, PreviewImportOutcome>(
+        var result = await new PreviewDecorator<PreviewImportCommand, Result<PreviewImportOutcome>, PreviewImportOutcome>(
                 new DecidingHandler(AsPreviewed), unitOfWork, Json,
                 failureTranslators: [new KindTranslator()], concurrencyFailureClassifiers: [])
             .HandleAsync(new PreviewImportCommand("s1", PreviewFingerprint: PreviewTestJson.FingerprintOf(AsPreviewed)), Ct);

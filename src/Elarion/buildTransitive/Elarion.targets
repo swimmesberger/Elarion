@@ -15,6 +15,14 @@
     <WarningsNotAsErrors>$(WarningsNotAsErrors);ELMOD028;ELMOD029;ELMOD030</WarningsNotAsErrors>
   </PropertyGroup>
 
+  <!-- A switch expression that misses a case is an error (ADR-0210): a handler that gains a declared error must be seen
+       by every caller that switches over its result. CS8509 is the compiler's own diagnostic, so this holds for every
+       switch expression of the assembly, over an enumeration as much as over a result. An application that wants the
+       warning back adds CS8509 to WarningsNotAsErrors. A switch statement over a result is ELRPC032's. -->
+  <PropertyGroup>
+    <WarningsAsErrors>$(WarningsAsErrors);CS8509</WarningsAsErrors>
+  </PropertyGroup>
+
   <ItemGroup>
     <CompilerVisibleProperty Include="ElarionGeneration"/>
     <CompilerVisibleProperty Include="ElarionBootstrapper"/>

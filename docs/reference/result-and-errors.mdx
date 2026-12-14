@@ -209,14 +209,20 @@ the handler and of the decorators that wrap it, and the failures the framework i
 ### Declared errors: the cases of the result
 
 `Elarion.Abstractions.Result<T, TError1>` up to `Result<T, TError1, …, TError6>` — a `readonly struct` and a C# union
-whose cases are `T`, each `TError` and `AppError`. Each `TError` is a **declared error**: a type marked
+whose cases are `T`, each `TError` and `AppError`. Each `TError` is a **declared error**: a `partial` type marked
 `[DeclaredError(code, kind)]`.
 
 ```csharp title="Result<T, TError1>"
 [Union]
-public readonly struct Result<T, TError1> : Result<T, TError1>.IUnionMembers, IResultLike {
+public readonly struct Result<T, TError1> : Result<T, TError1>.IUnionMembers,
+    IValueResult<Result<T, TError1>, T>, IResultFailureSource<Result<T, TError1>>
+    where TError1 : IDeclaredError<TError1> {
     public bool IsSuccess { get; }
-    public T Value { get; }  // the success value; default when the result holds an error
+    public T Value { get; }       // the success value; default when the result holds an error
+    public AppError Error { get; } // the failure described as an AppError; a declared error is its Data
+
+    public static Result<T, TError1> Success(T value);
+    public static Result<T, TError1> Failure(AppError error); // an AppError that carries a case is the case
 
     // The union's members: the compiler converts each case to the result and reads it in a switch.
     public interface IUnionMembers {
@@ -239,9 +245,17 @@ public sealed class DeclaredErrorAttribute(string code, ErrorKind kind) : Attrib
 }
 ```
 
+```csharp title="IDeclaredError<TSelf> — written by the bundled generator"
+public interface IDeclaredError<TSelf> where TSelf : IDeclaredError<TSelf> {
+    static abstract string Code { get; }
+    static abstract ErrorKind Kind { get; }
+    string Message { get; }
+}
+```
+
 ```csharp
 [DeclaredError("clients.not_found", ErrorKind.NotFound, Message = "The client does not exist.")]
-public sealed record ClientNotFound(Guid ClientId);
+public sealed partial record ClientNotFound(Guid ClientId);
 
 public async ValueTask<Result<Response, ClientNotFound>> HandleAsync(Query query, CancellationToken ct) {
     var client = await db.FindAsync(ClientRow.ByKey(query.Id), ct);
@@ -249,22 +263,39 @@ public async ValueTask<Result<Response, ClientNotFound>> HandleAsync(Query query
 }
 ```
 
+- **The type.** A declared error is a `partial` class, struct or record. The generator bundled in `Elarion.Abstractions`
+  writes a second part that implements `IDeclaredError<TSelf>`: the code and the kind as static members, and `Message`
+  as the type's public `string Message` property, else the attribute's `Message`, else a sentence for the kind. Each
+  `TError` of a result is constrained to it, so a type that is no declared error does not compile as a case. The
+  generator runs in every assembly that has `Elarion.Abstractions` in its package graph, a contract assembly included.
 - **Contract.** Each case is published with its code, its kind and its own type as the payload. A case may live in a
-  contract assembly (`[ModuleContract]`, an assembly without the generator): the generator reads its attribute from
-  metadata.
-- **Pipeline.** The pipeline, the decorators and the transports see `Result<T>`. A declared error reaches them as an
-  `AppError` with the case's code and kind, the case as `Data`, and as `Message` the case's public `string Message`
-  property, else the attribute's `Message`, else a sentence for the kind. The conversion is generated per handler.
-- **Callers in process.** `IHandler<TRequest, Result<T, TError1, …>>` is registered as well: it runs the same pipeline
-  and turns an `AppError` whose `Data` is a case, under that case's code, back into the case. A `switch` over the
-  result that names `T`, every case and `AppError` is exhaustive. A `default` result holds an `Internal` `AppError`.
+  contract assembly (`[ModuleContract]`): the handler's generator reads its attribute from metadata.
+- **Pipeline.** The pipeline and the decorators are built over the handler's own `Result<T, TError1, …>`, which has the
+  members a stage asks for (`IsSuccess`, `Value`, `Error`, `Success(value)`, `Failure(error)`: `IValueResult<TSelf,
+  TValue>`). A declared error passes through as the case, without an allocation. `Error` describes it as an `AppError`
+  with the case's code and kind, the case as `Data`, and its message; `Failure(error)`, and the conversion from
+  `AppError`, turn an `AppError` whose `Data` is a case, under that case's code, back into the case. An application
+  decorator (`[HandlerDecorator]`) is closed over the handler's result too: write it over `TResponse : IResultError`,
+  or over `IValueResult<TResponse, TValue>` when it rebuilds the value.
+- **Transports.** The transports resolve `IHandler<TRequest, Result<T>>`: the same pipeline behind one adapter, which
+  reads `Value` or `Error` once per call.
+- **Callers in process.** `IHandler<TRequest, Result<T, TError1, …>>` is the pipeline itself: the caller gets the case
+  the handler returned. A failure replayed from the idempotency store is read back as its case. A `default` result
+  holds an `Internal` `AppError`.
+- **Switching.** A `switch` expression that misses a case is an error: `CS8509`, which the `Elarion` package's build
+  file adds to `WarningsAsErrors` for every assembly that has the package in its graph (every switch expression of the
+  assembly, not only those over a result; `WarningsNotAsErrors` takes it back). A `switch` statement over a result that
+  leaves a case without a section is `ELRPC032`. A section handles a case when one of its labels has no `when` clause
+  and a pattern every value of the case matches (its type, a type it converts to, `var`, a discard, one side of `or`,
+  `not` a type the case can never be); a `default` section handles the rest unless it only throws.
 - **The open case.** `AppError` holds what the handler does not own: validation, authorization, concurrency answers,
   and errors it forwards from a service.
 
 Diagnostics, all errors: `ELRPC017` (a case without `[DeclaredError]`), `ELRPC018` (a case that repeats another case,
 the success type, or `AppError`), `ELRPC019` (two cases with one code), `ELRPC020` (an invalid code, or the kind
-`DecisionRequired`, which [`[RequiresDecision]`](/docs/concepts/results-and-errors#asking-the-caller-to-decide) declares), `ELRPC021` (a code declared
-both as a case and with `[ProducesError]`).
+`DecisionRequired`, which [`[RequiresDecision]`](/docs/concepts/results-and-errors#asking-the-caller-to-decide) declares; reported where the error is declared), `ELRPC021` (a code declared
+both as a case and with `[ProducesError]`), `ELRPC031` (a declared error, or a type that contains it, is not `partial`),
+`ELRPC032` (a `switch` statement over a result misses a case). Why: [ADR-0210](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0210-the-pipeline-carries-the-handler-s-own-result.md).
 
 ### `[ProducesError]` — forwarded errors and decorators
 

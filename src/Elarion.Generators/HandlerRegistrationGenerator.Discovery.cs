@@ -145,19 +145,19 @@ public sealed partial class HandlerRegistrationGenerator {
         var requestType = handlerInterface.TypeArguments[0];
         var handlerFqn = classSymbol.ToDisplayString(fmt);
         var diagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
-        // A result with declared errors (ADR-0170) is converted to Result<T> around the handler, so every stage of the
-        // pipeline, every decorator and every transport sees Result<T>; only the innermost handler and the caller in
-        // process see the cases.
-        var errorUnion = ParseErrorUnion(
-            classDecl, classSymbol, handlerInterface.TypeArguments[1], handlerFqn, diagnostics);
-        var responseType = ErrorUnionShape.PipelineResponse(handlerInterface.TypeArguments[1], compilation);
+        // A handler with declared errors (ADR-0170) has two response types. Its pipeline runs over its own result
+        // (ADR-0210), so the decorators are closed over that; the transports, the schema and the handler's metadata see
+        // Result<T>, which is what the rest of the discovery reads.
+        var pipelineResponseType = handlerInterface.TypeArguments[1];
+        var errorUnion = ParseErrorUnion(classDecl, classSymbol, pipelineResponseType, handlerFqn, diagnostics);
+        var responseType = ErrorUnionShape.TransportResponse(pipelineResponseType, compilation);
         var requestFqn = requestType.ToDisplayString(fmt);
         var responseFqn = responseType.ToDisplayString(fmt);
         var handlerName = classSymbol.Name;
         var ns = classSymbol.ContainingNamespace?.ToDisplayString() ?? "";
 
         var decorators = ResolveDecorators(
-            decoratorDeclarations, ns, modules, isHost, requestType, responseType, compilation, fmt);
+            decoratorDeclarations, ns, modules, isHost, requestType, pipelineResponseType, compilation, fmt);
 
         var isEventConsumer = IsEventConsumerRequest(requestType, compilation);
         var scopeValue = ParseHandlerScope(classSymbol);
@@ -1008,7 +1008,7 @@ public sealed partial class HandlerRegistrationGenerator {
 
         // A result with declared errors runs its pipeline as Result<T> (ADR-0170), which can fail; callers that read
         // the handler interface directly (the permission catalog, the manifest) see the union.
-        responseType = ErrorUnionShape.PipelineResponse(responseType, compilation);
+        responseType = ErrorUnionShape.TransportResponse(responseType, compilation);
         var constructed = failureFactory.Construct(responseType);
         return SatisfiesType(responseType, constructed);
     }

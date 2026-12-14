@@ -11,9 +11,11 @@ namespace Elarion.Tests.Pipeline;
 
 /// <summary>
 /// A handler that declares its errors as a union (ADR-0170, spec 0038 FR-003, FR-004), compiled by the real generators
-/// and run through its generated pipeline: the pipeline and the transports get a <see cref="Result{T}"/> whose declared
-/// error is an <see cref="AppError"/> with the case's code, kind and message and the case as its data, and a caller in
-/// process that resolves the handler's own result gets the case back.
+/// and run through its generated pipeline: the transports get a <see cref="Result{T}"/> whose declared error is an
+/// <see cref="AppError"/> with the case's code, kind and message and the case as its data, and a caller in process
+/// that resolves the handler's own result gets the case the handler returned. The pipeline carries that result
+/// (ADR-0210, FR-006, FR-007): a stage that rebuilds a response, and a failure read back from the idempotency store,
+/// keep the case.
 /// </summary>
 public sealed class ErrorUnionEndToEndTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -25,7 +27,9 @@ public sealed class ErrorUnionEndToEndTests {
         using System.Threading.Tasks;
         using Elarion.Abstractions;
         using Elarion.Abstractions.Authorization;
+        using Elarion.Abstractions.Idempotency;
         using Elarion.Abstractions.Modules;
+        using A = Elarion.Abstractions.Result<Sample.App.Account, Sample.App.ThingNotFound>;
         using R = Elarion.Abstractions.Result<string, Sample.App.ThingNotFound, Sample.App.ThingArchived, Sample.App.ThingLocked>;
 
         namespace Sample.App {
@@ -33,15 +37,15 @@ public sealed class ErrorUnionEndToEndTests {
             public static class AppModule { }
 
             [DeclaredError("things.not_found", ErrorKind.NotFound, Message = "No such thing.")]
-            public sealed record ThingNotFound(int Id);
+            public sealed partial record ThingNotFound(int Id);
 
             [DeclaredError("things.archived", ErrorKind.Conflict)]
-            public sealed record ThingArchived(string Reason) {
+            public sealed partial record ThingArchived(string Reason) {
                 public string Message => "Archived: " + Reason;
             }
 
             [DeclaredError("things.locked", ErrorKind.BusinessRule)]
-            public sealed record ThingLocked;
+            public sealed partial record ThingLocked;
 
             public sealed record GetThing(int Mode) : IQuery;
 
@@ -61,6 +65,32 @@ public sealed class ErrorUnionEndToEndTests {
                     };
                     return ValueTask.FromResult(result);
                 }
+            }
+
+            public sealed record Account(string Owner, [property: VisibleWith("things", "secret")] decimal? Balance);
+
+            public sealed record ShowAccount(int Mode) : IQuery;
+
+            // The visibility stage rebuilds the response: it runs over the handler's own result.
+            [AllowAnonymous]
+            [DeclarePermission("things", "secret")]
+            [Handler("things.account")]
+            public sealed class ShowAccountHandler : IHandler<ShowAccount, Result<Account, ThingNotFound>> {
+                public ValueTask<Result<Account, ThingNotFound>> HandleAsync(ShowAccount request, CancellationToken ct) =>
+                    ValueTask.FromResult(request.Mode == 0
+                        ? A.IUnionMembers.Create(new Account("Ada", 12.5m))
+                        : A.IUnionMembers.Create(new ThingNotFound(request.Mode)));
+            }
+
+            public sealed record RenameThing(int Mode) : ICommand;
+
+            // A command whose failures are stored: the generated payload policy writes and reads the handler's result.
+            [AllowAnonymous]
+            [Idempotent(StoreFailures = IdempotencyFailureStorage.Definitive)]
+            [Handler("things.rename")]
+            public sealed class RenameThingHandler : IHandler<RenameThing, Result<string, ThingNotFound, ThingArchived, ThingLocked>> {
+                public ValueTask<Result<string, ThingNotFound, ThingArchived, ThingLocked>> HandleAsync(
+                    RenameThing request, CancellationToken ct) => ValueTask.FromResult(R.IUnionMembers.Create("renamed"));
             }
         }
         """;
@@ -124,8 +154,90 @@ public sealed class ErrorUnionEndToEndTests {
         value.GetType().Name.Should().Be(caseName);
     }
 
-    private static async Task<object> InvokeAsync(IServiceScope scope, Assembly assembly, Type resultType, int mode) {
-        var requestType = assembly.GetType("Sample.App.GetThing")!;
+    [Fact]
+    public async Task AStageThatRebuildsTheResponse_HidesTheValue_AndHandsTheCallerTheCase() {
+        var (assembly, provider) = Compose();
+        await using var _ = provider;
+        using var scope = provider.CreateScope();
+        var account = assembly.GetType("Sample.App.Account")!;
+        var notFound = assembly.GetType("Sample.App.ThingNotFound")!;
+        var resultType = typeof(Result<,>).MakeGenericType(account, notFound);
+
+        // No permission check is registered, so the marked member is hidden for every caller.
+        var shown = CaseOf(await InvokeAsync(scope, assembly, resultType, 0, "ShowAccount"));
+        account.GetProperty("Owner")!.GetValue(shown).Should().Be("Ada");
+        account.GetProperty("Balance")!.GetValue(shown).Should().BeNull();
+
+        var missing = CaseOf(await InvokeAsync(scope, assembly, resultType, 4, "ShowAccount"));
+        missing.Should().BeOfType(notFound);
+        notFound.GetProperty("Id")!.GetValue(missing).Should().Be(4);
+    }
+
+    [Theory]
+    [InlineData("ThingNotFound", "things.not_found")]
+    [InlineData("ThingArchived", "things.archived")]
+    public void AStoredFailure_IsReadBackAsItsCase(string caseName, string code) {
+        var assembly = CompileAndLoad();
+        var caseType = assembly.GetType("Sample.App." + caseName)!;
+        var declared = Activator.CreateInstance(caseType, caseName == "ThingNotFound" ? 7 : "old")!;
+        var (policy, resultType) = RenamePolicy(assembly);
+        var failure = resultType.GetMethod("Failure")!.Invoke(
+            null, [AppError.Create(ErrorKind.Internal, "described", code, declared)])!;
+        CaseOf(failure).Should().BeSameAs(declared, "an AppError that carries a case under its code is the case");
+
+        var payload = (string)policy.GetType().GetMethod("Serialize")!.Invoke(policy, [failure, CanonicalOptions])!;
+        var replayed = policy.GetType().GetMethod("Deserialize")!.Invoke(policy, [payload, CanonicalOptions])!;
+
+        // The record came back as its own type with its members, so a caller in process switches over it again.
+        CaseOf(replayed).Should().Be(declared).And.NotBeSameAs(declared);
+        payload.Should().Contain(code);
+    }
+
+    [Fact]
+    public void AStoredValueAndAStoredAppError_AreReadBackAsTheyWere() {
+        var assembly = CompileAndLoad();
+        var (policy, resultType) = RenamePolicy(assembly);
+        var serialize = policy.GetType().GetMethod("Serialize")!;
+        var deserialize = policy.GetType().GetMethod("Deserialize")!;
+
+        var value = resultType.GetMethod("Success")!.Invoke(null, ["renamed"])!;
+        CaseOf(deserialize.Invoke(policy, [serialize.Invoke(policy, [value, CanonicalOptions]), CanonicalOptions])!)
+            .Should().Be("renamed");
+
+        var forwarded = resultType.GetMethod("Failure")!.Invoke(null, [AppError.Forbidden("Forwarded.", "things.forwarded")])!;
+        var replayed = CaseOf(deserialize.Invoke(policy, [serialize.Invoke(policy, [forwarded, CanonicalOptions]), CanonicalOptions])!);
+        replayed.Should().BeOfType<AppError>().Which.Code.Should().Be("things.forwarded");
+    }
+
+    // The canonical options of a host hold the framework's context and the modules' contexts; the dynamically compiled
+    // sample has no generated context, so its types are resolved by reflection here.
+    private static readonly System.Text.Json.JsonSerializerOptions CanonicalOptions = new(System.Text.Json.JsonSerializerDefaults.Web) {
+        TypeInfoResolver = System.Text.Json.Serialization.Metadata.JsonTypeInfoResolver.Combine(
+            Elarion.Abstractions.Serialization.ElarionFrameworkJsonContext.Default,
+            new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver())
+    };
+
+    private static (object Policy, Type ResultType) RenamePolicy(Assembly assembly) {
+        var policyType = assembly.GetType("Sample.App.RenameThingHandlerRegistration")!
+            .GetNestedType("RenameThingHandlerIdempotencyPolicy", BindingFlags.NonPublic)!;
+        var resultType = typeof(Result<,,,>).MakeGenericType(
+            typeof(string),
+            assembly.GetType("Sample.App.ThingNotFound")!,
+            assembly.GetType("Sample.App.ThingArchived")!,
+            assembly.GetType("Sample.App.ThingLocked")!);
+        return (Activator.CreateInstance(policyType, true)!, resultType);
+    }
+
+    // The case a result with declared errors holds, the way a switch reads it.
+    private static object CaseOf(object result) {
+        var resultType = result.GetType();
+        var members = resultType.GetNestedType("IUnionMembers")!.MakeGenericType(resultType.GetGenericArguments());
+        return members.GetProperty("Value")!.GetValue(result)!;
+    }
+
+    private static async Task<object> InvokeAsync(
+        IServiceScope scope, Assembly assembly, Type resultType, int mode, string requestName = "GetThing") {
+        var requestType = assembly.GetType("Sample.App." + requestName)!;
         var handlerType = typeof(IHandler<,>).MakeGenericType(requestType, resultType);
         var handler = scope.ServiceProvider.GetRequiredService(handlerType);
         var request = Activator.CreateInstance(requestType, mode)!;
@@ -160,6 +272,7 @@ public sealed class ErrorUnionEndToEndTests {
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
         var driver = CSharpGeneratorDriver.Create(
+                new Elarion.Abstractions.Generators.DeclaredErrorGenerator(),
                 new HandlerRegistrationGenerator(),
                 new ModuleDefaultServicesGenerator())
             .WithUpdatedParseOptions(parseOptions);

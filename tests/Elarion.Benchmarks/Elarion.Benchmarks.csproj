@@ -65,6 +65,10 @@
     <ProjectReference Include="../../src/Elarion.Sql.Generators/Elarion.Sql.Generators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"/>
+    <!-- The contracts generator, for the declared errors of the benchmarks' own rows. -->
+    <ProjectReference Include="../../src/Elarion.Abstractions.Generators/Elarion.Abstractions.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
     <!-- The spreadsheet record generator, for the spreadsheet writer and reader benchmarks. -->
     <ProjectReference Include="../../src/Elarion.Spreadsheets.Generators/Elarion.Spreadsheets.Generators.csproj"
                       OutputItemType="Analyzer"

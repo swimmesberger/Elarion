@@ -54,10 +54,10 @@ public sealed class PreviewGeneratorTests {
 
         diagnostics.Should().BeEmpty();
         generated.Should().Contain(
-            "handler = new global::Elarion.Pipeline.PreviewDecorator<global::Sample.App.ImportCommand, global::Sample.App.ImportOutcome>(");
+            "handler = new global::Elarion.Pipeline.PreviewDecorator<global::Sample.App.ImportCommand, global::Elarion.Abstractions.Result<global::Sample.App.ImportOutcome>, global::Sample.App.ImportOutcome>(");
         // Soft: an ordinary call still works on a host without a unit of work; a preview there fails closed.
         generated.Should().Contain("sp.GetService<global::Elarion.Abstractions.Pipeline.IUnitOfWork>()");
-        generated.Should().Contain("typeof(global::Elarion.Pipeline.PreviewDecorator<,>), false");
+        generated.Should().Contain("typeof(global::Elarion.Pipeline.PreviewDecorator<,,>), false");
 
         AssertCompiles(source, generated);
     }

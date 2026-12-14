@@ -623,12 +623,12 @@ public sealed partial class HandlerRegistrationGenerator {
             return;
 
         sb.AppendLine(
-            $"                handler = new global::Elarion.Pipeline.VisibilityDecorator<{handler.RequestFqn}, {visibility.ValueFqn}>(");
+            $"                handler = new global::Elarion.Pipeline.VisibilityDecorator<{handler.RequestFqn}, {handler.ResponseFqn}, {visibility.ValueFqn}>(");
         sb.AppendLine("                    handler,");
         sb.AppendLine($"                    sp.GetService<{VisibilityPermissionCheckerFqn}>(),");
         sb.AppendLine("                    __visiblePermissions,");
         sb.AppendLine("                    __Hide0);");
-        AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.VisibilityDecorator<,>", false);
+        AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.VisibilityDecorator<,,>", false);
     }
 
     // The `{ Member = …, }` initializer of a `with` copy: each member hidden unless its permission is held, copied

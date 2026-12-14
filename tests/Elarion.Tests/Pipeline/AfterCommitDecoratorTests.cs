@@ -239,7 +239,7 @@ public sealed class AfterCommitDecoratorTests {
         var work = new AfterCommitWork();
         var unitOfWork = new LoggingUnitOfWork(log) { SupportsRollback = true };
         var handler = new AfterCommitDecorator<PreviewImportCommand, Result<PreviewImportOutcome>>(
-            new PreviewDecorator<PreviewImportCommand, PreviewImportOutcome>(
+            new PreviewDecorator<PreviewImportCommand, Result<PreviewImportOutcome>, PreviewImportOutcome>(
                 new PreviewEnqueueingHandler(work, log), unitOfWork, PreviewTestJson.Create()),
             work,
             new HandlerMetadata(typeof(PreviewEnqueueingHandler), typeof(PreviewImportCommand),

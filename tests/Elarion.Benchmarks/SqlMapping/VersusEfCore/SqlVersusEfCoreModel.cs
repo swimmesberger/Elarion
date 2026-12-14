@@ -16,7 +16,7 @@ public enum CmpOrderStatus {
 
 /// <summary>The declared error of a taken e-mail address; both sides answer it.</summary>
 [DeclaredError("customers.email_taken", ErrorKind.Conflict, Message = "The e-mail address is taken.")]
-public sealed record CmpEmailTaken(string Email);
+public sealed partial record CmpEmailTaken(string Email);
 
 /// <summary>A customer: a key assigned in code and a unique e-mail address.</summary>
 [SqlRecord("cmp_customers")]

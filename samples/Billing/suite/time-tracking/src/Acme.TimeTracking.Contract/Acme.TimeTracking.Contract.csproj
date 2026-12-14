@@ -6,7 +6,8 @@
 
   <!-- A contract assembly references Elarion.Abstractions and nothing else: it holds types only, and the host's
        generators read [assembly: ModuleContracts] from its metadata (ADR-0140). From NuGet this is the package
-       Elarion.Abstractions. -->
+       Elarion.Abstractions, which brings the generator that writes the members of the declared errors (ADR-0210);
+       here samples/Directory.Build.targets references it. -->
   <ItemGroup>
     <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
   </ItemGroup>

@@ -6,14 +6,29 @@ namespace Elarion.Tests.Abstractions;
 
 /// <summary>
 /// The result with declared errors as a C# union (ADR-0170, spec 0038 FR-001): a handler returns the value, a declared
-/// error or an <see cref="AppError"/> directly, and a caller's switch over the cases is exhaustive.
+/// error or an <see cref="AppError"/> directly, and a caller's switch over the cases is exhaustive. The result
+/// describes a declared error itself and takes its description back as the case (ADR-0210, FR-004, FR-014). The
+/// declared errors here get their members from the contracts generator, as in an application.
 /// </summary>
-public sealed class ResultWithErrorsTests {
+public sealed partial class ResultWithErrorsTests {
     [DeclaredError("orders.not_found", ErrorKind.NotFound)]
-    private sealed record OrderNotFound(int Id);
+    private sealed partial record OrderNotFound(int Id);
 
-    [DeclaredError("orders.closed", ErrorKind.Conflict)]
-    private sealed record OrderClosed;
+    [DeclaredError("orders.closed", ErrorKind.Conflict, Message = "The order is closed.")]
+    private sealed partial record OrderClosed;
+
+    [DeclaredError("orders.refused", ErrorKind.BusinessRule)]
+    private sealed partial record OrderRefused(string Message);
+
+    [DeclaredError("orders.held", ErrorKind.Forbidden, Message = "The order is held.")]
+    private sealed partial record OrderHeld(string? Message);
+
+    [DeclaredError("orders.too_large", ErrorKind.Validation)]
+    private readonly partial record struct OrderTooLarge(int Lines);
+
+    // A member named like one of the interface's is the error's own: the generated members are explicit.
+    [DeclaredError("orders.wrong_kind", ErrorKind.Validation)]
+    private sealed partial record OrderOfWrongKind(string Kind, string Code);
 
     private static Result<string, OrderNotFound, OrderClosed> Find(int id) {
         return id switch {
@@ -80,11 +95,110 @@ public sealed class ResultWithErrorsTests {
 
     [Fact]
     public void TheWidestResult_HasSixDeclaredErrors_AndHoldsTheSixth() {
-        var id = Guid.NewGuid();
-        Result<int, OrderNotFound, OrderClosed, string, Uri, Version, Guid> result = id;
+        Result<int, OrderNotFound, OrderClosed, OrderRefused, OrderHeld, OrderTooLarge, OrderOfWrongKind> result =
+            new OrderOfWrongKind("standing", "S-1");
 
-        (result is Guid held && held == id).Should().BeTrue();
-        (result is Version).Should().BeFalse();
+        (result is OrderOfWrongKind { Kind: "standing", Code: "S-1" }).Should().BeTrue();
+        (result is OrderTooLarge).Should().BeFalse();
         result.IsSuccess.Should().BeFalse();
+        result.Error.Code.Should().Be("orders.wrong_kind");
+    }
+
+    [Fact]
+    public void ADeclaredError_IsDescribedAsAnAppError_WithItsCodeKindAndItselfAsData() {
+        var missing = new OrderNotFound(4);
+        Result<string, OrderNotFound, OrderClosed> result = missing;
+
+        var error = result.Error;
+
+        error.Code.Should().Be("orders.not_found");
+        error.Kind.Should().Be(ErrorKind.NotFound);
+        error.Data.Should().BeSameAs(missing);
+    }
+
+    [Fact]
+    public void TheMessage_IsTheErrorsOwnProperty_ThenTheAttributes_ThenASentenceForTheKind() {
+        Message(new OrderRefused("The customer is over the limit.")).Should().Be("The customer is over the limit.");
+        Message(new OrderHeld("Held by the auditor.")).Should().Be("Held by the auditor.");
+        Message(new OrderHeld(null)).Should().Be("The order is held.");
+        Message(new OrderClosed()).Should().Be("The order is closed.");
+        Message(new OrderNotFound(1)).Should().Be("The resource was not found.");
+        Message(new OrderTooLarge(900)).Should().Be("The request is not valid.");
+    }
+
+    [Fact]
+    public void AnAppErrorThatCarriesACase_UnderThatCasesCode_IsTheCase() {
+        var missing = new OrderNotFound(4);
+        var described = AppError.NotFound("No such order.", "orders.not_found", missing);
+
+        var failed = Result<string, OrderNotFound, OrderClosed>.Failure(described);
+        Result<string, OrderNotFound, OrderClosed> returned = described;
+
+        (failed is OrderNotFound held && ReferenceEquals(held, missing)).Should().BeTrue();
+        (returned is OrderNotFound).Should().BeTrue();
+    }
+
+    [Fact]
+    public void AnAppErrorWithACaseAsData_UnderAnotherCode_StaysAnAppError() {
+        var forwarded = AppError.NotFound("No such order.", "warehouse.order_unknown", new OrderNotFound(4));
+
+        var result = Result<string, OrderNotFound, OrderClosed>.Failure(forwarded);
+
+        (result is OrderNotFound).Should().BeFalse();
+        result.Error.Should().BeSameAs(forwarded);
+    }
+
+    [Fact]
+    public void AStructError_IsDescribedAndTakenBack() {
+        Result<string, OrderTooLarge> result = new OrderTooLarge(900);
+
+        var back = Result<string, OrderTooLarge>.Failure(result.Error with { Message = "copied" });
+
+        (back is OrderTooLarge { Lines: 900 }).Should().BeTrue();
+    }
+
+    [Fact]
+    public void ADefaultResult_DescribesItselfAsAnInternalError() {
+        Result<string, OrderNotFound> result = default;
+
+        result.Error.Kind.Should().Be(ErrorKind.Internal);
+    }
+
+    [Fact]
+    public void AStage_RebuildsEitherResult_ThroughTheValueContract() {
+        Upper<Result<string>>(Result<string>.Success("a")).Value.Should().Be("A");
+        Upper<Result<string, OrderNotFound>>("a").Value.Should().Be("A");
+        Result<string, OrderNotFound> missing = new OrderNotFound(4);
+        (Upper(missing) is OrderNotFound { Id: 4 }).Should().BeTrue();
+    }
+
+    // What a pipeline stage does with a response it rebuilds: nothing but the contract is named.
+    private static TResult Upper<TResult>(TResult result) where TResult : IValueResult<TResult, string> {
+        return result.IsSuccess ? TResult.Success(result.Value.ToUpperInvariant()) : TResult.Failure(result.Error);
+    }
+
+    [Fact]
+    public void AResultThatPassesThrough_AllocatesNothing() {
+        Result<string, OrderNotFound> result = new OrderNotFound(4);
+        var passes = 0;
+        for (var i = 0; i < 1_000; i++) passes += Pass(result).IsSuccess ? 0 : 1;
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 100_000; i++) passes += Pass(result).IsSuccess ? 0 : 1;
+        var perCall = (GC.GetAllocatedBytesForCurrentThread() - before) / 100_000d;
+
+        passes.Should().Be(101_000);
+        perCall.Should().BeLessThan(1, "a stage that only inspects a result builds no AppError for it");
+    }
+
+    // A stage constrained to the result contract asks the struct itself, which never boxes; ResultInspection, for an
+    // unconstrained response, boxes until the JIT has optimised it, which a test cannot wait for.
+    private static TResult Pass<TResult>(TResult result) where TResult : IResultError {
+        return result.IsSuccess ? default! : result;
+    }
+
+    private static string Message<TError>(TError error) where TError : IDeclaredError<TError> {
+        Result<string, TError> result = error;
+        return result.Error.Message;
     }
 }

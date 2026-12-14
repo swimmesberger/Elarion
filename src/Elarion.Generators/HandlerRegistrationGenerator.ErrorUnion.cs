@@ -1,17 +1,16 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
-using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Elarion.Generators;
 
-// Declared errors as a union (ADR-0170): a handler whose result is Result<T, TError1, …> keeps the pipeline on Result<T>.
-// The generator wraps the handler in an ErrorUnionHandler that turns a declared error into an AppError carrying the error
-// as its data, and registers the handler's own result type as an ErrorUnionCaller over the pipeline, which turns that
-// AppError back into its case. Both conversions are generated per handler, from the cases' [DeclaredError], so nothing
-// is looked up at run time.
+// Declared errors as a union (ADR-0170, ADR-0210): a handler whose result is Result<T, TError1, …> runs its pipeline over
+// that result. The generator registers the pipeline under the handler's own result, which a caller in process
+// resolves, and registers Result<T>, which the transports resolve, as ErrorUnionHandler around it. The result describes
+// a declared error itself, through the members the contracts generator writes for each [DeclaredError] type, so
+// nothing is generated per handler and nothing is looked up at run time.
 public sealed partial class HandlerRegistrationGenerator {
     // The handler's declared result: its type, the success type and the cases in declaration order.
     internal sealed record ErrorUnionInfo(
@@ -42,14 +41,6 @@ public sealed partial class HandlerRegistrationGenerator {
         "Two error cases declare the same code",
         "Handler '{0}' names '{1}' and '{2}' as errors of its result, and both declare the code '{3}'; a code names one "
         + "error of an operation",
-        "Elarion.Operations",
-        DiagnosticSeverity.Error,
-        true);
-
-    internal static readonly DiagnosticDescriptor DeclaredErrorInvalidDescriptor = new(
-        "ELRPC020",
-        "Declared error cannot be used",
-        "Handler '{0}' names '{1}' as an error of its result, whose [DeclaredError] {2}",
         "Elarion.Operations",
         DiagnosticSeverity.Error,
         true);
@@ -102,21 +93,10 @@ public sealed partial class HandlerRegistrationGenerator {
                 continue;
             }
 
-            if (!ErrorContractDiscovery.IsValidCode(code)) {
-                diagnostics.Add(DiagnosticInfo.Create(
-                    DeclaredErrorInvalidDescriptor, location, handlerFqn, display,
-                    $"names the code '{code}', which is not valid: use lower-case ASCII letters, digits and underscores "
-                    + "in dot-separated segments"));
+            // An invalid code and the kind DecisionRequired are reported where the error is declared (ELRPC020, by the
+            // contracts generator); such a case joins no contract here.
+            if (!ErrorContractDiscovery.IsValidCode(code) || kind == "DecisionRequired")
                 continue;
-            }
-
-            if (kind == "DecisionRequired") {
-                diagnostics.Add(DiagnosticInfo.Create(
-                    DeclaredErrorInvalidDescriptor, location, handlerFqn, display,
-                    "names the kind DecisionRequired, which [RequiresDecision] declares, because its answers shape the "
-                    + "request"));
-                continue;
-            }
 
             if (byCode.TryGetValue(code, out var first)) {
                 diagnostics.Add(DiagnosticInfo.Create(
@@ -142,75 +122,8 @@ public sealed partial class HandlerRegistrationGenerator {
             cases.ToImmutable().ToEquatableArray());
     }
 
-    // The innermost handler of the pipeline: the concrete handler itself, or its result converted to Result<T>.
+    // The innermost handler of the pipeline: the concrete handler itself, whatever result it declares.
     private static string InnermostHandlerExpression(HandlerInfo handler) {
-        var concrete = $"sp.GetRequiredService<{handler.HandlerFqn}>()";
-        return handler.ErrorUnion is not { } union
-            ? concrete
-            : $"new global::Elarion.Pipeline.ErrorUnionHandler<{handler.RequestFqn}, {union.ValueFqn}, {union.ResultFqn}>({concrete}, __ToResult)";
-    }
-
-    // The handler's declared result, resolvable by a caller in process: the pipeline seen through the cases.
-    private static void AppendErrorUnionCallerRegistration(StringBuilder sb, HandlerInfo handler) {
-        if (handler.ErrorUnion is not { } union || handler.EventConsumerKey is not null)
-            return;
-
-        sb.AppendLine("        services.Add(new ServiceDescriptor(");
-        sb.AppendLine($"            typeof(global::Elarion.Abstractions.IHandler<{handler.RequestFqn}, {union.ResultFqn}>),");
-        sb.AppendLine(
-            $"            sp => new global::Elarion.Pipeline.ErrorUnionCaller<{handler.RequestFqn}, {union.ValueFqn}, {union.ResultFqn}>(");
-        sb.AppendLine(
-            $"                sp.GetRequiredService<global::Elarion.Abstractions.IHandler<{handler.RequestFqn}, {handler.ResponseFqn}>>(), __FromResult),");
-        sb.AppendLine("            __handlerLifetime));");
-    }
-
-    // The two conversions, from the cases' declarations: a declared error becomes an AppError whose data is the error,
-    // and an AppError whose data is a case of the result, under that case's code, becomes the case again. The code
-    // reads and creates the union through its members (IUnionMembers), not through the union conversions and patterns
-    // of C# 15, so it compiles with any compiler that can build the handler, the generator's Roslyn floor included.
-    private static void AppendErrorUnionConversions(StringBuilder sb, HandlerInfo handler) {
-        if (handler.ErrorUnion is not { } union)
-            return;
-
-        var result = handler.ResponseFqn;
-        sb.AppendLine();
-        sb.AppendLine($"    private static {result} __ToResult({union.ResultFqn} result)");
-        sb.AppendLine("    {");
-        sb.AppendLine($"        if (result.IsSuccess) return {result}.Success(result.Value);");
-        sb.AppendLine($"        return (({union.ResultFqn}.IUnionMembers)result).Value switch");
-        sb.AppendLine("        {");
-        for (var i = 0; i < union.Cases.Length; i++) {
-            var declared = union.Cases[i];
-            var kind = declared.Kind is { } k && k != "DecisionRequired" ? k : "Internal";
-            var message = declared.HasMessageProperty
-                ? $"__case{i}.Message"
-                : FormatStringLiteral(declared.Message ?? ErrorUnionShape.DefaultMessage(kind));
-            var code = declared.Code is { } c && ErrorContractDiscovery.IsValidCode(c) ? c : "internal";
-            sb.AppendLine(
-                $"            {declared.Fqn} __case{i} => {result}.Failure(global::Elarion.Abstractions.AppError.Create(global::Elarion.Abstractions.ErrorKind.{kind}, {message}, {FormatStringLiteral(code)}, __case{i})),");
-        }
-
-        sb.AppendLine($"            global::Elarion.Abstractions.AppError __error => {result}.Failure(__error),");
-        sb.AppendLine($"            _ => {result}.Failure(global::Elarion.Abstractions.AppError.InternalError)");
-        sb.AppendLine("        };");
-        sb.AppendLine("    }");
-
-        sb.AppendLine();
-        sb.AppendLine($"    private static {union.ResultFqn} __FromResult({result} result)");
-        sb.AppendLine("    {");
-        var create = $"{union.ResultFqn}.IUnionMembers.Create";
-        sb.AppendLine($"        if (result.IsSuccess) return {create}(result.Value);");
-        sb.AppendLine("        var __error = result.Error;");
-        for (var i = 0; i < union.Cases.Length; i++) {
-            var declared = union.Cases[i];
-            if (declared.Code is not { } code)
-                continue;
-
-            sb.AppendLine(
-                $"        if (__error.Data is {declared.Fqn} __case{i} && __error.Code == {FormatStringLiteral(code)}) return {create}(__case{i});");
-        }
-
-        sb.AppendLine($"        return {create}(__error);");
-        sb.AppendLine("    }");
+        return $"sp.GetRequiredService<{handler.HandlerFqn}>()";
     }
 }

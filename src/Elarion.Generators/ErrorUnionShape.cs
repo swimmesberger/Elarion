@@ -7,8 +7,8 @@ namespace Elarion.Generators;
 
 /// <summary>
 /// Reads a handler result that declares its own errors (ADR-0170): <c>Result&lt;T, TError1, …&gt;</c>, a C# union of the
-/// success value, the declared errors and <c>AppError</c>. The pipeline and the transports keep seeing
-/// <c>Result&lt;T&gt;</c>: the generated registration converts the handler's result into it, so every reader of the
+/// success value, the declared errors and <c>AppError</c>. The transports, the schema and the handler's metadata keep
+/// seeing <c>Result&lt;T&gt;</c>, and the pipeline carries the handler's own result (ADR-0210), so every reader of the
 /// handler's shape asks <see cref="TryRead"/> for the success type and the cases.
 /// </summary>
 internal static class ErrorUnionShape {
@@ -19,13 +19,11 @@ internal static class ErrorUnionShape {
     /// <summary>The widest result: six declared errors (<c>Result`7</c>).</summary>
     public const int MaxCases = 6;
 
-    /// <summary>One declared error of a handler's result, as the generated conversion and the error contract need it.</summary>
+    /// <summary>One declared error of a handler's result, as the registration and the error contract need it.</summary>
     /// <param name="Fqn">The case type, fully qualified.</param>
     /// <param name="Code">The code its <c>[DeclaredError]</c> names, or <see langword="null"/> when it carries none.</param>
     /// <param name="Kind">The <c>ErrorKind</c> member name, or <see langword="null"/> when it carries no attribute.</param>
-    /// <param name="Message">The attribute's <c>Message</c>, or <see langword="null"/>.</param>
-    /// <param name="HasMessageProperty">Whether the type declares a readable instance <c>string Message</c>.</param>
-    public sealed record Case(string Fqn, string? Code, string? Kind, string? Message, bool HasMessageProperty);
+    public sealed record Case(string Fqn, string? Code, string? Kind);
 
     /// <summary>Whether <paramref name="type"/> is one of the result types with declared errors.</summary>
     public static bool IsErrorUnion(ITypeSymbol type) {
@@ -52,10 +50,10 @@ internal static class ErrorUnionShape {
     }
 
     /// <summary>
-    /// The response type the pipeline sees: <c>Result&lt;T&gt;</c> for a result with declared errors, the response itself
-    /// otherwise. <see langword="null"/> when the compilation cannot construct it.
+    /// The response type the transports see: <c>Result&lt;T&gt;</c> for a result with declared errors, the response
+    /// itself otherwise, also when the compilation cannot construct <c>Result&lt;T&gt;</c>.
     /// </summary>
-    public static ITypeSymbol PipelineResponse(ITypeSymbol response, Compilation compilation) {
+    public static ITypeSymbol TransportResponse(ITypeSymbol response, Compilation compilation) {
         if (!TryRead(response, out var value, out _)
             || compilation.GetTypeByMetadataName(ResultOneMetadataName) is not { } resultOne)
             return response;
@@ -71,47 +69,17 @@ internal static class ErrorUnionShape {
         if (attribute is null || attribute.ConstructorArguments.Length != 2
                               || attribute.ConstructorArguments[0].Value is not string code
                               || attribute.ConstructorArguments[1].Type is not INamedTypeSymbol kindType)
-            return new Case(fqn, null, null, null, HasMessageProperty(type));
+            return new Case(fqn, null, null);
 
         var kindValue = attribute.ConstructorArguments[1].Value;
         var kind = kindType.GetMembers().OfType<IFieldSymbol>()
             .FirstOrDefault(field => field.HasConstantValue && Equals(field.ConstantValue, kindValue))?.Name;
-        string? message = null;
-        foreach (var argument in attribute.NamedArguments)
-            if (argument.Key == "Message" && argument.Value.Value is string text)
-                message = text;
-
-        return new Case(fqn, code, kind, message, HasMessageProperty(type));
+        return new Case(fqn, code, kind);
     }
 
     /// <summary>Whether a case's type is <c>AppError</c>, which every result holds as its open case already.</summary>
     public static bool IsAppError(ITypeSymbol type) {
         return type.ToDisplayString() == AppErrorDisplay;
-    }
-
-    private static bool HasMessageProperty(ITypeSymbol type) {
-        for (var current = type; current is not null; current = current.BaseType)
-            foreach (var member in current.GetMembers("Message"))
-                if (member is IPropertySymbol {
-                        IsStatic: false, DeclaredAccessibility: Accessibility.Public,
-                        Type.SpecialType: SpecialType.System_String, GetMethod: not null
-                    })
-                    return true;
-
-        return false;
-    }
-
-    /// <summary>The message a case gets when it names none, per kind; mirrored in the published reference.</summary>
-    public static string DefaultMessage(string kind) {
-        return kind switch {
-            "Validation" => "The request is not valid.",
-            "NotFound" => "The resource was not found.",
-            "Conflict" => "The request conflicts with the current state.",
-            "Forbidden" => "The operation is not allowed.",
-            "Unauthorized" => "Authentication is required.",
-            "BusinessRule" => "A business rule refused the request.",
-            _ => "The operation failed."
-        };
     }
 
     /// <summary>The error declarations a handler's cases contribute to its contract; cases without a valid declaration are skipped.</summary>

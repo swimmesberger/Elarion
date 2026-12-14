@@ -1014,6 +1014,31 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: the pipeline carries the handler's own result, and a declared error is a partial type**
+  (`Elarion.Abstractions`, `Elarion`, ADR-0210, spec 0038). The pipeline of a handler that returns
+  `Result<T, TError1, …>` was built over `Result<T>`: its innermost stage turned a declared error into an `AppError`,
+  and a caller in process got the case back through a second conversion. The pipeline is now built over the handler's
+  result, so a declared error passes through every stage as itself and allocates nothing on the way; the transports
+  resolve `IHandler<TRequest, Result<T>>` as before, behind one adapter. What an application changes:
+  - Every type marked `[DeclaredError]` needs the `partial` modifier, and so does each type that contains it
+    (`ELRPC031`). `Elarion.Abstractions` now bundles a generator that writes the code and the kind into the type as
+    static members (`IDeclaredError<TSelf>`), in a contract assembly as in any other; each `TError` of a result is
+    constrained to that interface. `ELRPC020` (an invalid code, the kind `DecisionRequired`) is reported where the
+    error is declared.
+  - A `switch` expression that misses a case no longer builds: the `Elarion` package adds the compiler's `CS8509` to
+    `WarningsAsErrors`, for every switch expression of an assembly that has the package in its graph, over an
+    enumeration as much as over a result. Add the missing arm, or add `CS8509` to `WarningsNotAsErrors` to get the
+    warning back. A `switch` statement over a result that leaves a case without a section is the new error
+    `ELRPC032`; a `default` section handles the remaining cases unless it only throws.
+  - An application decorator (`[HandlerDecorator]`) around a handler with declared errors is closed over the handler's
+    result, not over `Result<T>`. One written over `TResponse : IResultError` needs no change; one that named
+    `Result<T>` is written over `IValueResult<TResponse, TValue>`, the new interface with `Value`, `Success(value)` and
+    `Failure(error)` that `Result<T>` and every `Result<T, TError…>` implement.
+  - `VisibilityDecorator` and `PreviewDecorator` take the response as a third type argument
+    (`VisibilityDecorator<TRequest, TResponse, TValue>`); `ErrorUnionCaller` is removed and `ErrorUnionHandler` takes
+    no conversion delegate. Generated code names them, so only code that constructs them by hand changes.
+  - An `AppError` whose `Data` is a declared error under that error's code is that case when it enters a result with
+    declared errors, also when the handler returns it itself.
 - **Upload `Location` headers and the cross-origin protection follow the public base URL** (`Elarion.Blobs.Tus`,
   `Elarion.AspNetCore`, spec 0054). The tus endpoints start their `Location` header with `IPublicBaseUrl` when the host
   knows one, and build it from the request as before when it does not. The cross-origin protection treats the public
@@ -1578,6 +1603,11 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A stored failure keeps a declared error** (`Elarion.Abstractions`, `Elarion`, ADR-0210, spec 0038). An idempotent
+  command that stores its failures (`StoreFailures`) and failed with a declared error could not store it: the envelope
+  is written with the framework's JSON metadata, which knows no module's types, so the write threw
+  `NotSupportedException`. The error's data is now written with the metadata of its own type, and a replay reads it
+  back as its case, for a caller in process as for a transport.
 - **A module's settings need no JSON context of their own** (`Elarion.Generators`). The settings manager stores each
   value as JSON, but a module's generated JSON metadata held only its contract types, so saving a module's `bool?`
   setting failed at run time until the module declared a `JsonSerializerContext` listing it. The module's generated

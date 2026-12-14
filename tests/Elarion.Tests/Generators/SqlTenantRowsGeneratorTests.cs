@@ -379,7 +379,7 @@ public sealed class SqlTenantRowsGeneratorTests {
         var result = Generate(Record(
             """
             [DeclaredError("projects.name_taken", ErrorKind.Conflict)]
-            public sealed record NameTaken(string Name);
+            public sealed partial record NameTaken(string Name);
 
             [SqlRecord("projects")]
             [SqlTenantScoped]
@@ -392,7 +392,7 @@ public sealed class SqlTenantRowsGeneratorTests {
             }
 
             [DeclaredError("projects.name_taken_in_tenant", ErrorKind.Conflict)]
-            public sealed record NameTakenInTenant(string Name);
+            public sealed partial record NameTakenInTenant(string Name);
             """));
 
         var warning = result.Diagnostics.Should().ContainSingle(d => d.Id == "ELSQL067").Which;

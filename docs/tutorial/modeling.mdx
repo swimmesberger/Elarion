@@ -93,7 +93,7 @@ public sealed partial record Client {
 }
 
 [DeclaredError("clients.email_taken", ErrorKind.Conflict, Message = "A client with this email already exists.")]
-public sealed record ClientEmailTaken(string Email);
+public sealed partial record ClientEmailTaken(string Email);
 ```
 
 `[SqlUnique]` maps the constraint `ux_clients_owner_email` to a [declared error](/docs/concepts/results-and-errors#declared-errors-the-cases-of-the-result):
