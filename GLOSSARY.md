@@ -276,6 +276,11 @@ A projection of handlers onto a wire: the operation wire, an `[HttpEndpoint]` ro
 parallel and optional, and none of them carries business behavior.
 _Avoid_: API, protocol (which names the format alone), channel
 
+**Operation**:
+A handler exposed under a name (`invoices.create`) that the operation wire, MCP, connections and agents share. Declared
+with `[Handler]`, which ADR-0218 proposes to call `[Operation]`; a handler without it is no operation.
+_Avoid_: RPC method, command (a kind of request), endpoint (which has a route of its own)
+
 **Operation wire**:
 The transport that serves each operation of a host at its own URL, `POST {prefix}/{operation}` with the request as a
 JSON body and `QUERY` beside it for a query, answering with an HTTP status and problem details (ADR-0161). Mapped by
