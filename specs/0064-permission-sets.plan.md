@@ -12,7 +12,9 @@ Spec: [0064-permission-sets.md](0064-permission-sets.md). Decision:
 
 ## Order
 
-The work lands in four pull requests, each green on its own:
+The work lands in one pull request (#301, with the module UI packages), built in four parts. Parts 1 to 3 and their
+documentation are one commit, because the SQL tier's grants and the sets share one view of the grants and a split
+would need a registration that only lives between the two; the sample is a commit of its own:
 
 1. **The SQL tier decides by the grants** (FR-013, FR-014). It is a fix of its own for hosts that grant permissions to
    roles today, and permission sets build on it.
@@ -22,18 +24,24 @@ The work lands in four pull requests, each green on its own:
 
 ## 1. The SQL tier decides by the grants
 
-- `IQueryAuthorizer<TEntity>.GetFilter(ICurrentUser, ResourceOperation)` sees no grant. Replace its arguments with a
-  `QueryAuthorizationContext` (user, operation, `IPermissionChecker`), the options bag the architecture rules prefer
-  to widening signatures again. The callers (`WhereAuthorized`, the resource-rule decorators, `QuerySets`) already
-  resolve services; they pass the scope's checker. Pre-1.0, so no overload is kept.
-- `WhenPermission`'s gate asks `context.Permissions.Holds(permission)` instead of `user.HasClaim`; its `claimType`
-  parameter goes, since the checker knows the claim type.
-- The inverse: `ClaimGateRelation` becomes a permission relation that unions the directory's claim holders with the
-  members of the roles a new read-only view of the grants (`IPermissionGrants`, in Abstractions, implemented by
-  `AuthorizationOptions`) names for the permission, and with every principal when an authenticated grant covers it.
-  `Relation.Build` takes the grant view next to the directory.
-- `[ResourceFilter].BypassPermission`: `ResourceFilterGenerator` emits a call to the checker the filter's context
-  resolves instead of `user.HasClaim(…)`; `PermissionClaimType` on the attribute goes.
+- `IQueryAuthorizer<TEntity>.GetFilter(ICurrentUser, ResourceOperation)` keeps its signature: the grants are data, and
+  the user that the filter already receives answers for them. `ICurrentUser` gains `HoldsPermission(permission)`, a
+  default interface member that reads the default permission claim; the default `ClaimsPrincipalCurrentUser` takes the
+  registered grants and answers as the default checker does. Rejected: a `QueryAuthorizationContext` replacing
+  `GetFilter`'s arguments. It would change every authorizer and every caller of `GetFilter` for data the user can carry, and
+  rules held in `static readonly` fields have no DI to resolve a checker from.
+- The grants are a read-only view in Abstractions, `IPermissionGrants` (claim type, `IsGranted(permission, isInRole)`,
+  `IsGrantedToAuthenticated`, `RolesGranted`), with `Holds(user, permission)` as the one decision. `AuthorizationOptions`
+  implements it as configured; the registered one, `HostPermissionGrants` in core, expands the sets once when the
+  container is built, and the default checker, the default current user and the principal directory read it.
+- `WhenPermission`'s gate asks `user.HoldsPermission(permission)`; its `claimType` parameter goes.
+- The inverse: `IPrincipalDirectory<TKey>` gains `Grants`. The permission relation unions the directory's claim holders
+  with the members of `Grants.RolesGranted(permission)`, and is every principal when an authenticated grant covers it.
+  `HoldersOf` shares the helper, so both agree; it throws when every principal holds the permission. The role list is
+  matched with `Enumerable.Contains` spelled out, since an array's `Contains` binds to the span overload in an
+  expression tree, which EF cannot translate.
+- `[ResourceFilter].BypassPermission`: `ResourceFilterGenerator` emits `user.HoldsPermission(…)` forward and reads
+  `directory.Grants` in the inverse; `PermissionClaimType` on the attribute goes.
 - `ELAUTH011` (spec 0061) stays as it is: the permission gate stays invertible.
 - Tests: the resource-authorization tests gain a host that grants by role without claims, for the filter, the bypass
   and `WhereAuthorizedFor` (spec scenarios "Resource filters agree with the grants").
@@ -48,15 +56,18 @@ The work lands in four pull requests, each green on its own:
   - `ELAUTH014`: a module with sets has a permission in none of them (warning);
   - `ELAUTH016`: a permission name with a colon.
 
-  A module split over several assemblies (ADR-0140) is only whole in the host, so for such a module the three set
-  checks run where the manifest aggregates it, in the host's build.
-- `ELAUTH015` (a handler in a module requires a role): in the handler registration generator, which already sees
+  The checks run in the assembly that declares the module, against the permissions it sees. A module split over several
+  assemblies (ADR-0140) lists a part's permission in a set after declaring it with `[DeclarePermission]` in the
+  module's own assembly. Rejected: checking in the host's build, which sees the whole module, because a module's author
+  would learn of a mistake only when a host builds.
+- `ELAUTH015` (a handler in a module requires a role): in the permission catalog generator, which already sees
   `[RequireRole]` and the handler's module.
 - The manifest carries the sets; the host-side `ElarionPermissionSets` static is generated beside `ElarionPermissions`,
   with const ids, so a grant compiles against them.
 - `PermissionCatalogModule` gains `PermissionSets` (`PermissionSetEntry`: id, name, label, description, permissions);
-  `IPermissionCatalog` gains `PermissionSets` over every composed module, enabled or not, with a flag for enablement,
-  because the start check needs both.
+  `IPermissionCatalog` gains `PermissionSets` over the enabled modules, as the rest of the catalog. The start check
+  tells a set of a switched-off module from an unknown one by the module switch, `Modules:{module}:Enabled`, of the
+  module the id names.
 - `OperationSchemaExporter` writes `permissionSets` into the module's schema; the client generator ignores the key
   (FR-017), and its golden tests prove the generated vocabulary unchanged.
 - Generator tests under `tests/Elarion.Tests/Generators` for each diagnostic and for the generated statics; record the
@@ -79,7 +90,8 @@ The work lands in four pull requests, each green on its own:
   `elarion-grants.json` (role → sorted effective permissions, plus the authenticated grants) with the grants and, on a
   difference, rewrites it and fails naming what was added and removed: the convention of the module template's
   requirements test, which rewrites the README and fails with "commit it".
-- Benchmark: the authorization decorator's hot path with sets folded in, against today's, to show no cost per call.
+- No benchmark: the sets are folded into each role's permissions when the container is built, so a check runs the
+  same lookup as before (`HostPermissionGrants.IsGranted` is the loop `AuthorizationOptions.IsGranted` ran).
 
 ## 4. Sample and documentation
 

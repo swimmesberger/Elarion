@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Elarion.Abstractions.Authorization;
 using Elarion.Authorization;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -74,6 +75,10 @@ public static class ElarionAuthorizationServiceCollectionExtensions {
             descriptor.ServiceType == typeof(IPermissionChecker) && !descriptor.IsKeyedService);
 
         services.TryAddSingleton(options);
+        // The grants as the permission checker, the default current user and the SQL tier's permission gates read them,
+        // with the composed modules' permission sets expanded (ADR-0217).
+        services.TryAddSingleton<IPermissionGrants>(static sp => new HostPermissionGrants(
+            sp.GetRequiredService<AuthorizationOptions>(), sp.GetRequiredService<IPermissionCatalog>()));
         // The concrete type is a first-class service so a host decorator can take it as its inner authorizer;
         // the interface resolves the same scoped instance rather than constructing a second one.
         services.TryAddScoped<ClaimsAuthorizer>();
@@ -95,6 +100,8 @@ public static class ElarionAuthorizationServiceCollectionExtensions {
                 sp.GetRequiredService<AuthorizationOptions>(),
                 hasCustomPermissionChecker,
                 sp.GetRequiredService<IPermissionCatalog>(),
+                sp.GetRequiredService<IPermissionGrants>(),
+                sp.GetService<IConfiguration>(),
                 sp.GetService<ILogger<PermissionGrantStartupCheck>>()
                 ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<PermissionGrantStartupCheck>.Instance)));
         return services;

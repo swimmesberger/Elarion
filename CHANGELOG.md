@@ -9,6 +9,20 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Permission sets: a module bundles its permissions per task, the host grants the sets to its roles**
+  (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, `Elarion.Schema`, `Elarion.Testing`, ADR-0217, spec 0064).
+  `[PermissionSet("bookTime", "Book time", Description = …, Permissions = […])]` on a module class declares a set with
+  the id `{module}:{name}` (`timeTracking:bookTime`). `Grant(role, …)` and `GrantToAuthenticated(…)` take set ids mixed
+  with permissions, through the generated `ElarionPermissionSets.<Module>.<Name>`; the default checker expands a set as
+  the running module declares it, once when the container is built. A grant of a set no composed module declares
+  refuses the start, unless configuration switches the set's module off; a set id in a permission claim grants nothing.
+  `IPermissionCatalog.PermissionSets` and `PermissionCatalogModule.PermissionSets` list the sets, the module schema
+  lists them under `capabilities.permissionSets`, and the generated client leaves them out. New diagnostics:
+  `ELAUTH012` (a set lists a permission its module does not declare), `ELAUTH013` (an invalid, empty or duplicate set,
+  or one off a module class), `ELAUTH014` (warning: a permission in none of its module's sets), `ELAUTH015` (warning: a
+  module's handler requires a role) and `ELAUTH016` (a permission name with a colon). `ElarionGrantSnapshot` in
+  `Elarion.Testing` compares the effective permissions of every role the host grants to with a committed
+  `elarion-grants.json`, and rewrites it and fails, naming what each role gained and lost.
 - **`ELAUTH011`: a rule that cannot be inverted is reported at build time** (`Elarion.Abstractions`, spec 0061). A rule
   passed to `WhereAuthorizedFor` or `WhereAuthorizedForAll` that contains `QueryAuthorizers.From`,
   `QueryAuthorizers.When` or an authorizer type without `IPrincipalQueryAuthorizer<T>` is a warning on the call,
@@ -1128,6 +1142,19 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: the SQL tier's permission gates decide by the host's grants** (`Elarion.Abstractions`, `Elarion`,
+  `Elarion.EntityFrameworkCore.Generators`, `Elarion.EntityFrameworkCore.Identity`, ADR-0217, spec 0064 FR-013 and
+  FR-014). `QueryAuthorizers.WhenPermission` and `[ResourceFilter].BypassPermission` read only the permission claim, so
+  a role granted a permission by `Grant(role, …)` was refused by the filter that the gate let call. They now ask the new
+  `ICurrentUser.HoldsPermission`, which the default current user answers by the grants, permission sets expanded, and
+  the permission claims, as the default checker does. Their inverse, and `IPrincipalDirectory.HoldersOf`, list the
+  members of the roles the grants give the permission to besides the claim holders, and every principal when every
+  authenticated caller is granted it (`HoldersOf` then throws). What to change: `IPrincipalDirectory<TKey>` has a new
+  member, `Grants`; a directory of your own returns the registered `IPermissionGrants` (inject it, or pass it to
+  `IdentityPrincipalDirectory`). `WhenPermission`'s `claimType` parameter, `HoldersOf`'s `claimType` parameter and
+  `[ResourceFilter].PermissionClaimType` are removed: the claim type is the host's `AuthorizationOptions.PermissionClaimType`.
+  An `ICurrentUser` of your own that is not `ClaimsPrincipalCurrentUser` holds a caller to the permission claims only,
+  unless it implements `HoldsPermission`.
 - **BREAKING: the pipeline carries the handler's own result, and a declared error is a partial type**
   (`Elarion.Abstractions`, `Elarion`, ADR-0210, spec 0038). The pipeline of a handler that returns
   `Result<T, TError1, …>` was built over `Result<T>`: its innermost stage turned a declared error into an `AppError`,

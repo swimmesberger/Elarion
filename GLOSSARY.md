@@ -352,7 +352,8 @@ _Avoid_: default permission, implicit role, derived verb (`invoices.write`)
 **Permission grant**:
 The host's statement of who holds permissions, given to `UseAuthorization` (`GrantAll("admin")`,
 `Grant(role, …)`, `GrantAllToAuthenticated()`, `GrantFromClaims()`). The default permission checker combines the
-grants with the caller's permission claims. With ADR-0217 (proposed) a grant also names permission sets.
+grants with the caller's permission claims. A grant names permissions and permission sets, and the SQL tier's
+permission gates decide by it too (ADR-0217, proposed).
 _Avoid_: role mapping, permission seed (seeding writes claims to a store)
 
 **Permission set**:
@@ -374,6 +375,19 @@ The permissions a caller holds: the union of the host's grants to the caller's r
 caller, with permission sets expanded, and the caller's permission claims, as the permission checker answers
 (ADR-0217, proposed).
 _Avoid_: entitlements, rights, granted claims
+
+**Catalog slice**:
+A view of the generated permission catalog that a grant can name: `ElarionPermissions.Queries`, `.Commands`, a
+resource's permissions (`ElarionPermissions.Invoices.Commands`), `ByResource`, `ByVerb`, `ByModule`. It is cut from
+what exists, so it grows with every new operation; a permission set states a task instead (ADR-0217, proposed).
+_Avoid_: permission set, permission group
+
+**Grant snapshot**:
+The committed file, `elarion-grants.json`, that lists the effective permissions of every role a host's grants name and
+of every authenticated caller, sets expanded. `ElarionGrantSnapshot.VerifyAsync` rewrites it and fails when it
+differs, naming what each role gained and lost, so a module update that widens a role is a reviewed diff (ADR-0217,
+proposed).
+_Avoid_: permission snapshot, role export
 
 **Application call**:
 Code that runs on behalf of the application rather than of a caller (`ApplicationCall`): a handler the authorization

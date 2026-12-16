@@ -824,6 +824,18 @@ Handler requirements are class attributes the handler-registration generator rea
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class or record (`AllowMultiple`, not inherited)
 - **Triggers:** adds `{resource}.{verb}` to the generated permission catalog (`ElarionPermissions`, `IPermissionCatalog`) of the module whose namespace contains the type, **without** requiring it anywhere. For a permission a row-level rule checks on top of a coarser `[RequirePermission]`, so role policy derived from the catalog can grant it. No runtime effect. Same parameters as `[RequirePermission]`.
 
+### `[PermissionSet]`
+
+- **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** the module class that carries `[AppModule]` (`AllowMultiple`, not inherited)
+- **Triggers:** declares a permission set of the module: a described bundle of the module's own permissions for one task, with the id `{module}:{name}` (`timeTracking:bookTime`). The host grants it to a role as it grants a permission (`Grant(role, ElarionPermissionSets.TimeTracking.BookTime)`), and the default permission checker expands it into its permissions as the running module declares them. Listed by `IPermissionCatalog.PermissionSets`, generated as `ElarionPermissionSets.<Module>.<Name>` across referenced module assemblies, and exported under `capabilities.permissionSets` in the module's schema. Build errors `ELAUTH012` (a permission the module does not declare) and `ELAUTH013` (an invalid name, an empty set, a duplicate name, or not on a module class); the warning `ELAUTH014` names a permission of the module that no set holds. See [Permission sets](/docs/concepts/authorization#permission-sets).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | `string` (ctor) → `Name` | required | The set's name within its module: a camel-case identifier named after the task (`bookTime`). |
+| `label` | `string` (ctor) → `Label` | required | What an administrator reads ("Book time"). |
+| `Description` | `string?` (init) | `null` | What the set lets a caller do, in a sentence. |
+| `Permissions` | `string[]` (init) | `[]` | The module's permissions the set holds, as `[RequirePermission]` spells them. |
+
 ### `[RequiresDecision]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** handler class (`AllowMultiple`, inherited)
@@ -921,8 +933,7 @@ Handler requirements are class attributes the handler-registration generator rea
 | `Shared` | `bool` (init) | `false` | A **grant** (OR): a correlated `EXISTS` over the resource-grants table for the caller's user **or any of their roles**, for the operation `WhereAuthorized` asks (defaults to `Read`). Makes the filter a **scoped service** (no static `Specification`); requires `ResourceTypeName` (else `ELRES005`) and a reference to `Elarion.Authorization.EntityFrameworkCore`. |
 | `ResourceTypeName` | `string?` (init) | `null` | The resource-type discriminator stored in the grants table (e.g. `"Contact"`), used by the `Shared` `EXISTS`. |
 | `IdProperty` | `string` (init) | `"Id"` | The entity key property whose stringified value matches the grant's resource id. Type Guid/string/int/long. |
-| `BypassPermission` | `string?` (init) | `null` | A permission (`"{resource}.{verb}"`) whose holders see every row of their scope: the owner and grant rules are lifted, the `TenantProperty` scope still applies (unrestricted only without one). |
-| `PermissionClaimType` | `string` (init) | `"permission"` | The claim type `BypassPermission` is read from; match `AuthorizationOptions.PermissionClaimType`. |
+| `BypassPermission` | `string?` (init) | `null` | A permission (`"{resource}.{verb}"`) whose holders see every row of their scope: the owner and grant rules are lifted, the `TenantProperty` scope still applies (unrestricted only without one). A caller holds it by the host's grants, permission sets expanded, or a permission claim (`ICurrentUser.HoldsPermission`). |
 | `BypassRole` | `string?` (init) | `null` | A role whose members see every row of their scope, with the same rules as `BypassPermission`; with both set, either one bypasses. |
 | `Register` | `bool` (init) | `true` | Whether the host bootstrapper registers the filter as `IQueryAuthorizer<TEntity>`. Set `false` on a **building block** of a composed rule and register the composition; two registered filters for one entity are `ELMOD007`. |
 

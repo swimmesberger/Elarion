@@ -37,6 +37,7 @@ internal static class ElarionManifest {
     public const string ResourceFilterKey = "Elarion.Manifest.ResourceFilter.v1";
     public const string PermissionKey = "Elarion.Manifest.Permission.v1";
     public const string RoleKey = "Elarion.Manifest.Role.v1";
+    public const string PermissionSetKey = "Elarion.Manifest.PermissionSet.v1";
     public const string VariantKey = "Elarion.Manifest.Variant.v1";
     public const string SettingContainerKey = "Elarion.Manifest.SettingContainer.v1";
 
@@ -54,6 +55,11 @@ internal static class ElarionManifest {
     public sealed record Permission(string Namespace, string Resource, string Verb, OperationDefaults.Kind? Kind = null);
 
     public sealed record Role(string Namespace, string Value);
+
+    // A [PermissionSet] of a module (ADR-0217), carried so the host-side ElarionPermissionSets static lists the sets of
+    // referenced module assemblies.
+    public sealed record PermissionSet(
+        string ModuleName, string Name, string Label, string? Description, EquatableArray<string> Permissions);
 
     // A [FeatureVariant]/[ConfigurationVariant] implementation's contribution to the variant registry (one per
     // contract), carried so the host-side ElarionVariants static aggregates switches across referenced
@@ -151,15 +157,16 @@ internal static class ElarionManifest {
         IReadOnlyList<Variant> Variants,
         IReadOnlyList<SettingContainer> SettingContainers,
         IReadOnlyList<FeatureFlag> FeatureFlags,
-        IReadOnlyList<ModulePart> ModuleParts
+        IReadOnlyList<ModulePart> ModuleParts,
+        IReadOnlyList<PermissionSet> PermissionSets
     ) {
-        public static readonly Data Empty = new([], [], [], [], [], [], [], [], [], [], []);
+        public static readonly Data Empty = new([], [], [], [], [], [], [], [], [], [], [], []);
 
         public bool HasEntries =>
             Modules.Count > 0 || ModuleEndpointHooks.Count > 0 || HttpEndpoints.Count > 0 || RpcMethods.Count > 0
             || ResourceFilters.Count > 0 || Permissions.Count > 0 || Roles.Count > 0 || Variants.Count > 0
             || SettingContainers.Count > 0
-            || FeatureFlags.Count > 0 || ModuleParts.Count > 0;
+            || FeatureFlags.Count > 0 || ModuleParts.Count > 0 || PermissionSets.Count > 0;
 
         /// <summary>
         /// The module an entry of this one assembly's manifest belongs to (ADR-0140): the module the assembly is a part
@@ -191,6 +198,7 @@ internal static class ElarionManifest {
             var variants = new List<Variant>();
             var settingContainers = new List<SettingContainer>();
             var featureFlags = new List<FeatureFlag>();
+            var permissionSets = new List<PermissionSet>();
 
             foreach (var manifest in manifests) {
                 moduleParts.AddRange(manifest.ModuleParts);
@@ -204,7 +212,13 @@ internal static class ElarionManifest {
                 variants.AddRange(manifest.Variants);
                 settingContainers.AddRange(manifest.SettingContainers);
                 featureFlags.AddRange(manifest.FeatureFlags);
+                permissionSets.AddRange(manifest.PermissionSets);
             }
+
+            permissionSets.Sort(static (a, b) => {
+                var byModule = string.Compare(a.ModuleName, b.ModuleName, StringComparison.Ordinal);
+                return byModule != 0 ? byModule : string.Compare(a.Name, b.Name, StringComparison.Ordinal);
+            });
 
             modules.Sort(static (a, b) => {
                 var byName = string.Compare(a.ModuleName, b.ModuleName, StringComparison.Ordinal);
@@ -282,7 +296,7 @@ internal static class ElarionManifest {
 
             return new Data(
                 modules, moduleEndpointHooks, httpEndpoints, rpcMethods, resourceFilters, permissions, roles,
-                variants, settingContainers, featureFlags, moduleParts);
+                variants, settingContainers, featureFlags, moduleParts, permissionSets);
         }
     }
 
@@ -520,6 +534,22 @@ internal static class ElarionManifest {
             return false;
 
         flag = new FeatureFlag(fields[0]!, fields[1]!, fields[2], exposeToClient, isCode);
+        return true;
+    }
+
+    public static string EncodePermissionSet(PermissionSet set) {
+        return ElarionManifestCodec.EncodeFields(
+            set.ModuleName, set.Name, set.Label, set.Description, EncodeNames(set.Permissions));
+    }
+
+    public static bool TryDecodePermissionSet(string value, out PermissionSet? set) {
+        set = null;
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count != 5)
+            return false;
+        if (fields[0] is null || fields[1] is null || fields[2] is null || !TryDecodeNames(fields[4], out var permissions))
+            return false;
+
+        set = new PermissionSet(fields[0]!, fields[1]!, fields[2]!, fields[3], permissions);
         return true;
     }
 
@@ -1061,6 +1091,7 @@ internal static class ElarionManifestReader {
         var settingContainers = new List<ElarionManifest.SettingContainer>();
         var featureFlags = new List<ElarionManifest.FeatureFlag>();
         var moduleParts = new List<ElarionManifest.ModulePart>();
+        var permissionSets = new List<ElarionManifest.PermissionSet>();
 
         var entries = AssemblyMetadataReader.ReadRawEntries(reference, ct);
 
@@ -1093,12 +1124,12 @@ internal static class ElarionManifestReader {
         foreach (var (key, value) in entries)
             AddEntry(
                 key, value, modules, moduleEndpointHooks, httpEndpoints, rpcMethods, resourceFilters, permissions,
-                roles, variants, settingContainers, featureFlags, moduleParts);
+                roles, variants, settingContainers, featureFlags, moduleParts, permissionSets);
 
         return new ManifestReadResult(
             CreateData(
                 modules, moduleEndpointHooks, httpEndpoints, rpcMethods, resourceFilters, permissions, roles,
-                variants, settingContainers, featureFlags, moduleParts),
+                variants, settingContainers, featureFlags, moduleParts, permissionSets),
             null);
     }
 
@@ -1111,6 +1142,7 @@ internal static class ElarionManifestReader {
             or ElarionManifest.ResourceFilterKey
             or ElarionManifest.PermissionKey
             or ElarionManifest.RoleKey
+            or ElarionManifest.PermissionSetKey
             or ElarionManifest.VariantKey
             or ElarionManifest.SettingContainerKey
             or ElarionManifest.FeatureFlagKey;
@@ -1134,12 +1166,13 @@ internal static class ElarionManifestReader {
         List<ElarionManifest.Variant> variants,
         List<ElarionManifest.SettingContainer> settingContainers,
         List<ElarionManifest.FeatureFlag> featureFlags,
-        List<ElarionManifest.ModulePart> moduleParts) {
+        List<ElarionManifest.ModulePart> moduleParts,
+        List<ElarionManifest.PermissionSet> permissionSets) {
         return ElarionManifest.Data.Combine(
         [
             new ElarionManifest.Data(
                 modules, moduleEndpointHooks, httpEndpoints, rpcMethods, resourceFilters, permissions, roles,
-                variants, settingContainers, featureFlags, moduleParts)
+                variants, settingContainers, featureFlags, moduleParts, permissionSets)
         ]);
     }
 
@@ -1156,7 +1189,8 @@ internal static class ElarionManifestReader {
         List<ElarionManifest.Variant> variants,
         List<ElarionManifest.SettingContainer> settingContainers,
         List<ElarionManifest.FeatureFlag> featureFlags,
-        List<ElarionManifest.ModulePart> moduleParts) {
+        List<ElarionManifest.ModulePart> moduleParts,
+        List<ElarionManifest.PermissionSet> permissionSets) {
         switch (key) {
             case ElarionManifest.SchemaKey:
                 break;
@@ -1194,6 +1228,10 @@ internal static class ElarionManifestReader {
             case ElarionManifest.RoleKey:
                 if (ElarionManifest.TryDecodeRole(value, out var role) && role is not null)
                     roles.Add(role);
+                break;
+            case ElarionManifest.PermissionSetKey:
+                if (ElarionManifest.TryDecodePermissionSet(value, out var permissionSet) && permissionSet is not null)
+                    permissionSets.Add(permissionSet);
                 break;
             case ElarionManifest.VariantKey:
                 if (ElarionManifest.TryDecodeVariant(value, out var variant) && variant is not null)

@@ -12,6 +12,13 @@ internal sealed class FakeCurrentUser : ICurrentUser {
     public bool IsAuthenticated { get; init; }
     public IReadOnlyList<(string Type, string Value)> Claims { get; init; } = [];
 
+    /// <summary>The host's grants the user is held to, as <c>ClaimsPrincipalCurrentUser</c> is; claims only when unset.</summary>
+    public IPermissionGrants? Grants { get; init; }
+
+    public bool HoldsPermission(string permission) {
+        return (Grants ?? PermissionGrants.None).Holds(this, permission);
+    }
+
     public bool IsInRole(string role) {
         return Roles.Contains(role, StringComparer.Ordinal);
     }

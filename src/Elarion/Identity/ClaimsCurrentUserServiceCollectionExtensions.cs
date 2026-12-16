@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Identity;
 using Elarion.Diagnostics;
@@ -33,7 +34,9 @@ public static class ClaimsCurrentUserServiceCollectionExtensions {
         configure?.Invoke(options);
         services.TryAddSingleton(options);
 
-        services.TryAddScoped<ClaimsPrincipalCurrentUser>();
+        // The grants are optional: a host without authorization has none, and its callers hold what their claims name.
+        services.TryAddScoped<ClaimsPrincipalCurrentUser>(static sp => new ClaimsPrincipalCurrentUser(
+            sp.GetRequiredService<ClaimsCurrentUserOptions>(), sp.GetService<IPermissionGrants>()));
         services.TryAddScoped<ICurrentUser>(sp => sp.GetRequiredService<ClaimsPrincipalCurrentUser>());
 
         // Seed the snapshot into the per-call dispatch scopes (and, on an HTTP host, the request scope via the

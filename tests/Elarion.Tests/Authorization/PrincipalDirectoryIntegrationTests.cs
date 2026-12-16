@@ -42,10 +42,10 @@ public sealed class PrincipalDirectoryIntegrationTests(PrincipalDirectoryFixture
     }
 
     // Seeds accounts by name; each test uses its own ids and role names, so the tests share one database.
-    private sealed class Cast(ReadersDbContext db) {
+    private sealed class Cast(ReadersDbContext db, string? suffix = null) {
         private readonly Dictionary<string, Guid> _users = [];
         private readonly Dictionary<string, ApplicationRole> _roles = [];
-        private readonly string _suffix = Guid.CreateVersion7().ToString("N");
+        private readonly string _suffix = suffix ?? Guid.CreateVersion7().ToString("N");
 
         public Guid this[string name] => _users[name];
 
@@ -165,6 +165,36 @@ public sealed class PrincipalDirectoryIntegrationTests(PrincipalDirectoryFixture
     }
 
     [Fact]
+    public async Task Readers_IncludeTheMembersOfRolesTheHostGrantsThePermission_WithoutAClaim() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var ct = TestContext.Current.CancellationToken;
+        var suffix = Guid.CreateVersion7().ToString("N");
+        var editors = $"Editors-{suffix}";
+        await using var provider = BuildProvider(services => services.AddElarionAuthorization(grants => {
+            grants.Grant(editors, "dossiers.read");
+        }));
+        await using var scope = provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ReadersDbContext>();
+        var directory = scope.ServiceProvider.GetRequiredService<IPrincipalDirectory<Guid>>();
+        var cast = new Cast(db, suffix)
+            .Add("owner")
+            .Add("clerk", permissions: ["dossiers.read"])
+            .Add("editor", roles: ["Editors"])
+            .Add("nobody", roles: ["Staff"]);
+        var open = await SeedDossierAsync(db, cast["owner"], restricted: false);
+        var rule = QueryAuthorizers.AnyOf(
+            QueryAuthorizers.WhenPermission(
+                "dossiers.read", QueryAuthorizers.Rows<Dossier>(dossier => !dossier.IsRestricted)),
+            QueryAuthorizers.ForUser<Dossier, Guid>((dossier, userId) => dossier.OwnerId == userId));
+
+        var readers = cast.Everyone.WhereAuthorizedFor(db.Dossiers.Where(dossier => dossier.Id == open.Id), rule, directory);
+
+        cast.Named(await readers.ToListAsync(ct)).Should().Equal("clerk", "editor", "owner");
+        cast.Named(await cast.Everyone.Where(id => directory.HoldersOf("dossiers.read").Contains(id)).ToListAsync(ct))
+            .Should().Equal("clerk", "editor");
+    }
+
+    [Fact]
     public async Task HoldersOf_ReadsUserClaimsAndRoleClaims_EachHolderOnce_InOneStatement() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         var ct = TestContext.Current.CancellationToken;
@@ -180,13 +210,13 @@ public sealed class PrincipalDirectoryIntegrationTests(PrincipalDirectoryFixture
             .RoleHolds("Leads", "requests.handle");
         await db.SaveChangesAsync(ct);
 
-        var holders = cast.Everyone.Where(id => directory.HoldersOf("requests.handle", Permission).Contains(id));
+        var holders = cast.Everyone.Where(id => directory.HoldersOf("requests.handle").Contains(id));
         var leads = cast.Everyone.Where(id => directory.MembersOf(cast.Role("Leads")).Contains(id));
 
         holders.ToQueryString().Should().Contain("UNION ALL");
         cast.Named(await holders.ToListAsync(ct)).Should().Equal("clerk", "deputy", "lead");
         cast.Named(await leads.ToListAsync(ct)).Should().Equal("deputy", "lead");
-        (await directory.HoldersOf("requests.handle", Permission)
+        (await directory.HoldersOf("requests.handle")
             .Where(id => cast.Everyone.Contains(id)).CountAsync(ct)).Should().Be(3, "a holder through two paths counts once");
     }
 
@@ -423,6 +453,8 @@ public sealed class PrincipalDirectoryIntegrationTests(PrincipalDirectoryFixture
                 .Select(user => new PrincipalRole<Guid> { PrincipalId = user.Id, Role = AdministratorRole }));
 
         public IQueryable<PrincipalClaim<Guid>> Claims => _stored.Claims;
+
+        public IPermissionGrants Grants => _stored.Grants;
     }
 }
 

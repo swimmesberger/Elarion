@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* **Update**: permission sets are built ([spec 0064](../specs/0064-permission-sets.md)): the [authorization](concepts/authorization.mdx) page describes permission sets, the grant snapshot and catalog slices, [resource authorization](concepts/resource-authorization.mdx) says the SQL tier decides by the grants, the reference lists `[PermissionSet]` and `ELAUTH012`–`ELAUTH016`, the [glossary](../GLOSSARY.md) adds catalog slice and grant snapshot, and the plan records the design as built
 * **Update**: proposed [ADR-0217](decisions/0217-modules-bundle-their-permissions-into-permission-sets-the-host-grants-to-roles.md), permission sets declared by modules and granted by the host to roles, with spec 0064; the glossary gains permission set, role and effective permissions.
 
 ## 2026-12-14

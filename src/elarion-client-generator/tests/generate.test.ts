@@ -2401,6 +2401,29 @@ describe('RPC client generator', () => {
     )
   })
 
+  it('generates the same client whether or not the schema lists permission sets', () => {
+    const schema = sessionSchema()
+    schema.capabilities = {
+      permissions: [{permission: 'timeTracking.book', resource: 'timeTracking', verb: 'book'}],
+    }
+    const without = generateRpcClientFiles(schema, {generatedBy: 'test', sourceLabel: 'session.json'})
+    schema.capabilities.permissionSets = [
+      {
+        id: 'timeTracking:bookTime',
+        module: 'TimeTracking',
+        name: 'bookTime',
+        label: 'Book time',
+        permissions: ['timeTracking.book'],
+      },
+    ]
+
+    const withSets = generateRpcClientFiles(schema, {generatedBy: 'test', sourceLabel: 'session.json'})
+
+    // Code checks permissions, never sets: the vocabulary does not name them.
+    expect(withSets).toEqual(without)
+    expect(withSets.sessionClientSource).not.toContain('timeTracking:bookTime')
+  })
+
   it('falls back to string aliases when the schema has no capabilities block', () => {
     const generated = generateRpcClientFiles(sessionSchema(), {generatedBy: 'test', sourceLabel: 'session.json'})
     const source = generated.sessionClientSource as string

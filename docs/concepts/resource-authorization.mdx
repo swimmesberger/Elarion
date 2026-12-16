@@ -106,9 +106,10 @@ tenant claim still sees nothing. Only a filter with no scope rule becomes unrest
 public sealed partial class ContactAccess;
 ```
 
-The permission is read from the `permission` claim, the default of `AuthorizationOptions.PermissionClaimType`; set
-`PermissionClaimType` on the attribute when the host changes it. Where the administrators are a **role** rather than
-a permission, `BypassRole = "Admin"` does the same; with both set, either one bypasses.
+A caller holds the permission as the default permission checker decides: by the host's
+[grants](/docs/concepts/authorization#granting-permissions), permission sets expanded, or by a permission claim
+(`ICurrentUser.HoldsPermission`). Where the administrators are a **role** rather than a permission,
+`BypassRole = "Admin"` does the same; with both set, either one bypasses.
 
 The bypass is part of the filter, so the point check sees it too once the entity's
 [filter check](#one-rule-for-the-list-and-the-point-check) is registered. The grants-only point check knows neither
@@ -233,10 +234,12 @@ services.AddSingleton(ContactVisibility.Authorizer);
 | `AnyOf(…)` / `AllOf(…)` | the union / the intersection |
 | `From((user, operation) => …)` | whatever the delegate returns — **unchecked** |
 
-**Permissions are read from the claims.** `WhenPermission` asks the permission claim, not `IPermissionChecker`: the
-filter is SQL, and its [inverse](#who-may-see-a-record) reads the stored claims. A host whose checker grants more than
-the claims (administrators hold everything) grants those permissions as claims too, or adds the rule as its own
-alternative (`WhenRole("Admin", …)`), so the gate, the filter and the inverse agree — see
+**Permissions are decided by the grants.** `WhenPermission` asks `ICurrentUser.HoldsPermission`, which holds a caller to
+the host's [grants](/docs/concepts/authorization#granting-permissions), permission sets expanded, and to its permission
+claims, as the default checker does. Its [inverse](#who-may-see-a-record) lists the principals holding the permission
+as a claim and the members of every role the grants give it to, and every principal when every authenticated caller is
+granted it, so the gate, the filter and the inverse agree. A decision of a replacement checker that the grants cannot
+express is not part of a SQL filter; add it as an alternative of its own (`WhenRole("Support", …)`) — see
 [one place for "administrators hold everything"](/docs/concepts/authorization#one-place-for-administrators-hold-everything).
 
 **They fail closed.** Every building block denies a caller who is not authenticated before the rule is consulted,
@@ -552,7 +555,8 @@ var readers = await users.ActiveStaff(now)                       // the candidat
 
 A gate such as "holds `contacts.read`" is read from the live `ICurrentUser` when a caller lists contacts. For the
 inverse there is no caller, so the same fact comes from an `IPrincipalDirectory<TKey>`: two queries, the roles and
-the **effective** claims (a role's claims listed for each member) of every principal.
+the **effective** claims (a role's claims listed for each member) of every principal, and the host's grants
+(`Grants`), which say which roles hold a permission.
 
 ```csharp
 // ASP.NET Core Identity tables: user_roles, user_claims and the role_claims of a principal's roles.
@@ -566,13 +570,15 @@ services.AddElarionIdentityPrincipalDirectory<AppDbContext, ApplicationRole, Gui
   missing from the answer:
 
   ```csharp
-  public sealed class AppPrincipalDirectory(AppDbContext db) : IPrincipalDirectory<Guid> {
-      private readonly IdentityPrincipalDirectory<AppDbContext, ApplicationRole, Guid> _stored = new(db);
+  public sealed class AppPrincipalDirectory(AppDbContext db, IPermissionGrants grants) : IPrincipalDirectory<Guid> {
+      private readonly IdentityPrincipalDirectory<AppDbContext, ApplicationRole, Guid> _stored = new(db, grants);
 
       public IQueryable<PrincipalRole<Guid>> Roles => _stored.Roles.Concat(
           db.Users.Where(u => u.IsOwner).Select(u => new PrincipalRole<Guid> { PrincipalId = u.Id, Role = "Admin" }));
 
       public IQueryable<PrincipalClaim<Guid>> Claims => _stored.Claims;
+
+      public IPermissionGrants Grants => _stored.Grants;
   }
 
   services.AddScoped<IPrincipalDirectory<Guid>, AppPrincipalDirectory>();   // kept: the default is a TryAdd
@@ -593,13 +599,15 @@ hold a permission or a role. Ask the directory, so the answer is derived the sam
 
 ```csharp
 var handlers = await users.ActiveStaff(now)
-    .Where(u => directory.HoldersOf("requests.handle").Contains(u.Id))   // user claims and role claims, each once
+    .Where(u => directory.HoldersOf("requests.handle").Contains(u.Id))   // claims and granted roles, each once
     .ToListAsync(ct);
 var admins = directory.MembersOf("Admin");
 ```
 
-`HoldersOf(permission, claimType?)` and `MembersOf(role)` return composable queries of principal ids; pass the host's
-permission claim type when it is not `permission`.
+`HoldersOf(permission)` and `MembersOf(role)` return composable queries of principal ids. `HoldersOf` lists the holders
+of a permission claim, directly or through a role's claims, and the members of the roles the host's grants give it to,
+sets expanded; it throws when every authenticated caller is granted the permission, since then every principal holds
+it.
 
 For shares alone, `IResourceGrantStore.GetGrantsAsync(resourceType, resourceId)` still lists the users and roles a
 record is shared with.

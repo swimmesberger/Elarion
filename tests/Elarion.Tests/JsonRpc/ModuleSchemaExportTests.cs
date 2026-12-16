@@ -214,6 +214,8 @@ public sealed class ModuleSchemaExportTests {
 
         public IReadOnlyList<string> Roles { get; } = ["clerk", "dispatcher"];
 
+        public IReadOnlyList<PermissionSetEntry> PermissionSets { get; init; } = [];
+
         public IReadOnlyList<string> Queries { get; } = [];
 
         public IReadOnlyList<string> Commands { get; } = [];

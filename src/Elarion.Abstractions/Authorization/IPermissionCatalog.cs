@@ -43,6 +43,12 @@ public interface IPermissionCatalog {
 
     /// <summary>The per-module breakdown, ordered by module name.</summary>
     IReadOnlyList<PermissionCatalogModule> Modules { get; }
+
+    /// <summary>
+    /// The permission sets the enabled modules declare (<see cref="PermissionSetAttribute"/>, ADR-0217), ordered by id:
+    /// what an administration screen offers to grant, with each set's label, description and permissions.
+    /// </summary>
+    IReadOnlyList<PermissionSetEntry> PermissionSets { get; }
 }
 
 /// <summary>
@@ -65,6 +71,30 @@ public sealed record PermissionCatalogModule {
 
     /// <summary>The permissions this module's other operations (commands) require, ordinally sorted.</summary>
     public IReadOnlyList<string> Commands { get; init; } = [];
+
+    /// <summary>The permission sets this module declares, ordered by id.</summary>
+    public IReadOnlyList<PermissionSetEntry> PermissionSets { get; init; } = [];
+}
+
+/// <summary>A permission set a module declares (<see cref="PermissionSetAttribute"/>), as the catalog lists it.</summary>
+public sealed record PermissionSetEntry {
+    /// <summary>The set's id, <c>{module}:{name}</c> (<c>timeTracking:bookTime</c>): the value a grant names.</summary>
+    public required string Id { get; init; }
+
+    /// <summary>The declaring module's name (<c>TimeTracking</c>).</summary>
+    public required string Module { get; init; }
+
+    /// <summary>The set's name within its module (<c>bookTime</c>).</summary>
+    public required string Name { get; init; }
+
+    /// <summary>What an administrator reads ("Book time").</summary>
+    public required string Label { get; init; }
+
+    /// <summary>What the set lets a caller do; <see langword="null"/> for none.</summary>
+    public string? Description { get; init; }
+
+    /// <summary>The permissions the set holds, ordinally sorted.</summary>
+    public required IReadOnlyList<string> Permissions { get; init; }
 }
 
 /// <summary>A permission decomposed into its <c>resource</c> and <c>verb</c>, with the composed claim string.</summary>

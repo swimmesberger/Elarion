@@ -166,6 +166,96 @@ internal static class PermissionDiscovery {
             LocationInfo.From(type));
     }
 
+    /// <summary>A module's bundle of its permissions for one task (ADR-0217).</summary>
+    public const string PermissionSetAttributeMetadataName =
+        "Elarion.Abstractions.Authorization.PermissionSetAttribute";
+
+    private const string AppModuleAttributeMetadataName = "Elarion.Abstractions.Modules.AppModuleAttribute";
+
+    /// <summary>One <c>[PermissionSet]</c>, as declared: name, label, description and the permissions it lists.</summary>
+    public sealed record PermissionSetValue(
+        string Name,
+        string Label,
+        string? Description,
+        EquatableArray<string> Permissions,
+        LocationInfo Location);
+
+    /// <summary>
+    /// Every <c>[PermissionSet]</c> on one type, with the module the type declares (<see langword="null"/> when it
+    /// carries no <c>[AppModule]</c>, which the catalog generator reports).
+    /// </summary>
+    public sealed record PermissionSetCarrier(
+        string TypeName,
+        string? ModuleName,
+        EquatableArray<PermissionSetValue> Sets,
+        LocationInfo Location);
+
+    public static PermissionSetCarrier? ReadPermissionSets(GeneratorAttributeSyntaxContext ctx) {
+        if (ctx.TargetSymbol is not INamedTypeSymbol type)
+            return null;
+
+        var sets = ImmutableArray.CreateBuilder<PermissionSetValue>();
+        foreach (var attribute in ctx.Attributes) {
+            if (attribute.ConstructorArguments.Length < 2 ||
+                attribute.ConstructorArguments[0].Value is not string name ||
+                attribute.ConstructorArguments[1].Value is not string label)
+                continue;
+
+            string? description = null;
+            var permissions = ImmutableArray<string>.Empty;
+            foreach (var argument in attribute.NamedArguments)
+                switch (argument.Key) {
+                    case "Description":
+                        description = argument.Value.Value as string;
+                        break;
+                    case "Permissions" when argument.Value.Kind == TypedConstantKind.Array:
+                        permissions = argument.Value.Values
+                            .Select(static value => value.Value as string)
+                            .Where(static value => !string.IsNullOrWhiteSpace(value))
+                            .Select(static value => value!)
+                            .ToImmutableArray();
+                        break;
+                }
+
+            sets.Add(new PermissionSetValue(
+                name, label, description, permissions.ToEquatableArray(),
+                LocationInfo.From(attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation())));
+        }
+
+        if (sets.Count == 0)
+            return null;
+
+        string? moduleName = null;
+        foreach (var attribute in type.GetAttributes())
+            if (attribute.AttributeClass?.ToDisplayString() == AppModuleAttributeMetadataName &&
+                attribute.ConstructorArguments.Length > 0 &&
+                attribute.ConstructorArguments[0].Value is string module && module.Length > 0)
+                moduleName = module;
+
+        return new PermissionSetCarrier(
+            type.ToDisplayString(), moduleName, sets.ToImmutable().ToEquatableArray(), LocationInfo.From(type));
+    }
+
+    /// <summary>
+    /// The id of a module's set, <c>{module}:{name}</c> with the module in camel case; must match
+    /// <c>PermissionSetAttribute.IdOf</c>.
+    /// </summary>
+    public static string SetId(string module, string name) {
+        return module.Length == 0 ? ":" + name : char.ToLowerInvariant(module[0]) + module.Substring(1) + ":" + name;
+    }
+
+    /// <summary>Whether a set's name is a camel-case identifier: a lowercase ASCII letter, then letters and digits.</summary>
+    public static bool IsValidSetName(string name) {
+        if (name.Length == 0 || name[0] < 'a' || name[0] > 'z')
+            return false;
+
+        foreach (var ch in name)
+            if (!(ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9'))
+                return false;
+
+        return true;
+    }
+
     private static string Namespace(INamedTypeSymbol type) {
         return type.ContainingNamespace is { IsGlobalNamespace: false } containing ? containing.ToDisplayString() : "";
     }

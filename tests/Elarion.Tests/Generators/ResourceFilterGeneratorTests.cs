@@ -330,7 +330,7 @@ public sealed class ResourceFilterGeneratorTests {
                 }
 
                 [Elarion.Abstractions.Authorization.ResourceFilter<Contact>(
-                    OwnerProperty = "OwnerId", BypassPermission = "contacts.manage", PermissionClaimType = "perm")]
+                    OwnerProperty = "OwnerId", BypassPermission = "contacts.manage")]
                 public sealed partial class ContactAccess { }
             }
             """);
@@ -339,8 +339,9 @@ public sealed class ResourceFilterGeneratorTests {
         var source = GetGeneratedSource(result, "Sample_Domain_ContactAccess.ResourceFilter.g.cs");
 
         // After the authentication check, before any rule: a holder gets no restriction at all.
-        source.Should().Contain("if (user.HasClaim(\"perm\", \"contacts.manage\"))");
-        source.IndexOf("HasClaim", StringComparison.Ordinal)
+        // The caller holds it as the default permission checker decides: by the host's grants or a permission claim.
+        source.Should().Contain("if (user.HoldsPermission(\"contacts.manage\"))");
+        source.IndexOf("HoldsPermission", StringComparison.Ordinal)
             .Should().BeGreaterThan(source.IndexOf("IsAuthenticated", StringComparison.Ordinal))
             .And.BeLessThan(source.IndexOf("TryParse", StringComparison.Ordinal));
         source.Should().Contain("            return null;");
@@ -368,10 +369,10 @@ public sealed class ResourceFilterGeneratorTests {
 
         // The tenant resolves first and fails closed; the bypass then lifts only the owner grant.
         source.IndexOf("GetClaimValues(\"tenant\")", StringComparison.Ordinal)
-            .Should().BeLessThan(source.IndexOf("HasClaim", StringComparison.Ordinal));
+            .Should().BeLessThan(source.IndexOf("HoldsPermission", StringComparison.Ordinal));
         source.Should().Contain(
             """
-                    if (user.HasClaim("permission", "contacts.manage"))
+                    if (user.HoldsPermission("contacts.manage"))
                     {
                         return __e => __e.TenantId == __key1;
                     }
@@ -464,7 +465,7 @@ public sealed class ResourceFilterGeneratorTests {
             .Should().BeGreaterThan(roleSource.IndexOf("IsAuthenticated", StringComparison.Ordinal));
         // Either one bypasses; the role name is emitted as an escaped literal.
         GetGeneratedSource(both, "Sample_Domain_ContactAccess.ResourceFilter.g.cs").Should().Contain(
-            "if (user.HasClaim(\"permission\", \"contacts.manage\") || user.IsInRole(\"Ad\\\"min\"))");
+            "if (user.HoldsPermission(\"contacts.manage\") || user.IsInRole(\"Ad\\\"min\"))");
     }
 
     [Fact]
@@ -573,6 +574,68 @@ public sealed class ResourceFilterGeneratorTests {
 
         ((bool)admits.DynamicInvoke(contact, Guid.Parse(outsider.UserId))!).Should().BeFalse();
         ((bool)admits.DynamicInvoke(contact, Guid.Parse(admin.UserId))!).Should().BeTrue();
+    }
+
+    [Fact]
+    public void ResourceFilter_BypassPermission_HoldsTheMembersOfARoleGrantedIt_InBothDirections() {
+        var result = Generate(
+            """
+            namespace Sample.Domain {
+                public sealed class Contact {
+                    public System.Guid Id { get; set; }
+                    public System.Guid OwnerId { get; set; }
+                }
+
+                [Elarion.Abstractions.Authorization.ResourceFilter<Contact>(
+                    OwnerProperty = "OwnerId", BypassPermission = "contacts.manage")]
+                public sealed partial class ContactAccess { }
+            }
+            """);
+        NoErrors(result);
+        var entity =
+            """
+            namespace Sample.Domain {
+                public sealed class Contact {
+                    public System.Guid Id { get; set; }
+                    public System.Guid OwnerId { get; set; }
+                }
+            }
+            """;
+        var assembly = LoadCompiled(entity, GetGeneratedSource(result, "Sample_Domain_ContactAccess.ResourceFilter.g.cs"));
+        var contactType = assembly.GetType("Sample.Domain.Contact")!;
+        var authorizer = assembly.GetType("Sample.Domain.ContactAccess")!.GetProperty("Specification")!.GetValue(null)!;
+        var grants = new Elarion.Abstractions.Authorization.AuthorizationOptions();
+        grants.Grant("Managers", "contacts.manage");
+        var manager = new ClaimsUser(Guid.CreateVersion7().ToString()) { Roles = ["Managers"], Grants = grants };
+        var staff = new ClaimsUser(Guid.CreateVersion7().ToString()) { Roles = ["Staff"], Grants = grants };
+        var contact = Activator.CreateInstance(contactType)!;
+        contactType.GetProperty("OwnerId")!.SetValue(contact, Guid.CreateVersion7());
+
+        var filterMethod = authorizer.GetType().GetMethod("GetFilter")!;
+        filterMethod.Invoke(authorizer, [manager, Elarion.Abstractions.Authorization.ResourceOperation.Read])
+            .Should().BeNull("the role's grant holds the bypass permission without a claim");
+        var staffFilter = (System.Linq.Expressions.LambdaExpression)filterMethod
+            .Invoke(authorizer, [staff, Elarion.Abstractions.Authorization.ResourceOperation.Read])!;
+        ((bool)staffFilter.Compile().DynamicInvoke(contact)!).Should().BeFalse();
+
+        var directory = new ClaimsDirectory<Guid>([manager, staff], Guid.Parse) { Grants = grants };
+        var admits = ((System.Linq.Expressions.LambdaExpression)authorizer.GetType().GetMethod("GetPrincipalRelation")!
+            .MakeGenericMethod(typeof(Guid))
+            .Invoke(authorizer, [directory, Elarion.Abstractions.Authorization.ResourceOperation.Read])!).Compile();
+        ((bool)admits.DynamicInvoke(contact, Guid.Parse(manager.UserId))!).Should().BeTrue();
+        ((bool)admits.DynamicInvoke(contact, Guid.Parse(staff.UserId))!).Should().BeFalse();
+
+        var everyone = new Elarion.Abstractions.Authorization.AuthorizationOptions();
+        everyone.GrantToAuthenticated("contacts.manage");
+        var admitsEveryone = ((System.Linq.Expressions.LambdaExpression)authorizer.GetType()
+            .GetMethod("GetPrincipalRelation")!
+            .MakeGenericMethod(typeof(Guid))
+            .Invoke(authorizer, [
+                new ClaimsDirectory<Guid>([staff], Guid.Parse) { Grants = everyone },
+                Elarion.Abstractions.Authorization.ResourceOperation.Read
+            ])!).Compile();
+        ((bool)admitsEveryone.DynamicInvoke(contact, Guid.Parse(staff.UserId))!)
+            .Should().BeTrue("every authenticated caller is granted the bypass");
     }
 
     [Fact]
@@ -788,6 +851,12 @@ public sealed class ResourceFilterGeneratorTests {
 
         public IEnumerable<string> GetClaimValues(string type) =>
             claims.Where(claim => claim.Type == type).Select(claim => claim.Value);
+
+        public Elarion.Abstractions.Authorization.IPermissionGrants? Grants { get; init; }
+
+        public bool HoldsPermission(string permission) =>
+            Elarion.Abstractions.Authorization.PermissionGrantsExtensions.Holds(
+                Grants ?? Elarion.Abstractions.Authorization.PermissionGrants.None, this, permission);
     }
 
     private sealed class ClaimsDirectory<TKey>(IReadOnlyList<ClaimsUser> users, Func<string, TKey> parse)
@@ -804,6 +873,9 @@ public sealed class ResourceFilterGeneratorTests {
                 PrincipalId = parse(user.UserId), Type = claim.Type, Value = claim.Value
             }))
             .AsQueryable();
+
+        public Elarion.Abstractions.Authorization.IPermissionGrants Grants { get; init; } =
+            Elarion.Abstractions.Authorization.PermissionGrants.None;
     }
 
     private static void NoErrors(GeneratorDriverRunResult result) {

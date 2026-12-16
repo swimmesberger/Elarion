@@ -62,7 +62,7 @@ public static class QueryAuthorizers {
     }
 
     /// <summary>The rows matching <paramref name="predicate"/>, for every authenticated caller; nothing for anyone else.</summary>
-    /// <remarks>Gate it (<see cref="WhenPermission{TEntity}(string, IQueryAuthorizer{TEntity}, string)"/>) to say who
+    /// <remarks>Gate it (<see cref="WhenPermission{TEntity}(string, IQueryAuthorizer{TEntity})"/>) to say who
     /// sees those rows.</remarks>
     public static IQueryAuthorizer<TEntity> Rows<TEntity>(Expression<Func<TEntity, bool>> predicate)
         where TEntity : class {
@@ -147,7 +147,7 @@ public static class QueryAuthorizers {
 
     /// <summary>
     /// <paramref name="then"/> for an authenticated caller satisfying <paramref name="condition"/>; nothing for anyone
-    /// else. The general gate, for a condition <see cref="WhenPermission{TEntity}(string, IQueryAuthorizer{TEntity}, string)"/>
+    /// else. The general gate, for a condition <see cref="WhenPermission{TEntity}(string, IQueryAuthorizer{TEntity})"/>
     /// and <see cref="WhenRole{TEntity}"/> cannot state.
     /// </summary>
     /// <remarks>
@@ -166,25 +166,22 @@ public static class QueryAuthorizers {
     /// <paramref name="then"/> for holders of <paramref name="permission"/>; nothing for anyone else — "holders of
     /// <c>contacts.read</c> see the contacts nobody restricted".
     /// </summary>
+    /// <remarks>
+    /// A caller holds the permission as <see cref="ICurrentUser.HoldsPermission"/> answers: by the host's grants, with
+    /// permission sets expanded, or by a permission claim, as the default permission checker decides. The inverse lists
+    /// the principals holding the permission as a claim and the members of the roles the directory's grants give it to,
+    /// so the gate, this filter and "who may see this record" agree (ADR-0217).
+    /// </remarks>
     /// <param name="permission">The permission, as <c>[RequirePermission]</c> spells it (<c>"{resource}.{verb}"</c>).</param>
     /// <param name="then">What a holder may access.</param>
-    /// <param name="claimType">
-    /// The claim type the permission is read from. Defaults to
-    /// <see cref="AuthorizationOptions.DefaultPermissionClaimType"/>; pass the host's
-    /// <see cref="AuthorizationOptions.PermissionClaimType"/> when it changes it.
-    /// </param>
     /// <typeparam name="TEntity">The entity type being authorized.</typeparam>
-    public static IQueryAuthorizer<TEntity> WhenPermission<TEntity>(
-        string permission,
-        IQueryAuthorizer<TEntity> then,
-        string claimType = AuthorizationOptions.DefaultPermissionClaimType)
+    public static IQueryAuthorizer<TEntity> WhenPermission<TEntity>(string permission, IQueryAuthorizer<TEntity> then)
         where TEntity : class {
         ArgumentException.ThrowIfNullOrEmpty(permission);
-        ArgumentException.ThrowIfNullOrEmpty(claimType);
         ArgumentNullException.ThrowIfNull(then);
         return new InvertibleAuthorizer<TEntity>(
-            Gate(user => user.HasClaim(claimType, permission), then),
-            new ClaimGateRelation<TEntity>(claimType, permission, then));
+            Gate(user => user.HoldsPermission(permission), then),
+            new PermissionGateRelation<TEntity>(permission, then));
     }
 
     /// <summary>
@@ -630,15 +627,18 @@ public static class QueryAuthorizers {
         }
     }
 
-    private sealed class ClaimGateRelation<TEntity>(string claimType, string value, IQueryAuthorizer<TEntity> then)
+    // WhenPermission: the principals holding the permission as a claim, or by a role the grants give it to; every
+    // principal when the grants give it to every authenticated caller. AND-ed with what then grants.
+    private sealed class PermissionGateRelation<TEntity>(string permission, IQueryAuthorizer<TEntity> then)
         : Relation<TEntity>
         where TEntity : class {
         public override Expression<Func<TEntity, TKey, bool>> Build<TKey>(
             IPrincipalDirectory<TKey> directory, ResourceOperation operation) {
-            var holders = directory.Claims
-                .Where(claim => claim.Type == claimType && claim.Value == value)
-                .Select(claim => claim.PrincipalId);
-            return Gated(holders, RelationOf(then, directory, operation));
+            var granted = RelationOf(then, directory, operation);
+            var holders = PrincipalDirectoryExtensions.HoldersOrEveryone(directory, permission);
+            if (holders is null) return granted;
+
+            return Gated(holders, granted);
         }
     }
 

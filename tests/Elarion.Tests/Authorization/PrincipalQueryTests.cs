@@ -58,10 +58,22 @@ public sealed class PrincipalQueryTests {
     }
 
     private static Guid[] Readers(
-        IQueryAuthorizer<Doc> rule, Doc doc, ResourceOperation? operation = null, IQueryable<Guid>? candidates = null) {
+        IQueryAuthorizer<Doc> rule, Doc doc, ResourceOperation? operation = null, IQueryable<Guid>? candidates = null,
+        IPrincipalDirectory<Guid>? directory = null) {
         return (candidates ?? Everyone)
-            .WhereAuthorizedFor(new[] { doc }.AsQueryable(), rule, Directory, operation)
+            .WhereAuthorizedFor(new[] { doc }.AsQueryable(), rule, directory ?? Directory, operation)
             .ToArray();
+    }
+
+    // The fixture's users and directory held to one set of host grants, as the registered services are.
+    private static (FakeCurrentUser[] Users, IPrincipalDirectory<Guid> Directory) Granted(AuthorizationOptions grants) {
+        FakeCurrentUser[] users = [
+            .. Users.Select(user => new FakeCurrentUser {
+                IsAuthenticated = user.IsAuthenticated, UserId = user.UserId, Roles = user.Roles, Claims = user.Claims,
+                Grants = grants
+            })
+        ];
+        return (users, new UserDirectory(users) { Grants = grants });
     }
 
     [Theory]
@@ -218,10 +230,37 @@ public sealed class PrincipalQueryTests {
     }
 
     [Fact]
-    public void Inverse_ReadsTheConfiguredPermissionClaimType() {
-        var rule = QueryAuthorizers.WhenPermission("docs.read", QueryAuthorizers.Unrestricted<Doc>(), "perm");
+    public void Inverse_ReadsTheClaimTypeOfTheGrants() {
+        var rule = QueryAuthorizers.WhenPermission("docs.read", QueryAuthorizers.Unrestricted<Doc>());
+        var (_, directory) = Granted(new AuthorizationOptions { PermissionClaimType = "perm" });
 
-        Readers(rule, Docs[0]).Should().BeEmpty("the directory lists the permission under another claim type");
+        Readers(rule, Docs[0], directory: directory)
+            .Should().BeEmpty("the directory lists the permission under another claim type");
+    }
+
+    [Fact]
+    public void Inverse_ListsTheMembersOfTheRolesGrantedThePermission_AndAgreesWithTheForwardFilter() {
+        var grants = new AuthorizationOptions();
+        grants.Grant("Staff", "docs.read");
+        var (users, directory) = Granted(grants);
+        var rule = QueryAuthorizers.WhenPermission("docs.read", QueryAuthorizers.Unrestricted<Doc>());
+
+        var forward = users
+            .Where(user => Docs.AsQueryable().WhereAuthorized(rule, user, ResourceOperation.Read).Contains(Docs[0]))
+            .Select(user => Guid.Parse(user.UserId));
+
+        Readers(rule, Docs[0], directory: directory).Should().BeEquivalentTo([Bob, Carol, Erin]);
+        forward.Should().BeEquivalentTo([Bob, Carol, Erin], "Erin holds it by her role's grant, without a claim");
+    }
+
+    [Fact]
+    public void Inverse_ListsEveryPrincipal_WhenEveryAuthenticatedCallerIsGranted() {
+        var grants = new AuthorizationOptions();
+        grants.GrantToAuthenticated("docs.read");
+        var (_, directory) = Granted(grants);
+        var rule = QueryAuthorizers.WhenPermission("docs.read", QueryAuthorizers.Unrestricted<Doc>());
+
+        Readers(rule, Docs[0], directory: directory).Should().BeEquivalentTo([Alice, Bob, Carol, Dave, Erin]);
     }
 
     [Fact]
@@ -289,7 +328,27 @@ public sealed class PrincipalQueryTests {
     public void HoldersOf_ListsEachHolderOfAPermissionOnce() {
         Directory.HoldersOf("docs.read").Should().BeEquivalentTo([Bob, Carol]);
         Directory.HoldersOf("docs.write").Should().BeEquivalentTo([Carol]);
-        Directory.HoldersOf("docs.read", claimType: "scope").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void HoldersOf_ListsTheMembersOfTheRolesGrantedThePermission() {
+        var grants = new AuthorizationOptions();
+        grants.Grant("Admin", "docs.write");
+        var (_, directory) = Granted(grants);
+
+        directory.HoldersOf("docs.write").Should().BeEquivalentTo([Carol, Dave]);
+        Granted(new AuthorizationOptions { PermissionClaimType = "scope" }).Directory.HoldersOf("docs.read")
+            .Should().BeEmpty("the grants read permissions from another claim type");
+    }
+
+    [Fact]
+    public void HoldersOf_Throws_WhenEveryAuthenticatedCallerIsGranted() {
+        var grants = new AuthorizationOptions();
+        grants.GrantToAuthenticated("docs.read");
+
+        var holders = () => Granted(grants).Directory.HoldersOf("docs.read");
+
+        holders.Should().Throw<NotSupportedException>().WithMessage("*every principal holds it*");
     }
 
     [Fact]
@@ -317,5 +376,7 @@ public sealed class PrincipalQueryTests {
             .SelectMany(user => user.Claims.Select(claim =>
                 new PrincipalClaim<Guid> { PrincipalId = Guid.Parse(user.UserId), Type = claim.Type, Value = claim.Value }))
             .AsQueryable();
+
+        public IPermissionGrants Grants { get; init; } = PermissionGrants.None;
     }
 }

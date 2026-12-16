@@ -298,8 +298,13 @@ The application's host adds the package:
 - **Operation names.** A packaged module's JSON-RPC methods and HTTP routes start with its module name
   (`timeTracking.entries.list`; `/time-tracking/…` through `ConfigureEndpointGroup`), so modules written apart
   cannot collide. The composition test holds it (section 10).
-- **Authorization.** The module declares permissions on its handlers. The application decides who holds them,
-  through its own roles. A module names permissions, never an application's roles.
+- **Authorization.** The module declares permissions on its handlers and bundles them into **permission sets**, one
+  per task a person does with it ("Book time", `timeTracking:bookTime`), with `[PermissionSet]` on its module class.
+  The application decides who holds them, granting the sets to its own roles; the sets follow the module's version, so
+  a host's grant stays correct when a new version adds an operation to a task. A module names permissions and sets,
+  never an application's roles (`ELAUTH015`), and puts every permission in a set (`ELAUTH014`). The host commits its
+  grant snapshot, so an update that widens a set is a reviewed diff
+  ([ADR-0217](decisions/0217-modules-bundle-their-permissions-into-permission-sets-the-host-grants-to-roles.md)).
 - **Variation without a fork**, from most to least preferred: configuration (`Modules:TimeTracking:*` options),
   settings the application's administrators edit (`[SettingDefinitions]`), a `[ConfigurationVariant]` or
   `[FeatureVariant]` the module offers, an extension point, a required port. A need beyond these becomes a

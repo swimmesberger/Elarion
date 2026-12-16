@@ -31,7 +31,9 @@ public static class IdentityPrincipalDirectoryServiceCollectionExtensions {
         where TKey : notnull, IEquatable<TKey> {
         ArgumentNullException.ThrowIfNull(services);
 
-        services.TryAddScoped<IPrincipalDirectory<TKey>, IdentityPrincipalDirectory<TDbContext, TRole, TKey>>();
+        // The grants are optional: a host without authorization has none.
+        services.TryAddScoped<IPrincipalDirectory<TKey>>(static sp => new IdentityPrincipalDirectory<TDbContext, TRole, TKey>(
+            sp.GetRequiredService<TDbContext>(), sp.GetService<IPermissionGrants>()));
         return services;
     }
 }

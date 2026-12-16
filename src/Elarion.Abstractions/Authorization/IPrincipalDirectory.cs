@@ -30,6 +30,14 @@ public interface IPrincipalDirectory<TKey>
 
     /// <summary>One element per principal and claim it holds, including the claims of its roles.</summary>
     IQueryable<PrincipalClaim<TKey>> Claims { get; }
+
+    /// <summary>
+    /// The host's permission grants, with permission sets expanded: the inverse of a permission gate lists the members
+    /// of the roles they give a permission to besides the principals holding it as a claim, as the live principal holds
+    /// it by either (ADR-0217). Return the registered <see cref="IPermissionGrants"/>, or
+    /// <see cref="PermissionGrants.None"/> for a host without authorization.
+    /// </summary>
+    IPermissionGrants Grants { get; }
 }
 
 /// <summary>A principal's membership in a role, as <see cref="IPrincipalDirectory{TKey}.Roles"/> lists it.</summary>

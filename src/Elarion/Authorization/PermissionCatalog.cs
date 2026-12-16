@@ -23,6 +23,10 @@ internal sealed class PermissionCatalog : IPermissionCatalog {
         ByVerb = Group(entries, entry => entry.Verb);
         Queries = Distinct(Modules.SelectMany(module => module.Queries));
         Commands = Distinct(Modules.SelectMany(module => module.Commands));
+        PermissionSets = Modules
+            .SelectMany(module => module.PermissionSets)
+            .OrderBy(set => set.Id, StringComparer.Ordinal)
+            .ToArray();
     }
 
     public IReadOnlyList<string> Permissions { get; }
@@ -38,6 +42,9 @@ internal sealed class PermissionCatalog : IPermissionCatalog {
     public IReadOnlyList<string> Commands { get; }
 
     public IReadOnlyList<PermissionCatalogModule> Modules { get; }
+
+    /// <inheritdoc />
+    public IReadOnlyList<PermissionSetEntry> PermissionSets { get; }
 
     private static IReadOnlyDictionary<string, IReadOnlyList<string>> Group(
         IEnumerable<PermissionCatalogEntry> entries, Func<PermissionCatalogEntry, string> key) {

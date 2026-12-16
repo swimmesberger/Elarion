@@ -704,6 +704,23 @@ public static class OperationSchemaExporter {
 
                 capabilities["roles"] = roles;
             }
+
+            // The sets are part of a module's public contract (ADR-0217): listing them in the schema makes a version that
+            // widens one show as a diff. The client vocabulary ignores them, since code checks permissions, not sets.
+            var sets = new JsonArray();
+            foreach (var set in catalog.Modules
+                         .Where(m => InModule(exportOptions, m.Module))
+                         .SelectMany(static m => m.PermissionSets)
+                         .OrderBy(static set => set.Id, StringComparer.Ordinal)) {
+                var node = new JsonObject {
+                    ["id"] = set.Id, ["module"] = set.Module, ["name"] = set.Name, ["label"] = set.Label
+                };
+                if (set.Description is { } description) node["description"] = description;
+                node["permissions"] = StringArray(set.Permissions);
+                sets.Add((JsonNode)node);
+            }
+
+            if (sets.Count > 0) capabilities["permissionSets"] = sets;
         }
 
         return capabilities.Count > 0 ? capabilities : null;

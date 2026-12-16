@@ -51,9 +51,56 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Warning,
         true);
 
+    private const string PermissionSetEntryFqn =
+        "global::Elarion.Abstractions.Authorization.PermissionSetEntry";
+
+    private static readonly DiagnosticDescriptor SetListsForeignPermission = new(
+        "ELAUTH012",
+        "Permission set lists a permission its module does not declare",
+        "Permission set '{0}' lists '{1}', which module '{2}' does not declare; a set lists only its own module's "
+        + "permissions, those its operations require and those it declares with [DeclarePermission]",
+        "Elarion.Abstractions.Authorization",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor InvalidPermissionSet = new(
+        "ELAUTH013",
+        "Permission set is invalid",
+        "Permission set '{0}' is invalid: {1}",
+        "Elarion.Abstractions.Authorization",
+        DiagnosticSeverity.Error,
+        true);
+
+    private static readonly DiagnosticDescriptor PermissionInNoSet = new(
+        "ELAUTH014",
+        "Permission is in none of its module's permission sets",
+        "Permission '{0}' of module '{1}' is in none of the module's permission sets, so a host that grants the "
+        + "module's sets cannot grant it; add it to the set of the task that needs it",
+        "Elarion.Abstractions.Authorization",
+        DiagnosticSeverity.Warning,
+        true);
+
+    private static readonly DiagnosticDescriptor RoleRequiredInModule = new(
+        "ELAUTH015",
+        "Handler in a module requires a role",
+        "Handler '{0}' in module '{1}' requires the role '{2}'; a module does not know the application's roles, so "
+        + "require a permission and let the host grant it, or a permission set holding it, to the role",
+        "Elarion.Abstractions.Authorization",
+        DiagnosticSeverity.Warning,
+        true);
+
+    private static readonly DiagnosticDescriptor PermissionWithColon = new(
+        "ELAUTH016",
+        "Permission name contains a colon",
+        "Permission '{0}' contains a colon, which marks the id of a permission set; rename it",
+        "Elarion.Abstractions.Authorization",
+        DiagnosticSeverity.Error,
+        true);
+
     private static class TrackingNames {
         public const string Permissions = "PermissionCatalogPermissions";
         public const string Roles = "PermissionCatalogRoles";
+        public const string PermissionSets = "PermissionCatalogPermissionSets";
         public const string PerModule = "PermissionCatalogPerModule";
         public const string Static = "PermissionCatalogStatic";
     }
@@ -111,16 +158,26 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
             .Collect()
             .WithTrackingName(TrackingNames.Roles);
 
+        var permissionSets = context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                PermissionDiscovery.PermissionSetAttributeMetadataName,
+                static (node, _) => PermissionDiscovery.IsTypeCarrier(node),
+                static (ctx, _) => PermissionDiscovery.ReadPermissionSets(ctx))
+            .Where(static carrier => carrier is not null)
+            .Select(static (carrier, _) => carrier!)
+            .Collect()
+            .WithTrackingName(TrackingNames.PermissionSets);
+
         var trigger = ModuleProviders.GenerationEnabled(context);
 
         // Runtime catalog: per-module DI registrations wired into ConfigureDefaultServices (current assembly only;
         // referenced assemblies register their own).
-        var perModule = permissions.Combine(roles).Combine(modules).Combine(trigger)
+        var perModule = permissions.Combine(roles).Combine(modules).Combine(permissionSets).Combine(trigger)
             .WithTrackingName(TrackingNames.PerModule);
         context.RegisterSourceOutput(perModule, static (spc, source) => {
-            var (((permissionGuards, roleGuards), moduleList), hasTrigger) = source;
+            var ((((permissionGuards, roleGuards), moduleList), setCarriers), hasTrigger) = source;
             if (hasTrigger)
-                EmitPerModule(spc, permissionGuards, roleGuards, moduleList);
+                EmitPerModule(spc, permissionGuards, roleGuards, moduleList, setCarriers);
         });
 
         // Compile-time ElarionPermissions static: aggregates this assembly's requirements with referenced
@@ -133,12 +190,16 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
         var rootNamespace = ModuleProviders.RootNamespace(context);
 
         var staticInput = permissions.Combine(roles).Combine(modules).Combine(manifests).Combine(rootNamespace)
-            .Combine(trigger)
+            .Combine(permissionSets).Combine(trigger)
             .WithTrackingName(TrackingNames.Static);
         context.RegisterSourceOutput(staticInput, static (spc, source) => {
-            var (((((permissionGuards, roleGuards), moduleList), manifestList), ns), hasTrigger) = source;
-            if (hasTrigger)
-                EmitStatic(spc, permissionGuards, roleGuards, moduleList, manifestList, ns);
+            var ((((((permissionGuards, roleGuards), moduleList), manifestList), ns), setCarriers), hasTrigger) =
+                source;
+            if (!hasTrigger)
+                return;
+
+            EmitStatic(spc, permissionGuards, roleGuards, moduleList, manifestList, ns);
+            EmitPermissionSetsStatic(spc, setCarriers, moduleList, manifestList, ns);
         });
     }
 
@@ -148,7 +209,8 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
         SourceProductionContext spc,
         ImmutableArray<PermissionDiscovery.PermissionGuard> permissions,
         ImmutableArray<PermissionDiscovery.RoleGuard> roles,
-        EquatableArray<ModuleScanner.Module> modules) {
+        EquatableArray<ModuleScanner.Module> modules,
+        ImmutableArray<PermissionDiscovery.PermissionSetCarrier> setCarriers) {
         var modulePermissions = modules.ToDictionary(
             module => module,
             _ => new SortedDictionary<string, PermissionDiscovery.PermissionValue>(StringComparer.Ordinal));
@@ -168,6 +230,9 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
             }
 
             foreach (var value in guard.Values) {
+                if (value.Permission.IndexOf(':') >= 0 && !guard.IsImplicit)
+                    spc.ReportDiagnostic(
+                        DiagnosticInfo.Create(PermissionWithColon, guard.Location, value.Permission).ToDiagnostic());
                 modulePermissions[module][value.Permission] = value;
                 if (guard.Kind == OperationDefaults.Kind.Query)
                     moduleQueries[module].Add(value.Permission);
@@ -183,9 +248,16 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
                 continue;
             }
 
-            foreach (var value in guard.Values)
+            foreach (var value in guard.Values) {
                 moduleRoles[module].Add(value);
+                // A module does not know the application's roles (ADR-0217): it requires permissions, which the host
+                // grants to its roles.
+                spc.ReportDiagnostic(DiagnosticInfo.Create(
+                    RoleRequiredInModule, guard.Location, guard.HandlerFqn, module.Name, value).ToDiagnostic());
+            }
         }
+
+        var moduleSets = CheckPermissionSets(spc, setCarriers, modules, modulePermissions);
 
         foreach (var module in modules.OrderBy(module => module.Name, StringComparer.Ordinal)) {
             var perms = modulePermissions[module];
@@ -193,8 +265,80 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
             if (perms.Count == 0 && roleNames.Count == 0)
                 continue;
 
-            EmitModuleRegistration(spc, module, perms.Values, roleNames, moduleQueries[module], moduleCommands[module]);
+            EmitModuleRegistration(
+                spc, module, perms.Values, roleNames, moduleQueries[module], moduleCommands[module],
+                moduleSets.TryGetValue(module.Name, out var sets) ? sets : []);
         }
+    }
+
+    // The sets each module of this assembly declares, checked against the module's permissions: a set on a type that
+    // declares no module, an invalid name, an empty set or a second set of one name is ELAUTH013, a permission the module
+    // does not declare ELAUTH012, and a permission of a module with sets that no set holds ELAUTH014. A module split
+    // into parts (ADR-0140) is checked against what its declaring assembly sees; a part's permission a set lists is
+    // declared there with [DeclarePermission].
+    private static Dictionary<string, List<PermissionDiscovery.PermissionSetValue>> CheckPermissionSets(
+        SourceProductionContext spc,
+        ImmutableArray<PermissionDiscovery.PermissionSetCarrier> carriers,
+        EquatableArray<ModuleScanner.Module> modules,
+        Dictionary<ModuleScanner.Module, SortedDictionary<string, PermissionDiscovery.PermissionValue>> permissions) {
+        var result = new Dictionary<string, List<PermissionDiscovery.PermissionSetValue>>(StringComparer.Ordinal);
+        foreach (var carrier in carriers.OrderBy(static c => c.TypeName, StringComparer.Ordinal)) {
+            var module = carrier.ModuleName is null
+                ? null
+                : modules.FirstOrDefault(m => !m.IsPart && m.Name == carrier.ModuleName);
+            if (module is null) {
+                foreach (var set in carrier.Sets)
+                    spc.ReportDiagnostic(DiagnosticInfo.Create(
+                        InvalidPermissionSet, set.Location, set.Name,
+                        $"'{carrier.TypeName}' declares no module; declare a set on the class that carries [AppModule]")
+                        .ToDiagnostic());
+                continue;
+            }
+
+            var declared = permissions[module];
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            var valid = new List<PermissionDiscovery.PermissionSetValue>();
+            var covered = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var set in carrier.Sets) {
+                var id = PermissionDiscovery.SetId(module.Name, set.Name);
+                string? problem = null;
+                if (!PermissionDiscovery.IsValidSetName(set.Name))
+                    problem = "its name is not a camel-case identifier (a lowercase letter, then letters and digits)";
+                else if (set.Permissions.IsEmpty)
+                    problem = "it lists no permission";
+                else if (!names.Add(set.Name))
+                    problem = $"module '{module.Name}' declares another set named '{set.Name}'";
+                if (problem is not null) {
+                    spc.ReportDiagnostic(
+                        DiagnosticInfo.Create(InvalidPermissionSet, set.Location, id, problem).ToDiagnostic());
+                    continue;
+                }
+
+                var foreign = false;
+                foreach (var permission in set.Permissions) {
+                    covered.Add(permission);
+                    if (declared.ContainsKey(permission))
+                        continue;
+
+                    foreign = true;
+                    spc.ReportDiagnostic(DiagnosticInfo.Create(
+                        SetListsForeignPermission, set.Location, id, permission, module.Name).ToDiagnostic());
+                }
+
+                if (!foreign)
+                    valid.Add(set);
+            }
+
+            foreach (var permission in declared.Keys)
+                if (!covered.Contains(permission))
+                    spc.ReportDiagnostic(DiagnosticInfo.Create(
+                        PermissionInNoSet, carrier.Location, permission, module.Name).ToDiagnostic());
+
+            if (valid.Count > 0)
+                result[module.Name] = valid;
+        }
+
+        return result;
     }
 
     private static void ReportUnmatched(
@@ -209,7 +353,8 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
         IEnumerable<PermissionDiscovery.PermissionValue> permissions,
         SortedSet<string> roles,
         SortedSet<string> queries,
-        SortedSet<string> commands) {
+        SortedSet<string> commands,
+        IReadOnlyList<PermissionDiscovery.PermissionSetValue> sets) {
         var moduleName = module.Name;
 
         var sb = new StringBuilder();
@@ -245,6 +390,19 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
         sb.AppendLine($"            Roles = {StringArrayLiteral(roles)},");
         sb.AppendLine($"            Queries = {StringArrayLiteral(queries)},");
         sb.AppendLine($"            Commands = {StringArrayLiteral(commands)},");
+        if (sets.Count > 0) {
+            sb.AppendLine($"            PermissionSets = new {PermissionSetEntryFqn}[]");
+            sb.AppendLine("            {");
+            foreach (var set in sets.OrderBy(static set => set.Name, StringComparer.Ordinal)) {
+                var description = set.Description is null ? "null" : Literal(set.Description);
+                var setPermissions = new SortedSet<string>(set.Permissions, StringComparer.Ordinal);
+                sb.AppendLine(
+                    $"                new {PermissionSetEntryFqn} {{ Id = {Literal(PermissionDiscovery.SetId(moduleName, set.Name))}, Module = {Literal(moduleName)}, Name = {Literal(set.Name)}, Label = {Literal(set.Label)}, Description = {description}, Permissions = {StringArrayLiteral(setPermissions)} }},");
+            }
+
+            sb.AppendLine("            },");
+        }
+
         sb.AppendLine("        });");
         sb.AppendLine("        return services;");
         sb.AppendLine("    }");
@@ -358,6 +516,84 @@ public sealed class PermissionCatalogGenerator : IIncrementalGenerator {
         sb.AppendLine("}");
 
         spc.AddSource("ElarionPermissions.g.cs", SourceText.From(sb.ToString(), Encoding.UTF8));
+    }
+
+    // The compile-time ElarionPermissionSets static: one nested class per module with a const id per set, across this
+    // assembly and referenced module assemblies, so a host grants a set by a name that compiles (ADR-0217).
+    private static void EmitPermissionSetsStatic(
+        SourceProductionContext spc,
+        ImmutableArray<PermissionDiscovery.PermissionSetCarrier> carriers,
+        EquatableArray<ModuleScanner.Module> currentModules,
+        ImmutableArray<ManifestReadResult> manifests,
+        string targetNamespace) {
+        var byModule = new SortedDictionary<string, SortedDictionary<string, string>>(StringComparer.Ordinal);
+
+        void Add(string module, string name, string label) {
+            if (!PermissionDiscovery.IsValidSetName(name))
+                return;
+            if (!byModule.TryGetValue(module, out var sets))
+                byModule[module] = sets = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            sets[name] = label;
+        }
+
+        foreach (var carrier in carriers)
+            if (carrier.ModuleName is { } module && currentModules.Any(m => !m.IsPart && m.Name == module))
+                foreach (var set in carrier.Sets.Where(static set => !set.Permissions.IsEmpty))
+                    Add(module, set.Name, set.Label);
+        foreach (var result in manifests)
+        foreach (var set in result.Data.PermissionSets)
+            Add(set.ModuleName, set.Name, set.Label);
+
+        if (byModule.Count == 0)
+            return;
+
+        var sb = new StringBuilder();
+        sb.AppendLine("// <auto-generated/>");
+        sb.AppendLine("// Source: Elarion.Generators.PermissionCatalogGenerator");
+        sb.AppendLine("// Do not edit this file manually.");
+        sb.AppendLine("#nullable enable");
+        sb.AppendLine();
+        if (targetNamespace.Length > 0) {
+            sb.AppendLine($"namespace {targetNamespace};");
+            sb.AppendLine();
+        }
+
+        sb.AppendLine("/// <summary>");
+        sb.AppendLine("/// The ids of the permission sets the application's modules declare ([PermissionSet]), one class per module:");
+        sb.AppendLine("/// grant a set to a role by its id, which the permission checker expands into the set's permissions.");
+        sb.AppendLine("/// </summary>");
+        sb.AppendLine("public static partial class ElarionPermissionSets");
+        sb.AppendLine("{");
+        var all = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var module in byModule) {
+            var className = Pascal(module.Key);
+            if (className.Length == 0 || className is "All" or "ElarionPermissionSets")
+                continue;
+
+            sb.AppendLine();
+            sb.AppendLine($"    /// <summary>The permission sets of the {module.Key} module.</summary>");
+            sb.AppendLine($"    public static class {className}");
+            sb.AppendLine("    {");
+            foreach (var set in module.Value) {
+                var id = PermissionDiscovery.SetId(module.Key, set.Key);
+                all.Add(id);
+                var member = Pascal(set.Key);
+                if (member == className)
+                    continue;
+
+                sb.AppendLine($"        /// <summary>{System.Security.SecurityElement.Escape(set.Value)}</summary>");
+                sb.AppendLine($"        public const string {member} = {Literal(id)};");
+            }
+
+            sb.AppendLine("    }");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("    /// <summary>The ids of every permission set, ordinally sorted.</summary>");
+        sb.AppendLine($"    public static {ReadOnlyListFqn} All {{ get; }} = {StringArrayLiteral(all)};");
+        sb.AppendLine("}");
+
+        spc.AddSource("ElarionPermissionSets.g.cs", SourceText.From(sb.ToString(), Encoding.UTF8));
     }
 
     private static SortedSet<string> Of(IEnumerable<ResolvedPermission> permissions, OperationDefaults.Kind kind) {

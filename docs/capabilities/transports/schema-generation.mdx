@@ -214,7 +214,10 @@ hosted service, which the export does not start, or behind
 ## One module's schema
 
 `--module <name>` exports the schema of one module: its operations, its entry in the capability modules with its
-exposed feature flags, its permissions, the roles its handlers require, its constants, and `"module"` at the top
+exposed feature flags, its permissions, the roles its handlers require, its
+[permission sets](/docs/concepts/authorization#permission-sets) under `capabilities.permissionSets` (id, label,
+description and permissions, so a version that widens one shows as a diff; the generated client leaves them out), its
+constants, and `"module"` at the top
 ([ADR-0162](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0162-an-operation-belongs-to-one-module.md)).
 The client-event topics carry no module and are exported whole. The name is the module's name as declared
 (`Invoicing`), compared exactly. A module with no operation on the wire is refused, so a typo does not write an empty

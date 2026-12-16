@@ -95,9 +95,11 @@ public sealed class ResourceFilterAttribute<TEntity> : Attribute
     /// A permission whose holders see every row <b>of their scope</b> — the "holds <c>contacts.manage</c>, sees all"
     /// rule: for such a caller the grant rules (<see cref="OwnerProperty"/>, <see cref="Shared"/>) are lifted, while the
     /// <see cref="TenantProperty"/> scope still applies (and still fails closed without a tenant claim). Only a filter
-    /// without a tenant rule becomes unrestricted (<see langword="null"/>). Matched against the caller's
-    /// <see cref="PermissionClaimType"/> claims (a permission is <c>"{resource}.{verb}"</c>, as
-    /// <c>[RequirePermission]</c> spells it). <see langword="null"/> grants no bypass.
+    /// without a tenant rule becomes unrestricted (<see langword="null"/>). A caller holds it as
+    /// <c>ICurrentUser.HoldsPermission</c> answers: by the host's grants, with permission sets expanded, or by a
+    /// permission claim, as the default permission checker decides; the inverse lists the claim holders and the members
+    /// of the roles granted it (ADR-0217). A permission is <c>"{resource}.{verb}"</c>, as <c>[RequirePermission]</c>
+    /// spells it. <see langword="null"/> grants no bypass.
     /// </summary>
     /// <remarks>
     /// The bypass is part of this filter, so everything that reads the filter sees it: the list query, and the
@@ -106,12 +108,6 @@ public sealed class ResourceFilterAttribute<TEntity> : Attribute
     /// permission.
     /// </remarks>
     public string? BypassPermission { get; init; }
-
-    /// <summary>
-    /// The claim type <see cref="BypassPermission"/> is read from. Defaults to <c>"permission"</c>, the default of
-    /// <see cref="AuthorizationOptions.PermissionClaimType"/>; set the same value when the host changes it.
-    /// </summary>
-    public string PermissionClaimType { get; init; } = AuthorizationOptions.DefaultPermissionClaimType;
 
     /// <summary>
     /// A role whose members see every row <b>of their scope</b> — <see cref="BypassPermission"/> for hosts whose
