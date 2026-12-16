@@ -128,6 +128,26 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
                     source.Left.Left.Right.Right, source.Left.Right, source.Right, ct))
             .WithTrackingName("ManifestRpcErrorScopes");
 
+        // The client contracts of the HTTP-only endpoints (ADR-0219) are completed by the same stages.
+        var scopedHttpEndpoints = httpEndpoints
+            .Combine(ModuleProviders.CollectModules(context))
+            .Combine(HandlerDecoratorDiscovery.Collect(context)
+                .Combine(ModuleProviders.IsHost(context)))
+            .Combine(context.CompilationProvider)
+            .Combine(ModuleProviders.RootNamespace(context))
+            .Select(static (source, ct) => {
+                var ((((items, modules), (decorators, isHost)), compilation), rootNamespace) = source;
+                var scoped = HttpEndpointEmission.ApplyContractScopes(
+                    items.Where(static item => item.Model is not null).Select(static item => item.Model!).ToEquatableArray(),
+                    modules, decorators, isHost, compilation, rootNamespace, ct);
+                var index = 0;
+                var result = new List<ManifestItem<HttpEndpointEmission.Model>>(items.Length);
+                foreach (var item in items)
+                    result.Add(item.Model is null ? item : item with { Model = scoped[index++] });
+                return result.ToEquatableArray();
+            })
+            .WithTrackingName("ManifestHttpContractScopes");
+
         var resourceFilters = context.SyntaxProvider
             .ForAttributeWithMetadataName(
                 ResourceFilterAttributeMetadataName,
@@ -258,7 +278,7 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
             .Select(static (source, _) => new ModuleModel(source.Left.Left, source.Left.Right, source.Right))
             .WithTrackingName("ManifestModuleModel");
 
-        var output = modules.Combine(moduleEndpointHooks).Combine(httpEndpoints).Combine(scopedRpcMethods)
+        var output = modules.Combine(moduleEndpointHooks).Combine(scopedHttpEndpoints).Combine(scopedRpcMethods)
             .Combine(resourceFilters).Combine(permissions).Combine(roles).Combine(featureVariants)
             .Combine(configurationVariants).Combine(settingContainers).Combine(codeFlags).Combine(backendFlags)
             .Combine(moduleModel).Combine(permissionSets)

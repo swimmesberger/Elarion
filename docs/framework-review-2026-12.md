@@ -173,7 +173,7 @@ as its first open question.
 
 **Write ownership.** Shared data with module-private code ([ADR-0007](decisions/0007-data-is-platform-module-as-plugin.md))
 is an honest choice. Its cost is that any module may write any table. [ADR-0107](decisions/0107-a-shared-entity-names-the-module-that-writes-it.md)
-proposes that a shared entity may name the module that writes it. The change is to make that the checked
+lets a shared entity name the module that writes it (implemented since as an opt-in). The change is to make that the checked
 default: every entity has exactly one writing module, reads stay free. It gives most of what a bounded context
 gives at a small cost, and it makes the graduation path of
 [ADR-0008](decisions/0008-bounded-contexts-and-the-graduation-path.md) a small step.

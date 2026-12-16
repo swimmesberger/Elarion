@@ -74,6 +74,9 @@ public sealed class OperationSchemaGenerationToolTests {
         schema.Should().Contain("\"sample.ping\"").And.Contain("\"other.ping\"");
         // ADR-0161: the prefix the application mapped the operations at, read once its host started.
         schema.Should().Contain("\"prefix\": \"/api\"");
+        // ADR-0219: the HTTP endpoints that are not operations, at the route the application serves them at.
+        schema.Should().Contain("\"sample.download\"").And.Contain("\"route\": \"/files/{id}\"");
+        result.StandardOutput.Should().Contain("(2 operations, 1 HTTP endpoints)");
     }
 
     // ADR-0162: one module's operations, for that module's client.
@@ -144,8 +147,14 @@ public sealed class OperationSchemaGenerationToolTests {
             schemaPath,
             Path.Combine(sampleFolder, "rpc-schema.json"),
             Path.Combine(otherFolder, "rpc-schema.json"));
-        result.StandardOutput.Should().Contain($"{Path.Combine(sampleFolder, "rpc-schema.json")} (1 operations)")
-            .And.Contain($"{schemaPath} (2 operations)");
+        // ADR-0219: a UI package's schema carries its module's HTTP endpoints too, and no other module's.
+        using (var sample = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(sampleFolder, "rpc-schema.json"))))
+            sample.RootElement.TryGetProperty("endpoints", out _).Should().BeTrue();
+        using (var other = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(otherFolder, "rpc-schema.json"))))
+            other.RootElement.TryGetProperty("endpoints", out _).Should().BeFalse();
+        result.StandardOutput.Should().Contain($"{Path.Combine(sampleFolder, "rpc-schema.json")} (1 operations, 1 HTTP endpoints)")
+            .And.Contain($"{Path.Combine(otherFolder, "rpc-schema.json")} (1 operations)")
+            .And.Contain($"{schemaPath} (2 operations, 1 HTTP endpoints)");
     }
 
     [Fact]
@@ -659,8 +668,15 @@ public sealed class OperationSchemaGenerationToolTests {
 
                       // Code between Build and Run runs under the export: the prefix it maps is what the schema says.
                       app.MapElarionOperations("/api");
+                      // What the generated mapping of an [HttpEndpoint] that is not an operation attaches (ADR-0219).
+                      app.MapGroup("/files").MapGet("/{id:int}", () => "file").WithMetadata(new HttpEndpointContract {
+                          Name = "sample.download", Verb = HttpVerb.Get, Route = "/{id:int}", RequestType = typeof(DownloadRequest),
+                          AnswersFile = true, Client = new HandlerClientMetadata { Module = "Sample" },
+                          Members = [new HttpEndpointMember { Member = "Id", Source = HttpMemberSource.Route, Name = "id" }]
+                      });
                       await app.RunAsync();
 
+                      public sealed record DownloadRequest(int Id);
                       public sealed record PingRequest(string Message);
                       public sealed record PingResponse(string Message);
 

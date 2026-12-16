@@ -17,14 +17,15 @@ import {
  *   present in the payload. Plain `z.object` would instead accept the first case whose required keys match and strip
  *   the others' properties.
  * @param uploadInput emit the params form of an `x-elarion-upload` member, which also accepts the `File`/`Blob` the
- *   client uploads before the call, instead of the reference string alone.
+ *   client uploads before the call, instead of the reference string alone. `'reference'` is the params form of a
+ *   client that uploads nothing itself (http-client.ts).
  */
 export function jsonSchemaToZod(
   schema: JsonSchema,
   ctx: SchemaContext,
   indent = 0,
   strictObject = false,
-  uploadInput = false
+  uploadInput: boolean | 'reference' = false
 ): string {
   const {schema: resolved, ctx: resolvedCtx} = resolveSchema(schema, ctx)
   const nullable = isNullable(resolved)
@@ -39,7 +40,7 @@ export function jsonSchemaToZod(
   // Params validate before the upload, so they take the file itself (File extends Blob) or a reference; results
   // carry the reference. Declared limits reject a file before it is uploaded; a reference was checked when it was.
   if (resolved['x-elarion-upload'] === true) {
-    return nullish(uploadInput ? `z.union([${uploadFileSchema(resolved)}, z.string()])` : 'z.string()', nullable)
+    return nullish(uploadInput === true ? `z.union([${uploadFileSchema(resolved)}, z.string()])` : 'z.string()', nullable)
   }
 
   if (resolved.enum) {
@@ -102,7 +103,7 @@ export function jsonSchemaToZod(
         property, childContext(resolvedCtx, `properties.${key}`), indent + 1, false, uploadInput)
       if (!required.has(key)) {
         fieldSchema += '.optional()'
-      } else if (uploadInput && fieldSchema.endsWith(NULLISH)) {
+      } else if (uploadInput !== false && fieldSchema.endsWith(NULLISH)) {
         // A required params member that admits null ([PresenceRequired], ADR-0129) must be sent: null, never left out.
         // Results keep .nullish(): the server omits a null member (WhenWritingNull).
         fieldSchema = `${fieldSchema.slice(0, -NULLISH.length)}.nullable()`

@@ -314,6 +314,19 @@ No parameters.
 
 See [MCP](/docs/capabilities/transports/mcp).
 
+### `[RequestLimits]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** class (a handler)
+- **Triggers:** the largest request body the handler takes. The generated `[HttpEndpoint]` mapping and the operation wire
+  answer a larger one with `413` and `request.too_large` before the handler runs, the error contract contains that code
+  with `RequestTooLargeData`, and the schema exports `maxRequestBytes`. Inherited; the nearest declaration applies.
+
+| Property | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `MaxBytes` | `long` | required | The largest accepted body in bytes. Anything but a positive number is `ELHTTP010`. |
+
+See [The largest request body](/docs/capabilities/transports/http-endpoints#the-largest-request-body).
+
 ### `[HttpEndpoint]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
@@ -335,6 +348,10 @@ Read-only properties:
 | `HasVerb` | `bool` | `false` | Whether `Verb` was set explicitly; when `false` the verb is inferred from the CQRS marker. |
 
 **`HttpVerb`:** `Get`, `Post`, `Put`, `Patch`, `Delete`.
+
+A handler with this attribute and no `[Handler]` is in the exported schema's `endpoints` block, so the generated
+TypeScript client covers it
+([HTTP endpoints that are not operations](/docs/capabilities/transports/typescript-client#http-endpoints-that-are-not-operations)).
 
 A handler responding with `Result<ElarionFile>` (the in-memory small-file payload — content bytes +
 content type + file name, in `Elarion.Abstractions`) is mapped as a **file download** instead of JSON; the
@@ -1191,6 +1208,15 @@ See [Spreadsheets](/docs/capabilities/spreadsheets).
 
 - **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** interface | class
 - **Triggers:** marks a module's published cross-module surface — the stable type other modules may depend on. Use it **sparingly and deliberately**: it is for genuine cross-module *domain* calls, not shared infrastructure (use a port outside the modules) or shared data (use the shared kernel). The owning module keeps the implementation `internal`; other modules inject the contract. `ModuleBoundaryAnalyzer` (`ELMOD002`) is location-based — it allows a `[ModuleContract]` but reports any other cross-module reference to a type placed *inside* another module (an entity, DTO, `[Service]`, handler, or `[EntityConfiguration]`). Types outside every module — the shared kernel and platform ports — are never flagged. Marker only — no parameters.
+
+### `[WrittenBy]`
+
+- **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** class | struct
+- **Triggers:** names the one module that writes a shared-kernel entity; every module still reads it. The build reports a write in another module's code (`ELMOD032`), in code under no module (`ELMOD033`), and an attribute that names no writer (`ELMOD034`). Nothing reads it at run time. A derived entity inherits it. See [One module writes a shared entity](/docs/concepts/solution-structure#one-module-writes-a-shared-entity).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `module` | `string` (ctor) → `Module` | — | The writing module's name, as its `[AppModule]` declares it. |
 
 ### `[ModuleApi]`
 

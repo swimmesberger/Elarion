@@ -94,6 +94,8 @@ export interface RpcMethodSchema {
   // Set by the server exporter for [Idempotent] handlers; the generated client sends an idempotency key (the
   // Idempotency-Key header) with these operations by default.
   idempotent?: boolean
+  /** The largest request body in bytes (`[RequestLimits]`, ADR-0220); omitted when the handler declares none. */
+  maxRequestBytes?: number
   /** The module the operation belongs to; read only to document it, a module schema holds its module's operations. */
   module?: string
   /** What a caller needs, as far as a client can tell; omitted when the handler declares nothing. */
@@ -117,6 +119,36 @@ export interface RpcMethodSchema {
   sortKeys?: RpcSortKeySchema[]
   /** How many keys one sort may combine (the sort map's `MaxLevels`); exported with `sortKeys`. */
   maxSortLevels?: number
+}
+
+/**
+ * One `[HttpEndpoint]` handler that is not an operation (ADR-0219): a route of its own, called with plain HTTP. The
+ * generator emits `http-client.ts` from these.
+ */
+export interface HttpEndpointSchema {
+  verb: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  /** The whole path as the host mapped it, its parameters written `{name}`, `{name?}` and `{*name}`. */
+  route: string
+  params: JsonSchema
+  /** Where each params member travels, by its name; absent when the params are the JSON body as a whole. */
+  bindings?: Record<string, HttpBindingSchema>
+  /** The JSON answer; absent for a file and for a success without a body. */
+  result?: JsonSchema
+  /** Set when a success is a file: its bytes as the body. */
+  file?: boolean
+  module?: string
+  idempotent?: boolean
+  maxRequestBytes?: number
+  errors?: Record<string, RpcErrorSchema>
+  requires?: RpcMethodRequirementsSchema
+  readOnly?: boolean
+  tags?: Record<string, string>
+}
+
+/** Where one params member of an HTTP endpoint travels: `body` is the JSON body itself. */
+export interface HttpBindingSchema {
+  in: 'route' | 'query' | 'header' | 'form' | 'body'
+  name: string
 }
 
 /** One allowed sort key: a bare key sorts in `direction`; `+key`/`-key` force ascending/descending. */
@@ -207,6 +239,8 @@ export interface RpcSchema {
    */
   module?: string
   methods: Record<string, RpcMethodSchema>
+  /** The `[HttpEndpoint]` handlers that are not operations, by client name (ADR-0219); omitted when there is none. */
+  endpoints?: Record<string, HttpEndpointSchema>
   capabilities?: RpcSchemaCapabilities
   /** Client-event topics by name, emitted by the server exporter when the host declares any (ADR-0043). */
   events?: Record<string, RpcEventSchema>
@@ -229,6 +263,8 @@ export interface GenerateRpcClientOptions {
   sessionOperationName?: string
   /** Output filename for the client-event subscription client (default `events-client.ts`; emitted only when the schema declares events). */
   eventsClientFileName?: string
+  /** Output filename for the HTTP endpoint client (default `http-client.ts`; emitted only when the schema has endpoints). */
+  httpClientFileName?: string
   /** Output filename for a module schema's capability vocabulary (default `vocabulary.ts`; emitted only for a module schema). */
   vocabularyFileName?: string
   /**
@@ -274,6 +310,12 @@ export interface GeneratedRpcClientFiles {
    */
   eventsClientFileName?: string
   eventsClientSource?: string
+  /**
+   * The client of the HTTP endpoints that are not operations (ADR-0219). Present only when the schema has an
+   * `endpoints` block; otherwise both fields are `undefined` and every other output stays byte-identical.
+   */
+  httpClientFileName?: string
+  httpClientSource?: string
   /**
    * The capability vocabulary of a module schema (ADR-0200): the module's name, permissions, flags and roles, and
    * `ModuleVocabulary` for a packaged UI module's contribution kit. Present only when the schema names a module

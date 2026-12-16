@@ -12,6 +12,7 @@ interface CliOptions {
   clientFileName?: string
   sessionClientFileName?: string
   eventsClientFileName?: string
+  httpClientFileName?: string
   vocabularyFileName?: string
   frameworkAdapterFileName?: string
   framework?: 'tanstack-start'
@@ -85,6 +86,11 @@ function parseArgs(argv: string[]): CliOptions {
       index += 1
       continue
     }
+    if (arg === '--http-client') {
+      options.httpClientFileName = next
+      index += 1
+      continue
+    }
     if (arg === '--vocabulary') {
       options.vocabularyFileName = next
       index += 1
@@ -137,6 +143,8 @@ Options:
                           emitted only when the schema exposes the elarion.session operation)
   --events-client <file>  Typed client-event subscription client (default: events-client.ts;
                           emitted only when the schema declares an events block)
+  --http-client <file>  Client of the [HttpEndpoint] handlers that are not operations (default: http-client.ts;
+                          emitted only when the schema has an endpoints block)
   --vocabulary <file>   A module's capability vocabulary: module, permission, flag and role names and
                           ModuleVocabulary (default: vocabulary.ts; emitted only for a module schema)
   --framework <name>    Emit an opt-in framework adapter alongside the neutral core client.
@@ -184,6 +192,7 @@ function generateOnce(options: CliOptions): boolean {
     clientFileName: options.clientFileName,
     sessionClientFileName: options.sessionClientFileName,
     eventsClientFileName: options.eventsClientFileName,
+    httpClientFileName: options.httpClientFileName,
     vocabularyFileName: options.vocabularyFileName,
     framework: options.framework,
     importExtension: options.importExtension,
@@ -203,6 +212,10 @@ function generateOnce(options: CliOptions): boolean {
   if (generated.eventsClientFileName !== undefined && generated.eventsClientSource !== undefined) {
     writeFileSync(resolve(outDir, generated.eventsClientFileName), generated.eventsClientSource, 'utf-8')
     extraNotes.push(generated.eventsClientFileName)
+  }
+  if (generated.httpClientFileName !== undefined && generated.httpClientSource !== undefined) {
+    writeFileSync(resolve(outDir, generated.httpClientFileName), generated.httpClientSource, 'utf-8')
+    extraNotes.push(generated.httpClientFileName)
   }
   if (generated.vocabularyFileName !== undefined && generated.vocabularySource !== undefined) {
     writeFileSync(resolve(outDir, generated.vocabularyFileName), generated.vocabularySource, 'utf-8')

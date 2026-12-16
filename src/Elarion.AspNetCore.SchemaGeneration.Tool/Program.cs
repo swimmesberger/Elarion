@@ -51,33 +51,37 @@ internal static class Program {
 
         using var environment = SchemaGenerationEnvironment.Apply(options.EnvironmentName, outputPath);
         using var loader = new ApplicationHostLoader(assemblyPath);
-        var written = new List<(string Path, string Json, int Count)>(1 + uiPackages.Count);
+        var written = new List<(string Path, string Json, int Count, int EndpointCount)>(1 + uiPackages.Count);
         await loader.RunAsync(options.ApplicationArguments, host => {
             var services = host.Services;
+            var httpEndpoints = services.GetService<EndpointDataSource>() is { } mapped ? HttpEndpointContracts.Read(mapped) : [];
             // The vocabulary and the handler types are the host's (OperationSchemaExporter reads them from its
-            // services); the prefix is read here, where the ASP.NET endpoints are known (ADR-0161), and the module
-            // filter is the caller's (ADR-0162).
+            // services); the prefix and the HTTP endpoints are read here, where the ASP.NET endpoints are known
+            // (ADR-0161, ADR-0219), and the module filter is the caller's (ADR-0162).
             var prefix = OperationPrefix(services);
             var schemaJson = OperationSchemaExporter.Generate(services, new OperationSchemaExportOptions {
                 Prefix = prefix,
+                HttpEndpoints = httpEndpoints,
                 Module = options.Module
             });
-            written.Add((outputPath, schemaJson, CountOperations(services, options.Module)));
+            written.Add((outputPath, schemaJson, CountOperations(services, options.Module),
+                CountEndpoints(httpEndpoints, options.Module)));
 
             // Each UI package's module schema comes from the same host, so the application starts once (ADR-0214).
             foreach (var package in uiPackages)
-                written.Add((package.SchemaPath, ModuleSchema(services, prefix, package), CountOperations(services, package.Module)));
+                written.Add((package.SchemaPath, ModuleSchema(services, prefix, httpEndpoints, package),
+                    CountOperations(services, package.Module), CountEndpoints(httpEndpoints, package.Module)));
 
             // A copied UI package was built against its module's schema; the host composes the module as the package
             // carries it, so the two must agree (ADR-0215). Checked before anything is written: a failed check leaves the
             // outputs as they were, and the next build checks again.
             foreach (var package in checkedUiPackages)
-                UiPackageSchemaCheck.Check(package, ModuleSchema(services, prefix, package));
+                UiPackageSchemaCheck.Check(package, ModuleSchema(services, prefix, httpEndpoints, package));
 
             return Task.CompletedTask;
         });
 
-        foreach (var (path, json, _) in written)
+        foreach (var (path, json, _, _) in written)
             await File.WriteAllTextAsync(path, json, new UTF8Encoding(false));
 
         if (fileListPath is not null) {
@@ -87,16 +91,19 @@ internal static class Program {
             await File.WriteAllLinesAsync(fileListPath, written.Select(static file => file.Path), Encoding.UTF8);
         }
 
-        foreach (var (path, _, count) in written)
-            Console.WriteLine($"Elarion operation schema written to {path} ({count} operations)");
+        foreach (var (path, _, count, endpointCount) in written)
+            Console.WriteLine($"Elarion operation schema written to {path} ({count} operations"
+                              + (endpointCount > 0 ? $", {endpointCount} HTTP endpoints)" : ")"));
         foreach (var package in checkedUiPackages)
             Console.WriteLine($"Elarion UI package {package.Folder} matches module {package.Module}");
     }
 
-    private static string ModuleSchema(IServiceProvider services, string? prefix, UiPackage package) {
+    private static string ModuleSchema(IServiceProvider services, string? prefix,
+        IReadOnlyList<HttpEndpointContract> httpEndpoints, UiPackage package) {
         try {
             return OperationSchemaExporter.Generate(services, new OperationSchemaExportOptions {
                 Prefix = prefix,
+                HttpEndpoints = httpEndpoints,
                 Module = package.Module
             });
         }
@@ -109,6 +116,11 @@ internal static class Program {
     private static int CountOperations(IServiceProvider services, string? module) {
         return services.GetRequiredService<HandlerDispatcher>().RoutesFor(Elarion.Abstractions.HandlerTransports.Rpc)
             .Count(route => module is null || route.Client?.Module == module);
+    }
+
+    private static int CountEndpoints(IReadOnlyList<HttpEndpointContract> httpEndpoints, string? module) {
+        return httpEndpoints.Where(endpoint => module is null || endpoint.Client?.Module == module)
+            .DistinctBy(static endpoint => endpoint.Name).Count();
     }
 
     /// <summary>

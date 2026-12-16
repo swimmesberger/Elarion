@@ -39,6 +39,14 @@ public sealed class ElarionManifestGeneratorCacheTests {
                     ValueTask.FromResult<Result<Response>>(new Response("manifest"));
             }
 
+            // Not an operation: its client contract (ADR-0219) runs through the same two stages.
+            [HttpEndpoint("manifest/export")]
+            public sealed class ExportManifest : IHandler<ExportManifest.Query, Result<GetManifest.Response>> {
+                public sealed record Query : IQuery;
+                public ValueTask<Result<GetManifest.Response>> HandleAsync(Query request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<GetManifest.Response>>(new GetManifest.Response("export"));
+            }
+
             public enum ManifestKind { [PermissionResource("manifests")] Manifest }
 
             // A member-scoped permission keeps the root-namespace input of the client metadata stage populated.
@@ -61,6 +69,7 @@ public sealed class ElarionManifestGeneratorCacheTests {
             "ManifestModuleEndpoints",
             "ManifestHttpEndpoints",
             "ManifestRpcMethods",
+            "ManifestHttpContractScopes",
             "ManifestResourceFilters",
             "ManifestPermissions",
             "ManifestRoles",

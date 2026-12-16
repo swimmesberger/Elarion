@@ -52,7 +52,19 @@ internal sealed class OperationEndpoint {
         var services = context.RequestServices;
         var ct = context.RequestAborted;
         try {
-            var request = await ReadRequestAsync(context).ConfigureAwait(false);
+            ElarionRequestLimits.Apply(context);
+            (object? Value, AppError? Refusal) request;
+            try {
+                request = await ReadRequestAsync(context).ConfigureAwait(false);
+            }
+            catch (BadHttpRequestException exception) when (ElarionRequestLimits.IsTooLarge(exception)) {
+                if (await _route.EvaluateGateAsync(services, ct).ConfigureAwait(false) is { } gateDenial)
+                    await ElarionHttpResults.ToProblem(gateDenial).ExecuteAsync(context).ConfigureAwait(false);
+                else
+                    await ElarionRequestLimits.WriteTooLargeAsync(context).ConfigureAwait(false);
+                return;
+            }
+
             if (request.Refusal is { } refusal) {
                 // A caller the operation would refuse anyway does not learn its request's shape: the authentication or
                 // authorization answer comes first.

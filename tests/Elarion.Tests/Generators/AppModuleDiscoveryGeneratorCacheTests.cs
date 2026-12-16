@@ -38,6 +38,15 @@ public sealed class AppModuleDiscoveryGeneratorCacheTests {
                     ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("pong")));
             }
 
+            // Not an operation: its client contract (ADR-0219) runs through the same two stages.
+            public sealed record ExportQuery(int Id) : IQuery;
+
+            [HttpEndpoint("export")]
+            public sealed class ExportHandler : IHandler<ExportQuery, Result<PingResponse>> {
+                public ValueTask<Result<PingResponse>> HandleAsync(ExportQuery request, CancellationToken ct) =>
+                    ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("export")));
+            }
+
             public enum RecordKind { [Elarion.Abstractions.Authorization.PermissionResource("records")] Record }
 
             public sealed record FieldsQuery(RecordKind Kind) : IQuery;
@@ -62,6 +71,7 @@ public sealed class AppModuleDiscoveryGeneratorCacheTests {
             "BootstrapperHttpEndpoints",
             "BootstrapperRpcMethods",
             "BootstrapperRpcErrorScopes",
+            "BootstrapperHttpContractScopes",
             "BootstrapperResourceFilters",
             "BootstrapperSiblings",
             "BootstrapperModuleReads",

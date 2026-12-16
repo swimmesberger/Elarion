@@ -301,6 +301,19 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             })
             .WithTrackingName("BootstrapperRpcErrorScopes");
 
+        // The client contracts of the HTTP-only endpoints (ADR-0219) are completed by the same two stages.
+        var scopedHttpEndpoints = currentHttpEndpoints
+            .Combine(scannedModules)
+            .Combine(decorators)
+            .Combine(context.CompilationProvider)
+            .Combine(rootNamespace)
+            .Select(static (source, ct) => {
+                var ((((endpoints, modules), declarations), compilation), rootNs) = source;
+                return HttpEndpointEmission.ApplyContractScopes(
+                    endpoints, modules, declarations, true, compilation, rootNs, ct);
+            })
+            .WithTrackingName("BootstrapperHttpContractScopes");
+
         // The host-wide decorators (ADR-0146), for the pipeline contributor that wraps the handlers of referenced
         // assemblies, and for the errors those handlers' operations inherit from them.
         var hostPipeline = decorators
@@ -369,7 +382,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         var model = manifestProvider
             .Combine(currentModules)
             .Combine(currentModuleEndpoints)
-            .Combine(currentHttpEndpoints)
+            .Combine(scopedHttpEndpoints)
             .Combine(scopedRpcMethods)
             .Combine(currentResourceFilters)
             .Combine(referencedSiblings)
@@ -722,7 +735,10 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             httpOwners.Add((entry, currentOwner(entry.HandlerNamespace)));
         foreach (var result in manifests)
         foreach (var entry in result.Data.HttpEndpoints)
-            httpOwners.Add((entry, result.Data.OwnerOf(entry.HandlerNamespace)));
+            httpOwners.Add((entry.ClientContract is null
+                    ? entry
+                    : entry with { ClientContract = HostPipelineEmission.WithErrors(entry.ClientContract, hostPipeline) },
+                result.Data.OwnerOf(entry.HandlerNamespace)));
 
         var httpByModule = new Dictionary<string, List<HttpEndpointEmission.Model>>(StringComparer.Ordinal);
         var unmatchedHttp = new List<HttpEndpointEmission.Model>();
@@ -751,6 +767,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
             Bucket(httpByModule, module.ModuleName).Add(entry);
         }
+
+        ReportDuplicateClientNames(httpByModule, unmatchedHttp, diagnostics);
 
         var rpcOwners = new List<(RpcMethodEmission.Model Model, string? Owner)>();
         foreach (var entry in currentRpcMethods)
@@ -825,6 +843,33 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
     private static string HttpEndpointKey(HttpEndpointEmission.Model entry) {
         return string.Join("\u001f", entry.EndpointName, entry.RequestTypeFqn, entry.ResponseTypeFqn, entry.Verb, entry.Route);
+    }
+
+    // The schema names an HTTP-only endpoint like the operation it would be (ADR-0219), so two handler classes of one
+    // module with one name collide there although their routes differ.
+    private static void ReportDuplicateClientNames(
+        Dictionary<string, List<HttpEndpointEmission.Model>> httpByModule,
+        List<HttpEndpointEmission.Model> unmatchedHttp,
+        List<DiagnosticInfo> diagnostics) {
+        var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        void Scan(List<HttpEndpointEmission.Model> entries, string? module) {
+            foreach (var entry in entries) {
+                if (entry.ClientContract is not { } contract)
+                    continue;
+
+                var name = HttpEndpointEmission.ClientName(contract, module);
+                if (seen.TryGetValue(name, out var existing))
+                    diagnostics.Add(DiagnosticInfo.Create(
+                        HttpEndpointEmission.DuplicateClientName, (Location?)null, existing, entry.EndpointName, name));
+                else
+                    seen[name] = entry.EndpointName;
+            }
+        }
+
+        foreach (var pair in httpByModule.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
+            Scan(pair.Value, pair.Key);
+        Scan(unmatchedHttp, null);
     }
 
     private static string RpcMethodKey(RpcMethodEmission.Model entry) {

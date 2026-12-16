@@ -160,8 +160,11 @@ differ only in surface:
 
 ## Generate a typed client
 
-An OpenAPI document works with the whole client-generation ecosystem, so Elarion ships no bespoke HTTP client
-generator — pick the off-the-shelf tool that fits your stack.
+An OpenAPI document works with the whole client-generation ecosystem: for third parties, other languages and the
+endpoints you map yourself, pick the off-the-shelf tool that fits your stack. Your own TypeScript application needs none
+of them for `[HttpEndpoint]` handlers; the
+[generated client](/docs/capabilities/transports/typescript-client#http-endpoints-that-are-not-operations) covers
+those.
 
 <Callout type="info">
 **Recommended: [`@hey-api/openapi-ts`](https://heyapi.dev).** It generates a **discoverable SDK grouped by
