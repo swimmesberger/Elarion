@@ -3,7 +3,7 @@ type: Plan
 title: "Plan 0063: A packaged module's UI package in its NuGet package, and the application's placements"
 description: "How spec 0063 is built: Elarion's build file packs a module's UI package as static web assets, Elarion.AspNetCore's build file copies and removes them in the host, the schema export checks the copies, and the contribution registry applies the application's placements."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-14T18:00:00Z }
-status: draft
+status: stable
 ---
 # Plan 0063: A packaged module's UI package in its NuGet package, and the application's placements
 

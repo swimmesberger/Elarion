@@ -2,11 +2,11 @@
 type: Architecture Decision Record
 title: "ADR-0217: Modules bundle their permissions into permission sets, which the host grants to roles"
 description: "A module declares permission sets, described bundles of its own permissions for one task, with ids of the form module:task that cannot be mistaken for a permission; the host grants sets to roles like permissions; a role stays a name on the principal that Elarion never defines; the permission checker expands sets at run time, union only, no nesting, never in claims; the SQL tier decides by the grants too, so the gate, the filters and their inverse agree; a module's handler that requires a role warns; one word for the bag, renaming role, duties, nesting, sets as claims and default grants rejected."
-status: draft
+status: stable
 ---
 # ADR-0217: Modules bundle their permissions into permission sets, which the host grants to roles
 
-- Status: Proposed
+- Status: Accepted (implemented 2026-12-16)
 - Date: 2026-12-16
 - Related: [ADR-0009](0009-authorization-building-blocks.md) (the authorization building blocks),
   [ADR-0013](0013-resource-and-data-level-authorization.md) and
@@ -15,7 +15,7 @@ status: draft
   [ADR-0141](0141-an-operation-requires-its-own-permission-by-default.md) (the operation permission and the grants),
   [ADR-0172](0172-module-boundaries-are-enforced-by-a-role-per-module.md) (the module role, a PostgreSQL role),
   [ADR-0204](0204-modules-ask-the-people-directory-for-names-and-groups.md) (groups in the people directory)
-- Implemented by: [spec 0064](../../specs/0064-permission-sets.md) (draft)
+- Implemented by: [spec 0064](../../specs/0064-permission-sets.md)
 
 ## Context
 

@@ -353,40 +353,40 @@ _Avoid_: default permission, implicit role, derived verb (`invoices.write`)
 The host's statement of who holds permissions, given to `UseAuthorization` (`GrantAll("admin")`,
 `Grant(role, …)`, `GrantAllToAuthenticated()`, `GrantFromClaims()`). The default permission checker combines the
 grants with the caller's permission claims. A grant names permissions and permission sets, and the SQL tier's
-permission gates decide by it too (ADR-0217, proposed).
+permission gates decide by it too (ADR-0217).
 _Avoid_: role mapping, permission seed (seeding writes claims to a store)
 
 **Permission set**:
 A described bundle of one module's permissions that together let a caller do one task with the module ("Book time",
 `timeTracking:bookTime`). The module's author declares it with `[PermissionSet]`, and its contents follow the module's
 version. The host grants it to roles as it grants a permission; code never checks it. Named after a task, never a
-person (ADR-0217, proposed).
+person (ADR-0217).
 _Avoid_: role (what a person is), module role (the PostgreSQL role), permission group, bundle, duty, policy, scope,
 super-claim, and "set of permissions" for a catalog slice
 
 **Role**:
 A name for what a person is to the organization (`accountant`, `teamLead`), carried on the principal as a role claim
 (`IsInRole`). The identity provider or the user store defines it and its members; Elarion reads it and never defines
-one. The host grants permission sets and permissions to it, and a module never names one (ADR-0217, proposed).
+one. The host grants permission sets and permissions to it, and a module never names one (ADR-0217).
 _Avoid_: group (the people directory's), permission set (the module's), profile, persona
 
 **Effective permissions**:
 The permissions a caller holds: the union of the host's grants to the caller's roles and to every authenticated
 caller, with permission sets expanded, and the caller's permission claims, as the permission checker answers
-(ADR-0217, proposed).
+(ADR-0217).
 _Avoid_: entitlements, rights, granted claims
 
 **Catalog slice**:
 A view of the generated permission catalog that a grant can name: `ElarionPermissions.Queries`, `.Commands`, a
 resource's permissions (`ElarionPermissions.Invoices.Commands`), `ByResource`, `ByVerb`, `ByModule`. It is cut from
-what exists, so it grows with every new operation; a permission set states a task instead (ADR-0217, proposed).
+what exists, so it grows with every new operation; a permission set states a task instead (ADR-0217).
 _Avoid_: permission set, permission group
 
 **Grant snapshot**:
 The committed file, `elarion-grants.json`, that lists the effective permissions of every role a host's grants name and
 of every authenticated caller, sets expanded. `ElarionGrantSnapshot.VerifyAsync` rewrites it and fails when it
-differs, naming what each role gained and lost, so a module update that widens a role is a reviewed diff (ADR-0217,
-proposed).
+differs, naming what each role gained and lost, so a module update that widens a role is a reviewed diff
+(ADR-0217).
 _Avoid_: permission snapshot, role export
 
 **Application call**:

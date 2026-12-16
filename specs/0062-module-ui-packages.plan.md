@@ -3,7 +3,7 @@ type: Plan
 title: "Plan 0062: An application module's UI package"
 description: "How spec 0062 is built: the export tool's UI package option, mount-aware shell navigation, the route factory guard, the vocabulary merge, the Vite plugin's import checks, the UI package template and the Billing sample's migration."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-14T15:00:00Z }
-status: draft
+status: stable
 ---
 # Plan 0062: An application module's UI package
 

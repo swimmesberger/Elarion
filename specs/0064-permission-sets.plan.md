@@ -3,7 +3,7 @@ type: Plan
 title: "Plan for spec 0064: permission sets"
 description: "How permission sets are built: the attribute in Abstractions, discovery and checks in the permission catalog generator, set ids accepted by the grant options and expanded by the default checker, a grant view the SQL tier's permission gates and their inverse read, the schema export, the grant snapshot test, and the documentation."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-16T12:00:00Z }
-status: draft
+status: stable
 ---
 # Plan for spec 0064: permission sets
 

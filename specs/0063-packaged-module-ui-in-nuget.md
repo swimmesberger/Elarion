@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0063: A packaged module's UI package in its NuGet package, and the application's placements"
 description: "A packaged module's NuGet package carries its built UI package as static web assets; a host that references the package copies it into its web application, serves none of it and checks its schema, so one reference brings both halves at one version; and an application places modules' contributions, its sidebar items among them, by contribution id."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-14T18:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0063: A packaged module's UI package in its NuGet package, and the application's placements
 

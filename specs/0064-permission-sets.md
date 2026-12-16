@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0064: modules bundle their permissions into permission sets, which the host grants to roles"
 description: "A module declares permission sets, described bundles of its permissions for one task; the host grants them to roles with the existing grant calls; the permission checker and the SQL tier's permission gates expand them by the running module version; the build checks the sets and warns about a module that requires a role; a host test snapshots each role's effective permissions."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-16T12:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0064: modules bundle their permissions into permission sets, which the host grants to roles
 

@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0062: An application module's UI package"
 description: "An application module keeps its user interface in a UI package inside its folder, calling only its own operations through its own client; Elarion exports each such module's schema in the host's run, links between modules through the owner's mount, guards a route factory's routes, merges vocabularies and refuses imports across modules in the Vite plugin."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-14T15:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0062: An application module's UI package
 
