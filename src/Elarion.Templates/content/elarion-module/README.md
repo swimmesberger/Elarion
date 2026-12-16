@@ -67,4 +67,16 @@ permission the module does not have fails to compile.
 dotnet test
 cd web && npm install && npm run build
 ```
+
+## Packing
+
+The UI package travels in the module's NuGet package, as static web assets: `dotnet pack` takes `web/package.json`
+(with the package's version, without its scripts and development dependencies), `web/rpc-schema.json` and the built
+`web/dist/`. Build `web/` first; a pack without `dist/` fails. An application references the package from its host,
+and the host's build copies the UI package into the web application, which depends on the copy by path.
+
+```bash
+cd web && npm run build && cd ..
+dotnet pack src/Acme.Module --configuration Release
+```
 <!--#endif -->

@@ -1,0 +1,46 @@
+{
+  "name": "@billing/invoicing",
+  "private": true,
+  "version": "0.0.0",
+  "description": "The UI package of the Billing sample's Invoicing application module (ADR-0214 spike): its manifest, route factory, pages, labels and its own generated client.",
+  "type": "module",
+  "elarion": {
+    "module": "Invoicing"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "gen:rpc": "elarion-client-generator --schema rpc-schema.json --out src/generated --source-label \"Invoicing module (rpc-schema.json)\"",
+    "typecheck": "tsc -b",
+    "build": "npm run gen:rpc && tsc -b",
+    "test": "npm run typecheck"
+  },
+  "peerDependencies": {
+    "@billing/clients": "*",
+    "@swimmesberger/elarion-contributions": ">=0.1.0",
+    "@swimmesberger/elarion-ui": ">=0.1.0",
+    "@swimmesberger/elarion-ui-headless": ">=0.1.0",
+    "@tanstack/react-query": ">=5",
+    "@tanstack/react-router": ">=1",
+    "lucide-react": ">=1",
+    "react": ">=19",
+    "zod": ">=4"
+  },
+  "devDependencies": {
+    "@billing/clients": "file:../../Clients/web",
+    "@swimmesberger/elarion-client-generator": "file:../../../../../../src/elarion-client-generator",
+    "@swimmesberger/elarion-contributions": "file:../../../../../../src/elarion-contributions",
+    "@swimmesberger/elarion-ui": "file:../../../../../../src/elarion-ui",
+    "@swimmesberger/elarion-ui-headless": "file:../../../../../../src/elarion-ui-headless",
+    "@tanstack/react-query": "^5.108.6",
+    "@tanstack/react-router": "^1.171.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "lucide-react": "^1.88.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^6.0.3",
+    "zod": "^4.6.7"
+  }
+}

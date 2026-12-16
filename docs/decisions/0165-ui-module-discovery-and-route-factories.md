@@ -8,6 +8,9 @@ status: stable
 # ADR-0165: Packaged UI modules are found by a package.json marker and mounted by a route factory
 
 - Status: Accepted
+- Amended by: [ADR-0214](0214-a-module-is-one-folder-with-its-backend-and-its-ui-package-at-every-stage.md)
+  (proposed): decision 3, the application's own modules are found by their marker too; decision 6, a page gets its
+  params as typed props from its route
 - Date: 2026-12-07
 - Related: [ADR-0032](0032-frontend-contribution-model.md) (manifests discovered, routes registered; its addendum
   on routes), [ADR-0112](0112-elarion-ships-ui-components.md) (the shell contract and its navigation),

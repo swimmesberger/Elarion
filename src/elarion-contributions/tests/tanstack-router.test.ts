@@ -1,4 +1,4 @@
-import {describe, expect, it} from "vitest"
+import {describe, expect, it, vi} from "vitest"
 import {createRootRoute, createRoute, createRouter, type AnyRoute} from "@tanstack/react-router"
 import {
   contribute,
@@ -8,7 +8,7 @@ import {
   defineModule,
   type CapabilityReader,
 } from "../src/index.js"
-import {createRouteGuards, moduleMounts, redirectUnless} from "../src/tanstack-router.js"
+import {createRouteFactoryGuards, createRouteGuards, moduleMounts, redirectUnless} from "../src/tanstack-router.js"
 
 function capabilities(granted: boolean): CapabilityReader {
   return {
@@ -112,5 +112,40 @@ describe("moduleMounts (spec 0050)", () => {
     })
     const registry = createContributionRegistry([manifest], createStaticCapabilities(), {mounts: moduleMounts(router)})
     expect(registry.get(navigation)[0]?.to).toBe("/admin/hours")
+  })
+})
+
+describe("createRouteFactoryGuards (spec 0062)", () => {
+  const {redirectUnless: guardFactory} = createRouteFactoryGuards<{ module: "A"; permission: "a.read" }>()
+
+  it("passes when the snapshot in the router context satisfies the clause (FR-007)", () => {
+    const guard = guardFactory({module: "A", permission: "a.read"}, "/")
+    expect(() => guard({context: {caps: capabilities(true)}})).not.toThrow()
+  })
+
+  it("redirects to the target when the clause fails (FR-007)", () => {
+    const guard = guardFactory({module: "A"}, "/home")
+    let thrown: unknown
+    try {
+      guard({context: {caps: capabilities(false)}})
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBeInstanceOf(Response)
+    expect((thrown as { options: { to: string } }).options.to).toBe("/home")
+  })
+
+  it("fails closed without a snapshot in the router context, and warns once (FR-008)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const guard = guardFactory({}, "/")
+      expect(() => guard({context: {}})).toThrow()
+      expect(() => guard({context: undefined})).toThrow()
+      expect(() => guard({context: {caps: {isModuleEnabled: () => true}}})).toThrow()
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0]?.[0])).toContain("no capability snapshot")
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

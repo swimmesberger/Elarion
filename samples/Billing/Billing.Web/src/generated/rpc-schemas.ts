@@ -103,6 +103,7 @@ export const rpcResultSchemas = {
   "invoices.list": z.object({
     invoices: z.array(z.object({
       id: z.string().uuid(),
+      clientId: z.string().uuid(),
       number: z.string(),
       amountCents: z.number().int(),
       currency: z.string(),

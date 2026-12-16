@@ -6,24 +6,30 @@ namespace Elarion.Abstractions.Authorization;
 /// </summary>
 /// <remarks>
 /// Every operation requires the permission named like it unless it declares otherwise (ADR-0141), so a host says who
-/// holds permissions: <see cref="GrantAll"/> for a role that may do everything, <see cref="Grant"/> with a group of the
-/// generated catalog, <see cref="GrantAllToAuthenticated"/> or <see cref="GrantToAuthenticated"/> for every signed-in
-/// caller, or <see cref="GrantFromClaims"/> when the identity provider issues permission claims. A permission nobody is
-/// granted refuses the call.
+/// holds permissions: <see cref="GrantAll"/> for a role that may do everything, <see cref="Grant"/> with the permission
+/// sets the modules declare or a slice of the generated catalog, <see cref="GrantAllToAuthenticated"/> or
+/// <see cref="GrantToAuthenticated"/> for every signed-in caller, or <see cref="GrantFromClaims"/> when the identity
+/// provider issues permission claims. A permission nobody is granted refuses the call.
+/// <para>
+/// A value with a colon is the id of a permission set (<c>timeTracking:bookTime</c>, ADR-0217): the registered
+/// <see cref="IPermissionGrants"/> expands it into the set's permissions as the running module declares them, and the
+/// host refuses to start when no composed module declares it.
+/// </para>
 /// </remarks>
 /// <example>
 /// <code>
 /// builder.Services.AddElarionAuthorization(grants => grants
 ///     .GrantAll("admin")
+///     .Grant("employee", ElarionPermissionSets.TimeTracking.BookTime)
 ///     .Grant("viewer", ElarionPermissions.Queries)
 ///     .Grant("clerk", ElarionPermissions.Invoices.Commands));
 /// </code>
 /// </example>
-public sealed class AuthorizationOptions {
+public sealed class AuthorizationOptions : IPermissionGrants {
     /// <summary>
-    /// The default of <see cref="PermissionClaimType"/> (<c>"permission"</c>) — the claim type the declarative pieces
-    /// that cannot read these options (<c>[ResourceFilter].PermissionClaimType</c>,
-    /// <see cref="QueryAuthorizers.WhenPermission{TEntity}(string, IQueryAuthorizer{TEntity}, string)"/>) fall back to.
+    /// The default of <see cref="PermissionClaimType"/> (<c>"permission"</c>) — the claim type an
+    /// <c>ICurrentUser</c> that does not know the host's grants reads permissions from
+    /// (<see cref="Identity.ICurrentUser.HoldsPermission"/>'s default), and <see cref="PermissionGrants.None"/>.
     /// </summary>
     public const string DefaultPermissionClaimType = "permission";
 
@@ -83,12 +89,15 @@ public sealed class AuthorizationOptions {
     }
 
     /// <summary>
-    /// Grants <paramref name="permissions"/> to the callers in <paramref name="role"/>. Pass a group of the generated
-    /// catalog to keep the grant one line: <c>ElarionPermissions.Queries</c> ("may read everything"),
-    /// <c>ElarionPermissions.Invoices.Commands</c> ("may write invoices"), <c>ElarionPermissions.ByResource["invoices"]</c>.
+    /// Grants <paramref name="permissions"/> to the callers in <paramref name="role"/>: the permission sets the modules
+    /// declare (<c>ElarionPermissionSets.TimeTracking.BookTime</c>), permissions, or a slice of the generated catalog
+    /// (<c>ElarionPermissions.Queries</c>, "may read everything"; <c>ElarionPermissions.Invoices.Commands</c>, "may write
+    /// invoices"), mixed in one call.
     /// </summary>
     /// <param name="role">The role, compared ordinally with the caller's roles.</param>
-    /// <param name="permissions">The permissions; repeated calls for one role add up.</param>
+    /// <param name="permissions">
+    /// The permissions and permission set ids (a value with a colon); repeated calls for one role add up.
+    /// </param>
     /// <returns>These options, for chaining.</returns>
     public AuthorizationOptions Grant(string role, params IEnumerable<string> permissions) {
         ArgumentException.ThrowIfNullOrEmpty(role);
@@ -112,7 +121,7 @@ public sealed class AuthorizationOptions {
     }
 
     /// <summary>Grants <paramref name="permissions"/> to every authenticated caller.</summary>
-    /// <param name="permissions">The permissions; repeated calls add up.</param>
+    /// <param name="permissions">The permissions and permission set ids (a value with a colon); repeated calls add up.</param>
     /// <returns>These options, for chaining.</returns>
     public AuthorizationOptions GrantToAuthenticated(params IEnumerable<string> permissions) {
         ArgumentNullException.ThrowIfNull(permissions);
@@ -137,9 +146,10 @@ public sealed class AuthorizationOptions {
     }
 
     /// <summary>
-    /// Whether the configured grants give <paramref name="permission"/> to an <b>authenticated</b> caller.
-    /// Claims are not consulted here; the permission checker combines both, and answers <see langword="false"/> for an
-    /// anonymous caller before asking.
+    /// Whether the configured grants give <paramref name="permission"/> to an <b>authenticated</b> caller, as configured:
+    /// a permission set a grant names is not expanded here. The <see cref="IPermissionGrants"/> that
+    /// <c>AddElarionAuthorization</c> registers expands the sets the composed modules declare (ADR-0217); the permission
+    /// checker and the SQL tier read that one. Claims are not consulted here.
     /// </summary>
     /// <param name="permission">The permission, for example <c>"invoices.create"</c>.</param>
     /// <param name="isInRole">Whether the caller is in a role, as <c>ICurrentUser.IsInRole</c> answers it.</param>
@@ -160,4 +170,29 @@ public sealed class AuthorizationOptions {
 
         return false;
     }
+
+    /// <inheritdoc />
+    /// <remarks>As configured: a permission set a grant names is not expanded here.</remarks>
+    public bool IsGrantedToAuthenticated(string permission) {
+        ArgumentNullException.ThrowIfNull(permission);
+        return AuthenticatedHoldsEverything || _authenticatedGrants.Contains(permission);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>As configured: a permission set a grant names is not expanded here.</remarks>
+    public IReadOnlyList<string> RolesGranted(string permission) {
+        ArgumentNullException.ThrowIfNull(permission);
+        var roles = new SortedSet<string>(_rolesHoldingEverything, StringComparer.Ordinal);
+        foreach (var (role, granted) in _roleGrants)
+            if (granted.Contains(permission))
+                roles.Add(role);
+        return [.. roles];
+    }
+
+    // The configured grants, unexpanded, for the registered grants that expand permission sets.
+    internal IReadOnlyCollection<string> RolesHoldingEverything => _rolesHoldingEverything;
+
+    internal IReadOnlyDictionary<string, HashSet<string>> RoleGrants => _roleGrants;
+
+    internal IReadOnlyCollection<string> AuthenticatedGrants => _authenticatedGrants;
 }

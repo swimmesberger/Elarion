@@ -1,0 +1,275 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Elarion operation schema",
+  "prefix": "/rpc",
+  "module": "Clients",
+  "methods": {
+    "clients.create": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The client\u0027s display name.",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "email": {
+            "type": "string",
+            "description": "The client\u0027s billing email address.",
+            "format": "email",
+            "maxLength": 320
+          }
+        },
+        "required": [
+          "name",
+          "email"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number"
+        ]
+      },
+      "module": "Clients",
+      "errors": {
+        "clients.email_taken": {
+          "kind": "conflict",
+          "data": {
+            "type": "object",
+            "properties": {
+              "email": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "email"
+            ]
+          }
+        },
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "clients.create"
+        ]
+      }
+    },
+    "clients.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "name",
+          "email"
+        ]
+      },
+      "module": "Clients",
+      "errors": {
+        "clients.not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "clientId"
+            ]
+          }
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "clients.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "clients.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "clients": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "number": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "email": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "number",
+                "name",
+                "email"
+              ]
+            }
+          }
+        },
+        "required": [
+          "clients"
+        ]
+      },
+      "module": "Clients",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "clients.list"
+        ]
+      },
+      "readOnly": true
+    }
+  },
+  "capabilities": {
+    "modules": {
+      "Clients": {
+        "features": [
+          "bulk-import",
+          "client-portal-v2"
+        ]
+      }
+    },
+    "permissions": [
+      {
+        "permission": "clients.create",
+        "resource": "clients",
+        "verb": "create"
+      },
+      {
+        "permission": "clients.get",
+        "resource": "clients",
+        "verb": "get"
+      },
+      {
+        "permission": "clients.list",
+        "resource": "clients",
+        "verb": "list"
+      }
+    ]
+  }
+}

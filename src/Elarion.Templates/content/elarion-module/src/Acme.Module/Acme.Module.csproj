@@ -1,4 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
+<!--#if (Ui) -->
+  <!-- The static web assets SDK packs the module's UI package into this package, as a Razor class library packs its
+       wwwroot (ADR-0215). -->
+  <Sdk Name="Microsoft.NET.Sdk.StaticWebAssets" />
+<!--#endif -->
 
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
@@ -17,6 +22,15 @@
     <PackageReference Include="Elarion.Sql" Version="0.0.0-elarion" />
   </ItemGroup>
 
+<!--#if (Ui) -->
+  <!-- The module's UI package travels in this package: dotnet pack takes its package.json (with this package's version),
+       its rpc-schema.json and its built dist/, so an application references both halves of the module at one version
+       with one reference. Build web/ (npm run build) before packing. -->
+  <ItemGroup>
+    <ElarionUiPackage Include="../../web/package.json" />
+  </ItemGroup>
+
+<!--#endif -->
   <!-- The module's migration scripts, embedded under the module's namespace (Acme.Module.Migrations.*): its migration
        stream, with its own version sequence and its own history in its schema. -->
   <ItemGroup>

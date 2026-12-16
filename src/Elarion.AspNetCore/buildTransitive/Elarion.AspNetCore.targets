@@ -1,0 +1,88 @@
+<Project>
+  <!-- A module referenced as a package brings its UI package as static web assets under elarion-ui/ (ADR-0215;
+       Elarion's build file packs them). In a web host this file does two things with them:
+
+         - It copies each package's UI package to $(ElarionUiPackagesDirectory)<PackageId>/, when the host names that
+           folder; it lies inside the web application, which depends on the copy by path
+           ("@acme/time-tracking": "file:.elarion/ui-packages/Acme.TimeTracking"), so the copy resolves React, the router
+           and Elarion's npm packages from the web application's node_modules. The folder is the build's: files of a
+           package that is no longer referenced are deleted. A module referenced as a project is not copied: its UI
+           package is a member of the npm workspace (ADR-0214).
+         - It removes them from the host's static web assets, so the host neither serves them under /_content/ nor
+           publishes them. They are build input of the web application, not content of the host.
+
+       `dotnet msbuild -restore -t:ElarionUiPackages` copies without building, for a pipeline that builds the web
+       application first. -->
+  <PropertyGroup>
+    <_ElarionUiPackagesOwner>.elarion-ui-packages</_ElarionUiPackagesOwner>
+    <!-- The schema export reads the copies (ElarionCopiedUiPackage) also when it runs on its own. -->
+    <_ElarionResolveUiPackagesDependsOn>$(_ElarionResolveUiPackagesDependsOn);ElarionUiPackages</_ElarionResolveUiPackagesDependsOn>
+  </PropertyGroup>
+
+  <Target Name="_ElarionTakeUiPackageAssets"
+          AfterTargets="ResolveCoreStaticWebAssets"
+          DependsOnTargets="ResolveCoreStaticWebAssets"
+          Condition="'$(UsingMicrosoftNETSdkStaticWebAssets)' == 'true'">
+    <ItemGroup>
+      <_ElarionUiPackageAsset Include="@(StaticWebAsset)"
+                              Condition="'%(StaticWebAsset.SourceType)' != 'Discovered' and '%(StaticWebAsset.SourceType)' != 'Computed' and $([System.String]::Copy('%(StaticWebAsset.RelativePath)').StartsWith('elarion-ui/'))"/>
+      <_ElarionUiPackageEndpoint Include="@(StaticWebAssetEndpoint)"
+                                 Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(StaticWebAssetEndpoint.Identity)', '^_content/[^/]+/elarion-ui/'))"/>
+      <StaticWebAsset Remove="@(_ElarionUiPackageAsset)"/>
+      <StaticWebAssetEndpoint Remove="@(_ElarionUiPackageEndpoint)"/>
+    </ItemGroup>
+  </Target>
+
+  <Target Name="ElarionUiPackages"
+          AfterTargets="_ElarionTakeUiPackageAssets"
+          DependsOnTargets="_ElarionTakeUiPackageAssets"
+          Condition="'$(UsingMicrosoftNETSdkStaticWebAssets)' == 'true' and '$(ElarionUiPackagesDirectory)' != ''">
+    <PropertyGroup>
+      <_ElarionUiPackagesDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(ElarionUiPackagesDirectory)'))</_ElarionUiPackagesDirectory>
+      <_ElarionUiPackagesOwnerFile>$(_ElarionUiPackagesDirectory)$(_ElarionUiPackagesOwner)</_ElarionUiPackagesOwnerFile>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <!-- Only the packages' own assets: a referenced project's UI package stays a workspace member. A package keeps
+           its files below staticwebassets/elarion-ui/, its content root and the eleven characters of that folder. -->
+      <_ElarionUiPackageCopy Include="@(_ElarionUiPackageAsset)" Condition="'%(_ElarionUiPackageAsset.SourceType)' == 'Package' and '%(_ElarionUiPackageAsset.AssetRole)' == 'Primary'">
+        <Destination>$(_ElarionUiPackagesDirectory)%(SourceId)$([System.IO.Path]::DirectorySeparatorChar)$([MSBuild]::MakeRelative('%(ContentRoot)', '%(Identity)').Substring(11))</Destination>
+      </_ElarionUiPackageCopy>
+      <_ElarionUiPackagesExisting Include="$(_ElarionUiPackagesDirectory)**" Exclude="$(_ElarionUiPackagesOwnerFile)"/>
+    </ItemGroup>
+
+    <Error Condition="'@(_ElarionUiPackagesExisting)' != '' and !Exists('$(_ElarionUiPackagesOwnerFile)')"
+           Text="ElarionUiPackagesDirectory is '$(_ElarionUiPackagesDirectory)', which holds files the build did not copy. The build replaces what is in that folder: name a folder of its own, such as the web application's .elarion/ui-packages/."/>
+
+    <ItemGroup>
+      <_ElarionUiPackagesStale Include="@(_ElarionUiPackagesExisting)" Exclude="@(_ElarionUiPackageCopy->'%(Destination)')"/>
+    </ItemGroup>
+    <Delete Files="@(_ElarionUiPackagesStale)"/>
+
+    <MakeDir Directories="$(_ElarionUiPackagesDirectory)"/>
+    <WriteLinesToFile File="$(_ElarionUiPackagesOwnerFile)"
+                      Lines="The UI packages of the modules $(MSBuildProjectName) references as packages, copied by its build (ADR-0215). The build replaces everything in this folder."
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true"/>
+    <Copy SourceFiles="@(_ElarionUiPackageCopy)"
+          DestinationFiles="@(_ElarionUiPackageCopy->'%(Destination)')"
+          SkipUnchangedFiles="true">
+      <Output TaskParameter="CopiedFiles" ItemName="_ElarionUiPackagesCopied"/>
+    </Copy>
+
+    <!-- The schema export checks each copied package against the host's operations (Elarion.AspNetCore.SchemaGeneration):
+         it reads the folders from this item, and reruns when a copy changed. -->
+    <ItemGroup>
+      <ElarionCopiedUiPackage Include="@(_ElarionUiPackageCopy->'$(_ElarionUiPackagesDirectory)%(SourceId)')"/>
+    </ItemGroup>
+    <RemoveDuplicates Inputs="@(ElarionCopiedUiPackage)">
+      <Output TaskParameter="Filtered" ItemName="_ElarionCopiedUiPackageDistinct"/>
+    </RemoveDuplicates>
+    <ItemGroup>
+      <ElarionCopiedUiPackage Remove="@(ElarionCopiedUiPackage)"/>
+      <ElarionCopiedUiPackage Include="@(_ElarionCopiedUiPackageDistinct)"/>
+    </ItemGroup>
+    <Touch Files="$(IntermediateOutputPath)elarion-ui-packages.copied" AlwaysCreate="true" Condition="'@(_ElarionUiPackagesCopied)' != ''"/>
+    <Message Importance="high" Condition="'@(_ElarionUiPackagesCopied)' != ''" Text="ElarionUiPackages: copied @(ElarionCopiedUiPackage->'%(Filename)%(Extension)', ', ') to $(_ElarionUiPackagesDirectory)"/>
+  </Target>
+</Project>

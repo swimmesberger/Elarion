@@ -17,26 +17,27 @@ namespace Elarion.Abstractions.Authorization;
 /// </code>
 /// </example>
 public static class PrincipalDirectoryExtensions {
-    /// <summary>The principals holding <paramref name="permission"/>, directly or through a role, each once.</summary>
+    /// <summary>
+    /// The principals holding <paramref name="permission"/>, each once: those holding it as a permission claim, directly
+    /// or through a role's claims, and the members of every role the host's grants give it to, with permission sets
+    /// expanded (<see cref="IPrincipalDirectory{TKey}.Grants"/>, ADR-0217) — whom the default permission checker lets
+    /// call an operation that requires it.
+    /// </summary>
     /// <param name="directory">The principal directory.</param>
     /// <param name="permission">The permission, as <c>[RequirePermission]</c> spells it (<c>"{resource}.{verb}"</c>).</param>
-    /// <param name="claimType">
-    /// The claim type permissions are stored under. Defaults to
-    /// <see cref="AuthorizationOptions.DefaultPermissionClaimType"/>; pass the host's
-    /// <see cref="AuthorizationOptions.PermissionClaimType"/> when it changes it.
-    /// </param>
     /// <typeparam name="TKey">The principal id type.</typeparam>
-    public static IQueryable<TKey> HoldersOf<TKey>(
-        this IPrincipalDirectory<TKey> directory,
-        string permission,
-        string claimType = AuthorizationOptions.DefaultPermissionClaimType)
+    /// <exception cref="NotSupportedException">
+    /// The grants give the permission to every authenticated caller, so every principal holds it; the directory lists
+    /// no principals of its own. Filter the candidates without asking who holds it.
+    /// </exception>
+    public static IQueryable<TKey> HoldersOf<TKey>(this IPrincipalDirectory<TKey> directory, string permission)
         where TKey : notnull {
         ArgumentNullException.ThrowIfNull(directory);
         ArgumentException.ThrowIfNullOrEmpty(permission);
-        ArgumentException.ThrowIfNullOrEmpty(claimType);
-        return directory.Claims
-            .Where(claim => claim.Type == claimType && claim.Value == permission)
-            .Select(claim => claim.PrincipalId)
+        return (HoldersOrEveryone(directory, permission)
+                ?? throw new NotSupportedException(
+                    $"Every authenticated caller is granted '{permission}', so every principal holds it; filter the "
+                    + "candidates without asking who holds it."))
             .Distinct();
     }
 
@@ -52,5 +53,26 @@ public static class PrincipalDirectoryExtensions {
             .Where(membership => membership.Role == role)
             .Select(membership => membership.PrincipalId)
             .Distinct();
+    }
+
+    // The holders of a permission as a query, or null when the grants give it to every authenticated caller (then every
+    // principal holds it). Shared by HoldersOf and the inverse of QueryAuthorizers.WhenPermission, so both agree.
+    internal static IQueryable<TKey>? HoldersOrEveryone<TKey>(IPrincipalDirectory<TKey> directory, string permission)
+        where TKey : notnull {
+        var grants = directory.Grants;
+        if (grants.IsGrantedToAuthenticated(permission)) return null;
+
+        var claimType = grants.PermissionClaimType;
+        var holders = directory.Claims
+            .Where(claim => claim.Type == claimType && claim.Value == permission)
+            .Select(claim => claim.PrincipalId);
+        var roles = grants.RolesGranted(permission).ToArray();
+        if (roles.Length == 0) return holders;
+
+        // Enumerable.Contains, spelled out: an array's Contains binds to the span overload in an expression tree, which
+        // a query provider cannot translate.
+        return holders.Concat(directory.Roles
+            .Where(membership => Enumerable.Contains(roles, membership.Role))
+            .Select(membership => membership.PrincipalId));
     }
 }

@@ -208,6 +208,17 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
             .Select(static (guards, _) => guards.ToEquatableArray())
             .WithTrackingName("ManifestRoles");
 
+        var permissionSets = context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                PermissionDiscovery.PermissionSetAttributeMetadataName,
+                static (node, _) => PermissionDiscovery.IsTypeCarrier(node),
+                static (ctx, _) => PermissionDiscovery.ReadPermissionSets(ctx))
+            .Where(static carrier => carrier is not null)
+            .Select(static (carrier, _) => carrier!)
+            .Collect()
+            .Select(static (carriers, _) => carriers.ToEquatableArray())
+            .WithTrackingName("ManifestPermissionSets");
+
         var featureVariants = context.SyntaxProvider
             .ForAttributeWithMetadataName(
                 VariantDiscovery.FeatureVariantAttributeMetadataName,
@@ -270,18 +281,18 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         var output = modules.Combine(moduleEndpointHooks).Combine(scopedHttpEndpoints).Combine(scopedRpcMethods)
             .Combine(resourceFilters).Combine(permissions).Combine(roles).Combine(featureVariants)
             .Combine(configurationVariants).Combine(settingContainers).Combine(codeFlags).Combine(backendFlags)
-            .Combine(moduleModel)
+            .Combine(moduleModel).Combine(permissionSets)
             .Select(static (source, ct) => {
-                var ((((((((((((moduleEntries, moduleEndpointsItems), httpEndpointEntries), rpcMethodEntries),
+                var (((((((((((((moduleEntries, moduleEndpointsItems), httpEndpointEntries), rpcMethodEntries),
                     resourceFilterEntries), permissionGuards), roleGuards), featureVariantGroups),
                     configurationVariantGroups), settingContainerEntries), codeFlagGroups), backendFlagGroups),
-                    model) = source;
+                    model), permissionSetCarriers) = source;
                 ct.ThrowIfCancellationRequested();
                 return BuildManifestOutput(
                     moduleEntries, moduleEndpointsItems, httpEndpointEntries, rpcMethodEntries,
                     resourceFilterEntries, permissionGuards, roleGuards,
                     featureVariantGroups, configurationVariantGroups, settingContainerEntries, codeFlagGroups,
-                    backendFlagGroups, model);
+                    backendFlagGroups, model, permissionSetCarriers);
             })
             .WithTrackingName("Manifest");
 
@@ -380,7 +391,8 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
         EquatableArray<ElarionManifest.SettingContainer> settingContainerEntries,
         EquatableArray<EquatableArray<FeatureFlagDiscovery.Declaration>> codeFlagGroups,
         EquatableArray<EquatableArray<FeatureFlagDiscovery.Declaration>> backendFlagGroups,
-        ModuleModel model) {
+        ModuleModel model,
+        EquatableArray<PermissionDiscovery.PermissionSetCarrier> permissionSetCarriers) {
         var diagnostics = new List<DiagnosticInfo>();
         ReportConflictingRoles(model.Roles, moduleEntries, diagnostics);
         foreach (var item in moduleEndpointsItems)
@@ -473,9 +485,23 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
             .ThenBy(static f => f.IsCode)
             .ToArray();
 
+        // A set of a module declaration, each module and name once; the catalog generator reports the invalid ones, and
+        // a set of a type that declares no module is not published.
+        var permissionSetEntries = permissionSetCarriers
+            .Where(static carrier => carrier.ModuleName is not null)
+            .SelectMany(static carrier => carrier.Sets.Select(set => new ElarionManifest.PermissionSet(
+                carrier.ModuleName!, set.Name, set.Label, set.Description,
+                set.Permissions.Distinct().OrderBy(static p => p, StringComparer.Ordinal).ToEquatableArray())))
+            .GroupBy(static set => (set.ModuleName, set.Name))
+            .Select(static group => group.First())
+            .OrderBy(static set => set.ModuleName, StringComparer.Ordinal)
+            .ThenBy(static set => set.Name, StringComparer.Ordinal)
+            .ToArray();
+
         if (modulePart is null && modules.Count == 0 && moduleEndpointHooks.Length == 0 && httpEndpoints.Length == 0
             && rpcMethods.Length == 0 && resourceFilters.IsEmpty && permissions.Length == 0 && roles.Length == 0
-            && variants.Length == 0 && settingContainerEntries.IsEmpty && featureFlags.Length == 0)
+            && variants.Length == 0 && settingContainerEntries.IsEmpty && featureFlags.Length == 0
+            && permissionSetEntries.Length == 0)
             return new ManifestOutput(null, diagnostics.ToEquatableArray());
 
         var sb = new StringBuilder();
@@ -529,6 +555,9 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
 
         foreach (var role in roles)
             AppendAssemblyMetadata(sb, ElarionManifest.RoleKey, ElarionManifest.EncodeRole(role));
+
+        foreach (var set in permissionSetEntries)
+            AppendAssemblyMetadata(sb, ElarionManifest.PermissionSetKey, ElarionManifest.EncodePermissionSet(set));
 
         foreach (var variant in variants)
             AppendAssemblyMetadata(sb, ElarionManifest.VariantKey, ElarionManifest.EncodeVariant(variant));

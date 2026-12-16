@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 
 namespace Elarion.Identity;
@@ -27,7 +28,13 @@ namespace Elarion.Identity;
 /// unauthenticated caller.
 /// </para>
 /// </remarks>
-public sealed class ClaimsPrincipalCurrentUser(ClaimsCurrentUserOptions options) : ICurrentUser {
+/// <param name="options">How the principal's claims map to the user id, the e-mail and the roles.</param>
+/// <param name="grants">
+/// The host's permission grants, which <see cref="HoldsPermission"/> answers from with the permission claims; without
+/// them (no authorization registered) a caller holds what its claims name.
+/// </param>
+public sealed class ClaimsPrincipalCurrentUser(ClaimsCurrentUserOptions options, IPermissionGrants? grants = null)
+    : ICurrentUser {
     private static readonly ClaimsPrincipal AnonymousPrincipal = new(new ClaimsIdentity());
 
     private ClaimsPrincipal? _principal;
@@ -68,6 +75,11 @@ public sealed class ClaimsPrincipalCurrentUser(ClaimsCurrentUserOptions options)
         }
 
         return false;
+    }
+
+    /// <inheritdoc />
+    public bool HoldsPermission(string permission) {
+        return (grants ?? PermissionGrants.None).Holds(this, permission);
     }
 
     /// <inheritdoc />

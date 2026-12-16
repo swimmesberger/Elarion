@@ -1,0 +1,33 @@
+{
+  "authenticated": [],
+  "roles": {
+    "admin": [
+      "clients.create",
+      "clients.get",
+      "clients.list",
+      "invoices.clientDunning",
+      "invoices.create",
+      "invoices.list",
+      "invoices.sendStatus",
+      "invoices.unbilledTime",
+      "timeTracking.addTask",
+      "timeTracking.book",
+      "timeTracking.listEntries",
+      "timeTracking.listTasks",
+      "timeTracking.searchTargets"
+    ],
+    "employee": [
+      "timeTracking.book",
+      "timeTracking.listEntries",
+      "timeTracking.listTasks",
+      "timeTracking.searchTargets"
+    ],
+    "lead": [
+      "timeTracking.addTask",
+      "timeTracking.book",
+      "timeTracking.listEntries",
+      "timeTracking.listTasks",
+      "timeTracking.searchTargets"
+    ]
+  }
+}

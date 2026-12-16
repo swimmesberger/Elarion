@@ -15,8 +15,7 @@ an application references the packages; inside the sample they build from source
 | `src/Acme.TimeTracking.Contract` | The contract assembly (`[assembly: ModuleContracts("TimeTracking")]`): the requests and responses, the declared errors, the `TimeBooked` integration event, and the `[RequiredPort]` `IBookingTargets`, the one thing the application must implement. It depends on `Elarion.Abstractions` alone. |
 | `src/Acme.TimeTracking` | The implementation: the module class, its handlers on the SQL tier, its migration stream in schema `time_tracking`, and its JSON context. Only the module class is public. |
 | `tests/Acme.TimeTracking.Tests` | The install tests: a reference host composes the module with a stub port and checks that it migrates in its own stream, books, lists, refuses what it must, and that a host without the port refuses to start. |
-| `rpc-schema.json` | The module's operations alone (`--module TimeTracking`), the input of the UI package's client. |
-| `web/` | The UI package `@acme/time-tracking`: its manifest, its route factory, its pages, the book-time sheet, its labels and its own generated client. |
+| `web/` | The UI package `@acme/time-tracking`: its manifest, its route factory, its pages, the book-time sheet, its labels, and `rpc-schema.json`, the module's operations alone, from which the build generates its own client. |
 
 ## The backend
 
@@ -46,6 +45,11 @@ finds it among an application's dependencies and serves its manifest. It exports
 - `labels`: its texts in the `timeTracking.*` namespace, for the application to merge and override;
 - `BookTimeSheet`: the sheet that books time, which an application's page may open for a target it shows.
 
+It travels in the module's NuGet package: `Acme.TimeTracking.csproj` declares the static web assets SDK and names
+`web/package.json` as its `ElarionUiPackage`, so `dotnet pack` (after `npm run build`) takes `package.json`,
+`rpc-schema.json` and `dist/` into `staticwebassets/elarion-ui/`, and an application's host copies them into its web
+application (ADR-0215). Its navigation item is `time-tracking.time`, the id an application places it by (ADR-0216).
+
 It calls only its own operations, through a client generated from `rpc-schema.json` and bound to the shell's transport.
 It imports nothing from an application and styles only with design tokens, so it takes each application's look. React,
 the router, TanStack Query, `lucide-react`, `zod` and the Elarion UI packages are peers: the application supplies them.
@@ -71,7 +75,7 @@ After a change to an operation, regenerate the module's schema and client:
 dotnet build samples/Billing/Billing.Api
 dotnet run --project src/Elarion.AspNetCore.SchemaGeneration.Tool -- \
   --assembly samples/Billing/Billing.Api/bin/Debug/net11.0/Billing.Api.dll \
-  --output samples/Billing/suite/time-tracking/rpc-schema.json --module TimeTracking
+  --output samples/Billing/rpc-schema.json --ui-package samples/Billing/suite/time-tracking/web
 npm --prefix samples/Billing/suite/time-tracking/web run gen:rpc
 ```
 

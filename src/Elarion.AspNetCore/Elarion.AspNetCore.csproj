@@ -17,4 +17,9 @@
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
   </ItemGroup>
 
+  <!-- The build file that copies a packaged module's UI package into the web application and keeps it out of the host's
+       static web assets (ADR-0215). -->
+  <ItemGroup>
+    <None Include="buildTransitive/Elarion.AspNetCore.targets" Pack="true" PackagePath="buildTransitive/"/>
+  </ItemGroup>
 </Project>

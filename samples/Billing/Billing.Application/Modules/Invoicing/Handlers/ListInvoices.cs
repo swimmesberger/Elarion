@@ -17,6 +17,7 @@ public sealed partial class ListInvoices(ISqlSession db, ICurrentUser user)
 
     public sealed record Item(
         Guid Id,
+        Guid ClientId,
         string Number,
         long AmountCents,
         string Currency,
@@ -29,7 +30,7 @@ public sealed partial class ListInvoices(ISqlSession db, ICurrentUser user)
         var invoices = await OfOwnerAsync(db, user.UserId, ct);
 
         return new Response(invoices.ConvertAll(i => new Item(
-            i.Id, i.Number, i.AmountCents, i.Currency, i.Status.ToString(), i.DueDate)));
+            i.Id, i.ClientId, i.Number, i.AmountCents, i.Currency, i.Status.ToString(), i.DueDate)));
     }
 
     [SqlQuery("""

@@ -120,7 +120,6 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
         string? resourceTypeName = null;
         var idProperty = "Id";
         string? bypassPermission = null;
-        var permissionClaimType = "permission";
         string? bypassRole = null;
         foreach (var argument in ctx.Attributes[0].NamedArguments)
             switch (argument.Key) {
@@ -146,11 +145,6 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
                     break;
                 case "BypassPermission":
                     if (argument.Value.Value is string bypass && bypass.Length > 0) bypassPermission = bypass;
-
-                    break;
-                case "PermissionClaimType":
-                    if (argument.Value.Value is string permissionClaim && permissionClaim.Length > 0)
-                        permissionClaimType = permissionClaim;
 
                     break;
                 case "BypassRole":
@@ -204,7 +198,6 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
             idParseKind ?? string.Empty,
             diagnostics.ToImmutable(),
             bypassPermission,
-            permissionClaimType,
             bypassRole);
     }
 
@@ -472,9 +465,21 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
         if (owner is not null) terms.Add($"__e.{owner.PropertyName} == __p");
 
         if (target.BypassPermission is not null) {
+            // The holders of the bypass permission as the forward filter's HoldsPermission sees them: its claim holders
+            // and the members of the roles the host's grants give it to (ADR-0217); every principal when every
+            // authenticated caller is granted it.
+            sb.AppendLine("        var __permissionGrants = directory.Grants;");
             sb.AppendLine(
-                $"        var __bypassPermission = {QueryableType}.Select({QueryableType}.Where(directory.Claims, __c => __c.Type == {Literal(target.PermissionClaimType)} && __c.Value == {Literal(target.BypassPermission)}), __c => __c.PrincipalId);");
-            terms.Add($"{QueryableType}.Contains(__bypassPermission, __p)");
+                $"        var __bypassEveryone = __permissionGrants.IsGrantedToAuthenticated({Literal(target.BypassPermission)});");
+            sb.AppendLine("        var __bypassClaimType = __permissionGrants.PermissionClaimType;");
+            sb.AppendLine(
+                $"        var __bypassRoles = global::System.Linq.Enumerable.ToArray(__permissionGrants.RolesGranted({Literal(target.BypassPermission)}));");
+            sb.AppendLine(
+                $"        var __bypassPermission = {QueryableType}.Select({QueryableType}.Where(directory.Claims, __c => __c.Type == __bypassClaimType && __c.Value == {Literal(target.BypassPermission)}), __c => __c.PrincipalId);");
+            sb.AppendLine(
+                $"        var __bypassPermissionRoles = {QueryableType}.Select({QueryableType}.Where(directory.Roles, __r => global::System.Linq.Enumerable.Contains(__bypassRoles, __r.Role)), __r => __r.PrincipalId);");
+            terms.Add(
+                $"__bypassEveryone || {QueryableType}.Contains(__bypassPermission, __p) || {QueryableType}.Contains(__bypassPermissionRoles, __p)");
         }
 
         if (target.BypassRole is not null) {
@@ -547,8 +552,7 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
     private static void EmitBypass(StringBuilder sb, ResourceFilterTarget target, List<string> scopeTerms) {
         var conditions = new List<string>();
         if (target.BypassPermission is not null)
-            conditions.Add(
-                $"user.HasClaim({Literal(target.PermissionClaimType)}, {Literal(target.BypassPermission)})");
+            conditions.Add($"user.HoldsPermission({Literal(target.BypassPermission)})");
         if (target.BypassRole is not null)
             conditions.Add($"user.IsInRole({Literal(target.BypassRole)})");
         if (conditions.Count == 0) return;
@@ -627,7 +631,6 @@ public sealed class ResourceFilterGenerator : IIncrementalGenerator {
         string IdParseKind,
         EquatableArray<DiagnosticModel> Diagnostics,
         string? BypassPermission,
-        string PermissionClaimType,
         string? BypassRole);
 
     private sealed record DiagnosticModel(

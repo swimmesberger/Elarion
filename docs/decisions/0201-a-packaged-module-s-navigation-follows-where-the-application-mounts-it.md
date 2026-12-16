@@ -8,6 +8,8 @@ status: stable
 # ADR-0201: A packaged module's navigation follows where the application mounts it
 
 - Status: Accepted
+- Amended by: [ADR-0214](0214-a-module-is-one-folder-with-its-backend-and-its-ui-package-at-every-stage.md)
+  (proposed): decision 5, the shell contract's navigation resolves a link into a module against its mount
 - Date: 2026-12-12
 - Amends: [ADR-0165](0165-ui-module-discovery-and-route-factories.md) (its consequence "a module's navigation items
   name its default path" and its rejected alternative "navigation items that follow the mount path")

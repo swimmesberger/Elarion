@@ -130,6 +130,11 @@
  ELAUTH008  | Elarion.Abstractions.Authorization | Error    | [RequirePermissionFor] member is not an enum
  ELAUTH009  | Elarion.Abstractions.Authorization | Error    | Enum value has no permission resource
  ELAUTH010  | Elarion.Abstractions.Authorization | Error    | [RequirePermissionFor] argument cannot be read
+ ELAUTH012  | Elarion.Abstractions.Authorization | Error    | Permission set lists a permission its module does not declare
+ ELAUTH013  | Elarion.Abstractions.Authorization | Error    | Permission set is invalid
+ ELAUTH014  | Elarion.Abstractions.Authorization | Warning  | Permission is in none of its module's permission sets
+ ELAUTH015  | Elarion.Abstractions.Authorization | Warning  | Handler in a module requires a role
+ ELAUTH016  | Elarion.Abstractions.Authorization | Error    | Permission name contains a colon
  ELPOL001   | Elarion.Abstractions.Authorization | Error    | [AuthorizationPolicy] must be on an IAuthorizationPolicy
  ELPOL002   | Elarion.Abstractions.Authorization | Warning  | Authorization policy is not in any module
  ELPERM001  | Elarion.Abstractions.Authorization | Warning  | Authorization requirement is not in any module

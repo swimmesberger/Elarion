@@ -136,21 +136,24 @@ step to order.
 
 ```csharp
 builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
-    .GrantAll("admin")                                       // every permission, catalogued or not
-    .Grant("viewer", ElarionPermissions.Queries)             // every query
-    .Grant("clerk", ElarionPermissions.Invoices.Commands))); // every command on invoices
+    .GrantAll("admin")                                              // every permission, catalogued or not
+    .Grant("employee", ElarionPermissionSets.TimeTracking.BookTime) // a module's permission set
+    .Grant("viewer", ElarionPermissions.Queries)                    // every query
+    .Grant("clerk", ElarionPermissions.Invoices.Commands)));        // every command on invoices
 ```
 
 | Grant | Gives |
 |---|---|
 | `GrantAll(role)` | every permission to the callers in a role |
-| `Grant(role, permissions)` | the listed permissions to a role; repeated calls add up |
+| `Grant(role, permissions)` | the listed permissions and [permission sets](#permission-sets) to a role; repeated calls add up |
 | `GrantAllToAuthenticated()` | every permission to every signed-in caller: the posture of an application that tells signed-in callers from anonymous ones and nothing more |
-| `GrantToAuthenticated(permissions)` | the listed permissions to every signed-in caller |
+| `GrantToAuthenticated(permissions)` | the listed permissions and permission sets to every signed-in caller |
 | `GrantFromClaims(claimType)` | nothing new: it states that the identity provider issues the permissions as claims of `claimType` (default `"permission"`) |
 
 A caller holds a permission when it is authenticated and a grant gives it **or** it carries a permission claim with
-that value; an anonymous caller holds nothing, whatever the grants. The [catalog](#permission-catalog)'s groups keep a
+that value; an anonymous caller holds nothing, whatever the grants. Its **effective permissions** are the union of
+everything its roles are granted, sets expanded, and its permission claims; there is no deny. Grant a module's
+[permission sets](#permission-sets) when it declares them; the [catalog](#permission-catalog)'s slices keep any other
 grant one line: `ElarionPermissions.Queries` and `.Commands`, and the same two on each resource
 (`ElarionPermissions.Invoices.Commands`).
 
@@ -428,13 +431,85 @@ An app behind an authenticating reverse proxy (Cloudflare Access, Google IAP, oa
 [proxy identity](/docs/capabilities/proxy-identity) the same way: `AddElarionProxyIdentity` validates the forwarded
 token and maps `ICurrentUser`, and the handlers stay unchanged.
 
+## Permission sets
+
+Three words, one bag:
+
+- A **permission** is what code checks: `timeTracking.book`. Handlers, `[RequirePermission]`, `[VisibleWith]` and the
+  frontend's `can(…)` check permissions, never anything else.
+- A **permission set** is a module's bundle of its own permissions for one task, named after the task: "Book time"
+  (`timeTracking:bookTime`). The module declares it, because only the module knows which of its operations booking
+  needs, and a new module version keeps it correct.
+- A **role** is a name on the principal that the application and its identity provider own: `employee`, `lead`.
+  Elarion never defines one. The host's grants bind roles to sets and permissions.
+
+A module declares its sets on its module class:
+
+```csharp
+[AppModule("TimeTracking", Schema = "time_tracking")]
+[PermissionSet("bookTime", "Book time",
+    Description = "Book time against the application's targets and see your entries.",
+    Permissions = ["timeTracking.book", "timeTracking.listEntries", "timeTracking.listTasks", "timeTracking.searchTargets"])]
+[PermissionSet("planTasks", "Plan tasks",
+    Description = "Add the tasks time is booked on.",
+    Permissions = ["timeTracking.addTask", "timeTracking.listTasks"])]
+public static partial class TimeTrackingModule;
+```
+
+The host grants them like permissions, mixed in one call, through the generated `ElarionPermissionSets` (one class per
+module, a constant per set, across referenced module assemblies):
+
+```csharp
+.UseAuthorization(grants => grants
+    .GrantAll("admin")
+    .Grant("employee", ElarionPermissionSets.TimeTracking.BookTime)
+    .Grant("lead", ElarionPermissionSets.TimeTracking.BookTime, ElarionPermissionSets.TimeTracking.PlanTasks))
+```
+
+- A set's id is `{module}:{name}`, the module's name in camel case. The colon marks a set: a permission never contains
+  one (`ELAUTH016`).
+- The default checker expands a set into its permissions as the **running** module version declares them, once, when
+  the container is built; a check costs what it cost before. A module version that widens a set widens every grant of
+  it, which is the point: the host's grant states the task, the module keeps the task's permissions current.
+- A set lists only its own module's permissions, those its operations require and those it declares with
+  `[DeclarePermission]` (`ELAUTH012`). A module split into parts lists a part's permission after declaring it in the
+  module's own assembly. Sets do not nest; two sets may share a permission.
+- A host whose grants name a set no composed module declares refuses to start, naming the declared sets; a set of a
+  module that configuration switches off (`Modules:{module}:Enabled`) is no error.
+- A set id in a permission claim grants nothing: sets are what a host grants, never what a token carries. The session
+  snapshot and the client's `can(…)` see the expanded permissions, never a set.
+- A module that declares sets should put every permission in one (`ELAUTH014`), so a host never needs to know the
+  module's operations. A module's handler that requires a role is a warning (`ELAUTH015`): a module cannot know the
+  application's roles.
+
+`IPermissionCatalog.PermissionSets` lists every enabled module's sets with their label, description and permissions,
+for an administration screen, and the module's [schema export](/docs/capabilities/transports/schema-generation#one-modules-schema) lists them under
+`capabilities.permissionSets`, so a module version that changes one shows as a diff. The client vocabulary leaves them
+out.
+
+### The grant snapshot
+
+What each role may do follows from the grants and the composed modules' sets. A host commits it, and
+`ElarionGrantSnapshot` in `Elarion.Testing` keeps the file true: on a difference it rewrites `elarion-grants.json` and
+fails, naming what each role gained and lost, so a package update that widens a role is a reviewed diff.
+
+```csharp
+[Fact]
+public async Task TheEffectivePermissionsOfEveryRole_AreTheCommittedOnes() {
+    await ElarionGrantSnapshot.VerifyAsync(host.Services, Path.Combine(ApiFolder, ElarionGrantSnapshot.FileName));
+}
+```
+
+The file lists, for every role a grant names and for every authenticated caller, the catalog permissions it holds;
+a `GrantAll` role lists every catalog permission. It never lists a set id.
+
 ## Permission catalog
 
 A handler's permission is its operation's name by default (`invoices.create`), or one it declares as a
 **(resource, verb)** pair — the Kubernetes-RBAC shape — `[RequirePermission("properties", Verbs.Read)]`, enforced
 as the composed `properties.read`. Either way it is `{resource}.{verb}`: an operation's name is its resource and its
-verb. No central registry to edit. But the **set of all permissions** is still needed: to **grant** them to roles,
-to seed permission claims, and to drive role→permission policy. Hand-maintaining that `All`/`ReadOnly` list is the
+verb. No central registry to edit. But the **set of all permissions** is still needed: to **grant** them to roles, to list
+them on an administration screen, and to drive role→permission policy. Hand-maintaining that `All`/`ReadOnly` list is the
 one file that grows per feature — the "edit-for-every-module" smell the generators otherwise eliminate.
 
 The generator removes it. It discovers every operation's own permission, every
@@ -444,8 +519,11 @@ axes — **resource** and **verb** — and on the kind of the operation, **query
 ### `ElarionPermissions` — compile-time
 
 A static class in your assembly's **root namespace** (above every `[AppModule]`, so referencing it never trips
-the `ELMOD002` module-boundary analyzer), aggregated **cross-assembly** from the Elarion manifest. Reference it
-from static role policy, which then reads like Kubernetes role rules:
+the `ELMOD002` module-boundary analyzer), aggregated **cross-assembly** from the Elarion manifest. Its views are
+**catalog slices**: queries, commands, a resource's permissions, a module's. A slice is cut from what exists, so it
+grows with every new operation; prefer a module's [permission sets](#permission-sets), which state a task, and keep the
+slices for the application's own modules and for a policy as broad as "may read everything". Reference it from static
+role policy, which then reads like Kubernetes role rules:
 
 ```csharp
 // Roles.cs — no All/ReadOnly list to maintain
@@ -474,15 +552,17 @@ The verb vocabulary is **open** (Kubernetes allows custom verbs too): use the `V
 For code that enumerates permissions dynamically (a permissions admin screen), inject the DI catalog:
 
 ```csharp
-public sealed class IdentitySeeder(IPermissionCatalog catalog, RoleManager<AppRole> roles) {
-    public async Task SeedAdminAsync(AppRole admin) {
-        foreach (var permission in catalog.Permissions)          // every permission across all modules
-            await roles.AddClaimAsync(admin, new Claim("permission", permission));
-    }
+public sealed class RoleScreen(IPermissionCatalog catalog) {
+    public IEnumerable<(string Id, string Label, string? Description)> Offer() =>
+        catalog.PermissionSets.Select(static set => (set.Id, set.Label, set.Description));
 }
 ```
 
-It exposes the same `Permissions`/`Roles`/`Queries`/`Commands`/`ByResource`/`ByVerb`, plus a per-module `Modules` breakdown, populated
+Grant permissions to roles with the host's grants rather than copying them into the identity store as role claims:
+the grants follow a module's new version, a copy does not.
+
+It exposes the same `Permissions`/`Roles`/`Queries`/`Commands`/`ByResource`/`ByVerb`, the `PermissionSets`, plus a
+per-module `Modules` breakdown, populated
 the same way services and event consumers are — each module contributes through its generated `ConfigureDefaultServices`,
 **gated by module enablement**, so a disabled module's permissions never appear and a referenced module library's
 are included automatically. `builder.AddElarion(…)` registers it.
@@ -612,9 +692,11 @@ builder.AddElarion(elarion => elarion
 ```
 
 The session snapshot lists the permission claims plus every catalog permission the checker grants, so the
-client's `permissions` stay what the gate answers. Generated SQL filters (`[ResourceFilter]`'s `BypassPermission`,
-`QueryAuthorizers.WhenPermission`) read the claims themselves; grant those permissions as claims (seed them onto the
-role) when a grant or a replacement checker should cover them too.
+client's `permissions` stay what the gate answers. The SQL tier's permission gates (`[ResourceFilter]`'s
+`BypassPermission`, `QueryAuthorizers.WhenPermission`) ask `ICurrentUser.HoldsPermission`, which decides by the same
+grants, sets expanded, and the permission claims; their inverse lists the claim holders and the members of the roles the
+grants give the permission to. A replacement checker's own decision (the support session above) is not part of a SQL
+filter: a SQL filter cannot ask a delegate which principals it admits.
 
 ## Members only some callers see
 

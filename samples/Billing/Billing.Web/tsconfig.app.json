@@ -30,5 +30,13 @@
   },
   "include": [
     "src"
+  ],
+  "references": [
+    {
+      "path": "../Billing.Application/Modules/Clients/web"
+    },
+    {
+      "path": "../Billing.Application/Modules/Invoicing/web"
+    }
   ]
 }

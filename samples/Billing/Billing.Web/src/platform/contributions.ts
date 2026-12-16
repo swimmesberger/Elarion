@@ -1,10 +1,7 @@
-// The app's one contribution kit — the @swimmesberger/elarion-contributions kernel bound to the generated
-// capability vocabulary, so every `when` clause in a manifest is compile-checked against the catalog the
-// backend actually enforces (ADR-0032): `when: { permission: "invocies.list" }` is a type error here, not
-// a silently hidden item. Modules import defineModule/defineExtensionPoint/contribute from this file,
-// never from the package directly.
+// The application's capability vocabulary, the generated literal unions of the whole host: the router context and the
+// shell read capabilities through it. Each module's UI package binds its contribution kit to its own vocabulary
+// instead (ADR-0200, ADR-0214).
 import type {FlagName, ModuleName, PermissionName, RoleName} from "@/generated/session-client"
-import {createContributionKit, type ModuleManifest} from "@swimmesberger/elarion-contributions"
 
 export interface AppVocabulary {
   module: ModuleName
@@ -12,7 +9,3 @@ export interface AppVocabulary {
   flag: FlagName
   role: RoleName
 }
-
-export type AppManifest = ModuleManifest<AppVocabulary>
-
-export const {defineModule, defineExtensionPoint, contribute} = createContributionKit<AppVocabulary>()

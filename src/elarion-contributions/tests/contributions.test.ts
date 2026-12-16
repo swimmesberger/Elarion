@@ -9,6 +9,8 @@ import {
   defineExtensionPoint,
   defineModule,
   evaluateWhen,
+  place,
+  resolveModuleLink,
   resolveModulePath,
   type CapabilityReader,
 } from "../src/index.js"
@@ -502,5 +504,129 @@ describe("module-relative paths (spec 0050)", () => {
     expect(store.current.get(navigation)[0]?.to).toBe("/hours")
     caps.set(createStaticCapabilities({modules: ["TimeTracking"]}))
     expect(store.current.get(navigation)[0]?.to).toBe("/hours")
+  })
+})
+
+describe("module links (spec 0062)", () => {
+  const mounts = {Clients: "/clients", TimeTracking: "/admin/hours/"}
+
+  it("resolves a module's path against its mount and substitutes the params (FR-004)", () => {
+    expect(resolveModuleLink("~/$clientId", {module: "Clients", params: {clientId: 42}}, mounts)).toBe("/clients/42")
+    expect(resolveModuleLink("~/", {module: "Clients"}, mounts)).toBe("/clients")
+    expect(resolveModuleLink("~/week/$day", {module: "TimeTracking", params: {day: "2026-12-14"}}, mounts)).toBe(
+      "/admin/hours/week/2026-12-14"
+    )
+  })
+
+  it("encodes a param and substitutes the params of a path without a module", () => {
+    expect(resolveModuleLink("~/$clientId", {module: "Clients", params: {clientId: "a/b c"}}, mounts)).toBe("/clients/a%2Fb%20c")
+    expect(resolveModuleLink("/invoices/$id", {params: {id: 7}}, mounts)).toBe("/invoices/7")
+    expect(resolveModuleLink("/invoices", {}, {})).toBe("/invoices")
+  })
+
+  it("throws for a module that is not mounted, naming it (FR-006)", () => {
+    expect(() => resolveModuleLink("~/", {module: "Invoicing"}, mounts)).toThrow(/"Invoicing".*not mounted/)
+  })
+
+  it("throws for a param without a value, naming it (FR-006)", () => {
+    expect(() => resolveModuleLink("~/$clientId", {module: "Clients"}, mounts)).toThrow(/param "clientId"/)
+    expect(() => resolveModuleLink("~/$clientId", {module: "Clients", params: {other: 1}}, mounts)).toThrow(/clientId/)
+  })
+
+  it("throws for a module's absolute path and for a module-relative path without a module", () => {
+    expect(() => resolveModuleLink("/clients", {module: "Clients"}, mounts)).toThrow(/~\//)
+    expect(() => resolveModuleLink("~/", {}, mounts)).toThrow(/names no module/)
+  })
+})
+
+describe("placements (spec 0063)", () => {
+  interface NavItem {
+    readonly label: string
+    readonly to: string
+    readonly section?: string
+  }
+  const nav = defineExtensionPoint<NavItem>("test.nav", {paths: ["to"]})
+  const clients = defineModule({
+    name: "Clients",
+    contributes: [contribute(nav, [{id: "clients", label: "Clients", to: "/clients", order: 10}])],
+  })
+  const time = defineModule({
+    name: "TimeTracking",
+    contributes: [contribute(nav, [
+      {id: "time-tracking.time", label: "Time", to: "~/", order: 30, when: {permission: "timeTracking.listEntries"}},
+    ])],
+  })
+  const invoicing = defineModule({
+    name: "Invoicing",
+    contributes: [contribute(nav, [{id: "invoices", label: "Invoices", to: "/invoices", order: 20}])],
+  })
+  const manifests = [clients, time, invoicing]
+  const everyone = capabilities({permissions: ["timeTracking.listEntries"]})
+  const mounts = {TimeTracking: "/hours"}
+  const ids = (registry: ReturnType<typeof createContributionRegistry>) => registry.get(nav).map((item) => item.id)
+
+  it("given an order for a module's item, the item takes that rank (FR-008)", () => {
+    const registry = createContributionRegistry(manifests, everyone, {
+      mounts,
+      placements: [place(nav, {"time-tracking.time": {order: 15}})],
+    })
+    expect(ids(registry)).toEqual(["clients", "time-tracking.time", "invoices"])
+  })
+
+  it("given a field of the point's payload, the item takes it and keeps the rest (FR-009)", () => {
+    const registry = createContributionRegistry(manifests, everyone, {
+      mounts,
+      placements: [place(nav, {"time-tracking.time": {section: "work", label: "Hours"}})],
+    })
+    const item = registry.get(nav).find((each) => each.id === "time-tracking.time")
+    expect(item).toMatchObject({section: "work", label: "Hours", to: "/hours", order: 30})
+  })
+
+  it("given hidden, the item is left out for every caller (FR-010)", () => {
+    const registry = createContributionRegistry(manifests, everyone, {
+      mounts,
+      placements: [place(nav, {invoices: {hidden: true}})],
+    })
+    expect(ids(registry)).toEqual(["clients", "time-tracking.time"])
+  })
+
+  it("keeps the module's when: a placed item stays hidden from a caller without the permission (FR-010)", () => {
+    const registry = createContributionRegistry(manifests, capabilities({}), {
+      mounts,
+      placements: [place(nav, {"time-tracking.time": {order: 1}})],
+    })
+    expect(ids(registry)).toEqual(["clients", "invoices"])
+  })
+
+  it("given an id no module contributes to the point, it throws and lists the point's ids (FR-011)", () => {
+    expect(() => createContributionRegistry(manifests, everyone, {
+      mounts,
+      placements: [place(nav, {"time-tracking": {order: 1}})],
+    })).toThrow(
+      'A placement on extension point "test.nav" names contribution "time-tracking", which no module contributes there; ' +
+      'its contributions are "clients", "invoices", "time-tracking.time".'
+    )
+  })
+
+  it("counts a contribution the caller does not see, so the check does not depend on who is signed in (FR-011)", () => {
+    expect(() => createContributionRegistry(manifests, capabilities({}), {
+      mounts,
+      placements: [place(nav, {"time-tracking.time": {order: 1}})],
+    })).not.toThrow()
+  })
+
+  it("given two placements of one id on one point, it throws (FR-011)", () => {
+    expect(() => createContributionRegistry(manifests, everyone, {
+      mounts,
+      placements: [place(nav, {invoices: {order: 1}}), place(nav, {invoices: {order: 2}})],
+    })).toThrow('Two placements on extension point "test.nav" name contribution "invoices": place it once.')
+  })
+
+  it("types a placement against the point's payload", () => {
+    // @ts-expect-error — NavItem has no field "colour".
+    place(nav, {clients: {colour: "red"}})
+    // @ts-expect-error — a section is a string.
+    place(nav, {clients: {section: 3}})
+    expect(true).toBe(true)
   })
 })

@@ -9,6 +9,20 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Permission sets: a module bundles its permissions per task, the host grants the sets to its roles**
+  (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, `Elarion.Schema`, `Elarion.Testing`, ADR-0217, spec 0064).
+  `[PermissionSet("bookTime", "Book time", Description = …, Permissions = […])]` on a module class declares a set with
+  the id `{module}:{name}` (`timeTracking:bookTime`). `Grant(role, …)` and `GrantToAuthenticated(…)` take set ids mixed
+  with permissions, through the generated `ElarionPermissionSets.<Module>.<Name>`; the default checker expands a set as
+  the running module declares it, once when the container is built. A grant of a set no composed module declares
+  refuses the start, unless configuration switches the set's module off; a set id in a permission claim grants nothing.
+  `IPermissionCatalog.PermissionSets` and `PermissionCatalogModule.PermissionSets` list the sets, the module schema
+  lists them under `capabilities.permissionSets`, and the generated client leaves them out. New diagnostics:
+  `ELAUTH012` (a set lists a permission its module does not declare), `ELAUTH013` (an invalid, empty or duplicate set,
+  or one off a module class), `ELAUTH014` (warning: a permission in none of its module's sets), `ELAUTH015` (warning: a
+  module's handler requires a role) and `ELAUTH016` (a permission name with a colon). `ElarionGrantSnapshot` in
+  `Elarion.Testing` compares the effective permissions of every role the host grants to with a committed
+  `elarion-grants.json`, and rewrites it and fails, naming what each role gained and lost.
 - **`[WrittenBy("Companies")]`: one module writes a shared entity** (`Elarion.Abstractions`, ADR-0107, spec 0067). Every
   module still reads and joins the entity; the build warns about a write in another module (`ELMOD032`), in code under
   no module such as a static helper (`ELMOD033`), and about an attribute that names no writer (`ELMOD034`). It does not
@@ -84,6 +98,62 @@ minor releases may include breaking changes.
   composes as before. `dotnet new elarion-module` names PostgreSQL, so its README's host requirements list the
   database. A port may now be `internal` in the assembly that declares its `[AppModule]` (no `ELMOD017`): the module's
   own registrations require it, inside its switch, and the composition document lists it from the registrations.
+- **An application module's UI package** (`@swimmesberger/elarion-contributions`,
+  `@swimmesberger/elarion-ui-headless`, `Elarion.AspNetCore.SchemaGeneration`, `Elarion.Templates`, ADR-0214,
+  spec 0062). An application module can keep its user interface in `web/` inside its module folder, as a UI package
+  in the shape a packaged module's has, calling only its own module's operations through a client generated from its
+  module's schema. The schema export writes each UI package's schema in the host's one run: `--ui-package <folder>`
+  (repeatable), or an `ElarionUiPackage` item (a `package.json` or a folder), writes the schema of the module the
+  folder's marker `"elarion": { "module": … }` names to `<folder>/rpc-schema.json`, and fails naming the folder when
+  the marker is missing or the module has no operation on the wire. `ShellLink` and the shell's `navigate` take
+  `module` and `params` (`ShellNavigationTarget`, `ShellNavigateOptions`): with a module, `to` is relative to that
+  module's routes (`~/$clientId`) and resolves against where the application mounted it, so a module's link
+  component leads to its page wherever the application hangs it; `createRouterNavigation(router)` reads the mounts
+  from the router, and the default navigation, which knows none, throws for a link that names a module.
+  `resolveModuleLink(to, { module, params }, mounts)` does the resolution and throws for a module that is not mounted
+  or a param without a value. `createRouteFactoryGuards<V>()` of `/tanstack-router` is the route guard for a route
+  factory: its `redirectUnless` accepts any `beforeLoad` context, reads `context.caps`, and redirects without a
+  snapshot, saying so once in development. `MergeVocabularies<[A, B]>` merges the vocabularies of the modules a UI
+  package gates on, axis by axis. `elarionUiModules()` fails the build on a relative import from one UI module's folder
+  into another's and on an import of a UI module's package that the importer's `package.json` does not declare
+  (`checkImports: false` turns both off; `createImportCheck` is the check). The item template
+  `dotnet new elarion-ui-package --name Invoicing -o Modules/Invoicing/web` creates the package: the marker, `exports`
+  to its sources, a `composite` configuration with `bundler` resolution, its client over the shell's transport, its
+  kit and factory guard, its labels and its route factory. The module template's UI package entry exports its
+  vocabulary constants and `ModuleVocabulary`. The new props and options are optional; existing calls are unchanged.
+- **A packaged module's UI package travels in its NuGet package** (`Elarion`, `Elarion.AspNetCore`,
+  `Elarion.AspNetCore.SchemaGeneration`, `Elarion.Templates`, ADR-0215, spec 0063). An application references a
+  packaged module, backend and user interface, with one package reference in its host and one dependency line in its
+  web application, and the two halves cannot differ in version. A module project that declares
+  `<Sdk Name="Microsoft.NET.Sdk.StaticWebAssets" />` and names its UI package with
+  `<ElarionUiPackage Include="../../web/package.json" />` packs it as static web assets, in a Razor class library's
+  layout: `staticwebassets/elarion-ui/` with `package.json` (with the NuGet package's version, without `scripts` and
+  `devDependencies`), `rpc-schema.json` and `dist/`. A pack whose build found nothing in `dist/` fails and says to build
+  the UI package first, unless the project is not packable; a library that names a UI package without the SDK fails its build and names the line to add. A
+  web host that references the package and sets
+  `<ElarionUiPackagesDirectory>../MyApp.Web/.elarion/ui-packages/</ElarionUiPackagesDirectory>` copies the UI package
+  to `<folder>/<PackageId>/` in its build (target `ElarionUiPackages`, alone with
+  `dotnet msbuild -restore -t:ElarionUiPackages`), and the web application depends on the copy with
+  `"@acme/time-tracking": "file:.elarion/ui-packages/Acme.TimeTracking"` and git-ignores `.elarion/`; build the host
+  before the web application's `npm ci`. The folder belongs to the build: files the packages no longer carry are
+  deleted, and a folder with files the build did not copy is refused. A module referenced as a project is not copied
+  and stays an npm workspace member. The host serves and publishes none of a module's UI package files, whether the
+  module is referenced as a package or as a project. When the host generates its schema, the export checks each
+  copy's `rpc-schema.json` against its module's export, apart from the prefix, and fails the build naming the first
+  difference, writing no schema; the tool's option is `--check-ui-package <folder>`. `dotnet new elarion-module --ui`
+  declares the SDK and the item, and its README says how to pack. Publishing the UI package to npm as well stays
+  possible and is not needed. See
+  [Packaged UI modules](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules/packaged-ui-modules#in-the-modules-nuget-package).
+- **The application places modules' contributions** (`@swimmesberger/elarion-contributions`, ADR-0216, spec 0063).
+  `createContributionRegistry` and `createContributionRegistryStore` take `placements`, built with
+  `place(point, { "<contribution id>": placement })`: a placement replaces a contribution's `order`, sets any field of
+  the point's payload (a navigation item's `section`, `label`, `icon`) and, with `hidden: true`, leaves it out for every
+  caller, so an application moves, regroups or hides a packaged module's navigation item without editing the module.
+  The contribution's id and `when` stay the module's. A placement is typed against the point, so a field the payload
+  does not have does not compile. Resolution throws when a placement names an id no module contributes to its point,
+  listing the point's ids and counting contributions the caller does not see, and when two placements name one id on
+  one point. Without `placements` the registry resolves as before. See
+  [Frontend modules](https://elarion.wimmesberger.dev/docs/concepts/frontend-modules#place-modules-contributions).
 - **MCP tools and agents under Native AOT** (`Elarion.JsonRpc`, `Elarion.Schema`, `Elarion.AspNetCore.Mcp`, the agent
   packages, ADR-0208). A tool's input schema is built from the request's JSON metadata
   (`RpcMcpInputSchema.Build(JsonTypeInfo, …)`), with the one schema builder `rpc-schema.json` uses, so
@@ -1090,6 +1160,19 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: the SQL tier's permission gates decide by the host's grants** (`Elarion.Abstractions`, `Elarion`,
+  `Elarion.EntityFrameworkCore.Generators`, `Elarion.EntityFrameworkCore.Identity`, ADR-0217, spec 0064 FR-013 and
+  FR-014). `QueryAuthorizers.WhenPermission` and `[ResourceFilter].BypassPermission` read only the permission claim, so
+  a role granted a permission by `Grant(role, …)` was refused by the filter that the gate let call. They now ask the new
+  `ICurrentUser.HoldsPermission`, which the default current user answers by the grants, permission sets expanded, and
+  the permission claims, as the default checker does. Their inverse, and `IPrincipalDirectory.HoldersOf`, list the
+  members of the roles the grants give the permission to besides the claim holders, and every principal when every
+  authenticated caller is granted it (`HoldersOf` then throws). What to change: `IPrincipalDirectory<TKey>` has a new
+  member, `Grants`; a directory of your own returns the registered `IPermissionGrants` (inject it, or pass it to
+  `IdentityPrincipalDirectory`). `WhenPermission`'s `claimType` parameter, `HoldersOf`'s `claimType` parameter and
+  `[ResourceFilter].PermissionClaimType` are removed: the claim type is the host's `AuthorizationOptions.PermissionClaimType`.
+  An `ICurrentUser` of your own that is not `ClaimsPrincipalCurrentUser` holds a caller to the permission claims only,
+  unless it implements `HoldsPermission`.
 - **A body over the server's own limit is a `413` problem** on `[HttpEndpoint]` routes and the operation wire
   (`Elarion.AspNetCore`, spec 0066), with the code `request.too_large` and the limit in `data.maxBytes`; before, the
   server's `BadHttpRequestException` left the endpoint without problem details.
@@ -1854,6 +1937,22 @@ minor releases may include breaking changes.
   `buildTransitive` files, reach an assembly through another package and through a project reference alike. The pages
   now say so. The advice to reference a package directly where its attributes are used stays, for the reason that
   holds: the dependency is stated where it is used.
+- **The Billing sample grants the packaged TimeTracking module's permission sets** (`samples/Billing`, ADR-0217, spec
+  0064). TimeTracking declares "Book time" and "Plan tasks" on its module class; `Billing.Api/Program.cs` grants them to
+  `employee` and `lead` next to `GrantAll("admin")`, and `Billing.Api/elarion-grants.json`, kept true by a test, lists
+  what each role may do.
+- **The Billing sample places the packaged TimeTracking module's navigation item** (`samples/Billing`, ADR-0215,
+  ADR-0216, spec 0063). `Billing.Web/src/main.tsx` places `time-tracking.time`, which the module ranks 30, at 15, between
+  Clients and Invoices. `Acme.TimeTracking.csproj` declares its UI package to pack (the static web assets SDK and an
+  `ElarionUiPackage` item); Billing references the module as a project, so nothing is copied and
+  `suite/time-tracking/web` stays a member of the npm workspace.
+- **The Billing sample's modules keep their user interface in UI packages** (`samples/Billing`, ADR-0214, spec 0062).
+  The Clients and Invoicing UI moved from `Billing.Web/src/modules` into
+  `Billing.Application/Modules/{Clients,Invoicing}/web` (`@billing/clients`, `@billing/invoicing`), each with its own generated client, kit, labels and guarded route
+  factory. Invoicing picks a client with Clients' `ClientField` and links one with `ClientLink`, and calls no Clients
+  operation; Clients' book-time action gates on TimeTracking through `MergeVocabularies`. The web app generates the
+  packages' clients before `tsc -b` and keeps a client of the host for the shell alone. The time-tracking package's
+  schema moved to `suite/time-tracking/web/rpc-schema.json`, and its generated client is no longer committed.
 - **The Billing sample and the tutorial send the invoice email after the commit** (`samples/Billing`,
   `docs/tutorial/background-work.mdx`, `docs/tutorial/frontend.mdx`). `CreateInvoice` enqueued the in-memory send job
   inside its transaction, so the job could run before the invoice committed, find nothing and drop the email. It now

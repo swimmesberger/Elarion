@@ -657,6 +657,38 @@ public sealed class OperationSchemaExporterTests {
     }
 
     [Fact]
+    public void Generate_ListsTheModulesPermissionSets_WithTheirPermissions() {
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        var dispatcher = new JsonRpcDispatcher(options)
+            .MapDelegate<PingRequest, PingResponse>(
+                "sample.ping",
+                (request, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse(request.Message)))
+            .Freeze();
+        PermissionCatalogEntry[] permissions = [
+            new() { Permission = "timeTracking.book", Resource = "timeTracking", Verb = "book" },
+            new() { Permission = "timeTracking.listEntries", Resource = "timeTracking", Verb = "listEntries" }
+        ];
+        var exportOptions = new OperationSchemaExportOptions {
+            PermissionCatalog = new FakePermissionCatalog(permissions, [], [
+                new PermissionSetEntry {
+                    Id = "timeTracking:bookTime", Module = "Test", Name = "bookTime", Label = "Book time",
+                    Description = "Book time and see your entries.",
+                    Permissions = ["timeTracking.listEntries", "timeTracking.book"]
+                }
+            ])
+        };
+
+        using var doc = JsonDocument.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, options, exportOptions));
+
+        var set = doc.RootElement.GetProperty("capabilities").GetProperty("permissionSets").EnumerateArray().Single();
+        set.GetProperty("id").GetString().Should().Be("timeTracking:bookTime");
+        set.GetProperty("label").GetString().Should().Be("Book time");
+        set.GetProperty("description").GetString().Should().Be("Book time and see your entries.");
+        set.GetProperty("permissions").EnumerateArray().Select(static p => p.GetString())
+            .Should().Equal("timeTracking.book", "timeTracking.listEntries");
+    }
+
+    [Fact]
     public void Generate_OmitsCapabilitiesBlock_WhenNoVocabularySupplied() {
         var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         var dispatcher = new JsonRpcDispatcher(options)
@@ -721,11 +753,14 @@ public sealed class OperationSchemaExporterTests {
 
     private sealed class FakePermissionCatalog(
         IReadOnlyList<PermissionCatalogEntry> permissions,
-        IReadOnlyList<string> roles) : IPermissionCatalog {
+        IReadOnlyList<string> roles,
+        IReadOnlyList<PermissionSetEntry>? sets = null) : IPermissionCatalog {
         public IReadOnlyList<string> Permissions { get; } =
             [.. permissions.Select(static e => e.Permission).Distinct().Order()];
 
         public IReadOnlyList<string> Roles { get; } = [.. roles.Order()];
+
+        public IReadOnlyList<PermissionSetEntry> PermissionSets { get; } = sets ?? [];
 
         public IReadOnlyList<string> Queries { get; } = [];
 
@@ -738,7 +773,7 @@ public sealed class OperationSchemaExporterTests {
             new Dictionary<string, IReadOnlyList<string>>();
 
         public IReadOnlyList<PermissionCatalogModule> Modules { get; } = [
-            new() { Module = "Test", Permissions = permissions, Roles = roles }
+            new() { Module = "Test", Permissions = permissions, Roles = roles, PermissionSets = sets ?? [] }
         ];
     }
 

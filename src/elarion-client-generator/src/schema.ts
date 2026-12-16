@@ -201,6 +201,21 @@ export interface RpcSchemaCapabilities {
   modules?: Record<string, { features?: string[] }>
   permissions?: RpcCapabilityPermission[]
   roles?: string[]
+  /**
+   * The permission sets the module declares (ADR-0217): what a host grants to its roles. The generated client ignores
+   * them, since code checks permissions, never sets; they are listed so a module version that widens a set is a diff.
+   */
+  permissionSets?: RpcCapabilityPermissionSet[]
+}
+
+/** One permission set of the schema's `capabilities.permissionSets`: its id, label and the permissions it holds. */
+export interface RpcCapabilityPermissionSet {
+  id: string
+  module: string
+  name: string
+  label: string
+  description?: string
+  permissions: string[]
 }
 
 /**

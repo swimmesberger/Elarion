@@ -28,4 +28,163 @@
     <CompilerVisibleProperty Include="ElarionBootstrapper"/>
     <CompilerVisibleProperty Include="IsTestProject"/>
   </ItemGroup>
+  <!-- A packaged module's NuGet package carries its built UI package (ADR-0215). The module's project names it with an
+       ElarionUiPackage item (its package.json or its folder) and declares the static web assets SDK
+       (<Sdk Name="Microsoft.NET.Sdk.StaticWebAssets" />), as a Razor class library does; the package's package.json,
+       its rpc-schema.json and its dist/ then become static web assets under elarion-ui/, which dotnet pack packs in
+       the standard layout (staticwebassets/ and the build manifest). The packed package.json carries the NuGet
+       package's version. A host's build copies them into its web application and does not serve them
+       (Elarion.AspNetCore's build file). In a host, which is no library, ElarionUiPackage items name the UI packages of
+       its application modules, whose schemas the schema export writes; nothing is packed there. -->
+  <PropertyGroup>
+    <_ElarionUiPackageStamp>$(IntermediateOutputPath)elarion-ui-package.files</_ElarionUiPackageStamp>
+  </PropertyGroup>
+
+  <!-- Writes a UI package's package.json in its published shape. An inline task compiles against .NET Standard, which has
+       no JSON library, so it reads the top-level members itself: it keeps each member's text as written, sets version and
+       leaves out devDependencies and scripts. -->
+  <UsingTask TaskName="_ElarionWriteUiPackageManifest"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Source ParameterType="System.String" Required="true"/>
+      <Destination ParameterType="System.String" Required="true"/>
+      <Version ParameterType="System.String" Required="true"/>
+    </ParameterGroup>
+    <Task>
+      <Code Type="Class" Language="cs"><![CDATA[
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using Microsoft.Build.Framework;
+using Microsoft.Build.Utilities;
+
+public sealed class _ElarionWriteUiPackageManifest : Task {
+    [Required] public string Source { get; set; }
+    [Required] public string Destination { get; set; }
+    [Required] public string Version { get; set; }
+
+    public override bool Execute() {
+        var text = File.ReadAllText(Source);
+        var members = new List<string>();
+        try {
+            var i = Skip(text, 0);
+            if (i >= text.Length || text[i] != '{') throw new FormatException("it is not a JSON object");
+            i = Skip(text, i + 1);
+            var versioned = false;
+            while (text[i] != '}') {
+                var start = i;
+                var key = ReadString(text, ref i);
+                i = Skip(text, i);
+                if (text[i] != ':') throw new FormatException("a ':' is missing after \"" + key + "\"");
+                i = Skip(text, i + 1);
+                SkipValue(text, ref i);
+                if (key == "version") {
+                    members.Add("\"version\": \"" + Version + "\"");
+                    versioned = true;
+                } else if (key != "devDependencies" && key != "scripts") {
+                    members.Add(text.Substring(start, i - start));
+                }
+                i = Skip(text, i);
+                if (text[i] == ',') i = Skip(text, i + 1);
+                else if (text[i] != '}') throw new FormatException("a ',' or '}' is missing after \"" + key + "\"");
+            }
+            if (!versioned) members.Insert(Math.Min(1, members.Count), "\"version\": \"" + Version + "\"");
+        } catch (Exception ex) when (ex is FormatException || ex is IndexOutOfRangeException || ex is ArgumentOutOfRangeException) {
+            Log.LogError("The UI package's package.json '" + Source + "' is not valid JSON: " + ex.Message + ".");
+            return false;
+        }
+
+        var written = "{\n  " + string.Join(",\n  ", members) + "\n}\n";
+        Directory.CreateDirectory(Path.GetDirectoryName(Destination));
+        if (!File.Exists(Destination) || File.ReadAllText(Destination) != written) File.WriteAllText(Destination, written, new UTF8Encoding(false));
+        return true;
+    }
+
+    private static int Skip(string text, int i) {
+        while (i < text.Length && char.IsWhiteSpace(text[i])) i++;
+        return i;
+    }
+
+    private static string ReadString(string text, ref int i) {
+        if (text[i] != '"') throw new FormatException("a member name is not a string");
+        var start = ++i;
+        while (text[i] != '"') i += text[i] == '\\' ? 2 : 1;
+        return text.Substring(start, i++ - start);
+    }
+
+    private static void SkipValue(string text, ref int i) {
+        if (text[i] == '"') { ReadString(text, ref i); return; }
+        if (text[i] != '{' && text[i] != '[') {
+            while (i < text.Length && text[i] != ',' && text[i] != '}' && text[i] != ']' && !char.IsWhiteSpace(text[i])) i++;
+            return;
+        }
+        var depth = 0;
+        do {
+            if (text[i] == '"') { ReadString(text, ref i); continue; }
+            if (text[i] == '{' || text[i] == '[') depth++;
+            else if (text[i] == '}' || text[i] == ']') depth--;
+            i++;
+        } while (depth > 0);
+    }
+}
+]]></Code>
+    </Task>
+  </UsingTask>
+
+  <!-- Without the static web assets SDK there is no target to pack the files with, so this one says what to add. -->
+  <Target Name="_ElarionRequireStaticWebAssetsSdk"
+          BeforeTargets="CoreCompile"
+          Condition="'@(ElarionUiPackage)' != '' and '$(OutputType)' == 'Library' and '$(UsingMicrosoftNETSdkStaticWebAssets)' != 'true'">
+    <Error Text="$(MSBuildProjectName) names a UI package to pack (ElarionUiPackage), and the static web assets SDK packs it: add &lt;Sdk Name=&quot;Microsoft.NET.Sdk.StaticWebAssets&quot; /&gt; to the project."/>
+  </Target>
+
+  <Target Name="_ElarionAddUiPackageAssets"
+          BeforeTargets="ResolveProjectStaticWebAssets"
+          Condition="'@(ElarionUiPackage)' != '' and '$(OutputType)' == 'Library' and '$(NoBuild)' != 'true'">
+    <Error Condition="@(ElarionUiPackage->Count()) &gt; 1"
+           Text="$(MSBuildProjectName) names @(ElarionUiPackage->Count()) UI packages (ElarionUiPackage): a module's package carries one."/>
+
+    <PropertyGroup>
+      <_ElarionUiPackageFolder Condition="'%(ElarionUiPackage.Filename)%(ElarionUiPackage.Extension)' == 'package.json'">$([System.IO.Path]::GetDirectoryName('%(ElarionUiPackage.FullPath)'))</_ElarionUiPackageFolder>
+      <_ElarionUiPackageFolder Condition="'$(_ElarionUiPackageFolder)' == ''">$([System.IO.Path]::TrimEndingDirectorySeparator('%(ElarionUiPackage.FullPath)'))</_ElarionUiPackageFolder>
+      <_ElarionUiPackageManifest>$(_ElarionUiPackageFolder)$([System.IO.Path]::DirectorySeparatorChar)package.json</_ElarionUiPackageManifest>
+      <_ElarionUiPackageSchema>$(_ElarionUiPackageFolder)$([System.IO.Path]::DirectorySeparatorChar)rpc-schema.json</_ElarionUiPackageSchema>
+      <_ElarionUiPackageVersioned>$(IntermediateOutputPath)elarion-ui$([System.IO.Path]::DirectorySeparatorChar)package.json</_ElarionUiPackageVersioned>
+    </PropertyGroup>
+
+    <Error Condition="!Exists('$(_ElarionUiPackageManifest)')"
+           Text="$(MSBuildProjectName) names the UI package '$(_ElarionUiPackageFolder)' (ElarionUiPackage), which has no package.json."/>
+
+    <!-- The packed package.json is the published shape: it carries the package's version, so the UI package has none of
+         its own to keep in step, and it drops devDependencies and scripts, which belong to the source tree. An
+         application installs the copy by path, and npm installs the devDependencies of a package it links. -->
+    <_ElarionWriteUiPackageManifest Source="$(_ElarionUiPackageManifest)" Destination="$(_ElarionUiPackageVersioned)" Version="$(PackageVersion)"/>
+
+    <!-- Pack="false": NuGet packs the files as static web assets only, never as content files as well. A pack with no
+         build (NoBuild) reads them from the build's manifest. -->
+    <ItemGroup>
+      <_ElarionUiPackageDist Include="$(_ElarionUiPackageFolder)$([System.IO.Path]::DirectorySeparatorChar)dist$([System.IO.Path]::DirectorySeparatorChar)**"/>
+      <Content Include="$(_ElarionUiPackageVersioned)" Link="wwwroot/elarion-ui/package.json" Pack="false"/>
+      <Content Include="$(_ElarionUiPackageSchema)" Link="wwwroot/elarion-ui/rpc-schema.json" Pack="false" Condition="Exists('$(_ElarionUiPackageSchema)')"/>
+      <Content Include="@(_ElarionUiPackageDist)" Link="wwwroot/elarion-ui/dist/%(RecursiveDir)%(Filename)%(Extension)" Pack="false"/>
+      <FileWrites Include="$(_ElarionUiPackageVersioned);$(_ElarionUiPackageStamp)"/>
+    </ItemGroup>
+
+    <!-- What the build took, for the pack check below: a pack with no build after it reads the build's assets. -->
+    <WriteLinesToFile File="$(_ElarionUiPackageStamp)" Lines="@(_ElarionUiPackageDist->Count())" Overwrite="true" WriteOnlyWhenDifferent="true"/>
+  </Target>
+
+  <!-- A package whose UI package was not built would carry its package.json without the code it exports. A project that
+       is not packable makes no package, though `dotnet pack` of its solution reaches it, so it is not checked. -->
+  <Target Name="_ElarionCheckUiPackageBuilt"
+          BeforeTargets="GenerateNuspec"
+          Condition="'@(ElarionUiPackage)' != '' and '$(OutputType)' == 'Library' and '$(IsPackable)' != 'false'">
+    <ReadLinesFromFile File="$(_ElarionUiPackageStamp)" Condition="Exists('$(_ElarionUiPackageStamp)')">
+      <Output TaskParameter="Lines" PropertyName="_ElarionUiPackageDistCount"/>
+    </ReadLinesFromFile>
+    <Error Condition="'$(_ElarionUiPackageDistCount)' == '' or '$(_ElarionUiPackageDistCount)' == '0'"
+           Text="$(MSBuildProjectName)'s UI package (ElarionUiPackage) had nothing in dist/ when the project was built, so its package would carry no code: build the UI package (npm run build), then build and pack the project."/>
+  </Target>
 </Project>

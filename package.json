@@ -11,6 +11,8 @@
     "src/elarion-ui",
     "samples/Billing/suite/time-tracking/web",
     "samples/Billing/Billing.Web/module-packages/help",
+    "samples/Billing/Billing.Application/Modules/Clients/web",
+    "samples/Billing/Billing.Application/Modules/Invoicing/web",
     "samples/Billing/Billing.Web"
   ],
   "scripts": {

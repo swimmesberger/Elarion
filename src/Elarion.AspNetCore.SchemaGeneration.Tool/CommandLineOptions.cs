@@ -9,7 +9,18 @@ internal sealed record CommandLineOptions(
     string EnvironmentName,
     string[] ApplicationArguments,
     bool ShowHelp,
-    string? Module = null) {
+    string? Module = null,
+    IReadOnlyList<string>? UiPackages = null,
+    IReadOnlyList<string>? CheckedUiPackages = null) {
+    /// <summary>The UI package folders whose module schemas are written in the same run (ADR-0214).</summary>
+    public IReadOnlyList<string> UiPackages { get; } = UiPackages ?? [];
+
+    /// <summary>
+    /// The UI package folders whose <c>rpc-schema.json</c> is checked against their module's schema in the same run: the
+    /// copies of packaged modules' UI packages, which the application does not own (ADR-0215).
+    /// </summary>
+    public IReadOnlyList<string> CheckedUiPackages { get; } = CheckedUiPackages ?? [];
+
     public const string HelpText = """
                                    Elarion operation schema generation tool.
 
@@ -23,6 +34,14 @@ internal sealed record CommandLineOptions(
                                      --framework <name>      Target framework moniker for diagnostics.
                                      --environment <name>    DOTNET_ENVIRONMENT/ASPNETCORE_ENVIRONMENT value. Defaults to Development.
                                      --module <name>         Export one module: its operations and vocabulary.
+                                     --ui-package <folder>   A UI package folder whose package.json names its module
+                                                             ("elarion": { "module": "<name>" }); that module's schema is
+                                                             written to <folder>/rpc-schema.json in the same run.
+                                                             Repeatable.
+                                     --check-ui-package <folder>
+                                                             A UI package folder copied from a module's package; the
+                                                             tool fails when its rpc-schema.json differs from its
+                                                             module's schema, apart from the prefix. Repeatable.
                                      --help                  Show help.
 
                                    Any arguments after -- are passed to the application entry point.
@@ -36,6 +55,8 @@ internal sealed record CommandLineOptions(
         string? frameworkName = null;
         var environmentName = "Development";
         string? module = null;
+        var uiPackages = new List<string>();
+        var checkedUiPackages = new List<string>();
         var applicationArguments = Array.Empty<string>();
 
         for (var i = 0; i < args.Length; i++) {
@@ -79,6 +100,12 @@ internal sealed record CommandLineOptions(
                 case "--module":
                     module = value;
                     break;
+                case "--ui-package":
+                    uiPackages.Add(value);
+                    break;
+                case "--check-ui-package":
+                    checkedUiPackages.Add(value);
+                    break;
                 default:
                     throw new CommandLineException($"Unknown option '{arg}'.");
             }
@@ -99,7 +126,9 @@ internal sealed record CommandLineOptions(
             environmentName,
             applicationArguments,
             false,
-            module);
+            module,
+            uiPackages,
+            checkedUiPackages);
     }
 
     private static string ReadValue(string[] args, ref int index, string option) {

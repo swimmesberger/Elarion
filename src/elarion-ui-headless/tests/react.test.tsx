@@ -2,6 +2,13 @@
 import {afterEach, describe, expect, it, vi} from "vitest"
 import {act, cleanup, render, renderHook, screen, waitFor} from "@testing-library/react"
 import {QueryClient, QueryClientProvider} from "@tanstack/react-query"
+import {
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from "@tanstack/react-router"
 import type {ReactNode} from "react"
 import {z} from "zod"
 import {defineElarionClient, type ClientEventSource} from "../src/index.js"
@@ -125,6 +132,52 @@ describe("the shell contract", () => {
     const navigate = vi.fn(async () => {})
     createRouterNavigation({navigate} as never).navigate("/invoices/1", {replace: true})
     expect(navigate).toHaveBeenCalledWith({to: "/invoices/1", replace: true})
+  })
+})
+
+describe("links between modules (spec 0062)", () => {
+  // The application mounted the Clients module's routes at /crm/clients.
+  function clientsRouter(component: () => ReactNode = () => null) {
+    const rootRoute = createRootRoute({component})
+    const crm = createRoute({getParentRoute: () => rootRoute, path: "crm"})
+    const clients = createRoute({getParentRoute: () => crm, path: "clients", staticData: {elarion: {module: "Clients"}}})
+    const client = createRoute({getParentRoute: () => clients, path: "$clientId"})
+    return createRouter({
+      routeTree: rootRoute.addChildren([crm.addChildren([clients.addChildren([client])])]),
+      history: createMemoryHistory({initialEntries: ["/"]}),
+    })
+  }
+
+  it("navigates to a module's page through the router's module mounts (FR-004, FR-005)", () => {
+    const router = clientsRouter()
+    const navigate = vi.spyOn(router, "navigate").mockResolvedValue(undefined)
+    createRouterNavigation(router).navigate("~/$clientId", {module: "Clients", params: {clientId: 42}, replace: true})
+    expect(navigate).toHaveBeenCalledWith({to: "/crm/clients/42", replace: true})
+  })
+
+  it("renders a module's link with the resolved path (FR-004)", async () => {
+    let navigation: ReturnType<typeof createRouterNavigation> | undefined
+    const ClientLink = () => {
+      const Link = navigation!.Link
+      return <Link module="Clients" to="~/$clientId" params={{clientId: "a b"}}>Client</Link>
+    }
+    const router = clientsRouter(ClientLink)
+    navigation = createRouterNavigation(router)
+    render(<RouterProvider router={router}/>)
+    const link = await screen.findByRole("link", {name: "Client"})
+    expect(link.getAttribute("href")).toBe("/crm/clients/a%20b")
+  })
+
+  it("throws for a module the application did not mount, and for a missing param (FR-006)", () => {
+    const navigation = createRouterNavigation(clientsRouter())
+    expect(() => navigation.navigate("~/", {module: "Invoicing"})).toThrow(/"Invoicing".*not mounted/)
+    expect(() => navigation.navigate("~/$clientId", {module: "Clients"})).toThrow(/param "clientId"/)
+  })
+
+  it("refuses a module's link in the default navigation, which knows no mounts", () => {
+    const {wrapper} = harness()
+    const {result} = renderHook(() => useShell(), {wrapper})
+    expect(() => result.current.navigation.navigate("~/", {module: "Clients"})).toThrow(/createRouterNavigation/)
   })
 })
 

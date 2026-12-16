@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- The static web assets SDK packs the module's UI package into its NuGet package, as a Razor class library packs its
+       wwwroot (ADR-0215). -->
+  <Sdk Name="Microsoft.NET.Sdk.StaticWebAssets"/>
 
   <PropertyGroup>
     <Description>The TimeTracking packaged module: its handlers, its data in the time_tracking schema and that schema's migrations. A host references this assembly to compose the module; other modules reference its contract.</Description>
@@ -30,6 +33,13 @@
        with its own version sequence and its own history in its schema (ADR-0143). A host registers none of them. -->
   <ItemGroup>
     <EmbeddedResource Include="Migrations/**/*.sql"/>
+  </ItemGroup>
+
+  <!-- The module's UI package, built (web/dist), travels in its NuGet package: an application that references the
+       package gets both halves at one version, and its host copies the UI package into its web application. Inside the
+       sample the suite is not packed, and Billing references the project, so web/ stays a member of the npm workspace. -->
+  <ItemGroup>
+    <ElarionUiPackage Include="../../web/package.json"/>
   </ItemGroup>
 
   <!-- The build checks the module's records and statements against the schema snapshot of an application that composes

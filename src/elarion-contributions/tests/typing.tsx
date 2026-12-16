@@ -6,6 +6,7 @@ import type { ReactNode } from "react"
 import {
   createCapabilityStore,
   createContributionKit,
+  type MergeVocabularies,
   createContributionRegistry,
   createContributionRegistryStore,
   createStaticCapabilities,
@@ -191,3 +192,27 @@ export const numberPath = kit.defineExtensionPoint<PathItem>("platform.paths", {
 export const functionPath = kit.defineExtensionPoint<PathItem>("platform.paths", { paths: ["run"] })
 // @ts-expect-error a field the payload does not have
 export const unknownPath = kit.defineExtensionPoint<PathItem>("platform.paths", { paths: ["target"] })
+
+// ─── Merged vocabularies (spec 0062, FR-009): a UI package gating on a module it depends on ─────────────────────
+interface ClientsVocabulary { module: "Clients"; permission: "clients.list"; flag: never; role: never }
+interface TimeTrackingVocabulary { module: "TimeTracking"; permission: "timeTracking.book"; flag: "timeTracking.timer"; role: never }
+const mergedKit = createContributionKit<MergeVocabularies<[ClientsVocabulary, TimeTrackingVocabulary]>>()
+const mergedPoint = mergedKit.defineExtensionPoint<{ readonly id: string }>("typing.merged")
+
+mergedKit.contribute(mergedPoint, [
+  {id: "own", when: {module: "Clients", permission: "clients.list"}},
+  {id: "dependency", when: {module: "TimeTracking", permission: "timeTracking.book", flag: "timeTracking.timer"}},
+])
+// @ts-expect-error a third module's permission is in neither vocabulary
+mergedKit.contribute(mergedPoint, [{id: "third", when: {permission: "invoices.create"}}])
+// @ts-expect-error no merged vocabulary has a role
+mergedKit.contribute(mergedPoint, [{id: "role", when: {role: "admin"}}])
+
+// A vocabulary that omits an axis contributes nothing to it.
+type Partial1 = MergeVocabularies<[{ module: "A" }, { module: "B"; permission: "b.read" }]>
+export type MergedAxesAreUnions = [
+  Partial1["module"] extends "A" | "B" ? ("A" | "B" extends Partial1["module"] ? true : never) : never,
+  Partial1["permission"] extends "b.read" ? ("b.read" extends Partial1["permission"] ? true : never) : never,
+  [Partial1["flag"]] extends [never] ? true : never,
+]
+export const mergedAxesAreUnions: MergedAxesAreUnions = [true, true, true]

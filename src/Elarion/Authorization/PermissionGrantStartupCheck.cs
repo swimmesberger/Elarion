@@ -1,4 +1,6 @@
 using Elarion.Abstractions.Authorization;
+using Elarion.Modules;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -19,12 +21,21 @@ namespace Elarion.Authorization;
 /// would change, so it gets no warning. A <c>[RequirePermissionFor]</c> permission joins the catalog only when it is
 /// declared, as that attribute documents.
 /// </remarks>
+/// <para>
+/// It also refuses to start when a grant names a permission set no composed module declares (ADR-0217), listing the
+/// declared sets: a stale or misspelt set id would grant nothing. A set whose module configuration switches off
+/// (<c>Modules:{module}:Enabled</c>) is not an error, so switching a module off does not break the grants.
+/// </para>
 internal sealed class PermissionGrantStartupCheck(
     AuthorizationOptions options,
     bool hasCustomPermissionChecker,
     IPermissionCatalog catalog,
+    IPermissionGrants grants,
+    IConfiguration? configuration,
     ILogger<PermissionGrantStartupCheck> logger) : IHostedService {
     public Task StartAsync(CancellationToken cancellationToken) {
+        if (grants is HostPermissionGrants host) EnsureSetsDeclared(host);
+
         if (!options.HasGrants && !hasCustomPermissionChecker && catalog.Permissions.Count > 0)
             logger.LogWarning(
                 "No permission is granted: every operation that requires its permission refuses callers without a "
@@ -34,6 +45,26 @@ internal sealed class PermissionGrantStartupCheck(
                 options.PermissionClaimType);
 
         return Task.CompletedTask;
+    }
+
+    private void EnsureSetsDeclared(HostPermissionGrants host) {
+        var missing = host.UnknownSets
+            .Where(id => configuration is null || ModuleSwitches.IsEnabled(configuration, ModuleOf(id)))
+            .ToArray();
+        if (missing.Length == 0) return;
+
+        var declared = host.DeclaredSets.Count == 0
+            ? "no module declares a permission set"
+            : "the declared sets are " + string.Join(", ", host.DeclaredSets.Select(static id => $"\"{id}\""));
+        throw new InvalidOperationException(
+            $"The permission grants name {string.Join(", ", missing.Select(static id => $"\"{id}\""))}, which no "
+            + $"composed module declares; {declared}. Grant a set through ElarionPermissionSets, or remove the grant.");
+    }
+
+    // timeTracking:bookTime → TimeTracking, the module name Modules:{module}:Enabled is keyed by.
+    private static string ModuleOf(string setId) {
+        var module = setId[..setId.IndexOf(PermissionSetAttribute.Separator)];
+        return module.Length == 0 ? module : char.ToUpperInvariant(module[0]) + module[1..];
     }
 
     public Task StopAsync(CancellationToken cancellationToken) {

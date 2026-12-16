@@ -1,33 +1,51 @@
 ---
 title: Packaged UI modules
-description: A module's UI shipped as an npm package, found among the application's dependencies by its package.json marker with the elarionUiModules Vite plugin, its classes added to Tailwind's sources, its pages mounted with one typed line through its route factory, and its navigation following where the application mounts them.
+description: A module's UI package, an application module's or a packaged module's (carried in the module's NuGet package and copied into the web application by the host's build), found among the application's dependencies by its package.json marker with the elarionUiModules Vite plugin, its classes added to Tailwind's sources, its pages mounted and guarded through its route factory, its own client generated from its module's schema, its links into other modules resolved against their mounts, and its imports kept inside its own module.
 ---
 
-An application's own frontend modules live in its folder and are found by a glob over `./modules/*`. A **packaged UI
-module** is the UI package of a [packaged module](/docs/concepts/modules#a-packaged-module-from-the-template): an npm
-package with the module's manifest and pages, which the application adds as a dependency. The application finds it
-the way its host finds the module's backend, from what it references, at build time
+A module's **UI package** is the npm package in the module's folder (`web/`) that holds its manifest, its route
+factory, its pages and the client of its own operations. The application adds it as a dependency and finds it the way
+its host finds the module's backend, from what it references, at build time
 ([ADR-0165](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0165-ui-module-discovery-and-route-factories.md)).
+An application module's UI package is a private package of the application's npm workspace that exports its sources;
+a **packaged UI module** is the UI package of a [packaged module](/docs/concepts/modules#a-packaged-module-from-the-template),
+built in its module suite and carried in the module's NuGet package
+([in the module's NuGet package](#in-the-modules-nuget-package)). Everything on this page holds for both
+([ADR-0214](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0214-a-module-is-one-folder-with-its-backend-and-its-ui-package-at-every-stage.md)).
 
 | Piece | Where |
 | --- | --- |
 | The marker, `"elarion": { "module": "<name>" }` | the UI package's `package.json` |
-| The Vite plugin `elarionUiModules()` | `@swimmesberger/elarion-contributions/vite` |
+| The Vite plugin `elarionUiModules()` and its import checks | `@swimmesberger/elarion-contributions/vite` |
 | The virtual module `virtual:elarion-ui-modules` and its types | served by the plugin; types in `@swimmesberger/elarion-contributions/vite-client` |
-| `RouteFactory`, the type of a module's `routes`, and `moduleMounts(router)` | `@swimmesberger/elarion-contributions/tanstack-router` |
+| `RouteFactory`, `moduleMounts(router)` and `createRouteFactoryGuards` | `@swimmesberger/elarion-contributions/tanstack-router` |
+| `MergeVocabularies`, `resolveModuleLink` and `resolveModulePath` | `@swimmesberger/elarion-contributions` |
+| `ShellLink` and `navigate` with `module` and `params` | the [shell contract](/docs/concepts/frontend-modules/ui-packages#the-shell-contract) of `@swimmesberger/elarion-ui-headless` |
+| Packing a module's UI package (`ElarionUiPackage` in a library) | the build file of `Elarion` |
+| Copying it into the web application (`ElarionUiPackagesDirectory`) and keeping it out of the host's static assets | the build file of `Elarion.AspNetCore` |
+| Checking the copy's schema | `Elarion.AspNetCore.SchemaGeneration` |
 
 ## The UI package
 
 The package exports its `manifest` and its route factory `routes` from its entry, and marks itself in `package.json`
-with the module's name, its backend `[AppModule]` name or, for a UI-only module, the manifest's `name`:
+with the module's name, its backend `[AppModule]` name or, for a UI-only module, the manifest's `name`. An application
+module's package exports its sources, so the application's Vite compiles it, hot reload works across modules, and no
+module is built before the application starts:
 
-```json title="package.json"
+```json title="Modules/Invoicing/web/package.json"
 {
-  "name": "@acme/time-tracking",
+  "name": "@app/invoicing",
+  "private": true,
   "type": "module",
-  "elarion": { "module": "TimeTracking" },
-  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+  "elarion": { "module": "Invoicing" },
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "gen:rpc": "elarion-client-generator --schema rpc-schema.json --out src/generated",
+    "typecheck": "tsc -b",
+    "build": "npm run gen:rpc && tsc -b"
+  },
   "peerDependencies": {
+    "@app/clients": "*",
     "@swimmesberger/elarion-contributions": ">=0.5.0",
     "@swimmesberger/elarion-ui-headless": ">=0.5.0",
     "@tanstack/react-router": ">=1",
@@ -36,8 +54,226 @@ with the module's name, its backend `[AppModule]` name or, for a UI-only module,
 }
 ```
 
-React, the router and Elarion's packages are peers, so the application holds one copy of each. `exports` blocks deep
-imports. `dotnet new elarion-module --ui` creates a package in this shape.
+A packaged module's package differs in three lines: `exports` points at the built `dist`
+(`{ ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } }`), `private` goes, and the version is the
+suite's, which packing writes into it. React, the router, Elarion's packages and the UI packages of the modules it depends on are peers, so the
+application holds one copy of each. `exports` names only the public entry, so a deep import
+(`@app/clients/src/generated/rpc-client`) does not resolve.
+
+`dotnet new elarion-ui-package --name Invoicing -o Modules/Invoicing/web` creates an application module's package in
+this shape, and `dotnet new elarion-module --ui` a packaged module's
+([templates](/docs/concepts/modules#an-application-modules-ui-package-from-the-template)).
+
+### Its TypeScript configuration
+
+An application module's package is a TypeScript project of its own, which the web application lists in its
+`references`, so the application's `tsc -b` type-checks each package under the package's own configuration before
+the application:
+
+```json title="Modules/Invoicing/web/tsconfig.json"
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "composite": true,
+    "emitDeclarationOnly": true,
+    "rootDir": "src",
+    "outDir": ".tsbuild",
+    "tsBuildInfoFile": ".tsbuild/tsconfig.tsbuildinfo",
+    "strict": true,
+    "skipLibCheck": true,
+    "verbatimModuleSyntax": true
+  },
+  "include": ["src"]
+}
+```
+
+```json title="MyApp.Web/tsconfig.app.json"
+{
+  "references": [
+    { "path": "../MyApp.Application/Modules/Clients/web" },
+    { "path": "../MyApp.Application/Modules/Invoicing/web" }
+  ]
+}
+```
+
+- **`composite`** requires every file of the project to be under its `rootDir` and matched by its `include`, so a
+  relative import that leaves the package is a type error (TS6059, TS6307) in the application's own build, not in a
+  separate step someone must remember. It turns on declaration emit; `emitDeclarationOnly` limits the output to that.
+- **`bundler` resolution, never `NodeNext`.** A referenced project's imports are resolved with its own options. Under
+  `NodeNext`, inside the application's `bundler` program, the package resolved the router's CommonJS types
+  (`index.d.cts`) where the application had its ESM ones: two copies of the router's types, and the route factory's
+  routes no longer fit the application's root route. Keep the `.js` suffixes on relative imports, so the same sources
+  also compile under a published build's `NodeNext`.
+- **The output folder holds the build info** (`tsBuildInfoFile`), so deleting `.tsbuild` rebuilds the package. List
+  it in the package's `.gitignore`, with `src/generated`.
+- The emitted route types name `@tanstack/router-core`, a dependency of the router the package does not declare; npm's
+  hoisting resolves it. On an installer that does not hoist, declare it in each UI package.
+
+A packaged module's package keeps this configuration for the workspace and adds a `tsconfig.build.json` that compiles
+the same sources to `dist` with `NodeNext`.
+
+## Its own client
+
+A UI package calls its module's operations through a client of its own, generated from `rpc-schema.json` in its
+folder: the module's operations and [vocabulary](/docs/capabilities/transports/typescript-client#one-modules-client)
+alone. The schema is committed, so a change to the module's wire contract shows in review and the web build needs no
+.NET build; the generated client under `src/generated/` is not.
+
+- **An application module's schema** is written by the application's own schema export, in the same run as the
+  host's schema: `--ui-package <folder>` for the tool, or an `ElarionUiPackage` item in the project that exports it
+  ([each UI package's schema](/docs/capabilities/transports/schema-generation#each-ui-packages-schema)). The marker in
+  the package's `package.json` names the module.
+- **A packaged module's schema** is written by its reference host's schema test
+  ([from a host's services](/docs/capabilities/transports/schema-generation#from-a-hosts-services)), and packed with
+  the UI package; the application's host checks it against the module it composes
+  ([the host checks the copy](#the-host-checks-the-copy)).
+- **The client takes its transport from the shell contract**, so no UI package knows a URL:
+
+```ts title="Modules/Invoicing/web/src/client.ts"
+import { useMemo } from "react"
+import { defineElarionClient, type ElarionClient } from "@swimmesberger/elarion-ui-headless"
+import { useShell } from "@swimmesberger/elarion-ui-headless/react"
+import { createRpcClient, queriesInvalidatedBy, rpcMethodInfo } from "./generated/rpc-client.js"
+import { rpcLimits, rpcParamsSchemas } from "./generated/rpc-schemas.js"
+import type { RpcMethods } from "./generated/rpc-types.js"
+
+export function useInvoicingClient(): ElarionClient<RpcMethods> {
+  const { transport } = useShell()
+  return useMemo(() => {
+    const rpc = createRpcClient({ url: transport.rpcUrl, headers: transport.headers, fetch: transport.fetch })
+    return defineElarionClient<RpcMethods>({
+      call: rpc.call, methodInfo: rpcMethodInfo, paramsSchemas: rpcParamsSchemas,
+      invalidatedBy: queriesInvalidatedBy, limits: rpcLimits,
+    })
+  }, [transport])
+}
+```
+
+The entry never exports the client. **The web application's build generates its UI packages' clients before its
+`tsc -b`**: `tsc -b` reaches into every referenced package, and npm does not run a workspace's builds in the order
+they are listed, so on a fresh clone a package's own `build` may come too late.
+
+```json title="MyApp.Web/package.json"
+"scripts": {
+  "build": "npm run build:modules && tsc -b && vite build",
+  "build:modules": "npm run gen:rpc --workspace @app/clients --workspace @app/invoicing"
+}
+```
+
+The web application keeps a client of the whole host for the shell alone: the capability snapshot
+(`elarion.session`), the application's vocabulary and the operations under no module. No UI package imports it,
+because the web application is a dependency of no module.
+
+## In the module's NuGet package
+
+A packaged module's UI package travels in the module's NuGet package, as **static web assets** in the layout a Razor
+class library uses for its `wwwroot`. An application gets the module's backend and its user interface with one package
+reference, from one feed, at one version
+([ADR-0215](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0215-a-packaged-module-carries-its-ui-package-in-its-nuget-package.md)).
+
+### Pack it in the module suite
+
+The module's implementation project, the one a host references, declares the static web assets SDK and names its UI
+package with an `ElarionUiPackage` item, by its `package.json` or its folder:
+
+```xml title="src/Acme.TimeTracking/Acme.TimeTracking.csproj"
+<Project Sdk="Microsoft.NET.Sdk">
+  <Sdk Name="Microsoft.NET.Sdk.StaticWebAssets" />
+
+  <ItemGroup>
+    <ElarionUiPackage Include="../../web/package.json" />
+  </ItemGroup>
+</Project>
+```
+
+`dotnet new elarion-module --ui` writes both. Build the UI package, then pack the module:
+
+```bash
+cd web && npm run build && cd ..
+dotnet pack src/Acme.TimeTracking --configuration Release
+```
+
+- **What the package holds:** `staticwebassets/elarion-ui/` with `package.json`, `rpc-schema.json` and `dist/` with
+  its folders, and the SDK's static web assets manifest. None of it is a NuGet content file. The UI package's sources
+  stay in `web/`; nothing is copied into the project.
+- **The packed `package.json`** carries the NuGet package's version and has no `scripts` and no `devDependencies`,
+  which belong to the suite's source tree; every other member is as written. The UI package has no version of its own
+  to keep in step with the backend's.
+- **A pack fails** when the build took nothing from `dist/`, since the package would carry no code: build the UI
+  package first. A project with `IsPackable` set to `false` makes no package and is not checked, so `dotnet pack` of a
+  solution passes a sample's module whose UI package was not built. A library that names a UI package without the static web assets SDK fails its build and names the SDK
+  line to add; a package cannot add an SDK to the project that references it, so the line is the module's. A library
+  that names two UI packages fails too.
+
+A suite may also publish the same built package to an npm registry, for a frontend that has no Elarion host to copy
+it. Elarion's tools do not need it.
+
+### Reference it from the application
+
+The application references the module's package from its web host, as it references any module, and names once the
+folder the host's build copies UI packages to, inside the web application:
+
+```xml title="MyApp.Api/MyApp.Api.csproj"
+<PropertyGroup>
+  <ElarionUiPackagesDirectory>../MyApp.Web/.elarion/ui-packages/</ElarionUiPackagesDirectory>
+</PropertyGroup>
+<ItemGroup>
+  <PackageReference Include="Acme.TimeTracking" Version="1.4.0" />
+</ItemGroup>
+```
+
+The host's build copies each referenced package's UI package to `<folder>/<PackageId>/`, here
+`MyApp.Web/.elarion/ui-packages/Acme.TimeTracking/`. The web application depends on the copy by path and git-ignores
+the folder:
+
+```json title="MyApp.Web/package.json"
+"dependencies": {
+  "@acme/time-tracking": "file:.elarion/ui-packages/Acme.TimeTracking"
+}
+```
+
+```text title="MyApp.Web/.gitignore"
+.elarion/
+```
+
+From there the copy is a dependency like any other: `elarionUiModules()` finds it by its marker, the application
+registers its route factory with one line, and Tailwind scans it. Since the copy lies inside the web application's
+folder tree, it resolves React, the router and Elarion's npm packages from the web application's own `node_modules`,
+one copy of each. It holds the built JavaScript and its declarations, so the web application neither lists it among
+its TypeScript `references` nor generates its client.
+
+- **Build the host before the web application installs.** The copy is made by the host's build, so `dotnet build`
+  comes before `npm ci`. A pipeline that builds the web application first copies without building:
+  `dotnet msbuild MyApp.Api -restore -t:ElarionUiPackages`.
+- **The folder belongs to the build.** The build deletes files the referenced packages no longer carry, so a
+  dependency on a module the host no longer references fails npm's install. It marks the folder as its own with a
+  file, `.elarion-ui-packages`, and refuses, deleting nothing, a folder that holds files it did not copy: name a folder
+  of its own.
+- **A module referenced as a project is not copied.** Its UI package stays a member of the npm workspace, with its
+  sources and hot reload
+  ([ADR-0214](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0214-a-module-is-one-folder-with-its-backend-and-its-ui-package-at-every-stage.md)).
+- **The host serves none of it.** It removes every asset under `elarion-ui/` that is not its own from its static web
+  assets, with their endpoints, whether the module is referenced as a package or as a project: `MapStaticAssets`
+  serves nothing under `/_content/<PackageId>/elarion-ui/`, and `dotnet publish` copies none of it. The UI package is
+  build input of the web application, not content of the host.
+- **The versions cannot differ.** Both halves come from one `.nupkg`. npm records the copy with the version its
+  `package.json` carries, but without an integrity hash; the integrity is NuGet's, in `packages.lock.json` when the
+  application locks its NuGet dependencies. The UI package's peers still come from the web application's lockfile.
+
+### The host checks the copy
+
+A copy's `rpc-schema.json` is the schema its client was generated from. When the host generates its schema
+(`ElarionGenerateSchema`), the export also exports each copied package's module and compares the two: the operations,
+with their requests, results and requirements, and the vocabulary, but not the prefix, which the client takes from
+the shell's transport. A difference fails the host's build, naming the folder, the module and the first difference,
+and the export writes no schema, so the next build checks again. A copy without `rpc-schema.json` fails, as does a
+module with both an application UI package and a copy
+([a copied UI package's schema](/docs/capabilities/transports/schema-generation#a-copied-ui-packages-schema)). A host
+that does not generate its schema does not check.
 
 ## Discover the modules
 
@@ -62,27 +298,48 @@ one module, fail the build with the package names. Restart the dev server after 
 
 `virtual:elarion-ui-modules` exports `uiModules`, one entry per module in the order of the package names:
 `{ package, module, manifest, routes }`, from static imports of each package's `manifest` and `routes` (a package that
-does not export both fails the build). Hand the manifests to the registry beside the application's own:
+does not export both fails the build). Hand the manifests to the registry:
 
 ```ts title="src/app.tsx"
 import type { ModuleManifest } from "@swimmesberger/elarion-contributions"
 import { uiModules } from "virtual:elarion-ui-modules"
 
-const discovered = import.meta.glob<AppModule>("./modules/*/index.ts", { eager: true, import: "default" })
-export const appModules = Object.values(discovered)
-
-export const manifests: ReadonlyArray<ModuleManifest> = [
-  ...appModules.map((module) => module.manifest),
-  ...uiModules.map((module) => module.manifest),
-]
+export const manifests: ReadonlyArray<ModuleManifest> = uiModules.map((module) => module.manifest)
 ```
 
-A packaged module's manifest is typed against its own vocabulary: the `ModuleVocabulary` the client generator writes
-to `vocabulary.ts` from the module's schema (see
+An application that still keeps modules as folders of the web application adds their manifests to the same list,
+from its glob over `./modules/*` ([React & app shells](/docs/concepts/frontend-modules/react)).
+
+A UI package's manifest is typed against its own vocabulary: the `ModuleVocabulary` the client generator writes to
+`vocabulary.ts` from the module's schema (see
 [One module's client](/docs/capabilities/transports/typescript-client#one-modules-client)), bound with
-`createContributionKit<ModuleVocabulary>()`. The default `ModuleManifest` takes it, so both kinds share one list and
-one `createContributionRegistry(manifests, caps)`. The `when` clauses compare names at run time, and the application's
-capability snapshot contains the module's names.
+`createContributionKit<ModuleVocabulary>()`. The default `ModuleManifest` takes it, so every module shares one list
+and one `createContributionRegistry(manifests, caps)`. The `when` clauses compare names at run time, and the
+application's capability snapshot contains every module's names.
+
+### Gate on a module it depends on
+
+A `when` clause can name only what the package's vocabulary holds. A module that gates a contribution on a capability
+of a module it depends on imports that module's vocabulary from its public entry and binds its kit to both,
+merged axis by axis with `MergeVocabularies`:
+
+```ts title="Modules/Clients/web/src/kit.ts"
+import { createContributionKit, type MergeVocabularies } from "@swimmesberger/elarion-contributions"
+import { createRouteFactoryGuards } from "@swimmesberger/elarion-contributions/tanstack-router"
+import type { ModuleVocabulary as TimeTrackingVocabulary } from "@acme/time-tracking"
+import type { ModuleVocabulary } from "./generated/vocabulary.js"
+
+export const { defineModule, defineExtensionPoint, contribute } =
+  createContributionKit<MergeVocabularies<[ModuleVocabulary, TimeTrackingVocabulary]>>()
+export const { redirectUnless } = createRouteFactoryGuards<ModuleVocabulary>()
+```
+
+Each axis of `MergeVocabularies<[A, B, …]>` (`module`, `permission`, `flag`, `role`) is the union of that axis in
+the vocabularies given; an axis none of them has stays `never`. A clause naming the depended-on module's module or
+permission compiles (`when: { module: TimeTrackingModules.TimeTracking, permission:
+TimeTrackingPermissions.timeTracking.book }`); one naming a third module's does not. A module names only what it
+declared a dependency on. A UI package's entry exports its `Modules`, `Permissions` and `Flags` constants and its
+`ModuleVocabulary` type for this.
 
 ## Its classes in the stylesheet
 
@@ -92,55 +349,62 @@ discovered package's directory to Tailwind's sources (`@source`) in every styles
 imports from its code must be the one that imports Tailwind, as in Tailwind's own setup, since a stylesheet reached only
 through another's `@import` does not pass through Vite.
 
-A packaged module styles itself only with semantic tokens and Elarion's components, so it takes each application's
-look ([UI packages](/docs/concepts/frontend-modules/ui-packages#theme)).
+A UI package styles itself only with semantic tokens and Elarion's components, so it takes each application's look
+([UI packages](/docs/concepts/frontend-modules/ui-packages#theme)).
 
 ## Mount its pages: the route factory
 
-A packaged module cannot import the application's root route, so it exports a factory that takes the parent its
-routes hang under and, optionally, a path. Write it generic in both, so the routes it returns carry the
-application's types:
+A UI package cannot import the application's root route, so it exports a factory that takes the parent its routes
+hang under and, optionally, a path. Write it generic in both, so the routes it returns carry the application's types:
 
-```ts title="@acme/time-tracking: src/routes.ts"
-import { createRoute, lazyRouteComponent, type AnyRoute } from "@tanstack/react-router"
+```tsx title="Modules/Clients/web/src/routes.tsx"
+import { lazy } from "react"
+import { createRoute, type AnyRoute } from "@tanstack/react-router"
 import type { RouteFactory } from "@swimmesberger/elarion-contributions/tanstack-router"
+import { Modules, Permissions } from "./generated/vocabulary.js"
+import { redirectUnless } from "./kit.js"
 
-export function routes<TParent extends AnyRoute, const TPath extends string = "time-tracking">(
+const ClientsPage = lazy(() => import("./ClientsPage.js").then((m) => ({ default: m.ClientsPage })))
+const ClientDetailPage = lazy(() => import("./ClientDetailPage.js").then((m) => ({ default: m.ClientDetailPage })))
+
+export function routes<TParent extends AnyRoute, const TPath extends string = "clients">(
   parent: TParent,
-  path: TPath = "time-tracking" as TPath
+  path: TPath = "clients" as TPath
 ) {
-  const module = createRoute({
+  const clients = createRoute({
     getParentRoute: () => parent,
     path,
-    staticData: { elarion: { module: "TimeTracking" } },
+    staticData: { elarion: { module: Modules.Clients } },
+    beforeLoad: redirectUnless({ module: Modules.Clients, permission: Permissions.clients.list }, "/"),
   })
-  const week = createRoute({
-    getParentRoute: () => module,
-    path: "/",
-    component: lazyRouteComponent(() => import("./WeekPage.js"), "WeekPage"),
+  const list = createRoute({ getParentRoute: () => clients, path: "/", component: () => <ClientsPage /> })
+  const detail = createRoute({
+    getParentRoute: () => clients,
+    path: "$clientId",
+    params: { parse: (params: { clientId: string }) => ({ clientId: params.clientId }) },
+    component: function ClientDetailRoute() {
+      const { clientId } = detail.useParams()
+      return <ClientDetailPage clientId={clientId} />
+    },
   })
-  const entry = createRoute({
-    getParentRoute: () => module,
-    path: "$entryId",
-    component: lazyRouteComponent(() => import("./EntryPage.js"), "EntryPage"),
-  })
-  return [module.addChildren([week, entry])] as const
+  return [clients.addChildren([list, detail])] as const
 }
 
 routes satisfies RouteFactory
 ```
 
-The application registers it with one line, like its own modules' routes:
+The application registers it with one line, like every module's routes:
 
 ```ts title="src/app.tsx"
+import { routes as clients } from "@app/clients"
 import { routes as timeTracking } from "@acme/time-tracking"
 
-const routeTree = rootRoute.addChildren([indexRoute, ...clients.routes, ...timeTracking(rootRoute)])
+const routeTree = rootRoute.addChildren([indexRoute, ...clients(rootRoute), ...timeTracking(rootRoute)])
 ```
 
-The route tree then holds `/time-tracking`, `/time-tracking/` and `/time-tracking/$entryId` with their params, and
-the application's `Link to="/time-tracking/$entryId"` is checked like a link to its own pages. Pass another parent,
-for example a layout route, or a path (`timeTracking(rootRoute, "time")`) to hang the pages elsewhere.
+The route tree then holds `/clients`, `/clients/` and `/clients/$clientId` with their params, and the application's
+own `Link to="/clients/$clientId"` is checked like a link to its other pages. Pass another parent, for example a
+layout route, or a path (`timeTracking(rootRoute, "time")`) to hang the pages elsewhere.
 
 <Callout type="warn">
 A factory typed `(parent: AnyRoute, path?: string)` runs the same, but its full paths are no longer literal types:
@@ -149,7 +413,23 @@ the application's `Link to` then accepts any string. Keep both generic parameter
 
 The top route carries the module's name in `staticData` (the same `elarion.module` as the package's marker). The
 `/tanstack-router` entry types that field on every route; it is how the application finds where it mounted the module,
-so the module's navigation can follow.
+so the module's navigation and the links into it can follow.
+
+**A page gets its params as typed props.** A lazy page cannot import the route the factory creates. So the route
+parses its params (`params: { parse }`), and its `component`, written inside the factory where the route is in scope,
+reads them with `route.useParams()` and hands them to the page. The page is a plain component with typed props
+(`ClientDetailPage({ clientId })`) and does not touch the router.
+
+### Guard its routes
+
+`createRouteGuards` types its guard with the application's router context, which a factory generic in its parent
+cannot name. `createRouteFactoryGuards<V>()` binds the factory's guard to the module's vocabulary instead: its
+`redirectUnless(when, to)` accepts any `beforeLoad` context and finds the capability snapshot at run time, in
+`context.caps`. It evaluates the same `when` clause as a contribution and redirects to `to` unless the clause holds.
+
+It fails closed: when the router context carries no snapshot, the route redirects, and in development the guard says
+once on the console that the router must be created with `context: { caps }`. Like every route guard, it is UX only;
+the handlers enforce their permissions.
 
 ## Navigation that follows the mount
 
@@ -172,8 +452,7 @@ const registry = createContributionRegistry(manifests, caps, { mounts: moduleMou
 ```
 
 - **`~/` is the module's top route**, `~/entries` a path below it. A path that does not start with `~` is absolute in
-  the application and stays as written; the application's own modules keep theirs. Any other value starting with `~`
-  (`"~entries"`) is an error.
+  the application and stays as written. Any other value starting with `~` (`"~entries"`) is an error.
 - **`moduleMounts(router)`** reads the created router and returns each marked module's full path, for example
   `{ TimeTracking: "/time-tracking" }`, or `{ TimeTracking: "/admin/hours" }` after
   `...timeTracking(adminRoute, "hours")`. A module marked on two routes (its factory called twice) is an error naming
@@ -195,18 +474,93 @@ under [the composition root](/docs/concepts/frontend-modules/react#the-compositi
 
 ## Links
 
-- **Inside the module**, link relative to its own routes: `<Link to="./$entryId" params={{ entryId }}>` from the
-  module's index page, `<Link to="..">` back from an entry. The router resolves them against the current route, so
-  they hold wherever the application mounts the module. A page reads its own params loosely
-  (`useParams({ strict: false })`), since its route is made inside the factory and a lazy page cannot import it.
-- **Out of the module**, go through the shell contract's navigation: `<ShellLink to="/">` or
-  `useShell().navigation.navigate(to)`. These links are untyped by design; the module does not know the
-  application's route tree.
+**Inside the module**, link relative to its own routes: `<Link to="./$entryId" params={{ entryId }}>` from the module's
+index page, `<Link to="..">` back from an entry. The router resolves them against the current route, so they hold
+wherever the application mounts the module. **Out of the module to a page of the application**, go through the shell
+contract's navigation with an absolute path: `<ShellLink to="/">` or `useShell().navigation.navigate("/")`.
+
+### Links between modules
+
+A module never spells another module's URL: it renders a **link component of the owner's UI entry**. Only the owner
+knows the shape of its paths, so the owner exports one link component for each page others may link to. The component
+names its own module and a module-relative path with its params, and the shell contract's navigation resolves them
+against where the application mounted the owner:
+
+```tsx title="Modules/Clients/web/src/ClientLink.tsx"
+import type { ReactNode } from "react"
+import { useShell } from "@swimmesberger/elarion-ui-headless/react"
+import { Modules } from "./generated/vocabulary.js"
+
+export function ClientLink({ clientId, children }: { clientId: string; children?: ReactNode }) {
+  const { navigation } = useShell()
+  return (
+    <navigation.Link module={Modules.Clients} to="~/$clientId" params={{ clientId }}>
+      {children ?? clientId}
+    </navigation.Link>
+  )
+}
+```
+
+```tsx title="Modules/Invoicing/web/src/components/InvoicesTable.tsx"
+import { ClientLink } from "@app/clients"
+
+c.custom("client", { label: "Client", cell: (row) => <ClientLink clientId={row.clientId} /> })
+```
+
+With the Clients routes mounted at `/clients`, the link leads to `/clients/42`; mounted elsewhere, it follows. The
+caller gets a typed prop and no path.
+
+- **`ShellLink` and `navigate` take `module` and `params`.** With `module`, `to` must be module-relative (`~/…`) and
+  resolves against that module's mount; each `$name` segment is replaced by its param, URI-encoded. Without `module`,
+  `to` is absolute and `params` still fill its `$name` segments. The same call through `navigate` goes to the same
+  place as the link: `navigate("~/$clientId", { module: "Clients", params: { clientId } })`.
+- **`createRouterNavigation(router)`** reads the module mounts from the router it is given (`moduleMounts`), when a link
+  first needs them and again when the router's routes change. The shell's default navigation knows no mounts, so a
+  link with a module throws there and says the shell needs a router navigation.
+- **A link that cannot be resolved throws**: a module that is not mounted, a module-relative path without a module,
+  a module's path that is not module-relative, or a `$name` segment without a param, each named in the message.
+- **`resolveModuleLink(to, { module, params }, mounts)`** of the main entry does the resolution, for a navigation of
+  another router or a function that returns the URL where a component does not fit.
+- **The direction.** A module renders the link component only of a module it may depend on. A packaged module that
+  links to a page of the application cannot depend on the application's module: it declares an extension point the
+  application contributes the link to.
+
+## Keeping modules apart
+
+A call from one module's UI package to another module's operation, or an import of its files, fails the build:
+
+1. **Each UI package is a referenced `composite` project** of the web application, so a relative import out of the
+   package is a type error in the application's `tsc -b` ([its TypeScript configuration](#its-typescript-configuration)).
+2. **The application's client lives in the web application,** which no module depends on.
+3. **`exports` names only the public entry,** so another module's generated client does not resolve.
+4. **`elarionUiModules()` checks every import of a UI module's file** when the application builds or serves it. It
+   fails the build on a relative or absolute import from inside one UI module's folder into another UI module's folder,
+   and on an import of another UI module's package that the importer's `package.json` declares in none of
+   `dependencies`, `peerDependencies` or `devDependencies` (npm hoists every workspace member, so it would resolve).
+   The message names both modules and the fix. Folders are compared by their real path, since workspace packages are
+   symlinks, and the application's own files may import any module.
+
+```ts title="vite.config.ts — the checks off"
+export default defineConfig({ plugins: [elarionUiModules({ checkImports: false }), react(), tailwindcss()] })
+```
+
+`checkImports: false` turns both checks off; discovery and Tailwind's sources stay. `createImportCheck(modules)` from
+`/vite` is the check itself, a function of an importer and a specifier that returns the error message or `undefined`.
+
+What no tool checks is what a public entry exports: never the module's client, a hook that returns an operation's
+result, or a path of its pages (see [Frontend modules](/docs/concepts/frontend-modules#a-modules-ui-package-calls-only-its-own-modules-operations)).
+That stays a review rule.
 
 ## Reference usage
 
-The [Billing sample's web app](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing/Billing.Web) composes
-`@billing-sample/help` from `module-packages/help`, a `file:` dependency built like a published package: the plugin
-finds it by its marker, its navigation item comes from `virtual:elarion-ui-modules`, and `app.tsx` mounts it with
-`...help(rootRoute)`. It also composes the time-tracking module of `suite/time-tracking`, and `main.tsx` builds the
-registry with `moduleMounts(router)`, so both modules' navigation items follow their route lines.
+The [Billing sample](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) keeps the Clients and
+Invoicing modules' UI packages in `Billing.Application/Modules/{Clients,Invoicing}/web` (`@billing/clients`,
+`@billing/invoicing`): Clients exports `ClientField` and `ClientLink` as its UI entry, binds its kit to its vocabulary
+merged with TimeTracking's, and its detail route hands `clientId` to the page as a prop. The web app generates both
+clients in `build:modules`, references both packages as TypeScript projects, and registers each with one line. It also
+composes `@billing-sample/help` from `module-packages/help`, a `file:` dependency built like a published package, and
+the time-tracking module of `suite/time-tracking`; `main.tsx` builds the registry with `moduleMounts(router)`, so every
+module's navigation follows its route line, and places TimeTracking's navigation item at 15, between Clients and
+Invoices ([placements](/docs/concepts/frontend-modules#place-modules-contributions)). `Acme.TimeTracking.csproj`
+declares its UI package to pack; Billing references the module as a project, so nothing is copied and
+`suite/time-tracking/web` stays a member of the npm workspace.

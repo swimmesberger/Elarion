@@ -1,0 +1,417 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Elarion operation schema",
+  "prefix": "/rpc",
+  "module": "Invoicing",
+  "methods": {
+    "invoices.clientDunning": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "clientId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "overdueCount": {
+            "type": "integer"
+          },
+          "escalated": {
+            "type": "boolean"
+          },
+          "needsAttention": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "overdueCount",
+          "escalated",
+          "needsAttention"
+        ]
+      },
+      "module": "Invoicing",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "invoices.clientDunning"
+        ]
+      },
+      "readOnly": true
+    },
+    "invoices.create": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amountCents": {
+            "type": "integer",
+            "description": "Invoice total in minor units, e.g. 1999 = \u20AC19.99.",
+            "minimum": 1
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 3
+          },
+          "dueDate": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "required": [
+          "clientId",
+          "amountCents",
+          "currency",
+          "dueDate"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "invoiceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "invoiceId",
+          "number"
+        ]
+      },
+      "module": "Invoicing",
+      "errors": {
+        "accounts.credit_limit_exceeded": {
+          "kind": "business_rule",
+          "data": {
+            "type": "object",
+            "properties": {
+              "outstandingCents": {
+                "type": "integer"
+              },
+              "amountCents": {
+                "type": "integer"
+              },
+              "limitCents": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "outstandingCents",
+              "amountCents",
+              "limitCents"
+            ]
+          }
+        },
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "invoices.client_not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "clientId"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "invoices.create"
+        ]
+      }
+    },
+    "invoices.list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "invoices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "clientId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "number": {
+                  "type": "string"
+                },
+                "amountCents": {
+                  "type": "integer"
+                },
+                "currency": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "dueDate": {
+                  "type": "string",
+                  "format": "date"
+                }
+              },
+              "required": [
+                "id",
+                "clientId",
+                "number",
+                "amountCents",
+                "currency",
+                "status",
+                "dueDate"
+              ]
+            }
+          }
+        },
+        "required": [
+          "invoices"
+        ]
+      },
+      "module": "Invoicing",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "invoices.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "invoices.sendStatus": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "invoiceId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "invoiceId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "sentAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "module": "Invoicing",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "invoices.not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "invoiceId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "invoiceId"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "invoices.sendStatus"
+        ]
+      },
+      "readOnly": true
+    },
+    "invoices.unbilledTime": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "clientId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "minutes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "minutes"
+        ]
+      },
+      "module": "Invoicing",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "invoices.client_not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "clientId"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "invoices.unbilledTime"
+        ]
+      },
+      "readOnly": true
+    }
+  },
+  "capabilities": {
+    "modules": {
+      "Invoicing": {
+        "features": []
+      }
+    },
+    "permissions": [
+      {
+        "permission": "invoices.clientDunning",
+        "resource": "invoices",
+        "verb": "clientDunning"
+      },
+      {
+        "permission": "invoices.create",
+        "resource": "invoices",
+        "verb": "create"
+      },
+      {
+        "permission": "invoices.list",
+        "resource": "invoices",
+        "verb": "list"
+      },
+      {
+        "permission": "invoices.sendStatus",
+        "resource": "invoices",
+        "verb": "sendStatus"
+      },
+      {
+        "permission": "invoices.unbilledTime",
+        "resource": "invoices",
+        "verb": "unbilledTime"
+      }
+    ]
+  }
+}

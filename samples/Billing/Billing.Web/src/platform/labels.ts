@@ -4,6 +4,8 @@
 // formatted with them.
 import {createLabels} from "@swimmesberger/elarion-ui-headless"
 import {labels as timeTrackingLabels} from "@acme/time-tracking"
+import {labels as clientsLabels} from "@billing/clients"
+import {labels as invoicingLabels} from "@billing/invoicing"
 
 export const labels = createLabels({
   locale: "en-GB",
@@ -11,14 +13,10 @@ export const labels = createLabels({
   messages: {
     // A packaged module's labels come with it, in its own namespace...
     ...timeTrackingLabels,
+    ...clientsLabels,
+    ...invoicingLabels,
     // ...and the app may say any of them its own way: here time is booked on clients.
     "timeTracking.column.target": "Client",
     "timeTracking.field.target": "Client",
-    "billing.nav.clients": "Clients",
-    "billing.nav.invoices": "Invoices",
-    "billing.invoices.sent": "Invoice email sent",
-    "billing.invoices.sendFailed": "Invoice email failed",
-    "billing.clients.bookTime": "Book time",
-    "billing.invoices.unbilled": "Unbilled time on this client: {duration}",
   },
 })

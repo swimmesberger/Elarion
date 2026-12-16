@@ -1,5 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <!-- Each module folder holds its UI package in web/ (ADR-0214): npm builds it, so the project leaves it out. -->
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Modules/*/web/**</DefaultItemExcludes>
+  </PropertyGroup>
+
   <PropertyGroup>
     <Description>Billing sample — the shared-kernel SQL records, modules, handlers, and the migration scripts. The database is application logic, so it lives here, not in Infrastructure.</Description>
   </PropertyGroup>

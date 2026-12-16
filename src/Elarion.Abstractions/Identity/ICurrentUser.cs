@@ -38,4 +38,20 @@ public interface ICurrentUser {
     IEnumerable<string> GetClaimValues(string type) {
         return [];
     }
+
+    /// <summary>
+    /// Returns whether the current principal holds <paramref name="permission"/>: by the host's permission grants, with
+    /// permission sets expanded, or by a permission claim (ADR-0217). The SQL tier's permission gates
+    /// (<c>QueryAuthorizers.WhenPermission</c>, <c>[ResourceFilter].BypassPermission</c>) ask this, so a filter agrees
+    /// with the default permission checker, which decides the same way. Handler code asks <c>IPermissionChecker</c>.
+    /// </summary>
+    /// <remarks>
+    /// A default interface method so existing implementers keep compiling. The default reads the permission claim of
+    /// the default claim type only, so an implementer that does not know the host's grants holds less, never more; the
+    /// claims-based <c>ClaimsPrincipalCurrentUser</c> answers from the grants too.
+    /// </remarks>
+    bool HoldsPermission(string permission) {
+        return IsAuthenticated
+               && HasClaim(Authorization.AuthorizationOptions.DefaultPermissionClaimType, permission);
+    }
 }

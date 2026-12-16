@@ -24,6 +24,29 @@ export interface Vocabulary {
   role?: string
 }
 
+// One axis of a vocabulary, or never when the vocabulary omits it: distributes over a union of vocabularies.
+type AxisOfEach<V, K extends keyof Vocabulary> = V extends { readonly [P in K]?: infer T } ? Extract<T, string> : never
+
+/**
+ * The vocabulary of several modules: each axis the union of that axis in the vocabularies given (ADR-0214). A UI
+ * package that gates a contribution on a module it depends on binds its kit to its own vocabulary merged with that
+ * module's, so a `when` clause may name either module's names, and nothing else.
+ *
+ * @example
+ * ```ts
+ * import type { ModuleVocabulary } from "./generated/vocabulary.js"
+ * import type { ModuleVocabulary as TimeTrackingVocabulary } from "@acme/time-tracking"
+ *
+ * export const kit = createContributionKit<MergeVocabularies<[ModuleVocabulary, TimeTrackingVocabulary]>>()
+ * ```
+ */
+export type MergeVocabularies<Vs extends ReadonlyArray<Vocabulary>> = {
+  module: AxisOfEach<Vs[number], "module">
+  permission: AxisOfEach<Vs[number], "permission">
+  flag: AxisOfEach<Vs[number], "flag">
+  role: AxisOfEach<Vs[number], "role">
+}
+
 /**
  * Keeps literal-union autocomplete while accepting out-of-vocabulary names. Used only where a name is an
  * *identity* (a UI-only module's `name`), never where it is a capability lookup — a lookup outside the
@@ -488,6 +511,108 @@ export interface ContributionRegistryOptions {
    * it, a module-relative path is an error.
    */
   readonly mounts?: ModuleMounts
+  /**
+   * What the application decides about modules' contributions, by point and contribution id: their rank, their other
+   * fields and whether they show (ADR-0216). Built with {@link place}.
+   */
+  readonly placements?: ReadonlyArray<PointPlacements>
+}
+
+/**
+ * What the application decides about one contribution of a module (ADR-0216): its rank, any field of the point's payload
+ * (a navigation item's `section`, say) and whether it shows at all. A field it leaves out keeps the module's value; the
+ * contribution's id and its `when` stay the module's.
+ */
+export type Placement<TItem> = Partial<TItem> & {
+  /** Its rank on the point, in place of the module's `order`. */
+  readonly order?: number
+  /** Leaves the contribution out, whoever is signed in. */
+  readonly hidden?: boolean
+}
+
+/** The application's placements on one extension point, by contribution id. Built with {@link place}. */
+export interface PointPlacements {
+  readonly point: ExtensionPoint<unknown, unknown>
+  readonly items: Readonly<Record<string, Placement<unknown>>>
+}
+
+/**
+ * Places modules' contributions to one point, by contribution id, typed against the point's payload: the application's
+ * say over where a module's navigation item goes, without editing the module (ADR-0216).
+ *
+ * @example
+ * ```ts
+ * createContributionRegistry(manifests, caps, {
+ *   mounts: moduleMounts(router),
+ *   placements: [place(shellNavigation, {"time-tracking.time": {order: 15, section: "work"}, "help": {hidden: true}})],
+ * })
+ * ```
+ */
+export function place<TItem, TContext>(
+  point: ExtensionPoint<TItem, TContext>,
+  items: Readonly<Record<string, Placement<TItem>>>
+): PointPlacements {
+  return {point, items}
+}
+
+// Applies the application's placements to the manifests. A placement that names no contribution of its point fails, as a
+// duplicate contribution id does: placements are static data, so a stale or misspelt id is a data bug that would
+// otherwise do nothing. Visibility does not matter: a contribution counts whether or not the caller sees it.
+function applyPlacements<V extends Vocabulary>(
+  manifests: ReadonlyArray<ModuleManifest<V>>,
+  placements: ReadonlyArray<PointPlacements> = []
+): ReadonlyArray<ModuleManifest<V>> {
+  if (placements.length === 0) return manifests
+  const byPoint = new Map<string, Map<string, Placement<unknown>>>()
+  for (const {point, items} of placements) {
+    let ids = byPoint.get(point.id)
+    if (ids === undefined) {
+      ids = new Map()
+      byPoint.set(point.id, ids)
+    }
+    for (const [id, placement] of Object.entries(items)) {
+      if (ids.has(id)) {
+        throw new Error(`Two placements on extension point "${point.id}" name contribution "${id}": place it once.`)
+      }
+      ids.set(id, placement)
+    }
+  }
+
+  const contributed = new Map<string, Set<string>>()
+  const placed = manifests.map((manifest) => {
+    const contributes = manifest.contributes.map((batch) => {
+      const ids = byPoint.get(batch.point.id)
+      if (ids === undefined) return batch
+      let known = contributed.get(batch.point.id)
+      if (known === undefined) {
+        known = new Set()
+        contributed.set(batch.point.id, known)
+      }
+      const items = batch.items.flatMap((item) => {
+        known.add(item.id)
+        const placement = ids.get(item.id)
+        if (placement === undefined) return [item]
+        if (placement.hidden === true) return []
+        const {hidden: _hidden, ...fields} = placement
+        return [{...item, ...fields} as Contribution<unknown, V>]
+      })
+      return {point: batch.point, items}
+    })
+    return {...manifest, contributes}
+  })
+
+  for (const [pointId, ids] of byPoint) {
+    const known = contributed.get(pointId) ?? new Set<string>()
+    for (const id of ids.keys()) {
+      if (known.has(id)) continue
+      const list = [...known].sort(compareStrings).map((each) => `"${each}"`).join(", ")
+      throw new Error(
+        `A placement on extension point "${pointId}" names contribution "${id}", which no module contributes there` +
+        (list === "" ? "; no module contributes to that point." : `; its contributions are ${list}.`)
+      )
+    }
+  }
+  return placed
 }
 
 // Whether a path is module-relative: `"~"`, or starting with `"~/"` (ADR-0201).
@@ -511,6 +636,70 @@ export function resolveModulePath(path: string, mount: string): string {
   const rest = path.slice(1).replace(/^\/+/, "")
   if (rest === "") return base === "" ? "/" : base
   return `${base}/${rest}`
+}
+
+/** The values of a link's path params: each `$name` segment of the path, by name. */
+export type LinkParams = Readonly<Record<string, string | number>>
+
+/** What {@link resolveModuleLink} needs besides the path. */
+export interface ModuleLinkOptions {
+  /** The module whose routes the path is relative to (`"~/$clientId"`); the path must then be module-relative. */
+  readonly module?: string
+  /** The values of the path's `$name` segments, encoded into the path. */
+  readonly params?: LinkParams
+}
+
+/**
+ * The path a link leads to (ADR-0214): with a module, its module-relative path resolved against where the
+ * application mounted that module; then each `$name` segment replaced by its param, URI-encoded. This is how one
+ * module's UI package links to another's page without knowing its URL: the owner exports a link component that names
+ * its own module and path, and the shell's navigation resolves it.
+ *
+ * Throws when the module is not mounted, when a module's path is not module-relative, when a module-relative path
+ * names no module, or when a `$name` segment has no param.
+ *
+ * @example
+ * ```ts
+ * resolveModuleLink("~/$clientId", {module: "Clients", params: {clientId: 42}}, {Clients: "/clients"}) // "/clients/42"
+ * ```
+ */
+export function resolveModuleLink(to: string, options: ModuleLinkOptions, mounts: ModuleMounts): string {
+  let path = to
+  if (options.module !== undefined) {
+    const mount = ownValue(mounts, options.module)
+    if (mount === undefined) {
+      throw new Error(
+        `The link to "${to}" of the module "${options.module}" cannot be resolved: the module is not mounted. Call its ` +
+        `route factory in the application's route tree, and give the shell a navigation that knows the router ` +
+        `(createRouterNavigation(router)).`
+      )
+    }
+    if (!isModuleRelativePath(to)) {
+      throw new Error(
+        `The link to "${to}" names the module "${options.module}", so its path must be relative to the module's ` +
+        `routes: write "~/…".`
+      )
+    }
+    path = resolveModulePath(to, mount)
+  } else if (isModuleRelativePath(to)) {
+    throw new Error(`The link to "${to}" is relative to a module's routes but names no module: pass its module.`)
+  }
+  return substituteParams(path, options.params)
+}
+
+function substituteParams(path: string, params: LinkParams | undefined): string {
+  return path
+    .split("/")
+    .map((segment) => {
+      if (!segment.startsWith("$") || segment.length === 1) return segment
+      const name = segment.slice(1)
+      const value = params === undefined ? undefined : ownValue(params, name)
+      if (value === undefined) {
+        throw new Error(`The link to "${path}" has no value for its param "${name}": pass params: { ${name}: … }.`)
+      }
+      return encodeURIComponent(String(value))
+    })
+    .join("/")
 }
 
 /** The resolved, filtered, deterministically ordered view of every manifest against one snapshot. */
@@ -544,7 +733,7 @@ export function createContributionRegistry<V extends Vocabulary = Vocabulary>(
   options: ContributionRegistryOptions = {}
 ): ContributionRegistry {
   const byPoint = new Map<string, Array<{ item: Contribution<unknown>; module: string }>>()
-  for (const manifest of resolveModulePaths(manifests, options.mounts)) {
+  for (const manifest of resolveModulePaths(applyPlacements(manifests, options.placements), options.mounts)) {
     if (!evaluateWhen(manifest.when, capabilities)) continue
     for (const batch of manifest.contributes) {
       for (const item of batch.items) {

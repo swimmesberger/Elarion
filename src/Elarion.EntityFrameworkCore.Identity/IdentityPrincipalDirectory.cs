@@ -26,7 +26,10 @@ namespace Elarion.EntityFrameworkCore.Identity;
 /// <typeparam name="TDbContext">The context that maps the Identity model.</typeparam>
 /// <typeparam name="TRole">The role entity.</typeparam>
 /// <typeparam name="TKey">The Identity key type.</typeparam>
-public sealed class IdentityPrincipalDirectory<TDbContext, TRole, TKey>(TDbContext dbContext) : IPrincipalDirectory<TKey>
+/// <param name="dbContext">The context that maps the Identity model.</param>
+/// <param name="grants">The host's permission grants; <see cref="PermissionGrants.None"/> without authorization.</param>
+public sealed class IdentityPrincipalDirectory<TDbContext, TRole, TKey>(TDbContext dbContext, IPermissionGrants? grants = null)
+    : IPrincipalDirectory<TKey>
     where TDbContext : DbContext
     where TRole : IdentityRole<TKey>
     where TKey : notnull, IEquatable<TKey> {
@@ -51,4 +54,7 @@ public sealed class IdentityPrincipalDirectory<TDbContext, TRole, TKey>(TDbConte
                 (membership, claim) => new PrincipalClaim<TKey> {
                     PrincipalId = membership.UserId, Type = claim.ClaimType!, Value = claim.ClaimValue!
                 }));
+
+    /// <inheritdoc />
+    public IPermissionGrants Grants => grants ?? PermissionGrants.None;
 }

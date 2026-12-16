@@ -1,9 +1,9 @@
 /// <reference types="node" />
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from "node:fs"
+import {mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync} from "node:fs"
 import {tmpdir} from "node:os"
 import path from "node:path"
 import {afterEach, beforeEach, describe, expect, it} from "vitest"
-import {addTailwindSources, elarionUiModules, findUiModules, uiModulesCode, uiModulesId} from "../src/vite.js"
+import {addTailwindSources, createImportCheck, elarionUiModules, findUiModules, uiModulesCode, uiModulesId} from "../src/vite.js"
 
 let workspace: string
 let application: string
@@ -156,5 +156,69 @@ describe("elarionUiModules", () => {
     )
     expect(plugin.transform.handler('@import "tailwindcss";', `${stylesheet}?raw`)).toBeUndefined()
     expect(plugin.transform.handler('import "tailwindcss"', path.join(application, "src", "main.ts"))).toBeUndefined()
+  })
+})
+
+describe("the import check (spec 0062)", () => {
+  // Two UI packages in module folders of the application, linked into node_modules as a workspace links them.
+  let clients: string
+  let invoicing: string
+
+  function linkModule(name: string, module: string, folder: string, manifest: object = {}) {
+    writePackage(folder, {name, elarion: {module}, ...manifest})
+    const link = path.join(workspace, "node_modules", ...name.split("/"))
+    mkdirSync(path.dirname(link), {recursive: true})
+    symlinkSync(folder, link, "dir")
+    return realpathSync(folder)
+  }
+
+  function setUp(invoicingManifest: object = {}) {
+    writePackage(application, {dependencies: {"@billing/clients": "*", "@billing/invoicing": "*"}})
+    clients = linkModule("@billing/clients", "Clients", path.join(workspace, "modules", "Clients", "web"))
+    invoicing = linkModule("@billing/invoicing", "Invoicing", path.join(workspace, "modules", "Invoicing", "web"), invoicingManifest)
+    return createImportCheck(findUiModules(application))
+  }
+
+  it("refuses a relative import from one module's folder into another's, naming both (FR-010)", () => {
+    const check = setUp({peerDependencies: {"@billing/clients": "*"}})
+    const error = check(path.join(invoicing, "src", "InvoiceForm.tsx"), "../../../Clients/web/src/client.ts")
+    expect(error).toContain('"Invoicing"')
+    expect(error).toContain('"Clients"')
+    expect(check(path.join(invoicing, "src", "InvoiceForm.tsx"), "./client.js")).toBeUndefined()
+    expect(check(path.join(invoicing, "src", "a", "b.tsx"), "../client.js?v=1")).toBeUndefined()
+  })
+
+  it("refuses an import of another module's package the importer does not declare (FR-011)", () => {
+    const check = setUp()
+    const error = check(path.join(invoicing, "src", "InvoiceForm.tsx"), "@billing/clients")
+    expect(error).toContain('does not declare "@billing/clients"')
+    expect(check(path.join(invoicing, "src", "InvoiceForm.tsx"), "@billing/clients/labels")).toContain("does not declare")
+  })
+
+  it.each(["dependencies", "peerDependencies", "devDependencies"])("passes an import declared in %s (FR-011)", (field) => {
+    const check = setUp({[field]: {"@billing/clients": "*"}})
+    expect(check(path.join(invoicing, "src", "InvoiceForm.tsx"), "@billing/clients")).toBeUndefined()
+  })
+
+  it("passes imports of the application, of a module's own package and of other packages", () => {
+    const check = setUp()
+    expect(check(path.join(application, "src", "app.tsx"), "@billing/invoicing")).toBeUndefined()
+    expect(check(path.join(application, "src", "app.tsx"), "../../modules/Clients/web/src/client.ts")).toBeUndefined()
+    expect(check(path.join(clients, "src", "index.ts"), "@billing/clients")).toBeUndefined()
+    expect(check(path.join(clients, "src", "index.ts"), "react")).toBeUndefined()
+    expect(check("\0virtual:elarion-ui-modules", "@billing/clients")).toBeUndefined()
+  })
+
+  it("fails the plugin's resolution, unless the check is off (FR-010, FR-012)", () => {
+    setUp()
+    const importer = path.join(invoicing, "src", "InvoiceForm.tsx")
+    const plugin = elarionUiModules()
+    plugin.configResolved({root: application})
+    expect(() => plugin.resolveId("@billing/clients", importer)).toThrow(/does not declare/)
+    expect(plugin.resolveId("react", importer)).toBeUndefined()
+
+    const unchecked = elarionUiModules({checkImports: false})
+    unchecked.configResolved({root: application})
+    expect(unchecked.resolveId("@billing/clients", importer)).toBeUndefined()
   })
 })

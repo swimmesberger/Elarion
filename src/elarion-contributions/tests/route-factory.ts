@@ -3,16 +3,17 @@
 // application routes that carry its types: the ids, the full paths and the params of the module's pages, under the
 // parent and at the path the application chose.
 /// <reference path="../vite-client.d.ts" />
-import {createRootRoute, createRoute, createRouter, type AnyRoute, type RouteById, type RouteIds} from "@tanstack/react-router"
+import {createRootRoute, createRootRouteWithContext, createRoute, createRouter, type AnyRoute, type RouteById, type RouteIds} from "@tanstack/react-router"
 import {uiModules} from "virtual:elarion-ui-modules"
 import {
   createContributionKit,
   createContributionRegistry,
   createStaticCapabilities,
+  type CapabilityReader,
   type ModuleManifest,
   type PackagedUiModule,
 } from "../src/index.js"
-import {moduleMounts, type RouteFactory} from "../src/tanstack-router.js"
+import {createRouteFactoryGuards, moduleMounts, type RouteFactory} from "../src/tanstack-router.js"
 
 type Expect<T extends true> = T
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
@@ -85,3 +86,33 @@ export const mountedRegistry = createContributionRegistry(manifests, createStati
 // The marker is typed on every route; a wrong shape is an error.
 // @ts-expect-error the module's name is a string
 export const wrongMarker = createRoute({getParentRoute: () => rootRoute, path: "x", staticData: {elarion: {module: 1}}})
+
+// ─── A guarded route factory (spec 0062, FR-007): the factory guard type-checks under a generic parent ──────────
+const helpGuards = createRouteFactoryGuards<{ module: "Help"; permission: "help.read" }>()
+
+export function guardedRoutes<TParent extends AnyRoute, const TPath extends string = "guarded-help">(
+  parent: TParent,
+  path: TPath = "guarded-help" as TPath
+) {
+  const help = createRoute({
+    getParentRoute: () => parent,
+    path,
+    staticData: {elarion: {module: "Help"}},
+    beforeLoad: helpGuards.redirectUnless({module: "Help", permission: "help.read"}, "/"),
+  })
+  const topics = createRoute({getParentRoute: () => help, path: "/", component: () => null})
+  return [help.addChildren([topics])] as const
+}
+
+guardedRoutes satisfies RouteFactory
+
+// @ts-expect-error the factory guard checks its clause against the module's vocabulary
+helpGuards.redirectUnless({module: "Clients"}, "/")
+
+// Under an application whose router context carries the snapshot, and under one whose context does not.
+const contextRoot = createRootRouteWithContext<{ caps: CapabilityReader }>()()
+export const guardedTree = contextRoot.addChildren([...guardedRoutes(contextRoot)])
+export const guardedPlainTree = rootRoute.addChildren([...guardedRoutes(rootRoute, "plain")])
+export type GuardedRoutesAreTyped = Expect<
+  Equal<RouteIds<typeof guardedTree>, "__root__" | "/guarded-help" | "/guarded-help/">
+>

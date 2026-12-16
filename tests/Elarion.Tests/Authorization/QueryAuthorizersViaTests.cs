@@ -202,6 +202,8 @@ public sealed class QueryAuthorizersViaTests {
             .SelectMany(user => user.Claims.Select(claim =>
                 new PrincipalClaim<Guid> { PrincipalId = Guid.Parse(user.UserId), Type = claim.Type, Value = claim.Value }))
             .AsQueryable();
+
+        public IPermissionGrants Grants { get; init; } = PermissionGrants.None;
     }
 
     private static readonly Note[] Notes = [

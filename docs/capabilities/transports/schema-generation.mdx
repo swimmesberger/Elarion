@@ -1,6 +1,6 @@
 ---
 title: Schema generation
-description: Export rpc-schema.json automatically during dotnet build with the Elarion.AspNetCore.SchemaGeneration MSBuild package.
+description: Export rpc-schema.json automatically during dotnet build with the Elarion.AspNetCore.SchemaGeneration MSBuild package, with a schema of one module, and the schema of each UI package's module in the same run.
 ---
 
 `rpc-schema.json` is the contract of the [operation wire](/docs/capabilities/transports/operations) that drives the
@@ -249,7 +249,10 @@ hosted service, which the export does not start, or behind
 ## One module's schema
 
 `--module <name>` exports the schema of one module: its operations, its entry in the capability modules with its
-exposed feature flags, its permissions, the roles its handlers require, its constants, and `"module"` at the top
+exposed feature flags, its permissions, the roles its handlers require, its
+[permission sets](/docs/concepts/authorization#permission-sets) under `capabilities.permissionSets` (id, label,
+description and permissions, so a version that widens one shows as a diff; the generated client leaves them out), its
+constants, and `"module"` at the top
 ([ADR-0162](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0162-an-operation-belongs-to-one-module.md)).
 The client-event topics carry no module and are exported whole. The name is the module's name as declared
 (`Invoicing`), compared exactly. A module with no operation on the wire is refused, so a typo does not write an empty
@@ -266,6 +269,60 @@ client. Pass the option through `ElarionSchemaGenerationOptions`:
 The [generated client](/docs/capabilities/transports/typescript-client) of that schema is the module's own client and
 exports `rpcModule`. A packaged module's reference host uses it to ship the client its UI package calls. In code, set
 `OperationSchemaExportOptions.Module`.
+
+### Each UI package's schema
+
+An application module's [UI package](/docs/concepts/frontend-modules/packaged-ui-modules#its-own-client) generates its
+client from `rpc-schema.json` in its own folder, a schema of its module alone. The application's host is the only host
+of such a module, so its export writes them, in the run that writes the host's schema, and the host is loaded once for
+all of them
+([ADR-0214](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0214-a-module-is-one-folder-with-its-backend-and-its-ui-package-at-every-stage.md)).
+List the packages as `ElarionUiPackage` items, by their `package.json` or their folder:
+
+```xml title="MyApp.Api.csproj"
+<PropertyGroup>
+  <ElarionGenerateSchema>true</ElarionGenerateSchema>
+  <ElarionSchemaOutputPath>$(MSBuildProjectDirectory)/../MyApp.Web/rpc-schema.json</ElarionSchemaOutputPath>
+</PropertyGroup>
+<ItemGroup>
+  <ElarionUiPackage Include="../MyApp.Application/Modules/*/web/package.json" />
+</ItemGroup>
+```
+
+Each item becomes the tool's option `--ui-package <folder>`, which is repeatable. The module comes from the marker in
+the folder's `package.json` (`"elarion": { "module": "Invoicing" }`), so the marker is the one place that ties a UI
+package to its module. Each folder receives `rpc-schema.json` with what `--module` would export for its module, with
+the host's prefix. The packages' `package.json` files join the target's inputs and their schemas its outputs, the
+tool prints one line per file written, and its file list names each of them.
+
+The tool reads every marker before it loads the host and fails, naming the folder, when a folder has no
+`package.json`, when its `package.json` is not valid JSON or has no marker, when two folders name the same module, or
+when the module has no operation on the wire (a module the host does not compose has none).
+
+Once the module has a reference host of its own, its schema test writes the same file instead
+([from a host's services](#from-a-hosts-services)); the file, its place and the UI package do not change.
+
+### A copied UI package's schema
+
+A packaged module's UI package arrives in its NuGet package, and the host's build copies it into the web application
+([packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules#in-the-modules-nuget-package)). The
+application does not own that package, so the export does not write its schema: it checks it. Its `rpc-schema.json` is
+the schema its client was generated from, and it must be the schema of the module the host composes
+([ADR-0215](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0215-a-packaged-module-carries-its-ui-package-in-its-nuget-package.md)).
+
+With `Elarion.AspNetCore`, a host that sets `ElarionUiPackagesDirectory` passes every UI package its build copied to
+the tool as `--check-ui-package <folder>`, which is repeatable; the target runs the copy first, also when it is invoked
+on its own, and the copies' schemas join its inputs. For each folder the tool exports the module its marker names, in
+the same run, and compares it with the folder's `rpc-schema.json`: the operations by name, with their requests,
+results and requirements, then the other top-level members (the vocabulary), but not `prefix`, which the client takes
+from the shell's transport. It fails the build when they differ, naming the folder, the module and the first
+difference (an operation only in one of them, an operation that differs, a member that differs), and when the folder
+has no `rpc-schema.json`. A module has one UI package, so two folders whose markers name one module, one written and
+one checked or two of either, fail before the host is loaded.
+
+Every schema is computed and every copy checked before a file is written: a failed check writes neither the host's
+schema nor any UI package's, so the next build checks again. The fix is in the module suite: pack the module with its
+UI package generated from the module's current schema.
 
 ### From a host's services
 
@@ -302,6 +359,12 @@ The `elarion-module` template's schema test does this and writes the result to `
 | `ElarionSchemaEnvironment` | `Development` | Value for `DOTNET_ENVIRONMENT` / `ASPNETCORE_ENVIRONMENT` while loading the app. |
 | `ElarionSchemaApplicationArguments` | empty | Arguments passed to the app entry point after `--`. |
 | `ElarionSchemaGenerationOptions` | empty | Extra tool arguments, for example `--module Invoicing` ([one module's schema](#one-modules-schema)). |
+
+| Item | Purpose |
+| --- | --- |
+| `ElarionUiPackage` | A UI package, by its `package.json` or its folder, whose module's schema is written to `<folder>/rpc-schema.json` in the same run ([each UI package's schema](#each-ui-packages-schema)). |
+
+A UI package copied from a module's NuGet package is checked, not written ([a copied UI package's schema](#a-copied-ui-packages-schema)); the host's build adds it, so it needs no item.
 
 ## Manual generation
 

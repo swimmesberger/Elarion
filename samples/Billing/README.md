@@ -23,7 +23,7 @@ and how to regenerate.
 | `Billing.AppHost` | The .NET Aspire app host: provisions PostgreSQL, runs the API and the web frontend, and wires them together. |
 | `Billing.Tests` | Tests against a real PostgreSQL (Testcontainers): the host itself, composed through `WebApplicationFactory<Program>`, including the adoption of the packaged module (`TimeTrackingAdoptionTests`). |
 | `suite/time-tracking` | The packaged module **TimeTracking**, standing in for a module suite's repository: the contract and implementation projects, their install tests, the module-only `rpc-schema.json`, and the UI package `@acme/time-tracking`. It names no application. See [its README](suite/time-tracking/README.md). |
-| `Billing.Web` | A Vite + React 19 + Tailwind v4 + shadcn/ui + TanStack Query/Router frontend that calls the API through the **generated** client (`rpc-schema.json` → `src/generated/`), structured as **frontend modules** with the ADR-0032 contribution model (see below). |
+| `Billing.Web` | A Vite + React 19 + Tailwind v4 + shadcn/ui + TanStack Query/Router frontend that calls the API through the **generated** client (`rpc-schema.json` → `src/generated/`), composing each module's **UI package** with the ADR-0032 contribution model (see below). |
 
 The SQL records live in a shared-kernel **namespace** (under no `[AppModule]`) and the schema scripts beside them, not
 in separate projects; the Core module publishes its credit policy as an `IAccountStanding`
@@ -97,64 +97,65 @@ the module's `[RequiredPort]` `IBookingTargets`. Billing adopts it like any suit
   [ADR-0201](../../docs/decisions/0201-a-packaged-module-s-navigation-follows-where-the-application-mounts-it.md)).
   The Clients module offers the package's `BookTimeSheet` on a client's row, shown only while TimeTracking is on and
   the caller may book.
+- **Its place in the sidebar, by the application** — the module ranks its "Time" item last (`order: 30`); `main.tsx`
+  places it between Clients and Invoices with `place(shellNavigation, { "time-tracking.time": { order: 15 } })` in the
+  registry's options, without editing the module
+  ([ADR-0216](../../docs/decisions/0216-the-application-places-modules-contributions.md)). A placement can also move an
+  item to a section, relabel it or hide it.
+- **One package, both halves** — `Acme.TimeTracking` names its UI package (`ElarionUiPackage`) and declares the static
+  web assets SDK, so a packed `Acme.TimeTracking` carries the built `web/` as well
+  ([ADR-0215](../../docs/decisions/0215-a-packaged-module-carries-its-ui-package-in-its-nuget-package.md)). An
+  application outside this repository references that one package from its host, sets `ElarionUiPackagesDirectory`, and
+  depends on the copy its host's build makes (`"@acme/time-tracking": "file:.elarion/ui-packages/Acme.TimeTracking"`).
+  Billing itself references the project, so here the UI package stays a member of the npm workspace.
 
 ## Frontend modules
 
-`Billing.Web/src` mirrors the backend's modular-monolith rule — *a module only touches its own code* — using the
-contribution model of
-[ADR-0032](../../docs/decisions/0032-frontend-contribution-model.md):
+Each module keeps its user interface in its own folder, next to its backend, as a **UI package**
+([ADR-0214](../../docs/decisions/0214-a-module-is-one-folder-with-its-backend-and-its-ui-package-at-every-stage.md)):
+the shape a packaged module already has, so a module that leaves the application for a suite takes its frontend with
+it unchanged.
 
 ```
-src/
-  platform/                  # the frontend shared kernel (everything outside modules/ is shareable)
-    contributions.ts         # the @swimmesberger/elarion-contributions kernel bound to the generated
-                             #   capability vocabulary (typed `when` clauses)
-    points.ts                # the shell's own extension points (sidebarItems)
-    router.tsx, AppShell.tsx # root route + shell; the sidebar renders contributions, it hard-codes nothing
-    session.ts               # fetches the ADR-0030 capability snapshot once at boot
-  modules/
-    clients/                 # manifest + route subtree + components/hooks; publishes the
-                             #   clientRowActions extension point from its index.ts (the frontend [ModuleContract])
-    invoicing/               # contributes its sidebar item AND a "new invoice" action into
-                             #   clients' row-action point — a cross-module contribution via the token import
-  app.tsx                    # the composition root: discovers modules/*/index.ts via import.meta.glob,
-                             #   so adding a module is creating its folder — no central edits
+Billing.Application/Modules/
+  Clients/
+    Handlers/ …              # the backend
+    web/                     # the UI package @billing/clients (Billing.Application.csproj excludes web/)
+      package.json           #   "elarion": { "module": "Clients" }, exports only ./src/index.ts
+      rpc-schema.json        #   the module's operations alone, committed; its client is generated, not committed
+      src/index.ts           #   the public entry: manifest, route factory, labels, the clientRowActions extension
+                             #     point, the vocabulary, and the UI entries ClientField and ClientLink
+      src/client.ts          #   the client of Clients' operations, over the shell's transport
+      src/kit.ts             #   the contribution kit and route guards on the module's vocabulary
+  Invoicing/web/             # @billing/invoicing: depends on @billing/clients and uses only its public entry
+Billing.Web/src/
+  platform/                  # the shell: router, AppShell, the capability snapshot, the merged labels
+  app.tsx                    # the composition root: one typed line per module registers its route factory
 ```
 
-The contribution machinery itself (`defineExtensionPoint`, `defineModule`, `contribute`, the `when`
-evaluator, the registry, and the React `<ExtensionSlot>` bindings) is imported from
-[`@swimmesberger/elarion-contributions`](../../src/elarion-contributions) — consumed here as a local
-`file:` dependency within the repository's npm workspace, so build it once (`npm ci` and `npm run build` at the
-repository root, see [Run it](#run-it)) before the web app's first build. What stays app-owned — and is meant to be copied
-when starting a new app — is the vocabulary binding, the points, the shell, and the route composition.
-
-- **Adding a module is creating its folder** — `app.tsx` discovers `modules/*/index.ts` with
-  `import.meta.glob` (expanded at build time into static imports), so no central file changes. The
-  tradeoff, noted in `app.tsx`: the glob-composed route tree types as `AnyRoute[]`, so `Link to` loses
-  literal-union checking; a statically listed tuple is the fully-typed alternative.
-- **Adding a sidebar item** touches only the owning module's `module.tsx` — the shell never changes.
-- **Contributions are declarative manifests** (`defineModule` + `contribute`), filtered by `when` clauses
-  (`{ module?, permission?, flag?, role? }`) against the `GET /session` snapshot and deterministically
-  ordered. The `when` vocabulary is the generated literal unions, so a typo'd permission fails to compile.
-- **Cross-module extension** works by importing the owning module's token from its public entry
-  (`index.ts`) — Invoicing contributes a lazily-loaded dialog to the Clients table without either module
-  seeing the other's internals. Module boundaries are held by convention here (imports only via
-  `modules/{name}/index.ts`); workspace packages with `exports` maps enforce the same rule at scale.
-- **Routes are module-owned TanStack Router subtrees** with lazy page components, so each module (and the
-  contributed dialog) is its own chunk; the Invoicing route's `beforeLoad` uses the package's
-  `redirectUnless` guard with the same `when` clause shape as its sidebar item, so a deep link into a
-  hidden module bounces home. Hiding is UX only — every handler still enforces its
-  permission (its operation's name, ADR-0141) and `[FeatureGate]` server-side.
-- **A packaged UI module beside the app's own** ([ADR-0165](../../docs/decisions/0165-ui-module-discovery-and-route-factories.md)):
-  `Billing.Web/module-packages/help` is the package `@billing-sample/help`, a `file:` dependency built like a published
-  one (`npm run build:modules`, ESM with types). Its `package.json` carries the marker `"elarion": { "module":
-  "Help" }`; the Vite plugin `elarionUiModules()` (`@swimmesberger/elarion-contributions/vite`) finds it among the
-  dependencies, serves its manifest through `virtual:elarion-ui-modules`, and adds it to Tailwind's sources.
-  `app.tsx` registers its pages with one typed line, `...help(rootRoute)`, the module's route factory; inside, the
-  module links relative to its own routes and leaves through `ShellLink`. Its navigation item's target is `~/`, the
-  module's own routes, which the registry resolves against where `app.tsx` mounted them.
-
-The kernel's unit tests live with the package: `npm test --workspace src/elarion-contributions`, at the repository root.
+- **A module's UI calls only its own module's operations.** The Invoicing form picks a client with the Clients
+  package's `ClientField`, which calls `clients.list` through the Clients client; the invoice table links each
+  invoice's client with `ClientLink`, which resolves the Clients page wherever the application mounted it. Neither
+  imports the other's client, and Invoicing never spells a Clients URL. The web app keeps a client of the whole host
+  only for the shell's capability snapshot.
+- **Manifests are discovered, routes registered.** The Vite plugin `elarionUiModules()` finds every package with the
+  `elarion` marker among the web app's dependencies, serves their manifests through `virtual:elarion-ui-modules` and
+  adds them to Tailwind's sources. `app.tsx` registers each module's pages with one typed line,
+  `...clients(rootRoute)`, the module's route factory; the module's navigation (`to: "~/"`) follows the path chosen.
+- **The boundaries are checked.** Each package is a referenced TypeScript project (`composite`, `bundler`
+  resolution) that the web app's `tsc -b` type-checks, so a relative import out of the package fails; `exports` exposes
+  only the public entry; and the Vite plugin fails the build on an import from one package's files into another's, or
+  of a package the importer does not declare.
+- **Cross-module extension** works through the owner's extension point: Invoicing contributes its "new invoice"
+  dialog to the Clients table's `clientRowActions`, and Clients contributes "book time" gated on the TimeTracking
+  module, with its kit bound to `MergeVocabularies<[its vocabulary, TimeTracking's]>`.
+- **Routes are module-owned TanStack Router subtrees** with lazy pages. Each factory's top route guards with
+  `redirectUnless` of `createRouteFactoryGuards`, the same `when` clause shape as its sidebar item, so a deep link into
+  a hidden module bounces home; hiding is UX only, every handler still enforces its permission and `[FeatureGate]`.
+  A page with params gets them as typed props from its route (`ClientDetailPage clientId`).
+- **A packaged UI module beside them** ([ADR-0165](../../docs/decisions/0165-ui-module-discovery-and-route-factories.md)):
+  `Billing.Web/module-packages/help` (`@billing-sample/help`) is built like a published package, and the suite's
+  `@acme/time-tracking` stands in for one from a module suite.
 
 ## The web app's shell, theme and labels
 
@@ -218,23 +219,23 @@ details body whose `code` is the conflict's code. The MCP server is live at `/mc
 
 ## Regenerating the contract
 
-`rpc-schema.json`, the TypeScript client under `Billing.Web/src/generated/`, the packaged module's
-`suite/time-tracking/rpc-schema.json` and its client under `suite/time-tracking/web/src/generated/` are committed.
-Regenerate them when a handler's request/response shape changes:
+`rpc-schema.json` and the TypeScript client under `Billing.Web/src/generated/` are committed, and so is each UI
+package's `rpc-schema.json` (the Clients, Invoicing and TimeTracking modules' operations alone); the packages' clients
+are generated by the build. Regenerate the schemas when a handler's request/response shape changes. One run of the
+host writes all of them: `--ui-package` names a UI package, whose marker names its module.
 
 ```bash
-# 1. Re-export the schemas from the built host: the whole application's, and the packaged module's alone
+# 1. Re-export the schemas from the built host: the whole application's, and each UI package's module
 dotnet build samples/Billing/Billing.Api
 dotnet run --project src/Elarion.AspNetCore.SchemaGeneration.Tool -- \
   --assembly samples/Billing/Billing.Api/bin/Debug/net11.0/Billing.Api.dll \
-  --output samples/Billing/rpc-schema.json
-dotnet run --project src/Elarion.AspNetCore.SchemaGeneration.Tool -- \
-  --assembly samples/Billing/Billing.Api/bin/Debug/net11.0/Billing.Api.dll \
-  --output samples/Billing/suite/time-tracking/rpc-schema.json --module TimeTracking
+  --output samples/Billing/rpc-schema.json \
+  --ui-package samples/Billing/Billing.Application/Modules/Clients/web \
+  --ui-package samples/Billing/Billing.Application/Modules/Invoicing/web \
+  --ui-package samples/Billing/suite/time-tracking/web
 
-# 2. Regenerate the typed clients
+# 2. Regenerate the web app's client (the UI packages' clients are generated by npm run build)
 npm --prefix samples/Billing/Billing.Web run gen:rpc
-npm --prefix samples/Billing/suite/time-tracking/web run gen:rpc
 ```
 
 A migration script changes the schema the build checks the SQL records and statements against. Write the new snapshot
@@ -266,12 +267,12 @@ Elarion's UI packages, the generated client, the Aspire app host, and authentica
    | --- | --- | --- |
    | `Billing.*` projects, folders and namespaces, and `Projects.Billing_Api` | every project, `Billing.AppHost/AppHost.cs` | your application's name |
    | the connection string and database `billing` | `Billing.AppHost/AppHost.cs`, `Billing.Api/Program.cs`, `Billing.Tests/BillingHost.cs` | your database's name |
-   | the label namespace `billing.*` | `Billing.Web/src/platform/labels.ts`, the module manifests | your application's |
-   | `billing-web`, `@billing-sample/help` | `Billing.Web/package.json`, `module-packages/help` | your package names |
+   | the label namespaces `billing.*`, `clients.*`, `invoicing.*` | `Billing.Web/src/platform/labels.ts`, each UI package's `labels.ts` | your application's and your modules' |
+   | `billing-web`, `@billing/clients`, `@billing/invoicing`, `@billing-sample/help` | `Billing.Web/package.json`, `Billing.Application/Modules/*/web`, `module-packages/help`, the root `package.json` workspaces | your package names |
    | the title "Billing" | `Billing.Web/src/platform/AppShell.tsx`, `index.html` | your application's |
 
 3. **Replace the domain**: the Clients and Invoicing modules, their records in `Billing.Application/Domain`, their
-   pages under `Billing.Web/src/modules`, and the scripts in `Billing.Application/Migrations` are the example's. Keep
+   UI packages under `Billing.Application/Modules/*/web`, and the scripts in `Billing.Application/Migrations` are the example's. Keep
    the shapes (a module per folder, a handler per operation, a script per schema change) and write your own; start the
    migration stream with one `V…__create_schema.sql`. Keep or drop the Core module's `IAccountStanding` contract as an
    example of a call between modules.

@@ -11,23 +11,52 @@ import {
   type ErrorInfo,
   type ReactNode,
 } from "react"
-import {defineExtensionPoint, type CapabilityReader} from "@swimmesberger/elarion-contributions"
+import {
+  defineExtensionPoint,
+  resolveModuleLink,
+  type CapabilityReader,
+  type LinkParams,
+} from "@swimmesberger/elarion-contributions"
 import {createLabels, type Labels} from "../labels.js"
 import type {ClientEventSource} from "../gating.js"
 
+/**
+ * Where a link or a navigation leads, besides its path: the module the path is relative to, and the values of its
+ * `$name` segments (ADR-0214).
+ */
+export interface ShellNavigationTarget {
+  /**
+   * The module whose routes `to` is relative to: `to` is then module-relative (`"~/$clientId"`) and resolves against
+   * where the application mounted that module. A module's link component names its own module, so another module's UI
+   * package links to its pages without knowing their URLs.
+   */
+  readonly module?: string
+  /** The values of the path's `$name` segments, encoded into the path. */
+  readonly params?: LinkParams
+}
+
 /** The props of the shell's link component: a target path and what an anchor takes. */
-export interface ShellLinkProps extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href"> {
-  /** The path to go to, absolute in the application (`/invoices/42`). */
+export interface ShellLinkProps extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href">, ShellNavigationTarget {
+  /** The path to go to: absolute in the application (`/invoices/42`), or relative to `module`'s routes (`~/42`). */
   readonly to: string
   /** Replace the current history entry instead of pushing one. */
   readonly replace?: boolean
   readonly children?: ReactNode
 }
 
-/** Navigation, so a module never imports the application's router. */
+/** Options of {@link ShellNavigation.navigate}. */
+export interface ShellNavigateOptions extends ShellNavigationTarget {
+  readonly replace?: boolean
+}
+
+/**
+ * Navigation, so a module never imports the application's router. A target that names a module resolves against the
+ * module mounts (ADR-0201); the shell's default navigation knows none, so a module's link needs a navigation over the
+ * application's router (`createRouterNavigation(router)` of `/tanstack-router`).
+ */
 export interface ShellNavigation {
   readonly Link: ComponentType<ShellLinkProps>
-  navigate(to: string, options?: { readonly replace?: boolean }): void
+  navigate(to: string, options?: ShellNavigateOptions): void
 }
 
 /** What the capability reader adds for action gating: the signed-in state, as the generated snapshot has it. */
@@ -154,13 +183,17 @@ export function ShellLink(props: ShellLinkProps) {
   return <Link {...props}/>
 }
 
+// Plain anchors and location, which know no module mounts: a target that names a module throws and says why.
 const defaultNavigation: ShellNavigation = {
-  Link: ({to, replace: _replace, children, ...rest}) => <a href={to} {...rest}>{children}</a>,
+  Link: ({to, replace: _replace, module, params, children, ...rest}) => (
+    <a href={resolveModuleLink(to, {module, params}, {})} {...rest}>{children}</a>
+  ),
   navigate(to, options) {
+    const path = resolveModuleLink(to, {module: options?.module, params: options?.params}, {})
     if (options?.replace === true) {
-      globalThis.location?.replace(to)
+      globalThis.location?.replace(path)
     } else {
-      globalThis.location?.assign(to)
+      globalThis.location?.assign(path)
     }
   },
 }

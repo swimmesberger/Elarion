@@ -14,7 +14,9 @@ export {BookTimeSheet, type BookTimeSheetProps, type BookingTargetRef} from "./B
 // The module's vocabulary, generated with its client from the module's schema (spec 0049): its name and the permissions
 // its operations require, named like the operations (ADR-0141). A `when` clause naming anything else does not compile.
 // The application's vocabulary, generated from the host that composes the module, contains them.
-export type {ModuleName, PermissionName} from "./generated/vocabulary.js"
+export type {ModuleName, PermissionName, ModuleVocabulary} from "./generated/vocabulary.js"
+// Its vocabulary constants too, so a module that gates on TimeTracking names its capabilities typed (ADR-0214, 2.5).
+export {Modules, Permissions} from "./generated/vocabulary.js"
 
 const {defineModule, contribute} = createContributionKit<ModuleVocabulary>()
 

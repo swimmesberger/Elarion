@@ -119,14 +119,34 @@ public sealed class QueryAuthorizersTests {
     }
 
     [Fact]
-    public void WhenPermission_ReadsTheConfiguredClaimType() {
-        var readers = QueryAuthorizers.WhenPermission("docs.read", QueryAuthorizers.Unrestricted<Doc>(), "perm");
+    public void WhenPermission_ReadsTheClaimTypeOfTheGrants() {
+        var readers = QueryAuthorizers.WhenPermission("docs.read", QueryAuthorizers.Unrestricted<Doc>());
+        var grants = new AuthorizationOptions { PermissionClaimType = "perm" };
         var holder = new FakeCurrentUser {
-            IsAuthenticated = true, UserId = Alice.ToString(), Claims = [("perm", "docs.read")]
+            IsAuthenticated = true, UserId = Alice.ToString(), Claims = [("perm", "docs.read")], Grants = grants
+        };
+        var defaultClaim = new FakeCurrentUser {
+            IsAuthenticated = true, UserId = Alice.ToString(), Claims = [("permission", "docs.read")], Grants = grants
         };
 
         readers.GetFilter(holder, ResourceOperation.Read).Should().BeNull();
-        Visible(readers, User(Alice, permissions: "docs.read")).Should().BeEmpty("the default claim type is not read");
+        Visible(readers, defaultClaim).Should().BeEmpty("the default claim type is not read");
+    }
+
+    [Fact]
+    public void WhenPermission_HoldsACallerGrantedThePermissionThroughARole_WithoutAClaim() {
+        var readers = QueryAuthorizers.WhenPermission("docs.read", QueryAuthorizers.Unrestricted<Doc>());
+        var grants = new AuthorizationOptions();
+        grants.Grant("Staff", "docs.read");
+        var staff = new FakeCurrentUser {
+            IsAuthenticated = true, UserId = Alice.ToString(), Roles = ["Staff"], Grants = grants
+        };
+        var other = new FakeCurrentUser {
+            IsAuthenticated = true, UserId = Alice.ToString(), Roles = ["Guest"], Grants = grants
+        };
+
+        readers.GetFilter(staff, ResourceOperation.Read).Should().BeNull();
+        Visible(readers, other).Should().BeEmpty();
     }
 
     [Fact]
@@ -278,7 +298,6 @@ public sealed class QueryAuthorizersTests {
             () => QueryAuthorizers.When(null!, rows),
             () => QueryAuthorizers.When<Doc>(_ => true, null!),
             () => QueryAuthorizers.WhenPermission("", rows),
-            () => QueryAuthorizers.WhenPermission("docs.read", rows, ""),
             () => QueryAuthorizers.WhenRole("", rows),
             () => QueryAuthorizers.ForOperations<Doc>(null!, ResourceOperation.Read)
         ];

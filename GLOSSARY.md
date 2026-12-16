@@ -368,8 +368,42 @@ _Avoid_: default permission, implicit role, derived verb (`invoices.write`)
 **Permission grant**:
 The host's statement of who holds permissions, given to `UseAuthorization` (`GrantAll("admin")`,
 `Grant(role, …)`, `GrantAllToAuthenticated()`, `GrantFromClaims()`). The default permission checker combines the
-grants with the caller's permission claims.
+grants with the caller's permission claims. A grant names permissions and permission sets, and the SQL tier's
+permission gates decide by it too (ADR-0217).
 _Avoid_: role mapping, permission seed (seeding writes claims to a store)
+
+**Permission set**:
+A described bundle of one module's permissions that together let a caller do one task with the module ("Book time",
+`timeTracking:bookTime`). The module's author declares it with `[PermissionSet]`, and its contents follow the module's
+version. The host grants it to roles as it grants a permission; code never checks it. Named after a task, never a
+person (ADR-0217).
+_Avoid_: role (what a person is), module role (the PostgreSQL role), permission group, bundle, duty, policy, scope,
+super-claim, and "set of permissions" for a catalog slice
+
+**Role**:
+A name for what a person is to the organization (`accountant`, `teamLead`), carried on the principal as a role claim
+(`IsInRole`). The identity provider or the user store defines it and its members; Elarion reads it and never defines
+one. The host grants permission sets and permissions to it, and a module never names one (ADR-0217).
+_Avoid_: group (the people directory's), permission set (the module's), profile, persona
+
+**Effective permissions**:
+The permissions a caller holds: the union of the host's grants to the caller's roles and to every authenticated
+caller, with permission sets expanded, and the caller's permission claims, as the permission checker answers
+(ADR-0217).
+_Avoid_: entitlements, rights, granted claims
+
+**Catalog slice**:
+A view of the generated permission catalog that a grant can name: `ElarionPermissions.Queries`, `.Commands`, a
+resource's permissions (`ElarionPermissions.Invoices.Commands`), `ByResource`, `ByVerb`, `ByModule`. It is cut from
+what exists, so it grows with every new operation; a permission set states a task instead (ADR-0217).
+_Avoid_: permission set, permission group
+
+**Grant snapshot**:
+The committed file, `elarion-grants.json`, that lists the effective permissions of every role a host's grants name and
+of every authenticated caller, sets expanded. `ElarionGrantSnapshot.VerifyAsync` rewrites it and fails when it
+differs, naming what each role gained and lost, so a module update that widens a role is a reviewed diff
+(ADR-0217).
+_Avoid_: permission snapshot, role export
 
 **Application call**:
 Code that runs on behalf of the application rather than of a caller (`ApplicationCall`): a handler the authorization
@@ -1197,6 +1231,12 @@ An entry a frontend module adds to a typed extension point (a sidebar item, an a
 interface; it is neither a route system nor a security model.
 _Avoid_: plugin, widget, slot content
 
+**Placement**:
+The application's decision about one module's contribution to a point, by contribution id: its rank (`order`), any
+field of the point's payload, and whether it shows (`hidden`). It is passed to the contribution registry with
+`place(point, { [id]: placement })`; the contribution's id and `when` stay the module's (ADR-0216).
+_Avoid_: override (which says nothing of who decides), slot mapping, reorder, layout
+
 **Capability vocabulary**:
 The module, flag, permission and role names a schema declares, which the client generator writes as constants and
 literal unions so that a `when` clause and a capability check name only what the server knows: an application's in
@@ -1243,10 +1283,31 @@ the application implements it once with `ShellProvider`, and it fixes what a mod
 looks (ADR-0112).
 _Avoid_: shell library, app context, host API
 
+**Application module**:
+A module that lives in one application's source tree and is written for that application, over its shared data layer
+or on a schema of its own. Its folder holds its backend and its UI package, in the shape a packaged module has
+(ADR-0214).
+_Avoid_: feature module (which says nothing about where it lives), app module (which reads as `[AppModule]`), local
+module, internal module
+
+**UI package**:
+The npm package that holds a module's user interface, the folder `web/` in the module's folder: its manifest, route
+factory, labels, the client of its own module's operations and its UI entry. An application module's is a private
+workspace package; a packaged module's is a packaged UI module (ADR-0214).
+_Avoid_: frontend module (the model's general word, whatever the folder), web project, client package
+
+**UI entry**:
+The components a module's UI package exports from its public entry for other modules to render: a picker, a panel or
+a sheet, each calling the module's own operations, and a link component for each page others may link to. It is how
+one module shows another module's data and reaches its pages; it never exports the module's client, a hook that
+returns an operation's result, or a path of its pages as a string literal (ADR-0214).
+_Avoid_: public API (of a UI package), shared components (which belong to no module), widget
+
 **Packaged UI module**:
 The UI package of a packaged module: an npm package whose entry exports the module's manifest and its route factory,
-with React, the router and Elarion's packages as peers. An application composes it by adding it as a dependency; the
-`elarionUiModules()` Vite plugin finds it by its UI module marker (ADR-0165).
+with React, the router and Elarion's packages as peers. It travels built in the module's NuGet package, and the
+application's host copies it into the web application, which adds the copy as a dependency by path; the
+`elarionUiModules()` Vite plugin finds it by its UI module marker (ADR-0165, ADR-0215).
 _Avoid_: remote module, micro-frontend, plugin bundle, frontend package (which says nothing about the marker)
 
 **UI module marker**:

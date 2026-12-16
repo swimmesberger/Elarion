@@ -1,6 +1,6 @@
 ---
 title: Routing
-description: Module-owned route subtrees with the router's own API, the redirectUnless guard that shares contribution `when` semantics, and the TanStack Start SSR shim.
+description: Module-owned route subtrees with the router's own API, a module's route factory, the redirectUnless guards that share contribution `when` semantics (the application's and a route factory's), and the TanStack Start SSR shim.
 ---
 
 Routes are **module-owned router subtrees**, composed with the router's own API — Elarion adds no routing
@@ -10,13 +10,16 @@ statically, as shown on the
 [React & app shells page](/docs/concepts/frontend-modules/react#the-composition-root-discover-manifests-register-routes).
 Each module's pages are their own chunk (`lazyRouteComponent`); a disabled module's chunk never downloads.
 
-## A packaged module's route factory
+## A module's route factory
 
-A module shipped as an npm package cannot import the application's root route. It exports
-`routes(parent, path?)` instead, generic in the parent and the path, and the application registers it with one line,
-`rootRoute.addChildren([..., ...timeTracking(rootRoute)])`, which keeps its ids, full paths and params typed.
-`RouteFactory` from the `/tanstack-router` sub-export names the shape (`routes satisfies RouteFactory`). Inside, the
-module links relative to its own routes, and leaves through the shell contract's `ShellLink`. See
+A module's [UI package](/docs/concepts/frontend-modules#a-modules-ui-package), an application module's or a packaged
+module's, cannot import the application's root route. It exports `routes(parent, path?)` instead, generic in the parent
+and the path, and the application registers it with one line,
+`rootRoute.addChildren([..., ...clients(rootRoute), ...timeTracking(rootRoute)])`, which keeps its ids, full paths and
+params typed. `RouteFactory` from the `/tanstack-router` sub-export names the shape (`routes satisfies RouteFactory`).
+A page gets its params as typed props from its route. Inside, the module links relative to its own routes; it links
+into another module through that module's link component, and to the application's pages through the shell
+contract's `ShellLink`. See
 [Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules#mount-its-pages-the-route-factory).
 
 ## The `redirectUnless` guard
@@ -32,7 +35,7 @@ import { createRouteGuards } from "@swimmesberger/elarion-contributions/tanstack
 export const { redirectUnless } = createRouteGuards<AppVocabulary>()
 ```
 
-```ts title="modules/invoicing/module.tsx"
+```ts title="platform/router.tsx — a route the application creates"
 export const invoicingRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/invoices",
@@ -41,6 +44,32 @@ export const invoicingRoute = createRoute({
   component: lazyRouteComponent(() => import("./InvoicesPage"), "InvoicesPage"),
 })
 ```
+
+### In a route factory
+
+`redirectUnless` of `createRouteGuards` types its argument as a context that carries the snapshot. A route factory's
+parent is any route, so its `beforeLoad` context is unknown there and that guard does not type-check. A UI package binds
+the factory form to its own vocabulary instead:
+
+```ts title="Modules/Invoicing/web/src/kit.ts"
+import { createRouteFactoryGuards } from "@swimmesberger/elarion-contributions/tanstack-router"
+import type { ModuleVocabulary } from "./generated/vocabulary.js"
+
+export const { redirectUnless } = createRouteFactoryGuards<ModuleVocabulary>()
+```
+
+```ts title="Modules/Invoicing/web/src/routes.tsx"
+const invoicing = createRoute({
+  getParentRoute: () => parent,
+  path,
+  staticData: { elarion: { module: Modules.Invoicing } },
+  beforeLoad: redirectUnless({ module: Modules.Invoicing, permission: Permissions.invoices.list }, "/"),
+})
+```
+
+It accepts any `beforeLoad` context and reads the snapshot from `context.caps` at run time, with the same `when`
+semantics. It fails closed: a router context without a snapshot redirects, and in development the guard logs once that
+the router must be created with `context: { caps }`.
 
 ## TanStack Start (SSR)
 
