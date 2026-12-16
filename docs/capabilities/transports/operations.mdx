@@ -213,6 +213,7 @@ is the error kind's, from `HttpAppErrorMapper`, the mapping `[HttpEndpoint]` use
 | A name the wire does not serve, an operation that is not on the wire included | `404` | `operation.not_found` |
 | A command called under `QUERY` | `405` | `request.method_not_allowed` |
 | A body that is not sent as JSON | `415` | `request.unsupported_media_type` |
+| A body over the handler's [`[RequestLimits]`](/docs/capabilities/transports/http-endpoints#the-largest-request-body) or the server's limit | `413` | `request.too_large` (`data.maxBytes`) |
 | A body that is not JSON, is `null`, or does not bind to the request | `400` | `validation`, with the field errors in `errors` |
 
 The last four never reach a handler. A caller the operation's gate refuses gets the gate's `401` or `403` before a

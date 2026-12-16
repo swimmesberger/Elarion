@@ -31,7 +31,8 @@ namespace Elarion.AspNetCore;
 /// <para>
 /// Binding failures produce the same RFC 7807 <c>ValidationProblem</c> shape as Elarion's handler-tier
 /// validation (field-keyed <c>errors</c> map, status 400), keyed by the route/query/header/form name the client
-/// sent. A request body with the wrong content type is rejected with 415. JSON bodies deserialize through the
+/// sent. A request body with the wrong content type is rejected with 415, one over the handler's
+/// <c>[RequestLimits]</c> or the server's limit with 413. JSON bodies deserialize through the
 /// minimal-API <see cref="HttpJsonOptions"/>, so <c>AddElarionHttpJson</c> keeps request binding on the canonical
 /// source-generated contexts with reflection off, and a host override via <c>ConfigureHttpJsonOptions</c> applies.
 /// </para>
@@ -49,7 +50,10 @@ public static class ElarionHttpEndpointBinder {
         MissingBody,
 
         /// <summary>The body was not well-formed JSON, or did not match the request contract.</summary>
-        InvalidJson
+        InvalidJson,
+
+        /// <summary>The body is larger than the handler's declared limit, or than the server accepts; reported as 413.</summary>
+        TooLarge
     }
 
     /// <summary>The outcome of one JSON body read: a value, or the failure to report.</summary>
@@ -223,15 +227,22 @@ public static class ElarionHttpEndpointBinder {
             return null;
 
         try {
-            return await httpContext.Request.ReadFormAsync(httpContext.RequestAborted).ConfigureAwait(false);
+            return await ElarionRequestLimits.ReadFormAsync(httpContext).ConfigureAwait(false);
         }
         catch (InvalidDataException) {
+            return null;
+        }
+        catch (BadHttpRequestException exception) when (ElarionRequestLimits.IsTooLarge(exception)) {
+            ElarionRequestLimits.MarkExceeded(httpContext);
             return null;
         }
     }
 
     /// <summary>Records the failure for a form that <see cref="ReadFormAsync"/> could not produce, then writes it.</summary>
     public static Task WriteFormProblemAsync(HttpContext httpContext) {
+        if (ElarionRequestLimits.IsExceeded(httpContext))
+            return ElarionRequestLimits.WriteTooLargeAsync(httpContext);
+
         var errors = default(ElarionHttpBindingErrors);
         if (!httpContext.Request.HasFormContentType)
             errors.SetStatus(StatusCodes.Status415UnsupportedMediaType);
@@ -287,6 +298,7 @@ public static class ElarionHttpEndpointBinder {
         if (!request.HasJsonContentType())
             return new BodyResult<T>(null, BodyFailure.UnsupportedMediaType);
 
+        ElarionRequestLimits.Apply(httpContext);
         try {
             var value = await request.ReadFromJsonAsync(typeInfo, httpContext.RequestAborted).ConfigureAwait(false);
             return value is null
@@ -299,10 +311,16 @@ public static class ElarionHttpEndpointBinder {
         catch (InvalidDataException) {
             return new BodyResult<T>(null, BodyFailure.InvalidJson);
         }
+        catch (BadHttpRequestException exception) when (ElarionRequestLimits.IsTooLarge(exception)) {
+            return new BodyResult<T>(null, BodyFailure.TooLarge);
+        }
     }
 
     /// <summary>Writes the RFC 7807 response for a failed <see cref="ReadJsonBodyAsync{T}"/>.</summary>
     public static Task WriteBodyProblemAsync(HttpContext httpContext, BodyFailure failure) {
+        if (failure == BodyFailure.TooLarge)
+            return ElarionRequestLimits.WriteTooLargeAsync(httpContext);
+
         var errors = default(ElarionHttpBindingErrors);
         switch (failure) {
             case BodyFailure.UnsupportedMediaType:

@@ -100,7 +100,13 @@ internal static partial class HttpEndpointEmission {
         // [AllowAnonymous] on the handler (or a base type): the route carries ASP.NET's IAllowAnonymous so a host
         // authorization convention (a FallbackPolicy, a group's RequireAuthorization) leaves it open, exactly as
         // the handler pipeline does.
-        bool IsAllowAnonymous = false
+        bool IsAllowAnonymous = false,
+        // What the generated client needs to call a handler that is not on the operation wire (ADR-0219), read by the
+        // code that reads an operation: its inferred name, its errors and its client metadata. Null for a handler whose
+        // [Handler] puts it on the wire, where the client calls it already, and for a manifest written before this.
+        RpcMethodEmission.Model? ClientContract = null,
+        // [RequestLimits] on the handler (ADR-0220). Null without one, and where the request has no body to limit.
+        long? MaxRequestBytes = null
     ) {
         /// <summary>
         /// Whether the response is the binary file payload (<c>Result&lt;ElarionFile&gt;</c>), mapped through the
@@ -137,6 +143,49 @@ internal static partial class HttpEndpointEmission {
                 ResponseTypeFqn.Length - ElarionGeneratorConventions.CreatedResponseTypePrefix.Length - 1);
     }
 
+    // A warning, like the duplicate route's: the endpoints are mapped and work; the schema export refuses them, because
+    // the client can give a name to one endpoint only.
+    public static readonly DiagnosticDescriptor DuplicateClientName = new(
+        "ELHTTP009",
+        "Two HTTP endpoints have one client name",
+        "The HTTP endpoints '{0}' and '{1}' are both named '{2}' in the generated client (and require the same permission "
+        + "by default); rename one of the handler classes",
+        "Elarion.Http",
+        DiagnosticSeverity.Warning,
+        true);
+
+    /// <summary>
+    /// Completes the client contracts of the current compilation's endpoints as the operations' are completed: the errors
+    /// their decorators and transaction stage add (<see cref="ErrorContractScopes"/>) and the permission a handler
+    /// requires by default (<see cref="ClientRequirementScopes"/>). Those stages report what is wrong with a declaration
+    /// for the operations; here they report nothing a second time.
+    /// </summary>
+    public static EquatableArray<Model> ApplyContractScopes(
+        EquatableArray<Model> models,
+        EquatableArray<ModuleScanner.Module> modules,
+        EquatableArray<HandlerDecoratorDiscovery.Declaration> decorators,
+        bool isHost,
+        Compilation compilation,
+        string rootNamespace,
+        CancellationToken ct) {
+        var contracts = models
+            .Where(static model => model.ClientContract is not null)
+            .Select(static model => model.ClientContract!)
+            .ToEquatableArray();
+        if (contracts.IsEmpty)
+            return models;
+
+        var scoped = ClientRequirementScopes.Apply(
+            ErrorContractScopes.Apply(contracts, modules, decorators, isHost, compilation, null, ct), modules,
+            compilation, rootNamespace, ct);
+        var index = 0;
+        var result = new List<Model>(models.Length);
+        foreach (var model in models)
+            result.Add(model.ClientContract is null ? model : model with { ClientContract = scoped[index++] });
+
+        return result.ToEquatableArray();
+    }
+
     public static void ReportDuplicateRoutes(IEnumerable<Model> entries, List<DiagnosticInfo> diagnostics) {
         var seen = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var entry in entries) {
@@ -166,7 +215,7 @@ internal static partial class HttpEndpointEmission {
 
         var descriptionType = ctx.SemanticModel.Compilation.GetTypeByMetadataName(DescriptionAttributeMetadataName);
         foreach (var attr in ctx.Attributes)
-            if (TryCreateModel(type, attr, descriptionType, SymbolDisplayFormat.FullyQualifiedFormat, report, ct,
+            if (TryCreateModel(type, ctx.SemanticModel.Compilation, attr, descriptionType, SymbolDisplayFormat.FullyQualifiedFormat, report, ct,
                     out var model)
                 && model is not null)
                 return model;
@@ -176,6 +225,7 @@ internal static partial class HttpEndpointEmission {
 
     private static bool TryCreateModel(
         INamedTypeSymbol type,
+        Compilation compilation,
         AttributeData attr,
         INamedTypeSymbol? descriptionType,
         SymbolDisplayFormat fmt,
@@ -215,6 +265,7 @@ internal static partial class HttpEndpointEmission {
         if (report is not null)
             ReportUnboundRouteParameters(type, attr, route, verb, useAsParameters, bindingMembers, report, ct);
 
+        var maxRequestBytes = ReadsBody(useAsParameters, bindingMembers) ? RequestLimitsDiscovery.ReadMaxBytes(type) : null;
         model = new Model(
             type.ToDisplayString(),
             type.ContainingNamespace?.ToDisplayString() ?? string.Empty,
@@ -229,8 +280,32 @@ internal static partial class HttpEndpointEmission {
             IsIdempotentHandler(type),
             bindingMembers,
             DetectCustomizeEndpointHook(type, fmt, report),
-            IsAllowAnonymousHandler(type));
+            IsAllowAnonymousHandler(type),
+            RpcMethodEmission.CreateEndpointContract(type, compilation, requestType, responseInner, fmt, report),
+            maxRequestBytes);
         return true;
+    }
+
+    private static bool ReadsBody(bool useAsParameters, EquatableArray<BindingMember> members) {
+        return !useAsParameters || members.Any(static member =>
+            member.Source is BindingSource.Form or BindingSource.FormFile or BindingSource.FormFiles or BindingSource.Body);
+    }
+
+    /// <summary>
+    /// Whether the endpoint of <paramref name="attribute"/> on <paramref name="type"/> reads a request body, as its
+    /// mapping binds it; <see langword="true"/> for a handler whose endpoint is not generated, which is reported already.
+    /// </summary>
+    public static bool ReadsRequestBody(INamedTypeSymbol type, AttributeData attribute) {
+        var (route, explicitVerb) = ReadHttpEndpoint(attribute);
+        if (route is null || !HandlerShape.TryResolve(type, out var requestType, out _, out _)
+            || (explicitVerb ?? InferVerb(requestType)) is not { } verb)
+            return true;
+
+        var (useAsParameters, _) = DetermineBinding(requestType, verb);
+        return !useAsParameters
+               || !TryAnalyzeBindingMembers(
+                   type, requestType, route, SymbolDisplayFormat.FullyQualifiedFormat, null, out var members)
+               || ReadsBody(useAsParameters, members);
     }
 
     private const string CustomizeEndpointMethodName = "CustomizeEndpoint";

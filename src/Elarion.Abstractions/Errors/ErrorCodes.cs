@@ -122,6 +122,13 @@ public static class ErrorCodes {
     /// </summary>
     public const string UnsupportedMediaType = "request.unsupported_media_type";
 
+    /// <summary>
+    /// A request body is larger than the handler's <see cref="RequestLimitsAttribute"/> or, without one, than the server
+    /// accepts (HTTP 413, <see cref="ErrorKind.Validation"/> in a handler's error contract); the payload is a
+    /// <see cref="RequestTooLargeData"/>. The request never reached a handler.
+    /// </summary>
+    public const string RequestTooLarge = "request.too_large";
+
     /// <summary>Returns the default code of <paramref name="kind"/>.</summary>
     public static string ForKind(ErrorKind kind) {
         return kind switch {

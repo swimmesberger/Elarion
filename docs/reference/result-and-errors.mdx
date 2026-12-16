@@ -194,7 +194,9 @@ payload: `concurrency.conflict` (`ErrorCodes.ConcurrencyConflict`, a stale row),
 its request declares. The [operation wire](/docs/capabilities/transports/operations#answers-and-error-codes) answers a
 request that never reaches a handler with `operation.not_found` (`ErrorCodes.OperationNotFound`, `404`, a name the
 wire does not serve), `request.method_not_allowed` (`ErrorCodes.MethodNotAllowed`, `405`, a command called under
-`QUERY`) and `request.unsupported_media_type` (`ErrorCodes.UnsupportedMediaType`, `415`, a body not sent as JSON).
+`QUERY`) and `request.unsupported_media_type` (`ErrorCodes.UnsupportedMediaType`, `415`, a body not sent as JSON). A request
+body over the handler's [`[RequestLimits]`](/docs/reference/attributes#requestlimits), or over the server's limit, answers
+`request.too_large` (`ErrorCodes.RequestTooLarge`, `413`, `RequestTooLargeData`).
 Every framework answer carries its specific code, so a client never matches the message text.
 `ErrorCodes.IsValid(code)` checks the format.
 
@@ -368,6 +370,7 @@ The generator adds the failures the framework attaches where they are statically
 | `[Idempotent]` | `idempotency.key_required`, `idempotency.in_progress`, `idempotency.key_reused`, and the three `concurrency.*` codes |
 | an `ICommand` request without `[NoTransaction]` (the [transaction stage](/docs/concepts/decorator-pipelines#the-transaction-stage) wraps it) | `concurrency.conflict`, `concurrency.contended`, `concurrency.locked` |
 | an `IPreviewableRequest` with a `Result<T>`, `T : IPreviewOutcome<T>` | `preview.changed` with `T`, `preview.unsupported`, and the three `concurrency.*` codes |
+| [`[RequestLimits]`](/docs/reference/attributes#requestlimits) on the handler | `request.too_large` with `RequestTooLargeData` |
 | a request member with [`[UploadLimits]`](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) | `upload.not_found`, and per declared limit `upload.too_large` with `UploadTooLargeData`, `upload.content_type` with `UploadContentTypeData`, `upload.file_extension` with `UploadFileExtensionData` |
 
 Diagnostics: `ELERR001` (invalid code), `ELERR002` (one code declared twice on the same handler or decorator with

@@ -34,12 +34,16 @@ public sealed class HandlerDispatcher {
     /// What a client may know before calling (evaluable requirements and tags), exported to the schema;
     /// <see langword="null"/> for none.
     /// </param>
+    /// <param name="maxRequestBytes">
+    /// The largest request body in bytes (<see cref="RequestLimitsAttribute"/>); <see langword="null"/> for no declared limit.
+    /// </param>
     public HandlerDispatcher Map<TRequest, TResponse>(
         string name,
         HandlerTransports transports = HandlerTransports.All,
         bool idempotent = false,
         IReadOnlyList<ErrorContract>? errors = null,
-        HandlerClientMetadata? client = null)
+        HandlerClientMetadata? client = null,
+        long? maxRequestBytes = null)
         where TRequest : class {
         if (_frozen is not null)
             throw new InvalidOperationException("Cannot register handlers after Freeze() has been called.");
@@ -63,7 +67,7 @@ public sealed class HandlerDispatcher {
             },
             idempotent,
             errors,
-            client);
+            client) { MaxRequestBytes = maxRequestBytes };
 
         return this;
     }
@@ -79,7 +83,8 @@ public sealed class HandlerDispatcher {
         HandlerTransports transports = HandlerTransports.All,
         bool idempotent = false,
         IReadOnlyList<ErrorContract>? errors = null,
-        HandlerClientMetadata? client = null)
+        HandlerClientMetadata? client = null,
+        long? maxRequestBytes = null)
         where TRequest : class {
         if (_frozen is not null)
             throw new InvalidOperationException("Cannot register handlers after Freeze() has been called.");
@@ -102,7 +107,7 @@ public sealed class HandlerDispatcher {
             },
             idempotent,
             errors,
-            client);
+            client) { MaxRequestBytes = maxRequestBytes };
 
         return this;
     }

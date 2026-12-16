@@ -192,6 +192,7 @@ public partial interface IReportingApi;
 | `ELAPI003` | Interface namespace is under no `[AppModule]`; left empty (warning). |
 | `ELAPI004` | Two handlers map to one method name on the facade. |
 | `ELMOD002` | A type depends on another module's internal type instead of a `[ModuleContract]` (warning). |
+| `ELMOD032`, `ELMOD033` | Code outside the module an entity's [`[WrittenBy]`](/docs/concepts/solution-structure#one-module-writes-a-shared-entity) names writes the entity (warning). |
 
 ## Error handling on the contract surface
 

@@ -55,6 +55,9 @@
  ELHTTP006  | Elarion.Http                       | Warning  | CustomizeEndpoint hook has an unusable shape
  ELHTTP007  | Elarion.Http                       | Error    | A streamed file response cannot be cached or replayed
  ELHTTP008  | Elarion.Http                       | Warning  | Route parameter is not bound to the request
+ ELHTTP009  | Elarion.Http                       | Warning  | Two HTTP endpoints have one client name
+ ELHTTP010  | Elarion.Http                       | Error    | [RequestLimits] names no limit
+ ELHTTP011  | Elarion.Http                       | Warning  | [RequestLimits] is not enforced
  ELMOD001   | Elarion.Modules                    | Warning  | Multiple app modules share a namespace
  ELMOD002   | Elarion.Modules                    | Warning  | Cross-module reference to a module-internal type
  ELMOD003   | Elarion.Modules                    | Warning  | Referenced assembly advertises an unsupported Elarion manifest schema version
@@ -84,6 +87,9 @@
  ELMOD029   | Elarion.Modules                    | Warning  | A module's migration script declares SECURITY DEFINER
  ELMOD030   | Elarion.Modules                    | Warning  | A module names a relation without a schema that several schemas hold
  ELMOD031   | Elarion.Modules                    | Error    | A module's database parts are invalid
+ ELMOD032   | Elarion.Modules                    | Warning  | A module writes an entity another module owns the writes of
+ ELMOD033   | Elarion.Modules                    | Warning  | Code under no module writes an entity a module owns the writes of
+ ELMOD034   | Elarion.Modules                    | Warning  | [WrittenBy] names no writer
  ELAPI001   | Elarion.Modules                    | Error    | Module API interface must be partial
  ELAPI002   | Elarion.Modules                    | Error    | Module API interface must be top-level
  ELAPI003   | Elarion.Modules                    | Warning  | Module API interface is not in any module

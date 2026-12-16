@@ -87,6 +87,8 @@ public static class ElarionOperationsEndpointRouteBuilderExtensions {
                         [.. OperationEndpoint.ContentTypes])
                     : new ProducesResponseTypeMetadata(StatusCodes.Status204NoContent, typeof(void)))
             .ProducesElarionErrors();
+        if (route.MaxRequestBytes is { } maxBytes)
+            builder.LimitElarionRequestBody(maxBytes);
         if (route.Idempotent)
             builder.WithMetadata(ElarionIdempotentEndpointMetadata.Instance);
         if (module is not null)

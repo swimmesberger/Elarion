@@ -42,6 +42,7 @@ namespace Elarion.Abstractions.Serialization;
 [JsonSerializable(typeof(Results.Unit))]
 [JsonSerializable(typeof(UploadedFile))]
 [JsonSerializable(typeof(UploadTooLargeData))]
+[JsonSerializable(typeof(RequestTooLargeData))]
 [JsonSerializable(typeof(UploadContentTypeData))]
 [JsonSerializable(typeof(UploadFileExtensionData))]
 public sealed partial class ElarionFrameworkJsonContext : JsonSerializerContext;

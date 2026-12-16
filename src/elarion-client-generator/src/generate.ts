@@ -3,6 +3,7 @@ import {generateEventsClientSource} from './events-client-source.js'
 import {jsonSchemaToTypeScript} from './json-schema-to-ts.js'
 import {jsonSchemaToZod} from './json-schema-to-zod.js'
 import {collectFilePaths, collectUploadPaths, stripNullable, type SchemaContext} from './json-schema.js'
+import {generateHttpClientSource} from './http-client-source.js'
 import {
   generateRpcClientSource,
   moduleSpecifier,
@@ -12,7 +13,13 @@ import {
 import {generateSessionClientSource} from './session-client-source.js'
 import {generateStartAdapterSource} from './start-adapter-source.js'
 import {generateVocabularySource} from './vocabulary-source.js'
-import type {GeneratedRpcClientFiles, GenerateRpcClientOptions, JsonSchema, RpcSchema} from './schema.js'
+import type {
+  GeneratedRpcClientFiles,
+  GenerateRpcClientOptions,
+  JsonSchema,
+  RpcMethodSchema,
+  RpcSchema,
+} from './schema.js'
 
 const DEFAULT_GENERATED_BY = 'elarion-client-generator'
 const DEFAULT_SOURCE_LABEL = 'rpc-schema.json'
@@ -23,6 +30,7 @@ const DEFAULT_SESSION_CLIENT_FILE = 'session-client.ts'
 const DEFAULT_SESSION_OPERATION = 'elarion.session'
 const DEFAULT_START_ADAPTER_FILE = 'start-adapter.ts'
 const DEFAULT_EVENTS_CLIENT_FILE = 'events-client.ts'
+const DEFAULT_HTTP_CLIENT_FILE = 'http-client.ts'
 const DEFAULT_VOCABULARY_FILE = 'vocabulary.ts'
 // Where a host maps the operations when the schema names no prefix: MapElarionOperations' default.
 const DEFAULT_PREFIX = '/rpc'
@@ -56,6 +64,17 @@ export function generateRpcClientFiles(
       || uploadPaths(definition.result, `methods.${method}.result`).length > 0
       || Object.entries(definition.errors ?? {}).some(([code, error]) =>
         error.data !== undefined && uploadPaths(error.data, `methods.${method}.errors.${code}.data`).length > 0)
+  }
+
+  // An HTTP endpoint's params and answer may carry references too (ADR-0219); its client uploads nothing itself.
+  const endpoints = schema.endpoints ?? {}
+  const hasEndpoints = Object.keys(endpoints).length > 0
+  for (const [endpoint, definition] of Object.entries(endpoints)) {
+    usesUploads ||= uploadPaths(definition.params, `endpoints.${endpoint}.params`).length > 0
+      || (definition.result !== undefined
+        && uploadPaths(definition.result, `endpoints.${endpoint}.result`).length > 0)
+      || Object.entries(definition.errors ?? {}).some(([code, error]) =>
+        error.data !== undefined && uploadPaths(error.data, `endpoints.${endpoint}.errors.${code}.data`).length > 0)
   }
 
   const typesLines: string[] = [
@@ -249,27 +268,7 @@ export function generateRpcClientFiles(
   // Every method's client-visible facts, normalized so a consumer never has to tell "absent" from "false".
   const methodInfo: Record<string, RpcMethodInfoLiteral> = {}
   for (const method of methods) {
-    const definition = schema.methods[method]
-    const requires = definition.requires ?? {}
-    const memberPermissions = (requires.memberPermissions ?? []).map((entry) => ({
-      member: [...entry.member],
-      permissions: Object.fromEntries(Object.entries(entry.permissions).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
-      anyOf: [...(entry.anyOf ?? [])].sort(),
-    }))
-    methodInfo[method] = {
-      readOnly: definition.readOnly === true,
-      idempotent: definition.idempotent === true,
-      requires: {
-        anonymous: requires.anonymous === true,
-        authenticated: requires.authenticated === true,
-        permissions: [...(requires.permissions ?? [])].sort(),
-        roles: [...(requires.roles ?? [])].sort(),
-        // Only a method that declares one carries the member, so every other method's entry stays byte-identical.
-        ...(memberPermissions.length > 0 ? {memberPermissions} : {}),
-        serverChecks: requires.serverChecks === true,
-      },
-      tags: Object.fromEntries(Object.entries(definition.tags ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
-    }
+    methodInfo[method] = methodInfoLiteral(schema.methods[method])
   }
 
   // What each method reads (a query) or writes (a command), for client invalidation (ADR-0124): the declared list, or
@@ -310,6 +309,8 @@ export function generateRpcClientFiles(
     methods,
     idempotentMethods,
     methodInfo,
+    declaresRequestLimit: [...Object.values(schema.methods), ...Object.values(schema.endpoints ?? {})]
+      .some((definition) => definition.maxRequestBytes !== undefined),
     errorKindsByMethod,
     prefix: schema.prefix ?? DEFAULT_PREFIX,
     module: schema.module,
@@ -318,7 +319,23 @@ export function generateRpcClientFiles(
     resultFilePaths,
     paramsUploadPaths,
     resourcesByMethod,
+    hasHttpEndpoints: hasEndpoints,
   })
+
+  // The client of the [HttpEndpoint] handlers that are not operations (ADR-0219).
+  const httpClientFileName = options.httpClientFileName ?? DEFAULT_HTTP_CLIENT_FILE
+  const httpClientSource = hasEndpoints
+    ? generateHttpClientSource({
+      generatedBy,
+      sourceLabel,
+      typesFileName,
+      clientFileName,
+      module: schema.module,
+      endpoints,
+      endpointInfo: Object.fromEntries(
+        Object.entries(endpoints).map(([endpoint, definition]) => [endpoint, methodInfoLiteral(definition)])),
+    })
+    : undefined
 
   // The client-capability snapshot client + OpenFeature provider (ADR-0030) is emitted only when the host exposes
   // the session operation, so a schema without it produces byte-identical output. The schema's optional
@@ -381,6 +398,8 @@ export function generateRpcClientFiles(
     frameworkAdapterSource: withOptionalImports(frameworkAdapterSource),
     eventsClientFileName: eventsClientSource === undefined ? undefined : eventsClientFileName,
     eventsClientSource: withOptionalImports(eventsClientSource),
+    httpClientFileName: httpClientSource === undefined ? undefined : httpClientFileName,
+    httpClientSource: withOptionalImports(httpClientSource),
     vocabularyFileName: vocabularySource === undefined ? undefined : vocabularyFileName,
     vocabularySource,
   }
@@ -393,6 +412,33 @@ function useTsImports(source: string, fileNames: readonly string[]): string {
     result = result.replaceAll(`'${moduleSpecifier(fileName)}'`, `'${moduleSpecifier(fileName, 'ts')}'`)
   }
   return result
+}
+
+/** The client-visible facts of one method or HTTP endpoint, every absent member normalized. */
+function methodInfoLiteral(
+  definition: Pick<RpcMethodSchema, 'readOnly' | 'idempotent' | 'maxRequestBytes' | 'requires' | 'tags'>
+): RpcMethodInfoLiteral {
+  const requires = definition.requires ?? {}
+  const memberPermissions = (requires.memberPermissions ?? []).map((entry) => ({
+    member: [...entry.member],
+    permissions: Object.fromEntries(Object.entries(entry.permissions).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
+    anyOf: [...(entry.anyOf ?? [])].sort(),
+  }))
+  return {
+    readOnly: definition.readOnly === true,
+    idempotent: definition.idempotent === true,
+    ...(definition.maxRequestBytes !== undefined ? {maxRequestBytes: definition.maxRequestBytes} : {}),
+    requires: {
+      anonymous: requires.anonymous === true,
+      authenticated: requires.authenticated === true,
+      permissions: [...(requires.permissions ?? [])].sort(),
+      roles: [...(requires.roles ?? [])].sort(),
+      // Only a method that declares one carries the member, so every other method's entry stays byte-identical.
+      ...(memberPermissions.length > 0 ? {memberPermissions} : {}),
+      serverChecks: requires.serverChecks === true,
+    },
+    tags: Object.fromEntries(Object.entries(definition.tags ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
+  }
 }
 
 function uploadPaths(schema: JsonSchema, path: string): string[][] {

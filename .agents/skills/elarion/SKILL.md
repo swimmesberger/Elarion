@@ -489,7 +489,8 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   permission names at call sites (pass `{ params }` for a member-scoped permission).
 - **Values the client needs are declared, never copied** (ADR-0100). Show limits from `rpcLimits` or, by member path,
   `rpcLimitsOf(method, path)` (it mirrors the DataAnnotations, pattern and not-blank included); declare an upload's size and types with `[UploadLimits]` on the `UploadedFile` member (the pipeline
-  enforces them, the client checks before uploading); declare a list's quick filters as `[RequestPreset]` static
+  enforces them, the client checks before uploading); declare the largest whole request body with
+  `[RequestLimits(MaxBytes = …)]` on the handler (HTTP answers `413` before it runs), not in a host endpoint hook; declare a list's quick filters as `[RequestPreset]` static
   readonly fields of the handler and count with the same field; export shared values with `[ClientConstants]` on a
   static class of the module. Never hand-write `UPLOAD_LIMIT = 50` in the frontend.
 - **Unexpected exceptions are the framework's.** Every transport catches them outside all decorators and answers
@@ -646,6 +647,9 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   (`Query : IQuery<Query, Response>`) gets fully inferred dispatch — `sender.SendAsync(new Query(id), ct)`
   with no generic arguments. Cross-module calls go through a
   `[ModuleContract]` — the analyzer (ELMOD002) flags reaching into another module's internals.
+- **A shared entity can name its writer.** `[WrittenBy("Companies")]` on a shared-kernel entity: other modules read and
+  join it, and change it through a `[ModuleContract]` of that module (`ELMOD032`, `ELMOD033` report a write elsewhere,
+  a static helper under no module included).
 - **Two event planes.** Same-transaction reaction → domain event (inline, a failure rolls the
   command back). After-commit side effect → integration event (outbox, retried, deduped). Pub/sub
   only — no request/reply over the bus.
@@ -656,7 +660,8 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
 - **Frontend calls the generated client.** `rpc-schema.json` (exported at build by `Elarion.AspNetCore.SchemaGeneration`
   with `<ElarionGenerateSchema>true</ElarionGenerateSchema>`; in code `OperationSchemaExporter` from `Elarion.Schema`) →
   `npx elarion-client-generator` (`@swimmesberger/elarion-client-generator`) → typed client with Zod validation. Don't
-  hand-write fetch wrappers for operations. The old names (`JsonRpcSchemaExporter`, `ElarionJsonRpcGenerateSchema`,
+  hand-write fetch wrappers for operations, nor for `[HttpEndpoint]` handlers without `[Handler]` (file downloads):
+  the same run writes `http-client.ts` for them (`createHttpApi()`, ADR-0219). The old names (`JsonRpcSchemaExporter`, `ElarionJsonRpcGenerateSchema`,
   `@swimmesberger/elarion-jsonrpc-client-generator`) are gone (ADR-0169).
 - **The operation wire is plain HTTP, not JSON-RPC** (ADR-0161). Each operation (`HandlerTransports.Rpc`) has its own
   URL, `{prefix}/{operation}` with the name verbatim (`POST /rpc/invoices.create`); a query (`IQuery` request) is served

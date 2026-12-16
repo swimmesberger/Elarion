@@ -9,6 +9,24 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **`[WrittenBy("Companies")]`: one module writes a shared entity** (`Elarion.Abstractions`, ADR-0107, spec 0067). Every
+  module still reads and joins the entity; the build warns about a write in another module (`ELMOD032`), in code under
+  no module such as a static helper (`ELMOD033`), and about an attribute that names no writer (`ELMOD034`). It does not
+  see a method of the entity that changes it, nor SQL text. Opt-in per entity.
+- **`[RequestLimits(MaxBytes = …)]`: the largest request body, declared on the handler** (`Elarion.Abstractions`,
+  `Elarion.AspNetCore`, ADR-0220, spec 0066). The generated `[HttpEndpoint]` mapping and the operation wire answer a
+  larger body with `413` and `request.too_large` (`RequestTooLargeData`) before the handler runs, and take one above the
+  server's or the multipart form's default when the declared limit is higher. No ASP.NET reference is needed, so it
+  replaces a `[ModuleEndpoints]` hook that added `RequestSizeLimitAttribute`. The schema and the generated client carry
+  `maxRequestBytes`; `ELHTTP010` and `ELHTTP011` report a declaration that limits nothing.
+- **A typed client for HTTP endpoints that are not operations** (`Elarion.Abstractions`, `Elarion.AspNetCore`,
+  `Elarion.Schema`, `Elarion.AspNetCore.SchemaGeneration`, `@swimmesberger/elarion-client-generator`, ADR-0219, spec
+  0065). The exported schema lists `[HttpEndpoint]` handlers without `[Handler]` in an `endpoints` block, with their
+  request, limits, declared errors, requirements and the route the application maps, and the generator writes
+  `http-client.ts`: `createHttpApi().banking.exportStatements({ ids, format })` answers a `File`. They stay uncallable
+  over the operation wire, MCP and connections. Regenerate the schema and the client to get the file; a schema without
+  such endpoints does not change. An export in code passes `HttpEndpoints = HttpEndpointContracts.Read(app)`. Two such
+  handlers with one client name are reported as `ELHTTP009`.
 - **`ELAUTH011`: a rule that cannot be inverted is reported at build time** (`Elarion.Abstractions`, spec 0061). A rule
   passed to `WhereAuthorizedFor` or `WhereAuthorizedForAll` that contains `QueryAuthorizers.From`,
   `QueryAuthorizers.When` or an authorizer type without `IPrincipalQueryAuthorizer<T>` is a warning on the call,
@@ -1072,6 +1090,9 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A body over the server's own limit is a `413` problem** on `[HttpEndpoint]` routes and the operation wire
+  (`Elarion.AspNetCore`, spec 0066), with the code `request.too_large` and the limit in `data.maxBytes`; before, the
+  server's `BadHttpRequestException` left the endpoint without problem details.
 - **BREAKING: the pipeline carries the handler's own result, and a declared error is a partial type**
   (`Elarion.Abstractions`, `Elarion`, ADR-0210, spec 0038). The pipeline of a handler that returns
   `Result<T, TError1, …>` was built over `Result<T>`: its innermost stage turned a declared error into an `AppError`,

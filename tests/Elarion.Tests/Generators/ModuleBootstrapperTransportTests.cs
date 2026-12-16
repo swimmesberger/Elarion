@@ -190,6 +190,146 @@ public sealed class ModuleBootstrapperTransportTests {
             "__result = global::Elarion.AspNetCore.ElarionHttpResults.ToUnexpectedProblem(__context, __exception, \"Sample.Billing.GetInvoice\");");
     }
 
+    // Spec 0065 (ADR-0219): an [HttpEndpoint] that is not an operation carries its client contract as inert metadata,
+    // under the name it would have as one; a handler the client calls as an operation carries none.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Spec0065_FR003_AnEndpointOffTheOperationWire_CarriesItsClientContract(bool referenced) {
+        const string source =
+            """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+            using Elarion.Abstractions.Modules;
+
+            namespace Sample.Billing {
+                [AppModule("Billing")]
+                public static class BillingModule { }
+
+                public sealed record Response(int Count);
+
+                [HttpEndpoint("invoices/{id:int}")]
+                public sealed class CountInvoices : IHandler<CountInvoices.Query, Result<Response>> {
+                    public sealed record Query(int Id) : IQuery;
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+                }
+
+                [HttpEndpoint("drafts")]
+                [Handler("drafts.create", Transports = HandlerTransports.Connection)]
+                public sealed class CreateDraft : IHandler<CreateDraft.Command, Result<Response>> {
+                    public sealed record Command(string Title) : ICommand;
+                    public ValueTask<Result<Response>> HandleAsync(Command request, CancellationToken ct) => default;
+                }
+
+                [HttpEndpoint("operations")]
+                [Handler("operations.create")]
+                public sealed class CreateOperation : IHandler<CreateOperation.Command, Result<Response>> {
+                    public sealed record Command(string Title) : ICommand;
+                    public ValueTask<Result<Response>> HandleAsync(Command request, CancellationToken ct) => default;
+                }
+            }
+            """;
+
+        var generated = referenced
+            ? RunGenerator([CompileToImage(source, "Sample.Contracts")], out _)
+            : RunGenerator(source, [], out _);
+        const string ns = "global::Elarion.Abstractions.Dispatch";
+
+        generated.Should().Contain(
+            $".WithMetadata(new {ns}.HttpEndpointContract {{ Name = \"billing.countInvoices\", "
+            + "Verb = global::Elarion.Abstractions.HttpVerb.Get, Route = \"invoices/{id:int}\", "
+            + "RequestType = typeof(global::Sample.Billing.CountInvoices.Query), "
+            + "ResponseType = typeof(global::Sample.Billing.Response), "
+            + $"Members = new {ns}.HttpEndpointMember[] {{ new {ns}.HttpEndpointMember {{ Member = \"Id\", "
+            + $"Source = {ns}.HttpMemberSource.Route, Name = \"Id\" }} }}, Errors = {ImplicitErrors}, "
+            + $"Client = {Implicit("billing.countInvoices", "Billing")} }})");
+        generated.Should().Contain("HttpEndpointContract { Name = \"drafts.create\"")
+            .And.Contain("RequestIsBody = true");
+        generated.Should().NotContain("HttpEndpointContract { Name = \"operations.create\"");
+        generated.Should().NotContain("(\"billing.countInvoices\", ", "the contract registers no operation");
+    }
+
+    [Fact]
+    public void Spec0065_AManifestWrittenBeforeTheContract_StillMapsItsEndpoints() {
+        var ct = TestContext.Current.CancellationToken;
+        const string source =
+            """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+            using Elarion.Abstractions.Modules;
+
+            namespace Sample.Billing {
+                [AppModule("Billing")]
+                public static class BillingModule { }
+                public sealed record Response(int Count);
+
+                [HttpEndpoint("invoices"), Handler]
+                public sealed class ListInvoices : IHandler<ListInvoices.Query, Result<Response>> {
+                    public sealed record Query : IQuery;
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+                }
+            }
+            """;
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+        var compilation = CSharpCompilation.Create("Sample.Old", [CSharpSyntaxTree.ParseText(source, parseOptions, cancellationToken: ct)],
+            CreateMetadataReferences(), new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var manifest = CSharpGeneratorDriver.Create([new ElarionManifestGenerator().AsSourceGenerator()], parseOptions: parseOptions)
+            .RunGenerators(compilation, ct).GetRunResult().GeneratedTrees
+            .Select(tree => tree.GetText(ct).ToString())
+            .Single(static text => text.Contains("Elarion.Manifest.HttpEndpoint.v2"));
+        // The last field is the contract (none here, "-1:"); a manifest of an earlier version ends before it.
+        var old = string.Join('\n', manifest.Split('\n').Select(static line =>
+            line.Contains("Elarion.Manifest.HttpEndpoint.v2") ? line.Replace("-1:\")", "\")") : line));
+        old.Should().NotBe(manifest);
+        using var image = new MemoryStream();
+        compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(old, parseOptions, cancellationToken: ct))
+            .Emit(image, cancellationToken: ct).Success.Should().BeTrue();
+
+        var generated = RunGenerator([MetadataReference.CreateFromImage(image.ToArray())], out _);
+
+        generated.Should().Contain(".MapGet(\"invoices\",");
+    }
+
+    [Fact]
+    public void Spec0065_FR007_TwoEndpointsWithOneClientName_Warn() {
+        const string source =
+            """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+            using Elarion.Abstractions.Modules;
+
+            namespace Sample.Billing {
+                [AppModule("Billing")]
+                public static class BillingModule { }
+                public sealed record Response(int Count);
+            }
+            namespace Sample.Billing.Invoices {
+                [HttpEndpoint("invoices/export")]
+                public sealed class Export : IHandler<Export.Query, Result<Response>> {
+                    public sealed record Query : IQuery;
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+                }
+            }
+            namespace Sample.Billing.Offers {
+                [HttpEndpoint("offers/export")]
+                public sealed class Export : IHandler<Export.Query, Result<Response>> {
+                    public sealed record Query : IQuery;
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+                }
+            }
+            """;
+
+        var diagnostics = RunGeneratorDiagnostics(source);
+
+        diagnostics.Should().ContainSingle(static d => d.Id == "ELHTTP009")
+            .Which.GetMessage(System.Globalization.CultureInfo.InvariantCulture)
+            .Should().Contain("Sample.Billing.Invoices.Export").And.Contain("Sample.Billing.Offers.Export")
+            .And.Contain("billing.export");
+    }
+
     [Fact]
     public void Bootstrapper_MarksIdempotentHttpEndpoints() {
         const string modulesSource =

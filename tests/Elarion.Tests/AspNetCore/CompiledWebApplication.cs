@@ -1,0 +1,84 @@
+using System.Reflection;
+using System.Runtime.Loader;
+using AwesomeAssertions;
+using Elarion.Generators;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Xunit;
+
+namespace Elarion.Tests.AspNetCore;
+
+/// <summary>
+/// An application compiled by the real generators as a consumer's is: a module assembly, and a host assembly that
+/// references it and composes it from its manifest. The host's <c>Host.Build</c> is run in this process, so a test calls
+/// the generated registration itself, not a copy of it.
+/// </summary>
+internal static class CompiledWebApplication {
+    private const string HostSource =
+        """
+        using Microsoft.AspNetCore.Builder;
+        using Microsoft.AspNetCore.Hosting;
+        using Microsoft.Extensions.DependencyInjection;
+        using Microsoft.Extensions.Hosting;
+
+        namespace Compiled.Host {
+            public static class Host {
+                public static void Main() { }
+
+                public static WebApplication Build(System.Action<WebApplicationBuilder> configure) {
+                    var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
+                    builder.Services.AddRouting();
+                    builder.Services.AddLogging();
+                    configure(builder);
+                    builder.AddElarion(elarion => elarion.UseInMemory());
+                    var app = builder.Build();
+                    app.UseElarion();
+                    app.MapGroup("/api").MapElarion();
+                    return app;
+                }
+            }
+        }
+        """;
+
+    /// <summary>Compiles <paramref name="moduleSource"/> and the host that composes it, and returns the host's builder.</summary>
+    /// <param name="name">A name unique to the calling test class: the assemblies stay loaded.</param>
+    /// <param name="moduleSource">The module assembly's source.</param>
+    public static Func<Action<WebApplicationBuilder>, WebApplication> Compile(string name, string moduleSource) {
+        var (_, image) = CompileAssembly(name + ".Modules", moduleSource, OutputKind.DynamicallyLinkedLibrary, []);
+        var (host, _) = CompileAssembly(name + ".Host", HostSource, OutputKind.ConsoleApplication, [image]);
+        var build = host.GetType("Compiled.Host.Host")!.GetMethod("Build")!;
+        return build.CreateDelegate<Func<Action<WebApplicationBuilder>, WebApplication>>();
+    }
+
+    private static (Assembly Assembly, MetadataReference Reference) CompileAssembly(
+        string name, string source, OutputKind kind, MetadataReference[] references) {
+        var ct = TestContext.Current.CancellationToken;
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+        var platform = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+            .Split(Path.PathSeparator)
+            .Distinct(StringComparer.Ordinal)
+            .Select(static path => (MetadataReference)SharedMetadataReferences.FromFile(path));
+        var compilation = CSharpCompilation.Create(
+            name,
+            [CSharpSyntaxTree.ParseText(source, parseOptions, cancellationToken: ct)],
+            platform.Concat(references),
+            new CSharpCompilationOptions(kind,
+                nullableContextOptions: NullableContextOptions.Enable));
+
+        // Every generator the Elarion package brings, as in a consumer's build.
+        var generators = typeof(AppModuleDiscoveryGenerator).Assembly.GetTypes()
+            .Where(static type => type.GetCustomAttribute<GeneratorAttribute>() is not null && !type.IsAbstract)
+            .Select(static type => ((IIncrementalGenerator)Activator.CreateInstance(type)!).AsSourceGenerator());
+        CSharpGeneratorDriver.Create(generators, parseOptions: parseOptions)
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics, ct);
+        diagnostics.Where(static d => d.Severity >= DiagnosticSeverity.Warning).Should().BeEmpty();
+
+        using var stream = new MemoryStream();
+        var emit = output.Emit(stream, cancellationToken: ct);
+        emit.Diagnostics.Where(static d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        var image = stream.ToArray();
+        // The default context, so the host finds the module assembly by name.
+        return (AssemblyLoadContext.Default.LoadFromStream(new MemoryStream(image)), MetadataReference.CreateFromImage(image));
+    }
+}

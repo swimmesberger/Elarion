@@ -31,6 +31,12 @@ public sealed record HandlerRoute(
     // schema. Null on a hand-wired route that declares none. Not used for routing or enforcement.
     HandlerClientMetadata? Client = null) {
     /// <summary>
+    /// The largest request the handler takes in bytes (<see cref="RequestLimitsAttribute"/>), or <see langword="null"/>
+    /// when it declares none. A transport that reads a request body enforces it before it deserializes the request.
+    /// </summary>
+    public long? MaxRequestBytes { get; init; }
+
+    /// <summary>
     /// Evaluates the handler's request-independent admission check (see <see cref="IHandlerGate"/>). A transport
     /// calls it when it could not bind the wire payload into <see cref="RequestType"/>, so the caller gets the
     /// authentication or authorization error rather than a payload error. <see langword="null"/> means admitted.

@@ -96,6 +96,7 @@ when nothing declares it, so a schema without declarations is byte-identical:
 | `methods.{m}.presets.{name}` | A named params value: every required member, and every other member that differs from the request's default (`null` where the preset clears one), in the wire form. | [`[RequestPreset]`](/docs/reference/attributes#requestpreset) on a static readonly field of the handler |
 | `methods.{m}.sortKeys` | The keys of the handler's sort map in declaration order: `key`, `direction` (`ascending`/`descending`, what a bare key applies) and `default: true` on the default key. | One static [`SortMap`](/docs/capabilities/pagination#offset-pagination) or [`SqlSortMap`](/docs/capabilities/pagination#pages-on-the-sql-session) field on the handler |
 | `methods.{m}.maxSortLevels` | How many keys one sort may combine (the map's `MaxLevels`, 3 unless the builder sets another). Exported with `sortKeys`. | The same sort map |
+| `methods.{m}.maxRequestBytes`, `endpoints.{e}.maxRequestBytes` | The largest request body in bytes. The `errors` then list `request.too_large`. | [`[RequestLimits]`](/docs/reference/attributes#requestlimits) on the handler |
 | `constants.{module}.{name}` | A module's exported constants, module and member camel-cased (`Billing.MaxAmount` → `constants.billing.maxAmount`). | [`[ClientConstants]`](/docs/reference/attributes#clientconstants) on a static class of the module |
 | an upload member's `x-elarion-max-bytes`, `x-elarion-content-types`, `x-elarion-file-extensions` | Its declared limits, next to `x-elarion-upload` (on the items of a collection). The method's `errors` then list `upload.not_found` and, per declared limit, `upload.too_large`, `upload.content_type` or `upload.file_extension` with the limit as typed `data`. | [`[UploadLimits]`](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) |
 
@@ -120,6 +121,40 @@ handler registrations, and constants from the enabled modules' registrations; va
 JSON configuration, so names and enum spellings match calls. The generated client gives them typed accessors —
 `rpcPresets`, `rpcSortKeys` with `rpcMaxSortLevels`, `rpcConstants` — and turns every member's limit keywords into `rpcLimits` (see
 [Limits, presets, sort keys and constants](/docs/capabilities/transports/typescript-client#limits-presets-sort-keys-and-constants)).
+
+### HTTP endpoints in the schema
+
+An [`[HttpEndpoint]`](/docs/capabilities/transports/http-endpoints) handler that the operation wire does not serve is
+listed in `endpoints`, beside `methods`, for the
+[client of those endpoints](/docs/capabilities/transports/typescript-client#http-endpoints-that-are-not-operations).
+It is no operation: no transport but its own route answers it.
+
+```json
+"endpoints": {
+  "banking.findStatements": {
+    "verb": "GET",
+    "route": "/api/statements/{accountId}",
+    "params": { "…": "…" },
+    "bindings": {
+      "accountId": { "in": "route", "name": "AccountId" },
+      "tenant": { "in": "header", "name": "X-Tenant" }
+    },
+    "result": { "…": "…" },
+    "module": "Banking",
+    "requires": { "authenticated": true, "permissions": ["banking.findStatements"] },
+    "readOnly": true
+  }
+}
+```
+
+- `route` is the route the application mapped, group prefixes included, without constraints (`{id:int}` is `{id}`).
+- `bindings` says where each member travels (`route`, `query`, `header`, `form` or `body`) and under which name. It is
+  omitted when the request is the JSON body.
+- `file: true` stands in place of `result` for an endpoint that answers a file. An endpoint without a value has neither.
+- `params`, `errors`, `requires`, `readOnly`, `idempotent`, `tags` and `module` read like a method's.
+
+The block is omitted when there are no such endpoints. The export refuses two endpoints with one name and different
+requests; one that is mapped twice is listed at the route mapped first.
 
 ### Requiredness
 
@@ -238,13 +273,20 @@ A module's reference host is a test project: neither the tool nor the target can
 the built host instead; it need not start, so no database is needed:
 
 ```csharp
-using var host = ReferenceHost.Compose("Host=unused").Build();
-var schema = OperationSchemaExporter.Generate(host.Services, new OperationSchemaExportOptions { Module = "TimeTracking" });
+await using var host = ReferenceHost.Compose("Host=unused").Build();
+host.UseElarion();
+host.MapElarion();
+var schema = OperationSchemaExporter.Generate(host.Services, new OperationSchemaExportOptions {
+    Module = "TimeTracking",
+    HttpEndpoints = HttpEndpointContracts.Read(host)
+});
 ```
 
 `Generate(IServiceProvider, …)` reads the dispatcher, the serializer options and the capability vocabulary from the
-services, as the tool does, and uses whatever the options set instead. The prefix is the one input it does not read:
-the tool takes it from the mapped ASP.NET endpoints, and a reference host maps none, so its client defaults to `/rpc`.
+services, as the tool does, and uses whatever the options set instead. Two inputs come from the mapped endpoints, which
+services do not know: the prefix (`Prefix`; unset, the client defaults to `/rpc`) and the
+[HTTP endpoints](#http-endpoints-in-the-schema), which `HttpEndpointContracts.Read` in `Elarion.AspNetCore` reads from
+an application that mapped its routes. Mapping needs no start.
 The `elarion-module` template's schema test does this and writes the result to `web/rpc-schema.json`
 ([ADR-0202](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0202-a-module-s-reference-host-exports-its-schema-in-a-test.md)).
 

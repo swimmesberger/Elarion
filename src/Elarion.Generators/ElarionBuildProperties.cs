@@ -43,6 +43,11 @@ internal static class ElarionBuildProperties {
                && !IsTrue(options, IsTestProject);
     }
 
+    /// <summary>Whether the assembly is a test project.</summary>
+    public static bool IsTest(AnalyzerConfigOptions options) {
+        return IsTrue(options, IsTestProject);
+    }
+
     private static bool IsTrue(AnalyzerConfigOptions options, string key) {
         return options.TryGetValue(key, out var value)
                && string.Equals(value.Trim(), "true", StringComparison.OrdinalIgnoreCase);

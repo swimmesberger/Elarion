@@ -1,22 +1,30 @@
 using System.Text;
+using Elarion.AspNetCore;
 using Elarion.Schema;
+using Microsoft.AspNetCore.Builder;
 using Xunit;
 
 namespace Acme.Module.Tests;
 
 /// <summary>
-/// The schema test: the module's schema, its operations and its capability vocabulary as the reference host composes
-/// them, is <c>web/rpc-schema.json</c>, the input of the UI package's client (<c>npm run gen:rpc</c>, which its build
-/// runs first). It needs no database: the host is built, not started.
+/// The schema test: the module's schema, its operations, its HTTP endpoints and its capability vocabulary as the
+/// reference host composes them, is <c>web/rpc-schema.json</c>, the input of the UI package's client (<c>npm run
+/// gen:rpc</c>, which its build runs first). It needs no database: the host is built and mapped, not started.
 /// </summary>
 public sealed class SchemaTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
     public async Task TheUiPackagesSchema_IsTheModulesSchema() {
-        using var host = ReferenceHost.Compose("Host=unused").Build();
+        await using var host = ReferenceHost.Compose("Host=unused").Build();
+        // Mapped, not started: an [HttpEndpoint] that is not an operation is exported from its route.
+        host.UseElarion();
+        host.MapElarion();
         // LF and a final line feed on every operating system, so two runs write the same bytes.
-        var schema = OperationSchemaExporter.Generate(host.Services, new OperationSchemaExportOptions { Module = "TemplateModule" })
+        var schema = OperationSchemaExporter.Generate(host.Services, new OperationSchemaExportOptions {
+                Module = "TemplateModule",
+                HttpEndpoints = HttpEndpointContracts.Read(host)
+            })
             .ReplaceLineEndings("\n") + "\n";
         var path = SchemaPath();
 

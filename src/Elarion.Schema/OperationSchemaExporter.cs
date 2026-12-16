@@ -125,7 +125,12 @@ public static class OperationSchemaExporter {
                 ex);
         }
 
-        if (methods.Count == 0)
+        var endpoints = (exportOptions?.HttpEndpoints ?? [])
+            .Where(endpoint => module is null || string.Equals(endpoint.Client?.Module, module, StringComparison.Ordinal))
+            .OrderBy(static endpoint => endpoint.Name, StringComparer.Ordinal)
+            .ToList();
+        // A module may have HTTP endpoints alone (ADR-0219): its schema then has no operation.
+        if (methods.Count == 0 && endpoints.Count == 0)
             throw new InvalidOperationException(module is null
                 ? "Cannot export the operation schema because the dispatcher has no operation on the operation wire."
                 : $"Cannot export the operation schema of module '{module}': it has no operation on the operation wire, or no module of that name is composed.");
@@ -149,6 +154,7 @@ public static class OperationSchemaExporter {
             if (route.Client?.Module is { } owner) method["module"] = owner;
             // Only emit the flag when set, so the schema stays byte-identical for non-idempotent methods.
             if (route.Idempotent) method["idempotent"] = true;
+            if (route.MaxRequestBytes is { } maxBytes) method["maxRequestBytes"] = maxBytes;
 
             // The declared error contract (ADR-0080): code -> kind + optional payload schema, in ordinal code
             // order. Omitted when the operation declares none, so contract-free schemas stay byte-identical.
@@ -190,6 +196,8 @@ public static class OperationSchemaExporter {
         // An export of one module's operations names the module (ADR-0162).
         if (module is not null) schema["module"] = module;
         schema["methods"] = methodsObj;
+        if (BuildEndpointsNode(endpoints, options, valueOptions) is { } endpointsNode)
+            schema["endpoints"] = endpointsNode;
 
         var capabilities = BuildCapabilitiesNode(exportOptions);
         if (capabilities is not null) schema["capabilities"] = capabilities;
@@ -201,6 +209,61 @@ public static class OperationSchemaExporter {
         if (constants is not null) schema["constants"] = constants;
 
         return schema.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    /// <summary>
+    /// Builds the <c>endpoints</c> block (ADR-0219): per <c>[HttpEndpoint]</c> handler that is not an operation, by its
+    /// client name, the verb and route it is served at, its params with where each member travels, its answer, and the
+    /// members a method has too (errors, requirements, tags). <see langword="null"/> when there is none, which keeps
+    /// the schema of a host without such handlers byte-identical.
+    /// </summary>
+    [RequiresUnreferencedCode(SchemaReflectionMessage)]
+    [RequiresDynamicCode(SchemaReflectionMessage)]
+    private static JsonObject? BuildEndpointsNode(
+        IReadOnlyList<HttpEndpointContract> endpoints, JsonSerializerOptions options, JsonSerializerOptions valueOptions) {
+        if (endpoints.Count == 0) return null;
+
+        var requestOptions = HttpEndpointSchemas.CreateOptions(options);
+        var exported = new Dictionary<string, HttpEndpointContract>(StringComparer.Ordinal);
+        var node = new JsonObject();
+        foreach (var endpoint in endpoints) {
+            if (!exported.TryAdd(endpoint.Name, endpoint)) {
+                // One handler mapped twice (a host that maps a module under two prefixes): its first route is the client's.
+                if (exported[endpoint.Name].RequestType == endpoint.RequestType) continue;
+
+                throw new InvalidOperationException(
+                    $"Cannot export the HTTP endpoint '{endpoint.Name}': the handlers of '{exported[endpoint.Name].RequestType}' "
+                    + $"and '{endpoint.RequestType}' both have that name (ELHTTP009). Rename one of the handler classes.");
+            }
+
+            var requestSchema = BuildSchemaNode(
+                endpoint.RequestType, requestOptions, SchemaDirection.Request, InjectReflectedRequestAnnotations);
+            var entry = new JsonObject {
+                ["verb"] = endpoint.Verb.ToString().ToUpperInvariant(),
+                ["route"] = endpoint.Route,
+                ["params"] = requestSchema
+            };
+            if (!endpoint.RequestIsBody)
+                entry["bindings"] = HttpEndpointSchemas.BuildBindings(endpoint, requestSchema, requestOptions);
+            // A file, a JSON value, or neither: a success without a body.
+            if (endpoint.AnswersFile)
+                entry["file"] = true;
+            else if (endpoint.ResponseType is { } responseType)
+                entry["result"] = BuildSchemaNode(
+                    responseType, requestOptions, SchemaDirection.Response, InjectReflectedResponseAnnotations);
+
+            if (endpoint.Client?.Module is { } owner) entry["module"] = owner;
+            if (endpoint.Idempotent) entry["idempotent"] = true;
+            if (endpoint.MaxRequestBytes is { } maxBytes) entry["maxRequestBytes"] = maxBytes;
+            if (BuildErrorsNode(endpoint.Errors, requestOptions) is { } errorsNode) entry["errors"] = errorsNode;
+            if (BuildRequiresNode(endpoint.Client, endpoint.RequestType, valueOptions) is { } requiresNode)
+                entry["requires"] = requiresNode;
+            if (typeof(IQuery).IsAssignableFrom(endpoint.RequestType)) entry["readOnly"] = true;
+            if (BuildTagsNode(endpoint.Client) is { } tagsNode) entry["tags"] = tagsNode;
+            node[endpoint.Name] = entry;
+        }
+
+        return node;
     }
 
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
@@ -1084,7 +1147,7 @@ public static class OperationSchemaExporter {
         return ctx.TypeInfo.Type == typeof(Abstractions.ElarionFile) ? FileNode() : schema;
     }
 
-    private static JsonObject FileNode() {
+    internal static JsonObject FileNode() {
         return new JsonObject {
             ["type"] = "object",
             ["x-elarion-file"] = true,

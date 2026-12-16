@@ -1,5 +1,12 @@
 # Update log
 
+## 2026-12-16
+
+* **Update**: the two ADRs on the HTTP client and the request limit are renumbered from 0214 and 0215 to [0219](decisions/0219-the-first-party-client-covers-http-only-endpoints.md) and [0220](decisions/0220-a-handler-declares-its-request-limit.md), and their specs and that of `[WrittenBy]` from 0062, 0063 and 0064 to 0065, 0066 and 0067, since an earlier open branch had taken the numbers
+* **Decision**: [ADR-0107](decisions/0107-a-shared-entity-names-the-module-that-writes-it.md) is accepted and implemented with [spec 0067](../specs/0067-one-writer-per-shared-entity.md) (draft): `[WrittenBy]` and the analyzer, which now also reports code under no module; the runtime guard is not built, because a flush saves what the context tracks, whoever changed it
+* **Creation**: [spec 0066](../specs/0066-request-limit-on-the-handler.md) (draft) and [ADR-0220](decisions/0220-a-handler-declares-its-request-limit.md) (proposed): a handler declares the largest request body it takes, and the HTTP transports enforce it with one `413` answer
+* **Creation**: [spec 0065](../specs/0065-typed-client-for-http-only-endpoints.md) (draft) and [ADR-0219](decisions/0219-the-first-party-client-covers-http-only-endpoints.md) (proposed): the exported schema lists HTTP endpoints that are not operations and the TypeScript generator writes a client for them, which amends [ADR-0026](decisions/0026-openapi-http-transport.md); the glossary gains HTTP-only endpoint
+
 ## 2026-12-14
 
 * **Update**: [spec 0009](../specs/0009-migration-designer-files.md) gains FR-020: `ELEFC005` reports the older of two snapshot-backed Designer files after a merge of two migration branches at build time

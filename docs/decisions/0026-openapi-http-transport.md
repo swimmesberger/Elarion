@@ -114,3 +114,5 @@ would have adjusted the Elarion-owned tooling to match it, not the other way aro
   requires the host not to do side-effecting work (e.g. database migration) before `app.Run()`, since the
   inert-server launch executes the program up to that point; hosts that migrate on startup should guard that
   work or export at runtime via `MapOpenApi()`.
+  (Amended by [ADR-0219](0219-the-first-party-client-covers-http-only-endpoints.md): Elarion's TypeScript generator
+  writes a client for an application's own `[HttpEndpoint]` handlers; this holds for third parties and other languages.)

@@ -192,6 +192,11 @@ _Avoid_: reporting module, aggregate module, gold layer, read model (for the mod
 The types declared under no module, entities above all, which every module may reference freely.
 _Avoid_: common, shared library, core (which names the `Elarion` package)
 
+**Writing module**:
+The one module whose code creates, changes and deletes the rows of a shared-kernel entity, named by the entity's
+`[WrittenBy]`; every other module only reads it (ADR-0107).
+_Avoid_: owner (which is the module a type belongs to), master, data steward
+
 **Kernel service**:
 A `[Service]` class declared under no module. The composition entry registers the kernel services of the host and of
 every referenced Elarion assembly, through each assembly's generated service registration; no module switch gates
@@ -276,6 +281,12 @@ The transport that serves each operation of a host at its own URL, `POST {prefix
 JSON body and `QUERY` beside it for a query, answering with an HTTP status and problem details (ADR-0161). Mapped by
 `MapElarionOperations`, at `/rpc` by default; `HandlerTransports.Rpc` names it.
 _Avoid_: JSON-RPC endpoint (removed; JSON-RPC is MCP's format), RPC endpoint, `/rpc` (which is only its default prefix)
+
+**HTTP-only endpoint**:
+An `[HttpEndpoint]` handler that the operation wire does not serve, typically because it answers a file. It has the name
+it would have as an operation, for its permission and its generated client function, and is called at its own route only
+(ADR-0219).
+_Avoid_: REST operation, non-RPC handler, raw endpoint
 
 **Host tier**:
 One of the two persistence stacks a host chooses between: the EF tier, or the EF-free NativeAOT SQL tier. The

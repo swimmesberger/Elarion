@@ -317,7 +317,7 @@ Each is revisable and becomes an ADR when its slice begins. The slice that carri
 
 Not on this branch: stating the positioning and giving each package a stability level (review point 1) and
 freezing the public surface (point 8) are not code. Write ownership of entities (point 7) follows
-[ADR-0107](decisions/0107-a-shared-entity-names-the-module-that-writes-it.md) on `main`.
+[ADR-0107](decisions/0107-a-shared-entity-names-the-module-that-writes-it.md), implemented as an opt-in check.
 
 ## 4. The wire in full
 

@@ -224,6 +224,18 @@ public static class ElarionHttpResults {
             .ProducesProblem(StatusCodes.Status500InternalServerError);
     }
 
+    /// <summary>
+    /// Limits the request body of the endpoint to <paramref name="maxBytes"/>, as the generated mapping of a handler with
+    /// <see cref="RequestLimitsAttribute"/> does, and documents the <c>413</c> answer.
+    /// </summary>
+    public static TBuilder LimitElarionRequestBody<TBuilder>(this TBuilder builder, long maxBytes)
+        where TBuilder : IEndpointConventionBuilder {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
+        return builder
+            .WithMetadata(new ElarionRequestLimitMetadata(maxBytes))
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge);
+    }
+
     private sealed class StreamHandlerSseResult<TRequest, TItem>(TRequest request, SseKeepAlive keepAlive) : IResult
         where TRequest : notnull {
         public async Task ExecuteAsync(HttpContext context) {
