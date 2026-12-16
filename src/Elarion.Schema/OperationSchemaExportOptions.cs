@@ -1,5 +1,6 @@
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.ClientEvents;
+using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Features;
 using Elarion.Abstractions.Modules;
 
@@ -53,6 +54,14 @@ public sealed record OperationSchemaExportOptions {
     public IReadOnlyDictionary<Type, Type>? HandlerTypes { get; init; }
 
     /// <summary>
+    /// The <c>[HttpEndpoint]</c> handlers that are not operations (ADR-0214), read off the routes the host mapped with
+    /// <c>HttpEndpointContracts.Read</c> of <c>Elarion.AspNetCore</c>: this package does not reference ASP.NET. They are
+    /// written as the schema's <c>endpoints</c> block, from which the TypeScript generator emits <c>http-client.ts</c>.
+    /// Absent or empty, the block is omitted.
+    /// </summary>
+    public IReadOnlyList<HttpEndpointContract>? HttpEndpoints { get; init; }
+
+    /// <summary>
     /// The path the host mapped the operations at (<c>MapElarionOperations</c>, ADR-0161), written as the schema's
     /// <c>prefix</c>: the generated client's default URL. <see langword="null"/> omits it, and the client assumes
     /// <c>/rpc</c>.
@@ -60,7 +69,7 @@ public sealed record OperationSchemaExportOptions {
     public string? Prefix { get; init; }
 
     /// <summary>
-    /// The module to export alone (ADR-0162): its operations, its feature flags, its permissions and roles and its
+    /// The module to export alone (ADR-0162): its operations and HTTP endpoints, its feature flags, its permissions and roles and its
     /// constants, and the schema's <c>module</c> naming it. <see langword="null"/> exports every module. The client-event
     /// topics carry no module and are exported whole.
     /// </summary>

@@ -55,6 +55,7 @@
  ELHTTP006  | Elarion.Http                       | Warning  | CustomizeEndpoint hook has an unusable shape
  ELHTTP007  | Elarion.Http                       | Error    | A streamed file response cannot be cached or replayed
  ELHTTP008  | Elarion.Http                       | Warning  | Route parameter is not bound to the request
+ ELHTTP009  | Elarion.Http                       | Warning  | Two HTTP endpoints have one client name
  ELMOD001   | Elarion.Modules                    | Warning  | Multiple app modules share a namespace
  ELMOD002   | Elarion.Modules                    | Warning  | Cross-module reference to a module-internal type
  ELMOD003   | Elarion.Modules                    | Warning  | Referenced assembly advertises an unsupported Elarion manifest schema version

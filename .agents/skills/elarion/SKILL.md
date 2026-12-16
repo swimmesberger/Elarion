@@ -656,7 +656,8 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
 - **Frontend calls the generated client.** `rpc-schema.json` (exported at build by `Elarion.AspNetCore.SchemaGeneration`
   with `<ElarionGenerateSchema>true</ElarionGenerateSchema>`; in code `OperationSchemaExporter` from `Elarion.Schema`) →
   `npx elarion-client-generator` (`@swimmesberger/elarion-client-generator`) → typed client with Zod validation. Don't
-  hand-write fetch wrappers for operations. The old names (`JsonRpcSchemaExporter`, `ElarionJsonRpcGenerateSchema`,
+  hand-write fetch wrappers for operations, nor for `[HttpEndpoint]` handlers without `[Handler]` (file downloads):
+  the same run writes `http-client.ts` for them (`createHttpApi()`, ADR-0214). The old names (`JsonRpcSchemaExporter`, `ElarionJsonRpcGenerateSchema`,
   `@swimmesberger/elarion-jsonrpc-client-generator`) are gone (ADR-0169).
 - **The operation wire is plain HTTP, not JSON-RPC** (ADR-0161). Each operation (`HandlerTransports.Rpc`) has its own
   URL, `{prefix}/{operation}` with the name verbatim (`POST /rpc/invoices.create`); a query (`IQuery` request) is served

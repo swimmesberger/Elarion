@@ -127,7 +127,8 @@ public sealed class ModuleTemplateTests : IDisposable {
         Read(module, "tests/Contoso.TimeTracking.Tests/Contoso.TimeTracking.Tests.csproj")
             .Should().Contain("<PackageReference Include=\"Elarion.Schema\" Version=\"9.9.9\" />");
         Read(module, "tests/Contoso.TimeTracking.Tests/SchemaTests.cs")
-            .Should().Contain("new OperationSchemaExportOptions { Module = \"TimeTracking\" }")
+            .Should().Contain("Module = \"TimeTracking\"")
+            .And.Contain("HttpEndpoints = HttpEndpointContracts.Read(host)")
             .And.Contain("\"rpc-schema.json\"");
         Read(module, "web/src/routes.tsx")
             .Should().Contain("export function routes<TParent extends AnyRoute, const TPath extends string = \"time-tracking\">")

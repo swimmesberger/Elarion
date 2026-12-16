@@ -47,13 +47,16 @@ internal static class Program {
         using var environment = SchemaGenerationEnvironment.Apply(options.EnvironmentName, outputPath);
         using var loader = new ApplicationHostLoader(assemblyPath);
         var count = 0;
+        var endpointCount = 0;
         await loader.RunAsync(options.ApplicationArguments, async host => {
             var services = host.Services;
+            var httpEndpoints = services.GetService<EndpointDataSource>() is { } mapped ? HttpEndpointContracts.Read(mapped) : [];
             // The vocabulary and the handler types are the host's (OperationSchemaExporter reads them from its
-            // services); the prefix is read here, where the ASP.NET endpoints are known (ADR-0161), and the module
-            // filter is the caller's (ADR-0162).
+            // services); the prefix and the HTTP endpoints are read here, where the ASP.NET endpoints are known
+            // (ADR-0161, ADR-0214), and the module filter is the caller's (ADR-0162).
             var exportOptions = new OperationSchemaExportOptions {
                 Prefix = OperationPrefix(services),
+                HttpEndpoints = httpEndpoints,
                 Module = options.Module
             };
 
@@ -61,6 +64,8 @@ internal static class Program {
             // Generate resolved the dispatcher already; it is a singleton, so this is the same instance.
             count = services.GetRequiredService<HandlerDispatcher>().RoutesFor(Elarion.Abstractions.HandlerTransports.Rpc)
                 .Count(route => options.Module is null || route.Client?.Module == options.Module);
+            endpointCount = httpEndpoints.Where(endpoint => options.Module is null || endpoint.Client?.Module == options.Module)
+                .DistinctBy(static endpoint => endpoint.Name).Count();
             await File.WriteAllTextAsync(outputPath, schemaJson, new UTF8Encoding(false));
         });
 
@@ -71,7 +76,8 @@ internal static class Program {
             await File.WriteAllTextAsync(fileListPath, outputPath + Environment.NewLine, Encoding.UTF8);
         }
 
-        Console.WriteLine($"Elarion operation schema written to {outputPath} ({count} operations)");
+        Console.WriteLine($"Elarion operation schema written to {outputPath} ({count} operations"
+                          + (endpointCount > 0 ? $", {endpointCount} HTTP endpoints)" : ")"));
     }
 
     /// <summary>

@@ -9,6 +9,14 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A typed client for HTTP endpoints that are not operations** (`Elarion.Abstractions`, `Elarion.AspNetCore`,
+  `Elarion.Schema`, `Elarion.AspNetCore.SchemaGeneration`, `@swimmesberger/elarion-client-generator`, ADR-0214, spec
+  0062). The exported schema lists `[HttpEndpoint]` handlers without `[Handler]` in an `endpoints` block, with their
+  request, limits, declared errors, requirements and the route the application maps, and the generator writes
+  `http-client.ts`: `createHttpApi().banking.exportStatements({ ids, format })` answers a `File`. They stay uncallable
+  over the operation wire, MCP and connections. Regenerate the schema and the client to get the file; a schema without
+  such endpoints does not change. An export in code passes `HttpEndpoints = HttpEndpointContracts.Read(app)`. Two such
+  handlers with one client name are reported as `ELHTTP009`.
 - **`ELAUTH011`: a rule that cannot be inverted is reported at build time** (`Elarion.Abstractions`, spec 0061). A rule
   passed to `WhereAuthorizedFor` or `WhereAuthorizedForAll` that contains `QueryAuthorizers.From`,
   `QueryAuthorizers.When` or an authorizer type without `IPrincipalQueryAuthorizer<T>` is a warning on the call,

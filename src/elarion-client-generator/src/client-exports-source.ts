@@ -153,7 +153,7 @@ export function generateClientExportsLines(schema: RpcSchema, methods: readonly 
   }
 }
 
-type LimitsNode = { [key: string]: number | string | boolean | string[] | LimitsNode }
+export type LimitsNode = { [key: string]: number | string | boolean | string[] | LimitsNode }
 
 const LIMIT_KEYWORDS = [
   'minLength',
@@ -240,7 +240,7 @@ function limitsAccessorLines(): string[] {
 
 // A member's own limits, then its elements' (`items`) or its properties' by name. Objects carry no limit keywords, so
 // property names never collide with them; union cases are skipped, as no fixed path reaches them.
-function collectLimits(schema: JsonSchema, ctx: SchemaContext): LimitsNode | undefined {
+export function collectLimits(schema: JsonSchema, ctx: SchemaContext): LimitsNode | undefined {
   const {schema: resolved, ctx: resolvedCtx} = resolveSchema(schema, ctx)
   const node: LimitsNode = {}
   for (const keyword of LIMIT_KEYWORDS) {
@@ -298,7 +298,7 @@ function collectUploadMembers(params: JsonSchema, path: string): Record<string, 
 }
 
 // A deterministic TypeScript literal of JSON data: objects one property per line, arrays of scalars on one line.
-function literal(value: unknown, indent: number): string {
+export function literal(value: unknown, indent: number): string {
   if (value === null || typeof value !== 'object') {
     return value === undefined ? 'undefined' : JSON.stringify(value)
   }

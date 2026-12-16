@@ -336,6 +336,10 @@ Read-only properties:
 
 **`HttpVerb`:** `Get`, `Post`, `Put`, `Patch`, `Delete`.
 
+A handler with this attribute and no `[Handler]` is in the exported schema's `endpoints` block, so the generated
+TypeScript client covers it
+([HTTP endpoints that are not operations](/docs/capabilities/transports/typescript-client#http-endpoints-that-are-not-operations)).
+
 A handler responding with `Result<ElarionFile>` (the in-memory small-file payload — content bytes +
 content type + file name, in `Elarion.Abstractions`) is mapped as a **file download** instead of JSON; the
 same handler may also carry `[Handler]`, where the payload rides the canonical base64 envelope on

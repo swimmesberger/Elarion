@@ -369,7 +369,8 @@ internal static class ElarionManifest {
             ElarionManifestCodec.EncodeBindingMembers(model.BindingMembers),
             // Appended (not inserted) so earlier field indices stay stable; count-gated decode below.
             model.CustomizeEndpointTypeFqn,
-            EncodeBool(model.IsAllowAnonymous));
+            EncodeBool(model.IsAllowAnonymous),
+            model.ClientContract is null ? null : EncodeRpcMethod(model.ClientContract));
     }
 
     public static string EncodeRpcMethod(RpcMethodEmission.Model model) {
@@ -609,8 +610,9 @@ internal static class ElarionManifest {
         model = null;
         // 12 fields = an assembly built before the CustomizeEndpoint hook existed; decode it with no hook (that
         // compilation could not have declared one) instead of dropping its endpoints. 13 fields = built before the
-        // anonymous flag existed; its routes carry no IAllowAnonymous, as they did then.
-        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (12 or 13 or 14))
+        // anonymous flag existed; its routes carry no IAllowAnonymous, as they did then. 14 fields = built before the
+        // client contract existed (ADR-0214); its endpoints are mapped but not in the schema.
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (12 or 13 or 14 or 15))
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null || fields[3] is null ||
             fields[4] is null || fields[5] is null || fields[11] is null)
@@ -624,7 +626,12 @@ internal static class ElarionManifest {
             return false;
 
         var isAllowAnonymous = false;
-        if (fields.Count == 14 && !TryDecodeBool(fields[13], out isAllowAnonymous))
+        if (fields.Count >= 14 && !TryDecodeBool(fields[13], out isAllowAnonymous))
+            return false;
+
+        RpcMethodEmission.Model? clientContract = null;
+        if (fields.Count == 15 && fields[14] is { } encodedContract &&
+            !TryDecodeRpcMethod(encodedContract, out clientContract))
             return false;
 
         model = new HttpEndpointEmission.Model(
@@ -641,7 +648,8 @@ internal static class ElarionManifest {
             isIdempotent,
             bindingMembers,
             fields.Count >= 13 ? fields[12] : null,
-            isAllowAnonymous);
+            isAllowAnonymous,
+            clientContract);
         return true;
     }
 

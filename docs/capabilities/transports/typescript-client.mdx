@@ -24,10 +24,11 @@ It always emits the three core files, plus conditional outputs when the schema c
 | `rpc-client.ts` | Typed fetch client, one request per call, with typed errors read from problem details. |
 | `session-client.ts` | Client-capability snapshot client and OpenFeature provider — emitted **only** when the schema exposes the `elarion.session` operation (rename it with `--session-client <file>`). |
 | `events-client.ts` | Topic-typed [client-event subscription client](#client-event-subscriptions) — emitted **only** when the schema declares client-event topics. |
+| `http-client.ts` | Typed client for the [`[HttpEndpoint]` handlers that are not operations](#http-endpoints-that-are-not-operations) — emitted **only** when the schema lists some (rename it with `--http-client <file>`). |
 | `vocabulary.ts` | A module's capability vocabulary and `ModuleVocabulary` — emitted **only** for a [schema exported for one module](#one-modules-client) (rename it with `--vocabulary <file>`). |
 
 An opt-in [`start-adapter.ts`](#tanstack-start) joins them under `--framework tanstack-start`. A schema
-that declares neither session nor events produces byte-identical output to before — the conditional
+that declares neither session, events nor HTTP endpoints produces byte-identical output to before — the conditional
 files simply do not exist.
 
 The schema and client files import `zod` (v3 and v4 are both supported), so install it as a runtime
@@ -937,33 +938,63 @@ dynamic `headers`. The adapter above is the only Elarion-specific piece — wire
 [HTTP client](/docs/capabilities/transports/openapi#trace-client-requests-with-opentelemetry), and see
 [Telemetry & observability](/docs/capabilities/telemetry) for the server side.
 
-## Handlers exposed only over REST
+## HTTP endpoints that are not operations
 
-The generator reads `rpc-schema.json`, and that schema lists the operations the operation wire serves —
-handlers carrying `[Handler]` with `HandlerTransports.Rpc`. A handler that carries only
-[`[HttpEndpoint]`](/docs/capabilities/transports/http-endpoints) (a public link answered without a session, a
-resource-shaped route, an endpoint for third-party callers) is not on the operation wire, so the
-generated client has no function, no types, and no Zod schemas for it.
+A handler with [`[HttpEndpoint]`](/docs/capabilities/transports/http-endpoints) and no `[Handler]` is not on the
+operation wire: a file download, a resource-shaped route, a link answered without a session. The exported schema lists
+it in its [`endpoints` block](/docs/capabilities/transports/schema-generation#http-endpoints-in-the-schema), and the
+generator writes `http-client.ts` from that block: the request type, its limits, its declared errors and its route, read
+from the same handler as everything else
+([ADR-0214](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0214-the-first-party-client-covers-http-only-endpoints.md)).
 
-That is deliberate. REST's machine-readable contract is the **OpenAPI document**, and Elarion leaves REST client
-generation to the off-the-shelf OpenAPI tooling instead of owning a second, bespoke HTTP client generator
-([ADR-0026](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0026-openapi-http-transport.md)). Folding
-routes, verbs, and route/query/header/body binding into `rpc-schema.json` would make this generator re-implement
-what OpenAPI already describes and what those tools already consume. Pick one of two paths instead — never
-hand-copy the response DTO into a Zod schema, because a C# rename then still compiles and silently breaks the page:
+```csharp
+[HttpEndpoint(HttpVerb.Post, "statements/export")]
+public sealed class ExportStatements : IHandler<ExportStatements.Query, Result<ElarionFile>> {
+    public sealed record Query : IQuery {
+        [Length(1, 1000)] public required int[] Ids { get; init; }
+        public required StatementFormat Format { get; init; }
+    }
+    // …
+}
+```
 
-- **The operation does not need to be a REST route.** Add `[Handler]` next to (or instead of) `[HttpEndpoint]`.
-  It joins `rpc-schema.json` and gets the generated function, params/result Zod schemas, and the typed
-  [error union](#error-handling) for its declared codes. Authorization and validation stay on the handler, so an
-  anonymous handler stays anonymous on either transport.
-- **It must stay REST-only.** Add `Elarion.AspNetCore.OpenApi`, export the document, and generate a client from it —
-  the [recommended setup](/docs/capabilities/transports/openapi#generate-a-typed-client) uses `@hey-api/openapi-ts`
-  with its Zod plugin for typed params and runtime-validated responses. Errors arrive as RFC 7807 ProblemDetails
-  with the same stable `code` and `data` members as on the operation wire; the OpenAPI document declares both, so
-  [branch on `error.code`](/docs/capabilities/transports/openapi#typed-errors) without a cast.
+```ts
+import { createHttpApi, httpLimits, isHttpEndpointError } from './generated/http-client'
 
-Both clients run side by side: the generated client for the operations, the OpenAPI-generated one for the
-handful of REST-only routes. Regenerate each from its own contract file in the same build step.
+const http = createHttpApi({ headers: () => ({ Authorization: `Bearer ${token}` }) })
+
+const file: File = await http.banking.exportStatements({ ids: selected, format: 'Pdf' })
+const most = httpLimits['banking.exportStatements'].ids.maxItems // 1000
+```
+
+The function is named like the operation the handler would be: its module, then the handler's name
+(`Banking` + `ExportStatements` is `banking.exportStatements`). `[Handler("name", Transports = …)]` without
+`HandlerTransports.Rpc` sets another name; two handlers with the same one are reported as
+[`ELHTTP009`](/docs/reference/diagnostics#elhttp--http-endpoint-generation).
+
+Each call takes one params object, and the client puts every member where the server reads it: the route, the query, a
+header, a form or the JSON body. Params are validated first, so 1,001 ids throw `RpcParamsValidationError` and send
+nothing. A handler that answers `ElarionFile` or `ElarionStreamedFile` gives a `File` with the server's name and type,
+and an `IFormFile` member takes a `File`.
+
+| Export | What it is |
+| --- | --- |
+| `createHttpApi(options)` | The functions, grouped by module, and the client itself as `$client`. |
+| `createHttpClient(options)` | `call(endpoint, params, options)` by name, and `fetch(endpoint, params, options)` for the unread `Response`, for example to stream a large file. |
+| `httpEndpointUrl(endpoint, params, options)` | The URL alone, for a link or an `<iframe>`. |
+| `httpLimits`, `httpParamsSchemas`, `httpResultSchemas` | What `rpcLimits` and the Zod maps are for operations. |
+| `httpEndpointInfo` | Verb, route and what the endpoint [requires](#method-requirements-and-ui-gating); `canCall` takes an entry. |
+| `isHttpEndpointError(endpoint, error)` | Narrows an error to the endpoint's declared errors with their `data`. |
+
+Options are those of the operation client (`headers`, `fetch`, `validateParams`, `validateResults`, `timeoutMs`,
+`idempotency`, `mapError`, `instrumentation`) with two of its own. `baseUrl` is put before the route, for another origin
+or a path a proxy adds. `routeValues` fills a route parameter that no request member carries, such as a tenant segment
+the host reads itself. Failures throw the operation client's errors, so one `catch` handles both clients.
+
+These handlers stay uncallable over the operation wire, MCP and connections. Request presets, sort keys and
+[decisions](#answering-decisions) are not generated for them; a handler that needs those is an operation. For a third
+party, or a client in another language, the contract is the
+[OpenAPI document](/docs/capabilities/transports/openapi#generate-a-typed-client).
 
 ## Design boundaries
 

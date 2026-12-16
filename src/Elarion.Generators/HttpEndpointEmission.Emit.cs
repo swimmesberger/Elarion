@@ -77,6 +77,8 @@ internal static partial class HttpEndpointEmission {
             chain.Add($".WithMetadata({FileMarkerFqn})");
         if (entry.IsIdempotent)
             chain.Add($".WithMetadata({IdempotentMarkerFqn})");
+        if (entry.ClientContract is not null)
+            chain.Add($".WithMetadata({ContractExpression(entry, entry.ClientContract, moduleTag)})");
         if (entry.DisableAntiforgery)
             chain.Add(".DisableAntiforgery()");
         // ApiExplorer parameter descriptions come exclusively from IParameterBindingMetadata; each entry points
@@ -105,6 +107,57 @@ internal static partial class HttpEndpointEmission {
 
         if (entry.CustomizeEndpointTypeFqn is not null)
             sb.AppendLine($"{indent}{entry.CustomizeEndpointTypeFqn}.CustomizeEndpoint(__endpoint{index});");
+    }
+
+    /// <summary>
+    /// The endpoint's name in the generated client: the name the handler has as an operation, an inferred one prefixed
+    /// with its module (<see cref="OperationDefaults.OperationName"/>'s rule).
+    /// </summary>
+    public static string ClientName(RpcMethodEmission.Model contract, string? moduleName) {
+        return contract.IsNameInferred && moduleName is not null
+            ? $"{RpcMethodEmission.CamelCaseModule(moduleName)}.{contract.MethodName}"
+            : contract.MethodName;
+    }
+
+    // The contract the schema export reads off the mapped route (ADR-0214): inert metadata, never a registration.
+    private static string ContractExpression(Model entry, RpcMethodEmission.Model contract, string? moduleName) {
+        const string ns = "global::Elarion.Abstractions.Dispatch";
+        var members = new List<string> {
+            $"Name = {Literal(ClientName(contract, moduleName))}",
+            $"Verb = global::Elarion.Abstractions.HttpVerb.{entry.Verb}",
+            $"Route = {Literal(entry.Route)}",
+            $"RequestType = typeof({entry.RequestTypeFqn})"
+        };
+        if (entry.ResponseIsBinary)
+            members.Add("AnswersFile = true");
+        else if (entry.ResponseIsCreated)
+            members.Add($"ResponseType = typeof({entry.CreatedInnerTypeFqn})");
+        else if (!entry.ResponseIsEmpty)
+            members.Add($"ResponseType = typeof({entry.ResponseTypeFqn})");
+        if (!entry.UseAsParameters)
+            members.Add("RequestIsBody = true");
+        else if (entry.BindingMembers.Count > 0)
+            members.Add($"Members = new {ns}.HttpEndpointMember[] {{ "
+                        + string.Join(", ", entry.BindingMembers.Select(static member =>
+                            $"new {ns}.HttpEndpointMember {{ Member = {Literal(member.MemberName)}, "
+                            + $"Source = {ns}.HttpMemberSource.{ContractSource(member.Source)}, "
+                            + $"Name = {Literal(member.LookupName)} }}"))
+                        + " }");
+        if (contract.IsIdempotent)
+            members.Add("Idempotent = true");
+        if (!contract.Errors.IsEmpty)
+            members.Add($"Errors = {RpcMethodEmission.ErrorsExpression(contract)}");
+        if (contract.Client is { IsEmpty: false } || moduleName is not null)
+            members.Add($"Client = {RpcMethodEmission.ClientExpression(contract.Client, moduleName)}");
+
+        return $"new {ns}.HttpEndpointContract {{ {string.Join(", ", members)} }}";
+    }
+
+    private static string ContractSource(BindingSource source) {
+        return source switch {
+            BindingSource.FormFile or BindingSource.FormFiles => nameof(BindingSource.Form),
+            _ => source.ToString()
+        };
     }
 
     /// <summary>

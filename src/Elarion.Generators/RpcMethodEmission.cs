@@ -206,7 +206,7 @@ internal static class RpcMethodEmission {
             + ");");
     }
 
-    private static string ClientExpression(ClientMetadata? client, string? module) {
+    internal static string ClientExpression(ClientMetadata? client, string? module) {
         var members = new List<string>();
         if (module is not null) members.Add($"Module = {Literal(module)}");
         if (client is null)
@@ -324,7 +324,7 @@ internal static class RpcMethodEmission {
             takesOperationPermission);
     }
 
-    private static string ErrorsExpression(Model entry) {
+    internal static string ErrorsExpression(Model entry) {
         const string contract = "global::Elarion.Abstractions.ErrorContract";
         if (entry.Errors.IsEmpty)
             return $"global::System.Array.Empty<{contract}>()";
@@ -468,6 +468,56 @@ internal static class RpcMethodEmission {
             ReadResources(type, requestType, report),
             onAgent);
         return true;
+    }
+
+    /// <summary>
+    /// The client contract of an <c>[HttpEndpoint]</c> handler that is not on the operation wire (ADR-0214), or
+    /// <see langword="null"/> for one that is: a model with no transport, so nothing registers it, that carries the name
+    /// the handler has as an operation, its errors and its client metadata. Its declarations are verified like an
+    /// operation's, because the schema exports them too.
+    /// </summary>
+    public static Model? CreateEndpointContract(
+        INamedTypeSymbol type,
+        Compilation compilation,
+        INamedTypeSymbol requestType,
+        ITypeSymbol responseInner,
+        SymbolDisplayFormat fmt,
+        Action<DiagnosticInfo>? report) {
+        var isOperation = false;
+        foreach (var attribute in type.GetAttributes())
+            if (attribute.AttributeClass?.ToDisplayString() == HandlerAttributeMetadataName) {
+                if (ReadTransports(attribute).OnRpc)
+                    return null;
+
+                isOperation = true;
+            }
+
+        // The manifest's operation pass already reports the declarations of a handler that is an operation elsewhere.
+        var ownReport = isOperation ? null : report;
+        var isIdempotent = HasIdempotentAttribute(type);
+        var errors = ErrorContractDiscovery.Collect(type, requestType, compilation, isIdempotent, ownReport, responseInner);
+        if (ownReport is not null) {
+            ErrorContractDiscovery.VerifyResponseContract(type, responseInner, ownReport);
+            RequestMemberDefaults.VerifyRequestContract(type, requestType, ownReport);
+        }
+
+        var explicitName = OperationDefaults.ExplicitName(type);
+        return new Model(
+            explicitName ?? InferOperationName(type.Name),
+            type.ContainingNamespace?.ToDisplayString() ?? string.Empty,
+            requestType.ToDisplayString(fmt),
+            responseInner.ToDisplayString(fmt),
+            null,
+            false,
+            false,
+            false,
+            null,
+            EquatableArray<ParameterDescription>.Empty,
+            explicitName is null,
+            isIdempotent,
+            errors,
+            ModuleScanner.BuildMetadataName(type),
+            ReadClientMetadata(type, requestType, compilation));
     }
 
     private const string ReadsAttributeMetadataName = "Elarion.Abstractions.ReadsAttribute";

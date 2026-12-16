@@ -530,5 +530,10 @@ does not reach the host's exception-handling middleware; a request the client ab
 Both transports map the same handlers, so the choice is per-handler, not per-app. Reach for
 `[HttpEndpoint]` when you want resourceful URLs, HTTP caching/CDN semantics, raw file uploads, or
 third-party/public consumers who expect REST; reach for [`[Handler]`](/docs/capabilities/transports/operations) when one team owns both ends and
-wants an operation-shaped, end-to-end-typed contract with a generated TypeScript client. A handler can
+wants an operation-shaped, end-to-end-typed contract. A handler can
 expose both.
+
+A handler with `[HttpEndpoint]` alone has a generated TypeScript client too: the exported schema lists it with its
+request, limits, errors and route, and the client generator writes
+[`http-client.ts`](/docs/capabilities/transports/typescript-client#http-endpoints-that-are-not-operations). Do not add
+`[Handler]` only to get types.

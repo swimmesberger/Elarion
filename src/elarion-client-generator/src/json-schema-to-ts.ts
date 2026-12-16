@@ -15,9 +15,10 @@ const OR_NULLISH = ' | null | undefined'
 
 /**
  * @param uploadInput emit the params form of an `x-elarion-upload` member (`File | Blob | UploadedFileRef`: the
- *   client uploads a `File`/`Blob` before the call) instead of the reference alone.
+ *   client uploads a `File`/`Blob` before the call) instead of the reference alone. `'reference'` is the params form
+ *   of a client that uploads nothing itself (http-client.ts): the reference alone, with params requiredness.
  */
-export function jsonSchemaToTypeScript(schema: JsonSchema, ctx: SchemaContext, indent = 0, uploadInput = false): string {
+export function jsonSchemaToTypeScript(schema: JsonSchema, ctx: SchemaContext, indent = 0, uploadInput: boolean | 'reference' = false): string {
   const {schema: resolved, ctx: resolvedCtx} = resolveSchema(schema, ctx)
   const pad = '  '.repeat(indent)
   const nullable = isNullable(resolved)
@@ -31,7 +32,7 @@ export function jsonSchemaToTypeScript(schema: JsonSchema, ctx: SchemaContext, i
 
   // An uploaded-file reference travels as the blob id; in params the client also takes the file itself and uploads it.
   if (resolved['x-elarion-upload'] === true) {
-    const upload = uploadInput ? 'File | Blob | UploadedFileRef' : 'UploadedFileRef'
+    const upload = uploadInput === true ? 'File | Blob | UploadedFileRef' : 'UploadedFileRef'
     return nullable ? `${upload} | null | undefined` : upload
   }
 
@@ -90,7 +91,7 @@ export function jsonSchemaToTypeScript(schema: JsonSchema, ctx: SchemaContext, i
         property, childContext(resolvedCtx, `properties.${key}`), indent + 1, uploadInput)
       // A required params member that admits null ([PresenceRequired], ADR-0129) must be sent: `undefined` would be
       // dropped by JSON.stringify, so the type admits null alone. Results keep `| undefined`: the server omits a null.
-      const propertyType = uploadInput && optional === '' && memberType.endsWith(OR_NULLISH)
+      const propertyType = uploadInput !== false && optional === '' && memberType.endsWith(OR_NULLISH)
         ? `${memberType.slice(0, -OR_NULLISH.length)} | null`
         : memberType
       // A member the server shows only to holders of a permission ([VisibleWith]) says so where the caller reads it.

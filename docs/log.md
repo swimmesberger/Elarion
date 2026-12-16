@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-16
+
+* **Creation**: [spec 0062](../specs/0062-typed-client-for-http-only-endpoints.md) (draft) and [ADR-0214](decisions/0214-the-first-party-client-covers-http-only-endpoints.md) (proposed): the exported schema lists HTTP endpoints that are not operations and the TypeScript generator writes a client for them, which amends [ADR-0026](decisions/0026-openapi-http-transport.md); the glossary gains HTTP-only endpoint
+
 ## 2026-12-14
 
 * **Update**: [spec 0009](../specs/0009-migration-designer-files.md) gains FR-020: `ELEFC005` reports the older of two snapshot-backed Designer files after a merge of two migration branches at build time
