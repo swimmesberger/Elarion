@@ -59,7 +59,7 @@ package binds the client of its own operations the same way, over the shell's tr
 
 ```ts title="src/lib/rpc.ts"
 import { createRpcClient, queriesInvalidatedBy, rpcMethodInfo } from "@/generated/rpc-client"
-import { rpcLimits, rpcParamsSchemas } from "@/generated/rpc-schemas"
+import { rpcLimits, rpcParamsSchemas } from "@/generated/rpc-schemas"  // rpcLimits: when params declare a limit
 import type { RpcMethods } from "@/generated/rpc-types"
 import { defineElarionClient } from "@swimmesberger/elarion-ui-headless"
 
@@ -68,9 +68,9 @@ export const api = defineElarionClient<RpcMethods>({
   methodInfo: rpcMethodInfo,            // what each method requires: action gating
   paramsSchemas: rpcParamsSchemas,      // request schemas: client validation, required marks
   invalidatedBy: queriesInvalidatedBy,  // which lists a successful command makes stale
-  limits: rpcLimits,                    // a list's page size bounds
+  limits: rpcLimits,                    // a list's page size bounds, when params declare a limit
   // and, when the schema has them: sortKeys: rpcSortKeys, maxSortLevels: rpcMaxSortLevels,
-  // presets: rpcPresets, decisionQuestion
+  // presets: rpcPresets; and decisionQuestion
 })
 ```
 

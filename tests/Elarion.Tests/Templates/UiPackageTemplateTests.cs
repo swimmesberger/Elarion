@@ -74,7 +74,9 @@ public sealed class UiPackageTemplateTests : IDisposable {
         Read(package, "src/client.ts").Should().Contain("export function useTimeSheetsClient(): ElarionClient<RpcMethods>")
             .And.Contain("const {transport} = useShell()")
             .And.Contain("createRpcClient({url: transport.rpcUrl, headers: transport.headers, fetch: transport.fetch})")
-            .And.Contain("}, [transport])");
+            .And.Contain("}, [transport])")
+            // A new module's schema declares no limit, so the generator writes no rpcLimits to import.
+            .And.NotContain("import {rpcLimits");
         Read(package, "src/kit.ts").Should()
             .Contain("export const {defineModule, defineExtensionPoint, contribute} = createContributionKit<ModuleVocabulary>()")
             .And.Contain("export const {redirectUnless} = createRouteFactoryGuards<ModuleVocabulary>()")

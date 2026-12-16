@@ -6,7 +6,7 @@ import {useMemo} from "react"
 import {defineElarionClient, type ElarionClient} from "@swimmesberger/elarion-ui-headless"
 import {useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {createRpcClient, queriesInvalidatedBy, rpcMethodInfo} from "./generated/rpc-client.js"
-import {rpcLimits, rpcParamsSchemas} from "./generated/rpc-schemas.js"
+import {rpcParamsSchemas} from "./generated/rpc-schemas.js"
 import type {RpcMethods} from "./generated/rpc-types.js"
 
 /** The module's client, bound for Elarion's lists, commands and gates. */
@@ -19,7 +19,9 @@ export function useTemplateModuleClient(): ElarionClient<RpcMethods> {
       methodInfo: rpcMethodInfo,
       paramsSchemas: rpcParamsSchemas,
       invalidatedBy: queriesInvalidatedBy,
-      limits: rpcLimits,
+      // Once an operation's params declare a limit ([MaxLength], [Range]), the generator writes rpcLimits: import it from
+      // ./generated/rpc-schemas.js and pass `limits: rpcLimits`, so a list keeps to its page size bounds. A schema with no
+      // limit has no rpcLimits. The same holds for rpcSortKeys, rpcMaxSortLevels and rpcPresets.
     })
   }, [transport])
 }
