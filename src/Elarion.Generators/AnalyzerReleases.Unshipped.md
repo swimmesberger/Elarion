@@ -87,6 +87,9 @@
  ELMOD029   | Elarion.Modules                    | Warning  | A module's migration script declares SECURITY DEFINER
  ELMOD030   | Elarion.Modules                    | Warning  | A module names a relation without a schema that several schemas hold
  ELMOD031   | Elarion.Modules                    | Error    | A module's database parts are invalid
+ ELMOD032   | Elarion.Modules                    | Warning  | A module writes an entity another module owns the writes of
+ ELMOD033   | Elarion.Modules                    | Warning  | Code under no module writes an entity a module owns the writes of
+ ELMOD034   | Elarion.Modules                    | Warning  | [WrittenBy] names no writer
  ELAPI001   | Elarion.Modules                    | Error    | Module API interface must be partial
  ELAPI002   | Elarion.Modules                    | Error    | Module API interface must be top-level
  ELAPI003   | Elarion.Modules                    | Warning  | Module API interface is not in any module

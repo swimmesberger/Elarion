@@ -129,6 +129,40 @@ src/
   them. See [Entity Framework Core](/docs/capabilities/entity-framework).
 </Callout>
 
+### One module writes a shared entity
+
+Shared does not have to mean that every module writes it. Name the module that does:
+
+```csharp
+// Under no module: every module reads and joins it, the Companies module writes it.
+[WrittenBy("Companies")]
+public sealed class CompanyBankAccount {
+    public Guid Id { get; set; }
+    public required string Iban { get; set; }
+}
+```
+
+A handler of another module still queries, joins and projects bank accounts. When it creates one, assigns a property,
+or adds, updates or removes one, the build warns with `ELMOD032`, and a helper under no module that does the same with
+`ELMOD033`, because every module could call it. The change goes to the writer instead, through its
+[module contract](/docs/concepts/cross-module-communication):
+
+```csharp
+[ModuleContract]
+public interface ICompanyBankAccounts {
+    ValueTask<Result<CompanyBankAccountId>> AddAsync(CompanyId company, string iban, CancellationToken ct = default);
+}
+```
+
+The methods of the entity itself count as the writer's code, and so do those of other entities with the same writer.
+That is also the limit of the check: it sees what code writes itself, not a **method of the entity** another module
+calls (`account.Close()`), nor **SQL text** or reflection. Make a method the writer alone should call `internal` where
+the assemblies allow it, or keep the state settable and the rule in the writer's handlers. There is no check at run
+time; a module that needs one [owns its schema](#graduating-to-a-bounded-context), and PostgreSQL enforces it.
+
+Adopt it entity by entity: an entity without the attribute is written by everyone, as before
+([ADR-0107](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0107-a-shared-entity-names-the-module-that-writes-it.md)).
+
 ## The schema is application logic
 
 The application depends on the database's *specifics* (constraints are invariants, indexes serve specific

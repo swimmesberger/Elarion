@@ -647,6 +647,9 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   (`Query : IQuery<Query, Response>`) gets fully inferred dispatch — `sender.SendAsync(new Query(id), ct)`
   with no generic arguments. Cross-module calls go through a
   `[ModuleContract]` — the analyzer (ELMOD002) flags reaching into another module's internals.
+- **A shared entity can name its writer.** `[WrittenBy("Companies")]` on a shared-kernel entity: other modules read and
+  join it, and change it through a `[ModuleContract]` of that module (`ELMOD032`, `ELMOD033` report a write elsewhere,
+  a static helper under no module included).
 - **Two event planes.** Same-transaction reaction → domain event (inline, a failure rolls the
   command back). After-commit side effect → integration event (outbox, retried, deduped). Pub/sub
   only — no request/reply over the bus.

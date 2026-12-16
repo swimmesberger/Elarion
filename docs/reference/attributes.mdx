@@ -1198,6 +1198,15 @@ See [Spreadsheets](/docs/capabilities/spreadsheets).
 - **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** interface | class
 - **Triggers:** marks a module's published cross-module surface — the stable type other modules may depend on. Use it **sparingly and deliberately**: it is for genuine cross-module *domain* calls, not shared infrastructure (use a port outside the modules) or shared data (use the shared kernel). The owning module keeps the implementation `internal`; other modules inject the contract. `ModuleBoundaryAnalyzer` (`ELMOD002`) is location-based — it allows a `[ModuleContract]` but reports any other cross-module reference to a type placed *inside* another module (an entity, DTO, `[Service]`, handler, or `[EntityConfiguration]`). Types outside every module — the shared kernel and platform ports — are never flagged. Marker only — no parameters.
 
+### `[WrittenBy]`
+
+- **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** class | struct
+- **Triggers:** names the one module that writes a shared-kernel entity; every module still reads it. The build reports a write in another module's code (`ELMOD032`), in code under no module (`ELMOD033`), and an attribute that names no writer (`ELMOD034`). Nothing reads it at run time. A derived entity inherits it. See [One module writes a shared entity](/docs/concepts/solution-structure#one-module-writes-a-shared-entity).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `module` | `string` (ctor) → `Module` | — | The writing module's name, as its `[AppModule]` declares it. |
+
 ### `[ModuleApi]`
 
 - **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** class

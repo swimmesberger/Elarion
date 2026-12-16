@@ -9,6 +9,10 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **`[WrittenBy("Companies")]`: one module writes a shared entity** (`Elarion.Abstractions`, ADR-0107, spec 0064). Every
+  module still reads and joins the entity; the build warns about a write in another module (`ELMOD032`), in code under
+  no module such as a static helper (`ELMOD033`), and about an attribute that names no writer (`ELMOD034`). It does not
+  see a method of the entity that changes it, nor SQL text. Opt-in per entity.
 - **`[RequestLimits(MaxBytes = …)]`: the largest request body, declared on the handler** (`Elarion.Abstractions`,
   `Elarion.AspNetCore`, ADR-0215, spec 0063). The generated `[HttpEndpoint]` mapping and the operation wire answer a
   larger body with `413` and `request.too_large` (`RequestTooLargeData`) before the handler runs, and take one above the

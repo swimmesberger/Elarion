@@ -192,6 +192,11 @@ _Avoid_: reporting module, aggregate module, gold layer, read model (for the mod
 The types declared under no module, entities above all, which every module may reference freely.
 _Avoid_: common, shared library, core (which names the `Elarion` package)
 
+**Writing module**:
+The one module whose code creates, changes and deletes the rows of a shared-kernel entity, named by the entity's
+`[WrittenBy]`; every other module only reads it (ADR-0107).
+_Avoid_: owner (which is the module a type belongs to), master, data steward
+
 **Kernel service**:
 A `[Service]` class declared under no module. The composition entry registers the kernel services of the host and of
 every referenced Elarion assembly, through each assembly's generated service registration; no module switch gates
