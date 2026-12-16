@@ -2,11 +2,11 @@
 type: Architecture Decision Record
 title: "ADR-0216: The application places modules' contributions"
 description: "The application decides where a module's contribution goes, its rank, any field of the point's payload and whether it shows, by contribution id in the registry's options, typed against the point; a placement naming no contribution of its point fails resolution; the module's order stays its default, and its id and when stay its own."
-status: draft
+status: stable
 ---
 # ADR-0216: The application places modules' contributions
 
-- Status: Proposed
+- Status: Accepted (implemented 2026-12-16)
 - Date: 2026-12-14
 - Related: [ADR-0032](0032-frontend-contribution-model.md),
   [ADR-0201](0201-a-packaged-module-s-navigation-follows-where-the-application-mounts-it.md),

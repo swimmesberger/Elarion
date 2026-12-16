@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* **Update**: accepted [ADR-0214](decisions/0214-a-module-is-one-folder-with-its-backend-and-its-ui-package-at-every-stage.md), [ADR-0215](decisions/0215-a-packaged-module-carries-its-ui-package-in-its-nuget-package.md) and [ADR-0216](decisions/0216-the-application-places-modules-contributions.md); the [glossary](../GLOSSARY.md) entries that cite them no longer say proposed
 * **Update**: accepted [ADR-0217](decisions/0217-modules-bundle-their-permissions-into-permission-sets-the-host-grants-to-roles.md) and approved specs [0062](../specs/0062-module-ui-packages.md), [0063](../specs/0063-packaged-module-ui-in-nuget.md) and [0064](../specs/0064-permission-sets.md) with their plans; the [glossary](../GLOSSARY.md) entries of ADR-0217 no longer say proposed
 * **Update**: permission sets are built ([spec 0064](../specs/0064-permission-sets.md)): the [authorization](concepts/authorization.mdx) page describes permission sets, the grant snapshot and catalog slices, [resource authorization](concepts/resource-authorization.mdx) says the SQL tier decides by the grants, the reference lists `[PermissionSet]` and `ELAUTH012`–`ELAUTH016`, the [glossary](../GLOSSARY.md) adds catalog slice and grant snapshot, and the plan records the design as built
 * **Update**: proposed [ADR-0217](decisions/0217-modules-bundle-their-permissions-into-permission-sets-the-host-grants-to-roles.md), permission sets declared by modules and granted by the host to roles, with spec 0064; the glossary gains permission set, role and effective permissions.

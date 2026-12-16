@@ -2,11 +2,11 @@
 type: Architecture Decision Record
 title: "ADR-0215: A packaged module carries its UI package in its NuGet package, as static web assets"
 description: "A packaged module ships its built UI package inside its NuGet package as static web assets, the layout and manifest Razor class libraries use; the application's build copies it into the web application, which depends on it by path, so a module's backend and frontend have one version and one reference, and the schema export checks that the copied package was built against the operations the host composes."
-status: draft
+status: stable
 ---
 # ADR-0215: A packaged module carries its UI package in its NuGet package, as static web assets
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-14
 - Related: [ADR-0214](0214-a-module-is-one-folder-with-its-backend-and-its-ui-package-at-every-stage.md),
   [ADR-0165](0165-ui-module-discovery-and-route-factories.md),

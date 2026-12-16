@@ -2,11 +2,11 @@
 type: Architecture Decision Record
 title: "ADR-0214: A module is one folder with its backend and its UI package, at every stage"
 description: "An application module and a packaged module have one shape: one folder that holds the module's backend and its UI package, the UI package calling only its own module's operations through a client generated from its own schema; a module neither calls another module's operations nor spells its URLs; data ownership is a choice per module; the UI package's files never change, the backend's files move once when the module becomes assemblies of its own, and from there packaging is moving the folder and swapping references."
-status: draft
+status: stable
 ---
 # ADR-0214: A module is one folder with its backend and its UI package, at every stage
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-14
 - Amends: [ADR-0008](0008-bounded-contexts-and-the-graduation-path.md) (the graduation path gains the frontend
   and a packaged stage), [ADR-0032](0032-frontend-contribution-model.md) (an application's frontend module is a
