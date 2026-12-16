@@ -77,7 +77,8 @@ rejected alternatives are in
   `package.json`, `rpc-schema.json` (when present) and `dist/**` static web assets under `elarion-ui/`, keeping
   `dist/`'s folders, and MUST NOT make them NuGet content files.
 - **FR-002**: The packed `package.json` MUST carry `$(PackageVersion)` and MUST omit `scripts` and `devDependencies`.
-  A pack MUST fail when the build took nothing from `dist/`. A library that names a UI package without the static web
+  A pack MUST fail when the build took nothing from `dist/`, unless the project is not packable (`IsPackable` false),
+  so it makes no package. A library that names a UI package without the static web
   assets SDK MUST fail its build naming the SDK.
 - **FR-003**: A web host that names `ElarionUiPackagesDirectory` MUST copy each referenced package's UI package to
   `<folder>/<PackageId>/` and MUST delete files in that folder the packages no longer carry. It MUST fail, deleting

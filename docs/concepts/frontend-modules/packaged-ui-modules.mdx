@@ -204,7 +204,8 @@ dotnet pack src/Acme.TimeTracking --configuration Release
   which belong to the suite's source tree; every other member is as written. The UI package has no version of its own
   to keep in step with the backend's.
 - **A pack fails** when the build took nothing from `dist/`, since the package would carry no code: build the UI
-  package first. A library that names a UI package without the static web assets SDK fails its build and names the SDK
+  package first. A project with `IsPackable` set to `false` makes no package and is not checked, so `dotnet pack` of a
+  solution passes a sample's module whose UI package was not built. A library that names a UI package without the static web assets SDK fails its build and names the SDK
   line to add; a package cannot add an SDK to the project that references it, so the line is the module's. A library
   that names two UI packages fails too.
 

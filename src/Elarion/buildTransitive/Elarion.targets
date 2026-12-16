@@ -176,10 +176,11 @@ public sealed class _ElarionWriteUiPackageManifest : Task {
     <WriteLinesToFile File="$(_ElarionUiPackageStamp)" Lines="@(_ElarionUiPackageDist->Count())" Overwrite="true" WriteOnlyWhenDifferent="true"/>
   </Target>
 
-  <!-- A package whose UI package was not built would carry its package.json without the code it exports. -->
+  <!-- A package whose UI package was not built would carry its package.json without the code it exports. A project that
+       is not packable makes no package, though `dotnet pack` of its solution reaches it, so it is not checked. -->
   <Target Name="_ElarionCheckUiPackageBuilt"
           BeforeTargets="GenerateNuspec"
-          Condition="'@(ElarionUiPackage)' != '' and '$(OutputType)' == 'Library'">
+          Condition="'@(ElarionUiPackage)' != '' and '$(OutputType)' == 'Library' and '$(IsPackable)' != 'false'">
     <ReadLinesFromFile File="$(_ElarionUiPackageStamp)" Condition="Exists('$(_ElarionUiPackageStamp)')">
       <Output TaskParameter="Lines" PropertyName="_ElarionUiPackageDistCount"/>
     </ReadLinesFromFile>

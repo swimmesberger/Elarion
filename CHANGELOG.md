@@ -111,7 +111,7 @@ minor releases may include breaking changes.
   `<ElarionUiPackage Include="../../web/package.json" />` packs it as static web assets, in a Razor class library's
   layout: `staticwebassets/elarion-ui/` with `package.json` (with the NuGet package's version, without `scripts` and
   `devDependencies`), `rpc-schema.json` and `dist/`. A pack whose build found nothing in `dist/` fails and says to build
-  the UI package first; a library that names a UI package without the SDK fails its build and names the line to add. A
+  the UI package first, unless the project is not packable; a library that names a UI package without the SDK fails its build and names the line to add. A
   web host that references the package and sets
   `<ElarionUiPackagesDirectory>../MyApp.Web/.elarion/ui-packages/</ElarionUiPackagesDirectory>` copies the UI package
   to `<folder>/<PackageId>/` in its build (target `ElarionUiPackages`, alone with

@@ -456,6 +456,23 @@ public sealed class OperationSchemaGenerationToolTests {
         pack.StandardOutput.Should().Contain("had nothing in dist/ when the project was built");
     }
 
+    // A project that is not packable makes no package, so a UI package with no dist/ is no error: `dotnet pack` of a
+    // solution reaches such projects (a sample's module, built without its UI package).
+    [Fact]
+    public async Task PackagedModule_ThatIsNotPackable_PacksWithoutItsUiPackageBuilt() {
+        var root = FindRepositoryRoot();
+        var module = await CreateModuleFixtureAsync(root, withDist: false);
+
+        var build = await RunDotnetAsync(module, "build", "--configuration", TestConfiguration, "--nologo",
+            "-p:IsPackable=false");
+        build.ExitCode.Should().Be(0, build.ToString());
+        var pack = await RunDotnetAsync(module, "pack", "--configuration", TestConfiguration, "--no-build", "--nologo",
+            "-p:IsPackable=false", "--output", Path.Combine(module, "out"));
+
+        pack.ExitCode.Should().Be(0, pack.ToString());
+        Directory.Exists(Path.Combine(module, "out")).Should().BeFalse(pack.ToString());
+    }
+
     // A module library that names a UI package to pack without the static web assets SDK is told what to add.
     [Fact]
     public async Task PackagedModule_RequiresTheStaticWebAssetsSdk() {
