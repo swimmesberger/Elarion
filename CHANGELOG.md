@@ -1916,6 +1916,10 @@ minor releases may include breaking changes.
   `buildTransitive` files, reach an assembly through another package and through a project reference alike. The pages
   now say so. The advice to reference a package directly where its attributes are used stays, for the reason that
   holds: the dependency is stated where it is used.
+- **The Billing sample grants the packaged TimeTracking module's permission sets** (`samples/Billing`, ADR-0217, spec
+  0064). TimeTracking declares "Book time" and "Plan tasks" on its module class; `Billing.Api/Program.cs` grants them to
+  `employee` and `lead` next to `GrantAll("admin")`, and `Billing.Api/elarion-grants.json`, kept true by a test, lists
+  what each role may do.
 - **The Billing sample places the packaged TimeTracking module's navigation item** (`samples/Billing`, ADR-0215,
   ADR-0216, spec 0063). `Billing.Web/src/main.tsx` places `time-tracking.time`, which the module ranks 30, at 15, between
   Clients and Invoices. `Acme.TimeTracking.csproj` declares its UI package to pack (the static web assets SDK and an
