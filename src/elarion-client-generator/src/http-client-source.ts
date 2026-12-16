@@ -33,7 +33,7 @@ interface HttpWireLiteral {
 }
 
 /**
- * `http-client.ts`: the typed client of the `[HttpEndpoint]` handlers that are not operations (ADR-0214). Emitted only
+ * `http-client.ts`: the typed client of the `[HttpEndpoint]` handlers that are not operations (ADR-0219). Emitted only
  * when the schema has an `endpoints` block. It shares the errors and the small runtime of the RPC client, so one error
  * handler serves both.
  */

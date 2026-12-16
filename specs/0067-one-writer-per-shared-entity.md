@@ -1,11 +1,11 @@
 ---
 type: Specification
-title: "Spec 0064: one writer per shared entity"
+title: "Spec 0067: one writer per shared entity"
 description: "A shared-kernel entity names the module that writes it with [WrittenBy]; the build warns about a write in another module's code or in code under no module, leaves reads alone, and warns about an attribute that names no writer."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-16T13:00:00Z }
 status: draft
 ---
-# Spec 0064: one writer per shared entity
+# Spec 0067: one writer per shared entity
 
 ## Intent
 

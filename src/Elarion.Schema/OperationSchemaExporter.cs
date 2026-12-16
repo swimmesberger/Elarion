@@ -129,7 +129,7 @@ public static class OperationSchemaExporter {
             .Where(endpoint => module is null || string.Equals(endpoint.Client?.Module, module, StringComparison.Ordinal))
             .OrderBy(static endpoint => endpoint.Name, StringComparer.Ordinal)
             .ToList();
-        // A module may have HTTP endpoints alone (ADR-0214): its schema then has no operation.
+        // A module may have HTTP endpoints alone (ADR-0219): its schema then has no operation.
         if (methods.Count == 0 && endpoints.Count == 0)
             throw new InvalidOperationException(module is null
                 ? "Cannot export the operation schema because the dispatcher has no operation on the operation wire."
@@ -212,7 +212,7 @@ public static class OperationSchemaExporter {
     }
 
     /// <summary>
-    /// Builds the <c>endpoints</c> block (ADR-0214): per <c>[HttpEndpoint]</c> handler that is not an operation, by its
+    /// Builds the <c>endpoints</c> block (ADR-0219): per <c>[HttpEndpoint]</c> handler that is not an operation, by its
     /// client name, the verb and route it is served at, its params with where each member travels, its answer, and the
     /// members a method has too (errors, requirements, tags). <see langword="null"/> when there is none, which keeps
     /// the schema of a host without such handlers byte-identical.

@@ -19,7 +19,7 @@ using Xunit;
 namespace Elarion.Tests.AspNetCore;
 
 /// <summary>
-/// The request body limit a handler declares (spec 0063, ADR-0215), from a module assembly without any web code to a
+/// The request body limit a handler declares (spec 0066, ADR-0220), from a module assembly without any web code to a
 /// running Kestrel host, whose own limits the declaration has to work with.
 /// </summary>
 public sealed class RequestLimitsTests {
@@ -137,7 +137,7 @@ public sealed class RequestLimitsTests {
 
     // One test, because it counts the runs of handlers whose assembly is shared by the class.
     [Fact]
-    public async Task Spec0063_FR001_ABodyOverTheDeclaredLimit_Answers413WithTheLimit_AndTheHandlerDoesNotRun() {
+    public async Task Spec0066_FR001_ABodyOverTheDeclaredLimit_Answers413WithTheLimit_AndTheHandlerDoesNotRun() {
         var (app, client) = await StartAsync();
         await using var _ = app;
         using var __ = client;
@@ -160,7 +160,7 @@ public sealed class RequestLimitsTests {
     }
 
     [Fact]
-    public async Task Spec0063_FR002_TheDeclaredLimit_RaisesTheServersAndTheFormsLimit() {
+    public async Task Spec0066_FR002_TheDeclaredLimit_RaisesTheServersAndTheFormsLimit() {
         var (app, client) = await StartAsync();
         await using var _ = app;
         using var __ = client;
@@ -172,7 +172,7 @@ public sealed class RequestLimitsTests {
     }
 
     [Fact]
-    public async Task Spec0063_FR003_ACallerTheHandlerRefuses_LearnsThatFirst() {
+    public async Task Spec0066_FR003_ACallerTheHandlerRefuses_LearnsThatFirst() {
         var (app, client) = await StartAsync();
         await using var _ = app;
         using var __ = client;
@@ -183,7 +183,7 @@ public sealed class RequestLimitsTests {
     }
 
     [Fact]
-    public async Task Spec0063_FR004_ABodyOverTheServersOwnLimit_HasTheSameAnswer() {
+    public async Task Spec0066_FR004_ABodyOverTheServersOwnLimit_HasTheSameAnswer() {
         var (app, client) = await StartAsync();
         await using var _ = app;
         using var __ = client;
@@ -195,7 +195,7 @@ public sealed class RequestLimitsTests {
     }
 
     [Fact]
-    public async Task Spec0063_FR005_TheLimit_IsOnTheEndpoint_InOpenApisMetadata_AndInTheSchema() {
+    public async Task Spec0066_FR005_TheLimit_IsOnTheEndpoint_InOpenApisMetadata_AndInTheSchema() {
         await using var app = Host.Value(static builder => builder.WebHost.UseKestrelCore());
 
         var endpoints = ((IEndpointRouteBuilder)app).DataSources.SelectMany(static source => source.Endpoints).ToArray();
@@ -217,7 +217,7 @@ public sealed class RequestLimitsTests {
     }
 
     [Fact]
-    public async Task Spec0063_FR002_AHostsOwnSizeLimitOnTheEndpoint_IsNotRaised() {
+    public async Task Spec0066_FR002_AHostsOwnSizeLimitOnTheEndpoint_IsNotRaised() {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddElarionHttpJson();

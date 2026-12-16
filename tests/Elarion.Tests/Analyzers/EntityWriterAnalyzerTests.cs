@@ -10,7 +10,7 @@ using Xunit;
 namespace Elarion.Tests.Analyzers;
 
 /// <summary>
-/// <c>[WrittenBy]</c> (ADR-0107, spec 0064): a shared entity is read by every module and written by the one it names.
+/// <c>[WrittenBy]</c> (ADR-0107, spec 0067): a shared entity is read by every module and written by the one it names.
 /// </summary>
 public sealed class EntityWriterAnalyzerTests {
     private const string Usings =
@@ -96,7 +96,7 @@ public sealed class EntityWriterAnalyzerTests {
     [InlineData("await db.Accounts.ExecuteUpdateAsync(s => s.SetProperty(a => a.Iban, \"x\"));", "ExecuteUpdateAsync")]
     [InlineData("await db.Accounts.ExecuteInsertAsync(accounts);", "ExecuteInsertAsync")]
     [InlineData("await session.UpdateAsync(rate);", "ISqlSession.UpdateAsync")]
-    public async Task Spec0064_FR002_AWriteInAnotherModule_IsReportedOnce(string statement, string what) {
+    public async Task Spec0067_FR002_AWriteInAnotherModule_IsReportedOnce(string statement, string what) {
         var diagnostic = (await AnalyzeAsync(Usings + Kernel + Code("App.Banking.Import", statement)))
             .Should().ContainSingle().Subject;
 
@@ -119,12 +119,12 @@ public sealed class EntityWriterAnalyzerTests {
     // Limits the ADR records: a method of the entity, and SQL text.
     [InlineData("account.Rename(\"x\"); company.AddAccount(\"x\"); _ = BankAccount.Open(\"x\");")]
     [InlineData("await db.Database.ExecuteSqlAsync($\"DELETE FROM accounts\");")]
-    public async Task Spec0064_FR003_ReadingIsFree_AndWhatTheCheckCannotSeeIsNotReported(string statement) {
+    public async Task Spec0067_FR003_ReadingIsFree_AndWhatTheCheckCannotSeeIsNotReported(string statement) {
         (await AnalyzeAsync(Usings + Kernel + Code("App.Banking.Import", statement))).Should().BeEmpty();
     }
 
     [Fact]
-    public async Task Spec0064_FR004_AStaticHelperUnderNoModule_IsReported() {
+    public async Task Spec0067_FR004_AStaticHelperUnderNoModule_IsReported() {
         var diagnostics = await AnalyzeAsync(Usings + Kernel +
             """
             namespace App.Support {
@@ -152,7 +152,7 @@ public sealed class EntityWriterAnalyzerTests {
     [InlineData("namespace App.Domain { [WrittenBy(\"Company\")] public class Typo; }", "has no module of that name, only")]
     [InlineData("namespace App.Domain { [WrittenBy(\"Companies\")] public static class Helper; }", "holds no rows")]
     [InlineData("namespace App.Banking { [ModuleContract, WrittenBy(\"Banking\")] public class Own; }", null)]
-    public async Task Spec0064_FR005_AnAttributeThatNamesNoWriter_IsReported(string source, string? expected) {
+    public async Task Spec0067_FR005_AnAttributeThatNamesNoWriter_IsReported(string source, string? expected) {
         var diagnostics = await AnalyzeAsync(Usings + Kernel + source);
 
         if (expected is null) diagnostics.Should().BeEmpty();
@@ -162,7 +162,7 @@ public sealed class EntityWriterAnalyzerTests {
     }
 
     [Fact]
-    public async Task Spec0064_FR001_TheEntityAndItsWriterMayLiveInOtherAssemblies() {
+    public async Task Spec0067_FR001_TheEntityAndItsWriterMayLiveInOtherAssemblies() {
         var domain = Compile("Domain", Usings.Replace("using App.Domain;", "") +
                                        "namespace App.Domain { [WrittenBy(\"Companies\")] public class Plant { public int Id; } }");
         (await DiagnosticsOf(domain)).Should().BeEmpty("a kernel assembly does not see the modules above it");

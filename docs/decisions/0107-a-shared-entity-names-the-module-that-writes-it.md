@@ -14,7 +14,7 @@ status: stable
   [ADR-0140](0140-the-module-model.md) (module membership),
   [ADR-0171](0171-modules-read-each-other-through-read-surfaces.md) and
   [ADR-0172](0172-module-boundaries-are-enforced-by-a-role-per-module.md) (the same rule for a module with a schema),
-  [spec 0064](../../specs/0064-one-writer-per-shared-entity.md)
+  [spec 0067](../../specs/0067-one-writer-per-shared-entity.md)
 
 ## Context
 

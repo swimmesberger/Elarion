@@ -74,7 +74,7 @@ public sealed class OperationSchemaGenerationToolTests {
         schema.Should().Contain("\"sample.ping\"").And.Contain("\"other.ping\"");
         // ADR-0161: the prefix the application mapped the operations at, read once its host started.
         schema.Should().Contain("\"prefix\": \"/api\"");
-        // ADR-0214: the HTTP endpoints that are not operations, at the route the application serves them at.
+        // ADR-0219: the HTTP endpoints that are not operations, at the route the application serves them at.
         schema.Should().Contain("\"sample.download\"").And.Contain("\"route\": \"/files/{id}\"");
         result.StandardOutput.Should().Contain("(2 operations, 1 HTTP endpoints)");
     }
@@ -178,7 +178,7 @@ public sealed class OperationSchemaGenerationToolTests {
 
                       // Code between Build and Run runs under the export: the prefix it maps is what the schema says.
                       app.MapElarionOperations("/api");
-                      // What the generated mapping of an [HttpEndpoint] that is not an operation attaches (ADR-0214).
+                      // What the generated mapping of an [HttpEndpoint] that is not an operation attaches (ADR-0219).
                       app.MapGroup("/files").MapGet("/{id:int}", () => "file").WithMetadata(new HttpEndpointContract {
                           Name = "sample.download", Verb = HttpVerb.Get, Route = "/{id:int}", RequestType = typeof(DownloadRequest),
                           AnswersFile = true, Client = new HandlerClientMetadata { Module = "Sample" },

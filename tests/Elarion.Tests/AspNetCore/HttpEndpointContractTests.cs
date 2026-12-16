@@ -15,7 +15,7 @@ using Xunit;
 namespace Elarion.Tests.AspNetCore;
 
 /// <summary>
-/// The client contract of the <c>[HttpEndpoint]</c> handlers that are not operations (spec 0062, ADR-0214), from the
+/// The client contract of the <c>[HttpEndpoint]</c> handlers that are not operations (spec 0065, ADR-0219), from the
 /// handler in a module assembly to the schema's <c>endpoints</c> block, through the real generators and a running host.
 /// </summary>
 public sealed class HttpEndpointContractTests {
@@ -119,7 +119,7 @@ public sealed class HttpEndpointContractTests {
     }
 
     [Fact]
-    public async Task Spec0062_FR001_AnHttpOnlyHandler_IsInTheSchemasEndpoints_WithRequestLimitsAndRoute() {
+    public async Task Spec0065_FR001_AnHttpOnlyHandler_IsInTheSchemasEndpoints_WithRequestLimitsAndRoute() {
         await using var app = Build();
 
         var schema = Export(app);
@@ -142,7 +142,7 @@ public sealed class HttpEndpointContractTests {
     }
 
     [Fact]
-    public async Task Spec0062_FR002_EveryBoundMember_SaysWhereItTravels() {
+    public async Task Spec0065_FR002_EveryBoundMember_SaysWhereItTravels() {
         await using var app = Build();
 
         var endpoints = Export(app)["endpoints"]!;
@@ -167,7 +167,7 @@ public sealed class HttpEndpointContractTests {
     }
 
     [Fact]
-    public async Task Spec0062_FR003_AnHttpOnlyHandler_IsNotAnOperation() {
+    public async Task Spec0065_FR003_AnHttpOnlyHandler_IsNotAnOperation() {
         await using var app = Build();
         await app.StartAsync(Ct);
 
@@ -183,7 +183,7 @@ public sealed class HttpEndpointContractTests {
     }
 
     [Fact]
-    public async Task Spec0062_TheExportedContract_IsTheOneTheServerServes() {
+    public async Task Spec0065_TheExportedContract_IsTheOneTheServerServes() {
         await using var app = Build();
         await app.StartAsync(Ct);
         using var client = app.GetTestClient();
@@ -198,7 +198,7 @@ public sealed class HttpEndpointContractTests {
     }
 
     [Fact]
-    public async Task Spec0062_FR005_AModulesExport_HoldsItsEndpointsOnly() {
+    public async Task Spec0065_FR005_AModulesExport_HoldsItsEndpointsOnly() {
         await using var app = Build();
 
         Export(app, "Banking")["endpoints"]!.AsObject().Should().HaveCount(3);
@@ -208,7 +208,7 @@ public sealed class HttpEndpointContractTests {
     }
 
     [Fact]
-    public void Spec0062_FR006_WithoutEndpoints_TheSchemaHasNoBlock() {
+    public void Spec0065_FR006_WithoutEndpoints_TheSchemaHasNoBlock() {
         var dispatcher = new HandlerDispatcher()
             .MapDelegate<string, string>("text.echo", static (text, _, _) => ValueTask.FromResult<Result<string>>(text), HandlerTransports.Rpc)
             .Freeze();
@@ -220,7 +220,7 @@ public sealed class HttpEndpointContractTests {
     }
 
     [Fact]
-    public void Spec0062_FR007_TwoHandlersWithOneName_AreRefused_AndOneMappedTwice_KeepsItsFirstRoute() {
+    public void Spec0065_FR007_TwoHandlersWithOneName_AreRefused_AndOneMappedTwice_KeepsItsFirstRoute() {
         var dispatcher = new HandlerDispatcher().Freeze();
         var first = new HttpEndpointContract {
             Name = "banking.export", Verb = HttpVerb.Get, Route = "/a", RequestType = typeof(FirstRequest), AnswersFile = true

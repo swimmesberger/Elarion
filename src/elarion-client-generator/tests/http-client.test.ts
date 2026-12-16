@@ -8,7 +8,7 @@ import {describe, expect, it, vi} from 'vitest'
 import {generateRpcClientFiles, type JsonSchema, type RpcSchema} from '../src/generate.js'
 import {typeCheck} from './type-check.js'
 
-// The client of the [HttpEndpoint] handlers that are not operations (spec 0062, ADR-0214).
+// The client of the [HttpEndpoint] handlers that are not operations (spec 0065, ADR-0219).
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>
 type Call = (params: unknown, options?: Record<string, unknown>) => Promise<unknown>
@@ -30,8 +30,8 @@ interface HttpModule {
 const STATEMENTS = 'banking.exportStatements'
 const PDF = {ids: ['a'], format: 'Pdf'}
 
-describe('HTTP endpoint client (ADR-0214)', () => {
-  it('spec 0062, FR-006: a schema without endpoints emits no HTTP client and the same files as before', () => {
+describe('HTTP endpoint client (ADR-0219)', () => {
+  it('spec 0065, FR-006: a schema without endpoints emits no HTTP client and the same files as before', () => {
     const {endpoints: _, ...schema} = httpSchema()
     const without = generateRpcClientFiles(schema)
 
@@ -60,7 +60,7 @@ describe('HTTP endpoint client (ADR-0214)', () => {
     expect(typeCheck(sources(plain), stricter)).toEqual([])
   }, 120_000)
 
-  it('spec 0062, P1 1: types the request, its enum and the file answer, so a wrong call does not compile', () => {
+  it('spec 0065, P1 1: types the request, its enum and the file answer, so a wrong call does not compile', () => {
     const files = {
       ...sources(httpSchema()),
       'usage.ts': [
@@ -86,7 +86,7 @@ describe('HTTP endpoint client (ADR-0214)', () => {
     expect(typeCheck(files)).toEqual([])
   }, 60_000)
 
-  it('spec 0062, P1 1: posts the JSON body to the mapped route and answers the named file', async () => {
+  it('spec 0065, P1 1: posts the JSON body to the mapped route and answers the named file', async () => {
     const http = await load()
     const fetch = vi.fn<Fetch>(async () => new Response('%PDF', {
       headers: {
@@ -106,7 +106,7 @@ describe('HTTP endpoint client (ADR-0214)', () => {
     expect([file.name, file.type, await file.text()]).toEqual(['Auszüge.pdf', 'application/pdf', '%PDF'])
   })
 
-  it('spec 0062, P1 2: refuses params over a declared limit before sending, keyed like a server validation error', async () => {
+  it('spec 0065, P1 2: refuses params over a declared limit before sending, keyed like a server validation error', async () => {
     const http = await load()
     const fetch = vi.fn<Fetch>()
     const tooMany = {ids: Array.from({length: 1001}, () => 'a'), format: 'Pdf'}
@@ -132,7 +132,7 @@ describe('HTTP endpoint client (ADR-0214)', () => {
     await expect(api(new Response('<html>', {status: 502})).exportStatements(PDF)).rejects.toMatchObject({name: 'RpcTransportError', status: 502})
   })
 
-  it('spec 0062, P2 1: sends each member where the server reads it: route, query, header', async () => {
+  it('spec 0065, P2 1: sends each member where the server reads it: route, query, header', async () => {
     const http = await load()
     const fetch = vi.fn<Fetch>(async () => json([{id: '1'}]))
 
@@ -158,7 +158,7 @@ describe('HTTP endpoint client (ADR-0214)', () => {
       .toBe('/t%201/documents/a%20b/c.pdf')
   })
 
-  it('spec 0062, P2 2: sends a form file as multipart with its fields, and an idempotency key', async () => {
+  it('spec 0065, P2 2: sends a form file as multipart with its fields, and an idempotency key', async () => {
     const http = await load()
     const fetch = vi.fn<Fetch>(async () => json({imported: 2}))
     const file = new File(['x'], 'camt.xml', {type: 'application/xml'})
@@ -222,7 +222,7 @@ describe('HTTP endpoint client (ADR-0214)', () => {
     })
   })
 
-  it('spec 0063, FR-006: says how large a request an endpoint or operation takes, only when one declares it', () => {
+  it('spec 0066, FR-006: says how large a request an endpoint or operation takes, only when one declares it', () => {
     const declared = httpSchema()
     declared.endpoints![STATEMENTS].maxRequestBytes = 1024
     declared.methods['banking.list'].maxRequestBytes = 2048

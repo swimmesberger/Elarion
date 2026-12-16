@@ -4,7 +4,7 @@ namespace Elarion.Abstractions.Dispatch;
 /// What a client needs to call an <c>[HttpEndpoint]</c> handler that is not an operation on the operation wire: its
 /// name, its route, its request and answer, where each request member travels, and the declarations a client may know
 /// before calling. The generated mapping attaches it to the route as endpoint metadata, and the schema export writes it
-/// into the schema's <c>endpoints</c> block, from which the TypeScript client is generated (ADR-0214).
+/// into the schema's <c>endpoints</c> block, from which the TypeScript client is generated (ADR-0219).
 /// </summary>
 /// <remarks>
 /// It describes a route; it registers nothing. A handler with this contract is in no <see cref="HandlerDispatcher"/>, so

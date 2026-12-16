@@ -10,7 +10,7 @@ using Elarion.Abstractions.Dispatch;
 namespace Elarion.Schema;
 
 /// <summary>
-/// The request schema of an <c>[HttpEndpoint]</c> handler that is not on the operation wire (ADR-0214). It is the schema
+/// The request schema of an <c>[HttpEndpoint]</c> handler that is not on the operation wire (ADR-0219). It is the schema
 /// an operation's request has, with the differences of the wire: a member may be a form file, and a value that travels
 /// outside the JSON body is read by its C# form.
 /// </summary>

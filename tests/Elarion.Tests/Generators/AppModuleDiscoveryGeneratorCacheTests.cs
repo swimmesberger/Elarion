@@ -38,7 +38,7 @@ public sealed class AppModuleDiscoveryGeneratorCacheTests {
                     ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("pong")));
             }
 
-            // Not an operation: its client contract (ADR-0214) runs through the same two stages.
+            // Not an operation: its client contract (ADR-0219) runs through the same two stages.
             public sealed record ExportQuery(int Id) : IQuery;
 
             [HttpEndpoint("export")]

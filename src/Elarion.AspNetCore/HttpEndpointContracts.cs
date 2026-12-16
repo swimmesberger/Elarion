@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Routing.Patterns;
 namespace Elarion.AspNetCore;
 
 /// <summary>
-/// Reads the client contracts (<see cref="HttpEndpointContract"/>, ADR-0214) of the <c>[HttpEndpoint]</c> handlers a
+/// Reads the client contracts (<see cref="HttpEndpointContract"/>, ADR-0219) of the <c>[HttpEndpoint]</c> handlers a
 /// host mapped that are not on the operation wire: the input of the schema's <c>endpoints</c> block. The schema
 /// generation tool reads them from the built host; a test that exports a module's schema reads them from the
 /// application it mapped the module on.

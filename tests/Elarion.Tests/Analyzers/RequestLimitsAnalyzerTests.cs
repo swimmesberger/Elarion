@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Elarion.Tests.Analyzers;
 
-/// <summary><c>[RequestLimits]</c> that limits nothing is reported (spec 0063 FR-007).</summary>
+/// <summary><c>[RequestLimits]</c> that limits nothing is reported (spec 0066 FR-007).</summary>
 public sealed class RequestLimitsAnalyzerTests {
     [Theory]
     [InlineData("[RequestLimits, HttpEndpoint(\"a\")]", "string Text", "ELHTTP010")]
@@ -20,7 +20,7 @@ public sealed class RequestLimitsAnalyzerTests {
     [InlineData("[RequestLimits(MaxBytes = 1), HttpEndpoint(\"a\")]", "string Text", null)]
     [InlineData("[RequestLimits(MaxBytes = 1), HttpEndpoint(\"a\")]", "Microsoft.AspNetCore.Http.IFormFile File", null)]
     [InlineData("[RequestLimits(MaxBytes = 1), HttpEndpoint(HttpVerb.Get, \"a\"), Handler]", "string Text", null)]
-    public async Task Spec0063_FR007_ALimitNothingEnforces_IsReported(string attributes, string member, string? expected) {
+    public async Task Spec0066_FR007_ALimitNothingEnforces_IsReported(string attributes, string member, string? expected) {
         var source =
             $$"""
               using System.Threading;

@@ -3,7 +3,7 @@ using Microsoft.CodeAnalysis;
 namespace Elarion.Generators;
 
 /// <summary>
-/// Reads <c>[RequestLimits]</c> off a handler (ADR-0215), for the HTTP mapping, the operation registration and the
+/// Reads <c>[RequestLimits]</c> off a handler (ADR-0220), for the HTTP mapping, the operation registration and the
 /// handler's error contract, which therefore agree on when a handler has a limit.
 /// </summary>
 internal static class RequestLimitsDiscovery {

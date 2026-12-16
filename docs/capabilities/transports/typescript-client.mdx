@@ -945,7 +945,7 @@ operation wire: a file download, a resource-shaped route, a link answered withou
 it in its [`endpoints` block](/docs/capabilities/transports/schema-generation#http-endpoints-in-the-schema), and the
 generator writes `http-client.ts` from that block: the request type, its limits, its declared errors and its route, read
 from the same handler as everything else
-([ADR-0214](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0214-the-first-party-client-covers-http-only-endpoints.md)).
+([ADR-0219](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0219-the-first-party-client-covers-http-only-endpoints.md)).
 
 ```csharp
 [HttpEndpoint(HttpVerb.Post, "statements/export")]

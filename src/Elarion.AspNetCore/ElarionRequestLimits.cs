@@ -8,7 +8,7 @@ using Microsoft.Extensions.Options;
 namespace Elarion.AspNetCore;
 
 /// <summary>
-/// The request body limit of an endpoint (ADR-0215), from the handler's <see cref="RequestLimitsAttribute"/>. The
+/// The request body limit of an endpoint (ADR-0220), from the handler's <see cref="RequestLimitsAttribute"/>. The
 /// binder enforces it; a lower size limit of the host's on the same endpoint applies on top.
 /// </summary>
 /// <param name="MaxBytes">The largest accepted request body in bytes.</param>

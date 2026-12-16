@@ -44,7 +44,7 @@ interface GenerateRpcClientSourceOptions {
   paramsUploadPaths: Readonly<Record<string, string[][]>>
   /** What each method reads (a query) or writes (a command), resolved with the default (ADR-0124). */
   resourcesByMethod: Readonly<Record<string, readonly string[]>>
-  /** Whether http-client.ts is generated beside this client and needs the parts it shares (ADR-0214). */
+  /** Whether http-client.ts is generated beside this client and needs the parts it shares (ADR-0219). */
   hasHttpEndpoints: boolean
 }
 
@@ -77,7 +77,7 @@ export function generateRpcClientSource(options: GenerateRpcClientSourceOptions)
   const hasDecisions = Object.keys(options.decisionsByMethod).length > 0
   // Likewise the upload runtime and the client's uploadFile: emitted only when some params take an uploaded file.
   const hasUploads = Object.keys(options.paramsUploadPaths).length > 0
-  // A module may have HTTP endpoints and no operation (ADR-0214). RpcMethod is never then, and a lookup by it has no
+  // A module may have HTTP endpoints and no operation (ADR-0219). RpcMethod is never then, and a lookup by it has no
   // type to read a member from, so the lookups are widened; the client compiles and has nothing to call.
   const widened = (table: string, type: string): string =>
     options.methods.length > 0 ? `${table}[method]` : `(${table} as Record<string, ${type}>)[method]`

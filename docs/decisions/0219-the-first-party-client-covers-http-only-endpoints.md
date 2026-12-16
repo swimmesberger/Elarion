@@ -1,11 +1,11 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0214: The first-party client covers HTTP endpoints that are not operations"
+title: "ADR-0219: The first-party client covers HTTP endpoints that are not operations"
 description: "The generated mapping attaches an inert contract to every [HttpEndpoint] route that is not an operation, the exported schema lists those contracts in an endpoints block at the route the application serves them, and the TypeScript generator writes http-client.ts from it; OpenAPI stays the contract for everyone else, and nothing becomes callable over another transport."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-16T10:00:00Z }
 status: draft
 ---
-# ADR-0214: The first-party client covers HTTP endpoints that are not operations
+# ADR-0219: The first-party client covers HTTP endpoints that are not operations
 
 - Status: Proposed
 - Date: 2026-12-16
@@ -14,7 +14,7 @@ status: draft
   [ADR-0071](0071-generator-owned-http-endpoint-binding.md) (the generator knows where each member is bound),
   [ADR-0085](0085-handler-declarations-are-projected-not-copied.md) (declarations are projected, not copied),
   [ADR-0100](0100-the-schema-exports-constants-presets-and-limits.md), [ADR-0141](0141-an-operation-requires-its-own-permission-by-default.md)
-  (the name such a handler has), [spec 0062](../../specs/0062-typed-client-for-http-only-endpoints.md)
+  (the name such a handler has), [spec 0065](../../specs/0065-typed-client-for-http-only-endpoints.md)
 
 ## Context
 

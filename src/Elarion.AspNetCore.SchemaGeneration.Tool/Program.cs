@@ -53,7 +53,7 @@ internal static class Program {
             var httpEndpoints = services.GetService<EndpointDataSource>() is { } mapped ? HttpEndpointContracts.Read(mapped) : [];
             // The vocabulary and the handler types are the host's (OperationSchemaExporter reads them from its
             // services); the prefix and the HTTP endpoints are read here, where the ASP.NET endpoints are known
-            // (ADR-0161, ADR-0214), and the module filter is the caller's (ADR-0162).
+            // (ADR-0161, ADR-0219), and the module filter is the caller's (ADR-0162).
             var exportOptions = new OperationSchemaExportOptions {
                 Prefix = OperationPrefix(services),
                 HttpEndpoints = httpEndpoints,

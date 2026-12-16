@@ -122,7 +122,7 @@ internal static partial class HttpEndpointEmission {
             : contract.MethodName;
     }
 
-    // The contract the schema export reads off the mapped route (ADR-0214): inert metadata, never a registration.
+    // The contract the schema export reads off the mapped route (ADR-0219): inert metadata, never a registration.
     private static string ContractExpression(Model entry, RpcMethodEmission.Model contract, string? moduleName) {
         const string ns = "global::Elarion.Abstractions.Dispatch";
         var members = new List<string> {

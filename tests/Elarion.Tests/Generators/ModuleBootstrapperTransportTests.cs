@@ -190,12 +190,12 @@ public sealed class ModuleBootstrapperTransportTests {
             "__result = global::Elarion.AspNetCore.ElarionHttpResults.ToUnexpectedProblem(__context, __exception, \"Sample.Billing.GetInvoice\");");
     }
 
-    // Spec 0062 (ADR-0214): an [HttpEndpoint] that is not an operation carries its client contract as inert metadata,
+    // Spec 0065 (ADR-0219): an [HttpEndpoint] that is not an operation carries its client contract as inert metadata,
     // under the name it would have as one; a handler the client calls as an operation carries none.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Spec0062_FR003_AnEndpointOffTheOperationWire_CarriesItsClientContract(bool referenced) {
+    public void Spec0065_FR003_AnEndpointOffTheOperationWire_CarriesItsClientContract(bool referenced) {
         const string source =
             """
             using System.Threading;
@@ -251,7 +251,7 @@ public sealed class ModuleBootstrapperTransportTests {
     }
 
     [Fact]
-    public void Spec0062_AManifestWrittenBeforeTheContract_StillMapsItsEndpoints() {
+    public void Spec0065_AManifestWrittenBeforeTheContract_StillMapsItsEndpoints() {
         var ct = TestContext.Current.CancellationToken;
         const string source =
             """
@@ -293,7 +293,7 @@ public sealed class ModuleBootstrapperTransportTests {
     }
 
     [Fact]
-    public void Spec0062_FR007_TwoEndpointsWithOneClientName_Warn() {
+    public void Spec0065_FR007_TwoEndpointsWithOneClientName_Warn() {
         const string source =
             """
             using System.Threading;

@@ -285,7 +285,7 @@ _Avoid_: JSON-RPC endpoint (removed; JSON-RPC is MCP's format), RPC endpoint, `/
 **HTTP-only endpoint**:
 An `[HttpEndpoint]` handler that the operation wire does not serve, typically because it answers a file. It has the name
 it would have as an operation, for its permission and its generated client function, and is called at its own route only
-(ADR-0214).
+(ADR-0219).
 _Avoid_: REST operation, non-RPC handler, raw endpoint
 
 **Host tier**:

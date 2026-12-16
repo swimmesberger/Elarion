@@ -1,11 +1,11 @@
 ---
 type: Specification
-title: "Spec 0062: a typed client for HTTP endpoints that are not operations"
+title: "Spec 0065: a typed client for HTTP endpoints that are not operations"
 description: "The exported schema lists the [HttpEndpoint] handlers that are not operations, with their request, limits, errors and the route the application maps, and the TypeScript client generator writes a typed client for them; they stay uncallable over the operation wire, MCP and connections."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-16T10:00:00Z }
 status: draft
 ---
-# Spec 0062: a typed client for HTTP endpoints that are not operations
+# Spec 0065: a typed client for HTTP endpoints that are not operations
 
 ## Intent
 
@@ -72,5 +72,5 @@ operations. Being in the schema does not make a handler callable anywhere new.
 
 ## Decisions
 
-- [ADR-0214](../docs/decisions/0214-the-first-party-client-covers-http-only-endpoints.md): the first-party client
+- [ADR-0219](../docs/decisions/0219-the-first-party-client-covers-http-only-endpoints.md): the first-party client
   covers HTTP endpoints that are not operations.

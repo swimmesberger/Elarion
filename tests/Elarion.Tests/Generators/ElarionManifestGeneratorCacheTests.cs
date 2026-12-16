@@ -39,7 +39,7 @@ public sealed class ElarionManifestGeneratorCacheTests {
                     ValueTask.FromResult<Result<Response>>(new Response("manifest"));
             }
 
-            // Not an operation: its client contract (ADR-0214) runs through the same two stages.
+            // Not an operation: its client contract (ADR-0219) runs through the same two stages.
             [HttpEndpoint("manifest/export")]
             public sealed class ExportManifest : IHandler<ExportManifest.Query, Result<GetManifest.Response>> {
                 public sealed record Query : IQuery;

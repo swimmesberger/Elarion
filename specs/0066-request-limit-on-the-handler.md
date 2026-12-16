@@ -1,11 +1,11 @@
 ---
 type: Specification
-title: "Spec 0063: a request body limit declared on the handler"
+title: "Spec 0066: a request body limit declared on the handler"
 description: "A handler declares the largest request body it takes with [RequestLimits(MaxBytes = …)], without referencing ASP.NET; the generated HTTP mapping and the operation wire answer 413 with a stable code and the limit before the handler runs, raise the server's lower default, and the schema carries the limit to the client."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-16T11:00:00Z }
 status: draft
 ---
-# Spec 0063: a request body limit declared on the handler
+# Spec 0066: a request body limit declared on the handler
 
 ## Intent
 
@@ -61,4 +61,4 @@ request body enforces it with the same answer.
 
 ## Decisions
 
-- [ADR-0215](../docs/decisions/0215-a-handler-declares-its-request-limit.md): a handler declares its request limit.
+- [ADR-0220](../docs/decisions/0220-a-handler-declares-its-request-limit.md): a handler declares its request limit.

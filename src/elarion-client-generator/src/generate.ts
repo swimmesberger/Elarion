@@ -66,7 +66,7 @@ export function generateRpcClientFiles(
         error.data !== undefined && uploadPaths(error.data, `methods.${method}.errors.${code}.data`).length > 0)
   }
 
-  // An HTTP endpoint's params and answer may carry references too (ADR-0214); its client uploads nothing itself.
+  // An HTTP endpoint's params and answer may carry references too (ADR-0219); its client uploads nothing itself.
   const endpoints = schema.endpoints ?? {}
   const hasEndpoints = Object.keys(endpoints).length > 0
   for (const [endpoint, definition] of Object.entries(endpoints)) {
@@ -322,7 +322,7 @@ export function generateRpcClientFiles(
     hasHttpEndpoints: hasEndpoints,
   })
 
-  // The client of the [HttpEndpoint] handlers that are not operations (ADR-0214).
+  // The client of the [HttpEndpoint] handlers that are not operations (ADR-0219).
   const httpClientFileName = options.httpClientFileName ?? DEFAULT_HTTP_CLIENT_FILE
   const httpClientSource = hasEndpoints
     ? generateHttpClientSource({

@@ -396,7 +396,7 @@ internal static class ElarionManifest {
         return model.MaxRequestBytes is { } maxRequestBytes ? fields + EncodeLong(maxRequestBytes) : fields;
     }
 
-    // [RequestLimits] (ADR-0215), an appended field written only when the handler declares one.
+    // [RequestLimits] (ADR-0220), an appended field written only when the handler declares one.
     private static string EncodeLong(long value) {
         return ElarionManifestCodec.EncodeFields(value.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
@@ -624,8 +624,8 @@ internal static class ElarionManifest {
         // 12 fields = an assembly built before the CustomizeEndpoint hook existed; decode it with no hook (that
         // compilation could not have declared one) instead of dropping its endpoints. 13 fields = built before the
         // anonymous flag existed; its routes carry no IAllowAnonymous, as they did then. 14 fields = built before the
-        // client contract existed (ADR-0214); its endpoints are mapped but not in the schema. 16 fields = the handler
-        // declares a request limit (ADR-0215).
+        // client contract existed (ADR-0219); its endpoints are mapped but not in the schema. 16 fields = the handler
+        // declares a request limit (ADR-0220).
         if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (12 or 13 or 14 or 15 or 16))
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null || fields[3] is null ||
@@ -677,7 +677,7 @@ internal static class ElarionManifest {
         // 13 fields = an assembly built before client metadata existed; its operations export no requirements.
         // 14 = before resources existed (ADR-0124); its operations' resources are unknown.
         // 15 = before the agent surface existed (ADR-0207); its operations are not offered to agents.
-        // 17 = the handler declares a request limit (ADR-0215).
+        // 17 = the handler declares a request limit (ADR-0220).
         if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (13 or 14 or 15 or 16 or 17))
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null || fields[3] is null ||

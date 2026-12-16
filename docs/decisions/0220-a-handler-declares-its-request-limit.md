@@ -1,11 +1,11 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0215: A handler declares its request limit"
+title: "ADR-0220: A handler declares its request limit"
 description: "[RequestLimits(MaxBytes = …)] in Elarion.Abstractions states the largest request body a handler takes; the generators project it to endpoint metadata, the binder counts the body and answers 413 with request.too_large before the handler runs, and the server's own limit is raised when it is lower but never lowered."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-16T11:00:00Z }
 status: draft
 ---
-# ADR-0215: A handler declares its request limit
+# ADR-0220: A handler declares its request limit
 
 - Status: Proposed
 - Date: 2026-12-16
@@ -13,7 +13,7 @@ status: draft
   needs an ASP.NET reference), [ADR-0105](0105-uploaded-files-are-handler-parameters.md) and
   [ADR-0106](0106-upload-policies-choose-the-staging-limits.md) (the limits of uploaded files),
   [ADR-0085](0085-handler-declarations-are-projected-not-copied.md),
-  [ADR-0040](0040-host-declared-module-endpoints.md), [spec 0063](../../specs/0063-request-limit-on-the-handler.md)
+  [ADR-0040](0040-host-declared-module-endpoints.md), [spec 0066](../../specs/0066-request-limit-on-the-handler.md)
 
 ## Context
 

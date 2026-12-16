@@ -54,7 +54,7 @@ public sealed record OperationSchemaExportOptions {
     public IReadOnlyDictionary<Type, Type>? HandlerTypes { get; init; }
 
     /// <summary>
-    /// The <c>[HttpEndpoint]</c> handlers that are not operations (ADR-0214), read off the routes the host mapped with
+    /// The <c>[HttpEndpoint]</c> handlers that are not operations (ADR-0219), read off the routes the host mapped with
     /// <c>HttpEndpointContracts.Read</c> of <c>Elarion.AspNetCore</c>: this package does not reference ASP.NET. They are
     /// written as the schema's <c>endpoints</c> block, from which the TypeScript generator emits <c>http-client.ts</c>.
     /// Absent or empty, the block is omitted.

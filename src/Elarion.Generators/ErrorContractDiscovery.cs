@@ -250,7 +250,7 @@ internal static class ErrorContractDiscovery {
                 yield return concurrency;
         }
 
-        // A declared request limit (ADR-0215): the HTTP transports refuse a larger body before the handler runs.
+        // A declared request limit (ADR-0220): the HTTP transports refuse a larger body before the handler runs.
         if (RequestLimitsDiscovery.ReadMaxBytes(handler) is not null)
             yield return new ErrorDeclaration("request.too_large", "Validation", RequestTooLargeDataFqn);
 

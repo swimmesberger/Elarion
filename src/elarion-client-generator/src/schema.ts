@@ -94,7 +94,7 @@ export interface RpcMethodSchema {
   // Set by the server exporter for [Idempotent] handlers; the generated client sends an idempotency key (the
   // Idempotency-Key header) with these operations by default.
   idempotent?: boolean
-  /** The largest request body in bytes (`[RequestLimits]`, ADR-0215); omitted when the handler declares none. */
+  /** The largest request body in bytes (`[RequestLimits]`, ADR-0220); omitted when the handler declares none. */
   maxRequestBytes?: number
   /** The module the operation belongs to; read only to document it, a module schema holds its module's operations. */
   module?: string
@@ -122,7 +122,7 @@ export interface RpcMethodSchema {
 }
 
 /**
- * One `[HttpEndpoint]` handler that is not an operation (ADR-0214): a route of its own, called with plain HTTP. The
+ * One `[HttpEndpoint]` handler that is not an operation (ADR-0219): a route of its own, called with plain HTTP. The
  * generator emits `http-client.ts` from these.
  */
 export interface HttpEndpointSchema {
@@ -224,7 +224,7 @@ export interface RpcSchema {
    */
   module?: string
   methods: Record<string, RpcMethodSchema>
-  /** The `[HttpEndpoint]` handlers that are not operations, by client name (ADR-0214); omitted when there is none. */
+  /** The `[HttpEndpoint]` handlers that are not operations, by client name (ADR-0219); omitted when there is none. */
   endpoints?: Record<string, HttpEndpointSchema>
   capabilities?: RpcSchemaCapabilities
   /** Client-event topics by name, emitted by the server exporter when the host declares any (ADR-0043). */
@@ -296,7 +296,7 @@ export interface GeneratedRpcClientFiles {
   eventsClientFileName?: string
   eventsClientSource?: string
   /**
-   * The client of the HTTP endpoints that are not operations (ADR-0214). Present only when the schema has an
+   * The client of the HTTP endpoints that are not operations (ADR-0219). Present only when the schema has an
    * `endpoints` block; otherwise both fields are `undefined` and every other output stays byte-identical.
    */
   httpClientFileName?: string

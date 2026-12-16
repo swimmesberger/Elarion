@@ -177,7 +177,7 @@ internal static class RpcMethodEmission {
         // Whether an agent may call the operation (HandlerTransports.Agent, ADR-0207). A model decoded from a manifest
         // written before the flag existed carries false: that compilation never opted into the agent surface.
         bool OnAgent = false,
-        // [RequestLimits] on the handler (ADR-0215), which the operation wire enforces; null without one.
+        // [RequestLimits] on the handler (ADR-0220), which the operation wire enforces; null without one.
         long? MaxRequestBytes = null
     );
 
@@ -477,7 +477,7 @@ internal static class RpcMethodEmission {
     }
 
     /// <summary>
-    /// The client contract of an <c>[HttpEndpoint]</c> handler that is not on the operation wire (ADR-0214), or
+    /// The client contract of an <c>[HttpEndpoint]</c> handler that is not on the operation wire (ADR-0219), or
     /// <see langword="null"/> for one that is: a model with no transport, so nothing registers it, that carries the name
     /// the handler has as an operation, its errors and its client metadata. Its declarations are verified like an
     /// operation's, because the schema exports them too.
