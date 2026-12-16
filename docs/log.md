@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* **Creation**: [ADR-0218](decisions/0218-the-handler-attribute-becomes-operation.md) (proposed): `[Handler]` becomes `[Operation]`, `Scope` moves to `[HandlerScope]`; the glossary gains the term operation
 * **Update**: the two ADRs on the HTTP client and the request limit are renumbered from 0214 and 0215 to [0219](decisions/0219-the-first-party-client-covers-http-only-endpoints.md) and [0220](decisions/0220-a-handler-declares-its-request-limit.md), and their specs and that of `[WrittenBy]` from 0062, 0063 and 0064 to 0065, 0066 and 0067, since an earlier open branch had taken the numbers
 * **Decision**: [ADR-0107](decisions/0107-a-shared-entity-names-the-module-that-writes-it.md) is accepted and implemented with [spec 0067](../specs/0067-one-writer-per-shared-entity.md) (draft): `[WrittenBy]` and the analyzer, which now also reports code under no module; the runtime guard is not built, because a flush saves what the context tracks, whoever changed it
 * **Creation**: [spec 0066](../specs/0066-request-limit-on-the-handler.md) (draft) and [ADR-0220](decisions/0220-a-handler-declares-its-request-limit.md) (proposed): a handler declares the largest request body it takes, and the HTTP transports enforce it with one `413` answer
