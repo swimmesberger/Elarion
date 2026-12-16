@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-16
+
+* **Update**: proposed [ADR-0217](decisions/0217-modules-bundle-their-permissions-into-permission-sets-the-host-grants-to-roles.md), permission sets declared by modules and granted by the host to roles, with spec 0064; the glossary gains permission set, role and effective permissions.
+
 ## 2026-12-14
 
 * **Update**: [packaged modules](packaged-modules.md) section 8.1 says a packaged module's UI package travels in its NuGet package and the host copies and checks it (ADR-0215), sections 1 and 12 follow, and section 12 lists the application's placements (ADR-0216); the published pages on packaged UI modules, frontend modules, React, schema generation and the package reference describe both (spec 0063).

@@ -352,8 +352,28 @@ _Avoid_: default permission, implicit role, derived verb (`invoices.write`)
 **Permission grant**:
 The host's statement of who holds permissions, given to `UseAuthorization` (`GrantAll("admin")`,
 `Grant(role, …)`, `GrantAllToAuthenticated()`, `GrantFromClaims()`). The default permission checker combines the
-grants with the caller's permission claims.
+grants with the caller's permission claims. With ADR-0217 (proposed) a grant also names permission sets.
 _Avoid_: role mapping, permission seed (seeding writes claims to a store)
+
+**Permission set**:
+A described bundle of one module's permissions that together let a caller do one task with the module ("Book time",
+`timeTracking:bookTime`). The module's author declares it with `[PermissionSet]`, and its contents follow the module's
+version. The host grants it to roles as it grants a permission; code never checks it. Named after a task, never a
+person (ADR-0217, proposed).
+_Avoid_: role (what a person is), module role (the PostgreSQL role), permission group, bundle, duty, policy, scope,
+super-claim, and "set of permissions" for a catalog slice
+
+**Role**:
+A name for what a person is to the organization (`accountant`, `teamLead`), carried on the principal as a role claim
+(`IsInRole`). The identity provider or the user store defines it and its members; Elarion reads it and never defines
+one. The host grants permission sets and permissions to it, and a module never names one (ADR-0217, proposed).
+_Avoid_: group (the people directory's), permission set (the module's), profile, persona
+
+**Effective permissions**:
+The permissions a caller holds: the union of the host's grants to the caller's roles and to every authenticated
+caller, with permission sets expanded, and the caller's permission claims, as the permission checker answers
+(ADR-0217, proposed).
+_Avoid_: entitlements, rights, granted claims
 
 **Application call**:
 Code that runs on behalf of the application rather than of a caller (`ApplicationCall`): a handler the authorization
