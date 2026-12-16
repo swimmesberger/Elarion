@@ -274,6 +274,7 @@ the built host instead; it need not start, so no database is needed:
 
 ```csharp
 await using var host = ReferenceHost.Compose("Host=unused").Build();
+host.UseElarion();
 host.MapElarion();
 var schema = OperationSchemaExporter.Generate(host.Services, new OperationSchemaExportOptions {
     Module = "TimeTracking",

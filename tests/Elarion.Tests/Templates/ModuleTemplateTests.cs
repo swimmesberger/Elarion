@@ -129,6 +129,7 @@ public sealed class ModuleTemplateTests : IDisposable {
         Read(module, "tests/Contoso.TimeTracking.Tests/SchemaTests.cs")
             .Should().Contain("Module = \"TimeTracking\"")
             .And.Contain("HttpEndpoints = HttpEndpointContracts.Read(host)")
+            .And.MatchRegex(@"host\.UseElarion\(\);\s+host\.MapElarion\(\);", "mapping refuses a host without the middleware")
             .And.Contain("\"rpc-schema.json\"");
         Read(module, "web/src/routes.tsx")
             .Should().Contain("export function routes<TParent extends AnyRoute, const TPath extends string = \"time-tracking\">")
