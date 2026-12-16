@@ -222,6 +222,25 @@ describe('HTTP endpoint client (ADR-0214)', () => {
     })
   })
 
+  it('spec 0063, FR-006: says how large a request an endpoint or operation takes, only when one declares it', () => {
+    const declared = httpSchema()
+    declared.endpoints![STATEMENTS].maxRequestBytes = 1024
+    declared.methods['banking.list'].maxRequestBytes = 2048
+    const generated = generateRpcClientFiles(declared)
+
+    expect(generated.httpClientSource).toContain('"maxRequestBytes":1024')
+    expect(generated.clientSource).toContain('"maxRequestBytes":2048')
+    expect(typeCheck({
+      ...sources(declared),
+      'usage.ts': [
+        "import { httpEndpointInfo } from './http-client.js'",
+        "import { rpcMethodInfo } from './rpc-client.js'",
+        "export const limits: (number | undefined)[] = [httpEndpointInfo['banking.exportStatements'].maxRequestBytes, rpcMethodInfo['banking.list'].maxRequestBytes]",
+      ].join('\n'),
+    })).toEqual([])
+    expect(generateRpcClientFiles(httpSchema()).clientSource).not.toContain('maxRequestBytes')
+  }, 60_000)
+
   it('imports the .ts files with importExtension ts', () => {
     const generated = generateRpcClientFiles(httpSchema(), {importExtension: 'ts', httpClientFileName: 'http.ts'})
 

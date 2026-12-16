@@ -2,6 +2,7 @@
 export interface RpcMethodInfoLiteral {
   readOnly: boolean
   idempotent: boolean
+  maxRequestBytes?: number
   requires: {
     anonymous: boolean
     authenticated: boolean
@@ -22,6 +23,8 @@ interface GenerateRpcClientSourceOptions {
   idempotentMethods: readonly string[]
   /** Every method's normalized requirements, read-only flag and tags. */
   methodInfo: Readonly<Record<string, RpcMethodInfoLiteral>>
+  /** Whether a method or an HTTP endpoint declares the largest request it takes. */
+  declaresRequestLimit: boolean
   /**
    * The declared error codes per method with the kind each fails with (ADR-0080); methods without declared errors are
    * omitted. The client reads an error's kind here first, because the HTTP status alone does not tell it: 409 answers
@@ -277,6 +280,13 @@ export function generateRpcClientSource(options: GenerateRpcClientSourceOptions)
     '  readonly readOnly: boolean',
     '  /** The operation is [Idempotent]: the client attaches an idempotency key by default. */',
     '  readonly idempotent: boolean',
+    // Only a schema that declares one has the member, so every other client stays byte-identical.
+    ...(options.declaresRequestLimit
+      ? [
+          '  /** The largest request body in bytes the server takes; a larger one answers `request.too_large`. */',
+          '  readonly maxRequestBytes?: number',
+        ]
+      : []),
     '  readonly requires: RpcMethodRequirements',
     '  /** The handler\'s [ClientTag] hints (for example a timeout) by key. */',
     '  readonly tags: Readonly<Record<string, string>>',

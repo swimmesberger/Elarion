@@ -104,7 +104,9 @@ internal static partial class HttpEndpointEmission {
         // What the generated client needs to call a handler that is not on the operation wire (ADR-0214), read by the
         // code that reads an operation: its inferred name, its errors and its client metadata. Null for a handler whose
         // [Handler] puts it on the wire, where the client calls it already, and for a manifest written before this.
-        RpcMethodEmission.Model? ClientContract = null
+        RpcMethodEmission.Model? ClientContract = null,
+        // [RequestLimits] on the handler (ADR-0215). Null without one, and where the request has no body to limit.
+        long? MaxRequestBytes = null
     ) {
         /// <summary>
         /// Whether the response is the binary file payload (<c>Result&lt;ElarionFile&gt;</c>), mapped through the
@@ -263,6 +265,7 @@ internal static partial class HttpEndpointEmission {
         if (report is not null)
             ReportUnboundRouteParameters(type, attr, route, verb, useAsParameters, bindingMembers, report, ct);
 
+        var maxRequestBytes = ReadsBody(useAsParameters, bindingMembers) ? RequestLimitsDiscovery.ReadMaxBytes(type) : null;
         model = new Model(
             type.ToDisplayString(),
             type.ContainingNamespace?.ToDisplayString() ?? string.Empty,
@@ -278,8 +281,31 @@ internal static partial class HttpEndpointEmission {
             bindingMembers,
             DetectCustomizeEndpointHook(type, fmt, report),
             IsAllowAnonymousHandler(type),
-            RpcMethodEmission.CreateEndpointContract(type, compilation, requestType, responseInner, fmt, report));
+            RpcMethodEmission.CreateEndpointContract(type, compilation, requestType, responseInner, fmt, report),
+            maxRequestBytes);
         return true;
+    }
+
+    private static bool ReadsBody(bool useAsParameters, EquatableArray<BindingMember> members) {
+        return !useAsParameters || members.Any(static member =>
+            member.Source is BindingSource.Form or BindingSource.FormFile or BindingSource.FormFiles or BindingSource.Body);
+    }
+
+    /// <summary>
+    /// Whether the endpoint of <paramref name="attribute"/> on <paramref name="type"/> reads a request body, as its
+    /// mapping binds it; <see langword="true"/> for a handler whose endpoint is not generated, which is reported already.
+    /// </summary>
+    public static bool ReadsRequestBody(INamedTypeSymbol type, AttributeData attribute) {
+        var (route, explicitVerb) = ReadHttpEndpoint(attribute);
+        if (route is null || !HandlerShape.TryResolve(type, out var requestType, out _, out _)
+            || (explicitVerb ?? InferVerb(requestType)) is not { } verb)
+            return true;
+
+        var (useAsParameters, _) = DetermineBinding(requestType, verb);
+        return !useAsParameters
+               || !TryAnalyzeBindingMembers(
+                   type, requestType, route, SymbolDisplayFormat.FullyQualifiedFormat, null, out var members)
+               || ReadsBody(useAsParameters, members);
     }
 
     private const string CustomizeEndpointMethodName = "CustomizeEndpoint";

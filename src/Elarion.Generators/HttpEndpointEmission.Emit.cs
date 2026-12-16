@@ -71,6 +71,9 @@ internal static partial class HttpEndpointEmission {
             chain.Add(
                 $".WithMetadata(new {ProducesMetadataFqn}(200, typeof({entry.ResponseTypeFqn}), new[] {{ \"application/json\" }}))");
         chain.Add(".ProducesElarionErrors()");
+        if (entry.MaxRequestBytes is { } maxRequestBytes)
+            chain.Add(FormattableString.Invariant(
+                $".LimitElarionRequestBody({maxRequestBytes}L)"));
         if (entry.IsAllowAnonymous)
             chain.Add(".AllowAnonymous()");
         if (entry.ResponseIsBinary)
@@ -145,6 +148,8 @@ internal static partial class HttpEndpointEmission {
                         + " }");
         if (contract.IsIdempotent)
             members.Add("Idempotent = true");
+        if (entry.MaxRequestBytes is { } maxRequestBytes)
+            members.Add(FormattableString.Invariant($"MaxRequestBytes = {maxRequestBytes}L"));
         if (!contract.Errors.IsEmpty)
             members.Add($"Errors = {RpcMethodEmission.ErrorsExpression(contract)}");
         if (contract.Client is { IsEmpty: false } || moduleName is not null)

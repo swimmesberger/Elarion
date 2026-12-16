@@ -309,6 +309,8 @@ export function generateRpcClientFiles(
     methods,
     idempotentMethods,
     methodInfo,
+    declaresRequestLimit: [...Object.values(schema.methods), ...Object.values(schema.endpoints ?? {})]
+      .some((definition) => definition.maxRequestBytes !== undefined),
     errorKindsByMethod,
     prefix: schema.prefix ?? DEFAULT_PREFIX,
     module: schema.module,
@@ -414,7 +416,7 @@ function useTsImports(source: string, fileNames: readonly string[]): string {
 
 /** The client-visible facts of one method or HTTP endpoint, every absent member normalized. */
 function methodInfoLiteral(
-  definition: Pick<RpcMethodSchema, 'readOnly' | 'idempotent' | 'requires' | 'tags'>
+  definition: Pick<RpcMethodSchema, 'readOnly' | 'idempotent' | 'maxRequestBytes' | 'requires' | 'tags'>
 ): RpcMethodInfoLiteral {
   const requires = definition.requires ?? {}
   const memberPermissions = (requires.memberPermissions ?? []).map((entry) => ({
@@ -425,6 +427,7 @@ function methodInfoLiteral(
   return {
     readOnly: definition.readOnly === true,
     idempotent: definition.idempotent === true,
+    ...(definition.maxRequestBytes !== undefined ? {maxRequestBytes: definition.maxRequestBytes} : {}),
     requires: {
       anonymous: requires.anonymous === true,
       authenticated: requires.authenticated === true,

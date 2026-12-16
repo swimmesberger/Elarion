@@ -50,6 +50,9 @@ public sealed record HttpEndpointContract {
     /// <summary>Whether the handler is <c>[Idempotent]</c>: a call carries an <c>Idempotency-Key</c> header.</summary>
     public bool Idempotent { get; init; }
 
+    /// <summary>The largest request body in bytes (<see cref="RequestLimitsAttribute"/>); <see langword="null"/> when undeclared.</summary>
+    public long? MaxRequestBytes { get; init; }
+
     /// <summary>The errors the handler declares (ADR-0080).</summary>
     public IReadOnlyList<ErrorContract> Errors { get; init; } = [];
 

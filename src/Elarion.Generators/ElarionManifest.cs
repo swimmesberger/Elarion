@@ -354,7 +354,7 @@ internal static class ElarionManifest {
     }
 
     public static string EncodeHttpEndpoint(HttpEndpointEmission.Model model) {
-        return ElarionManifestCodec.EncodeFields(
+        var fields = ElarionManifestCodec.EncodeFields(
             model.EndpointName,
             model.HandlerNamespace,
             model.RequestTypeFqn,
@@ -371,10 +371,11 @@ internal static class ElarionManifest {
             model.CustomizeEndpointTypeFqn,
             EncodeBool(model.IsAllowAnonymous),
             model.ClientContract is null ? null : EncodeRpcMethod(model.ClientContract));
+        return model.MaxRequestBytes is { } maxRequestBytes ? fields + EncodeLong(maxRequestBytes) : fields;
     }
 
     public static string EncodeRpcMethod(RpcMethodEmission.Model model) {
-        return ElarionManifestCodec.EncodeFields(
+        var fields = ElarionManifestCodec.EncodeFields(
             model.MethodName,
             model.HandlerNamespace,
             model.RequestTypeFqn,
@@ -392,6 +393,18 @@ internal static class ElarionManifest {
             model.Client is null ? null : ElarionManifestCodec.EncodeClientMetadata(model.Client),
             model.Resources is null ? null : ElarionManifestCodec.EncodeResources(model.Resources),
             EncodeBool(model.OnAgent));
+        return model.MaxRequestBytes is { } maxRequestBytes ? fields + EncodeLong(maxRequestBytes) : fields;
+    }
+
+    // [RequestLimits] (ADR-0215), an appended field written only when the handler declares one.
+    private static string EncodeLong(long value) {
+        return ElarionManifestCodec.EncodeFields(value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private static bool TryDecodeLong(string? value, out long? result) {
+        result = long.TryParse(value, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
+        return result is not null;
     }
 
     public static string EncodeResourceFilter(ResourceFilter filter) {
@@ -611,8 +624,9 @@ internal static class ElarionManifest {
         // 12 fields = an assembly built before the CustomizeEndpoint hook existed; decode it with no hook (that
         // compilation could not have declared one) instead of dropping its endpoints. 13 fields = built before the
         // anonymous flag existed; its routes carry no IAllowAnonymous, as they did then. 14 fields = built before the
-        // client contract existed (ADR-0214); its endpoints are mapped but not in the schema.
-        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (12 or 13 or 14 or 15))
+        // client contract existed (ADR-0214); its endpoints are mapped but not in the schema. 16 fields = the handler
+        // declares a request limit (ADR-0215).
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (12 or 13 or 14 or 15 or 16))
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null || fields[3] is null ||
             fields[4] is null || fields[5] is null || fields[11] is null)
@@ -630,8 +644,12 @@ internal static class ElarionManifest {
             return false;
 
         RpcMethodEmission.Model? clientContract = null;
-        if (fields.Count == 15 && fields[14] is { } encodedContract &&
+        if (fields.Count >= 15 && fields[14] is { } encodedContract &&
             !TryDecodeRpcMethod(encodedContract, out clientContract))
+            return false;
+
+        long? maxRequestBytes = null;
+        if (fields.Count == 16 && !TryDecodeLong(fields[15], out maxRequestBytes))
             return false;
 
         model = new HttpEndpointEmission.Model(
@@ -649,7 +667,8 @@ internal static class ElarionManifest {
             bindingMembers,
             fields.Count >= 13 ? fields[12] : null,
             isAllowAnonymous,
-            clientContract);
+            clientContract,
+            maxRequestBytes);
         return true;
     }
 
@@ -658,7 +677,8 @@ internal static class ElarionManifest {
         // 13 fields = an assembly built before client metadata existed; its operations export no requirements.
         // 14 = before resources existed (ADR-0124); its operations' resources are unknown.
         // 15 = before the agent surface existed (ADR-0207); its operations are not offered to agents.
-        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (13 or 14 or 15 or 16))
+        // 17 = the handler declares a request limit (ADR-0215).
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (13 or 14 or 15 or 16 or 17))
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null || fields[3] is null ||
             fields[8] is null || fields[9] is null || fields[10] is null || fields[12] is null)
@@ -684,7 +704,11 @@ internal static class ElarionManifest {
             return false;
 
         var onAgent = false;
-        if (fields.Count == 16 && !TryDecodeBool(fields[15], out onAgent))
+        if (fields.Count >= 16 && !TryDecodeBool(fields[15], out onAgent))
+            return false;
+
+        long? maxRequestBytes = null;
+        if (fields.Count == 17 && !TryDecodeLong(fields[16], out maxRequestBytes))
             return false;
 
         model = new RpcMethodEmission.Model(
@@ -703,7 +727,8 @@ internal static class ElarionManifest {
             errors.ToEquatableArray(),
             Client: client,
             Resources: resources,
-            OnAgent: onAgent);
+            OnAgent: onAgent,
+            MaxRequestBytes: maxRequestBytes);
         return true;
     }
 

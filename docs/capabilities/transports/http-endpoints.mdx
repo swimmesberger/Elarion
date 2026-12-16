@@ -252,6 +252,36 @@ pipeline (`[Require*]` — see [authorization](/docs/concepts/authorization)); t
 HTTP-tier policy (`RequireAuthorization("policy")`) goes when one endpoint genuinely differs from its
 module's group.
 
+### The largest request body
+
+A handler states how large a request it takes with `[RequestLimits]`. It is in `Elarion.Abstractions`, so a module
+assembly without a web reference can declare it:
+
+```csharp
+[HttpEndpoint(HttpVerb.Post, "statements")]
+[RequestLimits(MaxBytes = 50L * 1024 * 1024)]
+public sealed class ImportStatement : IHandler<ImportStatement.Command, Result<ImportStatement.Response>> { /* … */ }
+```
+
+A larger body answers `413` before the handler runs, as problem details with the code `request.too_large` and the limit
+in `data.maxBytes`. A caller the handler would refuse gets the `401` or `403` instead. The same declaration limits the
+handler's calls on the [operation wire](/docs/capabilities/transports/operations).
+
+- **It raises the server's default.** Kestrel takes 30 MB and a multipart form 128 MB unless told otherwise; a higher
+  declared limit applies instead. A lower one is enforced without lowering the server's limit, so the client receives
+  the answer and not a closed connection.
+- **The host can be stricter.** A size limit the host puts on the endpoint or its group (`RequestSizeLimitAttribute`) is
+  not raised, so the lower of the two applies. A proxy in front has a limit of its own.
+- **It counts the request**, a form with all its files and its multipart envelope. For the size of one file uploaded
+  before the call, see [`[UploadLimits]`](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member).
+- **Authorization runs after the body is read.** Where a limit is high, let the host require a signed-in caller first
+  (`RequireAuthorization()` on the [group](#per-module-authorization-and-route-conventions)).
+
+The code and its payload are in the handler's error contract, and the generated client's `httpEndpointInfo` and
+`rpcMethodInfo` carry the number as `maxRequestBytes`. A declaration without a positive number is the error `ELHTTP010`,
+one no transport enforces the warning `ELHTTP011`: MCP and connections have limits of their own.
+([ADR-0215](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0215-a-handler-declares-its-request-limit.md))
+
 ## Binding
 
 The generator classifies every bindable request member at compile time and emits the binding code itself
@@ -517,7 +547,8 @@ branches on the same string as on the operation wire — see [OpenAPI › Typed 
 
 Binding-tier failures use the same contract before the handler runs: an unparseable route/query/header/form
 value or a missing required member is a `400` `ValidationProblem` (`code: "validation"`) keyed by the wire name,
-and a request body with a non-JSON content type is a bare `415`.
+and a request body with a non-JSON content type is a bare `415`. A body over the handler's
+[declared limit](#the-largest-request-body), or over the server's own, is a `413` with `code: "request.too_large"`.
 
 An exception that escapes the handler pipeline — from the handler or from any decorator — is caught by the
 generated endpoint itself and answered as a `500` ProblemDetails with `code: "internal"`, the configured message

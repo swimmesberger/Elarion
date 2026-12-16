@@ -2,6 +2,7 @@
 
 ## 2026-12-16
 
+* **Creation**: [spec 0063](../specs/0063-request-limit-on-the-handler.md) (draft) and [ADR-0215](decisions/0215-a-handler-declares-its-request-limit.md) (proposed): a handler declares the largest request body it takes, and the HTTP transports enforce it with one `413` answer
 * **Creation**: [spec 0062](../specs/0062-typed-client-for-http-only-endpoints.md) (draft) and [ADR-0214](decisions/0214-the-first-party-client-covers-http-only-endpoints.md) (proposed): the exported schema lists HTTP endpoints that are not operations and the TypeScript generator writes a client for them, which amends [ADR-0026](decisions/0026-openapi-http-transport.md); the glossary gains HTTP-only endpoint
 
 ## 2026-12-14

@@ -314,6 +314,19 @@ No parameters.
 
 See [MCP](/docs/capabilities/transports/mcp).
 
+### `[RequestLimits]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** class (a handler)
+- **Triggers:** the largest request body the handler takes. The generated `[HttpEndpoint]` mapping and the operation wire
+  answer a larger one with `413` and `request.too_large` before the handler runs, the error contract contains that code
+  with `RequestTooLargeData`, and the schema exports `maxRequestBytes`. Inherited; the nearest declaration applies.
+
+| Property | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `MaxBytes` | `long` | required | The largest accepted body in bytes. Anything but a positive number is `ELHTTP010`. |
+
+See [The largest request body](/docs/capabilities/transports/http-endpoints#the-largest-request-body).
+
 ### `[HttpEndpoint]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class

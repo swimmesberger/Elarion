@@ -489,7 +489,8 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   permission names at call sites (pass `{ params }` for a member-scoped permission).
 - **Values the client needs are declared, never copied** (ADR-0100). Show limits from `rpcLimits` or, by member path,
   `rpcLimitsOf(method, path)` (it mirrors the DataAnnotations, pattern and not-blank included); declare an upload's size and types with `[UploadLimits]` on the `UploadedFile` member (the pipeline
-  enforces them, the client checks before uploading); declare a list's quick filters as `[RequestPreset]` static
+  enforces them, the client checks before uploading); declare the largest whole request body with
+  `[RequestLimits(MaxBytes = …)]` on the handler (HTTP answers `413` before it runs), not in a host endpoint hook; declare a list's quick filters as `[RequestPreset]` static
   readonly fields of the handler and count with the same field; export shared values with `[ClientConstants]` on a
   static class of the module. Never hand-write `UPLOAD_LIMIT = 50` in the frontend.
 - **Unexpected exceptions are the framework's.** Every transport catches them outside all decorators and answers

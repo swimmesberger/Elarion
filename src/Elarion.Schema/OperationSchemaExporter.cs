@@ -154,6 +154,7 @@ public static class OperationSchemaExporter {
             if (route.Client?.Module is { } owner) method["module"] = owner;
             // Only emit the flag when set, so the schema stays byte-identical for non-idempotent methods.
             if (route.Idempotent) method["idempotent"] = true;
+            if (route.MaxRequestBytes is { } maxBytes) method["maxRequestBytes"] = maxBytes;
 
             // The declared error contract (ADR-0080): code -> kind + optional payload schema, in ordinal code
             // order. Omitted when the operation declares none, so contract-free schemas stay byte-identical.
@@ -253,6 +254,7 @@ public static class OperationSchemaExporter {
 
             if (endpoint.Client?.Module is { } owner) entry["module"] = owner;
             if (endpoint.Idempotent) entry["idempotent"] = true;
+            if (endpoint.MaxRequestBytes is { } maxBytes) entry["maxRequestBytes"] = maxBytes;
             if (BuildErrorsNode(endpoint.Errors, requestOptions) is { } errorsNode) entry["errors"] = errorsNode;
             if (BuildRequiresNode(endpoint.Client, endpoint.RequestType, valueOptions) is { } requiresNode)
                 entry["requires"] = requiresNode;

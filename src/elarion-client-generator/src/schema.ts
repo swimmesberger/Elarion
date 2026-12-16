@@ -94,6 +94,8 @@ export interface RpcMethodSchema {
   // Set by the server exporter for [Idempotent] handlers; the generated client sends an idempotency key (the
   // Idempotency-Key header) with these operations by default.
   idempotent?: boolean
+  /** The largest request body in bytes (`[RequestLimits]`, ADR-0215); omitted when the handler declares none. */
+  maxRequestBytes?: number
   /** The module the operation belongs to; read only to document it, a module schema holds its module's operations. */
   module?: string
   /** What a caller needs, as far as a client can tell; omitted when the handler declares nothing. */
@@ -136,6 +138,7 @@ export interface HttpEndpointSchema {
   file?: boolean
   module?: string
   idempotent?: boolean
+  maxRequestBytes?: number
   errors?: Record<string, RpcErrorSchema>
   requires?: RpcMethodRequirementsSchema
   readOnly?: boolean

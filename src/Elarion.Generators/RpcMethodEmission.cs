@@ -176,7 +176,9 @@ internal static class RpcMethodEmission {
         ResourceDeclaration? Resources = null,
         // Whether an agent may call the operation (HandlerTransports.Agent, ADR-0207). A model decoded from a manifest
         // written before the flag existed carries false: that compilation never opted into the agent surface.
-        bool OnAgent = false
+        bool OnAgent = false,
+        // [RequestLimits] on the handler (ADR-0215), which the operation wire enforces; null without one.
+        long? MaxRequestBytes = null
     );
 
     /// <summary>
@@ -203,6 +205,9 @@ internal static class RpcMethodEmission {
             + (entry.IsIdempotent ? ", idempotent: true" : "")
             + $", errors: {ErrorsExpression(entry)}"
             + client
+            + (entry.MaxRequestBytes is { } maxRequestBytes
+                ? FormattableString.Invariant($", maxRequestBytes: {maxRequestBytes}L")
+                : "")
             + ");");
     }
 
@@ -466,7 +471,8 @@ internal static class RpcMethodEmission {
             ModuleScanner.BuildMetadataName(type),
             ReadClientMetadata(type, requestType, compilation),
             ReadResources(type, requestType, report),
-            onAgent);
+            onAgent,
+            onRpc ? RequestLimitsDiscovery.ReadMaxBytes(type) : null);
         return true;
     }
 
