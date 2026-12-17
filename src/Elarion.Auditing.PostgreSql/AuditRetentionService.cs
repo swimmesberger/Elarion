@@ -11,7 +11,9 @@ namespace Elarion.Auditing.PostgreSql;
 /// Periodically deletes audit records older than the configured retention window. Registered only when the host
 /// opts into retention (<see cref="AuditRetentionOptions.RetainFor"/>); the delete is one statement over the
 /// <c>occurred_at_utc</c> index on a scope's session, idempotent and safe to run on every instance concurrently (the
-/// redundancy trade-off documented for the idempotency purge, ADR-0021, applies unchanged).
+/// redundancy trade-off documented for the idempotency purge, ADR-0021, applies unchanged). On a sealed trail
+/// (ADR-0229) the sealer purges instead: the records of whole seals, with an entry in the chain that says so, so a
+/// purge is not mistaken for a removal.
 /// </summary>
 /// <remarks>
 /// Under a store per tenant the audit trail lives in each tenant store (ADR-0160), and the purge runs in every tenant
@@ -23,7 +25,8 @@ internal sealed class AuditRetentionService(
     AuditRetentionOptions options,
     TimeProvider timeProvider,
     ILogger<AuditRetentionService> logger,
-    IStoreLoop? stores = null) : BackgroundService {
+    IStoreLoop? stores = null,
+    AuditSealer? sealer = null) : BackgroundService {
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         if (options.RetainFor is not { } retainFor) return;
@@ -54,9 +57,11 @@ internal sealed class AuditRetentionService(
     }
 
     private async Task<int> PurgeAsync(IServiceScopeFactory scopes, TimeSpan retainFor, CancellationToken ct) {
+        var cutoff = timeProvider.GetUtcNow() - retainFor;
+        if (sealer is not null) return await sealer.PurgeAsync(scopes, cutoff, ct).ConfigureAwait(false);
+
         await using var scope = scopes.CreateAsyncScope();
         var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
-        var cutoff = timeProvider.GetUtcNow() - retainFor;
         var purged = await session
             .ExecuteAsync($"DELETE FROM {AuditLogRow.Table} WHERE occurred_at_utc < {cutoff}", ct)
             .ConfigureAwait(false);

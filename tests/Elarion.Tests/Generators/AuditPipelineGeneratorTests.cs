@@ -68,6 +68,71 @@ public sealed class AuditPipelineGeneratorTests {
         generated.Should().NotContain("AuditDecorator<");
     }
 
+    [Theory]
+    [InlineData(": Elarion.Abstractions.IQuery")]
+    [InlineData("")]
+    public void AuditDefaultsWithReads_AttachToQueries_AndToRequestsThatAreNeither(string requestMarker) {
+        var generated = Generate(CreateSource(
+            "[assembly: Elarion.Abstractions.Auditing.ElarionAuditDefaults(Reads = true)]",
+            "",
+            requestMarker));
+
+        generated.Should().Contain("AuditCommitDecorator<");
+        generated.Should().Contain("AuditDecorator<");
+    }
+
+    [Fact]
+    public void AuditDefaultsWithReads_StillAttachToCommands() {
+        var generated = Generate(CreateSource(
+            "[assembly: Elarion.Abstractions.Auditing.ElarionAuditDefaults(Reads = true)]",
+            "",
+            ": Elarion.Abstractions.ICommand"));
+
+        generated.Should().Contain("AuditDecorator<");
+    }
+
+    [Fact]
+    public void AuditDefaultsWithoutReads_DoNotAttachToAnIQuery() {
+        var generated = Generate(CreateSource(
+            "[assembly: Elarion.Abstractions.Auditing.ElarionAuditDefaults]",
+            "",
+            ": Elarion.Abstractions.IQuery"));
+
+        generated.Should().NotContain("AuditDecorator<");
+    }
+
+    [Fact]
+    public void ModuleAuditDefaultsWithReads_AttachToItsQueries() {
+        var generated = Generate(CreateSource(
+            "",
+            "",
+            ": Elarion.Abstractions.IQuery",
+            "[Elarion.Abstractions.Auditing.ElarionAuditDefaults(Reads = true)]"));
+
+        generated.Should().Contain("AuditDecorator<");
+    }
+
+    [Fact]
+    public void AssemblyReads_HoldInAModuleThatDeclaresDefaultsWithoutThem() {
+        var generated = Generate(CreateSource(
+            "[assembly: Elarion.Abstractions.Auditing.ElarionAuditDefaults(Reads = true)]",
+            "",
+            ": Elarion.Abstractions.IQuery",
+            "[Elarion.Abstractions.Auditing.ElarionAuditDefaults]"));
+
+        generated.Should().Contain("AuditDecorator<");
+    }
+
+    [Fact]
+    public void AuditableEnabledFalse_OptsAQueryOutUnderReads() {
+        var generated = Generate(CreateSource(
+            "[assembly: Elarion.Abstractions.Auditing.ElarionAuditDefaults(Reads = true)]",
+            "[Elarion.Abstractions.Auditing.Auditable(Enabled = false)]",
+            ": Elarion.Abstractions.IQuery"));
+
+        generated.Should().NotContain("AuditDecorator<");
+    }
+
     [Fact]
     public void AuditableEnabledFalse_OptsOutUnderDefaults() {
         var generated = Generate(CreateSource(
@@ -148,7 +213,8 @@ public sealed class AuditPipelineGeneratorTests {
     // A hermetic stub world: the generator matches attribute/interface METADATA NAMES, so source-declared
     // stand-ins keep the test independent of the real Abstractions surface (the established pattern of
     // HandlerRegistrationGeneratorTests).
-    private static string CreateSource(string assemblyAttributes, string handlerAttributes, string requestMarker) {
+    private static string CreateSource(
+        string assemblyAttributes, string handlerAttributes, string requestMarker, string moduleAttributes = "") {
         return $$"""
                  {{assemblyAttributes}}
 
@@ -160,6 +226,8 @@ public sealed class AuditPipelineGeneratorTests {
                      }
 
                      public interface ICommand;
+
+                     public interface IQuery;
 
                      public readonly record struct Result<T>(T Value);
 
@@ -178,7 +246,9 @@ public sealed class AuditPipelineGeneratorTests {
                      }
 
                      [System.AttributeUsage(System.AttributeTargets.Assembly | System.AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
-                     public sealed class ElarionAuditDefaultsAttribute : System.Attribute;
+                     public sealed class ElarionAuditDefaultsAttribute : System.Attribute {
+                         public bool Reads { get; init; }
+                     }
                  }
 
                  namespace Elarion.Abstractions.Modules {
@@ -189,6 +259,7 @@ public sealed class AuditPipelineGeneratorTests {
                  }
 
                  namespace Sample.Modules.Sales {
+                     {{moduleAttributes}}
                      [Elarion.Abstractions.Modules.AppModule("Sales")]
                      public static partial class SalesModule;
                  }
