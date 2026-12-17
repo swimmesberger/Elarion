@@ -185,8 +185,9 @@ var outcome = await objects.Get<IPairing>(command.DeviceId).RedeemAsync(command.
 ### Composition
 
 - **FR-028**: Durable objects MUST come with `Elarion.DurableObjects`, on PostgreSQL, with and without Entity Framework
-  Core, under a store per tenant and under NativeAOT. SQLite MUST offer the same calls with the closest behaviour it has,
-  and the published page MUST name each difference.
+  Core, under a store per tenant and under NativeAOT. The first version does not support SQLite: a host on SQLite with a
+  durable object MUST refuse to start, with a message that names the object and the database, and the published page MUST
+  say so. SQLite is added when an application needs it.
 - **FR-029**: An object MUST NOT be reachable from outside the application. A handler calls it, and authorization stays
   with the handler.
 - **FR-030**: Every call MUST be recorded as a trace span with the object's name and method, and the time spent waiting
@@ -216,7 +217,7 @@ var outcome = await objects.Get<IPairing>(command.DeviceId).RedeemAsync(command.
 ## Out of scope
 
 - Memory, timers or sockets that live between calls. That is an actor. An actor with durable state on top of an object is a
-  direction in ADR-0226 and needs a spec of its own.
+  direction in ADR-0228 and needs a spec of its own.
 - Listing or searching objects by their state. That is a table.
 - The state without an object around it.
 - Tables of an object's own, several alarms, streaming methods and `[ConsumeEvent]` on a method. An event's handler calls
@@ -225,6 +226,6 @@ var outcome = await objects.Get<IPairing>(command.DeviceId).RedeemAsync(command.
 
 ## Decisions
 
-- [ADR-0226](../docs/decisions/0226-a-durable-object-is-a-class-whose-calls-are-transactions.md): a durable object is a
+- [ADR-0228](../docs/decisions/0228-a-durable-object-is-a-class-whose-calls-are-transactions.md): a durable object is a
   class whose calls are transactions.
 - [ADR-0225](../docs/decisions/0225-the-job-row-is-the-one-durable-wake-up.md): the job row is the one durable wake-up.

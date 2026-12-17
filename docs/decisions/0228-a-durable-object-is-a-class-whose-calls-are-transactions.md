@@ -1,10 +1,10 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0226: A durable object is a class whose calls are transactions"
+title: "ADR-0228: A durable object is a class whose calls are transactions"
 description: "[DurableObject] on a class gives each key a state, typed methods and one alarm; a call is a database transaction under a row lock and runs on any node; the state's row is the only truth about the alarm and a job is merely its wake-up; nothing is kept in memory between calls; an actor with durable state may later be built on it."
 status: draft
 ---
-# ADR-0226: A durable object is a class whose calls are transactions
+# ADR-0228: A durable object is a class whose calls are transactions
 
 - Status: Proposed
 - Date: 2026-12-17
@@ -67,6 +67,10 @@ shape is worth having, and come last in the order of work for that reason.
 
 8. **One package, `Elarion.DurableObjects`**, with one table, on top of `Elarion.Jobs`. The lock and the state are not
    offered on their own.
+
+9. **PostgreSQL only at first.** The row lock, `json` and the queue per object are designed for it. A host on SQLite
+   with a durable object refuses to start and says so by name; SQLite follows when an application needs it, with the
+   transaction's write lock as the lock.
 
 ### Direction for actors with durable state
 

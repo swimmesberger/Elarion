@@ -8,7 +8,7 @@ status: draft
 # Plan 0072: durable objects
 
 How [spec 0072](0072-durable-objects.md) is built, on
-[ADR-0226](../docs/decisions/0226-a-durable-object-is-a-class-whose-calls-are-transactions.md). It comes after the jobs are
+[ADR-0228](../docs/decisions/0228-a-durable-object-is-a-class-whose-calls-are-transactions.md). It comes after the jobs are
 complete and needs neither schedules nor tenancy.
 
 ## Parts
@@ -22,11 +22,16 @@ complete and needs neither schedules nor tenancy.
 ```
 elarion_durable_objects
   tenant_id text not null default ''     name text      key text      -- primary key
-  state                                  -- json on PostgreSQL, text on SQLite; null while only an alarm is set
+  state                                  -- json; null while only an alarm is set
   version bigint                         alarm_on_utc                  updated_on_utc
 ```
 
 `json` keeps the order of members, which a type with a discriminator needs, and it allows to compare texts.
+
+The first version is for PostgreSQL only (FR-028; PostgreSQL first, ADR-0226). The stream has no step for
+SQLite, and the registration refuses a host on SQLite that has a durable object, naming the object and the database, as
+the stores that exist for PostgreSQL alone do. On SQLite the lock would be the transaction's write lock (ADR-0151) and
+the state a `text` column; that is added when an application needs it.
 
 ## A turn
 
@@ -72,7 +77,7 @@ on a job, a scope per turn and the store of an actor's state belong to the spec 
 
 ## Tests
 
-- `DurableObjects/DurableObjectTests` on both databases: each scenario, two hosts on one database, nesting, two objects in
+- `DurableObjects/DurableObjectTests` on PostgreSQL: each scenario, a host on SQLite that is refused, two hosts on one database, nesting, two objects in
   one command in opposite order, a failed turn whose caller goes on and its after-commit work, a call inside `[Idempotent]`
   that has to wait, a caller under *repeatable read*, a row deleted while others wait.
 - `DurableObjects/DurableAlarmTests`: set, move and clear at each point between claim and lock, a crash before and after the

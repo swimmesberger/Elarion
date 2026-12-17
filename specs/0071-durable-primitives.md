@@ -93,8 +93,9 @@ CancelWaitingOutcome outcome = await jobs.CancelWaitingAsync<CancelUnpaidOrder.C
 ### Composition
 
 - **FR-014**: All of this MUST come with `Elarion.Jobs` and work on PostgreSQL, with and without Entity Framework Core,
-  under a store per tenant and under NativeAOT. SQLite MUST offer the same calls with the closest behaviour it has, and the
-  published page MUST name each difference.
+  under a store per tenant and under NativeAOT. The once-key and the waiting job of a key MUST also work on SQLite, where
+  jobs already run (spec 0068, FR-045): they are statements on the tables of the job store. The wake-up is for PostgreSQL
+  only; on SQLite the workers keep polling, and the published page MUST say so.
 
 ## Success criteria
 

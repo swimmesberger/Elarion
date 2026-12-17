@@ -589,7 +589,7 @@ _Avoid_: idempotency key (which belongs to a command), deduplication id
 **Durable object** (proposed):
 A class with a key per instance, typed methods, a small state and one alarm. Each call is a **turn**; one that may change
 the object is a database transaction under its lock, on any node. It keeps nothing in memory between turns, which is what
-an actor does (ADR-0226).
+an actor does (ADR-0228).
 _Avoid_: grain, entity, virtual object, persistent actor, durable state (as a thing of its own)
 
 **Alarm** (proposed):

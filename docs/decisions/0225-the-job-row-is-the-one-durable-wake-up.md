@@ -9,7 +9,7 @@ status: stable
 - Status: Accepted
 - Date: 2026-12-17
 - Related: [ADR-0224](0224-tenancy-builds-on-jobs.md) (tenancy builds on jobs),
-  [ADR-0226](0226-a-durable-object-is-a-class-whose-calls-are-transactions.md) (durable objects)
+  [ADR-0228](0228-a-durable-object-is-a-class-whose-calls-are-transactions.md) (durable objects)
 - Amends: [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md), point 12 (workers only poll)
 
 ## Context

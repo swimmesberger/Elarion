@@ -110,11 +110,6 @@ broker, cache, or actor system; do not grow a default's complexity or configurat
 default with: “does it cover ten nodes on one Postgres?” (ADR-0025). PostgreSQL extensions are composition,
 not scale-out (ADR-0056): document extension recipes, but keep packages usable without extensions.
 
-**PostgreSQL is the target, SQLite follows.** Design and write every database feature for PostgreSQL and use what it
-offers. SQLite is supported as a second-class provider: it gets the same API with the closest semantics it can give, and
-the difference is documented. Never leave a capability out, weaken it or choose a common denominator because SQLite
-cannot do it.
-
 ### Architecture boundaries
 
 - Core packages remain reusable and domain-neutral. Do not add consuming-app names, application domain

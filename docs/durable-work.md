@@ -19,7 +19,7 @@ approved), which win over sections 3 and 4 where they say more. [ADR-0224](decis
 [spec 0070](../specs/0070-jobs-across-tenants.md) decide how tenancy builds on jobs, and
 [ADR-0225](decisions/0225-the-job-row-is-the-one-durable-wake-up.md) with
 [spec 0071](../specs/0071-durable-primitives.md) the primitives of 3.7. Durable objects (3.7) are proposed in
-[ADR-0226](decisions/0226-a-durable-object-is-a-class-whose-calls-are-transactions.md). Workflows (section 5) and
+[ADR-0228](decisions/0228-a-durable-object-is-a-class-whose-calls-are-transactions.md). Workflows (section 5) and
 operating (section 6) are still a proposal.
 
 **In one paragraph.** A **job** is an ordinary command handler that runs later. Enqueueing it writes a row in the
@@ -208,7 +208,7 @@ A **durable object** adds a state ([spec 0072](../specs/0072-durable-objects.md)
 methods and one alarm. Each call is a database transaction under the object's lock, so any node can run it, and it commits
 together with the command that made it. It differs from an actor, which keeps its state in the memory of one process and
 forgets its timers with it. An actor with durable state may later be built on such an object; what that needs first is in
-[ADR-0226](decisions/0226-a-durable-object-is-a-class-whose-calls-are-transactions.md).
+[ADR-0228](decisions/0228-a-durable-object-is-a-class-whose-calls-are-transactions.md).
 
 Jobs are not built on objects, although Cloudflare's order suggests it. An object's storage is its own, so an enqueue
 would no longer commit with the caller's data.
@@ -612,7 +612,7 @@ Slices 1 and 2 supersede ADR-0025 and amend ADR-0123 (which names the outbox and
   [ADR-0224](decisions/0224-tenancy-builds-on-jobs.md) keeps a job across tenants in the catalog.
 - **Durable objects**: a review ran a model of them with plain SQL, not with Elarion's worker. Whether the class earns
   its place beside the primitives is the question
-  [ADR-0226](decisions/0226-a-durable-object-is-a-class-whose-calls-are-transactions.md) asks.
+  [ADR-0228](decisions/0228-a-durable-object-is-a-class-whose-calls-are-transactions.md) asks.
 - **Replaying open runs before a deployment** is designed, not tried.
 - **The numbers** (attempts, delays, retention, limits) are proposals.
 - **The published comparison is out of date.** [Execution semantics](capabilities/scheduling/semantics.mdx) calls
