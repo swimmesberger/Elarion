@@ -9,6 +9,25 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A sealed audit trail: a change to the audit table shows** (`Elarion.Auditing.PostgreSql`, `Elarion.Abstractions`,
+  ADR-0229, spec 0072). `AddElarionAuditSealing(seals => seals.SignWith(keyId, key))` starts a worker that gathers the
+  records written since the last seal into an audit seal, every minute by default: the count and a SHA-256 digest of
+  its records and the signature of the seal before it, signed with HMAC-SHA-256 and a key the host takes from its
+  configuration, never from the database. `IAuditTrailVerifier.VerifyAsync` finds a sealed record that was changed,
+  removed or added and a seal that was changed, forged or removed, and answers the records not sealed yet and the
+  newest seal. `VerifyWith(keyId, key)` keeps seals of a retired key verifiable; an `IAuditSealSigner` registered
+  first signs in a key management service instead. With `RetainFor` set, the purge on a sealed trail removes whole
+  seals and records the purge in the chain. Opt-in and PostgreSQL only: the column `seal_no` and the table
+  `elarion_audit_seals` come from the migration stream `Elarion.Auditing.Sealing`, which only a host that seals
+  registers. A host that seals without a key does not start. A record is not protected before its seal, and sealing
+  does not defend against whoever holds the key. See
+  [Sealing the trail](https://elarion.wimmesberger.dev/docs/concepts/auditing#sealing-the-trail).
+- **`[ElarionAuditDefaults(Reads = true)]`: audit every read of an assembly or a module** (`Elarion.Abstractions`,
+  `Elarion.Generators`, ADR-0228, spec 0071). The defaults then also cover every handler in scope that is not a
+  command: queries, and handlers whose request is neither an `ICommand` nor an `IQuery`. Without `Reads` the defaults
+  cover commands only, as before. Reads are audited where the assembly's or the module's declaration says so;
+  `[Auditable(Enabled = false)]` keeps one handler out, and event consumers are never covered. See
+  [Auditing reads](https://elarion.wimmesberger.dev/docs/concepts/auditing#auditing-reads).
 - **Permission sets: a module bundles its permissions per task, the host grants the sets to its roles**
   (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, `Elarion.Schema`, `Elarion.Testing`, ADR-0217, spec 0064).
   `[PermissionSet("bookTime", "Book time", Description = …, Permissions = […])]` on a module class declares a set with
@@ -1162,6 +1181,16 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: secret settings refuse a key ring that is not persisted, or rests in the clear outside the file system**
+  (`Elarion.Settings.DataProtection`, ADR-0230). Outside Development, a host that protects its settings with
+  `AddElarionSettingsDataProtection` no longer starts when its Data Protection key ring has no repository, or has one
+  that is not the file system and no key encryptor: the checks protected columns make (ADR-0206, ADR-0227). Until now
+  such a host started, lost its secrets with the machine in the first case and kept the keys beside the secrets they
+  open in the second. What to do: call `PersistKeysToFileSystem(…)` or another `PersistKeysTo…`, and for a key ring in
+  a database, a cache or a blob store also `ProtectKeysWithCertificate(…)` or another `ProtectKeysWith…`. Keys written
+  before the encryptor was set stay in the clear: make a new key, protect the secrets again with
+  `ISettingReprotector`, and remove the old keys. There is no switch; a host with an `ISettingValueProtector` of its
+  own is not checked.
 - **BREAKING: an in-memory integration event published outside a transaction is delivered at once**
   (`Elarion.Messaging.InMemory`, ADR-0223). This is what the outbox does when it writes its row at once. Until now such an event waited for the next
   autocommitted `SaveChanges` of an EF Core context and was dropped if the save failed or never came. Publish inside a

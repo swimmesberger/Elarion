@@ -14,6 +14,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Where the key ring rests, read the same way for protected columns and for secret settings (ADR-0227). -->
+    <Compile Include="..\Shared\KeyRing\**\*.cs" LinkBase="KeyRing"/>
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
 

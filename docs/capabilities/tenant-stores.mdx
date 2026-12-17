@@ -200,7 +200,7 @@ its work through the **loop across stores** (`IStoreLoop`): once in every tenant
 |---|---|
 | Outbox delivery | claims and delivers the tenant's messages, each in a scope inside the tenant, so a consumer writes to the store the event was published in; once per `PurgeInterval` it purges the delivered ones |
 | Idempotency keys | purges the expired keys |
-| Audit trail | deletes the records past `AuditRetentionOptions.RetainFor` |
+| Audit trail | deletes the records past `AuditRetentionOptions.RetainFor`; with [sealing](/docs/concepts/auditing#sealing-the-trail), seals each tenant's records in a chain of that store |
 | Blobs and staged uploads | deletes the expired pending blobs and upload sessions |
 | Settings | re-protects the secret settings at start |
 

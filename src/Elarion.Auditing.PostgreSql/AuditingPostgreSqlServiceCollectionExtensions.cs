@@ -1,6 +1,7 @@
 using Elarion.Abstractions.Auditing;
 using Elarion.Auditing.PostgreSql;
 using Elarion.Auditing.PostgreSql.Migrations;
+using Elarion.Auditing.PostgreSql.Sealing;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -47,6 +48,51 @@ public static class AuditingPostgreSqlServiceCollectionExtensions {
 
         StoreDatabase.AddStream(services, AuditMigrations.Stream);
         services.AddCodeMigration<AuditLogTableMigration>();
+        return services;
+    }
+
+    /// <summary>
+    /// Seals the durable audit trail (ADR-0229), so that a change to it shows: a worker gathers the records written
+    /// since the last seal into a signed seal that carries the signature of the seal before it, and
+    /// <see cref="IAuditTrailVerifier"/> finds a record or a seal that was changed, removed or added. Registers the
+    /// migration stream <c>Elarion.Auditing.Sealing</c>, which adds the seal's number to <c>elarion_audit_log</c> and
+    /// creates <c>elarion_audit_seals</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Call it beside the audit trail's registration (<c>AddElarionPostgreSqlAuditing</c>, or the composition's own).
+    /// The seals are signed with a key that is not in the database: name it with
+    /// <see cref="AuditSealOptions.SignWith"/>, or register an <see cref="IAuditSealSigner"/> before this call to sign
+    /// in a key management service. A host with neither does not start.
+    /// </para>
+    /// <para>
+    /// With retention on (<see cref="AuditRetentionOptions.RetainFor"/>), the purge removes the records of whole seals
+    /// and records that in the chain, so a purged trail still verifies. A record no seal covers yet is not protected:
+    /// <see cref="AuditSealOptions.Interval"/> is that window.
+    /// </para>
+    /// </remarks>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configure">Names the keys and, where the defaults do not fit, the interval and the batch size.</param>
+    /// <returns>The same service collection for chaining.</returns>
+    public static IServiceCollection AddElarionAuditSealing(
+        this IServiceCollection services,
+        Action<AuditSealOptions>? configure = null) {
+        ArgumentNullException.ThrowIfNull(services);
+
+        var options = new AuditSealOptions();
+        configure?.Invoke(options);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.Interval, TimeSpan.Zero, nameof(options.Interval));
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.BatchSize, 1, nameof(options.BatchSize));
+        services.TryAddSingleton(options);
+
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<IAuditSealSigner, HmacAuditSealSigner>();
+        services.TryAddSingleton<AuditSealer>();
+        services.TryAddScoped<IAuditTrailVerifier, PostgreSqlAuditTrailVerifier>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, AuditSealService>());
+
+        StoreDatabase.AddStream(services, AuditSealMigrations.Stream);
+        services.AddCodeMigration<AuditSealTableMigration>();
         return services;
     }
 }

@@ -25,7 +25,7 @@ nothing but the bare who/what/outcome.
 
 | Axis | Question it answers | Turn on with |
 | --- | --- | --- |
-| **The record** | *who did which action, with what outcome?* | `[Auditable]` on the handler (or assembly-wide `[ElarionAuditDefaults]`) — **always**, nothing on your entities |
+| **The record** | *who did which action, with what outcome?* | `[Auditable]` on the handler (or `[ElarionAuditDefaults]` for a whole assembly or module, [reads included](#auditing-reads) on request) — **always**, nothing on your entities |
 | **The resource** | *which thing was the action about?* (the indexed "browse by resource" view) | nothing for the type: the operation's resource (`properties.update` → `properties`); `IAuditScope.SetResourceId(id)` adds the id, `[Auditable(Resource = …)]` or `SetResource(type, id)` name another type |
 | **The changes** | *which fields changed, old → new?* | `[Audited]` on the entity (automatic), or `IAuditScope.AddChange(…)` (manual) |
 
@@ -123,13 +123,15 @@ The trail writes one row of `elarion_audit_log` per audited invocation on the re
 whose contexts are enlisted in the session the record commits with what the handler wrote through them, and an
 EF-free host gets the same trail. Its table is not part of your EF Core model: it is version 1 of the migration stream
 `Elarion.Auditing` (history `elarion_audit_schema_history`), and a table an earlier EF Core model created is taken over
-with its records. The trail never reads the table; your audit screens read it with a statement or a record of your own.
+with its records. The trail never reads the table (only [verification](#verifying) of a sealed trail does); your audit
+screens read it with a statement or a record of your own.
 
 Attachment is **soft**: without a registered `IAuditTrail` the decorators never attach and the pipeline is
 unchanged, so a module using `[Auditable]` runs fine in a host without auditing.
 
 To flip a whole assembly to audited-by-default, opt in once — every **command** handler in scope is audited
-unless it opts out; queries stay explicit-only (read auditing is a deliberate, per-handler decision):
+unless it opts out; a query is audited where its handler carries `[Auditable]`, or where the defaults
+[cover reads](#auditing-reads):
 
 ```csharp
 [assembly: ElarionAuditDefaults]
@@ -137,6 +139,55 @@ unless it opts out; queries stay explicit-only (read auditing is a deliberate, p
 [Auditable(Enabled = false)]   // the per-handler opt-out under defaults
 public sealed class ImportLegacyDataHandler : IHandler<…> { … }
 ```
+
+### Auditing reads
+
+An application that must answer **who saw what** audits reads too. There are three scopes; take the narrowest that
+covers the data.
+
+**One query.** `[Auditable]` on the handler, exactly as on a command. This is the usual case: a few queries touch
+data whose disclosure matters, and the rest do not.
+
+```csharp
+[Handler("patients.get")]
+[Auditable]
+public sealed class GetPatientHandler(AppDbContext db, IAuditScope audit)
+    : IHandler<GetPatientQuery, Result<PatientResponse>> {
+    public async ValueTask<Result<PatientResponse>> HandleAsync(GetPatientQuery request, CancellationToken ct) {
+        audit.SetResourceId(request.Id.ToString());   // "who read patient 42", not only "who read a patient"
+        …
+    }
+}
+```
+
+**Every read of one module.** When all of a module's data is of that kind, a query someone adds later without the
+attribute would go unaudited and nothing would say so. `Reads = true` on the module class turns the rule around:
+every handler of the module that is not a command is audited, and the one that must stay out says so itself
+([ADR-0228](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0228-audit-defaults-can-cover-reads.md)):
+
+```csharp
+[AppModule]
+[ElarionAuditDefaults(Reads = true)]
+public static partial class PatientRecordsModule;
+
+[Auditable(Enabled = false)]   // discloses nothing: the list of record types
+public sealed class ListRecordTypesHandler : IHandler<…> { … }
+```
+
+**Every read of an assembly.** `[assembly: ElarionAuditDefaults(Reads = true)]`, for an application where that holds
+everywhere.
+
+- "Not a command" means a query, and a handler whose request is neither an `ICommand` nor an `IQuery`. Event
+  consumers are never covered.
+- Reads are audited where the assembly's or the module's declaration says so: a module adds reads for itself and
+  cannot switch off what the assembly asks for.
+- A read is recorded like any audited call: one record per invocation, denials included, also when the answer came
+  from the [handler cache](/docs/capabilities/caching). The record is written before the answer is returned, and a
+  read whose record cannot be written fails.
+- The record names the operation and its resource type. It does not list the rows a list query answered; a handler
+  that must say so adds them with `audit.AddDetail(…)`.
+- One row per read adds up, most of all on a screen that polls. Under `Reads = true`, set a [retention](#retention)
+  window and opt out the reads that disclose nothing.
 
 ## What a record contains
 
@@ -237,13 +288,83 @@ builder.Services.AddElarionPostgreSqlAuditing(o => {
 });
 ```
 
-A hosted worker then purges older rows on an indexed probe (idempotent; safe on every node).
+A hosted worker then purges older rows on an indexed probe (idempotent; safe on every node). On a
+[sealed trail](#sealing-the-trail) it removes whole seals and records the purge.
+
+## Sealing the trail
+
+The audit table is written by the application's own database role, so whoever has that role, or a database
+administrator's, can change or remove a record with one statement. **Sealing makes that show.** It is opt-in, on
+PostgreSQL ([ADR-0229](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0229-a-sealed-audit-trail.md)):
+
+```csharp
+builder.Services.AddElarionAuditSealing(seals => seals
+    .SignWith("2026-12", Convert.FromBase64String(builder.Configuration["Audit:SealKey"]!)));
+```
+
+A worker gathers the records written since the last **audit seal** into a new one, every minute by default
+(`Interval`). A seal holds the count and a SHA-256 digest of its records and the signature of the seal before it,
+and is signed with the key you passed. The seals form one chain, in the table `elarion_audit_seals`; each record
+carries the number of its seal in the new column `seal_no`. Both come from the migration stream
+`Elarion.Auditing.Sealing`, which only a host that seals registers. Safe on every node: one seals, the others skip
+the cycle. Under a [store per tenant](/docs/capabilities/tenant-stores) every tenant store has its own chain.
+
+**The key must not rest in the database.** Whoever can write the audit table can write the seals as well, and cannot
+sign one without the key. Take it from the host's configuration or a secret store: at least 32 random bytes, used for
+HMAC-SHA-256. A host that seals without a key does not start. To sign in a key management service or a hardware
+module instead, register an `IAuditSealSigner` before `AddElarionAuditSealing`.
+
+To change the key, sign with the new one and keep the old one for verification, for as long as the trail holds a
+seal it signed:
+
+```csharp
+seals.SignWith("2027-06", newKey).VerifyWith("2026-12", oldKey);
+```
+
+### Verifying
+
+`IAuditTrailVerifier` reads the trail and answers whether it is as it was written:
+
+```csharp
+var verification = await verifier.VerifyAsync(ct);
+if (!verification.Intact)
+    logger.LogCritical("Audit trail altered at seal {Seal}: {Finding}", verification.BrokenSeal, verification.Finding);
+```
+
+It finds a sealed record that was changed, removed or added, and a seal that was changed, forged or removed. It also
+answers how many seals and records it checked, how many records are not sealed yet (`UnsealedRecords`; a number that
+keeps growing means sealing does not run) and the newest seal (`Head`). It reads the whole trail, so call it from a
+maintenance operation or a [scheduled job](/docs/capabilities/scheduling), not on a request a user waits for. It is
+scoped: under a store per tenant it verifies the tenant in scope.
+
+### Retention on a sealed trail
+
+With `RetainFor` set, the purge removes the records of **whole seals**: every seal whose newest record is older than
+the window, from the oldest on. It appends an entry to the chain that records the purge, so a purged trail still
+verifies while records removed any other way do not. Seals themselves are kept. A record can outlive the window by
+the span of its seal, and a record that is not sealed yet is never purged.
+
+### What sealing does not show
+
+- **A change before the seal.** Until the next cycle a record is not protected. The interval is that window.
+- **The end of the trail cut off**, seals and records together. The worker logs each seal's number and signature;
+  keep those log lines, or `Head`, somewhere the database's administrators cannot write, and compare.
+- **A record that was never written**, or one the application itself wrote with false content.
+- **Anything, once the key is known.** Every node holds the key, so sealing defends against whoever reaches the
+  database (a dump, a backup, a replica, an injected statement, a database administrator), not against whoever
+  controls a node.
+
+Sealing shows a change and does not prevent one; database permissions do that. The sealing worker itself needs
+`UPDATE` on `elarion_audit_log`, and retention needs `DELETE`.
+
+Each audit row is written twice with sealing on, once at insert and once for its seal number. The first cycle after
+you turn it on seals every record the trail already has.
 
 ## Scale and non-goals
 
 The append-only one-Postgres table serves the framework's 1–10-node tier. Past that — or for SIEM
-shipping, tamper-evidence chains, long-term archival — replace the `IAuditTrail` registration; the
-attributes, scope, and capture seams are unchanged. Full temporal entity history (point-in-time
+shipping, records kept where the application cannot write at all, long-term archival — replace the `IAuditTrail`
+registration; the attributes, scope, and capture seams are unchanged. Full temporal entity history (point-in-time
 reconstruction, undo) is a non-goal: the trail records *actions with their diffs*, not versioned state.
 
 It is also **not an application activity log.** The audit trail is a compliance record — framework-owned,

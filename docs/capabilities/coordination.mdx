@@ -655,6 +655,7 @@ framework uses — so two `(scope, key)` pairs only meet when their hashes colli
 | --- | --- | --- |
 | `elarion.scheduler.job` | the job name | the multi-node scheduler's window claim |
 | `elarion.devices.pairing` | the device id | reissuing a device's pairing code |
+| `elarion.auditing.seal` | `chain` | sealing and purging a [sealed audit trail](/docs/concepts/auditing#sealing-the-trail) |
 
 The migration runner's session-level lock uses its own fixed key (`PostgreSqlMigrationRunner.DefaultAdvisoryLockKey`),
 not a hashed text. The session's `AdvisoryLockAsync` locks the same key as the context's.
