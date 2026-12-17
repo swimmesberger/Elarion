@@ -293,6 +293,12 @@ it would have as an operation, for its permission and its generated client funct
 (ADR-0219).
 _Avoid_: REST operation, non-RPC handler, raw endpoint
 
+**HTTP API**:
+A named set of `[HttpEndpoint]` routes, declared by their handlers or their module with `[HttpApi("name")]`, that the host
+maps under a prefix of its own with `MapElarionHttpApi`, with its own conventions and its own OpenAPI document
+(ADR-0233).
+_Avoid_: API surface, surface (a read surface is another thing), endpoint group (a module's route group)
+
 **Host tier**:
 One of the two persistence stacks a host chooses between: the EF tier, or the EF-free NativeAOT SQL tier. The
 two are not mixed.

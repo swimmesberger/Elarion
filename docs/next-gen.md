@@ -378,8 +378,8 @@ below as "note §n".
    HTTP is better than two. A request that never reaches a handler answers the same way: `404` for an unknown
    operation, `400` for a body that is not the request, `415` for the wrong content type.
 5. *The schema stays the contract, and OpenAPI follows from it.* `rpc-schema.json` remains what the generated
-   client is built from, since it carries what OpenAPI has no place for: requirements, `readOnly`, the declared
-   errors, client tags. The OpenAPI package can now emit one path item per operation with the operation name as
+   client is built from, since it carries what OpenAPI has no place for: requirements, `readOnly`, client tags. The
+   declared errors do have a place in OpenAPI, and ADR-0235 puts them there. The OpenAPI package can now emit one path item per operation with the operation name as
    `operationId`; a single endpoint is one operation object whatever stands behind it (note §5). A third party
    then gets a client from any OpenAPI generator, with no `[HttpEndpoint]` written for it. tRPC ships the same
    projection (note §5).
