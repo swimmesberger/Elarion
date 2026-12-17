@@ -2,6 +2,7 @@
 
 ## 2026-12-17
 
+* **Decision**: accepted [ADR-0223](decisions/0223-the-in-memory-integration-bus-takes-part-in-the-sql-session.md), implemented in the same change; it now names the known limit of the overflow.
 * **Creation**: [ADR-0223](decisions/0223-the-in-memory-integration-bus-takes-part-in-the-sql-session.md), the in-memory integration bus taking part in the SQL session, after events published on a host without an EF Core context were found to be dropped although the unit of work committed.
 
 ## 2026-12-16

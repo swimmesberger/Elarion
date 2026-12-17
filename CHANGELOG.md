@@ -1160,8 +1160,8 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
-- **An in-memory integration event published outside a transaction is delivered at once** (`Elarion.Messaging.InMemory`,
-  ADR-0223). This is what the outbox does when it writes its row at once. Until now such an event waited for the next
+- **BREAKING: an in-memory integration event published outside a transaction is delivered at once**
+  (`Elarion.Messaging.InMemory`, ADR-0223). This is what the outbox does when it writes its row at once. Until now such an event waited for the next
   autocommitted `SaveChanges` of an EF Core context and was dropped if the save failed or never came. Publish inside a
   unit of work (a command, by default) to deliver an event with its writes or not at all. A transaction an EF Core
   context runs itself, off the session, still holds its events until it commits, when the context carries the

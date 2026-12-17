@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0223: The in-memory integration bus takes part in the SQL session"
 description: "The in-memory integration bus's per-scope buffer is a participant of the scope's SQL session, so a commit on the session delivers with or without EF Core, a rollback drops and a rollback to a savepoint drops what was published after it; an event published outside any transaction is delivered at once, as the outbox writes its row at once; after a commit the caller's token no longer stops the hand-over; a consumer's hand-over into a full channel goes to an overflow the pump drains, any other waits at most DeliveryChannelWaitTimeout (5 s) and not at all once stopping is requested, and what cannot be taken is dropped with an Error log; the EF Core transaction interceptor stays for a transaction a context runs itself, and the SaveChanges interceptor goes."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-17T12:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0223: The in-memory integration bus takes part in the SQL session
 
-- Status: Proposed
+- Status: Accepted (implemented 2026-12-17)
 - Date: 2026-12-17
 - Related: [ADR-0001](0001-event-transaction-phase.md) (integration events are delivered after commit),
   [ADR-0142](0142-the-sql-session-is-the-unit-of-work.md) (the session is the unit of work on both tiers, and its
@@ -83,6 +83,8 @@ session as participants. The in-memory bus was not moved with them.
   once the host stops. A consumer that publishes never stalls delivery. The price is an event dropped with an Error
   log when the channel stays full behind a stuck consumer or is full at shutdown. That is the in-memory tier's
   best-effort promise; the outbox is the durable choice.
+- A known limit of the overflow: the pump delivers it after each event it reads, so an event that work a consumer
+  started without awaiting puts there just as the pump goes idle waits for the next event the pump reads.
 - The scope-end warning now means "held by a transaction that never committed". A unit of work disposed without a
   commit rolls back, and its events are dropped, as they should be.
 - One mechanism now covers both tiers. The interceptor, the generic `TContext` overloads and the package's
