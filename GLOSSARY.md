@@ -561,6 +561,11 @@ The row one running process renews to show that it lives; its jobs go to others 
 lease of its own: its attempt number keeps a worker that was given up from finishing it.
 _Avoid_: heartbeat, visibility timeout, job lease
 
+**Job across tenants**:
+A job of the whole application (`[Job(AcrossTenants = true)]`), which runs once and in no tenant. Every other job belongs
+to the tenant it was enqueued in (ADR-0222).
+_Avoid_: global job, system job, host job
+
 **Schedule**:
 A cron expression or an interval beside a job (`[Schedule]`) that enqueues it by the clock, once per cluster. It only
 enqueues; what runs is a job (ADR-0221).

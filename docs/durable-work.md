@@ -14,8 +14,8 @@ published advice is to publish an outbox event instead. This page proposes both.
 
 Jobs and schedules are decided in [ADR-0221](decisions/0221-a-durable-job-is-a-command-that-runs-later.md)
 and specified in [spec 0068](../specs/0068-durable-jobs.md) and
-[spec 0069](../specs/0069-schedules-and-node-timers.md) (both approved), which win over sections 3 and 4 where they say more.
-Workflows (section 5) and operating (section 6) are still a proposal.
+[spec 0069](../specs/0069-schedules-and-node-timers.md) (both approved), which win over sections 3 and 4 where they say
+more. Workflows (section 5) and operating (section 6) are still a proposal.
 
 **In one paragraph.** A **job** is an ordinary command handler that runs later. Enqueueing it writes a row in the
 caller's unit of work, so it exists exactly when the caller's data does. When the handler runs in a transaction,
@@ -145,9 +145,10 @@ Both rules stand on the handler, as `[Exclusive]` does, so no caller can forget 
 
 - **`[JobKey]`** excludes: the claim passes over a job whose key is running, so no worker waits. It is a key across
   jobs, so a backup and a deployment of one stack exclude each other.
-- **`WhenWaiting`** says what happens when a job of the same name and key already *waits*: `Add` (the default), `Keep`
-  the waiting one, `Replace` it (with a delay, that is a debounce), or `Merge`. The answer says whether a row was
-  created. A job that would wait for its retry while a newer one waits ends as *superseded*, so there are never two.
+- **`WhenWaiting`** says what happens when a job of the same tenant, name and key already *waits*: `Add` (the
+  default), `Keep` the waiting one, `Replace` it (with a delay, that is a debounce), or `Merge`. The answer says whether
+  a row was created. A job that would wait for its retry while a newer one waits ends as *superseded*, so there are
+  never two.
 - `[Exclusive]` on the handler still holds for every caller: it waits inside the transaction. The key is the cheaper
   answer for jobs, because a job that cannot run yet is not started.
 - **`Queue`** names a lane with a limit per node and a limit across nodes, both changeable while the host runs.
@@ -397,6 +398,88 @@ public ValueTask ReloadPricesAsync(CancellationToken ct) { … }
 - A `[Schedule]` refreshes a field or an in-memory cache: only the node that happened to run it is up to date.
 - A schedule runs every few seconds and usually finds nothing: enqueue a job where the work arises.
 
+### Patterns
+
+One rule is behind all of them: **make each job the size of what should be repeated when it fails.** A job that does one
+thing in its own transaction needs no check whether it was already done, because its changes and its end commit
+together.
+
+| The work | The pattern | A check of your own? |
+|---|---|---|
+| many rows, each for itself | one job finds them, one job per row does the work | no |
+| something in every tenant, by the clock | a plain `[Schedule]` | no |
+| something in every tenant, triggered | a job hands it out with `EnqueueInEachTenantAsync` | no |
+| one result over all tenants | a job across tenants that reads in a loop and writes once | no |
+| a call to another system | pass the job's id along | the other system's |
+
+#### Many rows
+
+```csharp
+[Job("invoices.remindOverdue")]
+[Schedule(Cron = "0 0 8 * * *", TimeZone = "Europe/Vienna")]
+public sealed class RemindOverdue(…) : IHandler<RemindOverdue.Command> {
+    // reads the ids of the overdue invoices, then for each:
+    //     await jobs.EnqueueAsync(new RemindCustomer.Command(id), ct);
+}
+
+[Job("invoices.remindCustomer", WhenWaiting = WhenWaiting.Keep)]
+[JobKey("reminder", nameof(Command.InvoiceId))]
+public sealed class RemindCustomer(…) : IHandler<RemindCustomer.Command> { … }
+```
+
+A row that fails is retried alone, and the others are done. `Keep` with the key stops tomorrow's run from adding a
+second job for a row that still waits.
+
+*Instead of* one job that loops over the rows: its one transaction makes every row share the fate of the worst. A loop
+that opens a transaction per row fails inside a command handler, which already has one. For many small rows that need no
+retry of their own, declare `[NoTransaction]` on the scheduled job and send a command per row.
+
+#### Something in every tenant
+
+Under a store per tenant every schedule already runs once in each tenant. By the clock there is nothing to add:
+
+```csharp
+[Job("sessions.purge")]
+[Schedule(Cron = "0 0 3 * * *")]      // once in each tenant, each with its own transaction and retries
+public sealed class PurgeSessions(ISqlSession sql) : IHandler<PurgeSessions.Command> { … }
+```
+
+When something triggers the work, such as a new price list, one job hands it out
+([ADR-0222](decisions/0222-a-job-across-tenants-lives-in-the-catalog.md)):
+
+```csharp
+[Job("prices.recalculateAll", AcrossTenants = true)]
+[NoTransaction]
+public sealed class RecalculateAll(IJobs jobs) : IHandler<RecalculateAll.Command> {
+    // await jobs.EnqueueInEachTenantAsync(new RecalculateTenant.Command(priceListId), ct);
+}
+
+[Job("prices.recalculateTenant")]
+public sealed class RecalculateTenant(ISqlSession sql) : IHandler<RecalculateTenant.Command> { … }
+```
+
+When the first job dies half way, it starts again, and the tenants that already have their job get no second one. When a
+tenant's job dies, only that tenant runs again.
+
+*Instead of* a loop with `ITenantLoop` that does the work itself: after a crash it starts with the first tenant again,
+and every tenant's work needs a check whether it was done. The build warns about it.
+
+*Take care* that the command is the same in every attempt. `new Command(DateTimeOffset.UtcNow)` is a new one each time
+and is handed out again; take the time from the command of the first job.
+
+#### One result over all tenants
+
+A report reads every tenant and writes one result. This is what the loop is for: reading twice harms nobody, and the
+result is written once at the end, over the one of an earlier attempt. Suppress the warning with that reason.
+
+#### A call to another system
+
+A payment or a mail cannot be rolled back. When the process dies after the call and before the job is marked done, the
+call is made again, and no framework can prevent that. Pass `IJobContext.JobId`, which is the same in every attempt, as
+the idempotency key, so that the other system recognises the second call. Where it has no such key, decide which is
+worse, twice or not at all; for the second declare `OnInterrupted.Fail`, and someone looks at it. Keep such a call in a
+job of its own, so nothing else is repeated with it.
+
 ### Everything else
 
 | I want to … | Use |
@@ -445,8 +528,9 @@ Slices 1 and 2 supersede ADR-0025 and amend ADR-0123 (which names the outbox and
   Neither ran under load, with several real nodes, or under NativeAOT. Slice 1 starts with both lease tests as real
   tests.
 - **Not measured**: the claim under load, and the claim across many tenant stores.
-- **Work for the whole application under a store per tenant.** Jobs live in the tenants' stores. A nightly job beside
-  the tenants would need the catalog to have the tables too.
+- **Work for the whole application under a store per tenant.** Jobs live in the tenants' stores.
+  [ADR-0222](decisions/0222-a-job-across-tenants-lives-in-the-catalog.md) keeps a job across tenants in the
+  catalog.
 - **Replaying open runs before a deployment** is designed, not tried.
 - **The numbers** (attempts, delays, retention, limits) are proposals.
 - **The published comparison is out of date.** [Execution semantics](capabilities/scheduling/semantics.mdx) calls

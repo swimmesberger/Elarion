@@ -2,7 +2,7 @@
 type: Specification
 title: "Spec 0069: schedules and node timers"
 description: "[Schedule] on a job's handler enqueues the job by the clock, once per cluster, with one catch-up run after a downtime and pause, resume and run-now for operators; [NodeTimer] on a method repeats the work of one process in memory on every node; both replace [ScheduledJob]."
-generated: { by: claude-code/claude-fable-5-2, at: 2026-12-17T16:00:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-17T10:10:00Z }
 status: stable
 ---
 # Spec 0069: schedules and node timers
@@ -39,10 +39,18 @@ public ValueTask RefreshAsync(CancellationToken ct) { … }
 - Given a job scheduled every day, when the application is deployed three times that day, then it still runs once a
   day.
 
+### Renaming a job keeps its schedule (P1)
+
+- Given a paused schedule, when its job is renamed and lists the former name, then it stays paused after the deployment.
+- Given a job scheduled every day that ran an hour ago, when it is renamed, then it runs again tomorrow and not at once.
+- Given a rolling deployment that renames a job, when its time comes while nodes with both names run, then it runs once.
+
 ### Runs of one schedule do not pile up (P1)
 
 - Given a job scheduled every minute whose run takes three minutes, then no two runs overlap, and one starts when the
   one before it ends.
+- Given a run that still waits because no worker had room, when the next time comes, then no second run is added, and
+  none follows when the waiting one has run.
 - Given a scheduled run in progress, when someone enqueues the job by hand, then the second run waits for the first.
 - Given a run that waits for its retry, when the next one is due, then the waiting one ends as failed and the next one
   starts.
@@ -110,14 +118,15 @@ public ValueTask RefreshAsync(CancellationToken ct) { … }
 ### Overlap
 
 - **FR-013**: A scheduled job without a `[JobKey]` MUST NOT run twice at the same time, however its runs were enqueued.
-- **FR-014**: At most one run of a schedule MUST wait, and an occurrence that comes due meanwhile MUST NOT add another.
+- **FR-014**: At most one run of a schedule MUST wait. An occurrence that comes due meanwhile MUST NOT add another, then
+  or later: the waiting run covers it.
 - **FR-015**: An occurrence that comes due while the one before it waits for a retry MUST end that one as failed and
   take its place.
 
 ### Reading and operating
 
-- **FR-016**: `IJobContext.PlannedFor` MUST answer the planned time of a scheduled run, for a catch-up run the last one
-  missed, and nothing for a job enqueued otherwise.
+- **FR-016**: `IJobContext.PlannedFor` MUST answer the planned time of a scheduled run, for a run that covers several
+  occurrences the latest of them, and nothing for a job enqueued otherwise.
 - **FR-017**: `ISchedules` MUST list the schedules with their definition, next time, last time, last job and pause.
 - **FR-018**: `ISchedules.PauseAsync(name, note)` MUST stop new runs on every node until `ResumeAsync(name)`, and MUST
   leave a run in progress alone.
@@ -155,13 +164,20 @@ public ValueTask RefreshAsync(CancellationToken ct) { … }
 
 - **FR-033**: The published documentation MUST have one page on when to use a job, a schedule, a node timer, work
   after the commit and an integration event, and on a workflow once workflows ship, with the questions that decide,
-  examples, and the signs of a wrong choice.
+  examples, the signs of a wrong choice, and a pattern for each common case that names the mistake it avoids.
 - **FR-034**: The pages on jobs, schedules, node timers and after-commit work, the attribute reference and the
   `elarion` skill MUST link that page before their first example.
 - **FR-035**: The API documentation of `[Schedule]` and `[NodeTimer]` MUST each say on how many nodes the work runs,
   whether a run survives a crash, and which attribute serves the other case.
 - **FR-036**: `ELJOB011` MUST point to `[Schedule]` when the value is a cron expression, and `ELJOB009` MUST point to
   `[NodeTimer]` and to enqueueing a job when the interval is too short.
+
+### Renaming
+
+- **FR-037**: A schedule MUST keep its pause, its note and the time it was last handled when its job is renamed and
+  lists the former name in `Aliases`, also after the former name is removed from the list later.
+- **FR-038**: While nodes with the former and the new name run together, an occurrence MUST enqueue the job once, and a
+  pause MUST hold on all of them.
 
 ## Success criteria
 
@@ -181,7 +197,8 @@ public ValueTask RefreshAsync(CancellationToken ct) { … }
 - Several schedules on one job, and a schedule that passes arguments.
 - A random offset, an end date, a limited number of runs, backfilling a past range, and pausing after a failure.
 - A schedule on a workflow: it follows with workflows, by the same rules.
-- Durable recurring work outside the tenants in a host with a store per tenant.
+- Recurring work for the whole application in a host with a store per tenant:
+  [spec 0070](0070-jobs-across-tenants.md).
 - Operations, commands and pages for schedules; they come with those for jobs.
 - A replacement for a `[ScheduledJob]` that runs once after the start: a hosted service does that.
 
