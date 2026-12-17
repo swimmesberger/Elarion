@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Threading.Channels;
 using Elarion.Abstractions.Idempotency;
@@ -22,11 +23,22 @@ namespace Elarion.Messaging.InMemory;
 /// EF Core transactional outbox for at-least-once guarantees.
 /// </remarks>
 internal sealed class EventDispatchPump : BackgroundService {
+    // The pump whose delivery flow the current code runs in, if any: set once in ExecuteAsync.
+    private static readonly AsyncLocal<EventDispatchPump?> OwnFlow = new();
+
     private readonly EventSubscriptionRegistry _registry;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly EventBusOptions _options;
     private readonly ILogger<EventDispatchPump> _logger;
     private readonly Channel<EventEnvelope> _channel;
+
+    // What a consumer handed over while the channel was full; only the pump reads it.
+    private readonly ConcurrentQueue<EventEnvelope> _overflow = new();
+
+    // Cancelled once stopping is requested: a hand-over waits for room only while a reader is there to make it. Never
+    // disposed: it has no timer, and a late hand-over may still read its token.
+    private readonly CancellationTokenSource _stopped = new();
+    private volatile bool _reading;
 
     public EventDispatchPump(
         EventSubscriptionRegistry registry,
@@ -45,56 +57,137 @@ internal sealed class EventDispatchPump : BackgroundService {
             });
     }
 
+    /// <summary>
+    /// Hands over an envelope published outside any transaction. The caller's token is honoured: the event is accepted
+    /// only when this returns, so a cancelled caller sees the failure. See <see cref="HandOverAsync"/> for the wait.
+    /// </summary>
     public ValueTask EnqueueAsync(EventEnvelope envelope, CancellationToken ct) {
-        if (!_options.Enabled) return ValueTask.CompletedTask;
-
-        return _channel.Writer.WriteAsync(envelope, ct);
+        return HandOverAsync(envelope, "published outside a transaction", ct);
     }
 
     /// <summary>
-    /// Enqueues an envelope from a <b>synchronous</b> commit/save interceptor path, where the channel is bounded
-    /// with <see cref="BoundedChannelFullMode.Wait"/> and an <c>await</c> is not available.
+    /// Hands over an envelope whose transaction has <b>committed</b>. The caller's token is deliberately not taken: the
+    /// writes are durable, so a client that cancels now (a disconnect right after the commit) must not lose the event.
+    /// See <see cref="HandOverAsync"/> for the wait.
+    /// </summary>
+    public ValueTask EnqueueCommittedAsync(EventEnvelope envelope) {
+        return HandOverAsync(envelope, "after its transaction committed", CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Enqueues an envelope from a <b>synchronous</b> commit interceptor path, where an <c>await</c> is not available.
     /// </summary>
     /// <remarks>
-    /// Blocking a synchronous <c>SaveChanges</c>/commit thread on <c>WriteAsync(...).GetResult()</c> when the
-    /// channel is full stalls the caller indefinitely with no cancellation. The deliberate policy here is
-    /// <b>try-then-drop-with-Error-log</b>: attempt a non-blocking <see cref="ChannelWriter{T}.TryWrite"/> and, if
-    /// the channel is momentarily full, drop the event and log an Error naming it rather than deadlocking the
-    /// commit thread. The in-memory tier is explicitly best-effort (undelivered-on-crash by design), so a rare
-    /// drop under sustained back-pressure is preferable to blocking; hosts needing at-least-once use the outbox.
-    /// The async interceptor path (<see cref="EnqueueAsync"/>) still applies back-pressure via <c>WriteAsync</c>.
+    /// Blocking a synchronous commit thread on a full channel would stall it with no way out, so the policy here is
+    /// <b>try, then overflow or drop</b>: a non-blocking <see cref="ChannelWriter{T}.TryWrite"/>; when the channel is
+    /// full, the pump's own flow (a consumer) puts the event in the overflow the pump drains, and any other caller drops
+    /// it with an Error log naming it. The async paths (<see cref="EnqueueAsync"/>, <see cref="EnqueueCommittedAsync"/>)
+    /// wait for room instead, within the bounds <see cref="HandOverAsync"/> sets.
     /// </remarks>
     public void EnqueueSynchronously(EventEnvelope envelope) {
-        if (!_options.Enabled) return;
+        if (!_options.Enabled || _channel.Writer.TryWrite(envelope)) return;
 
-        if (_channel.Writer.TryWrite(envelope)) return;
+        if (InOwnFlow) {
+            _overflow.Enqueue(envelope);
+            return;
+        }
 
-        _logger.LogError(
-            "Dropped integration event '{Event}' from a synchronous commit: the delivery channel was full "
-            + "(capacity {Capacity}). Increase EventBus:DeliveryChannelCapacity, publish from an async "
-            + "SaveChangesAsync/commit path, or use the transactional outbox for durable delivery.",
-            envelope.EventType,
-            _options.DeliveryChannelCapacity);
+        LogDropped(envelope, "from a synchronous commit", "the delivery channel was full");
+    }
+
+    /// <summary>
+    /// Puts an envelope in the channel, waiting for room only where waiting can end.
+    /// </summary>
+    /// <remarks>
+    /// <list type="bullet">
+    /// <item>The pump's own flow (a consumer, or anything it awaits) never waits: the pump is the channel's only reader
+    /// and is waiting for that consumer, so the wait would never end. Such an event goes to an unbounded overflow that
+    /// the pump drains after the envelope it is delivering, so nothing a consumer commits is lost. The overflow grows only
+    /// with what consumers publish while the channel is full.</item>
+    /// <item>Any other caller waits while the pump reads, for at most <see cref="EventBusOptions.DeliveryChannelWaitTimeout"/>:
+    /// the pump makes room one consumer at a time, so a longer wait means a consumer is stuck, and a request must not
+    /// hang behind it. Once stopping is requested the wait ends at once. An event the pump cannot take in time is
+    /// dropped with an Error log naming it.</item>
+    /// <item>The caller's token, when it has one (a publish outside a transaction), ends the wait with an
+    /// <see cref="OperationCanceledException"/>.</item>
+    /// </list>
+    /// </remarks>
+    private async ValueTask HandOverAsync(EventEnvelope envelope, string when, CancellationToken ct) {
+        if (!_options.Enabled || _channel.Writer.TryWrite(envelope)) return;
+
+        if (InOwnFlow) {
+            _overflow.Enqueue(envelope);
+            return;
+        }
+
+        if (!_reading) {
+            LogDropped(envelope, when, "the delivery channel was full and the delivery pump is not running");
+            return;
+        }
+
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct, _stopped.Token);
+        if (_options.DeliveryChannelWaitTimeout != Timeout.InfiniteTimeSpan)
+            wait.CancelAfter(_options.DeliveryChannelWaitTimeout < TimeSpan.Zero
+                ? TimeSpan.Zero
+                : _options.DeliveryChannelWaitTimeout);
+        try {
+            await _channel.Writer.WriteAsync(envelope, wait.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) {
+            LogDropped(envelope, when, _stopped.IsCancellationRequested
+                ? "the delivery channel was full and the delivery pump is stopping"
+                : $"the delivery channel stayed full for {_options.DeliveryChannelWaitTimeout}");
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         if (!_options.Enabled) return;
 
+        // Marks this flow, and every consumer it awaits, as the pump's own: a hand-over from it never waits (an
+        // async method's change to an AsyncLocal does not reach its caller, so the host's flow is unaffected).
+        OwnFlow.Value = this;
+        _reading = true;
+        // Stopping releases every waiting hand-over at once, even while a consumer still runs.
+        await using var stopping = stoppingToken.Register(static state => ((EventDispatchPump)state!).StopReading(), this)
+            .ConfigureAwait(false);
         try {
-            await foreach (var envelope in _channel.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
+            await foreach (var envelope in _channel.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false)) {
                 await ProcessAsync(envelope, stoppingToken).ConfigureAwait(false);
+                while (_overflow.TryDequeue(out var overflowed))
+                    await ProcessAsync(overflowed, stoppingToken).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) {
-            // Expected on shutdown; drain whatever was already flushed below.
+            // Expected on shutdown; drain whatever was already handed over below.
+        }
+        finally {
+            StopReading();
         }
 
         await DrainAsync().ConfigureAwait(false);
     }
 
+    private bool InOwnFlow => ReferenceEquals(OwnFlow.Value, this);
+
+    private void StopReading() {
+        _reading = false;
+        _stopped.Cancel();
+    }
+
+    private void LogDropped(EventEnvelope envelope, string when, string reason) {
+        _logger.LogError(
+            "Dropped integration event '{Event}' {When}: {Reason} (capacity {Capacity}). Increase "
+            + "EventBus:DeliveryChannelCapacity, or use the transactional outbox for durable delivery.",
+            envelope.EventType,
+            when,
+            reason,
+            _options.DeliveryChannelCapacity);
+    }
+
     private async ValueTask DrainAsync() {
-        // Deliberate CancellationToken.None: a graceful shutdown drains events already flushed
-        // after a successful commit. The in-memory tier makes no durability promise on crash.
-        while (_channel.Reader.TryRead(out var envelope))
+        // Deliberate CancellationToken.None: a graceful shutdown drains events already handed over after a successful
+        // commit, and what their consumers put in the overflow. The in-memory tier makes no durability promise on crash.
+        while (_channel.Reader.TryRead(out var envelope) || _overflow.TryDequeue(out envelope))
             await ProcessAsync(envelope, CancellationToken.None).ConfigureAwait(false);
     }
 

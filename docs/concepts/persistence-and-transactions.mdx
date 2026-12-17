@@ -500,7 +500,7 @@ afresh.
 | **Idempotency and the inbox** (`Elarion.Idempotency.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` on the session | Yes — the key commits with the command |
 | **Blob store** (`Elarion.Blobs.PostgreSql`) | metadata via SQL on the session; `bytea` content streamed via raw Npgsql on the session's connection and transaction | Yes — metadata + content together |
 | **Domain events** (`IDomainEventBus`) | dispatched inline in your scope | Yes — runs inside your transaction |
-| **Integration events** (in-memory) | buffered, flushed by EF interceptors **after commit**, discarded on rollback | Commit-gated (see below) |
+| **Integration events** (in-memory) | a session participant: held while the transaction is open, delivered **after commit**, dropped on rollback; at once outside a transaction | Commit-gated (see below) |
 | **Outbox delivery** (`OutboxDeliveryService`) | runs on its own scope **after** commit | No — by design, post-commit |
 | **Row and advisory locks** (a find by key with a `RowLockMode`, `LockRowAsync`, `AdvisoryLockAsync`) | on PostgreSQL a row-lock clause or `pg_advisory_xact_lock` on the session or the injected context; on SQLite the write transaction itself; refused outside a transaction | Yes — held until your transaction ends ([Coordination](/docs/capabilities/coordination#row-and-advisory-locks)) |
 
@@ -520,19 +520,28 @@ Two things intentionally run **after** your transaction commits rather than insi
   delivery failure never fails your command.
 
 <Callout type="info">
-  The **in-memory** integration tier is commit-gated by EF Core interceptors that
-  `AddElarionInMemoryEventBus<TContext>()` attaches to your context automatically — so registering the context on the
-  session is all you write. The interceptors observe the session's commit through the context:
+  The **in-memory** integration tier takes part in the SQL session's transaction itself, as the settings change
+  notification does. On a host with a database, an event published in a unit of work is delivered after the session
+  commits, whether or not an EF Core context is on the session. A rollback drops it, and so does a rollback to a
+  savepoint taken before it, including a nested unit of work that rolls back:
 
   ```csharp
-  builder.Services.AddElarionInMemoryEventBus<AppDbContext>();
-  builder.AddElarion(elarion => elarion
-      .UsePostgreSql(connectionString)
-      .UseDbContext<AppDbContext>((options, connection) => options.UseNpgsql(connection)));
+  builder.Services.AddElarionInMemoryEventBus();
+  builder.AddElarion(elarion => elarion.UseSqlite(connectionString));
   ```
 
-  The durable [outbox](/docs/capabilities/events/backends) tier commit-gates
-  through its own `SaveChanges` interceptor instead.
+  An event published **outside** a transaction is delivered at once, because the writes before it have committed. The
+  outbox does the same: it writes its row at once. A host on `UseInMemory()` has no transaction to wait for, so its
+  events are always delivered at once.
+
+  A context that is **not** on the session (`AddDbContext`) runs transactions the session never sees. Its events wait
+  for its own commit only when the context carries the package's interceptor
+  (`AddElarionInMemoryEventBus<TContext>()`); without it, they are delivered at once. See
+  [Event backends](/docs/capabilities/events/backends#in-memory-integration-bus) and
+  [ADR-0223](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0223-the-in-memory-integration-bus-takes-part-in-the-sql-session.md).
+
+  The durable [outbox](/docs/capabilities/events/backends) tier needs no buffer: it writes its row on the session, in
+  your transaction.
 </Callout>
 
 ## Data that attaches to many kinds of records

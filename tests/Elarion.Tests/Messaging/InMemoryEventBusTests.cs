@@ -78,7 +78,7 @@ public sealed class InMemoryEventBusTests {
     }
 
     [Fact]
-    public async Task IntegrationEvent_IsDeliveredOnlyAfterFlush() {
+    public async Task IntegrationEvent_InATransaction_IsDeliveredOnlyAfterItCommits() {
         using var cts = new CancellationTokenSource(WaitTimeout);
         await using var provider = BuildProvider(
             Subscriber(typeof(SampleIntegrationEvent), 0, "integration"));
@@ -91,10 +91,11 @@ public sealed class InMemoryEventBusTests {
             var bus = scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>();
             var dispatch = scope.ServiceProvider.GetRequiredService<EventDispatchScope>();
 
+            dispatch.ContextTransactionStarted();
             await bus.PublishAsync(new SampleIntegrationEvent("y"), cts.Token);
             recorder.Items.Should().BeEmpty();
 
-            await dispatch.FlushAsync(cts.Token);
+            await dispatch.ContextTransactionCommittedAsync();
         }
 
         await recorder.WaitForAsync(1, cts.Token);
@@ -128,9 +129,7 @@ public sealed class InMemoryEventBusTests {
 
         using (var scope = provider.CreateScope()) {
             var bus = scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>();
-            var dispatch = scope.ServiceProvider.GetRequiredService<EventDispatchScope>();
             await bus.PublishAsync(new SampleIntegrationEvent("y"), cts.Token);
-            await dispatch.FlushAsync(cts.Token);
         }
 
         await provider.GetRequiredService<EventRecorder>().WaitForAsync(1, cts.Token);
@@ -181,7 +180,6 @@ public sealed class InMemoryEventBusTests {
             };
             await scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>()
                 .PublishAsync(new SampleIntegrationEvent("t"), cts.Token);
-            await scope.ServiceProvider.GetRequiredService<EventDispatchScope>().FlushAsync(cts.Token);
         }
 
         await provider.GetRequiredService<EventRecorder>().WaitForAsync(1, cts.Token);
@@ -199,12 +197,11 @@ public sealed class InMemoryEventBusTests {
 
         using (var scope = provider.CreateScope()) {
             var dispatch = scope.ServiceProvider.GetRequiredService<EventDispatchScope>();
-            dispatch.Add(new EventEnvelope(
+            await dispatch.PublishAsync(new EventEnvelope(
                 new SampleIntegrationEvent("x"), typeof(SampleIntegrationEvent),
                 new EventContext<SampleIntegrationEvent>(
                     new SampleIntegrationEvent("x"), Guid.CreateVersion7(), EventPlane.Integration, Guid.CreateVersion7()),
-                TenantId: "acme"));
-            await dispatch.FlushAsync(cts.Token);
+                TenantId: "acme"), cts.Token);
         }
 
         await provider.GetRequiredService<EventRecorder>().WaitForAsync(1, cts.Token);
@@ -238,7 +235,7 @@ public sealed class InMemoryEventBusTests {
     }
 
     [Fact]
-    public async Task IntegrationEvent_DiscardDropsBufferedEvents() {
+    public async Task IntegrationEvent_InATransactionThatRollsBack_IsDropped() {
         using var cts = new CancellationTokenSource(WaitTimeout);
         await using var provider = BuildProvider(
             Subscriber(typeof(SampleIntegrationEvent), 0, "integration"));
@@ -250,9 +247,9 @@ public sealed class InMemoryEventBusTests {
             var bus = scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>();
             var dispatch = scope.ServiceProvider.GetRequiredService<EventDispatchScope>();
 
+            dispatch.ContextTransactionStarted();
             await bus.PublishAsync(new SampleIntegrationEvent("y"), cts.Token);
-            dispatch.Discard();
-            await dispatch.FlushAsync(cts.Token);
+            dispatch.ContextTransactionRolledBack();
         }
 
         await Task.Delay(100, cts.Token);
@@ -307,8 +304,8 @@ public sealed class InMemoryEventBusTests {
         foreach (var descriptor in descriptors) services.AddSingleton(descriptor);
 
         configure(services);
-        // These tests drive FlushAsync/Discard by hand (no database), so they use the low-level building blocks
-        // rather than the TContext overload that auto-attaches the commit-gating interceptors.
+        // No database: a test that needs a transaction reports one to the buffer by hand, as the EF Core interceptor
+        // would, so these use the registration without a context to attach the interceptor to.
         services.AddElarionDomainEventBus();
         services.AddElarionInMemoryIntegrationEventBus();
         return services.BuildServiceProvider();

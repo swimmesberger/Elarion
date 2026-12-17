@@ -18,9 +18,9 @@ outbox**, which writes on the SQL session with or without EF Core. (For the plan
 | | In-memory (`Elarion.Messaging.InMemory`) | Transactional outbox (`Elarion.Messaging.Outbox`) |
 | --- | --- | --- |
 | Durability | best-effort; flushed-but-undelivered events are **lost on crash** | **at-least-once**; survives restarts |
-| How it captures | a per-scope buffer flushed after commit | one immutable envelope per distinct target role in the **same transaction** as your data |
+| How it captures | a per-scope buffer flushed after the unit of work commits (at once outside one) | one immutable envelope per distinct target role in the **same transaction** as your data |
 | Delivery | a hosted channel pump (`EventDispatchPump`) | a hosted worker that polls, leases, dispatches, retries (`OutboxDeliveryService`) |
-| Database | needs interceptors on your `DbContext` (registered for you) | PostgreSQL on the SQL session, with or without EF Core; its table comes from the migration plan |
+| Database | none of its own: it follows the SQL session's transaction, with or without EF Core | PostgreSQL on the SQL session, with or without EF Core; its table comes from the migration plan |
 | Use when | events are advisory and loss is acceptable | events drive real side effects that must happen |
 
 Both deliver **at-least-once and unordered** to consumers. Handler-form consumers are deduped by the
@@ -30,44 +30,70 @@ writes); method-form and opted-out consumers must absorb duplicates themselves �
 
 ## In-memory integration bus
 
-Register the in-memory tier with `AddElarionInMemoryEventBus<TContext>()` from `Elarion.Messaging.InMemory`. This wires the
-domain plane (`AddElarionDomainEventBus`) **plus** the in-memory integration plane, whose after-commit
-delivery is commit-gated by the database transaction without a hand-written decorator: the package's EF
-Core interceptors are attached to `TContext` automatically and flush buffered events after the `DbContext`
-commits and discard them on rollback.
+Register the in-memory tier with `AddElarionInMemoryEventBus()` from `Elarion.Messaging.InMemory`. It wires the
+domain plane (`AddElarionDomainEventBus`) **and** the in-memory integration plane. You write no decorator: the integration
+plane follows the unit of work it is published in.
 
 ```csharp title="Program.cs"
-builder.Services.AddElarionInMemoryEventBus<BillingDbContext>();   // domain plane + in-memory integration plane (interceptors included)
+builder.Services.AddElarionInMemoryEventBus();   // domain plane + in-memory integration plane
+builder.AddElarion(elarion => elarion.UseSqlite(connectionString));
 ```
 
-`InMemoryIntegrationEventBus.PublishAsync` buffers each event into a per-scope `EventDispatchScope`; the
-`EventDispatchSaveChangesInterceptor`/`EventDispatchTransactionInterceptor` flush that buffer to the hosted
-`EventDispatchPump` after commit (and discard it on rollback). The pump drains a bounded channel and
-dispatches each event on an isolated scope.
+`InMemoryIntegrationEventBus.PublishAsync` records each event in a per-scope `EventDispatchScope`, and the hosted
+`EventDispatchPump` dispatches it on a scope of its own. When it is delivered depends on where it was published:
 
-The publisher's tenant travels with the event: when the publishing scope is inside a tenant
-([`ITenantContext`](/docs/capabilities/multi-tenancy)), the consumers' scope enters the same tenant, so under a
-[store per tenant](/docs/capabilities/tenant-stores) a consumer reads and writes the store the event was published in,
-as the outbox's delivery does. A system scope is not carried: an event published across every tenant reaches consumers
-without a tenant.
+| Published | Delivered |
+| --- | --- |
+| inside a unit of work on the [SQL session](/docs/concepts/persistence-and-transactions), with or without an EF Core context on the session | after the session commits; never on rollback |
+| after a savepoint, or in a nested unit of work, that is rolled back | never; events published before the savepoint still go when the transaction commits |
+| outside any transaction | **at once**: the writes before it have committed. The outbox does the same, since it writes its row at once |
+| inside a transaction an EF Core context runs itself, off the session (`AddDbContext`, or `Database.BeginTransaction`) | after that transaction commits, when the context has the package's interceptor (below); never on rollback |
+| on a host without a database (`UseInMemory()`) | at once: that unit of work commits and rolls back nothing |
 
-A configuration overload reads the `EventBus` section — `EventBus:Enabled` (default `true`) and
-`EventBus:DeliveryChannelCapacity` (default `1024`, the back-pressure bound on flushed-but-undelivered
-events) — and throws on a non-boolean/non-integer value:
+The buffer takes part in the session's transaction itself, like the settings change notification. A context enlisted
+in the session (`UseDbContext`, `AddElarionDbContext`) needs nothing more, and its events are delivered once.
+
+A context that runs transactions of its own, off the session, needs the package's EF Core transaction interceptor.
+`AddElarionInMemoryEventBus<TContext>()` attaches it to `TContext` for you:
+
+```csharp title="Program.cs"
+builder.Services.AddElarionInMemoryEventBus<ReportingDbContext>();   // plus the interceptor on ReportingDbContext
+```
+
+A publish followed by a `SaveChanges` with no transaction around them does not wait for the save: the event is
+outside a transaction, so it is delivered at once. Publish inside a unit of work (a command, by default) to deliver the
+event with the writes or not at all.
+
+The publisher's tenant travels with the event. When the publishing scope is inside a tenant
+([`ITenantContext`](/docs/capabilities/multi-tenancy)), the consumers' scope enters the same tenant. Under a
+[store per tenant](/docs/capabilities/tenant-stores), a consumer therefore reads and writes the store the event was
+published in, as the outbox's delivery does. A system scope is not carried: an event published across every tenant
+reaches consumers without a tenant.
+
+A configuration overload reads the `EventBus` section and throws on a value that is not a boolean, an integer or a time
+span:
+
+- `EventBus:Enabled` (default `true`)
+- `EventBus:DeliveryChannelCapacity` (default `1024`): the back-pressure bound on events handed to the pump but not yet
+  delivered
+- `EventBus:DeliveryChannelWaitTimeout` (default `00:00:05`): how long a publish or a commit waits for room in a full
+  channel before the event is dropped with an Error log. A consumer's own publish never waits: it would wait for the
+  pump that runs it, so its event goes to an overflow the pump delivers next
 
 ```csharp
-builder.Services.AddElarionInMemoryEventBus<BillingDbContext>(builder.Configuration);
+builder.Services.AddElarionInMemoryEventBus(builder.Configuration);
 ```
 
 If you only need the integration tier (the domain plane is already wired elsewhere), call
-`AddElarionInMemoryIntegrationEventBus<TContext>()` directly; it registers `IIntegrationEventBus`, the scope buffer, the
-pump, and the two interceptors, sharing the same `EventSubscriptionRegistry`.
+`AddElarionInMemoryIntegrationEventBus()` directly. It registers `IIntegrationEventBus`, the scope buffer, the pump and
+the interceptor, sharing the same `EventSubscriptionRegistry`. Its `<TContext>` overload also attaches the interceptor.
 
 <Callout type="warn">
-  The interceptors are resolved per scope by the context's options, so the in-memory integration tier needs an EF
-  Core context registered with `UseDbContext` (or `AddDbContext`); on the session they observe the session's
-  commit through the context. Events flushed but not yet delivered when the process exits are
-  **lost** — reach for the outbox when that is unacceptable.
+  Events handed to the pump but not yet delivered when the process exits are **lost**. Events still held by a
+  transaction that never committed are dropped, and the scope logs a warning naming them. Once a transaction has
+  committed, the caller cancelling does not stop its events. If the channel is full, a commit waits for room at most
+  `DeliveryChannelWaitTimeout`, and not at all once the host starts stopping. An event that does not fit in that time
+  is dropped with an Error log naming it. Use the outbox when loss is unacceptable.
 </Callout>
 
 ## Transactional outbox

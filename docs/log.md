@@ -1,5 +1,10 @@
 # Update log
 
+## 2026-12-17
+
+* **Decision**: accepted [ADR-0223](decisions/0223-the-in-memory-integration-bus-takes-part-in-the-sql-session.md), implemented in the same change; it now names the known limit of the overflow.
+* **Creation**: [ADR-0223](decisions/0223-the-in-memory-integration-bus-takes-part-in-the-sql-session.md), the in-memory integration bus taking part in the SQL session, after events published on a host without an EF Core context were found to be dropped although the unit of work committed.
+
 ## 2026-12-16
 
 * **Update**: accepted [ADR-0214](decisions/0214-a-module-is-one-folder-with-its-backend-and-its-ui-package-at-every-stage.md), [ADR-0215](decisions/0215-a-packaged-module-carries-its-ui-package-in-its-nuget-package.md) and [ADR-0216](decisions/0216-the-application-places-modules-contributions.md); the [glossary](../GLOSSARY.md) entries that cite them no longer say proposed

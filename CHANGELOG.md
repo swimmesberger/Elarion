@@ -1160,6 +1160,14 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: an in-memory integration event published outside a transaction is delivered at once**
+  (`Elarion.Messaging.InMemory`, ADR-0223). This is what the outbox does when it writes its row at once. Until now such an event waited for the next
+  autocommitted `SaveChanges` of an EF Core context and was dropped if the save failed or never came. Publish inside a
+  unit of work (a command, by default) to deliver an event with its writes or not at all. A transaction an EF Core
+  context runs itself, off the session, still holds its events until it commits, when the context carries the
+  interceptor (`AddElarionInMemoryEventBus<TContext>()`). The `SaveChanges` interceptor is gone, and the transaction
+  interceptor remains. New `AddElarionInMemoryEventBus()` overloads register both planes without naming a context, which
+  a context on the session does not need.
 - **BREAKING: the SQL tier's permission gates decide by the host's grants** (`Elarion.Abstractions`, `Elarion`,
   `Elarion.EntityFrameworkCore.Generators`, `Elarion.EntityFrameworkCore.Identity`, ADR-0217, spec 0064 FR-013 and
   FR-014). `QueryAuthorizers.WhenPermission` and `[ResourceFilter].BypassPermission` read only the permission claim, so
@@ -1774,6 +1782,28 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **The in-memory integration bus delivers on a host without EF Core** (`Elarion.Messaging.InMemory`, ADR-0223). Only
+  the EF Core interceptors ever flushed its buffer. A unit of work that committed on the SQL session without an EF Core
+  context, or on `UseInMemory()`, therefore dropped every event it published, with the warning "no transaction committed
+  in this scope". The buffer now takes part in the session's transaction: a commit delivers, a rollback drops, and a
+  rollback to a savepoint (a nested unit of work that rolls back) drops only the events published after the savepoint.
+  A context enlisted in the session still delivers each event once. Without a database (`UseInMemory()`) an event is
+  delivered at once. The package now references `Elarion.Sql`.
+- **A cancellation right after a commit no longer loses the in-memory integration events of that commit**
+  (`Elarion.Messaging.InMemory`, ADR-0223). The hand-over to the delivery pump took the caller's token, on the EF Core
+  path as well. A client that disconnected the moment its transaction committed therefore made the commit throw
+  `TaskCanceledException`, with the rows committed and the event never delivered. The hand-over after a commit now
+  ignores the caller's token. A publish outside a transaction still honours it.
+- **A consumer that publishes into a full delivery channel no longer stops in-memory delivery**
+  (`Elarion.Messaging.InMemory`, ADR-0223). The pump is the channel's only reader and awaits each consumer, so a
+  consumer that waited for room waited for itself. Every later event stalled until a restart, and stopping the host
+  waited for its shutdown timeout. Such an event now goes to an overflow the pump drains, so nothing a consumer
+  commits is lost.
+
+  Any other publish or commit waits for room at most the new `EventBusOptions.DeliveryChannelWaitTimeout` (default
+  5 seconds, `EventBus:DeliveryChannelWaitTimeout`), so a request no longer hangs behind a stuck consumer. It stops
+  waiting at once when the host starts stopping, even while a consumer still runs. An event that cannot be taken is
+  dropped with an Error log naming it.
 - **A stored failure keeps a declared error** (`Elarion.Abstractions`, `Elarion`, ADR-0210, spec 0038). An idempotent
   command that stores its failures (`StoreFailures`) and failed with a declared error could not store it: the envelope
   is written with the framework's JSON metadata, which knows no module's types, so the write threw
