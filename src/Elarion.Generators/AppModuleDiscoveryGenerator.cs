@@ -149,7 +149,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         bool EmitDefaultServices,
         string? Schema,
         string? Database,
-        EquatableArray<ElarionManifest.DatabasePart> DatabaseParts
+        EquatableArray<ElarionManifest.DatabasePart> DatabaseParts,
+        string? HttpApi = null
     ) {
         /// <summary>Whether the host names the module in <c>[assembly: SwitchableModules]</c>, so configuration can
         /// switch it off; set once the composition is known.</summary>
@@ -166,6 +167,12 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         IReadOnlyList<ElarionManifest.ResourceFilter> UnmatchedResourceFilters
     ) {
         public bool HasHttp => HttpByModule.Count > 0 || UnmatchedHttp.Count > 0;
+
+        /// <summary>The HTTP APIs the composed routes declare (ADR-0233), in ordinal order.</summary>
+        public IReadOnlyList<string> HttpApis { get; } = HttpByModule.Values.SelectMany(static endpoints => endpoints)
+            .Concat(UnmatchedHttp)
+            .Select(static endpoint => endpoint.HttpApi).OfType<string>()
+            .Distinct(StringComparer.Ordinal).OrderBy(static api => api, StringComparer.Ordinal).ToList();
 
         public bool HasResourceFilters => ResourceFiltersByModule.Count > 0 || UnmatchedResourceFilters.Count > 0;
 
@@ -743,8 +750,13 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         var httpByModule = new Dictionary<string, List<HttpEndpointEmission.Model>>(StringComparer.Ordinal);
         var unmatchedHttp = new List<HttpEndpointEmission.Model>();
         var httpSeen = new HashSet<string>(StringComparer.Ordinal);
+        // A route's HTTP API is its handler's, else its module's (ADR-0233), resolved before the duplicate check: two
+        // HTTP APIs may serve one route template under prefixes of their own.
         var httpEntries = httpOwners
             .Where(pair => httpSeen.Add(HttpEndpointKey(pair.Model)))
+            .Select(pair => pair.Model.HttpApi is null && Resolve(pair.Owner) is { HttpApi: { } moduleApi }
+                ? (Model: pair.Model with { HttpApi = moduleApi }, pair.Owner)
+                : pair)
             .ToList();
         httpEntries.Sort(static (a, b) => {
             var byVerb = string.Compare(a.Model.Verb, b.Model.Verb, StringComparison.Ordinal);
@@ -1031,7 +1043,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             emitDefaultServices,
             module.Schema,
             module.Database,
-            module.DatabaseParts);
+            module.DatabaseParts,
+            module.HttpApi);
     }
 
     /// <summary>
@@ -1338,19 +1351,24 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         sb.AppendLine("    {");
         sb.AppendLine(
             $"        var {ElarionEndpointGroup} = global::Microsoft.AspNetCore.Builder.EndpointRouteBuilderExtensions.MapGroup(endpoints, string.Empty);");
+        // The routes of an HTTP API are the host's to map, with MapElarionHttpApi (ADR-0233).
         foreach (var entry in entries)
             EmitModuleEndpointMapping(
                 sb,
                 entry,
-                transport.HttpByModule.ContainsKey(entry.ModuleName),
+                transport.HttpByModule.TryGetValue(entry.ModuleName, out var moduleHttp)
+                && moduleHttp.Any(static endpoint => endpoint.HttpApi is null),
                 contributorsByModule.TryGetValue(entry.ModuleName, out var contributors) ? contributors : []);
 
-        if (transport.UnmatchedHttp.Count > 0)
+        if (transport.UnmatchedHttp.Any(static endpoint => endpoint.HttpApi is null))
             sb.AppendLine($"        {HttpMethodName(UnmatchedModuleName)}({ElarionEndpointGroup});");
 
         sb.AppendLine($"        return {ElarionEndpointGroup};");
         sb.AppendLine("    }");
         sb.AppendLine();
+
+        if (transport.HttpApis.Count > 0)
+            AppendHttpApiMapping(sb, entries, transport, contributorsByModule);
         }
 
         // --- RegisterHandlers (generated [Handler] registration onto the neutral bus, gated) — only when handlers exist ---
@@ -1490,6 +1508,11 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         if (inputs.Features.HasEndpointMap)
             sb.AppendLine(
                 "        global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, new global::Elarion.AspNetCore.ElarionEndpointMap(MapElarionEndpoints));");
+        // The declared HTTP APIs (ADR-0233), before the packages' defaults: the OpenAPI package adds a document for each.
+        if (inputs.Features.HasEndpointMap && transport.HttpApis.Count > 0)
+            sb.AppendLine(
+                "        global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, new global::Elarion.AspNetCore.ElarionHttpApiMap(new string[] { "
+                + string.Join(", ", transport.HttpApis.Select(SourceString)) + " }, MapElarionHttpApi));");
 
         // The modules with an operation on the operation wire, so a web host maps /rpc only when an operation is on it.
         foreach (var module in composition.Modules)
@@ -1862,23 +1885,106 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
     private static void AppendHttpMethod(StringBuilder sb, string moduleName,
         IReadOnlyList<HttpEndpointEmission.Model> endpoints) {
-        sb.AppendLine();
-        sb.AppendLine(
-            $"    /// <summary>Maps the [HttpEndpoint] handlers in the '{moduleName}' module onto <paramref name=\"app\"/>.</summary>");
-        sb.AppendLine(
-            $"    public static global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder {HttpMethodName(moduleName)}(");
-        sb.AppendLine("        this global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder app)");
-        sb.AppendLine("    {");
         // Tag each operation with its owning module so OpenAPI groups them; unmatched endpoints carry no tag.
         var moduleTag = moduleName == UnmatchedModuleName ? null : moduleName;
-        for (var i = 0; i < endpoints.Count; i++)
-            HttpEndpointEmission.AppendRegistration(sb, endpoints[i], "        ", "app", moduleTag, i);
-        sb.AppendLine("        return app;");
-        sb.AppendLine("    }");
+        var ownRoutes = endpoints.Where(static endpoint => endpoint.HttpApi is null).ToList();
+        if (ownRoutes.Count > 0) {
+            sb.AppendLine();
+            sb.AppendLine(
+                $"    /// <summary>Maps the [HttpEndpoint] handlers in the '{moduleName}' module that belong to no HTTP API onto <paramref name=\"app\"/>.</summary>");
+            sb.AppendLine(
+                $"    public static global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder {HttpMethodName(moduleName)}(");
+            sb.AppendLine("        this global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder app)");
+            sb.AppendLine("    {");
+            for (var i = 0; i < ownRoutes.Count; i++)
+                HttpEndpointEmission.AppendRegistration(sb, ownRoutes[i], "        ", "app", moduleTag, i);
+            sb.AppendLine("        return app;");
+            sb.AppendLine("    }");
+        }
+
+        // The routes of the module's HTTP APIs (ADR-0233), one block per HTTP API, for MapElarionHttpApi.
+        var apiRoutes = endpoints.Where(static endpoint => endpoint.HttpApi is not null)
+            .GroupBy(static endpoint => endpoint.HttpApi!, StringComparer.Ordinal)
+            .OrderBy(static api => api.Key, StringComparer.Ordinal)
+            .ToList();
+        if (apiRoutes.Count > 0) {
+            sb.AppendLine();
+            sb.AppendLine(
+                $"    /// <summary>Maps the [HttpEndpoint] handlers in the '{moduleName}' module that belong to the HTTP API <paramref name=\"api\"/> onto <paramref name=\"app\"/>.</summary>");
+            sb.AppendLine(
+                $"    internal static void {HttpApiMethodName(moduleName)}(global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder app, string api)");
+            sb.AppendLine("    {");
+            var index = 0;
+            foreach (var api in apiRoutes) {
+                sb.AppendLine($"        if (api == {SourceString(api.Key)})");
+                sb.AppendLine("        {");
+                foreach (var endpoint in api)
+                    HttpEndpointEmission.AppendRegistration(sb, endpoint, "            ", "app", moduleTag, index++);
+                sb.AppendLine("        }");
+            }
+
+            sb.AppendLine("    }");
+        }
 
         // The never-invoked OpenAPI shape methods the registrations above attach as MethodInfo metadata.
         foreach (var endpoint in endpoints)
             HttpEndpointEmission.AppendApiShapeMethod(sb, endpoint);
+    }
+
+    /// <summary>
+    /// Emits <c>MapElarionHttpApi</c> (ADR-0233): for the HTTP API it is given, each module's routes in it, inside the
+    /// module's switch, onto the group its <c>ConfigureEndpointGroup</c> hooks return for the HTTP API's group, and the
+    /// routes of no module.
+    /// </summary>
+    private static void AppendHttpApiMapping(
+        StringBuilder sb,
+        List<ModuleEntry> entries,
+        TransportMaps transport,
+        Dictionary<string, List<ModuleEndpointsEntry>> contributorsByModule) {
+        sb.AppendLine("    /// <summary>Maps the routes of the HTTP API <paramref name=\"api\"/> of every enabled module into <paramref name=\"endpoints\"/>, the group the host maps it under.</summary>");
+        sb.AppendLine("    internal static void MapElarionHttpApi(");
+        sb.AppendLine("        global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints,");
+        sb.AppendLine("        global::Microsoft.Extensions.Configuration.IConfiguration configuration,");
+        sb.AppendLine("        string api)");
+        sb.AppendLine("    {");
+        foreach (var entry in entries) {
+            if (!transport.HttpByModule.TryGetValue(entry.ModuleName, out var endpoints))
+                continue;
+
+            var apis = endpoints.Select(static endpoint => endpoint.HttpApi).OfType<string>()
+                .Distinct(StringComparer.Ordinal).OrderBy(static api => api, StringComparer.Ordinal).ToList();
+            if (apis.Count == 0)
+                continue;
+
+            var groupHooks = new List<string>();
+            if (entry.HasConfigureEndpointGroup)
+                groupHooks.Add(entry.TypeFqn);
+            if (contributorsByModule.TryGetValue(entry.ModuleName, out var contributors))
+                foreach (var contributor in contributors)
+                    if (contributor.HasConfigureEndpointGroup)
+                        groupHooks.Add(contributor.TypeFqn);
+
+            var condition = string.Join(" || ", apis.Select(static api => $"api == {SourceString(api)}"));
+            if (entry.Switchable)
+                condition = $"({condition}) && IsModuleEnabled(configuration, {SourceString(entry.ModuleName)})";
+            sb.AppendLine($"        if ({condition})");
+            sb.AppendLine("        {");
+            var target = "endpoints";
+            if (groupHooks.Count > 0) {
+                target = $"{ModuleMethodNamePart(entry.ModuleName)}Endpoints";
+                sb.AppendLine($"            var {target} = {groupHooks[0]}.ConfigureEndpointGroup(endpoints);");
+                for (var i = 1; i < groupHooks.Count; i++)
+                    sb.AppendLine($"            {target} = {groupHooks[i]}.ConfigureEndpointGroup({target});");
+            }
+
+            sb.AppendLine($"            {HttpApiMethodName(entry.ModuleName)}({target}, api);");
+            sb.AppendLine("        }");
+        }
+
+        if (transport.UnmatchedHttp.Any(static endpoint => endpoint.HttpApi is not null))
+            sb.AppendLine($"        {HttpApiMethodName(UnmatchedModuleName)}(endpoints, api);");
+        sb.AppendLine("    }");
+        sb.AppendLine();
     }
 
     private static void AppendHandlersMethods(StringBuilder sb, List<ModuleEntry> entries, TransportMaps transport) {
@@ -1943,6 +2049,10 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
     private static string HttpMethodName(string moduleName) {
         return $"Map{ModuleMethodNamePart(moduleName)}Http";
+    }
+
+    private static string HttpApiMethodName(string moduleName) {
+        return $"Map{ModuleMethodNamePart(moduleName)}HttpApi";
     }
 
     private static string HandlersMethodName(string moduleName) {

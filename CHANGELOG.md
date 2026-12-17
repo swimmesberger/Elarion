@@ -9,6 +9,17 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **HTTP APIs: a named set of `[HttpEndpoint]` routes the host maps under a prefix of its own** (`Elarion.Abstractions`,
+  `Elarion.AspNetCore`, `Elarion.AspNetCore.OpenApi`, `Elarion.Generators`, ADR-0233, spec 0076). `[HttpApi("public")]`
+  on a module class or a handler puts its routes into the HTTP API `public`; `app.MapElarionHttpApi("public",
+  "/api/v1")` maps them and returns the group for the API's policy, rate limit or CORS, and `MapElarion` no longer maps
+  them. A module's `ConfigureEndpointGroup` hook applies inside the API's group, and the handler pipeline's
+  authorization still runs behind it. A declared HTTP API the host does not map fails the start, as does mapping a name
+  no handler declares. With `Elarion.AspNetCore.OpenApi`, each HTTP API has its own document at `/openapi/{name}.json`
+  and the default document leaves its routes out; a name equal to the default document's fails the start. The exported
+  schema writes the mapped route, so the generated client calls the prefixed URL. New diagnostics `ELHTTP012` (invalid
+  name) and `ELHTTP013` (`[HttpApi]` on a class without routes); `ELHTTP002` now reports a duplicate route within one
+  HTTP API. A host without `[HttpApi]` maps and documents its routes as before.
 - **The OpenAPI document says how each operation authenticates** (`Elarion.AspNetCore.OpenApi`, `Elarion.Abstractions`,
   `Elarion.AspNetCore`, `Elarion.Generators`, `Elarion.AppPasswords.AspNetCore`, `Elarion.AspNetCore.ProxyIdentity`,
   ADR-0238, spec 0075). Each operation gets the security requirement that decides it: `[]` on a route that allows

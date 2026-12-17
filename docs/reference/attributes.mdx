@@ -327,6 +327,21 @@ See [MCP](/docs/capabilities/transports/mcp).
 
 See [The largest request body](/docs/capabilities/transports/http-endpoints#the-largest-request-body).
 
+### `[HttpApi]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** class (an `[AppModule]` class or an `[HttpEndpoint]` handler)
+- **Triggers:** puts the handler's `[HttpEndpoint]` routes, or those of every handler of the module, into the HTTP API of
+  that name: `app.MapElarionHttpApi(name, prefix)` maps them and `app.MapElarion()` does not, and
+  `Elarion.AspNetCore.OpenApi` describes them in a document of their own (ADR-0233). On a handler it wins over its
+  module's. At most one per class, not inherited. A name with another character than a letter, a digit, `-`, `_` or
+  `.` is `ELHTTP012`; on another class it is `ELHTTP013`.
+
+| Constructor | Parameters | Effect |
+| --- | --- | --- |
+| `HttpApiAttribute(string name)` | `name` (required) | Puts the routes into the HTTP API `name`. |
+
+See [HTTP APIs](/docs/capabilities/transports/http-endpoints#http-apis).
+
 ### `[HttpEndpoint]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class

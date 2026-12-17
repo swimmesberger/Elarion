@@ -209,6 +209,48 @@ module owns its group. When a *single* endpoint needs its own conventions, decla
 [`CustomizeEndpoint` hook](#per-endpoint-conventions-the-customizeendpoint-hook) on the handler instead of moving
 it off the generated path.
 
+### HTTP APIs
+
+When part of an application's routes is published to third parties under a prefix of its own, with a policy and a
+document of its own, the handlers or their module declare an **HTTP API** with `[HttpApi("name")]` and the host maps it
+([ADR-0233](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0233-an-http-api-is-a-named-set-of-endpoints-the-host-maps.md)):
+
+```csharp
+[AppModule("Billing")]
+[HttpApi("public")]                       // every [HttpEndpoint] handler of the module
+public static partial class BillingModule;
+
+[HttpEndpoint("products/featured")]
+[HttpApi("public")]                       // one handler of a module without [HttpApi]; wins over its module's
+public sealed class ListFeatured : IHandler<ListFeatured.Query, Result<Product>> { … }
+```
+
+```csharp
+// Program.cs
+app.UseAuthentication();
+app.UseElarion();
+app.UseAuthorization();
+app.MapElarionHttpApi("public", "/api/v1").RequireAuthorization("api");   // GET /api/v1/invoices/7
+app.MapElarion();                                                          // every route of no HTTP API
+```
+
+`MapElarionHttpApi` maps the HTTP API's routes under the prefix and returns the group, so the API's policy, rate limit
+or CORS go on it; `MapElarion` no longer maps them. A module's `ConfigureEndpointGroup` hook receives the API's group
+for the module's routes in it, so a module that returns `root.MapGroup("/billing")` serves `/api/v1/billing/…`. The
+handler pipeline's authorization runs behind the group's policy as on any route, and a module switched off by
+configuration contributes no route.
+
+- A handler belongs to at most one HTTP API. Versions are separate HTTP APIs (`public-v1`, `public-v2`), which may
+  repeat a route template: two HTTP APIs are mapped apart.
+- A name is letters, digits, `-`, `_` and `.` (`ELHTTP012`); `[HttpApi]` on a class that is neither a module nor an
+  `[HttpEndpoint]` handler is `ELHTTP013`.
+- The host maps each declared HTTP API once. One it leaves out fails the start, naming it and `MapElarionHttpApi`; a
+  name no handler declares fails at once.
+- With [`Elarion.AspNetCore.OpenApi`](/docs/capabilities/transports/openapi#a-document-per-http-api), each HTTP API has
+  its own document at `/openapi/{name}.json`, and the default document leaves its routes out.
+- The exported `rpc-schema.json` writes an HTTP-only endpoint's route as the host maps it, prefix included, so the
+  generated client calls `/api/v1/…`.
+
 ### Public handlers stay public
 
 The generator infers exactly one thing about ASP.NET authorization from a handler: a handler marked Elarion's

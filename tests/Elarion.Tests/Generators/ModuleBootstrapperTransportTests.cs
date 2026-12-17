@@ -333,6 +333,121 @@ public sealed class ModuleBootstrapperTransportTests {
             ".WithMetadata(new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { Module = \"Seats\", AllowAnonymous = true })");
     }
 
+    private const string HttpApiSource =
+        """
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Elarion.Abstractions;
+        using Elarion.Abstractions.Modules;
+        using Microsoft.AspNetCore.Builder;
+        using Microsoft.AspNetCore.Routing;
+
+        namespace Sample.Billing {
+            [AppModule("Billing")]
+            [HttpApi("public")]
+            public static class BillingModule {
+                public static IEndpointRouteBuilder ConfigureEndpointGroup(IEndpointRouteBuilder root) => root.MapGroup("/billing");
+            }
+
+            public sealed record Response(int Count);
+
+            [HttpEndpoint("invoices/{id}")]
+            public sealed class GetInvoice : IHandler<GetInvoice.Query, Result<Response>> {
+                public sealed record Query(int Id) : IQuery;
+                public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+            }
+
+            [HttpEndpoint("invoices")]
+            [HttpApi("partner")]
+            public sealed class ListInvoices : IHandler<ListInvoices.Query, Result<Response>> {
+                public sealed record Query : IQuery;
+                public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+            }
+
+            [HttpEndpoint("invoices/import")]
+            [HttpApi("partner")]
+            [RequestLimits(MaxBytes = 1024)]
+            public sealed class ImportInvoices : IHandler<ImportInvoices.Command, Result<Response>> {
+                public sealed record Command(string Csv) : ICommand;
+                public ValueTask<Result<Response>> HandleAsync(Command request, CancellationToken ct) => default;
+            }
+        }
+
+        namespace Sample.Shipping {
+            [AppModule("Shipping")]
+            public static class ShippingModule { }
+
+            public sealed record Response(int Count);
+
+            // The route template of ListInvoices, in no HTTP API: no duplicate, since the two are mapped apart.
+            [HttpEndpoint("invoices")]
+            public sealed class ListShipments : IHandler<ListShipments.Query, Result<Response>> {
+                public sealed record Query : IQuery;
+                public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+            }
+
+            [HttpEndpoint("parcels")]
+            [HttpApi("public")]
+            public sealed class ListParcels : IHandler<ListParcels.Query, Result<Response>> {
+                public sealed record Query : IQuery;
+                public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+            }
+        }
+        """;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Spec0076_TheRoutesOfAnHttpApi_AreMappedByTheHostAndNotByMapElarion(bool referenced) {
+        var generated = referenced
+            ? RunGenerator([CompileToImage(HttpApiSource, "Sample.Contracts")], out var compilation)
+            : RunGenerator(HttpApiSource, [], out compilation);
+        compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+
+        // FR-006: MapElarion maps the routes of no HTTP API only; Billing's routes are all in one.
+        var mapElarion = Method(generated, "RouteGroupBuilder MapElarionEndpoints(");
+        mapElarion.Should().Contain("MapShippingHttp(__elarionEndpoints);");
+        mapElarion.Should().NotContain("Billing");
+        generated.Should().NotContain("MapBillingHttp(");
+
+        // FR-001, FR-002: the module's HTTP API, and the handler's own over it.
+        var billing = Method(generated, "internal static void MapBillingHttpApi(");
+        billing.Should().Contain("if (api == \"partner\")").And.Contain("if (api == \"public\")");
+        billing[billing.IndexOf("\"partner\"", StringComparison.Ordinal)..billing.IndexOf("\"public\"", StringComparison.Ordinal)]
+            .Should().Contain("\"invoices\"").And.Contain("\"invoices/import\"").And.Contain(".LimitElarionRequestBody(1024L)");
+        billing[billing.IndexOf("\"public\"", StringComparison.Ordinal)..].Should().Contain("\"invoices/{id}\"");
+
+        // FR-007: the module's group hook receives the HTTP API's group, inside the module.
+        var mapApi = Method(generated, "internal static void MapElarionHttpApi(");
+        mapApi.Should().Contain("if (api == \"partner\" || api == \"public\")")
+            .And.Contain("var BillingEndpoints = global::Sample.Billing.BillingModule.ConfigureEndpointGroup(endpoints);")
+            .And.Contain("MapBillingHttpApi(BillingEndpoints, api);")
+            .And.Contain("MapShippingHttpApi(endpoints, api);");
+
+        generated.Should().Contain(
+            "new global::Elarion.AspNetCore.ElarionHttpApiMap(new string[] { \"partner\", \"public\" }, MapElarionHttpApi)");
+    }
+
+    [Fact]
+    public void Spec0076_OneRouteTemplateInTwoHttpApis_IsNoDuplicate() {
+        RunGeneratorDiagnostics(HttpApiSource).Should().NotContain(static diagnostic => diagnostic.Id == "ELHTTP002");
+    }
+
+    [Fact]
+    public void Spec0076_FR014_AHostWithoutAnHttpApi_RegistersNoMap() {
+        var generated = RunGenerator(out _);
+
+        generated.Should().NotContain("ElarionHttpApiMap").And.NotContain("HttpApi(");
+    }
+
+    // The text of the generated method whose signature contains `signature`, up to its closing brace.
+    private static string Method(string generated, string signature) {
+        var start = generated.IndexOf(signature, StringComparison.Ordinal);
+        start.Should().BeGreaterThanOrEqualTo(0, $"the bootstrapper declares {signature}");
+        return generated[start..generated.IndexOf("\n    }\n", start, StringComparison.Ordinal)];
+    }
+
     private const string SeatsSource =
         """
         using System.Threading;

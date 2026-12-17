@@ -33,20 +33,26 @@ internal static class CompiledWebApplication {
                     configure(builder);
                     builder.AddElarion(elarion => elarion.UseInMemory());
                     var app = builder.Build();
-                    app.UseElarion();
-                    app.MapGroup("/api").MapElarion();
+                    PIPELINE
                     return app;
                 }
             }
         }
         """;
 
+    /// <summary>The request pipeline of the host unless a test gives its own: the routes under <c>/api</c>.</summary>
+    public const string DefaultPipeline = """app.UseElarion(); app.MapGroup("/api").MapElarion();""";
+
     /// <summary>Compiles <paramref name="moduleSource"/> and the host that composes it, and returns the host's builder.</summary>
-    /// <param name="name">A name unique to the calling test class: the assemblies stay loaded.</param>
+    /// <param name="name">A name unique to the calling test class and pipeline: the assemblies stay loaded.</param>
     /// <param name="moduleSource">The module assembly's source.</param>
-    public static Func<Action<WebApplicationBuilder>, WebApplication> Compile(string name, string moduleSource) {
+    /// <param name="pipeline">The host's statements after <c>builder.Build()</c>, on <c>app</c>.</param>
+    public static Func<Action<WebApplicationBuilder>, WebApplication> Compile(
+        string name, string moduleSource, string pipeline = DefaultPipeline) {
         var (_, image) = CompileAssembly(name + ".Modules", moduleSource, OutputKind.DynamicallyLinkedLibrary, []);
-        var (host, _) = CompileAssembly(name + ".Host", HostSource, OutputKind.ConsoleApplication, [image]);
+        var (host, _) = CompileAssembly(
+            name + ".Host", HostSource.Replace("PIPELINE", pipeline, StringComparison.Ordinal), OutputKind.ConsoleApplication,
+            [image]);
         var build = host.GetType("Compiled.Host.Host")!.GetMethod("Build")!;
         return build.CreateDelegate<Func<Action<WebApplicationBuilder>, WebApplication>>();
     }

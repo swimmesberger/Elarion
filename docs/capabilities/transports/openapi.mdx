@@ -126,6 +126,25 @@ The OpenAPI package makes that contract **discoverable**: for every idempotent o
 
 Non-idempotent operations carry neither, so the document tells a client exactly which calls are safe to retry.
 
+## A document per HTTP API
+
+An application that publishes part of its routes as an [HTTP API](/docs/capabilities/transports/http-endpoints#http-apis)
+gets one document per HTTP API, named after it and served beside the default one: `app.MapElarionHttpApi("public",
+"/api/v1")` gives `/openapi/public.json`, which lists the routes of `public` under `/api/v1` and no other route. The
+default document keeps the routes of no HTTP API and the operation wire, so no route appears in two documents
+([ADR-0233](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0233-an-http-api-is-a-named-set-of-endpoints-the-host-maps.md)).
+
+The configuration given to `UseOpenApi` applies to every document; `options.DocumentName` tells them apart. An HTTP API
+named like the default document (`v1` unless `UseOpenApi(documentName: …)` names it) fails the start, since the two
+would be one document.
+
+```csharp
+builder.AddElarion(elarion => elarion.UseOpenApi(options => options.AddDocumentTransformer((document, context, _) => {
+    document.Info.Title = context.DocumentName == "public" ? "Acme public API" : "Acme";
+    return Task.CompletedTask;
+})));
+```
+
 ## Authentication in the document
 
 Each operation gets the security requirement that decides who may call it
