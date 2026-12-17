@@ -21,6 +21,8 @@
     <!-- The job store provides the completion seam the generated pipeline calls (ADR-0221). -->
     <InternalsVisibleTo Include="Elarion.Jobs"/>
     <InternalsVisibleTo Include="Elarion.Messaging.InMemory"/>
+    <!-- fixture.Jobs (spec 0068, FR-049) reaches the job store through IJobTestSupport, without a reference to it. -->
+    <InternalsVisibleTo Include="Elarion.Testing.Sql"/>
     <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
 

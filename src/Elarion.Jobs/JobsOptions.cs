@@ -149,6 +149,12 @@ internal sealed record JobTimings {
     /// <summary>How long the worker waits before it writes a job's end again after the database refused it.</summary>
     public TimeSpan EndRetryDelay { get; init; } = TimeSpan.FromSeconds(1);
 
+    /// <summary>
+    /// How often the worker counts the waiting jobs for <see cref="JobTelemetry.Waiting"/>, while a listener records it
+    /// (FR-048). Every node counts, so the interval bounds what all of them add to the database.
+    /// </summary>
+    public TimeSpan WaitingRefresh { get; init; } = TimeSpan.FromSeconds(15);
+
     /// <summary>The defaults.</summary>
     public static readonly JobTimings Default = new();
 }

@@ -60,6 +60,7 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     private TestDatabaseLease? _lease;
     private IServiceProvider? _services;
     private SqlStatementLog? _statements;
+    private ElarionTestJobs? _jobs;
     private bool _hostStarted;
     private bool _committed;
     private int _disposed;
@@ -98,6 +99,13 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     /// <summary>The statements sent to the fixture's database since the current test began (see <see cref="SqlStatementLog"/>).</summary>
     /// <exception cref="InvalidOperationException">The fixture is not initialized, or its server is unavailable.</exception>
     public SqlStatementLog Statements => _statements ?? throw NotReady();
+
+    /// <summary>
+    /// The durable jobs of the host (spec 0068, FR-049): the committed ones of a command, and a run of the due ones on
+    /// the test, without a worker. Running them commits, so the next test scope starts from a reset. Under a store per
+    /// tenant, <see cref="TenantStoreTestFixture.JobsIn"/> gives them for one tenant.
+    /// </summary>
+    public ElarionTestJobs Jobs => _jobs ??= new ElarionTestJobs(this, null);
 
     /// <summary>
     /// Leases a database, starts the host against it and migrates it; a database an earlier fixture used is reset.
@@ -274,7 +282,7 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
         return Database.ResetAsync(Services, ResetOptions, cancellationToken);
     }
 
-    private AsyncServiceScope CreateScope(ClaimsPrincipal? user, string? tenantId) {
+    internal AsyncServiceScope CreateScope(ClaimsPrincipal? user, string? tenantId) {
         var context = new DispatchScopeContext();
         if (user is not null) context.Set(user);
         var scope = Services.CreateDispatchScope(context);

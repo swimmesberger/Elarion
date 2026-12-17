@@ -176,8 +176,11 @@ internal static class JobRules {
     /// newer job stays as it is. The unique index on waiting rows decides a race with an enqueue: the write that loses
     /// ends the job as superseded. Runs in an open transaction.
     /// </summary>
-    /// <returns><see langword="false"/> when the fence matched no row: the job was taken over.</returns>
-    public static async Task<bool> EndAsync(
+    /// <returns>
+    /// The state the job was given, which the rules may have changed to superseded or failed; <see langword="null"/>
+    /// when the fence matched no row: the job was taken over.
+    /// </returns>
+    public static async Task<string?> EndAsync(
         ISqlStatementSession session,
         StoreProvider provider,
         JobRow job,
@@ -188,7 +191,7 @@ internal static class JobRules {
         DateTimeOffset now,
         CancellationToken ct) {
         if (!next.Waits || !job.SingleWaiting)
-            return await JobStatements.EndAsync(session, job, workerId, next, now, ct).ConfigureAwait(false);
+            return await WriteAsync(session, job, workerId, next, now, ct).ConfigureAwait(false);
 
         for (var round = 0; round < 3; round++) {
             var newer = await JobStatements.SingleWaitingAsync(session, provider, job.TenantId, job.Name, job.JobKey,
@@ -200,9 +203,9 @@ internal static class JobRules {
                     var (merged, error) = TryMerge(descriptor, merge, job, newer, json);
                     if (error is not null) {
                         // FR-033: a job that cannot be merged ends alone; the newer one and every other job go on.
-                        return await JobStatements.EndAsync(session, job, workerId, new JobNext {
-                                State = JobStates.Failed, Failures = Math.Max(next.Failures, job.Failures + 1), Losses = next.Losses,
-                                Error = error
+                        return await WriteAsync(session, job, workerId, new JobNext {
+                                State = JobStates.Failed, Failures = Math.Max(next.Failures, job.Failures + 1),
+                                Losses = next.Losses, Error = error
                             }, now, ct)
                             .ConfigureAwait(false);
                     }
@@ -211,9 +214,9 @@ internal static class JobRules {
                 }
 
                 // The fenced end first: a run that was taken over must not change the newer job either (FR-034).
-                if (!await JobStatements.EndAsync(session, job, workerId, next with { State = JobStates.Superseded }, now, ct)
-                        .ConfigureAwait(false))
-                    return false;
+                if (await WriteAsync(session, job, workerId, next with { State = JobStates.Superseded }, now, ct)
+                        .ConfigureAwait(false) is null)
+                    return null;
 
                 if (command is not null)
                     await session.ExecuteAsync(
@@ -221,19 +224,24 @@ internal static class JobRules {
                             ct)
                         .ConfigureAwait(false);
 
-                return true;
+                return JobStates.Superseded;
             }
 
-            var ended = false;
+            string? written = null;
             if (await JobStatements.TryUniqueAsync(session,
-                    async token => ended = await JobStatements.EndAsync(session, job, workerId, next, now, token)
+                    async token => written = await WriteAsync(session, job, workerId, next, now, token)
                         .ConfigureAwait(false),
                     ct).ConfigureAwait(false))
-                return ended;
+                return written;
         }
 
-        return await JobStatements.EndAsync(session, job, workerId, next with { State = JobStates.Superseded }, now, ct)
+        return await WriteAsync(session, job, workerId, next with { State = JobStates.Superseded }, now, ct)
             .ConfigureAwait(false);
+    }
+
+    private static async Task<string?> WriteAsync(
+        ISqlStatementSession session, JobRow job, Guid workerId, JobNext next, DateTimeOffset now, CancellationToken ct) {
+        return await JobStatements.EndAsync(session, job, workerId, next, now, ct).ConfigureAwait(false) ? next.State : null;
     }
 
     // The merged command, or the error that says why there is none: a stored command that cannot be read

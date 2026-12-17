@@ -52,7 +52,10 @@ internal static class JobStoreRegistration {
     public const string QuickRetry = "jobs-test-quick";
     public const string ShortTimeout = "jobs-test-timeout";
 
-    public static void Add(IServiceCollection services, StoreHost kind, JobScript script) {
+    public const string SlowRetry = "jobs-test-slow";
+
+    /// <summary>The store, the test jobs and short timings; <paramref name="runWorker"/> off for the test support's drain.</summary>
+    public static void Add(IServiceCollection services, StoreHost kind, JobScript script, bool runWorker = true) {
         services.AddSingleton(script);
         services.AddSingleton(new JobHostKind(kind));
         services.AddSingleton(TestTimings.Short);
@@ -67,12 +70,21 @@ internal static class JobStoreRegistration {
         services.AddSingleton(new ResiliencePolicyMetadataRegistration {
             Metadata = new ResiliencePolicyMetadata { Name = ShortTimeout, Timeout = TimeSpan.FromMilliseconds(300) }
         });
+        services.AddSingleton(new ResiliencePolicyMetadataRegistration {
+            Metadata = new ResiliencePolicyMetadata {
+                Name = SlowRetry,
+                Retry = new ResilienceRetryOptions {
+                    MaxRetryAttempts = 1, Delay = TimeSpan.FromSeconds(10), Backoff = ResilienceBackoffType.Constant
+                }
+            }
+        });
         var logs = new JobLogs();
         services.AddSingleton(logs);
         services.AddSingleton<ILoggerProvider>(logs);
         services.AddElarionJobs(configure: options => {
             options.PollingInterval = TimeSpan.FromMilliseconds(50);
             options.ShutdownGrace = TimeSpan.FromSeconds(5);
+            options.RunWorker = runWorker;
         });
         TestJobs.AddAll(services);
     }
@@ -419,6 +431,12 @@ public sealed record UnknownJob(string Tag) : ITestJob;
 
 public sealed record TimeoutJob(string Tag) : ITestJob;
 
+/// <summary>A job whose one retry waits ten seconds.</summary>
+public sealed record SlowRetryJob(string Tag) : ITestJob;
+
+/// <summary>A job a test registers under a name of its own, so the metrics it asserts on are the test's alone.</summary>
+public sealed record TelemetryJob(string Tag) : ITestJob;
+
 [JsonSerializable(typeof(PlainJob))]
 [JsonSerializable(typeof(ReadCommittedJob))]
 [JsonSerializable(typeof(RepeatableReadJob))]
@@ -435,6 +453,8 @@ public sealed record TimeoutJob(string Tag) : ITestJob;
 [JsonSerializable(typeof(ReportJob))]
 [JsonSerializable(typeof(UnknownJob))]
 [JsonSerializable(typeof(TimeoutJob))]
+[JsonSerializable(typeof(SlowRetryJob))]
+[JsonSerializable(typeof(TelemetryJob))]
 internal sealed partial class TestJobsJsonContext : JsonSerializerContext;
 
 /// <summary>
@@ -469,6 +489,7 @@ internal static class TestJobs {
         Add<ReportJob>(services, "test.report", d => d with { Queue = "reports" }, isolation: deferred);
         Add<TimeoutJob>(services, "test.timeout", d => d with { RetryPolicy = JobStoreRegistration.ShortTimeout },
             transactional: false);
+        Add<SlowRetryJob>(services, "test.slow-retry", d => d with { RetryPolicy = JobStoreRegistration.SlowRetry });
     }
 
     public static void Add<TCommand>(

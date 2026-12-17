@@ -107,7 +107,10 @@ internal sealed class SqlJobs(
                  """,
                 ct)
             .ConfigureAwait(false);
-        if (cancelled == 1) return JobCancelOutcome.Cancelled;
+        if (cancelled == 1) {
+            if (JobTelemetry.Ended.Enabled) await CountCancelledAsync(id, ct).ConfigureAwait(false);
+            return JobCancelOutcome.Cancelled;
+        }
 
         // The cancel request is the one write to the row of a running job besides its end. A transactional job under
         // repeatable read or serializable then fails to finish and runs again, or stops for the request (ADR-0147).
@@ -268,6 +271,25 @@ internal sealed class SqlJobs(
                  {row.DueOnUtc}, 0, 0, 0, NULL, {false}, {row.EnqueuedOnUtc}, NULL, NULL, NULL, {row.TraceParent},
                  {row.EnqueuedBy}, {row.TenantId})
              """);
+    }
+
+    // FR-048: the end of a waiting job is counted once it committed: after the caller's commit, at once without a
+    // transaction, and not at all in a transaction whose commit the store cannot follow, such as a test scope's.
+    private async Task CountCancelledAsync(Guid id, CancellationToken ct) {
+        if (await session.FindAsync(JobRow.ByKey(id), ct).ConfigureAwait(false) is not { } row) return;
+
+        var name = JobTelemetry.NameOf(catalog, row.Name);
+        var queue = row.Queue;
+        if (session.CurrentTransaction is null) {
+            JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false);
+            return;
+        }
+
+        if (services.GetService(typeof(IAfterCommit)) is AfterCommitWork afterCommit && afterCommit.OwnFrame() is not null)
+            afterCommit.Enqueue(_ => {
+                JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false);
+                return ValueTask.CompletedTask;
+            });
     }
 
     // After the commit when a handler's unit of work holds the write, at once otherwise: a worker that is woken before

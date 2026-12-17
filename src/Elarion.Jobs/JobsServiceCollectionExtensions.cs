@@ -52,6 +52,8 @@ public static class JobsServiceCollectionExtensions {
         services.TryAddSingleton(JobTimings.Default);
         services.TryAddSingleton<JobWakeUp>();
         services.TryAddScoped<IJobs, SqlJobs>();
+        // The test support's list and drain (FR-049); nothing resolves it outside a test.
+        services.TryAddSingleton<IJobTestSupport>(static sp => new JobTestSupport(sp));
 
         StoreDatabase.AddStream(services, JobsMigrations.Stream);
         if (services.All(static d => d.ServiceType != typeof(JobsMigrationMarker))) {

@@ -223,7 +223,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
                  + (SELECT count(*) FROM (
                        SELECT 1 FROM {JobRow.Table} m
                        WHERE m.worker_id = {workerId} AND m.state = {JobStates.Running} AND m.id NOT IN {runs}
-                       LIMIT 1) orphaned)
+                       LIMIT 1) unowned)
                  """,
                 ct)
             .ConfigureAwait(false);
@@ -312,17 +312,19 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         // The application's clock once the claim holds its lock: a job that ended before is seen as ended, and starts
         // no earlier than that.
         var now = time.GetUtcNow();
-        var orphans = await tx.QueryAsync<JobRow>(
+        var unowned = await tx.QueryAsync<JobRow>(
                 $"""
                  SELECT {JobStatements.Columns} FROM {JobRow.Table}
                  WHERE worker_id = {workerId} AND state = {JobStates.Running}
                  """,
                 ct)
             .ConfigureAwait(false);
-        orphans.RemoveAll(job => owned.Contains(job.Id));
+        unowned.RemoveAll(job => owned.Contains(job.Id));
         var unmovable = new List<(Guid JobId, string Name, Exception Error)>();
-        await MoveAsync(tx, orphans, catalog, now, random, json, unmovable, ct).ConfigureAwait(false);
-        var moved = await SweepAsync(tx, known, catalog, workerId, now, random, json, timings, unmovable, ct)
+        // The ends the moves wrote, for the metrics once the claim committed; only while someone records them.
+        var written = JobTelemetry.Ended.Enabled ? new List<(JobRow Job, string State)>() : null;
+        await MoveAsync(tx, unowned, catalog, now, random, json, unmovable, written, ct).ConfigureAwait(false);
+        var moved = await SweepAsync(tx, known, catalog, workerId, now, random, json, timings, unmovable, written, ct)
             .ConfigureAwait(false);
 
         var claimed = new List<JobRow>();
@@ -345,12 +347,19 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         // Without the stopping token: a claim that commits must answer its jobs, so the shutdown waits for them or lets
         // them go; one cancelled during its commit could have taken jobs that no run owns.
         await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+        // Counted once the claim committed: a claim that rolled back started and ended nothing.
+        if (JobTelemetry.Started.Enabled || JobTelemetry.StartDelay.Enabled)
+            foreach (var job in claimed)
+                JobTelemetry.RecordStarted(JobTelemetry.NameOf(catalog, job.Name), job.Queue, now - job.DueOnUtc);
+        if (written is not null)
+            foreach (var (job, state) in written)
+                JobTelemetry.RecordWritten(JobTelemetry.NameOf(catalog, job.Name), job.Queue, state, failedAttempt: false);
         Renewed(workerId, stamp);
         lock (_registration)
             if (WorkerId == workerId)
                 LeaseLapsed = false;
         return new ClaimResult {
-            WorkerId = workerId, Registered = true, Claimed = claimed, Moved = moved, Orphaned = orphans.Count,
+            WorkerId = workerId, Registered = true, Claimed = claimed, Moved = moved, Unowned = unowned.Count,
             CancelRequests = cancels, Unmovable = unmovable
         };
     }
@@ -405,7 +414,8 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
     private async Task<int> SweepAsync(
         ISqlTransaction tx, IReadOnlyCollection<string> known, JobCatalog catalog, Guid workerId, DateTimeOffset now,
         Func<double> random, JsonSerializerOptions json, JobTimings timings,
-        List<(Guid JobId, string Name, Exception Error)> unmovable, CancellationToken ct) {
+        List<(Guid JobId, string Name, Exception Error)> unmovable, List<(JobRow Job, string State)>? written,
+        CancellationToken ct) {
         await tx.ExecuteAsync(
                 $"""
                  DELETE FROM elarion_job_workers
@@ -432,7 +442,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
                  """,
                 ct)
             .ConfigureAwait(false);
-        await MoveAsync(tx, lost, catalog, now, random, json, unmovable, ct).ConfigureAwait(false);
+        await MoveAsync(tx, lost, catalog, now, random, json, unmovable, written, ct).ConfigureAwait(false);
         return lost.Count;
     }
 
@@ -442,14 +452,16 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
     // (FR-033); a statement the database refuses ends the claim, which the next poll makes again.
     private async Task MoveAsync(
         ISqlTransaction tx, List<JobRow> jobs, JobCatalog catalog, DateTimeOffset now, Func<double> random,
-        JsonSerializerOptions json, List<(Guid JobId, string Name, Exception Error)> unmovable, CancellationToken ct) {
+        JsonSerializerOptions json, List<(Guid JobId, string Name, Exception Error)> unmovable,
+        List<(JobRow Job, string State)>? written, CancellationToken ct) {
         foreach (var job in jobs) {
             try {
                 catalog.TryGetByName(job.Name, out var descriptor);
                 var next = JobOutcomes.Next(job.CancelRequested ? RunEnd.Cancelled : RunEnd.Lost, null, job.Failures,
                     job.Losses, JobRetryPolicy.Default, descriptor?.OnInterrupted ?? OnInterrupted.Retry, now, random);
-                await JobRules.EndAsync(tx, Provider, job, job.WorkerId ?? Guid.Empty, next, descriptor, json, now, ct)
-                    .ConfigureAwait(false);
+                if (await JobRules.EndAsync(tx, Provider, job, job.WorkerId ?? Guid.Empty, next, descriptor, json, now, ct)
+                        .ConfigureAwait(false) is { } state)
+                    written?.Add((job, state));
             }
             catch (Exception ex) when (ex is not (DbException or OperationCanceledException)) {
                 unmovable.Add((job.Id, job.Name, ex));
@@ -470,6 +482,42 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
                  ORDER BY name
                  LIMIT 20
                  """,
+                ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The queue and name of the waiting job of a known name that is due first and whose key does not run, read outside a
+    /// write transaction; <see langword="null"/> when none is due. The test support's drain claims it next, so it runs
+    /// the jobs of every queue in the order of their due times.
+    /// </summary>
+    public async Task<(string Queue, string Name)?> NextDueAsync(IReadOnlyCollection<string> known, DateTimeOffset now,
+        CancellationToken ct) {
+        await using var scope = Scopes.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var next = await session.QueryAsync<JobQueueName>(
+                $"""
+                 SELECT j.queue, j.name FROM {JobRow.Table} j
+                 WHERE j.state = {JobStates.Waiting} AND j.due_on_utc <= {now} AND j.name IN {known}
+                   AND (j.job_key IS NULL OR NOT EXISTS (
+                       SELECT 1 FROM {JobRow.Table} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
+                 ORDER BY j.due_on_utc, j.id
+                 LIMIT 1
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        return next is [var first] ? (first.Queue, first.Name) : null;
+    }
+
+    /// <summary>
+    /// The waiting jobs by stored name, read outside a write transaction: what <see cref="JobTelemetry.Waiting"/>
+    /// reports, counted only while a listener records it (FR-048).
+    /// </summary>
+    public async Task<List<JobNameCount>> CountWaitingAsync(CancellationToken ct) {
+        await using var scope = Scopes.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        return await session.QueryAsync<JobNameCount>(
+                $"SELECT name, count(*) AS waiting FROM {JobRow.Table} WHERE state = {JobStates.Waiting} GROUP BY name",
                 ct)
             .ConfigureAwait(false);
     }
@@ -534,7 +582,7 @@ internal sealed record ClaimResult {
     public int Moved { get; init; }
 
     /// <summary>How many running jobs of this worker the claim moved because none of its runs owned them.</summary>
-    public int Orphaned { get; init; }
+    public int Unowned { get; init; }
 
     public IReadOnlyList<Guid> CancelRequests { get; init; } = [];
 
@@ -549,4 +597,20 @@ internal sealed partial record JobCandidate {
     public required Guid Id { get; init; }
 
     public string? JobKey { get; init; }
+}
+
+/// <summary>The queue and the stored name of the job the drain of the test support claims next.</summary>
+[SqlRecord("elarion_jobs")]
+internal sealed partial record JobQueueName {
+    public required string Queue { get; init; }
+
+    public required string Name { get; init; }
+}
+
+/// <summary>How many jobs of a stored name wait.</summary>
+[SqlRecord("elarion_jobs")]
+internal sealed partial record JobNameCount {
+    public required string Name { get; init; }
+
+    public required long Waiting { get; init; }
 }
