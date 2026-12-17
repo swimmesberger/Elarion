@@ -293,6 +293,98 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
 
         (await RetryInAsync(host, "acme", acme.Id)).Should().Be(JobRetryOutcome.Waiting);
     }
+
+    // FR-032 across a rename, both ways: a job stored under one of its names is overtaken by a newer one waiting under
+    // the other, and its command is merged into that one.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Spec0068_FR032_AJobThatWouldWaitAgain_WhileANewerWaitsUnderItsFormerOrNewName_EndsAsSuperseded(
+        bool lostUnderFormerName) {
+        var host = await HostAsync();
+        var key = Tag();
+        var (lostName, newerName) = lostUnderFormerName
+            ? ("test.renamed-merge-former", "test.renamed-merge")
+            : ("test.renamed-merge", "test.renamed-merge-former");
+        var lost = await StoreUnderAsync(host, lostName, "renamed:" + key, RenamedCommand("merge", "old", key),
+            DateTimeOffset.UtcNow);
+        await ClaimAsAsync(host, lost, await DeadWorkerAsync(host, suspected: true));
+        var newer = await StoreUnderAsync(host, newerName, "renamed:" + key, RenamedCommand("merge", "new", key),
+            DateTimeOffset.UtcNow.AddHours(1));
+        await host.StartWorkerAsync();
+
+        await host.WaitForStateAsync(lost, JobState.Superseded, TimeSpan.FromSeconds(15));
+        (await host.GetAsync(newer)).State.Should().Be(JobState.Waiting);
+        var command = await host.ValueAsync<string>($"SELECT command FROM elarion_jobs WHERE id = {newer}");
+        System.Text.Json.JsonSerializer.Deserialize(command, TestJobsJsonContext.Default.RenamedMergeJob)!.Items
+            .Should().Equal("old", "new");
+    }
+
+    // FR-042 across a rename, both ways.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Spec0068_FR042_ARetry_IsRefused_WhenANewerWaitsUnderTheJobsFormerOrNewName(bool failedUnderFormerName) {
+        var host = await HostAsync();
+        var key = Tag();
+        var (failedName, waitingName) = failedUnderFormerName
+            ? ("test.renamed-keep-former", "test.renamed-keep")
+            : ("test.renamed-keep", "test.renamed-keep-former");
+        var failed = await StoreUnderAsync(host, failedName, "renamed:" + key, RenamedCommand("keep", Tag(), key),
+            DateTimeOffset.UtcNow, state: "failed");
+        await StoreUnderAsync(host, waitingName, "renamed:" + key, RenamedCommand("keep", Tag(), key),
+            DateTimeOffset.UtcNow.AddHours(1));
+        await using var scope = host.CreateScope();
+
+        (await scope.Get<IJobs>().RetryAsync(failed, Ct)).Should().Be(JobRetryOutcome.NewerWaits);
+        (await host.GetAsync(failed)).State.Should().Be(JobState.Failed);
+    }
+
+    // A job of a WhenWaiting rule that waits again takes its current name, so nodes that know the new name meet on the
+    // unique index of waiting jobs, whichever name the job was stored under.
+    [Fact]
+    public async Task Spec0068_FR014_AJobStoredUnderItsFormerName_ThatWaitsAgain_WaitsUnderItsCurrentName() {
+        var host = await HostAsync();
+        var key = Tag();
+        var lost = await StoreUnderAsync(host, "test.renamed-keep-former", "renamed:" + key,
+            RenamedCommand("keep", Tag(), key), DateTimeOffset.UtcNow.AddHours(1));
+        await ClaimAsAsync(host, lost, await DeadWorkerAsync(host, suspected: true));
+
+        await ClaimOnceAsync(host);
+
+        (await LossesAsync(host, lost)).Should().Be(1);
+        (await host.ValueAsync<string>($"SELECT name FROM elarion_jobs WHERE id = {lost}")).Should().Be("test.renamed-keep");
+    }
+
+    // The race that takes the current name: a job stored under its former name would wait again while an enqueue of its
+    // new name is open. They meet on the unique index, and the job ends as superseded by the enqueued one.
+    [Fact]
+    public async Task Spec0068_FR014_AJobUnderItsFormerName_ThatWouldWaitAgain_WhileAnEnqueueOfItsNewNameIsOpen_IsSuperseded() {
+        Assert.SkipUnless(IsPostgreSql,
+            "On SQLite the open enqueue holds the write lock, so no claim runs beside it and the claim sees it committed.");
+        var host = await HostAsync();
+        var key = Tag();
+        var dead = await DeadWorkerAsync(host, suspected: true);
+        var lost = await StoreUnderAsync(host, "test.renamed-keep-former", "renamed:" + key,
+            RenamedCommand("keep", Tag(), key), DateTimeOffset.UtcNow);
+        await ClaimAsAsync(host, lost, dead);
+        await using var scope = host.CreateScope();
+        await using var unit = await scope.UnitOfWork.BeginAsync(new Elarion.Abstractions.Pipeline.UnitOfWorkOptions(), Ct);
+        var enqueued = await scope.Get<IJobs>().EnqueueAsync(new RenamedKeepJob(Tag(), key),
+            new JobOptions { Delay = TimeSpan.FromHours(1) }, Ct);
+        enqueued.Outcome.Should().Be(EnqueueOutcome.Created);
+
+        await ClaimOnceAsync(host);
+
+        (await LossesAsync(host, lost)).Should().Be(0);
+        (await host.ValueAsync<Guid>($"SELECT worker_id FROM elarion_jobs WHERE id = {lost}")).Should().Be(dead);
+
+        await unit.CommitAsync(Ct);
+        await ClaimOnceAsync(host);
+
+        (await host.GetAsync(lost)).State.Should().Be(JobState.Superseded);
+        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"waiting"}")).Should().Be(1);
+    }
 }
 
 /// <summary>Failing on PostgreSQL. Skips when Docker is unavailable.</summary>

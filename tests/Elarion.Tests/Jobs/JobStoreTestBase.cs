@@ -111,6 +111,65 @@ public abstract class JobStoreTestBase(IJobStoreFixture fixture) : IAsyncDisposa
         Assert.Equal(1, claimed);
     }
 
+    /// <summary>
+    /// A job of a <c>WhenWaiting</c> rule stored under <paramref name="name"/> with <paramref name="key"/>, as a node that
+    /// knew the job by that name left it.
+    /// </summary>
+    protected static async Task<Guid> StoreUnderAsync(JobTestHost host, string name, string key, string command,
+        DateTimeOffset due, string state = "waiting") {
+        var id = Guid.CreateVersion7();
+        await host.ExecuteAsync(
+            $"""
+             INSERT INTO elarion_jobs (id, name, job_key, queue, command, state, single_waiting, due_on_utc, attempt,
+                                       failures, losses, cancel_requested, enqueued_on_utc)
+             VALUES ({id}, {name}, {key}, {"default"}, {command}, {state}, {true}, {due}, 0, 0, 0, {false},
+                     {DateTimeOffset.UtcNow})
+             """);
+        return id;
+    }
+
+    /// <summary>The stored command of a renamed job of <paramref name="rule"/>; a merge job's one item is its tag.</summary>
+    protected static string RenamedCommand(string rule, string tag, string key) {
+        return rule switch {
+            "keep" => System.Text.Json.JsonSerializer.Serialize(new RenamedKeepJob(tag, key),
+                TestJobsJsonContext.Default.RenamedKeepJob),
+            "replace" => System.Text.Json.JsonSerializer.Serialize(new RenamedReplaceJob(tag, key),
+                TestJobsJsonContext.Default.RenamedReplaceJob),
+            _ => System.Text.Json.JsonSerializer.Serialize(new RenamedMergeJob(tag, key, [tag]),
+                TestJobsJsonContext.Default.RenamedMergeJob)
+        };
+    }
+
+    /// <summary>Enqueues the renamed job of <paramref name="rule"/>; a merge job's one item is its tag.</summary>
+    protected static Task<EnqueuedJob> EnqueueRenamedAsync(JobTestHost host, string rule, string tag, string key,
+        JobOptions? options = null) {
+        return rule switch {
+            "keep" => host.EnqueueAsync(new RenamedKeepJob(tag, key), options),
+            "replace" => host.EnqueueAsync(new RenamedReplaceJob(tag, key), options),
+            _ => host.EnqueueAsync(new RenamedMergeJob(tag, key, [tag]), options)
+        };
+    }
+
+    /// <summary>
+    /// One claim of a worker of its own on <paramref name="host"/>'s store, outside the hosted loop: with room for every
+    /// due job of the default queue. Fails when it does not return within twenty seconds.
+    /// </summary>
+    internal static async Task<Elarion.Jobs.ClaimResult> ClaimOnceAsync(JobTestHost host) {
+        Elarion.Jobs.JobStoreWorker store;
+        await using (var scope = host.CreateScope()) {
+            var provider = await Elarion.Jobs.JobStatements.ProviderOfAsync(scope.Get<ISqlSession>(), Ct);
+            store = new Elarion.Jobs.JobStoreWorker("", scope.Get<IServiceScopeFactory>(), provider);
+        }
+
+        await store.RegisterAsync(TestTimings.Short, Ct);
+        var catalog = host.Services.GetRequiredService<Elarion.Jobs.JobCatalog>();
+        string[] known = [.. catalog.All.SelectMany(static job => job.Aliases.Prepend(job.Name))];
+        var json = host.Services.GetRequiredService<Elarion.Abstractions.Serialization.IElarionJsonSerialization>().Options;
+        return await store.ClaimAsync(known, [], catalog, [("default", 100)], 100, static _ => null,
+                host.Services.GetRequiredService<TimeProvider>(), Random.Shared.NextDouble, json, TestTimings.Short, Ct)
+            .WaitAsync(TimeSpan.FromSeconds(20), Ct);
+    }
+
     protected static Task<int> LossesAsync(JobTestHost host, Guid jobId) {
         return host.ValueAsync<int>($"SELECT losses FROM elarion_jobs WHERE id = {jobId}");
     }

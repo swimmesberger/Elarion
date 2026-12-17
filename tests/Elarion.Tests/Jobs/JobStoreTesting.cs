@@ -437,6 +437,15 @@ public sealed record SlowRetryJob(string Tag) : ITestJob;
 /// <summary>A job a test registers under a name of its own, so the metrics it asserts on are the test's alone.</summary>
 public sealed record TelemetryJob(string Tag) : ITestJob;
 
+/// <summary>A <c>Keep</c> job that was renamed: its former name is an alias.</summary>
+public sealed record RenamedKeepJob(string Tag, string Key) : ITestJob;
+
+/// <summary>A <c>Replace</c> job that was renamed: its former name is an alias.</summary>
+public sealed record RenamedReplaceJob(string Tag, string Key) : ITestJob;
+
+/// <summary>A <c>Merge</c> job that was renamed: its former name is an alias.</summary>
+public sealed record RenamedMergeJob(string Tag, string Key, string[] Items) : ITestJob;
+
 [JsonSerializable(typeof(PlainJob))]
 [JsonSerializable(typeof(ReadCommittedJob))]
 [JsonSerializable(typeof(RepeatableReadJob))]
@@ -455,6 +464,9 @@ public sealed record TelemetryJob(string Tag) : ITestJob;
 [JsonSerializable(typeof(TimeoutJob))]
 [JsonSerializable(typeof(SlowRetryJob))]
 [JsonSerializable(typeof(TelemetryJob))]
+[JsonSerializable(typeof(RenamedKeepJob))]
+[JsonSerializable(typeof(RenamedReplaceJob))]
+[JsonSerializable(typeof(RenamedMergeJob))]
 internal sealed partial class TestJobsJsonContext : JsonSerializerContext;
 
 /// <summary>
@@ -490,6 +502,20 @@ internal static class TestJobs {
         Add<TimeoutJob>(services, "test.timeout", d => d with { RetryPolicy = JobStoreRegistration.ShortTimeout },
             transactional: false);
         Add<SlowRetryJob>(services, "test.slow-retry", d => d with { RetryPolicy = JobStoreRegistration.SlowRetry });
+        Add<RenamedKeepJob>(services, "test.renamed-keep", d => d with {
+            Aliases = ["test.renamed-keep-former"], WhenWaiting = WhenWaiting.Keep,
+            Key = static c => "renamed:" + ((RenamedKeepJob)c).Key
+        }, isolation: deferred);
+        Add<RenamedReplaceJob>(services, "test.renamed-replace", d => d with {
+            Aliases = ["test.renamed-replace-former"], WhenWaiting = WhenWaiting.Replace,
+            Key = static c => "renamed:" + ((RenamedReplaceJob)c).Key
+        }, isolation: deferred);
+        Add<RenamedMergeJob>(services, "test.renamed-merge", d => d with {
+            Aliases = ["test.renamed-merge-former"], WhenWaiting = WhenWaiting.Merge,
+            Key = static c => "renamed:" + ((RenamedMergeJob)c).Key,
+            Merge = static (waiting, next) =>
+                (RenamedMergeJob)next with { Items = [.. ((RenamedMergeJob)waiting).Items, .. ((RenamedMergeJob)next).Items] }
+        }, isolation: deferred);
     }
 
     public static void Add<TCommand>(

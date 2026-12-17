@@ -20,9 +20,10 @@ namespace Elarion.Jobs;
 /// <para>
 /// <c>Add</c> inserts. <c>Keep</c> and <c>Replace</c> are one <c>INSERT … ON CONFLICT</c> on the unique index of waiting
 /// rows, so two enqueues for one tenant, name and key leave one waiting job whatever their order; jobs of two tenants
-/// of one database never meet under the rule. <c>Merge</c> reads the waiting
-/// row with a row lock, merges in code and updates, or inserts and starts over when another enqueue inserted first;
-/// outside a unit of work it opens a transaction of its own for that.
+/// of one database never meet under the rule. A job with former names first keeps or replaces a job that waits under
+/// one of them, in one statement more. <c>Merge</c> reads the waiting row, under any of the job's names, with a row lock,
+/// merges in code and updates, or inserts and starts over when another enqueue inserted first; outside a unit of work it
+/// opens a transaction of its own for that.
 /// </para>
 /// <para>
 /// The node's own worker is woken after the commit; an enqueue on another node is found by its next poll.
@@ -82,8 +83,7 @@ internal sealed class SqlJobs(
         };
 
         var enqueued = descriptor.WhenWaiting switch {
-            WhenWaiting.Keep or WhenWaiting.Replace => await UpsertAsync(row, descriptor.WhenWaiting, ct)
-                .ConfigureAwait(false),
+            WhenWaiting.Keep or WhenWaiting.Replace => await UpsertAsync(row, descriptor, ct).ConfigureAwait(false),
             WhenWaiting.Merge => await MergeAsync(row, descriptor, command, ct).ConfigureAwait(false),
             _ => await InsertAsync(row, ct).ConfigureAwait(false)
         };
@@ -140,19 +140,23 @@ internal sealed class SqlJobs(
             return JobRetryOutcome.NotRetryable;
 
         var provider = await JobStatements.ProviderOfAsync(session, ct).ConfigureAwait(false);
+        catalog.TryGetByName(row.Name, out var descriptor);
         if (row.SingleWaiting
-            && await JobStatements.SingleWaitingAsync(session, provider, row.TenantId, row.Name, row.JobKey, row.Id, ct)
+            && await JobStatements.SingleWaitingAsync(session, provider, row.TenantId,
+                    JobStatements.NamesOf(descriptor, row.Name), row.JobKey, row.Id, ct)
                 .ConfigureAwait(false) is not null)
             return JobRetryOutcome.NewerWaits;
 
         var now = time.GetUtcNow();
         var updated = 0;
+        // Under its current name, as a job that waits again after a run (JobRules.EndAsync says why).
+        var waitsAs = row.SingleWaiting && descriptor is not null ? descriptor.Name : row.Name;
         // A newer job that an enqueue inserted since the check is the unique index's to say.
         var written = await JobStatements.TryUniqueAsync(session, async token => updated = await session.ExecuteAsync(
                 $"""
                  UPDATE {JobRow.Table}
                  SET state = {JobStates.Waiting}, due_on_utc = {now}, failures = 0, losses = 0, error = NULL,
-                     ended_on_utc = NULL, cancel_requested = {false}, worker_id = NULL
+                     ended_on_utc = NULL, cancel_requested = {false}, worker_id = NULL, name = {waitsAs}
                  WHERE id = {id} AND state = {row.State}
                  """,
                 token).ConfigureAwait(false), ct)
@@ -170,22 +174,30 @@ internal sealed class SqlJobs(
         return new EnqueuedJob { Id = row.Id, Outcome = EnqueueOutcome.Created };
     }
 
-    // One statement on the unique index of waiting rows: whoever inserts first creates, the other keeps or replaces.
-    private async Task<EnqueuedJob> UpsertAsync(JobRow row, WhenWaiting rule, CancellationToken ct) {
+    // One statement on the unique index of waiting rows: whoever inserts first creates, the other keeps or replaces. A
+    // renamed job first looks for a job that waits under a former name.
+    private async Task<EnqueuedJob> UpsertAsync(JobRow row, JobDescriptor descriptor, CancellationToken ct) {
         if (session.CurrentTransaction is not null
             || await JobStatements.ProviderOfAsync(session, ct).ConfigureAwait(false) != StoreProvider.Sqlite)
-            return await UpsertAsync(session, row, rule, ct).ConfigureAwait(false);
+            return await UpsertAsync(session, row, descriptor, ct).ConfigureAwait(false);
 
         // Microsoft.Data.Sqlite waits for a busy database while it begins a transaction, but not while it reads the rows
         // of a statement that returns some: outside a unit of work the upsert runs in a write transaction of its own.
         await using var transaction = await database.BeginTransactionAsync(ct).ConfigureAwait(false);
-        var answer = await UpsertAsync(transaction, row, rule, ct).ConfigureAwait(false);
+        var answer = await UpsertAsync(transaction, row, descriptor, ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
         return answer;
     }
 
-    private static async Task<EnqueuedJob> UpsertAsync(ISqlStatementSession on, JobRow row, WhenWaiting rule,
+    private static async Task<EnqueuedJob> UpsertAsync(ISqlStatementSession on, JobRow row, JobDescriptor descriptor,
         CancellationToken ct) {
+        var rule = descriptor.WhenWaiting;
+        if (descriptor.Aliases.Count > 0
+            && await UpdateUnderFormerNameAsync(on, row, rule, descriptor.Aliases, ct).ConfigureAwait(false) is { } former)
+            return new EnqueuedJob {
+                Id = former, Outcome = rule == WhenWaiting.Keep ? EnqueueOutcome.Kept : EnqueueOutcome.Replaced
+            };
+
         var update = rule == WhenWaiting.Keep
             ? SqlStatement.Verbatim(
                 "due_on_utc = CASE WHEN excluded.due_on_utc < elarion_jobs.due_on_utc THEN excluded.due_on_utc "
@@ -210,6 +222,38 @@ internal sealed class SqlJobs(
         };
     }
 
+    // FR-014 across a rename: keeps or replaces a job that waits under one of the former names, and answers its id; null
+    // when none waits. One statement: the row lock decides between enqueues of nodes that know the new name, which all
+    // find the row here. The row keeps the name it is stored under, so a node of the former version, which does not know
+    // the new name and leaves its jobs alone (FR-020), still runs it. A job that starts to wait takes the current name
+    // instead (JobRules.EndAsync says why).
+    private static async Task<Guid?> UpdateUnderFormerNameAsync(ISqlStatementSession on, JobRow row, WhenWaiting rule,
+        IReadOnlyList<string> aliases, CancellationToken ct) {
+        var tenantText = row.TenantId ?? "";
+        var keyText = row.JobKey ?? "";
+        var update = rule == WhenWaiting.Keep
+            ? new SqlStatement(
+                $"due_on_utc = CASE WHEN {row.DueOnUtc} < due_on_utc THEN {row.DueOnUtc} ELSE due_on_utc END")
+            : new SqlStatement(
+                $"""
+                 command = {row.Command}, due_on_utc = {row.DueOnUtc}, failures = 0, losses = 0, error = NULL,
+                 trace_parent = {row.TraceParent}, enqueued_by = {row.EnqueuedBy}
+                 """);
+        return await on.QueryValueOrDefaultAsync<Guid?>(
+                $"""
+                 UPDATE {JobRow.Table} SET {update}
+                 WHERE id = (
+                     SELECT id FROM {JobRow.Table}
+                     WHERE coalesce(tenant_id, '') = {tenantText} AND name IN {aliases}
+                       AND coalesce(job_key, '') = {keyText} AND state = {JobStates.Waiting} AND single_waiting = {true}
+                     LIMIT 1)
+                   AND state = {JobStates.Waiting}
+                 RETURNING id
+                 """,
+                ct)
+            .ConfigureAwait(false);
+    }
+
     private async Task<EnqueuedJob> MergeAsync(JobRow row, JobDescriptor descriptor, object command,
         CancellationToken ct) {
         if (session.CurrentTransaction is not null)
@@ -225,8 +269,10 @@ internal sealed class SqlJobs(
     private async Task<EnqueuedJob> MergeAsync(ISqlStatementSession on, JobRow row, JobDescriptor descriptor,
         object command, CancellationToken ct) {
         var provider = await JobStatements.ProviderOfAsync(on, ct).ConfigureAwait(false);
+        // A job that waits under a former name is merged into and keeps that name (UpdateUnderFormerNameAsync says why).
+        var names = JobStatements.NamesOf(descriptor, row.Name);
         for (var round = 0; round < MergeRounds; round++) {
-            var waiting = await JobStatements.SingleWaitingAsync(on, provider, row.TenantId, row.Name, row.JobKey, null, ct)
+            var waiting = await JobStatements.SingleWaitingAsync(on, provider, row.TenantId, names, row.JobKey, null, ct)
                 .ConfigureAwait(false);
             if (waiting is not null) {
                 var merged = descriptor.Merge!(descriptor.Deserialize(waiting.Command, json.Options), command);

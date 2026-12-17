@@ -33,8 +33,8 @@ case. The purge of ended jobs takes the keys with it.
 Overloads take the key as `string`, `Guid` or `long`, and none for a job without `[JobKey]`. `ELJOB012` is an analyzer
 beside `ELJOB004`.
 
-- Both compare the tenant, the key, and the name **or an alias**. The statement in `JobStatements.SingleWaitingAsync`
-  compares the current name only; see the open points of [plan 0068](0068-durable-jobs.plan.md).
+- Both compare the tenant, the key, and the name **or an alias**, as `JobStatements.SingleWaitingAsync` does; see
+  "Former names" in [plan 0068](0068-durable-jobs.plan.md).
 - Finding takes **no row lock**. `SingleWaitingAsync` does, so it cannot be used: a page would wait for a command, and the
   claim would skip the job the page reads.
 - When cancelling changes no row, a second read tells *running* from *none*.

@@ -304,6 +304,80 @@ public abstract class JobEnqueueTests(IJobStoreFixture fixture) : JobStoreTestBa
         (await ItemsAsync(host, globex.Id)).Should().Equal("g");
     }
 
+    // FR-014 across a rename: a job that waits under its former name is the one waiting job of its new name. It keeps the
+    // name it is stored under, so a node of the former version still runs it.
+    [Theory]
+    [InlineData("keep")]
+    [InlineData("replace")]
+    [InlineData("merge")]
+    public async Task Spec0068_FR014_AnEnqueue_KeepsReplacesOrMergesIntoTheJobWaitingUnderItsFormerName(string rule) {
+        var host = await HostAsync();
+        var key = Tag();
+        var formerName = $"test.renamed-{rule}-former";
+        var former = await StoreUnderAsync(host, formerName, "renamed:" + key, RenamedCommand(rule, "old", key),
+            DateTimeOffset.UtcNow.AddHours(1));
+
+        var enqueued = await EnqueueRenamedAsync(host, rule, "new", key, new JobOptions { Delay = TimeSpan.FromHours(2) });
+
+        enqueued.Should().Be(new EnqueuedJob {
+            Id = former,
+            Outcome = rule switch {
+                "keep" => EnqueueOutcome.Kept,
+                "replace" => EnqueueOutcome.Replaced,
+                _ => EnqueueOutcome.Merged
+            }
+        });
+        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"waiting"}")).Should().Be(1);
+        (await host.ValueAsync<string>($"SELECT name FROM elarion_jobs WHERE id = {former}")).Should().Be(formerName);
+        var command = await host.ValueAsync<string>($"SELECT command FROM elarion_jobs WHERE id = {former}");
+        if (rule == "merge")
+            System.Text.Json.JsonSerializer.Deserialize(command, TestJobsJsonContext.Default.RenamedMergeJob)!.Items
+                .Should().Equal("old", "new");
+        else
+            command.Should().Contain(rule == "keep" ? "\"old\"" : "\"new\"");
+    }
+
+    // FR-014 across a rename, under concurrent enqueues of nodes that know the new name: one waiting job, whether one
+    // already waits under the former name or none waits yet.
+    [Theory]
+    [InlineData("keep", true)]
+    [InlineData("replace", true)]
+    [InlineData("merge", true)]
+    [InlineData("keep", false)]
+    [InlineData("replace", false)]
+    [InlineData("merge", false)]
+    public async Task Spec0068_FR014_ConcurrentEnqueuesOfARenamedJob_LeaveOneWaitingJob(string rule, bool formerWaits) {
+        const int count = 24;
+        var host = await HostAsync();
+        var key = Tag();
+        Guid? former = formerWaits
+            ? await StoreUnderAsync(host, $"test.renamed-{rule}-former", "renamed:" + key, RenamedCommand(rule, "old", key),
+                DateTimeOffset.UtcNow.AddHours(1))
+            : null;
+        var peers = new[] { host, Peer(host), Peer(host) };
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var enqueues = Enumerable.Range(0, count).Select(index => Task.Run(async () => {
+            await start.Task;
+            return await EnqueueRenamedAsync(peers[index % peers.Length], rule, $"item{index}", key);
+        }, Ct)).ToArray();
+        start.SetResult();
+        var results = await Task.WhenAll(enqueues);
+
+        (await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"waiting"}")).Should().Be(1);
+        var ids = results.Select(static r => r.Id).Distinct().ToList();
+        ids.Should().ContainSingle();
+        if (former is { } id) ids.Single().Should().Be(id);
+        results.Count(static r => r.Outcome == EnqueueOutcome.Created).Should().Be(formerWaits ? 0 : 1);
+        if (rule == "merge") {
+            var command = await host.ValueAsync<string>($"SELECT command FROM elarion_jobs WHERE state = {"waiting"}");
+            var expected = Enumerable.Range(0, count).Select(static i => $"item{i}").ToList();
+            if (formerWaits) expected.Add("old");
+            System.Text.Json.JsonSerializer.Deserialize(command, TestJobsJsonContext.Default.RenamedMergeJob)!.Items
+                .Should().BeEquivalentTo(expected);
+        }
+    }
+
     private static async Task<string[]> ItemsAsync(JobTestHost host, Guid id) {
         var command = await host.ValueAsync<string>($"SELECT command FROM elarion_jobs WHERE id = {id}");
         return System.Text.Json.JsonSerializer.Deserialize(command, TestJobsJsonContext.Default.MergeJob)!.Items;

@@ -118,8 +118,9 @@ await jobs.EnqueueAsync(new DeployStack.Command { StackId = id }, ct);
 - **FR-013**: An enqueue MUST answer the job's id and whether the job was created, or a waiting one was kept, replaced
   or merged.
 - **FR-014**: `WhenWaiting.Keep`, `Replace` and `Merge` MUST leave at most one waiting job per tenant, name and key, also
-  under concurrent enqueues; without a `[JobKey]` the rule holds for the tenant and the job name. A job of one tenant
-  MUST NOT be kept for, replaced by or merged into a job of another.
+  under concurrent enqueues; without a `[JobKey]` the rule holds for the tenant and the job name. A job that waits under
+  a former name of the job counts as one of that job, here and in FR-032 and FR-042. A job of one tenant MUST NOT be kept
+  for, replaced by or merged into a job of another.
 - **FR-015**: `Keep` MUST keep the waiting job's command and give it the earlier of the two due times.
 - **FR-016**: `Replace` and `Merge` MUST give the waiting job the newer due time and a fresh number of attempts.
 
@@ -155,7 +156,8 @@ await jobs.EnqueueAsync(new DeployStack.Command { StackId = id }, ct);
 - **FR-033**: A job whose process died MUST be taken over by any other process that knows it, or by the same
   application after its restart, within two minutes. A job whose process lives but could not record how the run ended,
   because the database was away, MUST run again by the same rules once the database is back. One job that cannot be
-  moved MUST NOT keep the others from running.
+  moved MUST NOT keep the others from running, and neither may a transaction of the application that is still open: such
+  a job MUST stay as it is until the transaction ends.
 - **FR-034**: A run that was taken over MUST NOT change the job's state afterwards.
 - **FR-035**: A worker that cannot renew its lease SHOULD cancel the tokens of its running jobs before another process
   may take them over.

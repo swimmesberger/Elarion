@@ -58,6 +58,11 @@ internal static class JobStatements {
         return exception is DbException { ErrorCode: 5 or 6 } sqlite && IsSqlite(sqlite);
     }
 
+    /// <summary>Whether <paramref name="exception"/> is PostgreSQL's <c>lock_timeout</c> (55P03): a wait for a lock ran out.</summary>
+    public static bool IsLockTimeout(Exception exception) {
+        return exception is DbException { SqlState: "55P03" };
+    }
+
     private static bool IsSqlite(DbException exception) {
         // By namespace, as the stores detect their providers: the package takes no driver dependency.
         return exception.GetType().FullName?.StartsWith("Microsoft.Data.Sqlite.", StringComparison.Ordinal) == true;
@@ -95,24 +100,35 @@ internal static class JobStatements {
     }
 
     /// <summary>
-    /// The waiting job of <paramref name="tenantId"/>, <paramref name="name"/> and <paramref name="key"/> under a
+    /// The waiting job of <paramref name="tenantId"/>, one of <paramref name="names"/> and <paramref name="key"/> under a
     /// <c>WhenWaiting</c> rule, other than <paramref name="except"/>. The rule holds per tenant: a job of one tenant is
-    /// never kept for, replaced by or merged into one of another (FR-014).
+    /// never kept for, replaced by or merged into one of another (FR-014). The names are a job's current name and its
+    /// former ones (<see cref="NamesOf"/>), so a job that waits under the name it had before a rename is found too.
     /// </summary>
     public static async Task<JobRow?> SingleWaitingAsync(
-        ISqlStatementSession session, StoreProvider provider, string? tenantId, string name, string? key, Guid? except,
-        CancellationToken ct) {
+        ISqlStatementSession session, StoreProvider provider, string? tenantId, IReadOnlyCollection<string> names,
+        string? key, Guid? except, CancellationToken ct) {
         var tenantText = tenantId ?? "";
         var keyText = key ?? "";
         var other = except is { } id ? new SqlStatement($" AND id <> {id}") : SqlStatement.Empty;
         return await session.QueryFirstOrDefaultAsync<JobRow>(
                 $"""
                  SELECT {Columns} FROM {JobRow.Table}
-                 WHERE coalesce(tenant_id, '') = {tenantText} AND name = {name} AND coalesce(job_key, '') = {keyText}
+                 WHERE coalesce(tenant_id, '') = {tenantText} AND name IN {names} AND coalesce(job_key, '') = {keyText}
                    AND state = {JobStates.Waiting} AND single_waiting = {true}{other}{ForUpdate(provider)}
                  """,
                 ct)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The names a job of <paramref name="descriptor"/> is stored under: its current name and its former ones; only
+    /// <paramref name="stored"/> for a job this application does not know.
+    /// </summary>
+    public static IReadOnlyCollection<string> NamesOf(Abstractions.Jobs.JobDescriptor? descriptor, string stored) {
+        if (descriptor is null) return [stored];
+
+        return descriptor.Aliases.Count == 0 ? [descriptor.Name] : [descriptor.Name, .. descriptor.Aliases];
     }
 
     /// <summary>
@@ -122,18 +138,20 @@ internal static class JobStatements {
         "ON CONFLICT (coalesce(tenant_id, ''), name, coalesce(job_key, '')) WHERE state = 'waiting' AND single_waiting");
 
     /// <summary>
-    /// Ends a running job, or lets it wait again, guarded by its id, its worker and its attempt (the fence): no row
-    /// means another worker took the job over, and nothing changes.
+    /// Ends a running job, or lets it wait again under <paramref name="waitsAs"/>, guarded by its id, its worker and its
+    /// attempt (the fence): no row means another worker took the job over, and nothing changes.
     /// </summary>
     public static async Task<bool> EndAsync(
-        ISqlStatementSession session, JobRow job, Guid workerId, JobNext next, DateTimeOffset now, CancellationToken ct) {
+        ISqlStatementSession session, JobRow job, Guid workerId, JobNext next, string waitsAs, DateTimeOffset now,
+        CancellationToken ct) {
         var error = next.Error is { } e ? JobErrorText.Write(e) : job.Error;
         var updated = next.Waits
             ? await session.ExecuteAsync(
                     $"""
                      UPDATE {JobRow.Table}
                      SET state = {JobStates.Waiting}, due_on_utc = {next.DueAt!.Value}, failures = {next.Failures},
-                         losses = {next.Losses}, error = {error}, worker_id = NULL, cancel_requested = {false}
+                         losses = {next.Losses}, error = {error}, worker_id = NULL, cancel_requested = {false},
+                         name = {waitsAs}
                      WHERE id = {job.Id} AND worker_id = {workerId} AND attempt = {job.Attempt}
                        AND state = {JobStates.Running}
                      """,
@@ -176,6 +194,13 @@ internal static class JobRules {
     /// newer job stays as it is. The unique index on waiting rows decides a race with an enqueue: the write that loses
     /// ends the job as superseded. Runs in an open transaction.
     /// </summary>
+    /// <remarks>
+    /// The newer job is looked for under the job's current name and its former ones, whichever of them the job itself is
+    /// stored under (FR-014, FR-032). A job of such a rule that waits again takes its current name: the unique index
+    /// covers one stored name, and with the current name it decides between this write and an enqueue of a node that
+    /// knows the same name, which inserts under it. Kept under a former name, the job and that enqueue would both wait. A
+    /// node of the former version then leaves the job alone (FR-020), as it leaves every job enqueued under the new name.
+    /// </remarks>
     /// <returns>
     /// The state the job was given, which the rules may have changed to superseded or failed; <see langword="null"/>
     /// when the fence matched no row: the job was taken over.
@@ -191,11 +216,13 @@ internal static class JobRules {
         DateTimeOffset now,
         CancellationToken ct) {
         if (!next.Waits || !job.SingleWaiting)
-            return await WriteAsync(session, job, workerId, next, now, ct).ConfigureAwait(false);
+            return await WriteAsync(session, job, workerId, next, job.Name, now, ct).ConfigureAwait(false);
 
+        var names = JobStatements.NamesOf(descriptor, job.Name);
+        var current = descriptor?.Name ?? job.Name;
         for (var round = 0; round < 3; round++) {
-            var newer = await JobStatements.SingleWaitingAsync(session, provider, job.TenantId, job.Name, job.JobKey,
-                    job.Id, ct)
+            var newer = await JobStatements.SingleWaitingAsync(session, provider, job.TenantId, names, job.JobKey, job.Id,
+                    ct)
                 .ConfigureAwait(false);
             if (newer is not null) {
                 string? command = null;
@@ -206,7 +233,7 @@ internal static class JobRules {
                         return await WriteAsync(session, job, workerId, new JobNext {
                                 State = JobStates.Failed, Failures = Math.Max(next.Failures, job.Failures + 1),
                                 Losses = next.Losses, Error = error
-                            }, now, ct)
+                            }, job.Name, now, ct)
                             .ConfigureAwait(false);
                     }
 
@@ -214,7 +241,7 @@ internal static class JobRules {
                 }
 
                 // The fenced end first: a run that was taken over must not change the newer job either (FR-034).
-                if (await WriteAsync(session, job, workerId, next with { State = JobStates.Superseded }, now, ct)
+                if (await WriteAsync(session, job, workerId, next with { State = JobStates.Superseded }, job.Name, now, ct)
                         .ConfigureAwait(false) is null)
                     return null;
 
@@ -229,19 +256,22 @@ internal static class JobRules {
 
             string? written = null;
             if (await JobStatements.TryUniqueAsync(session,
-                    async token => written = await WriteAsync(session, job, workerId, next, now, token)
+                    async token => written = await WriteAsync(session, job, workerId, next, current, now, token)
                         .ConfigureAwait(false),
                     ct).ConfigureAwait(false))
                 return written;
         }
 
-        return await WriteAsync(session, job, workerId, next with { State = JobStates.Superseded }, now, ct)
+        return await WriteAsync(session, job, workerId, next with { State = JobStates.Superseded }, job.Name, now, ct)
             .ConfigureAwait(false);
     }
 
     private static async Task<string?> WriteAsync(
-        ISqlStatementSession session, JobRow job, Guid workerId, JobNext next, DateTimeOffset now, CancellationToken ct) {
-        return await JobStatements.EndAsync(session, job, workerId, next, now, ct).ConfigureAwait(false) ? next.State : null;
+        ISqlStatementSession session, JobRow job, Guid workerId, JobNext next, string waitsAs, DateTimeOffset now,
+        CancellationToken ct) {
+        return await JobStatements.EndAsync(session, job, workerId, next, waitsAs, now, ct).ConfigureAwait(false)
+            ? next.State
+            : null;
     }
 
     // The merged command, or the error that says why there is none: a stored command that cannot be read

@@ -74,6 +74,19 @@ index. `Merge` reads the waiting row `FOR UPDATE`, merges in code and updates, o
 conflict. Two enqueues for one key therefore wait for each other's commit. The wake-up of the node's own worker is
 after-commit work; an enqueue outside a handler is found by the next poll.
 
+**Former names** (FR-014, FR-032, FR-042). The waiting index covers one stored name, so every search for the one waiting
+job compares the current name and the former ones. A job without former names costs no statement more; with them `Keep`
+and `Replace` first update a job that waits under a former name, in one statement more.
+
+- A job that waits and is kept, replaced or merged into **keeps its stored name**. Nodes of the former version, which
+  leave unknown names alone (FR-020), can still run it, and the row lock decides between enqueues.
+- A job that **starts to wait again** (a retry, a lost run, `RetryAsync`) takes the current name. The index then decides
+  between that write and an enqueue under the new name; under the former name both would wait. Nodes of the former
+  version leave it alone from then on, as they leave every job enqueued under the new name.
+- Two nodes that know the new name never leave two waiting jobs. A node of the former and one of the new version at the
+  same moment can, one per stored name; the index of running keys still keeps the two from running at once, and nothing
+  merges them afterwards.
+
 **Claim** (FR-018 to FR-020, FR-024, FR-025). One transaction under one advisory transaction lock, on SQLite under its
 write lock: sweep, then per queue with room take due rows of known names whose key is not running, one per key, with
 `FOR UPDATE SKIP LOCKED`, and set worker, attempt and start. The unique index on running keys is the second line.
@@ -85,6 +98,16 @@ the poll also bring back `cancel_requested` for the worker's own jobs.
 - A worker whose renewal fails cancels its jobs at 30 seconds (FR-035). A busy SQLite database does not count as a
   failure: nobody else can write either.
 - The sweep changes only jobs whose names it knows, because the rule and the merge are code.
+- **A move never waits long for the application** (FR-033). Moving a lost job can meet a lock of a transaction that is
+  still open: the newer waiting job's row after an enqueue, the place in the waiting index, or the job's own row after a
+  cancel. The claim holds the lock every node's claim waits for, so on PostgreSQL each move runs under a savepoint with
+  `lock_timeout`: 20 ms for one wait and 100 ms for all moves of a claim, after which each wait gets 1 ms. A job that is
+  held so is rolled back to its savepoint and stays as it was for the next claim; that is no error and it is not counted
+  as moved. The waits are short because every node pays them at every poll while the transaction is open, and a lost job
+  loses nothing by waiting for the next one. `SKIP LOCKED` was rejected: a locked row would read as "no newer job waits",
+  and it does not apply to the index or to an update. SQLite has no such case: the claim holds the one write lock.
+- The end of a run outside the claim may wait for such a transaction: it holds no lock a claim needs, and costs its own
+  place and connection for that time.
 
 **Failure** (FR-028 to FR-032). One pure function from the outcome, the counts and the policy metadata to the next
 state and due time. The conflict with a newer waiting row (FR-032) is the unique index's: the write that loses ends
@@ -112,9 +135,11 @@ changes, with the two-step migration: payload becomes command, job class becomes
   while the lease is renewed; a transaction longer than the lease does not cause a takeover; a dead worker does
   (FR-033 to FR-036).
 - `Jobs/JobCrashTests`: stop a worker before the claim, in the handler, before and after the commit; the random run of
-  SC-003.
+  SC-003; on PostgreSQL a lost job whose move an open command holds, for each of the three locks, for many jobs at once
+  and through the worker's loop.
 - `Jobs/JobEnqueueTests`, `JobKeyTests`, `JobRetryTests`, `JobControlTests`: the scenarios, two workers in one process
-  standing in for two nodes; concurrent enqueues under each rule.
+  standing in for two nodes; concurrent enqueues under each rule; each rule, a retry and a lost run for a job that waits
+  under a former name.
 - `Jobs/JobCompletionStageTests`: nested commands, a repeated run, an EF Core context on the session.
 - `Generators/JobGeneratorTests`: output and every `ELJOB` diagnostic; `Packaging`: the AOT and dependency checks.
 - Benchmark: the claim with 100,000 waiting rows, and enqueue inside a command beside an outbox publish.
@@ -139,12 +164,6 @@ Nothing is released between 2 and 4: until then two ways to enqueue exist. The r
 
 ## Open for the build
 
-- **Found by the review of ADR-0225, still to fix in the store**:
-  - The claim can stall on every node. Moving a lost job reads the newer waiting job `FOR UPDATE`
-    (`JobStatements.SingleWaitingAsync`) while the claim's lock is held, without a limit. A long command that has just
-    written that row holds up all claims. The claim skips a locked row there and leaves the job to the next one.
-  - `Keep`, `Replace` and `Merge` compare the current name only, so a job that waited before a rename is not found (FR-014).
-    They compare the aliases as well.
 - **Load is not measured.** If the benchmark shows the claim too slow with many tenant stores, the poll of idle stores
   is what to slow down first.
 - **Progress** (a later spec) must not be written to the job row: a transactional job under repeatable read would then

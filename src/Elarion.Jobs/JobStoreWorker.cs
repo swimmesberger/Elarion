@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using Elarion.Abstractions.Jobs;
 using Elarion.Sql;
@@ -323,8 +324,11 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         var unmovable = new List<(Guid JobId, string Name, Exception Error)>();
         // The ends the moves wrote, for the metrics once the claim committed; only while someone records them.
         var written = JobTelemetry.Ended.Enabled ? new List<(JobRow Job, string State)>() : null;
-        await MoveAsync(tx, unowned, catalog, now, random, json, unmovable, written, ct).ConfigureAwait(false);
-        var moved = await SweepAsync(tx, known, catalog, workerId, now, random, json, timings, unmovable, written, ct)
+        var waits = Provider == StoreProvider.PostgreSql ? new MoveWaits(tx) : null;
+        var unownedHeld = await MoveAsync(tx, unowned, catalog, now, random, json, unmovable, written, waits, ct)
+            .ConfigureAwait(false);
+        var (moved, lostHeld) = await SweepAsync(tx, known, catalog, workerId, now, random, json, timings, unmovable,
+                written, waits, ct)
             .ConfigureAwait(false);
 
         var claimed = new List<JobRow>();
@@ -359,8 +363,9 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
             if (WorkerId == workerId)
                 LeaseLapsed = false;
         return new ClaimResult {
-            WorkerId = workerId, Registered = true, Claimed = claimed, Moved = moved, Unowned = unowned.Count,
-            CancelRequests = cancels, Unmovable = unmovable
+            WorkerId = workerId, Registered = true, Claimed = claimed, Moved = moved,
+            Unowned = unowned.Count - unownedHeld, Held = unownedHeld + lostHeld, CancelRequests = cancels,
+            Unmovable = unmovable
         };
     }
 
@@ -411,11 +416,12 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
     }
 
     // The two steps of a takeover, then the jobs without a worker that this application knows, each by its rules.
-    private async Task<int> SweepAsync(
+    // Answers how many it moved and how many an application's open transaction held for the next claim.
+    private async Task<(int Moved, int Held)> SweepAsync(
         ISqlTransaction tx, IReadOnlyCollection<string> known, JobCatalog catalog, Guid workerId, DateTimeOffset now,
         Func<double> random, JsonSerializerOptions json, JobTimings timings,
         List<(Guid JobId, string Name, Exception Error)> unmovable, List<(JobRow Job, string State)>? written,
-        CancellationToken ct) {
+        MoveWaits? waits, CancellationToken ct) {
         await tx.ExecuteAsync(
                 $"""
                  DELETE FROM elarion_job_workers
@@ -442,30 +448,135 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
                  """,
                 ct)
             .ConfigureAwait(false);
-        await MoveAsync(tx, lost, catalog, now, random, json, unmovable, written, ct).ConfigureAwait(false);
-        return lost.Count;
+        var held = await MoveAsync(tx, lost, catalog, now, random, json, unmovable, written, waits, ct)
+            .ConfigureAwait(false);
+        return (lost.Count - held, held);
     }
 
     // Each job by its rules, as a run that was lost: the fence is the worker the row names, so a job that another claim
     // moved meanwhile stays as it is. A job that cannot be merged ends as failed alone (JobRules). Any other failure but
     // the database's comes before the job's first write, so the job stays as it was and the claim goes on with the others
-    // (FR-033); a statement the database refuses ends the claim, which the next poll makes again.
-    private async Task MoveAsync(
+    // (FR-033); a statement the database refuses ends the claim, which the next poll makes again. On PostgreSQL each move
+    // runs under a savepoint and waits for an application's open transaction a short time at most (MoveWaits): a job
+    // held so stays as it was, for the next claim. Answers how many were held.
+    private async Task<int> MoveAsync(
         ISqlTransaction tx, List<JobRow> jobs, JobCatalog catalog, DateTimeOffset now, Func<double> random,
         JsonSerializerOptions json, List<(Guid JobId, string Name, Exception Error)> unmovable,
-        List<(JobRow Job, string State)>? written, CancellationToken ct) {
+        List<(JobRow Job, string State)>? written, MoveWaits? waits, CancellationToken ct) {
+        if (jobs.Count == 0) return 0;
+
+        var held = 0;
         foreach (var job in jobs) {
+            if (waits is not null) await waits.BeginAsync(ct).ConfigureAwait(false);
+            string? state;
             try {
                 catalog.TryGetByName(job.Name, out var descriptor);
                 var next = JobOutcomes.Next(job.CancelRequested ? RunEnd.Cancelled : RunEnd.Lost, null, job.Failures,
                     job.Losses, JobRetryPolicy.Default, descriptor?.OnInterrupted ?? OnInterrupted.Retry, now, random);
-                if (await JobRules.EndAsync(tx, Provider, job, job.WorkerId ?? Guid.Empty, next, descriptor, json, now, ct)
-                        .ConfigureAwait(false) is { } state)
-                    written?.Add((job, state));
+                state = await JobRules.EndAsync(tx, Provider, job, job.WorkerId ?? Guid.Empty, next, descriptor, json, now,
+                        ct)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (waits is not null && JobStatements.IsLockTimeout(ex)) {
+                // Held, not failed: no error, and not unmovable. The next claim tries again.
+                await waits.UndoAsync().ConfigureAwait(false);
+                held++;
+                continue;
             }
             catch (Exception ex) when (ex is not (DbException or OperationCanceledException)) {
+                if (waits is not null) await waits.UndoAsync().ConfigureAwait(false);
                 unmovable.Add((job.Id, job.Name, ex));
+                continue;
             }
+
+            if (waits is not null) await waits.EndAsync(ct).ConfigureAwait(false);
+            if (state is not null) written?.Add((job, state));
+        }
+
+        if (waits is not null) await waits.RestoreAsync(ct).ConfigureAwait(false);
+        return held;
+    }
+
+    /// <summary>
+    /// How long the moves of one claim on PostgreSQL wait for a lock that an application's open transaction holds: the
+    /// newer waiting job's row, which an enqueue under <c>Keep</c>, <c>Replace</c> or <c>Merge</c> changed; the place of
+    /// the one waiting job in the unique index, which an enqueue took; the job's own row, which a cancel changed. The
+    /// claim holds the lock that the claims of every node wait for, so a wait without a limit there stops every node.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Each move runs under a savepoint with <c>SET LOCAL lock_timeout</c>; a lock it does not get in time (55P03) rolls
+    /// the move back to its savepoint, so nothing of it is written, and leaves the job as it was for the next claim.
+    /// <c>NOWAIT</c> or <c>SKIP LOCKED</c> would not do: neither applies to the wait in the unique index or to an
+    /// <c>UPDATE</c>, and a row skipped as locked would read as "no newer job waits". A wait is limited to
+    /// <see cref="PerWait"/>, and the waits of a claim to <see cref="InAll"/> together: once that is spent, each further
+    /// wait gets one millisecond, so a job that is not held still moves and one that is costs a round trip.
+    /// </para>
+    /// <para>
+    /// Both limits are short on purpose. While the application's transaction stays open, every poll of every node finds
+    /// the held job again and pays the wait once more under the lock that all nodes queue for: with ten nodes polling
+    /// once a second, a wait of 100 ms per held job would keep that lock taken all the time. A job held now loses nothing
+    /// by waiting for the next poll.
+    /// </para>
+    /// <para>
+    /// The timeout applies to the moves only. The claim's own wait for its lock comes before it, and the transaction's
+    /// previous <c>lock_timeout</c> is set back after the moves, before any other statement of the claim. SQLite needs
+    /// none of this: the claim holds its one write lock, so no other transaction has a write open beside it.
+    /// </para>
+    /// </remarks>
+    private sealed class MoveWaits(ISqlTransaction tx) {
+        /// <summary>The longest a move waits for one lock.</summary>
+        public static readonly TimeSpan PerWait = TimeSpan.FromMilliseconds(20);
+
+        /// <summary>The longest the moves of one claim wait in all, before each further wait gets one millisecond.</summary>
+        public static readonly TimeSpan InAll = TimeSpan.FromMilliseconds(100);
+
+        private const string Savepoint = "elarion_jobs_move";
+        private long _started;
+        private string? _previous;
+        private int _applied;
+
+        /// <summary>Sets the timeout this move may wait, and the savepoint it rolls back to when it was held.</summary>
+        public async Task BeginAsync(CancellationToken ct) {
+            if (_started == 0) _started = Stopwatch.GetTimestamp();
+
+            _previous ??= await tx.QueryValueAsync<string>($"SELECT current_setting('lock_timeout')", ct)
+                .ConfigureAwait(false);
+            var left = InAll - Stopwatch.GetElapsedTime(_started);
+            var milliseconds = (int)Math.Clamp(left.TotalMilliseconds, 1, PerWait.TotalMilliseconds);
+            // Outside the savepoint, so a move rolled back does not take the setting with it; set only when it changes.
+            if (milliseconds != _applied) {
+                await tx.QueryValueAsync<string>(
+                        $"SELECT set_config('lock_timeout', {milliseconds.ToString(CultureInfo.InvariantCulture)}, true)",
+                        ct)
+                    .ConfigureAwait(false);
+                _applied = milliseconds;
+            }
+
+            await tx.CurrentTransaction!.SaveAsync(Savepoint, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>Keeps what the move wrote.</summary>
+        public async Task EndAsync(CancellationToken ct) {
+            await tx.CurrentTransaction!.ReleaseAsync(Savepoint, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>Takes back what the move wrote, and makes the transaction usable after the statement that failed.</summary>
+        public async Task UndoAsync() {
+            // Without the claim's token: a claim that goes on needs its transaction usable. Released after the rollback,
+            // which leaves it defined, so the next move's savepoint does not nest inside it.
+            var transaction = tx.CurrentTransaction!;
+            await transaction.RollbackAsync(Savepoint, CancellationToken.None).ConfigureAwait(false);
+            await transaction.ReleaseAsync(Savepoint, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        /// <summary>Sets the transaction's previous <c>lock_timeout</c> back, for the statements of the claim that follow.</summary>
+        public async Task RestoreAsync(CancellationToken ct) {
+            if (_applied == 0) return;
+
+            await tx.QueryValueAsync<string>($"SELECT set_config('lock_timeout', {_previous}, true)", ct)
+                .ConfigureAwait(false);
+            _applied = 0;
         }
     }
 
@@ -583,6 +694,12 @@ internal sealed record ClaimResult {
 
     /// <summary>How many running jobs of this worker the claim moved because none of its runs owned them.</summary>
     public int Unowned { get; init; }
+
+    /// <summary>
+    /// How many jobs the claim left to the next one because an application's open transaction held a lock their move
+    /// needed; they stay as they were. No error.
+    /// </summary>
+    public int Held { get; init; }
 
     public IReadOnlyList<Guid> CancelRequests { get; init; } = [];
 

@@ -401,6 +401,12 @@ internal sealed class JobWorker : BackgroundService {
             _logger.LogError(error, "The job worker could not move the job {JobId} ({JobName}) of a lost run; it stays as "
                                     + "it is, and the other jobs go on.", jobId, name);
 
+        // No error: an application's transaction that is still open held a lock their move needed.
+        if (result.Held > 0)
+            _logger.LogDebug(
+                "The job worker left {Count} job(s) of lost runs to its next claim: an open transaction holds a lock "
+                + "their move needs.", result.Held);
+
         if (result.Unowned > 0)
             _logger.LogWarning(
                 "The job worker found {Count} running job(s) of its own that none of its runs owned, because their ends "
