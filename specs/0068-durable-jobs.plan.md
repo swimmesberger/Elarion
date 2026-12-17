@@ -117,8 +117,10 @@ the job as superseded.
 tenant as an outbox delivery does.
 
 **Tenants in one database** (FR-051): reading, cancelling and retrying by id add the ambient tenant to their condition
-when there is one, and the system scope adds nothing. The sample with one database and the tests of every store get a
-second tenant that tries all three.
+when there is one, in SQL, so a job of another tenant or of none is neither read nor written. The label is read as the
+enqueue reads it; the system scope, a scope in no tenant and a host without tenancy have none and see every job of the
+store (ADR-0224). No call gets a statement more. The store tests try all three calls as the owner, as another tenant, in
+no tenant and in the system scope, for a job of a tenant and one of none; no sample shares one database between tenants.
 
 **Telemetry** (FR-048): an `Elarion.Jobs` source and meter.
 

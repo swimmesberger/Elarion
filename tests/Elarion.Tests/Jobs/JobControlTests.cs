@@ -187,6 +187,59 @@ public abstract class JobControlTests(IJobStoreFixture fixture) : JobStoreTestBa
             (await Peer(host).GetAsync(id) is not null).Should().Be(kept, $"job {id} {(kept ? "is kept" : "is deleted")}");
     }
 
+    // FR-051 on one database that several tenants share: called in a tenant, a job of another tenant or of none does not
+    // exist; called in no tenant or in the system scope, every job of the store does.
+    [Theory]
+    [InlineData("globex", "acme")]
+    [InlineData(null, "acme")]
+    [InlineData("acme", "acme")]
+    [InlineData("acme", "")]
+    [InlineData("acme", SystemCaller)]
+    public async Task Spec0068_FR051_GetAsync_InATenant_AnswersOnlyItsJobs_AndOutsideOneEveryJob(string? owner, string caller) {
+        var host = await TenantHostAsync();
+        var job = await EnqueueOfAsync(host, owner, new PlainJob(Tag()));
+
+        var info = await CallAsAsync(host, caller, async jobs => await jobs.GetAsync(job.Id, Ct));
+
+        if (Sees(owner, caller)) info.Should().Be(await host.GetAsync(job.Id));
+        else info.Should().BeNull();
+    }
+
+    // FR-051 for both writes of a cancel: a waiting job of another tenant or of none is not cancelled, and a running one
+    // gets no cancel request.
+    [Theory]
+    [InlineData("globex", "acme", false)]
+    [InlineData("globex", "acme", true)]
+    [InlineData(null, "acme", false)]
+    [InlineData(null, "acme", true)]
+    [InlineData("acme", "acme", false)]
+    [InlineData("acme", "acme", true)]
+    [InlineData("acme", "", false)]
+    [InlineData("acme", "", true)]
+    [InlineData("acme", SystemCaller, false)]
+    [InlineData("acme", SystemCaller, true)]
+    public async Task Spec0068_FR051_CancelAsync_InATenant_ChangesNoJobOfAnotherTenantOrOfNone(string? owner, string caller,
+        bool running) {
+        var host = await TenantHostAsync();
+        var job = await EnqueueOfAsync(host, owner, new PlainJob(Tag()));
+        if (running) await ClaimAsAsync(host, job.Id, Guid.CreateVersion7());
+        var before = await RowOfAsync(host, job.Id);
+
+        var outcome = await CallAsAsync(host, caller, async jobs => await jobs.CancelAsync(job.Id, Ct));
+
+        if (!Sees(owner, caller)) {
+            outcome.Should().Be(JobCancelOutcome.NotFound);
+            (await RowOfAsync(host, job.Id)).Should().Be(before);
+            return;
+        }
+
+        outcome.Should().Be(running ? JobCancelOutcome.StopRequested : JobCancelOutcome.Cancelled);
+        if (running)
+            (await host.ValueAsync<bool>($"SELECT cancel_requested FROM elarion_jobs WHERE id = {job.Id}")).Should().BeTrue();
+        else
+            (await host.GetAsync(job.Id)).State.Should().Be(JobState.Cancelled);
+    }
+
     [Fact]
     public void Spec0068_FR044_TheRetention_IsSevenDaysForSucceededAndNinetyForFailed_ByDefault() {
         var options = new Elarion.Jobs.JobsOptions();

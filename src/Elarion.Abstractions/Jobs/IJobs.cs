@@ -15,6 +15,12 @@ namespace Elarion.Abstractions.Jobs;
 /// (<c>ELJOB004</c>). An enqueue the build cannot judge, of a type parameter or of a command of another assembly,
 /// throws when no composed handler with <c>[Job]</c> takes the command.
 /// </para>
+/// <para>
+/// A job belongs to the tenant it was enqueued in. Called in a tenant, <see cref="GetAsync"/>, <see cref="CancelAsync"/>
+/// and <see cref="RetryAsync"/> find only that tenant's jobs: a job of another tenant, or of none, answers as an id that
+/// does not exist, also when all tenants share one database. Called in no tenant or in the system scope, they find every
+/// job of the store.
+/// </para>
 /// </remarks>
 /// <example>
 /// <code>
@@ -55,7 +61,10 @@ public interface IJobs {
     /// </summary>
     /// <param name="id">The id an enqueue answered.</param>
     /// <param name="ct">Cancels the read.</param>
-    /// <returns>The job, or <see langword="null"/> when no job has the id, or it ended and was deleted after its retention.</returns>
+    /// <returns>
+    /// The job, or <see langword="null"/> when no job has the id, it ended and was deleted after its retention, or, called
+    /// in a tenant, it is a job of another tenant or of none.
+    /// </returns>
     ValueTask<JobInfo?> GetAsync(Guid id, CancellationToken ct = default);
 
     /// <summary>
@@ -64,7 +73,10 @@ public interface IJobs {
     /// </summary>
     /// <param name="id">The id an enqueue answered.</param>
     /// <param name="ct">Cancels the request, not the job.</param>
-    /// <returns>Whether the job was cancelled, asked to stop, or had already ended.</returns>
+    /// <returns>
+    /// Whether the job was cancelled, asked to stop, or had already ended; <see cref="JobCancelOutcome.NotFound"/>, with
+    /// nothing changed, for a job of another tenant or of none when called in a tenant.
+    /// </returns>
     ValueTask<JobCancelOutcome> CancelAsync(Guid id, CancellationToken ct = default);
 
     /// <summary>
@@ -76,7 +88,8 @@ public interface IJobs {
     /// <returns>
     /// Whether the job waits again; refused when it has not ended, ended with success or as superseded, or when a newer job
     /// of its tenant, name and key waits under <see cref="WhenWaiting.Keep"/>, <see cref="WhenWaiting.Replace"/> or
-    /// <see cref="WhenWaiting.Merge"/>.
+    /// <see cref="WhenWaiting.Merge"/>. <see cref="JobRetryOutcome.NotFound"/>, with nothing changed, for a job of another
+    /// tenant or of none when called in a tenant.
     /// </returns>
     ValueTask<JobRetryOutcome> RetryAsync(Guid id, CancellationToken ct = default);
 }
@@ -199,7 +212,7 @@ public enum JobCancelOutcome {
     /// <summary>The job had already ended; nothing changed.</summary>
     AlreadyEnded,
 
-    /// <summary>No job has the id.</summary>
+    /// <summary>No job has the id, or, called in a tenant, the job is one of another tenant or of none; nothing changed.</summary>
     NotFound
 }
 
@@ -214,6 +227,6 @@ public enum JobRetryOutcome {
     /// <summary>A newer job of its tenant, name and key waits under a <see cref="WhenWaiting"/> rule; nothing changed.</summary>
     NewerWaits,
 
-    /// <summary>No job has the id.</summary>
+    /// <summary>No job has the id, or, called in a tenant, the job is one of another tenant or of none; nothing changed.</summary>
     NotFound
 }

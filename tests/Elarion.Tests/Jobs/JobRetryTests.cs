@@ -294,6 +294,36 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
         (await RetryInAsync(host, "acme", acme.Id)).Should().Be(JobRetryOutcome.Waiting);
     }
 
+    // FR-051 on one database that several tenants share: called in a tenant, a failed job of another tenant or of none
+    // does not exist and does not wait again; called in no tenant or in the system scope, every job of the store does.
+    [Theory]
+    [InlineData("globex", "acme")]
+    [InlineData(null, "acme")]
+    [InlineData("acme", "acme")]
+    [InlineData("acme", "")]
+    [InlineData("acme", SystemCaller)]
+    public async Task Spec0068_FR051_RetryAsync_InATenant_ChangesNoJobOfAnotherTenantOrOfNone(string? owner, string caller) {
+        var host = await TenantHostAsync();
+        var job = await EnqueueOfAsync(host, owner, new PlainJob(Tag()));
+        await host.ExecuteAsync(
+            $"""
+             UPDATE elarion_jobs SET state = {"failed"}, attempt = 1, failures = 1, ended_on_utc = {DateTimeOffset.UtcNow}
+             WHERE id = {job.Id}
+             """);
+        var before = await RowOfAsync(host, job.Id);
+
+        var outcome = await CallAsAsync(host, caller, async jobs => await jobs.RetryAsync(job.Id, Ct));
+
+        if (Sees(owner, caller)) {
+            outcome.Should().Be(JobRetryOutcome.Waiting);
+            (await host.GetAsync(job.Id)).State.Should().Be(JobState.Waiting);
+        }
+        else {
+            outcome.Should().Be(JobRetryOutcome.NotFound);
+            (await RowOfAsync(host, job.Id)).Should().Be(before);
+        }
+    }
+
     // FR-032 across a rename, both ways: a job stored under one of its names is overtaken by a newer one waiting under
     // the other, and its command is merged into that one.
     [Theory]

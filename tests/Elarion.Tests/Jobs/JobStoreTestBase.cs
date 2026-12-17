@@ -84,6 +84,45 @@ public abstract class JobStoreTestBase(IJobStoreFixture fixture) : IAsyncDisposa
         return await scope.Get<IJobs>().RetryAsync(id, Ct);
     }
 
+    /// <summary>The caller of <see cref="CallAsAsync{T}"/> that enters the system scope.</summary>
+    protected const string SystemCaller = "system";
+
+    /// <summary>
+    /// Calls <see cref="IJobs"/> as <paramref name="caller"/>: inside that tenant, in no tenant when it is empty, or in the
+    /// system scope for <see cref="SystemCaller"/>.
+    /// </summary>
+    protected static async Task<T> CallAsAsync<T>(JobTestHost host, string caller, Func<IJobs, Task<T>> call) {
+        await using var scope = host.CreateScope();
+        var tenant = scope.Get<ITenantContext>();
+        using var entered = caller switch {
+            "" => null,
+            SystemCaller => tenant.SystemScope(),
+            _ => tenant.Scope(caller)
+        };
+        return await call(scope.Get<IJobs>());
+    }
+
+    /// <summary>
+    /// Whether <paramref name="caller"/> of <see cref="CallAsAsync{T}"/> sees a job enqueued inside
+    /// <paramref name="owner"/> (FR-051): in a tenant only that tenant's; in no tenant and in the system scope every one.
+    /// </summary>
+    protected static bool Sees(string? owner, string caller) {
+        return caller is "" or SystemCaller || owner == caller;
+    }
+
+    /// <summary>A job enqueued inside <paramref name="owner"/>, or in no tenant when it is <see langword="null"/>.</summary>
+    protected static Task<EnqueuedJob> EnqueueOfAsync(JobTestHost host, string? owner, PlainJob command) {
+        return owner is null ? host.EnqueueAsync(command) : EnqueueInAsync(host, owner, command);
+    }
+
+    /// <summary>What a call must not change of a job's row: what it answers, its cancel request and its counts.</summary>
+    protected static async Task<(JobInfo Info, bool CancelRequested, int Failures, int Losses)> RowOfAsync(
+        JobTestHost host, Guid id) {
+        return (await host.GetAsync(id),
+            await host.ValueAsync<bool>($"SELECT cancel_requested FROM elarion_jobs WHERE id = {id}"),
+            await FailuresAsync(host, id), await LossesAsync(host, id));
+    }
+
     protected static string Tag() {
         return "t" + Guid.NewGuid().ToString("N");
     }

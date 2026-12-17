@@ -28,6 +28,11 @@ namespace Elarion.Jobs;
 /// <para>
 /// The node's own worker is woken after the commit; an enqueue on another node is found by its next poll.
 /// </para>
+/// <para>
+/// A call in a tenant finds only jobs of that tenant's label (FR-051): <c>GetAsync</c>, <c>CancelAsync</c> and
+/// <c>RetryAsync</c> add it to their condition, so a job of another tenant is neither read nor written. A call without a
+/// label, in no tenant or in the system scope, adds nothing.
+/// </para>
 /// </remarks>
 internal sealed class SqlJobs(
     ISqlSession session,
@@ -77,9 +82,7 @@ internal sealed class SqlJobs(
                 ? user.UserId
                 : null,
             // The run enters the tenant of the enqueue; one of the system scope or of no tenant names none (ADR-0190).
-            TenantId = services.GetService(typeof(ITenantContext)) is ITenantContext { IsSystemScope: false } tenant
-                ? tenant.TenantId
-                : null
+            TenantId = CallerTenant()
         };
 
         var enqueued = descriptor.WhenWaiting switch {
@@ -93,17 +96,19 @@ internal sealed class SqlJobs(
 
     /// <inheritdoc />
     public async ValueTask<JobInfo?> GetAsync(Guid id, CancellationToken ct = default) {
-        var row = await session.FindAsync(JobRow.ByKey(id), ct).ConfigureAwait(false);
+        var row = await FindAsync(id, CallerTenant(), ct).ConfigureAwait(false);
         return row?.ToInfo();
     }
 
     /// <inheritdoc />
     public async ValueTask<JobCancelOutcome> CancelAsync(Guid id, CancellationToken ct = default) {
         var now = time.GetUtcNow();
+        var tenant = CallerTenant();
+        var ofCaller = OfTenant(tenant);
         var cancelled = await session.ExecuteAsync(
                 $"""
                  UPDATE {JobRow.Table} SET state = {JobStates.Cancelled}, ended_on_utc = {now}
-                 WHERE id = {id} AND state = {JobStates.Waiting}
+                 WHERE id = {id} AND state = {JobStates.Waiting}{ofCaller}
                  """,
                 ct)
             .ConfigureAwait(false);
@@ -117,7 +122,7 @@ internal sealed class SqlJobs(
         var requested = await session.ExecuteAsync(
                 $"""
                  UPDATE {JobRow.Table} SET cancel_requested = {true}
-                 WHERE id = {id} AND state = {JobStates.Running}
+                 WHERE id = {id} AND state = {JobStates.Running}{ofCaller}
                  """,
                 ct)
             .ConfigureAwait(false);
@@ -126,14 +131,16 @@ internal sealed class SqlJobs(
             return JobCancelOutcome.StopRequested;
         }
 
-        return await session.FindAsync(JobRow.ByKey(id), ct).ConfigureAwait(false) is null
+        return await FindAsync(id, tenant, ct).ConfigureAwait(false) is null
             ? JobCancelOutcome.NotFound
             : JobCancelOutcome.AlreadyEnded;
     }
 
     /// <inheritdoc />
     public async ValueTask<JobRetryOutcome> RetryAsync(Guid id, CancellationToken ct = default) {
-        var row = await session.FindAsync(JobRow.ByKey(id), ct).ConfigureAwait(false);
+        // A job of another tenant is not found, so nothing else of it is read; its tenant never changes, so the write
+        // below needs no condition of its own.
+        var row = await FindAsync(id, CallerTenant(), ct).ConfigureAwait(false);
         if (row is null) return JobRetryOutcome.NotFound;
 
         if (row.State is not (JobStates.Failed or JobStates.Interrupted or JobStates.Cancelled))
@@ -167,6 +174,30 @@ internal sealed class SqlJobs(
 
         WakeAfterCommit();
         return JobRetryOutcome.Waiting;
+    }
+
+    // The caller's label (ADR-0224, FR-051): the tenant the scope is in, which an enqueue writes on the job and which
+    // limits what a call finds; none in the system scope, in no tenant, or without tenancy.
+    private string? CallerTenant() {
+        return services.GetService(typeof(ITenantContext)) is ITenantContext { IsSystemScope: false } tenant
+            ? tenant.TenantId
+            : null;
+    }
+
+    // The condition that limits a statement to the jobs of the caller's label: none without one, which sees every job of
+    // the store.
+    private static SqlStatement OfTenant(string? tenant) {
+        return tenant is null ? SqlStatement.Empty : new SqlStatement($" AND tenant_id = {tenant}");
+    }
+
+    // The job with the id, if the caller sees it (FR-051): a job of another label, or of none, does not exist for a
+    // caller with a label. One statement either way.
+    private async Task<JobRow?> FindAsync(Guid id, string? tenant, CancellationToken ct) {
+        if (tenant is null) return await session.FindAsync(JobRow.ByKey(id), ct).ConfigureAwait(false);
+
+        return await session.QueryFirstOrDefaultAsync<JobRow>(
+                $"SELECT {JobStatements.Columns} FROM {JobRow.Table} WHERE id = {id} AND tenant_id = {tenant}", ct)
+            .ConfigureAwait(false);
     }
 
     private async Task<EnqueuedJob> InsertAsync(JobRow row, CancellationToken ct) {
