@@ -737,6 +737,14 @@ runs in every tenant store the node serves, a few at a time, given a scope facto
 with one result per tenant (ADR-0164). An application's job uses the loop across tenants instead.
 _Avoid_: store iterator, tenant fan-out, per-tenant worker
 
+**Audit seal**:
+An entry in the chain that makes a change to the durable audit trail show (ADR-0229): it covers the audit records
+written since the seal before it, holds their count and digest and that seal's signature, and is signed with a key
+that is not in the database. A **sealed audit trail** is one whose records are gathered into seals by the sealing
+worker; a record is **unsealed** until the next cycle. Retention removes the records of whole seals and adds an entry
+that records the purge.
+_Avoid_: audit hash chain, tamper-proof log, audit block, checkpoint
+
 **Framework store**:
 A table-backed store a framework package ships (the outbox, the idempotency keys, the scheduling claims, the audit
 trail, the role leases, the actor snapshots, app passwords, device identity, the resource grants, settings, Web Push,

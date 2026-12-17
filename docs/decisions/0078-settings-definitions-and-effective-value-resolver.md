@@ -8,6 +8,8 @@ status: draft
 
 - Status: Proposed
 - Date: 2026-10-04
+- Amended by: [ADR-0230](0230-secret-settings-need-the-key-ring-protected-columns-need.md) (the key-ring checks at
+  start)
 - Related: [ADR-0011](0011-runtime-settings-subsystem.md) (the settings subsystem this reshapes),
   [ADR-0006](0006-incremental-source-generator-conventions.md) (generator conventions),
   [ADR-0017](0017-dependency-light-core.md) (heavy defaults live in opt-in siblings),

@@ -36,6 +36,9 @@ public static class AdvisoryLockKey {
 
         /// <summary>Reissuing one device's pairing code (key: the device id).</summary>
         public const string DevicePairing = "elarion.devices.pairing";
+
+        /// <summary>Sealing and purging one database's audit trail (key: <c>chain</c>).</summary>
+        public const string AuditSeal = "elarion.auditing.seal";
     }
 
     /// <summary>

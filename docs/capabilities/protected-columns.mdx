@@ -1,6 +1,6 @@
 ---
 title: Protected columns
-description: Keep a secret per row, an API key or a refresh token, encrypted at rest on both persistence tiers, with the Data Protection key ring secret settings use, and a host that refuses to start without it.
+description: Keep a secret per row, an API key or a refresh token, encrypted at rest on both persistence tiers, with the Data Protection key ring secret settings use, and a host that refuses to start without it or with a key ring that rests in the clear beside the data.
 ---
 
 A module that keeps a credential per row (an upstream service's API key, an OAuth refresh token, a webhook signing
@@ -114,11 +114,47 @@ without](/docs/capabilities/hosting#what-the-host-refuses-to-start-without)):
   ```csharp
   builder.Services.AddDataProtection()
       .SetApplicationName("gateway")
-      .PersistKeysToDbContext<KeysDbContext>();   // or PersistKeysToFileSystem, or another PersistKeysTo…
+      .PersistKeysToFileSystem(new DirectoryInfo("/var/lib/gateway/keys"));   // or another PersistKeysTo…
   ```
 
-There is no option that stores a plaintext or skips either check. A column that holds a text that is not a payload
+- outside the Development environment, when the protector is the Data Protection one and the key ring is persisted
+  anywhere but the file system without being encrypted at rest. See [where the key ring
+  rests](#where-the-key-ring-rests).
+
+There is no option that stores a plaintext or skips a check. A column that holds a text that is not a payload
 fails the read.
+
+### Where the key ring rests
+
+A protected column is worth what separates its keys from its payloads. Data Protection writes its keys **in the
+clear** to the place `PersistKeysTo…` names, unless `ProtectKeysWith…` tells it how to encrypt them. A key ring in the
+database that holds the protected columns, without that, leaves both in every dump, backup and replica: whoever reads
+the database reads the secrets
+([ADR-0227](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0227-a-key-ring-outside-the-file-system-is-encrypted-at-rest.md)).
+
+- **On the file system** (`PersistKeysToFileSystem`), the key ring rests apart from the database, behind the host's
+  file permissions, and needs nothing more. Several nodes share one directory. Keep it out of the backup that holds
+  the database.
+- **Anywhere else** (a database with `PersistKeysToDbContext`, a cache, a blob store), the host refuses to start
+  outside Development until the key ring is encrypted at rest:
+
+  ```csharp
+  builder.Services.AddDataProtection()
+      .SetApplicationName("gateway")
+      .PersistKeysToDbContext<KeysDbContext>()
+      .ProtectKeysWithCertificate(certificate);   // or another ProtectKeysWith…: a vault, a KMS, DPAPI on Windows
+  ```
+
+  ```text
+  - Protected columns need a Data Protection key ring that is encrypted at rest outside Development, unless it is kept on the file system: call ProtectKeysWithCertificate or another ProtectKeysWith… on AddDataProtection(); a key ring persisted to a database or another store rests there in the clear, and whoever reads that store reads every protected column.
+  ```
+
+  Load the certificate, or reach the vault, from outside the database: a certificate stored beside the key ring
+  separates nothing, and the check cannot see that.
+
+The check reads the configuration, not the stored keys. A key that was stored before `ProtectKeysWith…` was added
+stays in the clear, and so does every value protected with it: revoke that key, write the values again (see [key
+rotation](#key-rotation)) and remove the key.
 
 ## Key rotation
 
