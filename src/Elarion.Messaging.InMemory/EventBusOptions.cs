@@ -24,4 +24,16 @@ public sealed record EventBusOptions {
     /// </summary>
     /// <remarks>Values below one are normalized to one by configuration-based registration.</remarks>
     public int DeliveryChannelCapacity { get; init; } = 1024;
+
+    /// <summary>
+    /// How long a publish or a commit waits for room in a full delivery channel before the event is dropped with an
+    /// Error log naming it.
+    /// </summary>
+    /// <remarks>
+    /// The pump makes room one consumer at a time, so a wait this long means a consumer is stuck; a request must not
+    /// hang behind it. <see cref="TimeSpan.Zero"/> never waits; <see cref="Timeout.InfiniteTimeSpan"/> waits as long as
+    /// the pump runs. A consumer's own publish never waits (it would wait for itself): it goes to an overflow the pump
+    /// drains. Once the host stops, nothing waits.
+    /// </remarks>
+    public TimeSpan DeliveryChannelWaitTimeout { get; init; } = TimeSpan.FromSeconds(5);
 }

@@ -11,12 +11,10 @@ using Xunit;
 namespace Elarion.Tests.Messaging;
 
 /// <summary>
-/// End-to-end verification that the in-memory integration-event tier is commit-gated by the caller's EF Core
-/// transaction: an event buffered while an explicit transaction is open is delivered only after the transaction
-/// commits, and discarded when it rolls back. This exercises the real
-/// <see cref="EventDispatchSaveChangesInterceptor"/> / <see cref="EventDispatchTransactionInterceptor"/> pair
-/// against PostgreSQL (the EF in-memory provider does not raise transaction interceptors). Skips when Docker is
-/// unavailable.
+/// End-to-end verification that the in-memory integration-event tier is commit-gated by a transaction an EF Core
+/// context runs itself, off the SQL session (a plain <c>AddDbContext</c>): an event buffered while that transaction is
+/// open is delivered only after it commits, and discarded when it rolls back. This exercises the real
+/// <see cref="EventDispatchTransactionInterceptor"/> against PostgreSQL. Skips when Docker is unavailable.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class IntegrationEventTransactionTests(IntegrationEventTransactionFixture fixture)
@@ -123,7 +121,7 @@ public sealed class IntegrationEventTransactionTests(IntegrationEventTransaction
         services.AddLogging();
         services.AddSingleton(recorder);
         services.AddSingleton(RecordingSubscriber());
-        // The generic overload auto-attaches the commit-gating interceptors to EventTestDbContext via
+        // The generic overload auto-attaches the commit-gating interceptor to EventTestDbContext via
         // IDbContextOptionsConfiguration, so a plain AddDbContext is all the host needs.
         services.AddElarionInMemoryEventBus<EventTestDbContext>();
         services.AddDbContext<EventTestDbContext>(options => options.UseNpgsql(fixture.ConnectionString));

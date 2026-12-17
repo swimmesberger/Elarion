@@ -94,7 +94,7 @@ provider.
 
 | Package | Add it when |
 | --- | --- |
-| `Elarion.Messaging.InMemory` | Integration events may be best-effort and process-local while still dispatching after the EF transaction commits. |
+| `Elarion.Messaging.InMemory` | Integration events may be best-effort and process-local while still dispatching after the unit of work commits, on the SQL session with or without EF Core. Depends on `Elarion.Sql`, whose session it takes part in, and on EF Core Relational for a context's own transactions. |
 | `Elarion.Messaging.Outbox` | Integration events must survive crashes and deliver at least once after the business transaction commits. Writes on the SQL session, with or without EF Core, on PostgreSQL; its table is a migration stream of its own, so the host also references `Elarion.Migrations` (ADR-0145). NativeAOT-compatible. |
 | `Elarion.ClientEvents` | Browsers need authorized at-most-once re-query hints, topic registration, subscription lifecycle, and in-process delivery. |
 | `Elarion.ClientEvents.PostgreSql` | Client-event hints must fan out across roughly 1–10 nodes over PostgreSQL `LISTEN/NOTIFY`. |

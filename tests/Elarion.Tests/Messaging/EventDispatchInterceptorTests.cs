@@ -8,7 +8,7 @@ namespace Elarion.Tests.Messaging;
 
 public sealed class EventDispatchInterceptorTests {
     [Fact]
-    public void AddElarionInMemoryIntegrationEventBus_RegistersBothInterceptorsScoped() {
+    public void AddElarionInMemoryIntegrationEventBus_RegistersTheTransactionInterceptorScoped() {
         var services = new ServiceCollection();
         services.AddLogging();
 
@@ -18,7 +18,9 @@ public sealed class EventDispatchInterceptorTests {
         using var scope = provider.CreateScope();
         var interceptors = scope.ServiceProvider.GetServices<IInterceptor>().ToList();
 
-        interceptors.Should().ContainSingle(interceptor => interceptor is EventDispatchSaveChangesInterceptor);
-        interceptors.Should().ContainSingle(interceptor => interceptor is EventDispatchTransactionInterceptor);
+        // The transaction interceptor alone: a SaveChanges outside a transaction commits nothing an event waits for,
+        // since an event published outside a transaction is delivered at once.
+        interceptors.Should().ContainSingle(interceptor => interceptor is EventDispatchTransactionInterceptor)
+            .And.ContainSingle(interceptor => interceptor.GetType().Assembly == typeof(EventDispatchScope).Assembly);
     }
 }
