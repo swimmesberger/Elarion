@@ -32,6 +32,10 @@ The engine is **database-neutral**; a provider package supplies the SQL and lock
 | `Elarion.Sql.PostgreSql` | `AddElarionPostgreSql` + `AddElarionMigrations` | Multi-node PostgreSQL hosts (session advisory lock serializes 1–10 nodes) | `Npgsql` |
 | `Elarion.Sql.Sqlite` | `AddElarionSqlite` + `AddElarionMigrations` | Single-node / edge hosts on a local file (one file per node) | `Microsoft.Data.Sqlite` |
 
+Elarion is designed for PostgreSQL. SQLite is supported as a second-class database: some features work differently
+there, and others need PostgreSQL, the outbox for example
+([ADR-0226](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0226-postgresql-first-sqlite-second.md)).
+
 Each provider package ships the migration engine **alongside the EF-free tier's access half** — generated
 row mappers over hand-written SQL, [SQL mapping](/docs/capabilities/sql-mapping) (ADR-0058) — so the single
 provider call picks the database for both and they share one data source. `AddElarionMigrations` itself is
