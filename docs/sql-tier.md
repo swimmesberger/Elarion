@@ -756,7 +756,8 @@ showed it, because the one application on the tier uses lower-case names.
   lacks. The proposal follows that. Key statements, the drift check, generated records and the test fixture work
   on both. On SQLite `[SqlVersion]` needs a column, no trigger applies the updated time (2.2), a schema change
   is often a table rebuild, which bears on
-  hand-written scripts and on the lint, and described queries start on PostgreSQL only.
+  hand-written scripts and on the lint, and described queries start on PostgreSQL only. Answered since by
+  [ADR-0226](decisions/0226-postgresql-first-sqlite-second.md): PostgreSQL first, and SQLite never shapes a feature.
 
 ## Sources
 

@@ -75,6 +75,9 @@ gets fixed.
   virtual shards follow the same rule: a PostgreSQL lease, not a cluster
   ([ADR-0048](decisions/0048-single-homed-actors.md), [ADR-0049](decisions/0049-role-leases.md),
   [ADR-0061](decisions/0061-virtual-sharded-actors.md)).
+- PostgreSQL is the database the framework is designed for. SQLite is supported as a second-class database that never
+  shapes a feature: it gets the closest semantics or goes without
+  ([ADR-0226](decisions/0226-postgresql-first-sqlite-second.md)).
 - The two persistence tiers are kept apart and migrations are one plan across them
   ([ADR-0058](decisions/0058-aot-sql-row-mapping.md),
   [ADR-0060](decisions/0060-database-neutral-migration-core.md),
