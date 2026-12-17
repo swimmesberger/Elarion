@@ -15,21 +15,59 @@ using Microsoft.Extensions.Hosting;
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
-/// Registers the in-memory integration-event (Plane B) tier, commit-gated by the EF Core DbContext transaction.
+/// Registers the in-memory integration-event (Plane B) tier, commit-gated by the unit of work.
 /// </summary>
 /// <remarks>
-/// This is the simple, best-effort sibling of the EF Core transactional outbox: integration events are buffered per
-/// scope, flushed to an in-process delivery pump after commit and discarded on rollback by EF Core interceptors. Events
-/// flushed but undelivered at process exit are lost; use the outbox for at-least-once durability.
+/// This is the simple, best-effort sibling of the transactional outbox: an integration event published in a transaction
+/// is held per scope, handed to an in-process delivery pump after the commit and discarded on rollback; one published
+/// outside a transaction is handed over at once, as the outbox writes its row at once. The buffer takes part in the
+/// scope's SQL session, so this works with or without EF Core; the EF Core interceptor adds the transactions a context
+/// runs itself, off the session. Events handed over but undelivered at process exit are lost; use the outbox for
+/// at-least-once durability.
 /// </remarks>
 public static class InMemoryEventBusServiceCollectionExtensions {
     /// <summary>
-    /// Adds the in-memory domain (Plane A) and integration (Plane B) event buses and the after-commit delivery tier,
-    /// auto-attaching the commit-gating interceptors to <typeparamref name="TContext"/>.
+    /// Adds the in-memory domain (Plane A) and integration (Plane B) event buses and the after-commit delivery tier.
     /// </summary>
-    /// <typeparam name="TContext">The application's EF Core context whose transaction gates Plane B delivery.</typeparam>
     /// <remarks>
-    /// Combines <see cref="EventBusServiceCollectionExtensions.AddElarionDomainEventBus"/>
+    /// Combines <see cref="EventBusServiceCollectionExtensions.AddElarionDomainEventBus"/> (from <c>Elarion</c>) with
+    /// <see cref="AddElarionInMemoryIntegrationEventBus(IServiceCollection, EventBusOptions?)"/>: an event published in a
+    /// unit of work on the SQL session is delivered after the session commits, with or without an EF Core context.
+    /// Generated event consumer descriptor registration must still be called separately.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// builder.Services.AddElarionInMemoryEventBus();
+    /// builder.AddElarion(elarion => elarion.UseSqlite(connectionString));
+    /// </code>
+    /// </example>
+    public static IServiceCollection AddElarionInMemoryEventBus(
+        this IServiceCollection services,
+        EventBusOptions? options = null) {
+        services.AddElarionDomainEventBus();
+        return services.AddElarionInMemoryIntegrationEventBus(options);
+    }
+
+    /// <summary>
+    /// Adds the in-memory domain and integration event buses using values from the <c>EventBus</c> configuration
+    /// section; see <see cref="AddElarionInMemoryEventBus(IServiceCollection, EventBusOptions?)"/>.
+    /// </summary>
+    public static IServiceCollection AddElarionInMemoryEventBus(
+        this IServiceCollection services,
+        IConfiguration configuration) {
+        services.AddElarionDomainEventBus();
+        return services.AddElarionInMemoryIntegrationEventBus(configuration);
+    }
+
+    /// <summary>
+    /// Adds the in-memory domain (Plane A) and integration (Plane B) event buses and the after-commit delivery tier,
+    /// auto-attaching the commit-gating interceptor to <typeparamref name="TContext"/>, for a context that runs
+    /// transactions of its own, off the SQL session.
+    /// </summary>
+    /// <typeparam name="TContext">An EF Core context whose own transactions gate Plane B delivery.</typeparam>
+    /// <remarks>
+    /// A context enlisted in the session needs no interceptor; see
+    /// <see cref="AddElarionInMemoryEventBus(IServiceCollection, EventBusOptions?)"/>. Combines <see cref="EventBusServiceCollectionExtensions.AddElarionDomainEventBus"/>
     /// (from <c>Elarion</c>) with
     /// <see cref="AddElarionInMemoryIntegrationEventBus{TContext}(IServiceCollection, EventBusOptions?)"/>. Generated event
     /// consumer descriptor registration must still be called separately.
@@ -43,7 +81,7 @@ public static class InMemoryEventBusServiceCollectionExtensions {
     }
 
     /// <summary>
-    /// Adds the in-memory domain and integration event buses (interceptors auto-attached to
+    /// Adds the in-memory domain and integration event buses (interceptor auto-attached to
     /// <typeparamref name="TContext"/>) using values from the <c>EventBus</c> configuration section.
     /// </summary>
     public static IServiceCollection AddElarionInMemoryEventBus<TContext>(
@@ -55,11 +93,17 @@ public static class InMemoryEventBusServiceCollectionExtensions {
     }
 
     /// <summary>
-    /// Adds the in-memory integration-event (Plane B) bus and auto-attaches the commit-gating interceptors to
-    /// <typeparamref name="TContext"/>, so buffered events are flushed after that context commits and discarded on
-    /// rollback — no manual <c>AddInterceptors</c> wiring required.
+    /// Adds the in-memory integration-event (Plane B) bus and auto-attaches the commit-gating interceptor to
+    /// <typeparamref name="TContext"/>, so an event published in a transaction the context runs itself, off the SQL
+    /// session, is delivered after that transaction commits and discarded on rollback — no manual
+    /// <c>AddInterceptors</c> wiring required.
     /// </summary>
-    /// <typeparam name="TContext">The application's EF Core context whose transaction gates Plane B delivery.</typeparam>
+    /// <remarks>
+    /// A context enlisted in the SQL session (<c>AddElarionDbContext</c>) needs no interceptor: the buffer takes part
+    /// in the session's transaction itself, which is what
+    /// <see cref="AddElarionInMemoryIntegrationEventBus(IServiceCollection, EventBusOptions?)"/> registers.
+    /// </remarks>
+    /// <typeparam name="TContext">An EF Core context whose own transactions gate Plane B delivery.</typeparam>
     public static IServiceCollection AddElarionInMemoryIntegrationEventBus<TContext>(
         this IServiceCollection services,
         EventBusOptions? options = null)
@@ -72,7 +116,7 @@ public static class InMemoryEventBusServiceCollectionExtensions {
     }
 
     /// <summary>
-    /// Adds the in-memory integration-event bus (interceptors auto-attached to <typeparamref name="TContext"/>) using
+    /// Adds the in-memory integration-event bus (interceptor auto-attached to <typeparamref name="TContext"/>) using
     /// values from the <c>EventBus</c> configuration section.
     /// </summary>
     public static IServiceCollection AddElarionInMemoryIntegrationEventBus<TContext>(
@@ -83,14 +127,17 @@ public static class InMemoryEventBusServiceCollectionExtensions {
     }
 
     /// <summary>
-    /// Registers the integration-event bus building blocks — the bus, the hosted delivery pump, the per-scope buffer,
-    /// and the commit-gating EF Core interceptors — <b>without</b> attaching the interceptors to any context.
+    /// Registers the integration-event bus — the bus, the hosted delivery pump, the per-scope buffer, which takes part
+    /// in the scope's SQL session, and the commit-gating EF Core interceptor — <b>without</b> attaching the interceptor
+    /// to any context.
     /// </summary>
     /// <remarks>
-    /// This is the low-level primitive. Prefer <see cref="AddElarionInMemoryIntegrationEventBus{TContext}(IServiceCollection, EventBusOptions?)"/>,
-    /// which also auto-attaches the interceptors so delivery is commit-gated out of the box. Use this overload only
-    /// when you attach the interceptors yourself (e.g. <c>AddDbContext((sp, o) =&gt; o.AddInterceptors(sp.GetServices&lt;IInterceptor&gt;()))</c>)
-    /// or when exercising the bus without a database.
+    /// On a host with a database (<c>UsePostgreSql</c>, <c>UseSqlite</c>) this is all delivery needs: an event
+    /// published in a unit of work is delivered after the session commits, with or without an EF Core context on the
+    /// session. The interceptor matters only for a transaction an EF Core context runs itself, off the session; attach
+    /// it with <see cref="AddElarionInMemoryIntegrationEventBus{TContext}(IServiceCollection, EventBusOptions?)"/> or by
+    /// hand (<c>AddDbContext((sp, o) =&gt; o.AddInterceptors(sp.GetServices&lt;IInterceptor&gt;()))</c>). Without a
+    /// database (<c>UseInMemory</c>) there is no transaction to wait for, and every event is delivered at once.
     /// </remarks>
     public static IServiceCollection AddElarionInMemoryIntegrationEventBus(
         this IServiceCollection services,
@@ -113,15 +160,13 @@ public static class InMemoryEventBusServiceCollectionExtensions {
         services.TryAddScoped<EventDispatchScope>();
         services.TryAddScoped<IIntegrationEventBus, InMemoryIntegrationEventBus>();
         services.TryAddEnumerable(
-            ServiceDescriptor.Scoped<IInterceptor, EventDispatchSaveChangesInterceptor>());
-        services.TryAddEnumerable(
             ServiceDescriptor.Scoped<IInterceptor, EventDispatchTransactionInterceptor>());
         return services;
     }
 
     /// <summary>
-    /// Registers the integration-event bus building blocks (without attaching interceptors) using values from the
-    /// <c>EventBus</c> configuration section. Prefer the generic context overload; see
+    /// Registers the integration-event bus (without attaching the interceptor to a context) using values from the
+    /// <c>EventBus</c> configuration section; see
     /// <see cref="AddElarionInMemoryIntegrationEventBus(IServiceCollection, EventBusOptions?)"/>.
     /// </summary>
     public static IServiceCollection AddElarionInMemoryIntegrationEventBus(
@@ -133,7 +178,9 @@ public static class InMemoryEventBusServiceCollectionExtensions {
     private static EventBusOptions ReadOptions(IConfiguration configuration) {
         return new EventBusOptions {
             Enabled = ReadBool(configuration, "EventBus:Enabled", true),
-            DeliveryChannelCapacity = Math.Max(1, ReadInt(configuration, "EventBus:DeliveryChannelCapacity", 1024))
+            DeliveryChannelCapacity = Math.Max(1, ReadInt(configuration, "EventBus:DeliveryChannelCapacity", 1024)),
+            DeliveryChannelWaitTimeout =
+                ReadTimeSpan(configuration, "EventBus:DeliveryChannelWaitTimeout", TimeSpan.FromSeconds(5))
         };
     }
 
@@ -144,6 +191,15 @@ public static class InMemoryEventBusServiceCollectionExtensions {
         if (bool.TryParse(value, out var parsed)) return parsed;
 
         throw new InvalidOperationException($"Configuration value '{key}' must be a boolean.");
+    }
+
+    private static TimeSpan ReadTimeSpan(IConfiguration configuration, string key, TimeSpan defaultValue) {
+        var value = configuration[key];
+        if (string.IsNullOrWhiteSpace(value)) return defaultValue;
+
+        if (TimeSpan.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var parsed)) return parsed;
+
+        throw new InvalidOperationException($"Configuration value '{key}' must be a time span (hh:mm:ss).");
     }
 
     private static int ReadInt(IConfiguration configuration, string key, int defaultValue) {

@@ -86,9 +86,7 @@ public sealed class EventTelemetryTests {
         using var publisherActivity = new Activity("command").Start();
         using (var scope = provider.CreateScope()) {
             var bus = scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>();
-            var dispatch = scope.ServiceProvider.GetRequiredService<EventDispatchScope>();
             await bus.PublishAsync(new TelemetryIntegrationEvent("y"), cts.Token);
-            await dispatch.FlushAsync(cts.Token);
         }
 
         await provider.GetRequiredService<Recorder>().WaitForAsync(1, cts.Token);
