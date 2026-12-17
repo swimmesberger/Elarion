@@ -10,12 +10,12 @@ public sealed partial class HandlerRegistrationGenerator {
     /// each discovered [AppModule] type from the CURRENT compilation (a symbol-table lookup per module — never a tree
     /// scan) and reading its attributes fresh.
     /// </summary>
-    internal static (List<string> AuditDefaultNamespaces,
+    internal static (List<(string Namespace, bool Reads)> AuditDefaults,
         List<(string Namespace, int TelemetryMode)> TelemetryDefaults) BuildModuleMaps(
             Compilation compilation,
             EquatableArray<ModuleScanner.Module> modules,
             CancellationToken ct) {
-        var auditDefaults = new List<string>();
+        var auditDefaults = new List<(string, bool)>();
         var telemetryDefaults = new List<(string, int)>();
         var auditDefaultsAttr = compilation.GetTypeByMetadataName(AuditDefaultsAttributeMetadataName);
         var telemetryAttr = compilation.GetTypeByMetadataName(HandlerTelemetryAttributeMetadataName);
@@ -31,9 +31,8 @@ public sealed partial class HandlerRegistrationGenerator {
                 continue;
 
             var attributes = moduleSymbol.GetAttributes();
-            if (auditDefaultsAttr is not null &&
-                attributes.Any(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, auditDefaultsAttr)))
-                auditDefaults.Add(module.Namespace);
+            if (auditDefaultsAttr is not null && ReadAuditDefault(attributes, auditDefaultsAttr) is { } reads)
+                auditDefaults.Add((module.Namespace, reads));
 
             if (telemetryAttr is not null &&
                 ReadTelemetryMode(attributes, telemetryAttr) is { } moduleMode)
@@ -41,6 +40,25 @@ public sealed partial class HandlerRegistrationGenerator {
         }
 
         return (auditDefaults, telemetryDefaults);
+    }
+
+    /// <summary>
+    /// Reads [ElarionAuditDefaults] from an attribute list: null when undeclared, otherwise whether the defaults also
+    /// cover read access (<c>Reads = true</c>, ADR-0228).
+    /// </summary>
+    private static bool? ReadAuditDefault(ImmutableArray<AttributeData> attributes, INamedTypeSymbol auditDefaultsAttr) {
+        foreach (var attribute in attributes) {
+            if (!SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, auditDefaultsAttr))
+                continue;
+
+            foreach (var named in attribute.NamedArguments)
+                if (named.Key == "Reads" && named.Value.Value is true)
+                    return true;
+
+            return false;
+        }
+
+        return null;
     }
 
     /// <summary>Reads the [HandlerTelemetry] mode from an attribute list; null when undeclared.</summary>

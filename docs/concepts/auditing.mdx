@@ -25,7 +25,7 @@ nothing but the bare who/what/outcome.
 
 | Axis | Question it answers | Turn on with |
 | --- | --- | --- |
-| **The record** | *who did which action, with what outcome?* | `[Auditable]` on the handler (or assembly-wide `[ElarionAuditDefaults]`) — **always**, nothing on your entities |
+| **The record** | *who did which action, with what outcome?* | `[Auditable]` on the handler (or `[ElarionAuditDefaults]` for a whole assembly or module, [reads included](#auditing-reads) on request) — **always**, nothing on your entities |
 | **The resource** | *which thing was the action about?* (the indexed "browse by resource" view) | nothing for the type: the operation's resource (`properties.update` → `properties`); `IAuditScope.SetResourceId(id)` adds the id, `[Auditable(Resource = …)]` or `SetResource(type, id)` name another type |
 | **The changes** | *which fields changed, old → new?* | `[Audited]` on the entity (automatic), or `IAuditScope.AddChange(…)` (manual) |
 
@@ -130,7 +130,8 @@ Attachment is **soft**: without a registered `IAuditTrail` the decorators never 
 unchanged, so a module using `[Auditable]` runs fine in a host without auditing.
 
 To flip a whole assembly to audited-by-default, opt in once — every **command** handler in scope is audited
-unless it opts out; queries stay explicit-only (read auditing is a deliberate, per-handler decision):
+unless it opts out; a query is audited where its handler carries `[Auditable]`, or where the defaults
+[cover reads](#auditing-reads):
 
 ```csharp
 [assembly: ElarionAuditDefaults]
@@ -138,6 +139,55 @@ unless it opts out; queries stay explicit-only (read auditing is a deliberate, p
 [Auditable(Enabled = false)]   // the per-handler opt-out under defaults
 public sealed class ImportLegacyDataHandler : IHandler<…> { … }
 ```
+
+### Auditing reads
+
+An application that must answer **who saw what** audits reads too. There are three scopes; take the narrowest that
+covers the data.
+
+**One query.** `[Auditable]` on the handler, exactly as on a command. This is the usual case: a few queries touch
+data whose disclosure matters, and the rest do not.
+
+```csharp
+[Handler("patients.get")]
+[Auditable]
+public sealed class GetPatientHandler(AppDbContext db, IAuditScope audit)
+    : IHandler<GetPatientQuery, Result<PatientResponse>> {
+    public async ValueTask<Result<PatientResponse>> HandleAsync(GetPatientQuery request, CancellationToken ct) {
+        audit.SetResourceId(request.Id.ToString());   // "who read patient 42", not only "who read a patient"
+        …
+    }
+}
+```
+
+**Every read of one module.** When all of a module's data is of that kind, a query someone adds later without the
+attribute would go unaudited and nothing would say so. `Reads = true` on the module class turns the rule around:
+every handler of the module that is not a command is audited, and the one that must stay out says so itself
+([ADR-0228](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0228-audit-defaults-can-cover-reads.md)):
+
+```csharp
+[AppModule]
+[ElarionAuditDefaults(Reads = true)]
+public static partial class PatientRecordsModule;
+
+[Auditable(Enabled = false)]   // discloses nothing: the list of record types
+public sealed class ListRecordTypesHandler : IHandler<…> { … }
+```
+
+**Every read of an assembly.** `[assembly: ElarionAuditDefaults(Reads = true)]`, for an application where that holds
+everywhere.
+
+- "Not a command" means a query, and a handler whose request is neither an `ICommand` nor an `IQuery`. Event
+  consumers are never covered.
+- Reads are audited where the assembly's or the module's declaration says so: a module adds reads for itself and
+  cannot switch off what the assembly asks for.
+- A read is recorded like any audited call: one record per invocation, denials included, also when the answer came
+  from the [handler cache](/docs/capabilities/caching). The record is written before the answer is returned, and a
+  read whose record cannot be written fails.
+- The record names the operation and its resource type. It does not list the rows a list query answered; a handler
+  that must say so adds them with `audit.AddDetail(…)`.
+- One row per read adds up, most of all on a screen that polls. Under `Reads = true`, set a [retention](#retention)
+  window and opt out the reads that disclose nothing.
 
 ## What a record contains
 

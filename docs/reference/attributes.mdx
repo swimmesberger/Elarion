@@ -721,7 +721,11 @@ See [Audit trail](/docs/concepts/auditing).
 ### `[ElarionAuditDefaults]`
 
 - **Package:** `Elarion.Abstractions` (Auditing) · **Applies to:** assembly or module class (single, not inherited)
-- **Triggers:** opts the scope into audit-by-default: every **command** handler is audited as if it carried `[Auditable]`, unless it opts out with `[Auditable(Enabled = false)]`. Queries and event consumers are never audited by defaults (read auditing is per-handler; a delivery scope has no caller).
+- **Triggers:** opts the scope into audit-by-default: every **command** handler is audited as if it carried `[Auditable]`, unless it opts out with `[Auditable(Enabled = false)]`. Event consumers are never audited by defaults (a delivery scope has no caller).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `Reads` | `bool` (init) | `false` | Also audits every handler in scope that is not a command: a query, and a handler whose request is neither an `ICommand` nor an `IQuery`. Reads are audited where the assembly's or the module's declaration says so. |
 
 See [Audit trail](/docs/concepts/auditing).
 

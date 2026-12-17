@@ -22,6 +22,12 @@ minor releases may include breaking changes.
   registers. A host that seals without a key does not start. A record is not protected before its seal, and sealing
   does not defend against whoever holds the key. See
   [Sealing the trail](https://elarion.wimmesberger.dev/docs/concepts/auditing#sealing-the-trail).
+- **`[ElarionAuditDefaults(Reads = true)]`: audit every read of an assembly or a module** (`Elarion.Abstractions`,
+  `Elarion.Generators`, ADR-0228, spec 0071). The defaults then also cover every handler in scope that is not a
+  command: queries, and handlers whose request is neither an `ICommand` nor an `IQuery`. Without `Reads` the defaults
+  cover commands only, as before. Reads are audited where the assembly's or the module's declaration says so;
+  `[Auditable(Enabled = false)]` keeps one handler out, and event consumers are never covered. See
+  [Auditing reads](https://elarion.wimmesberger.dev/docs/concepts/auditing#auditing-reads).
 - **Permission sets: a module bundles its permissions per task, the host grants the sets to its roles**
   (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, `Elarion.Schema`, `Elarion.Testing`, ADR-0217, spec 0064).
   `[PermissionSet("bookTime", "Book time", Description = …, Permissions = […])]` on a module class declares a set with
