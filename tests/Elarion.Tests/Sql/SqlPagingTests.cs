@@ -107,6 +107,8 @@ public abstract class SqlPagingTests {
         var page = await session.QueryOffsetPageAsync(Orders(batch), Offset(2, sort: "-amount"), Sort, cancellationToken: Ct);
 
         page.Items.Select(static row => row.Id).Should().Equal(expected.Skip(10).Take(10));
+        page.Page.Should().Be(2);
+        page.Size.Should().Be(10);
         page.Total.Should().Be(25);
         page.HasPrevious.Should().BeTrue();
         page.HasNext.Should().BeTrue();
@@ -169,6 +171,8 @@ public abstract class SqlPagingTests {
         var page = await session.QueryOffsetPageAsync(Orders(batch), Offset(1), Sort, cancellationToken: Ct);
 
         page.Items.Should().BeEmpty();
+        page.Page.Should().Be(1);
+        page.Size.Should().Be(10);
         page.Total.Should().Be(0);
         page.HasNext.Should().BeFalse();
         page.HasPrevious.Should().BeFalse();
@@ -176,7 +180,7 @@ public abstract class SqlPagingTests {
     }
 
     [Fact]
-    public async Task OffsetPage_SizeAboveTheMaximum_IsClampedToIt() {
+    public async Task OffsetPage_SizeAboveTheMaximum_IsClampedToIt_AndReported() {
         SkipUnlessAvailable();
         var batch = await SeedAsync();
 
@@ -184,11 +188,12 @@ public abstract class SqlPagingTests {
         var page = await session.QueryOffsetPageAsync(Orders(batch), Offset(1, size: 500), Sort, maxSize: 7, Ct);
 
         page.Items.Should().HaveCount(7);
+        page.Size.Should().Be(7);
         page.HasNext.Should().BeTrue();
     }
 
     [Fact]
-    public async Task OffsetPage_SizeBelowOne_ReadsTheFallbackSize_CappedAtTheMaximum() {
+    public async Task OffsetPage_SizeBelowOne_ReadsTheFallbackSize_CappedAtTheMaximum_AndReportsIt() {
         SkipUnlessAvailable();
         var batch = await SeedAsync();
 
@@ -197,7 +202,9 @@ public abstract class SqlPagingTests {
         var capped = await session.QueryOffsetPageAsync(Orders(batch), Offset(1, size: -3), Sort, maxSize: 5, Ct);
 
         fallback.Items.Should().HaveCount(PageSize.Fallback);
+        fallback.Size.Should().Be(PageSize.Fallback);
         capped.Items.Should().HaveCount(5);
+        capped.Size.Should().Be(5);
     }
 
     [Fact]
@@ -223,6 +230,7 @@ public abstract class SqlPagingTests {
         var page = await session.QueryOffsetPageAsync(Orders(batch), Offset(0), Sort, cancellationToken: Ct);
 
         page.Items.Select(static row => row.Id).Should().Equal(expected.Take(10));
+        page.Page.Should().Be(1);
         page.HasPrevious.Should().BeFalse();
     }
 

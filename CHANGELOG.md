@@ -1238,6 +1238,14 @@ minor releases may include breaking changes.
   before the encryptor was set stay in the clear: make a new key, protect the secrets again with
   `ISettingReprotector`, and remove the old keys. There is no switch; a host with an `ISettingValueProtector` of its
   own is not checked.
+- **BREAKING: an offset page reports the page and the page size it was read with** (`Elarion.Abstractions`,
+  `Elarion.EntityFrameworkCore`, `Elarion.Sql`, `@swimmesberger/elarion-ui-headless`, spec 0078). `OffsetPage<T>` has
+  two more required members, `Page` and `Size`: the page number and the page size the server used, after clamping a
+  size to the handler's maximum and replacing a size or page below 1. A client counts pages as `ceil(total / size)`
+  from the answer instead of mirroring the handler's maximum; the generated client types both as `number`, and the
+  headless list counts its pages by them. `ToOffsetPageAsync` and `QueryOffsetPageAsync` fill them; code that builds an
+  `OffsetPage<T>` itself sets both. `OffsetPage<T>.Empty` is gone, since it could not know a size: build the empty
+  page with the request's page and size, or let the paging call answer it.
 - **BREAKING: an in-memory integration event published outside a transaction is delivered at once**
   (`Elarion.Messaging.InMemory`, ADR-0223). This is what the outbox does when it writes its row at once. Until now such an event waited for the next
   autocommitted `SaveChanges` of an EF Core context and was dropped if the save failed or never came. Publish inside a

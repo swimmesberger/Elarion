@@ -59,14 +59,16 @@ public sealed class PageMapTests {
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*returned 2 items for a page of 3*");
     }
 
-    private static readonly OffsetPage<int> Offset = new() { Items = [4, 5], Total = 12, HasNext = true };
+    private static readonly OffsetPage<int> Offset = new() {
+        Items = [4, 5], Page = 2, Size = 2, Total = 12, HasNext = true, HasPrevious = true
+    };
 
     [Fact]
-    public void OffsetPage_Map_ProjectsEveryItemAndKeepsTotalAndFlags() {
+    public void OffsetPage_Map_ProjectsEveryItemAndKeepsPageSizeTotalAndFlags() {
         var mapped = Offset.Map(i => $"#{i}");
 
         mapped.Should().BeEquivalentTo(new OffsetPage<string> {
-            Items = ["#4", "#5"], Total = 12, HasNext = true, HasPrevious = false
+            Items = ["#4", "#5"], Page = 2, Size = 2, Total = 12, HasNext = true, HasPrevious = true
         });
     }
 
@@ -77,6 +79,8 @@ public sealed class PageMapTests {
             TestContext.Current.CancellationToken);
 
         mapped.Items.Should().Equal("#4", "#5");
+        mapped.Page.Should().Be(2);
+        mapped.Size.Should().Be(2);
         mapped.Total.Should().Be(12);
 
         var act = async () => await Offset.MapAsync<string>(
@@ -85,17 +89,10 @@ public sealed class PageMapTests {
     }
 
     [Fact]
-    public void OffsetPage_Empty_HasATotalOfZero() {
-        OffsetPage<int>.Empty.Items.Should().BeEmpty();
-        OffsetPage<int>.Empty.Total.Should().Be(0);
-        OffsetPage<int>.Empty.HasNext.Should().BeFalse();
-    }
-
-    [Fact]
     public void OffsetPage_ToPage_KeepsTotalAndFlagsWithoutCursors() {
         var page = Offset.ToPage();
 
-        page.Should().BeEquivalentTo(new Page<int> { Items = [4, 5], Total = 12, HasNext = true });
+        page.Should().BeEquivalentTo(new Page<int> { Items = [4, 5], Total = 12, HasNext = true, HasPrevious = true });
         page.StartCursor.Should().BeNull();
     }
 }

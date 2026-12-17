@@ -199,22 +199,24 @@ public sealed class OperationSchemaExporterTests {
     }
 
     [Fact]
-    public void Generate_OffsetPageResult_RequiresTheTotal_AndHasNoCursors() {
+    public void Generate_OffsetPageResult_RequiresTheTotalPageAndSize_AndHasNoCursors() {
         var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         var dispatcher = new JsonRpcDispatcher(options)
             .MapDelegate<PingRequest, Elarion.Abstractions.Paging.OffsetPage<PingResponse>>(
                 "sample.list",
                 (_, _, _) => ValueTask.FromResult<Result<Elarion.Abstractions.Paging.OffsetPage<PingResponse>>>(
-                    Elarion.Abstractions.Paging.OffsetPage<PingResponse>.Empty))
+                    new Elarion.Abstractions.Paging.OffsetPage<PingResponse> { Items = [], Page = 1, Size = 20, Total = 0 }))
             .Freeze();
 
         using var doc = JsonDocument.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, options));
         var result = doc.RootElement.GetProperty("methods").GetProperty("sample.list").GetProperty("result");
 
-        // What the generated client types as `total: number`: required, and not nullable.
+        // What the generated client types as `total: number`, `page: number` and `size: number`: required, not nullable,
+        // so a client counts pages with the size the server used.
         result.GetProperty("required").EnumerateArray().Select(static name => name.GetString())
-            .Should().Contain(["items", "total"]);
-        result.GetProperty("properties").GetProperty("total").GetProperty("type").GetString().Should().Be("integer");
+            .Should().Contain(["items", "page", "size", "total"]);
+        foreach (var member in (string[])["total", "page", "size"])
+            result.GetProperty("properties").GetProperty(member).GetProperty("type").GetString().Should().Be("integer");
         result.GetProperty("properties").TryGetProperty("startCursor", out _).Should().BeFalse();
     }
 
