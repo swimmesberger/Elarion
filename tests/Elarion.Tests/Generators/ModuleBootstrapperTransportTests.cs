@@ -299,42 +299,8 @@ public sealed class ModuleBootstrapperTransportTests {
     [InlineData(false)]
     [InlineData(true)]
     public void Spec0079_FR008_ARouteOfAnOperation_DeclaresTheOperationsErrors(bool referenced) {
-        const string source =
-            """
-            using System.Threading;
-            using System.Threading.Tasks;
-            using Elarion.Abstractions;
-            using Elarion.Abstractions.Authorization;
-            using Elarion.Abstractions.Modules;
 
-            namespace Sample.Seats {
-                [AppModule("Seats")]
-                public static class SeatsModule { }
-
-                public sealed record Response(int Count);
-                public sealed record SeatTaken(string By);
-
-                [HttpEndpoint("seats")]
-                [Handler("seats.book")]
-                [ProducesError("seat.taken", ErrorKind.Conflict, typeof(SeatTaken))]
-                [ProducesError("seat.unknown", ErrorKind.NotFound)]
-                public sealed class BookSeat : IHandler<BookSeat.Command, Result<Response>> {
-                    public sealed record Command(string Seat) : ICommand;
-                    public ValueTask<Result<Response>> HandleAsync(Command request, CancellationToken ct) => default;
-                }
-
-                [HttpEndpoint("seats/count")]
-                [AllowAnonymous]
-                public sealed class CountSeats : IHandler<CountSeats.Query, Result<Response>> {
-                    public sealed record Query : IQuery;
-                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
-                }
-            }
-            """;
-
-        var generated = referenced
-            ? RunGenerator([CompileToImage(source, "Sample.Contracts")], out _)
-            : RunGenerator(source, [], out _);
+        var generated = GenerateSeats(referenced);
         const string contract = "global::Elarion.Abstractions.ErrorContract";
         // The operation's registration states its contract; the REST route states the same one.
         const string registration = "(\"seats.book\", global::Elarion.Abstractions.HandlerTransports.All, errors: ";
@@ -350,6 +316,84 @@ public sealed class ModuleBootstrapperTransportTests {
         // A handler that declares nothing still documents the statuses every route can answer, and no fixed list.
         generated.Should().Contain($".ProducesElarionErrors(global::System.Array.Empty<{contract}>())");
         generated.Should().NotContain(".ProducesElarionErrors()");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Spec0075_ARouteCarriesItsHandlersRequirement(bool referenced) {
+        var generated = GenerateSeats(referenced);
+
+        // The operation's registration states the handler's requirement; its REST route carries the same one.
+        var client = Argument(generated, "(\"seats.book\", global::Elarion.Abstractions.HandlerTransports.All, ", "client: ");
+        client.Should().Contain("RequiresAuthentication = true");
+        generated.Should().Contain($".WithMetadata({client})");
+        // An HTTP-only endpoint carries its handler's requirement too.
+        generated.Should().Contain(
+            ".WithMetadata(new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { Module = \"Seats\", AllowAnonymous = true })");
+    }
+
+    private const string SeatsSource =
+        """
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Elarion.Abstractions;
+        using Elarion.Abstractions.Authorization;
+        using Elarion.Abstractions.Modules;
+
+        namespace Sample.Seats {
+            [AppModule("Seats")]
+            public static class SeatsModule { }
+
+            public sealed record Response(int Count);
+            public sealed record SeatTaken(string By);
+
+            [HttpEndpoint("seats")]
+            [Handler("seats.book")]
+            [ProducesError("seat.taken", ErrorKind.Conflict, typeof(SeatTaken))]
+            [ProducesError("seat.unknown", ErrorKind.NotFound)]
+            public sealed class BookSeat : IHandler<BookSeat.Command, Result<Response>> {
+                public sealed record Command(string Seat) : ICommand;
+                public ValueTask<Result<Response>> HandleAsync(Command request, CancellationToken ct) => default;
+            }
+
+            [HttpEndpoint("seats/count")]
+            [AllowAnonymous]
+            public sealed class CountSeats : IHandler<CountSeats.Query, Result<Response>> {
+                public sealed record Query : IQuery;
+                public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+            }
+        }
+        """;
+
+    private static string GenerateSeats(bool referenced) {
+        return referenced
+            ? RunGenerator([CompileToImage(SeatsSource, "Sample.Contracts")], out _)
+            : RunGenerator(SeatsSource, [], out _);
+    }
+
+    // The argument named `name` of the call that follows `call` in the generated source: up to the comma or the
+    // parenthesis that ends it at its own depth.
+    private static string Argument(string generated, string call, string name) {
+        var rest = generated[(generated.IndexOf(call, StringComparison.Ordinal) + call.Length)..];
+        rest = rest[(rest.IndexOf(name, StringComparison.Ordinal) + name.Length)..];
+        var depth = 0;
+        for (var index = 0; index < rest.Length; index++) {
+            switch (rest[index]) {
+                case '(' or '{' or '[':
+                    depth++;
+                    break;
+                case ')' or '}' or ']' when depth == 0:
+                    return rest[..index];
+                case ')' or '}' or ']':
+                    depth--;
+                    break;
+                case ',' when depth == 0:
+                    return rest[..index];
+            }
+        }
+
+        return rest;
     }
 
     // A manifest line whose encoded value ends before its last length-prefixed field, as a generator before that field

@@ -100,6 +100,10 @@ of that the package contributes the parts that make it *Elarion's* contract:
 - **The error contract per operation.** Each route lists the problem statuses its handler's declared errors map to,
   and each status is described by its codes, each with its typed `data` payload, so generated clients
   [branch on the code](#typed-errors) without a cast.
+- **How each operation authenticates.** Each operation states the security requirement its handler's declaration and
+  its route's authorization decide, and the document lists the authentication schemes those requirements name, so a
+  documentation viewer offers the sign-in step and a generated client has a place for the credential
+  ([below](#authentication-in-the-document)).
 - **Uploaded files.** An [`UploadedFile`](/docs/capabilities/blob-uploads#passing-an-upload-to-a-handler) member is
   documented as what it is on the wire, a string (the staged upload's id) marked `x-elarion-upload: true` like in
   `rpc-schema.json`, instead of an opaque schema; a list of them gets its `items`. A member's declared
@@ -121,6 +125,58 @@ The OpenAPI package makes that contract **discoverable**: for every idempotent o
   `idempotent` flag, which lets a generated client auto-attach the key (see [below](#automatic-idempotency-keys)).
 
 Non-idempotent operations carry neither, so the document tells a client exactly which calls are safe to retry.
+
+## Authentication in the document
+
+Each operation gets the security requirement that decides who may call it
+([ADR-0238](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0238-the-openapi-document-says-how-each-operation-authenticates.md)):
+
+| The route | Its `security` |
+| --- | --- |
+| allows anonymous callers (`[AllowAnonymous]` on the handler, `.AllowAnonymous()` on the route) | `[]`: open |
+| carries authorization metadata (a policy, a group's `RequireAuthorization()`, the host's fallback policy), or its handler requires a caller (`[RequirePermission]`, `[RequireRole]`, or the operation permission every undeclared handler has) | one alternative per authentication scheme of the route |
+| neither | none |
+
+A route's schemes are the ones its authorization metadata names (`policy.AddAuthenticationSchemes(...)`), or the
+default authenticate scheme when it names none, which is also the scheme the handler pipeline reads the caller from. The
+document lists each scheme its operations use under `components.securitySchemes`, under the scheme's name, and no
+other. The requirement lists no scopes: a permission is not an OAuth scope a token is granted, and permissions and
+roles stay in `rpc-schema.json`.
+
+```csharp
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie()          // the UI
+    .AddJwtBearer();      // the public API
+
+app.MapGroup("/api").RequireAuthorization(policy => policy
+    .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme)
+    .RequireAuthenticatedUser());
+// The operations under /api require the Bearer scheme; the cookie is listed only if a documented route uses it.
+```
+
+A scheme is described by what a client sends for it:
+
+| Scheme | In the document |
+| --- | --- |
+| `AddCookie` | an API key in the cookie, under the cookie handler's cookie name |
+| `AddBearerToken` | HTTP bearer |
+| `AddJwtBearer` | HTTP bearer, format `JWT` |
+| [`AddElarionAppPasswordAuthentication`](/docs/capabilities/app-passwords) | HTTP Basic |
+| [`AddElarionProxyIdentity`](/docs/capabilities/proxy-identity) | left out: the proxy, not the client, presents the credential |
+| any other | left out, with a warning that names it, until the host describes it |
+
+A host describes a scheme of its own with an `AuthenticationSchemeDescription` from `Elarion.Abstractions`, registered
+as a singleton beside the scheme; it needs no reference to the OpenAPI package. The description says the credential: a
+bearer token (with its format), HTTP Basic, an API key in a header, a query parameter or a cookie, or nothing a client
+sends, which leaves the scheme out without a warning.
+
+```csharp
+builder.Services.AddAuthentication().AddScheme<ApiKeyOptions, ApiKeyHandler>("ApiKey", null);
+builder.Services.AddSingleton(AuthenticationSchemeDescription.ApiKeyInHeader("ApiKey", "X-Api-Key"));
+```
+
+OAuth 2 and OpenID Connect flows (`authorizationUrl`, `tokenUrl`, scopes) are not derived: a host that wants the viewer
+to run a flow adds it with a document transformer of its own.
 
 ## Export the document at build time
 

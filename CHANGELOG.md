@@ -9,6 +9,18 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **The OpenAPI document says how each operation authenticates** (`Elarion.AspNetCore.OpenApi`, `Elarion.Abstractions`,
+  `Elarion.AspNetCore`, `Elarion.Generators`, `Elarion.AppPasswords.AspNetCore`, `Elarion.AspNetCore.ProxyIdentity`,
+  ADR-0238, spec 0075). Each operation gets the security requirement that decides it: `[]` on a route that allows
+  anonymous callers, one alternative per authentication scheme on a route that carries authorization metadata or whose
+  handler requires a caller, none otherwise. The schemes are the ones the route's policy names, or the default
+  authenticate scheme, and `components.securitySchemes` lists each one an operation uses: the cookie handler as an API
+  key in its cookie, the bearer-token handler as HTTP bearer, the JWT bearer handler as HTTP bearer with format `JWT`,
+  app passwords as HTTP Basic; the proxy identity schemes are left out, since no client sends their credential. A host
+  describes any other scheme with the new `AuthenticationSchemeDescription`, registered as a singleton; an undescribed
+  scheme is left out with a warning that names it. Requirements list no scopes. A host that added security with a
+  document transformer of its own may now see it twice; remove its transformer, or keep it and describe its schemes.
+  Rebuild an assembly with `[HttpEndpoint]` handlers: its routes now carry their handler's requirement.
 - **A sealed audit trail: a change to the audit table shows** (`Elarion.Auditing.PostgreSql`, `Elarion.Abstractions`,
   ADR-0229, spec 0072). `AddElarionAuditSealing(seals => seals.SignWith(keyId, key))` starts a worker that gathers the
   records written since the last seal into an audit seal, every minute by default: the count and a SHA-256 digest of

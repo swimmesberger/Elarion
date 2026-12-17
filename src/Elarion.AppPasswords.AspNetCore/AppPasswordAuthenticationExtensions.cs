@@ -1,4 +1,5 @@
 using Elarion;
+using Elarion.Abstractions.Authorization;
 using Elarion.AppPasswords;
 using Elarion.AppPasswords.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
@@ -53,6 +54,11 @@ public static class AppPasswordAuthenticationExtensions {
         builder.Services.TryAddEnumerable(ServiceDescriptor
             .Singleton<IValidateOptions<AppPasswordAuthenticationOptions>, AppPasswordAuthenticationOptionsValidator>());
         builder.Services.AddOptions<AppPasswordAuthenticationOptions>(authenticationScheme).ValidateOnStart();
+        // How a client sends it, for the OpenAPI document (ADR-0238). The feed token the scheme also reads comes from the
+        // path, which OpenAPI cannot describe as a credential.
+        builder.Services.AddSingleton(AuthenticationSchemeDescription.Basic(authenticationScheme) with {
+            Description = "An app password: the user name and the app password with HTTP Basic."
+        });
         return builder.AddScheme<AppPasswordAuthenticationOptions, AppPasswordAuthenticationHandler>(
             authenticationScheme, AppPasswordAuthenticationDefaults.DisplayName, configure);
     }

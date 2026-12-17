@@ -75,6 +75,10 @@ internal static partial class HttpEndpointEmission {
         chain.Add(entry.ClientContract is { } errorContract
             ? $".ProducesElarionErrors({RpcMethodEmission.ErrorsExpression(errorContract)})"
             : ".ProducesElarionErrors()");
+        // The handler's declared requirement, which the OpenAPI document turns into the operation's security
+        // requirement (ADR-0238); inert, since the handler pipeline enforces it.
+        if (entry.ClientContract is { } requirementContract)
+            chain.Add($".WithMetadata({RpcMethodEmission.ClientExpression(requirementContract.Client, moduleTag)})");
         if (entry.MaxRequestBytes is { } maxRequestBytes)
             chain.Add(FormattableString.Invariant(
                 $".LimitElarionRequestBody({maxRequestBytes}L)"));

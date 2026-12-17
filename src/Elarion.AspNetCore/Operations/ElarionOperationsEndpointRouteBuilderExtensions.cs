@@ -92,6 +92,10 @@ public static class ElarionOperationsEndpointRouteBuilderExtensions {
             builder.ProducesElarionErrors(errors);
         else
             builder.ProducesElarionErrors();
+        // The handler's declared requirement, which the OpenAPI document turns into the operation's security requirement
+        // (ADR-0238); inert, since the handler pipeline enforces it.
+        if (route.Client is { } client)
+            builder.WithMetadata(client);
         if (route.MaxRequestBytes is { } maxBytes)
             builder.LimitElarionRequestBody(maxBytes);
         if (route.Idempotent)

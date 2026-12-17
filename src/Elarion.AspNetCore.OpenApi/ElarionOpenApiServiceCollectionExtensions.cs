@@ -56,6 +56,9 @@ public static class ElarionOpenApiServiceCollectionExtensions {
             // Error contract per operation (ADR-0235): each problem response is narrowed to the codes the handler
             // declares for its status, each with its payload, from the contract the route carries.
             options.AddOperationTransformer<ElarionErrorResponsesOperationTransformer>();
+            // Security (ADR-0238): each operation's requirement from its handler and its route's authorization, and
+            // the schemes it names, described by their registered descriptions or by their handlers.
+            options.AddOperationTransformer<ElarionSecurityOperationTransformer>();
             // [EmailAddress] parity: Microsoft's DataAnnotations mapping stops short of email, but the JSON-RPC
             // schema exporter emits format:"email" — keep the two documents in agreement (ADR-0027).
             options.AddSchemaTransformer<ElarionEmailFormatSchemaTransformer>();
