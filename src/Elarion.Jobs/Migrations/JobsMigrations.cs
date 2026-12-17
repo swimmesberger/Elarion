@@ -1,0 +1,143 @@
+using Elarion.Migrations;
+using Elarion.Sql.Stores;
+
+namespace Elarion.Jobs.Migrations;
+
+/// <summary>
+/// The job store's migration stream (ADR-0143, ADR-0145): the steps that create and change the job tables, with a
+/// version sequence and a history of their own, <c>elarion_jobs_schema_history</c>, where the connection points. The
+/// tables sit beside it, in the application's schema.
+/// </summary>
+internal static class JobsMigrations {
+    /// <summary>The store, as messages name it.</summary>
+    public const string StoreName = "The Elarion job store";
+
+    /// <summary>The stream, registered once by <c>AddElarionJobs</c>.</summary>
+    public static readonly MigrationStream Stream = new() {
+        Name = "Elarion.Jobs",
+        HistoryTableName = "elarion_jobs_schema_history",
+        Scopes = [new MigrationStreamScope(typeof(JobsMigrations).Assembly, typeof(JobsMigrations).Namespace)]
+    };
+}
+
+/// <summary>
+/// Version 1 of the job stream: creates <c>elarion_jobs</c> and <c>elarion_job_workers</c> with their indexes, on
+/// PostgreSQL or SQLite, each only when it is missing.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The indexes hold the store's rules where a claim or an enqueue alone could not: one running job per key
+/// (<c>ux_elarion_jobs_running_key</c>, the second line behind the claim's lock, across the tenants of one database as
+/// <c>[Exclusive]</c> holds), and one waiting job per tenant, name and key of a job under <c>Keep</c>, <c>Replace</c> or
+/// <c>Merge</c> (<c>ux_elarion_jobs_single_waiting</c>), whose tenant and key are compared with <c>coalesce</c> so a job
+/// without a tenant or a key has one waiting job per name. The others serve the claim
+/// (waiting rows by queue and due time), the sweep (running rows by worker) and the purge (ended rows by end).
+/// </para>
+/// <para>
+/// The lease is the worker's row, never the job's: a transactional job writes its own row to finish, and a lease
+/// renewed on that row would make it fail under repeatable read or serializable (ADR-0221).
+/// </para>
+/// </remarks>
+internal sealed class JobsTableMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "1";
+
+    /// <inheritdoc />
+    public string Description => "Create the job tables";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        var sql = StoreDatabase.PostgreSqlOrSqlite(context.Connection, JobsMigrations.StoreName) switch {
+            StoreProvider.PostgreSql =>
+                """
+                CREATE TABLE IF NOT EXISTS elarion_jobs (
+                    id uuid NOT NULL,
+                    name character varying(128) NOT NULL,
+                    job_key text,
+                    queue character varying(128) NOT NULL,
+                    command text NOT NULL,
+                    state character varying(16) NOT NULL,
+                    single_waiting boolean NOT NULL,
+                    due_on_utc timestamp with time zone NOT NULL,
+                    attempt integer NOT NULL,
+                    failures integer NOT NULL,
+                    losses integer NOT NULL,
+                    worker_id uuid,
+                    cancel_requested boolean NOT NULL,
+                    enqueued_on_utc timestamp with time zone NOT NULL,
+                    started_on_utc timestamp with time zone,
+                    ended_on_utc timestamp with time zone,
+                    error text,
+                    trace_parent character varying(55),
+                    enqueued_by text,
+                    tenant_id text,
+                    CONSTRAINT pk_elarion_jobs PRIMARY KEY (id)
+                );
+                CREATE INDEX IF NOT EXISTS ix_elarion_jobs_due
+                    ON elarion_jobs (queue, due_on_utc, id) WHERE state = 'waiting';
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_elarion_jobs_running_key
+                    ON elarion_jobs (job_key) WHERE state = 'running' AND job_key IS NOT NULL;
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_elarion_jobs_single_waiting
+                    ON elarion_jobs (coalesce(tenant_id, ''), name, coalesce(job_key, '')) WHERE state = 'waiting' AND single_waiting;
+                CREATE INDEX IF NOT EXISTS ix_elarion_jobs_worker
+                    ON elarion_jobs (worker_id) WHERE state = 'running';
+                CREATE INDEX IF NOT EXISTS ix_elarion_jobs_ended
+                    ON elarion_jobs (ended_on_utc) WHERE ended_on_utc IS NOT NULL;
+                CREATE TABLE IF NOT EXISTS elarion_job_workers (
+                    id uuid NOT NULL,
+                    node text NOT NULL,
+                    started_on_utc timestamp with time zone NOT NULL,
+                    lease_until timestamp with time zone NOT NULL,
+                    suspected_on timestamp with time zone,
+                    CONSTRAINT pk_elarion_job_workers PRIMARY KEY (id)
+                );
+                """,
+            _ =>
+                """
+                CREATE TABLE IF NOT EXISTS "elarion_jobs" (
+                    "id" TEXT NOT NULL,
+                    "name" TEXT NOT NULL,
+                    "job_key" TEXT NULL,
+                    "queue" TEXT NOT NULL,
+                    "command" TEXT NOT NULL,
+                    "state" TEXT NOT NULL,
+                    "single_waiting" INTEGER NOT NULL,
+                    "due_on_utc" TEXT NOT NULL,
+                    "attempt" INTEGER NOT NULL,
+                    "failures" INTEGER NOT NULL,
+                    "losses" INTEGER NOT NULL,
+                    "worker_id" TEXT NULL,
+                    "cancel_requested" INTEGER NOT NULL,
+                    "enqueued_on_utc" TEXT NOT NULL,
+                    "started_on_utc" TEXT NULL,
+                    "ended_on_utc" TEXT NULL,
+                    "error" TEXT NULL,
+                    "trace_parent" TEXT NULL,
+                    "enqueued_by" TEXT NULL,
+                    "tenant_id" TEXT NULL,
+                    CONSTRAINT "pk_elarion_jobs" PRIMARY KEY ("id")
+                );
+                CREATE INDEX IF NOT EXISTS ix_elarion_jobs_due
+                    ON elarion_jobs (queue, due_on_utc, id) WHERE state = 'waiting';
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_elarion_jobs_running_key
+                    ON elarion_jobs (job_key) WHERE state = 'running' AND job_key IS NOT NULL;
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_elarion_jobs_single_waiting
+                    ON elarion_jobs (coalesce(tenant_id, ''), name, coalesce(job_key, '')) WHERE state = 'waiting' AND single_waiting;
+                CREATE INDEX IF NOT EXISTS ix_elarion_jobs_worker
+                    ON elarion_jobs (worker_id) WHERE state = 'running';
+                CREATE INDEX IF NOT EXISTS ix_elarion_jobs_ended
+                    ON elarion_jobs (ended_on_utc) WHERE ended_on_utc IS NOT NULL;
+                CREATE TABLE IF NOT EXISTS "elarion_job_workers" (
+                    "id" TEXT NOT NULL,
+                    "node" TEXT NOT NULL,
+                    "started_on_utc" TEXT NOT NULL,
+                    "lease_until" TEXT NOT NULL,
+                    "suspected_on" TEXT NULL,
+                    CONSTRAINT "pk_elarion_job_workers" PRIMARY KEY ("id")
+                );
+                """
+        };
+        return context.ExecuteSqlAsync(sql, cancellationToken);
+    }
+}

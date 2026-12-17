@@ -13,8 +13,12 @@ namespace Elarion.Abstractions.Jobs;
 /// the jobs that wait for it.
 /// </para>
 /// <para>
-/// The key is also what <see cref="JobAttribute.WhenWaiting"/> compares: under <see cref="WhenWaiting.Keep"/>,
-/// <see cref="WhenWaiting.Replace"/> and <see cref="WhenWaiting.Merge"/> at most one job of a name waits per key.
+/// The two rules a key takes part in differ in their tenants. A running job excludes every other job of its key across
+/// the tenants of one database, as <c>[Exclusive]</c> does: the key names a thing, and two tenants that name the same
+/// thing wait for each other. <see cref="JobAttribute.WhenWaiting"/> compares the key per tenant: under
+/// <see cref="WhenWaiting.Keep"/>, <see cref="WhenWaiting.Replace"/> and <see cref="WhenWaiting.Merge"/> at most one job
+/// of a name waits per tenant and key, and a job of one tenant is never kept for, replaced by or merged into one of
+/// another. Under a store per tenant each tenant has a database of its own, and both rules hold inside it.
 /// </para>
 /// <para>
 /// Scope and member follow <c>[Exclusive]</c>: the scope is not empty, holds no <c>:</c> and does not start with the

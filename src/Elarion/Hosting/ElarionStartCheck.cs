@@ -53,9 +53,13 @@ internal sealed class ElarionStartCheck(
             var more = group.Sum(static r => r.Handlers.Count) - 1;
             // A protected column's use names the type that injects the protector, a handler or a service.
             var kind = group.Key == ElarionCapability.ProtectedColumns ? "Type" : "Handler";
+            // A job is named by its job name as well, which is what its store and its operators know it by.
+            var describe = group.Key == ElarionCapability.Jobs && JobNameOf(services, first.Module, first.Handlers[0]) is { } job
+                ? $"is the job '{job}'"
+                : ElarionComposition.Describe(group.Key);
             gaps.Add(
                 $"{kind} {first.Handlers[0]} of module {first.Module}{(more > 0 ? $" (and {more} more)" : string.Empty)} "
-                + $"{ElarionComposition.Describe(group.Key)}, and no {first.Service.Name} is registered: {first.Remedy}.");
+                + $"{describe}, and no {first.Service.Name} is registered: {first.Remedy}.");
         }
 
         foreach (var port in requirements.Where(r => r is { Kind: ElarionHostRequirementKind.RequiredPort, IsProvided: false }
@@ -80,6 +84,14 @@ internal sealed class ElarionStartCheck(
         gaps.AddRange(JobCatalog.Conflicts(jobs));
 
         return gaps;
+    }
+
+    private static string? JobNameOf(IServiceCollection services, string module, string handler) {
+        return services
+            .Where(static descriptor => !descriptor.IsKeyedService)
+            .Select(static descriptor => descriptor.ImplementationInstance)
+            .OfType<JobDescriptor>()
+            .FirstOrDefault(job => job.Module == module && job.HandlerType.Name == handler)?.Name;
     }
 
     // A module, or a part, written for another database (ADR-0209), said before anything migrates: one sentence per

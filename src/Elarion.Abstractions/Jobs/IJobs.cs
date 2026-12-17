@@ -75,7 +75,7 @@ public interface IJobs {
     /// <param name="ct">Cancels the request.</param>
     /// <returns>
     /// Whether the job waits again; refused when it has not ended, ended with success or as superseded, or when a newer job
-    /// of its name and key waits under <see cref="WhenWaiting.Keep"/>, <see cref="WhenWaiting.Replace"/> or
+    /// of its tenant, name and key waits under <see cref="WhenWaiting.Keep"/>, <see cref="WhenWaiting.Replace"/> or
     /// <see cref="WhenWaiting.Merge"/>.
     /// </returns>
     ValueTask<JobRetryOutcome> RetryAsync(Guid id, CancellationToken ct = default);
@@ -211,7 +211,7 @@ public enum JobRetryOutcome {
     /// <summary>The job has not ended, or ended with success or as superseded; nothing changed.</summary>
     NotRetryable,
 
-    /// <summary>A newer job of its name and key waits under a <see cref="WhenWaiting"/> rule; nothing changed.</summary>
+    /// <summary>A newer job of its tenant, name and key waits under a <see cref="WhenWaiting"/> rule; nothing changed.</summary>
     NewerWaits,
 
     /// <summary>No job has the id.</summary>

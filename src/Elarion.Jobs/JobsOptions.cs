@@ -1,0 +1,154 @@
+using System.Globalization;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
+
+namespace Elarion.Jobs;
+
+/// <summary>
+/// Configures the job store and its worker (ADR-0221), from the section <c>Elarion:Jobs</c> of the host's configuration
+/// and from code. The worker reads the options at every claim, so a changed queue limit applies without a restart.
+/// </summary>
+/// <example>
+/// <code>
+/// "Elarion": {
+///   "Jobs": {
+///     "MaxConcurrentJobs": 4,
+///     "Queues": { "deploy": { "PerNode": 1, "AcrossNodes": 2 } }
+///   }
+/// }
+/// </code>
+/// </example>
+public sealed class JobsOptions {
+    /// <summary>The configuration section the options are read from.</summary>
+    public const string SectionName = "Elarion:Jobs";
+
+    /// <summary>
+    /// Whether this node runs jobs. <see langword="false"/> on a node that only enqueues (FR-026): it still enqueues,
+    /// follows, cancels and runs jobs again. Read once, when the host starts. Defaults to <see langword="true"/>.
+    /// </summary>
+    public bool RunWorker { get; set; } = true;
+
+    /// <summary>How many jobs this node runs at once, across its queues. Defaults to 10.</summary>
+    public int MaxConcurrentJobs { get; set; } = 10;
+
+    /// <summary>
+    /// How long the worker waits between claims when nothing woke it. A job enqueued on this node wakes it after the
+    /// commit; one enqueued on another node waits up to this long. Defaults to 1 second.
+    /// </summary>
+    public TimeSpan PollingInterval { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>How long a job that succeeded, was cancelled or superseded is kept. Defaults to 7 days.</summary>
+    public TimeSpan SucceededRetention { get; set; } = TimeSpan.FromDays(7);
+
+    /// <summary>How long a job that failed or was interrupted is kept. Defaults to 90 days.</summary>
+    public TimeSpan FailedRetention { get; set; } = TimeSpan.FromDays(90);
+
+    /// <summary>
+    /// How long a shutdown waits for the running jobs before it cancels their tokens. Defaults to 10 seconds.
+    /// </summary>
+    public TimeSpan ShutdownGrace { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>The limits of the queues, by queue name; a queue without an entry is limited by <see cref="MaxConcurrentJobs"/> only.</summary>
+    public Dictionary<string, JobQueueOptions> Queues { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Reads the values <paramref name="section"/> sets; a value it does not set keeps what code gave it.</summary>
+    internal void ReadFrom(IConfiguration section) {
+        RunWorker = ReadBool(section, nameof(RunWorker), RunWorker);
+        MaxConcurrentJobs = ReadInt(section, nameof(MaxConcurrentJobs), MaxConcurrentJobs);
+        PollingInterval = ReadSpan(section, nameof(PollingInterval), PollingInterval);
+        SucceededRetention = ReadSpan(section, nameof(SucceededRetention), SucceededRetention);
+        FailedRetention = ReadSpan(section, nameof(FailedRetention), FailedRetention);
+        ShutdownGrace = ReadSpan(section, nameof(ShutdownGrace), ShutdownGrace);
+        foreach (var queue in section.GetSection(nameof(Queues)).GetChildren()) {
+            var limits = Queues.TryGetValue(queue.Key, out var existing) ? existing : new JobQueueOptions();
+            limits.PerNode = ReadOptionalInt(queue, nameof(JobQueueOptions.PerNode)) ?? limits.PerNode;
+            limits.AcrossNodes = ReadOptionalInt(queue, nameof(JobQueueOptions.AcrossNodes)) ?? limits.AcrossNodes;
+            Queues[queue.Key] = limits;
+        }
+    }
+
+    private static bool ReadBool(IConfiguration section, string key, bool fallback) {
+        var value = section[key];
+        if (string.IsNullOrWhiteSpace(value)) return fallback;
+
+        return bool.TryParse(value, out var parsed)
+            ? parsed
+            : throw new InvalidOperationException($"The configuration value '{SectionName}:{key}' must be true or false.");
+    }
+
+    private static int ReadInt(IConfiguration section, string key, int fallback) {
+        return ReadOptionalInt(section, key) ?? fallback;
+    }
+
+    private static int? ReadOptionalInt(IConfiguration section, string key) {
+        var value = section[key];
+        if (string.IsNullOrWhiteSpace(value)) return null;
+
+        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0
+            ? parsed
+            : throw new InvalidOperationException($"The configuration value '{key}' of '{SectionName}' must be a positive integer.");
+    }
+
+    private static TimeSpan ReadSpan(IConfiguration section, string key, TimeSpan fallback) {
+        var value = section[key];
+        if (string.IsNullOrWhiteSpace(value)) return fallback;
+
+        return TimeSpan.TryParse(value, CultureInfo.InvariantCulture, out var parsed) && parsed > TimeSpan.Zero
+            ? parsed
+            : throw new InvalidOperationException(
+                $"The configuration value '{SectionName}:{key}' must be a positive time span (\"00:00:05\").");
+    }
+}
+
+/// <summary>The limits of one queue.</summary>
+public sealed class JobQueueOptions {
+    /// <summary>How many of the queue's jobs one node runs at once; <see langword="null"/> for no limit of its own.</summary>
+    public int? PerNode { get; set; }
+
+    /// <summary>How many of the queue's jobs run at once across all nodes; <see langword="null"/> for no limit.</summary>
+    public int? AcrossNodes { get; set; }
+}
+
+/// <summary>The reload token of the configuration section, so the options monitor reads a changed limit.</summary>
+internal sealed class JobsOptionsChangeTokenSource(IConfiguration section) : IOptionsChangeTokenSource<JobsOptions> {
+    public string Name => Options.DefaultName;
+
+    public IChangeToken GetChangeToken() {
+        return section.GetReloadToken();
+    }
+}
+
+/// <summary>
+/// The worker's timings (ADR-0221): fixed for applications, replaced by tests so a lease expires in a second instead of
+/// thirty. Not an option: the two-step takeover is safe only with a renewal well inside the lease and a mark that waits
+/// longer than a renewal takes.
+/// </summary>
+internal sealed record JobTimings {
+    /// <summary>How often a worker renews its lease, and brings back the cancel requests of its jobs.</summary>
+    public TimeSpan RenewInterval { get; init; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long a renewal holds the lease, and how long a worker that cannot renew keeps its jobs running.</summary>
+    public TimeSpan LeaseDuration { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long a mark on an expired worker stands before a sweep takes its jobs.</summary>
+    public TimeSpan SuspectWait { get; init; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long a job may hold the command transaction before the worker warns (FR-027).</summary>
+    public TimeSpan LongTransaction { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How often the worker looks for overdue jobs of names it does not know (FR-020).</summary>
+    public TimeSpan UnknownCheckInterval { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>How long past its due time a job of an unknown name is before the worker warns about it.</summary>
+    public TimeSpan Overdue { get; init; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>How often the worker purges ended jobs past their retention.</summary>
+    public TimeSpan PurgeInterval { get; init; } = TimeSpan.FromHours(1);
+
+    /// <summary>How long the worker waits before it writes a job's end again after the database refused it.</summary>
+    public TimeSpan EndRetryDelay { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>The defaults.</summary>
+    public static readonly JobTimings Default = new();
+}

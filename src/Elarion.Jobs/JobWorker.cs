@@ -1,0 +1,598 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
+using System.Diagnostics;
+using Elarion.Abstractions;
+using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Resilience;
+using Elarion.Abstractions.Serialization;
+using Elarion.Sql;
+using Elarion.Sql.Stores;
+using Elarion.StoreLoop;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Elarion.Jobs;
+
+/// <summary>
+/// The job worker of this process (ADR-0221): it polls, claims due jobs of the names it knows, runs each through its
+/// handler's pipeline in a scope of its own, writes the ends its handlers do not, renews its lease, takes over the jobs
+/// of workers that died, and moves its own running jobs that no run owns, whose ends could not be written while the
+/// database was away (FR-033).
+/// </summary>
+/// <remarks>
+/// <para>
+/// A run holds no transaction of the worker's: the handler's transaction is the handler's, and for a transactional job it
+/// marks the job done itself. A <c>[NoTransaction]</c> job, a host without a unit of work and a response that is no
+/// <see cref="Result"/> come back without that mark; the worker then writes the end, and writes it again while it holds
+/// the lease if the database refused it. Every failed end is written in a transaction of the worker's own, guarded by the
+/// job's id, its worker and its attempt.
+/// </para>
+/// <para>
+/// Under a store per tenant the worker goes through every store the node serves (ADR-0164), with a worker row and a lease
+/// in each; a run enters the tenant of its store, and on a host with one database the tenant the job was enqueued in.
+/// </para>
+/// </remarks>
+internal sealed class JobWorker : BackgroundService {
+    private readonly IServiceScopeFactory _scopes;
+    private readonly JobCatalog _catalog;
+    private readonly IOptionsMonitor<JobsOptions> _options;
+    private readonly JobTimings _timings;
+    private readonly TimeProvider _time;
+    private readonly JobWakeUp _wakeUp;
+    private readonly IElarionJsonSerialization _json;
+    private readonly ILogger<JobWorker> _logger;
+    private readonly IStoreLoop? _storeLoop;
+
+    private readonly ConcurrentDictionary<string, JobStoreWorker> _stores = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<Guid, JobRunState> _runs = new();
+    private readonly Dictionary<string, JobRetryPolicy> _policies = new(StringComparer.Ordinal);
+    private readonly List<string> _policyGaps = [];
+    private readonly string[] _known;
+    private readonly string[] _queues;
+    private readonly CancellationTokenSource _renewalStop = new();
+    private readonly CancellationTokenSource _crash = new();
+    private readonly Func<IServiceScopeFactory, CancellationToken, Task> _poll;
+    private readonly Func<IServiceScopeFactory, CancellationToken, Task> _purge;
+    private Task _renewal = Task.CompletedTask;
+    private volatile bool _crashed;
+    private int _queueOffset;
+    private int _claims;
+    private int _polls;
+
+    public JobWorker(
+        IServiceScopeFactory scopes,
+        JobCatalog catalog,
+        IOptionsMonitor<JobsOptions> options,
+        JobTimings timings,
+        TimeProvider time,
+        JobWakeUp wakeUp,
+        IElarionJsonSerialization json,
+        ILogger<JobWorker> logger,
+        IEnumerable<ResiliencePolicyMetadataRegistration> policies,
+        IStoreLoop? storeLoop = null) {
+        _scopes = scopes;
+        _catalog = catalog;
+        _options = options;
+        _timings = timings;
+        _time = time;
+        _wakeUp = wakeUp;
+        _json = json;
+        _logger = logger;
+        _storeLoop = storeLoop;
+        _poll = PollAsync;
+        _purge = PurgeAsync;
+        _known = catalog.All.SelectMany(static job => job.Aliases.Prepend(job.Name)).Distinct(StringComparer.Ordinal)
+            .ToArray();
+        _queues = catalog.All.Select(static job => job.Queue).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+            .ToArray();
+
+        var byName = policies.GroupBy(static p => p.Metadata.Name, StringComparer.Ordinal)
+            .ToDictionary(static g => g.Key, static g => g.Last().Metadata, StringComparer.Ordinal);
+        foreach (var job in catalog.All) {
+            if (job.RetryPolicy is not { } name) continue;
+
+            if (byName.TryGetValue(name, out var metadata))
+                _policies[job.Name] = JobRetryPolicy.Of(metadata);
+            else
+                _policyGaps.Add($"The job '{job.Name}' ({job.HandlerType.Name} of module {job.Module}) retries by the "
+                                + $"resilience policy '{name}', which no composed module declares with [ResiliencePolicy].");
+        }
+    }
+
+    /// <summary>The jobs this process runs now, by id.</summary>
+    internal int RunningCount => _runs.Count;
+
+    /// <summary>How many claim transactions this process opened.</summary>
+    internal int Claims => Volatile.Read(ref _claims);
+
+    /// <summary>How many polls this process made, idle ones included, for tests that wait for a number of them.</summary>
+    internal int Polls => Volatile.Read(ref _polls);
+
+    /// <summary>The worker ids of this process, by store.</summary>
+    internal IReadOnlyDictionary<string, Guid> WorkerIds =>
+        _stores.Where(static s => s.Value.IsRegistered).ToDictionary(static s => s.Key, static s => s.Value.WorkerId);
+
+    /// <inheritdoc />
+    public override Task StartAsync(CancellationToken cancellationToken) {
+        if (_policyGaps.Count > 0)
+            throw new InvalidOperationException("The job worker cannot start:"
+                                                + string.Concat(_policyGaps.Select(static g => Environment.NewLine + "- " + g)));
+
+        return base.StartAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Stops this process as a crash would: no further claim, renewal or write, and no shutdown of the running handlers,
+    /// which may still finish; what they write in their own transactions is guarded by the attempt. For tests of the
+    /// takeover.
+    /// </summary>
+    internal void Crash() {
+        _crashed = true;
+        _crash.Cancel();
+    }
+
+    /// <inheritdoc />
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
+        if (_catalog.All.Count == 0) return;
+
+        using var loop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, _crash.Token);
+        var renewalToken = CancellationTokenSource.CreateLinkedTokenSource(_renewalStop.Token, _crash.Token).Token;
+        _renewal = Task.Run(() => RenewLoopAsync(renewalToken), CancellationToken.None);
+        var lastPurge = DateTimeOffset.MinValue;
+        while (!loop.IsCancellationRequested) {
+            try {
+                await EveryStore.RunAsync(_storeLoop, _scopes, _poll, _logger, "The job claim", loop.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (loop.IsCancellationRequested) {
+                break;
+            }
+            catch (Exception ex) when (JobStatements.IsSqliteBusy(ex)) {
+                // A long transaction holds SQLite's write lock: the next poll tries again.
+                _logger.LogDebug(ex, "The job claim waited for a busy database.");
+            }
+            catch (Exception ex) {
+                _logger.LogError(ex, "The job claim failed.");
+            }
+
+            var now = _time.GetUtcNow();
+            if (now - lastPurge >= _timings.PurgeInterval) {
+                lastPurge = now;
+                try {
+                    await EveryStore.RunAsync(_storeLoop, _scopes, _purge, _logger, "The job purge", loop.Token)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (loop.IsCancellationRequested) {
+                    break;
+                }
+                catch (Exception ex) {
+                    _logger.LogError(ex, "The job purge failed.");
+                }
+            }
+
+            try {
+                await _wakeUp.WaitAsync(_options.CurrentValue.PollingInterval, loop.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) {
+                break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Starts no further job, waits for the running ones up to <see cref="JobsOptions.ShutdownGrace"/>, then cancels their
+    /// tokens and writes how each ended (FR-039). The lease is renewed until the last one ended.
+    /// </summary>
+    public override async Task StopAsync(CancellationToken cancellationToken) {
+        await base.StopAsync(cancellationToken).ConfigureAwait(false);
+        if (_crashed) return;
+
+        var running = Task.WhenAll(_runs.Values.Select(static run => run.Completion));
+        await Task.WhenAny(running, Task.Delay(_options.CurrentValue.ShutdownGrace, cancellationToken))
+            .ConfigureAwait(false);
+        foreach (var run in _runs.Values) run.Stop(StopReason.ShutDown);
+
+        await Task.WhenAny(running, Task.Delay(Timeout.Infinite, cancellationToken)).ConfigureAwait(false);
+        await _renewalStop.CancelAsync().ConfigureAwait(false);
+        try {
+            await _renewal.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) {
+            // The renewal ends with its token.
+        }
+
+        foreach (var store in _stores.Values) {
+            try {
+                await store.UnregisterAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) {
+                _logger.LogWarning(ex, "The job worker could not remove its row; its lease expires instead.");
+            }
+        }
+    }
+
+    public override void Dispose() {
+        // A host disposed without a stop: the renewal must not outlive the services it uses.
+        _renewalStop.Cancel();
+        _renewalStop.Dispose();
+        _crash.Dispose();
+        base.Dispose();
+    }
+
+    private async Task<JobStoreWorker> StoreAsync(IServiceScopeFactory scopes, CancellationToken ct) {
+        await using var scope = scopes.CreateAsyncScope();
+        var key = _storeLoop is null ? "" : scope.ServiceProvider.GetService<ITenantContext>()?.TenantId ?? "";
+        if (_stores.TryGetValue(key, out var existing)) return existing;
+
+        var provider = await JobStatements.ProviderOfAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), ct)
+            .ConfigureAwait(false);
+        return _stores.GetOrAdd(key, new JobStoreWorker(key, scopes, provider));
+    }
+
+    private async Task PollAsync(IServiceScopeFactory scopes, CancellationToken ct) {
+        var store = await StoreAsync(scopes, ct).ConfigureAwait(false);
+        if (!store.IsRegistered) await store.RegisterAsync(_timings, ct).ConfigureAwait(false);
+
+        var options = _options.CurrentValue;
+        var running = _runs.Values.ToList();
+        var total = Math.Max(0, options.MaxConcurrentJobs - running.Count);
+        var offset = Interlocked.Increment(ref _queueOffset);
+        var rooms = new List<(string Queue, int Room)>(_queues.Length);
+        for (var index = 0; index < _queues.Length; index++) {
+            // A different queue first in every poll, so no queue waits behind another's room.
+            var queue = _queues[(index + offset) % _queues.Length];
+            var perNode = options.Queues.TryGetValue(queue, out var limits) && limits.PerNode is { } limit
+                ? limit
+                : int.MaxValue;
+            var inQueue = running.Count(run => run.Job.Queue == queue);
+            rooms.Add((queue, Math.Max(0, Math.Min(perNode - inQueue, total))));
+        }
+
+        var now = _time.GetUtcNow();
+        Interlocked.Increment(ref _polls);
+        // The jobs this store's runs own, taken before the read and the claim: a running job of this worker that is not
+        // among them has no run, and the claim moves it (FR-033).
+        var owned = running.Where(run => ReferenceEquals(run.Store, store)).Select(static run => run.Job.Id).ToHashSet();
+        // An idle poll reads only: the claim's write transaction opens when the read finds work, or when the lease is due
+        // for renewal, so the claim's renewal still gets past a long SQLite transaction first (FR-036).
+        var queuesWithRoom = rooms.Where(static room => room.Room > 0).Select(static room => room.Queue).ToList();
+        if (!store.RenewalDue(_timings)
+            && !await store.HasWorkAsync(_known, queuesWithRoom, owned, now, ct).ConfigureAwait(false)) {
+            if (running.Any(run => ReferenceEquals(run.Store, store)))
+                StopForRequests(await store.ReadCancelRequestsAsync(ct).ConfigureAwait(false));
+            await WarnUnknownAsync(store, now, ct).ConfigureAwait(false);
+            return;
+        }
+
+        var result = await store.ClaimAsync(
+                _known, owned, _catalog, rooms, total,
+                queue => options.Queues.TryGetValue(queue, out var limits) ? limits.AcrossNodes : null,
+                _time, Random.Shared.NextDouble, _json.Options, _timings, ct)
+            .ConfigureAwait(false);
+        Interlocked.Increment(ref _claims);
+        if (!result.Registered) {
+            LoseRuns(store, result.WorkerId, "was given up by another worker's sweep");
+            store.GivenUp(result.WorkerId);
+            return;
+        }
+
+        if (result.Moved > 0)
+            _logger.LogInformation("The job worker took over {Count} job(s) of workers that stopped renewing their lease.",
+                result.Moved);
+
+        foreach (var (jobId, name, error) in result.Unmovable)
+            _logger.LogError(error, "The job worker could not move the job {JobId} ({JobName}) of a lost run; it stays as "
+                                    + "it is, and the other jobs go on.", jobId, name);
+
+        if (result.Orphaned > 0)
+            _logger.LogWarning(
+                "The job worker found {Count} running job(s) of its own that none of its runs owned, because their ends "
+                + "could not be written or a claim's answer was lost; they run again by the rules of a lost run.",
+                result.Orphaned);
+
+        StopForRequests(result.CancelRequests);
+        foreach (var job in result.Claimed) Start(store, job);
+
+        await WarnUnknownAsync(store, now, ct).ConfigureAwait(false);
+    }
+
+    private async Task WarnUnknownAsync(JobStoreWorker store, DateTimeOffset now, CancellationToken ct) {
+        if (store.UnknownCheckDue(now, _timings)) {
+            var unknown = await store.UnknownOverdueAsync(_known, now, _timings, ct).ConfigureAwait(false);
+            if (unknown.Count > 0)
+                _logger.LogWarning(
+                    "Jobs of names this application does not know are overdue and wait untouched: {Names}. Deploy the "
+                    + "version that declares them, switch their module on, or list a renamed job's former name in its "
+                    + "Aliases.", string.Join(", ", unknown));
+        }
+    }
+
+    private async Task PurgeAsync(IServiceScopeFactory scopes, CancellationToken ct) {
+        var store = await StoreAsync(scopes, ct).ConfigureAwait(false);
+        var options = _options.CurrentValue;
+        var purged = await store.PurgeAsync(_time.GetUtcNow(), options.SucceededRetention, options.FailedRetention, ct)
+            .ConfigureAwait(false);
+        if (purged > 0) _logger.LogInformation("The job purge deleted {Count} ended job(s).", purged);
+    }
+
+    private async Task RenewLoopAsync(CancellationToken ct) {
+        // The loop looks four times per renewal, so a lease that lapses is let go of soon after it lapsed.
+        var tick = TimeSpan.FromTicks(Math.Max(TimeSpan.FromMilliseconds(10).Ticks, _timings.RenewInterval.Ticks / 4));
+        while (!ct.IsCancellationRequested) {
+            foreach (var store in _stores.Values) {
+                // Due since the last renewal that got through, a claim's included: an idle node renews once per interval.
+                if (store.IsRegistered && store.Renewal is not { IsCompleted: false } && store.RenewalDue(_timings))
+                    store.Renewal = RenewAsync(store, ct);
+
+                if (store.MustLetGo(_timings)) {
+                    store.LetGo();
+                    LoseRuns(store, store.WorkerId, "could not renew its lease");
+                }
+            }
+
+            try {
+                await Task.Delay(tick, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) {
+                return;
+            }
+        }
+    }
+
+    private async Task RenewAsync(JobStoreWorker store, CancellationToken ct) {
+        try {
+            var (workerId, renewed, cancels) = await store.RenewAsync(_timings, ct).ConfigureAwait(false);
+            if (!renewed) {
+                // About the worker this renewal renewed only: a poll may have registered a new one meanwhile.
+                LoseRuns(store, workerId, "was given up by another worker's sweep");
+                store.GivenUp(workerId);
+                return;
+            }
+
+            StopForRequests(cancels);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            // Stopping.
+        }
+        catch (Exception ex) when (JobStatements.IsSqliteBusy(ex)) {
+            _logger.LogDebug(ex, "The job worker's lease renewal waited for a busy database.");
+        }
+        catch (Exception ex) {
+            _logger.LogWarning(ex, "The job worker could not renew its lease.");
+        }
+    }
+
+    // FR-035: a worker that lost its lease cancels its runs' tokens before another may take them over; the runs of that
+    // worker only, never those of a registration made since.
+    private void LoseRuns(JobStoreWorker store, Guid workerId, string why) {
+        var lost = _runs.Values.Where(run => ReferenceEquals(run.Store, store) && run.WorkerId == workerId).ToList();
+        if (lost.Count == 0) return;
+
+        _logger.LogWarning("The job worker {Why}; it cancels its {Count} running job(s).", why, lost.Count);
+        foreach (var run in lost) run.Stop(StopReason.LeaseLost);
+    }
+
+    private void StopForRequests(IReadOnlyList<Guid> ids) {
+        foreach (var id in ids)
+            if (_runs.TryGetValue(id, out var run))
+                run.Stop(StopReason.CancelRequested);
+    }
+
+    private void Start(JobStoreWorker store, JobRow job) {
+        if (!_catalog.TryGetByName(job.Name, out var descriptor)) return;
+
+        var run = new JobRunState(job, store, descriptor);
+        // Known to the shutdown before it starts, so a shutdown waits for every run it can see.
+        var start = new Task<Task>(() => RunAsync(run));
+        run.Completion = start.Unwrap();
+        _runs[job.Id] = run;
+        start.Start(TaskScheduler.Default);
+    }
+
+    private async Task RunAsync(JobRunState run) {
+        try {
+            await RunCoreAsync(run).ConfigureAwait(false);
+        }
+        catch (Exception ex) {
+            _logger.LogError(ex, "The job worker failed to run the job {JobId} ({JobName}).", run.Job.Id, run.Job.Name);
+        }
+        finally {
+            _runs.TryRemove(run.Job.Id, out _);
+            run.Dispose();
+            _wakeUp.Signal();
+        }
+    }
+
+    private async Task RunCoreAsync(JobRunState run) {
+        var job = run.Job;
+        var descriptor = run.Descriptor;
+        var policy = _policies.TryGetValue(descriptor.Name, out var named) ? named : JobRetryPolicy.Default;
+        using var timeout = policy.Timeout is { } limit
+            ? TimeProvider.System.CreateTimer(static state => ((JobRunState)state!).Stop(StopReason.Timeout), run, limit,
+                Timeout.InfiniteTimeSpan)
+            : null;
+
+        AppError? error;
+        Exception? thrown = null;
+        bool completedInTransaction;
+        var scope = run.Store.Scopes.CreateAsyncScope();
+        await using (scope.ConfigureAwait(false)) {
+            using var tenant = EnterTenant(scope.ServiceProvider, job.TenantId);
+            object command;
+            try {
+                command = descriptor.Deserialize(job.Command, _json.Options);
+            }
+            catch (Exception ex) {
+                // A stored command that cannot be read cannot be run by trying again.
+                _logger.LogError(ex, "The stored command of the job {JobId} ({JobName}) cannot be read.", job.Id, job.Name);
+                await WriteEndAsync(run, new JobNext {
+                    State = JobStates.Failed, Failures = job.Failures + 1, Losses = job.Losses,
+                    Error = AppError.Internal($"The stored command cannot be read: {ex.Message}", "job.unreadable")
+                }).ConfigureAwait(false);
+                return;
+            }
+
+            var jobRun = scope.ServiceProvider.GetRequiredService<JobRun>();
+            jobRun.Begin(command, job.Id, job.Attempt, new SqlJobCompletion(
+                scope.ServiceProvider.GetRequiredService<ISqlSession>(), job.Id, run.WorkerId, job.Attempt, _time));
+            using var activity = JobTelemetry.StartAttempt(job);
+            using var longTransaction = descriptor.RunsInTransaction
+                ? TimeProvider.System.CreateTimer(WarnLongTransaction, run, _timings.LongTransaction, Timeout.InfiniteTimeSpan)
+                : null;
+            try {
+                error = await descriptor.DispatchAsync(scope.ServiceProvider, command, run.Token).ConfigureAwait(false);
+            }
+            catch (JobTakenOverException ex) {
+                // The worker expects it: the attempt was taken over and its transaction rolled back.
+                _logger.LogDebug(ex, "The job {JobId} ({JobName}) was taken over while attempt {Attempt} ran.", job.Id,
+                    job.Name, job.Attempt);
+                return;
+            }
+            catch (Exception ex) {
+                thrown = ex;
+                error = null;
+            }
+
+            completedInTransaction = jobRun.CompletedInTransaction;
+            if (activity is not null && (error is not null || thrown is not null))
+                activity.SetStatus(ActivityStatusCode.Error, error?.Message ?? thrown!.Message);
+        }
+
+        if (_crashed) return;
+
+        if (error is null && thrown is null) {
+            if (completedInTransaction) return;
+
+            await WriteEndAsync(run, new JobNext { State = JobStates.Succeeded, Failures = job.Failures, Losses = job.Losses })
+                .ConfigureAwait(false);
+            return;
+        }
+
+        var reason = run.Reason;
+        var end = reason switch {
+            StopReason.CancelRequested => RunEnd.Cancelled,
+            StopReason.ShutDown => RunEnd.ShutDown,
+            StopReason.LeaseLost => RunEnd.Lost,
+            _ => RunEnd.Failed
+        };
+        var failure = error
+                      ?? (reason == StopReason.Timeout
+                          ? AppError.Internal($"The attempt ran longer than its timeout of {policy.Timeout}.", "job.timeout")
+                          : JobErrorText.OfException(thrown!));
+        if (end == RunEnd.Failed && thrown is not null)
+            _logger.LogWarning(thrown, "The job {JobId} ({JobName}) failed in attempt {Attempt}.", job.Id, job.Name,
+                job.Attempt);
+
+        var next = JobOutcomes.Next(end, failure, job.Failures, job.Losses, policy, descriptor.OnInterrupted,
+            _time.GetUtcNow(), Random.Shared.NextDouble);
+        await WriteEndAsync(run, next).ConfigureAwait(false);
+    }
+
+    // The worker's own transaction, guarded by the attempt; written again while the lease holds if the database refused.
+    // Anything else would fail again the same way: the end is given up, and the next claim moves the job, which no run
+    // then owns, by the rules of a lost run.
+    private async Task WriteEndAsync(JobRunState run, JobNext next) {
+        while (!_crashed) {
+            try {
+                await using var scope = run.Store.Scopes.CreateAsyncScope();
+                var database = scope.ServiceProvider.GetRequiredService<ISqlDatabase>();
+                await using var tx = await database.BeginTransactionAsync(CancellationToken.None).ConfigureAwait(false);
+                if (_crashed) return;
+
+                var written = await JobRules.EndAsync(tx, run.Store.Provider, run.Job, run.WorkerId, next, run.Descriptor,
+                    _json.Options, _time.GetUtcNow(), CancellationToken.None).ConfigureAwait(false);
+                if (_crashed) return;
+
+                await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                if (!written)
+                    _logger.LogDebug("The job {JobId} ({JobName}) was taken over before attempt {Attempt} ended.",
+                        run.Job.Id, run.Job.Name, run.Job.Attempt);
+                return;
+            }
+            catch (Exception ex) when (ex is not DbException) {
+                _logger.LogError(ex, "The end of the job {JobId} ({JobName}) could not be written; the next claim moves "
+                                     + "the job as a lost run.", run.Job.Id, run.Job.Name);
+                return;
+            }
+            catch (Exception ex) {
+                if (!run.Store.HoldsLease(run.WorkerId, _timings)) {
+                    _logger.LogWarning(ex, "The end of the job {JobId} ({JobName}) could not be written, and the worker "
+                                           + "no longer holds its lease: the job runs again once the database is back, "
+                                           + "taken over by another worker or moved by this one's next claim.",
+                        run.Job.Id, run.Job.Name);
+                    return;
+                }
+
+                _logger.LogWarning(ex, "The end of the job {JobId} ({JobName}) could not be written; trying again.",
+                    run.Job.Id, run.Job.Name);
+                await Task.Delay(_timings.EndRetryDelay).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private void WarnLongTransaction(object? state) {
+        var run = (JobRunState)state!;
+        _logger.LogWarning(
+            "The job {JobId} ({JobName}) has held its command transaction for more than {Seconds} seconds. On SQLite it "
+            + "blocks every other write meanwhile; long work belongs in a [NoTransaction] handler.",
+            run.Job.Id, run.Job.Name, _timings.LongTransaction.TotalSeconds);
+    }
+
+    private static IDisposable? EnterTenant(IServiceProvider services, string? tenantId) {
+        if (tenantId is null || services.GetService<ITenantContext>() is not { } tenant || tenant.TenantId == tenantId)
+            return null;
+
+        return tenant.Scope(tenantId);
+    }
+}
+
+/// <summary>Why a run's token was cancelled; the first reason wins.</summary>
+internal enum StopReason {
+    None,
+    CancelRequested,
+    ShutDown,
+    LeaseLost,
+    Timeout
+}
+
+/// <summary>One run of a job on this process.</summary>
+internal sealed class JobRunState(JobRow job, JobStoreWorker store, JobDescriptor descriptor) : IDisposable {
+    private readonly CancellationTokenSource _cts = new();
+    private int _reason;
+    private int _disposed;
+
+    public JobRow Job { get; } = job;
+
+    public JobStoreWorker Store { get; } = store;
+
+    public JobDescriptor Descriptor { get; } = descriptor;
+
+    /// <summary>The worker that claimed the run: every write of the run is guarded by it.</summary>
+    public Guid WorkerId { get; } = job.WorkerId!.Value;
+
+    public CancellationToken Token => _cts.Token;
+
+    public StopReason Reason => (StopReason)Volatile.Read(ref _reason);
+
+    public Task Completion { get; set; } = Task.CompletedTask;
+
+    public void Stop(StopReason reason) {
+        if (Interlocked.CompareExchange(ref _reason, (int)reason, 0) != 0) return;
+
+        if (Volatile.Read(ref _disposed) != 0) return;
+
+        try {
+            _cts.Cancel();
+        }
+        catch (ObjectDisposedException) {
+            // The run ended meanwhile.
+        }
+    }
+
+    public void Dispose() {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0) _cts.Dispose();
+    }
+}

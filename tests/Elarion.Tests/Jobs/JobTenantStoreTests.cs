@@ -1,0 +1,77 @@
+using System.Collections.Concurrent;
+using AwesomeAssertions;
+using Elarion.Abstractions;
+using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.MultiTenancy;
+using Elarion.Jobs;
+using Elarion.Sql;
+using Elarion.Sql.Sqlite;
+using Elarion.Tests.Infrastructure;
+using Elarion.Tests.Migrations;
+using Elarion.Tests.SqlTenancy;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Elarion.Tests.Jobs;
+
+/// <summary>
+/// Jobs under a store per tenant (spec 0068, FR-045, FR-017; ADR-0164): each tenant's jobs live in its store, the worker
+/// goes through every store the node serves with a lease in each, and a job runs inside the tenant it was enqueued in.
+/// </summary>
+public sealed class JobTenantStoreTests(SqliteMigrationsFixture fixture) : IClassFixture<SqliteMigrationsFixture> {
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly string _catalog = fixture.CreateConnectionString();
+    private readonly string _directory =
+        Path.Combine(Path.GetTempPath(), "elarion_tenant_jobs_" + Guid.CreateVersion7().ToString("N"));
+
+    [Fact]
+    public async Task Spec0068_FR045_UnderAStorePerTenant_EachTenantsJobsRunInItsStore_InsideTheTenant() {
+        var script = new JobScript();
+        var seen = new ConcurrentBag<(string Tag, string? Tenant)>();
+        script.Default = async call => {
+            var tenant = call.Services.GetRequiredService<ITenantContext>().TenantId;
+            seen.Add((call.Command.Tag, tenant));
+            await call.Services.GetRequiredService<ISqlSession>()
+                .ExecuteAsync($"INSERT INTO contacts (id, name) VALUES ({"job-" + call.Command.Tag}, {call.Command.Tag})", call.Token);
+            return Result.Success();
+        };
+        await using var host = TenantHost.Create(services => {
+            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddLogging();
+            JobStoreRegistration.Add(services, StoreHost.Sql, script);
+        });
+        await host.MigrateAsync(Ct);
+        await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
+        await host.Stores.ProvisionAsync("globex", cancellationToken: Ct);
+
+        var acme = await EnqueueAsync(host, "acme", "wile");
+        var globex = await EnqueueAsync(host, "globex", "hank");
+        var worker = host.Services.GetRequiredService<JobWorker>();
+        await worker.StartAsync(Ct);
+        try {
+            await Wait.UntilAsync(async () => await StateAsync(host, "acme", acme) == JobState.Succeeded
+                                              && await StateAsync(host, "globex", globex) == JobState.Succeeded);
+
+            seen.Should().BeEquivalentTo([("wile", "acme"), ("hank", "globex")]);
+            (await host.ContactsAsync("acme", Ct)).Should().Contain("job-wile").And.NotContain("job-hank");
+            (await host.ContactsAsync("globex", Ct)).Should().Contain("job-hank").And.NotContain("job-wile");
+            // Each store has its own job: the other tenant does not see it.
+            (await StateAsync(host, "acme", globex)).Should().BeNull();
+            worker.WorkerIds.Keys.Should().BeEquivalentTo("acme", "globex");
+        }
+        finally {
+            await worker.StopAsync(CancellationToken.None);
+        }
+    }
+
+    private static async Task<Guid> EnqueueAsync(TenantHost host, string tenant, string tag) {
+        await using var scope = host.Enter(tenant);
+        return (await scope.ServiceProvider.GetRequiredService<IJobs>().EnqueueAsync(new NoTransactionJob(tag), Ct)).Id;
+    }
+
+    private static async Task<JobState?> StateAsync(TenantHost host, string tenant, Guid id) {
+        await using var scope = host.Enter(tenant);
+        return (await scope.ServiceProvider.GetRequiredService<IJobs>().GetAsync(id, Ct))?.State;
+    }
+}

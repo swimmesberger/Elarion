@@ -1,0 +1,207 @@
+using AwesomeAssertions;
+using Elarion.Abstractions;
+using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Pipeline;
+using Elarion.Tests.Infrastructure;
+using Xunit;
+
+namespace Elarion.Tests.Jobs;
+
+/// <summary>
+/// Following and stopping a job (spec 0068, FR-040 to FR-044): its state on every node, a cancel of a waiting and of a
+/// running job, a retry of an ended one, both inside a unit of work, and the retention of ended jobs.
+/// </summary>
+public abstract class JobControlTests(IJobStoreFixture fixture) : JobStoreTestBase(fixture) {
+    [Theory]
+    [InlineData(StoreHost.Sql)]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    public async Task Spec0068_FR040_AnyNode_AnswersTheJobsStateAttemptsTimesAndLastError(StoreHost kind) {
+        var host = await RunningHostAsync(kind);
+        var other = Peer(host);
+        var tag = Tag();
+        Script.On(tag, _ => Task.FromResult(Result.Failure(AppError.BusinessRule("No stock.", "test.stock"))));
+        var before = DateTimeOffset.UtcNow.AddSeconds(-1);
+
+        var job = await host.EnqueueAsync(new KeyedJob(tag, "sku-1"));
+        await host.WaitForStateAsync(job.Id, JobState.Failed);
+
+        var info = await other.GetAsync(job.Id);
+        info.Id.Should().Be(job.Id);
+        info.Name.Should().Be("test.keyed");
+        info.Key.Should().Be("item:sku-1");
+        info.Queue.Should().Be(JobAttribute.DefaultQueue);
+        info.State.Should().Be(JobState.Failed);
+        info.Attempts.Should().Be(1);
+        info.EnqueuedAt.Should().BeAfter(before);
+        info.DueAt.Should().BeOnOrAfter(info.EnqueuedAt);
+        info.StartedAt.Should().BeOnOrAfter(info.DueAt);
+        info.EndedAt.Should().BeOnOrAfter(info.StartedAt!.Value);
+        info.LastError.Should().Be(AppError.BusinessRule("No stock.", "test.stock"));
+        await using var scope = other.CreateScope();
+        (await scope.Get<IJobs>().GetAsync(Guid.CreateVersion7(), Ct)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Spec0068_FR041_AWaitingJobThatIsCancelled_NeverRuns() {
+        var host = await HostAsync();
+        var tag = Tag();
+        var job = await host.EnqueueAsync(new PlainJob(tag));
+
+        await using (var scope = host.CreateScope())
+            (await scope.Get<IJobs>().CancelAsync(job.Id, Ct)).Should().Be(JobCancelOutcome.Cancelled);
+        await host.StartWorkerAsync();
+        var claims = host.Worker.Polls;
+        await Wait.UntilAsync(() => host.Worker.Polls > claims + 3);
+
+        (await host.GetAsync(job.Id)).State.Should().Be(JobState.Cancelled);
+        Script.CallsOf(tag).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Spec0068_FR041_AJobRunningOnAnotherNode_IsAskedToStop_AndEndsAsCancelledWhenItsHandlerStops() {
+        var host = await RunningHostAsync();
+        var other = Peer(host);
+        var tag = Tag();
+        Script.On(tag, async call => {
+            await Task.Delay(Timeout.Infinite, call.Token);
+            return Result.Success();
+        });
+        var job = await host.EnqueueAsync(new NoTransactionJob(tag));
+        await host.WaitForStateAsync(job.Id, JobState.Running);
+
+        await using (var scope = other.CreateScope())
+            (await scope.Get<IJobs>().CancelAsync(job.Id, Ct)).Should().Be(JobCancelOutcome.StopRequested);
+
+        var cancelled = await host.WaitForStateAsync(job.Id, JobState.Cancelled);
+        cancelled.Attempts.Should().Be(1);
+        Script.CallsOf(tag).Single().Token.IsCancellationRequested.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Spec0068_FR041_ACancelOfAnEndedOrUnknownJob_SaysSo() {
+        var host = await RunningHostAsync();
+        var job = await host.EnqueueAsync(new PlainJob(Tag()));
+        await host.WaitForStateAsync(job.Id, JobState.Succeeded);
+        await using var scope = host.CreateScope();
+        var jobs = scope.Get<IJobs>();
+
+        (await jobs.CancelAsync(job.Id, Ct)).Should().Be(JobCancelOutcome.AlreadyEnded);
+        (await jobs.CancelAsync(Guid.CreateVersion7(), Ct)).Should().Be(JobCancelOutcome.NotFound);
+    }
+
+    [Theory]
+    [InlineData(JobState.Failed)]
+    [InlineData(JobState.Interrupted)]
+    [InlineData(JobState.Cancelled)]
+    public async Task Spec0068_FR042_AnEndedJob_WaitsAgainWithAFreshNumberOfAttempts_AndRunsLikeANewOne(JobState ended) {
+        var host = await HostAsync();
+        var tag = Tag();
+        var job = await host.EnqueueAsync(new PlainJob(tag));
+        await host.ExecuteAsync(
+            $"""
+             UPDATE elarion_jobs SET state = {Elarion.Jobs.JobStates.Of(ended)}, attempt = 3, failures = 3, losses = 1,
+                    error = {"{\"kind\":\"Internal\",\"code\":\"x\",\"message\":\"m\"}"}, ended_on_utc = {DateTimeOffset.UtcNow}
+             WHERE id = {job.Id}
+             """);
+
+        await using (var scope = host.CreateScope())
+            (await scope.Get<IJobs>().RetryAsync(job.Id, Ct)).Should().Be(JobRetryOutcome.Waiting);
+
+        var waiting = await host.GetAsync(job.Id);
+        waiting.State.Should().Be(JobState.Waiting);
+        waiting.LastError.Should().BeNull();
+        waiting.EndedAt.Should().BeNull();
+        (await FailuresAsync(host, job.Id)).Should().Be(0);
+        (await LossesAsync(host, job.Id)).Should().Be(0);
+        await host.StartWorkerAsync();
+        await host.WaitForStateAsync(job.Id, JobState.Succeeded);
+        (await host.CountBusinessRowsAsync(tag)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Spec0068_FR042_ARetry_IsRefused_ForASucceededJob_ForAnUnknownOne_AndWhenANewerWaits() {
+        var host = await RunningHostAsync();
+        var done = await host.EnqueueAsync(new PlainJob(Tag()));
+        await host.WaitForStateAsync(done.Id, JobState.Succeeded);
+        var key = Tag();
+        var tag = Tag();
+        Script.On(tag, _ => Task.FromResult(Result.Failure(AppError.BusinessRule("No.", "test.no"))));
+        var failed = await host.EnqueueAsync(new KeepJob(tag, key));
+        await host.WaitForStateAsync(failed.Id, JobState.Failed);
+        await host.EnqueueAsync(new KeepJob(Tag(), key), new JobOptions { Delay = TimeSpan.FromHours(1) });
+        await using var scope = host.CreateScope();
+        var jobs = scope.Get<IJobs>();
+
+        (await jobs.RetryAsync(done.Id, Ct)).Should().Be(JobRetryOutcome.NotRetryable);
+        (await jobs.RetryAsync(Guid.CreateVersion7(), Ct)).Should().Be(JobRetryOutcome.NotFound);
+        (await jobs.RetryAsync(failed.Id, Ct)).Should().Be(JobRetryOutcome.NewerWaits);
+        (await host.GetAsync(failed.Id)).State.Should().Be(JobState.Failed);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Spec0068_FR043_CancelAndRetryInAUnitOfWork_TakeEffectWhenItCommits(bool commit) {
+        var host = await HostAsync();
+        var waiting = await host.EnqueueAsync(new PlainJob(Tag()));
+        var failed = await host.EnqueueAsync(new PlainJob(Tag()));
+        await host.ExecuteAsync(
+            $"UPDATE elarion_jobs SET state = {"failed"}, attempt = 1, failures = 1, ended_on_utc = {DateTimeOffset.UtcNow} WHERE id = {failed.Id}");
+
+        await using (var scope = host.CreateScope()) {
+            await using var unit = await scope.UnitOfWork.BeginAsync(new UnitOfWorkOptions(), Ct);
+            var jobs = scope.Get<IJobs>();
+            (await jobs.CancelAsync(waiting.Id, Ct)).Should().Be(JobCancelOutcome.Cancelled);
+            (await jobs.RetryAsync(failed.Id, Ct)).Should().Be(JobRetryOutcome.Waiting);
+            if (commit) await unit.CommitAsync(Ct);
+            else await unit.RollbackAsync(Ct);
+        }
+
+        (await host.GetAsync(waiting.Id)).State.Should().Be(commit ? JobState.Cancelled : JobState.Waiting);
+        (await host.GetAsync(failed.Id)).State.Should().Be(commit ? JobState.Waiting : JobState.Failed);
+    }
+
+    [Fact]
+    public async Task Spec0068_FR044_EndedJobs_AreDeletedAfterTheirRetention() {
+        var host = await HostAsync();
+        var now = DateTimeOffset.UtcNow;
+        var expected = new Dictionary<Guid, bool>();
+        foreach (var (state, age, kept) in new[] {
+                     ("succeeded", 8, false), ("succeeded", 6, true), ("cancelled", 8, false), ("superseded", 8, false),
+                     ("cancelled", 6, true), ("failed", 91, false), ("failed", 89, true), ("interrupted", 91, false),
+                     ("interrupted", 30, true)
+                 }) {
+            var job = await host.EnqueueAsync(new PlainJob(Tag()));
+            await host.ExecuteAsync(
+                $"UPDATE elarion_jobs SET state = {state}, ended_on_utc = {now.AddDays(-age)} WHERE id = {job.Id}");
+            expected[job.Id] = kept;
+        }
+
+        var stillWaiting = await host.EnqueueAsync(new PlainJob(Tag()), new JobOptions { Delay = TimeSpan.FromDays(400) });
+        expected[stillWaiting.Id] = true;
+
+        await host.StartWorkerAsync();
+
+        await Wait.UntilAsync(async () => await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs") == expected.Count(e => e.Value));
+        foreach (var (id, kept) in expected)
+            (await Peer(host).GetAsync(id) is not null).Should().Be(kept, $"job {id} {(kept ? "is kept" : "is deleted")}");
+    }
+
+    [Fact]
+    public void Spec0068_FR044_TheRetention_IsSevenDaysForSucceededAndNinetyForFailed_ByDefault() {
+        var options = new Elarion.Jobs.JobsOptions();
+
+        options.SucceededRetention.Should().Be(TimeSpan.FromDays(7));
+        options.FailedRetention.Should().Be(TimeSpan.FromDays(90));
+        options.ShutdownGrace.Should().Be(TimeSpan.FromSeconds(10));
+    }
+}
+
+/// <summary>Following and stopping on PostgreSQL. Skips when Docker is unavailable.</summary>
+[Trait("Category", "Integration")]
+public sealed class PostgreSqlJobControlTests(PostgreSqlJobStoreFixture fixture)
+    : JobControlTests(fixture), IClassFixture<PostgreSqlJobStoreFixture>;
+
+/// <summary>Following and stopping on SQLite.</summary>
+public sealed class SqliteJobControlTests(SqliteJobStoreFixture fixture)
+    : JobControlTests(fixture), IClassFixture<SqliteJobStoreFixture>;

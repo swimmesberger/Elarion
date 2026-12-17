@@ -4,6 +4,7 @@ using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Features;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Idempotency;
+using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Protection;
 using Elarion.Abstractions.Resilience;
@@ -183,6 +184,9 @@ public static class ElarionComposition {
                 "name the database with UsePostgreSql, UseSqlite or UseInMemory"),
             ElarionCapability.ProtectedColumns => (typeof(IColumnProtector),
                 "reference Elarion.DataProtection, or register an IColumnProtector"),
+            // Elarion.Jobs registers its store only on a SQL database (ADR-0221): without either, a job is refused.
+            ElarionCapability.Jobs => (typeof(IJobs),
+                "reference Elarion.Jobs, and name a SQL database with UsePostgreSql or UseSqlite"),
             _ => null
         };
     }

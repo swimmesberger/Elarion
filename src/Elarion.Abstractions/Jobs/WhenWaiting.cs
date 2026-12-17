@@ -1,10 +1,15 @@
 namespace Elarion.Abstractions.Jobs;
 
 /// <summary>
-/// What an enqueue does when a job of the same name and <see cref="JobKeyAttribute">key</see> already waits (ADR-0221),
-/// declared on the handler with <see cref="JobAttribute.WhenWaiting"/> so no caller can forget it. A job that waits for
-/// its retry counts as waiting. Without a <c>[JobKey]</c> the rule holds for the job's name.
+/// What an enqueue does when a job of the same tenant, name and <see cref="JobKeyAttribute">key</see> already waits
+/// (ADR-0221), declared on the handler with <see cref="JobAttribute.WhenWaiting"/> so no caller can forget it. A job that
+/// waits for its retry counts as waiting. Without a <c>[JobKey]</c> the rule holds for the tenant and the job's name.
 /// </summary>
+/// <remarks>
+/// The rule holds per tenant: a job of one tenant is never kept for, replaced by or merged into a job of another, also
+/// when both share one database. A running job's key excludes across those tenants all the same (see
+/// <see cref="JobKeyAttribute"/>).
+/// </remarks>
 public enum WhenWaiting {
     /// <summary>
     /// Every enqueue adds a job. For work of which each request counts: a mail per invoice.

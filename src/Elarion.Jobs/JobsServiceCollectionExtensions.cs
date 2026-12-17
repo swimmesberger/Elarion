@@ -1,0 +1,76 @@
+using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Serialization;
+using Elarion.Jobs;
+using Elarion.Jobs.Migrations;
+using Elarion.Migrations;
+using Elarion.Sql.Stores;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
+
+/// <summary>Registers the durable job store and its worker on the SQL session (ADR-0221, ADR-0145).</summary>
+public static class JobsServiceCollectionExtensions {
+    /// <summary>
+    /// Registers <see cref="IJobs"/> on the scope's SQL session, the job worker, and the migration stream that creates
+    /// the job tables. A host with a SQL database that references <c>Elarion.Jobs</c> gets this from the composition entry.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configuration">
+    /// The host's configuration; the section <c>Elarion:Jobs</c> (<see cref="JobsOptions.SectionName"/>) is read on top of
+    /// <paramref name="configure"/>, and read again when it changes.
+    /// </param>
+    /// <param name="configure">The options from code.</param>
+    /// <returns>The same service collection for chaining.</returns>
+    /// <remarks>
+    /// The host registers its PostgreSQL or SQLite database for the SQL session, with or without EF Core contexts on it,
+    /// and runs the migration plan, which picks up the stream <c>Elarion.Jobs</c> and creates <c>elarion_jobs</c> and
+    /// <c>elarion_job_workers</c>. Set <see cref="JobsOptions.RunWorker"/> to <see langword="false"/> on a node that only
+    /// enqueues.
+    /// </remarks>
+    public static IServiceCollection AddElarionJobs(
+        this IServiceCollection services,
+        IConfiguration? configuration = null,
+        Action<JobsOptions>? configure = null) {
+        ArgumentNullException.ThrowIfNull(services);
+
+        var section = configuration?.GetSection(JobsOptions.SectionName);
+        var options = services.AddOptions<JobsOptions>();
+        if (configure is not null) options.Configure(configure);
+        if (section is not null) {
+            // Configuration wins over code, so an operator changes a limit without a release.
+            options.Configure(o => o.ReadFrom(section));
+            services.AddSingleton<IOptionsChangeTokenSource<JobsOptions>>(new JobsOptionsChangeTokenSource(section));
+        }
+
+        services.AddElarionJson();
+        services.AddElarionJobContext();
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton(JobTimings.Default);
+        services.TryAddSingleton<JobWakeUp>();
+        services.TryAddScoped<IJobs, SqlJobs>();
+
+        StoreDatabase.AddStream(services, JobsMigrations.Stream);
+        if (services.All(static d => d.ServiceType != typeof(JobsMigrationMarker))) {
+            services.AddSingleton<JobsMigrationMarker>();
+            services.AddCodeMigration<JobsTableMigration>();
+        }
+
+        // Read once: whether this node runs jobs is decided when the host starts.
+        var initial = new JobsOptions();
+        configure?.Invoke(initial);
+        if (section is not null) initial.ReadFrom(section);
+        if (initial.RunWorker && services.All(static d => d.ServiceType != typeof(JobWorker))) {
+            services.AddSingleton<JobWorker>();
+            services.AddHostedService(static sp => sp.GetRequiredService<JobWorker>());
+        }
+
+        return services;
+    }
+
+    // Registers the migration step once, however often AddElarionJobs is called.
+    private sealed class JobsMigrationMarker;
+}

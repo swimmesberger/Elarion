@@ -1,0 +1,552 @@
+using System.Data.Common;
+using System.Diagnostics;
+using System.Text.Json;
+using Elarion.Abstractions.Jobs;
+using Elarion.Sql;
+using Elarion.Sql.Stores;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Elarion.Jobs;
+
+/// <summary>
+/// This process's worker in one store (ADR-0221, ADR-0164): its row in <c>elarion_job_workers</c>, which holds the
+/// lease, and the statements of the claim, the sweep and the renewal. On a host with one database there is one; under a
+/// store per tenant one per tenant store the node serves.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The lease is on the worker's row, never on a job's: a transactional job writes its own row to finish, and a lease
+/// renewed there would make it fail under repeatable read or serializable.
+/// </para>
+/// <para>
+/// A takeover has two steps. A sweep marks a worker whose lease expired as suspected; a renewal clears the mark; a later
+/// sweep that finds the mark older than <see cref="JobTimings.SuspectWait"/> and the lease still expired deletes the
+/// worker's row, and its running jobs, now without a worker, are moved by their rules. On SQLite a transaction longer
+/// than the lease keeps a healthy worker from renewing, and one step would take its live jobs.
+/// </para>
+/// </remarks>
+internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, StoreProvider provider) {
+    private long _lastRenewed = Stopwatch.GetTimestamp();
+    private volatile bool _renewalFailed;
+    private DateTimeOffset _lastUnknownCheck = DateTimeOffset.MinValue;
+    private readonly Lock _registration = new();
+
+    /// <summary>The tenant of the store, or empty on a host with one database.</summary>
+    public string Key { get; } = key;
+
+    /// <summary>The store's scopes: inside its tenant under a store per tenant.</summary>
+    public IServiceScopeFactory Scopes { get; } = scopes;
+
+    public StoreProvider Provider { get; } = provider;
+
+    /// <summary>The worker's id in this store; a new one after the worker was given up.</summary>
+    public Guid WorkerId { get; private set; }
+
+    /// <summary>Whether the worker has a row in the store.</summary>
+    public bool IsRegistered { get; private set; }
+
+    /// <summary>The renewal that runs, if any.</summary>
+    public Task? Renewal { get; set; }
+
+    /// <summary>Whether the worker cancelled its runs because it could not renew, and claims nothing until it can.</summary>
+    public bool LeaseLapsed { get; private set; }
+
+    /// <summary>
+    /// Whether <paramref name="workerId"/> still holds the lease, as far as this process knows: the store's current
+    /// worker, renewed within the lease.
+    /// </summary>
+    public bool HoldsLease(Guid workerId, JobTimings timings) {
+        return IsRegistered && workerId == WorkerId && !LeaseLapsed
+               && Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastRenewed)) < timings.LeaseDuration;
+    }
+
+    /// <summary>
+    /// Whether the worker must cancel its runs (FR-035): no renewal within the lease, and either the database is
+    /// PostgreSQL, where a renewal that hangs is a failure, or the last renewal failed. On SQLite a renewal that waits
+    /// for another transaction's write lock is no failure: nobody else can write either.
+    /// </summary>
+    public bool MustLetGo(JobTimings timings) {
+        if (!IsRegistered || LeaseLapsed) return false;
+
+        return Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastRenewed)) >= timings.LeaseDuration
+               && (Provider == StoreProvider.PostgreSql || _renewalFailed);
+    }
+
+    /// <summary>
+    /// Whether the lease is due for renewal: <see cref="JobTimings.RenewInterval"/> since the last renewal that got
+    /// through, by the renewal loop or by a claim, whichever came first.
+    /// </summary>
+    public bool RenewalDue(JobTimings timings) {
+        return Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastRenewed)) >= timings.RenewInterval;
+    }
+
+    public void LetGo() {
+        LeaseLapsed = true;
+    }
+
+    public bool UnknownCheckDue(DateTimeOffset now, JobTimings timings) {
+        if (now - _lastUnknownCheck < timings.UnknownCheckInterval) return false;
+
+        _lastUnknownCheck = now;
+        return true;
+    }
+
+    /// <summary>Inserts the worker's row, with a new id, holding the lease.</summary>
+    public async Task RegisterAsync(JobTimings timings, CancellationToken ct) {
+        var id = Guid.CreateVersion7();
+        var stamp = Stopwatch.GetTimestamp();
+        await using var scope = Scopes.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var node = $"{Environment.MachineName}/{Environment.ProcessId}";
+        await session.ExecuteAsync(
+                $"""
+                 INSERT INTO elarion_job_workers (id, node, started_on_utc, lease_until, suspected_on)
+                 VALUES ({id}, {node}, {DateTimeOffset.UtcNow}, {JobStatements.LeaseClock(Provider, timings.LeaseDuration)}, NULL)
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        lock (_registration) {
+            WorkerId = id;
+            IsRegistered = true;
+            LeaseLapsed = false;
+            _renewalFailed = false;
+            Interlocked.Exchange(ref _lastRenewed, stamp);
+        }
+    }
+
+    // A renewal counts for the worker it renewed: one that came back after the worker was given up and registered anew
+    // must not move the new registration's clock.
+    private void Renewed(Guid workerId, long stamp) {
+        lock (_registration) {
+            if (WorkerId != workerId) return;
+
+            Interlocked.Exchange(ref _lastRenewed, stamp);
+            _renewalFailed = false;
+        }
+    }
+
+    /// <summary>
+    /// The store gave the worker <paramref name="workerId"/> up: its row is gone, and the next poll registers a new one.
+    /// An answer about an id the worker no longer has changes nothing: a renewal that came back late must not give up the
+    /// registration a poll made meanwhile.
+    /// </summary>
+    /// <returns>Whether <paramref name="workerId"/> was the current worker.</returns>
+    public bool GivenUp(Guid workerId) {
+        lock (_registration) {
+            if (!IsRegistered || WorkerId != workerId) return false;
+
+            IsRegistered = false;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Renews the lease and clears a mark: <see langword="false"/> when the row is gone, because a sweep took the worker's
+    /// jobs. Answers the worker it renewed, which may no longer be the current one when the answer comes, and the jobs of
+    /// that worker that someone asked to stop.
+    /// </summary>
+    public async Task<(Guid WorkerId, bool Renewed, List<Guid> CancelRequests)> RenewAsync(JobTimings timings,
+        CancellationToken ct) {
+        var workerId = WorkerId;
+        var stamp = Stopwatch.GetTimestamp();
+        try {
+            await using var scope = Scopes.CreateAsyncScope();
+            var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+            var renewed = await session.ExecuteAsync(
+                    $"""
+                     UPDATE elarion_job_workers
+                     SET lease_until = {JobStatements.LeaseClock(Provider, timings.LeaseDuration)}, suspected_on = NULL
+                     WHERE id = {workerId}
+                     """,
+                    ct)
+                .ConfigureAwait(false);
+            if (renewed == 0) return (workerId, false, []);
+
+            Renewed(workerId, stamp);
+            var cancels = await CancelRequestsAsync(session, workerId, ct).ConfigureAwait(false);
+            return (workerId, true, cancels);
+        }
+        catch (Exception ex) when (Provider == StoreProvider.Sqlite && JobStatements.IsSqliteBusy(ex)) {
+            // Busy: another transaction holds the write lock, so no sweep can take the jobs either (FR-036).
+            Renewed(workerId, stamp);
+            throw;
+        }
+        catch {
+            lock (_registration)
+                if (WorkerId == workerId)
+                    _renewalFailed = true;
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// The read of an idle poll (ADR-0221): one statement outside a write transaction that says whether a claim has
+    /// anything to do. It answers yes for a due waiting job of a known name, in a queue that has room on this node, whose
+    /// key does not run; for a worker row whose lease expired or that is suspected, this worker's own included; for a
+    /// running job of a known name whose worker row is gone; for a running job of this worker that none of its runs owns.
+    /// It is a hint only: the claim decides again under its lock, and nothing of exclusion, limits or takeover rests on
+    /// it.
+    /// </summary>
+    /// <param name="known">The names and former names this application knows.</param>
+    /// <param name="queuesWithRoom">The queues in which this node may start a job now; empty when it may start none.</param>
+    /// <param name="owned">The jobs this worker's runs own, taken before the read.</param>
+    /// <param name="now">The application's clock, for due times.</param>
+    /// <param name="ct">Cancels the read.</param>
+    public async Task<bool> HasWorkAsync(IReadOnlyCollection<string> known, IReadOnlyCollection<string> queuesWithRoom,
+        IReadOnlyCollection<Guid> owned, DateTimeOffset now, CancellationToken ct) {
+        var workerId = WorkerId;
+        await using var scope = Scopes.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var clock = JobStatements.LeaseClock(Provider, TimeSpan.Zero);
+        // An empty list of queues binds no IN list; a queue name no job has stands in for it.
+        IReadOnlyCollection<string> queues = queuesWithRoom.Count > 0 ? queuesWithRoom : [""];
+        IReadOnlyCollection<Guid> runs = owned.Count > 0 ? owned : [Guid.Empty];
+        var reasons = await session.QueryValueAsync<long>(
+                $"""
+                 SELECT
+                   (SELECT count(*) FROM (
+                       SELECT 1 FROM {JobRow.Table} j
+                       WHERE j.state = {JobStates.Waiting} AND j.queue IN {queues} AND j.due_on_utc <= {now}
+                         AND j.name IN {known} AND {queuesWithRoom.Count > 0}
+                         AND (j.job_key IS NULL OR NOT EXISTS (
+                             SELECT 1 FROM {JobRow.Table} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
+                       LIMIT 1) due)
+                 + (SELECT count(*) FROM (
+                       SELECT 1 FROM elarion_job_workers
+                       WHERE lease_until < {clock} OR suspected_on IS NOT NULL
+                       LIMIT 1) expired)
+                 + (SELECT count(*) FROM (
+                       SELECT 1 FROM {JobRow.Table} o
+                       WHERE o.state = {JobStates.Running} AND o.name IN {known}
+                         AND NOT EXISTS (SELECT 1 FROM elarion_job_workers w WHERE w.id = o.worker_id)
+                       LIMIT 1) lost)
+                 + (SELECT count(*) FROM (
+                       SELECT 1 FROM {JobRow.Table} m
+                       WHERE m.worker_id = {workerId} AND m.state = {JobStates.Running} AND m.id NOT IN {runs}
+                       LIMIT 1) orphaned)
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        return reasons > 0;
+    }
+
+    /// <summary>The jobs of this worker that someone asked to stop, read outside a write transaction.</summary>
+    public async Task<List<Guid>> ReadCancelRequestsAsync(CancellationToken ct) {
+        await using var scope = Scopes.CreateAsyncScope();
+        return await CancelRequestsAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), WorkerId, ct)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<List<Guid>> CancelRequestsAsync(ISqlStatementSession session, Guid workerId,
+        CancellationToken ct) {
+        return await session.QueryValuesAsync<Guid>(
+                $"""
+                 SELECT id FROM {JobRow.Table}
+                 WHERE worker_id = {workerId} AND state = {JobStates.Running} AND cancel_requested = {true}
+                 """,
+                ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// One claim (FR-018 to FR-020, FR-024, FR-025, FR-033): under the claim's lock (PostgreSQL's advisory transaction
+    /// lock, SQLite's write lock), renew this worker's lease, move the running jobs of this worker that none of its runs
+    /// owns, sweep, then per queue with room take due jobs of known names whose key does not run, one per key, in the
+    /// order of their due times.
+    /// </summary>
+    /// <remarks>
+    /// A running job of this worker without a run is one whose end could not be written while the database was away, or
+    /// one of a claim whose commit arrived and whose answer was lost: no sweep looks at the jobs of a live worker, so the
+    /// worker moves them itself, by the rules of a lost run. <paramref name="owned"/> is taken before the claim, and that
+    /// is free of races: the claims of a store follow one another, a claim's jobs are among the runs before the next
+    /// claim, and a run leaves them only after its end was written or given up.
+    /// </remarks>
+    /// <param name="known">The names and former names this application knows.</param>
+    /// <param name="owned">The jobs this worker's runs own, taken before the claim.</param>
+    /// <param name="catalog">The jobs, for the rules a sweep moves a lost job by.</param>
+    /// <param name="rooms">The queues and how many of each this node may start now, given every limit of the node.</param>
+    /// <param name="total">How many jobs this node may start now, across queues.</param>
+    /// <param name="acrossNodes">The limit across nodes of a queue, or <see langword="null"/>.</param>
+    /// <param name="time">The application's clock, for due times.</param>
+    /// <param name="random">The jitter.</param>
+    /// <param name="json">The canonical options, for a merge of a lost job.</param>
+    /// <param name="timings">The lease timings.</param>
+    /// <param name="ct">Cancels the claim.</param>
+    /// <returns>The claimed jobs, the moves the sweep made, and whether the worker is still registered.</returns>
+    public async Task<ClaimResult> ClaimAsync(
+        IReadOnlyCollection<string> known,
+        IReadOnlyCollection<Guid> owned,
+        JobCatalog catalog,
+        IReadOnlyList<(string Queue, int Room)> rooms,
+        int total,
+        Func<string, int?> acrossNodes,
+        TimeProvider time,
+        Func<double> random,
+        JsonSerializerOptions json,
+        JobTimings timings,
+        CancellationToken ct) {
+        var workerId = WorkerId;
+        var stamp = Stopwatch.GetTimestamp();
+        await using var scope = Scopes.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<ISqlDatabase>();
+        await using var tx = await database.BeginTransactionAsync(ct).ConfigureAwait(false);
+        if (Provider == StoreProvider.PostgreSql)
+            await tx.ExecuteAsync($"SELECT pg_advisory_xact_lock(hashtextextended({JobStatements.ClaimLockText}, 0))", ct)
+                .ConfigureAwait(false);
+
+        // The claim holds the lock, so its own worker is alive: it renews here too, which on SQLite is the renewal that
+        // got past a long transaction first.
+        var renewed = await tx.ExecuteAsync(
+                $"""
+                 UPDATE elarion_job_workers
+                 SET lease_until = {JobStatements.LeaseClock(Provider, timings.LeaseDuration)}, suspected_on = NULL
+                 WHERE id = {workerId}
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        if (renewed == 0) {
+            await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+            return new ClaimResult { WorkerId = workerId, Registered = false };
+        }
+
+        // The application's clock once the claim holds its lock: a job that ended before is seen as ended, and starts
+        // no earlier than that.
+        var now = time.GetUtcNow();
+        var orphans = await tx.QueryAsync<JobRow>(
+                $"""
+                 SELECT {JobStatements.Columns} FROM {JobRow.Table}
+                 WHERE worker_id = {workerId} AND state = {JobStates.Running}
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        orphans.RemoveAll(job => owned.Contains(job.Id));
+        var unmovable = new List<(Guid JobId, string Name, Exception Error)>();
+        await MoveAsync(tx, orphans, catalog, now, random, json, unmovable, ct).ConfigureAwait(false);
+        var moved = await SweepAsync(tx, known, catalog, workerId, now, random, json, timings, unmovable, ct)
+            .ConfigureAwait(false);
+
+        var claimed = new List<JobRow>();
+        foreach (var (queue, queueRoom) in rooms) {
+            var room = Math.Min(queueRoom, total - claimed.Count);
+            if (room <= 0) continue;
+
+            if (acrossNodes(queue) is { } limit) {
+                var running = await tx.QueryValueAsync<long>(
+                        $"SELECT count(*) FROM {JobRow.Table} WHERE state = {JobStates.Running} AND queue = {queue}", ct)
+                    .ConfigureAwait(false);
+                room = (int)Math.Min(room, limit - running);
+                if (room <= 0) continue;
+            }
+
+            claimed.AddRange(await ClaimQueueAsync(tx, queue, room, known, workerId, now, ct).ConfigureAwait(false));
+        }
+
+        var cancels = await CancelRequestsAsync(tx, workerId, ct).ConfigureAwait(false);
+        // Without the stopping token: a claim that commits must answer its jobs, so the shutdown waits for them or lets
+        // them go; one cancelled during its commit could have taken jobs that no run owns.
+        await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+        Renewed(workerId, stamp);
+        lock (_registration)
+            if (WorkerId == workerId)
+                LeaseLapsed = false;
+        return new ClaimResult {
+            WorkerId = workerId, Registered = true, Claimed = claimed, Moved = moved, Orphaned = orphans.Count,
+            CancelRequests = cancels, Unmovable = unmovable
+        };
+    }
+
+    private async Task<List<JobRow>> ClaimQueueAsync(
+        ISqlTransaction tx, string queue, int room, IReadOnlyCollection<string> known, Guid workerId,
+        DateTimeOffset now, CancellationToken ct) {
+        // More candidates than room, since jobs of one key take one place between them.
+        var limit = Math.Min(room * 4, 400);
+        var candidates = await tx.QueryAsync<JobCandidate>(
+                $"""
+                 SELECT j.id, j.job_key FROM {JobRow.Table} j
+                 WHERE j.state = {JobStates.Waiting} AND j.queue = {queue} AND j.due_on_utc <= {now}
+                   AND j.name IN {known}
+                   AND (j.job_key IS NULL OR NOT EXISTS (
+                       SELECT 1 FROM {JobRow.Table} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
+                 ORDER BY j.due_on_utc, j.id
+                 LIMIT {limit}{JobStatements.ForUpdate(Provider, skipLocked: true)}
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        if (candidates.Count == 0) return [];
+
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        var ids = new List<Guid>(room);
+        foreach (var candidate in candidates) {
+            if (ids.Count == room) break;
+
+            if (candidate.JobKey is { } jobKey && !keys.Add(jobKey)) continue;
+
+            ids.Add(candidate.Id);
+        }
+
+        var started = await tx.QueryAsync<JobRow>(
+                $"""
+                 UPDATE {JobRow.Table}
+                 SET state = {JobStates.Running}, worker_id = {workerId}, attempt = attempt + 1, started_on_utc = {now},
+                     cancel_requested = {false}
+                 WHERE id IN {ids} AND state = {JobStates.Waiting}
+                 RETURNING {JobStatements.Columns}
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        // RETURNING keeps no order; start in queue order.
+        started.Sort(static (left, right) => left.DueOnUtc != right.DueOnUtc
+            ? left.DueOnUtc.CompareTo(right.DueOnUtc)
+            : left.Id.CompareTo(right.Id));
+        return started;
+    }
+
+    // The two steps of a takeover, then the jobs without a worker that this application knows, each by its rules.
+    private async Task<int> SweepAsync(
+        ISqlTransaction tx, IReadOnlyCollection<string> known, JobCatalog catalog, Guid workerId, DateTimeOffset now,
+        Func<double> random, JsonSerializerOptions json, JobTimings timings,
+        List<(Guid JobId, string Name, Exception Error)> unmovable, CancellationToken ct) {
+        await tx.ExecuteAsync(
+                $"""
+                 DELETE FROM elarion_job_workers
+                 WHERE id <> {workerId} AND suspected_on IS NOT NULL
+                   AND suspected_on <= {JobStatements.LeaseClock(Provider, -timings.SuspectWait)}
+                   AND lease_until < {JobStatements.LeaseClock(Provider, TimeSpan.Zero)}
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        await tx.ExecuteAsync(
+                $"""
+                 UPDATE elarion_job_workers SET suspected_on = {JobStatements.LeaseClock(Provider, TimeSpan.Zero)}
+                 WHERE id <> {workerId} AND suspected_on IS NULL
+                   AND lease_until < {JobStatements.LeaseClock(Provider, TimeSpan.Zero)}
+                 """,
+                ct)
+            .ConfigureAwait(false);
+
+        var lost = await tx.QueryAsync<JobRow>(
+                $"""
+                 SELECT {JobStatements.Columns} FROM {JobRow.Table} j
+                 WHERE j.state = {JobStates.Running} AND j.name IN {known}
+                   AND NOT EXISTS (SELECT 1 FROM elarion_job_workers w WHERE w.id = j.worker_id)
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        await MoveAsync(tx, lost, catalog, now, random, json, unmovable, ct).ConfigureAwait(false);
+        return lost.Count;
+    }
+
+    // Each job by its rules, as a run that was lost: the fence is the worker the row names, so a job that another claim
+    // moved meanwhile stays as it is. A job that cannot be merged ends as failed alone (JobRules). Any other failure but
+    // the database's comes before the job's first write, so the job stays as it was and the claim goes on with the others
+    // (FR-033); a statement the database refuses ends the claim, which the next poll makes again.
+    private async Task MoveAsync(
+        ISqlTransaction tx, List<JobRow> jobs, JobCatalog catalog, DateTimeOffset now, Func<double> random,
+        JsonSerializerOptions json, List<(Guid JobId, string Name, Exception Error)> unmovable, CancellationToken ct) {
+        foreach (var job in jobs) {
+            try {
+                catalog.TryGetByName(job.Name, out var descriptor);
+                var next = JobOutcomes.Next(job.CancelRequested ? RunEnd.Cancelled : RunEnd.Lost, null, job.Failures,
+                    job.Losses, JobRetryPolicy.Default, descriptor?.OnInterrupted ?? OnInterrupted.Retry, now, random);
+                await JobRules.EndAsync(tx, Provider, job, job.WorkerId ?? Guid.Empty, next, descriptor, json, now, ct)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not (DbException or OperationCanceledException)) {
+                unmovable.Add((job.Id, job.Name, ex));
+            }
+        }
+    }
+
+    /// <summary>The names of waiting jobs this application does not know that are overdue (FR-020).</summary>
+    public async Task<List<string>> UnknownOverdueAsync(IReadOnlyCollection<string> known, DateTimeOffset now,
+        JobTimings timings, CancellationToken ct) {
+        await using var scope = Scopes.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var overdue = now - timings.Overdue;
+        return await session.QueryValuesAsync<string>(
+                $"""
+                 SELECT DISTINCT name FROM {JobRow.Table}
+                 WHERE state = {JobStates.Waiting} AND due_on_utc < {overdue} AND name NOT IN {known}
+                 ORDER BY name
+                 LIMIT 20
+                 """,
+                ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Deletes the worker's row when no job runs under it any more: a graceful shutdown.</summary>
+    public async Task UnregisterAsync(CancellationToken ct) {
+        if (!IsRegistered) return;
+
+        await using var scope = Scopes.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        await session.ExecuteAsync(
+                $"""
+                 DELETE FROM elarion_job_workers
+                 WHERE id = {WorkerId} AND NOT EXISTS (
+                     SELECT 1 FROM {JobRow.Table} WHERE worker_id = {WorkerId} AND state = {JobStates.Running})
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        IsRegistered = false;
+    }
+
+    /// <summary>Deletes ended jobs past their retention (FR-044), in batches.</summary>
+    public async Task<int> PurgeAsync(DateTimeOffset now, TimeSpan succeeded, TimeSpan failed, CancellationToken ct) {
+        const int batch = 1_000;
+        var shortBefore = now - succeeded;
+        var longBefore = now - failed;
+        string[] shortLived = [JobStates.Succeeded, JobStates.Cancelled, JobStates.Superseded];
+        string[] longLived = [JobStates.Failed, JobStates.Interrupted];
+        await using var scope = Scopes.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var purged = 0;
+        while (true) {
+            var deleted = await session.ExecuteAsync(
+                    $"""
+                     DELETE FROM {JobRow.Table} WHERE id IN (
+                         SELECT id FROM {JobRow.Table}
+                         WHERE ended_on_utc IS NOT NULL
+                           AND ((state IN {shortLived} AND ended_on_utc < {shortBefore})
+                             OR (state IN {longLived} AND ended_on_utc < {longBefore}))
+                         ORDER BY ended_on_utc
+                         LIMIT {batch})
+                     """,
+                    ct)
+                .ConfigureAwait(false);
+            purged += deleted;
+            if (deleted < batch) return purged;
+        }
+    }
+}
+
+/// <summary>What one claim did.</summary>
+internal sealed record ClaimResult {
+    /// <summary>The worker the claim renewed: every answer of the claim is about it.</summary>
+    public required Guid WorkerId { get; init; }
+
+    /// <summary>Whether the worker's row was still there; <see langword="false"/> when a sweep gave it up.</summary>
+    public required bool Registered { get; init; }
+
+    public IReadOnlyList<JobRow> Claimed { get; init; } = [];
+
+    /// <summary>How many jobs of lost workers the sweep moved.</summary>
+    public int Moved { get; init; }
+
+    /// <summary>How many running jobs of this worker the claim moved because none of its runs owned them.</summary>
+    public int Orphaned { get; init; }
+
+    public IReadOnlyList<Guid> CancelRequests { get; init; } = [];
+
+    /// <summary>The jobs the claim could not move, with why; they stay as they were, and every other job went on.</summary>
+    public IReadOnlyList<(Guid JobId, string Name, Exception Error)> Unmovable { get; init; } = [];
+}
+
+/// <summary>A due job the claim may start.</summary>
+[SqlRecord("elarion_jobs")]
+internal sealed partial record JobCandidate {
+    [SqlKey]
+    public required Guid Id { get; init; }
+
+    public string? JobKey { get; init; }
+}

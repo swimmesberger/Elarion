@@ -1,0 +1,131 @@
+using Elarion.Abstractions.Jobs;
+using Elarion.Sql;
+
+namespace Elarion.Jobs;
+
+/// <summary>
+/// One job as the store keeps it: a row of <c>elarion_jobs</c>, which the package's migration stream creates (ADR-0221).
+/// </summary>
+/// <remarks>
+/// <see cref="Attempt"/> counts starts and is the fence: every write of a running job after its claim is guarded by
+/// <see cref="Id"/>, <see cref="WorkerId"/> and <see cref="Attempt"/>, so a run that was taken over changes nothing.
+/// <see cref="Failures"/> is compared with the job's number of attempts and <see cref="Losses"/> with three, so a lost
+/// worker uses up no attempt.
+/// </remarks>
+[SqlRecord("elarion_jobs")]
+internal sealed partial record JobRow {
+    /// <summary>The job's id, the same in every attempt.</summary>
+    [SqlKey]
+    public required Guid Id { get; init; }
+
+    /// <summary>The job's name when it was enqueued: its current name, or a former one after a rename.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>The key (<c>scope:value</c>, or the scope alone), or <see langword="null"/> without <c>[JobKey]</c>.</summary>
+    public string? JobKey { get; init; }
+
+    /// <summary>The queue the job waits in.</summary>
+    public required string Queue { get; init; }
+
+    /// <summary>The command as JSON.</summary>
+    public required string Command { get; init; }
+
+    /// <summary>The state, one of <see cref="JobStates"/>.</summary>
+    public required string State { get; init; }
+
+    /// <summary>Whether at most one job of the tenant, name and key may wait (<c>Keep</c>, <c>Replace</c> or <c>Merge</c>).</summary>
+    public required bool SingleWaiting { get; init; }
+
+    /// <summary>The time before which the job does not start; the application's clock.</summary>
+    public required DateTimeOffset DueOnUtc { get; init; }
+
+    /// <summary>How often a worker started the job; the fence of its writes.</summary>
+    public required int Attempt { get; init; }
+
+    /// <summary>The failed attempts, compared with the job's number of attempts.</summary>
+    public required int Failures { get; init; }
+
+    /// <summary>The runs a dead worker lost, compared with three.</summary>
+    public required int Losses { get; init; }
+
+    /// <summary>The worker that runs or last ran the job.</summary>
+    public Guid? WorkerId { get; init; }
+
+    /// <summary>Whether someone asked a running job to stop.</summary>
+    public required bool CancelRequested { get; init; }
+
+    /// <summary>When the job was enqueued.</summary>
+    public required DateTimeOffset EnqueuedOnUtc { get; init; }
+
+    /// <summary>When the last attempt started.</summary>
+    public DateTimeOffset? StartedOnUtc { get; init; }
+
+    /// <summary>When the job ended.</summary>
+    public DateTimeOffset? EndedOnUtc { get; init; }
+
+    /// <summary>The error of the last failed attempt, as <see cref="JobErrorText"/> writes it.</summary>
+    public string? Error { get; init; }
+
+    /// <summary>The W3C <c>traceparent</c> of the enqueue, which every attempt continues.</summary>
+    public string? TraceParent { get; init; }
+
+    /// <summary>The user whose command enqueued the job, for the audit trail; the job never runs as that user.</summary>
+    public string? EnqueuedBy { get; init; }
+
+    /// <summary>The tenant the job was enqueued in; its runs enter it.</summary>
+    public string? TenantId { get; init; }
+
+    /// <summary>The row as <see cref="IJobs.GetAsync"/> answers it.</summary>
+    public JobInfo ToInfo() {
+        return new JobInfo {
+            Id = Id,
+            Name = Name,
+            Key = JobKey,
+            Queue = Queue,
+            State = JobStates.Parse(State),
+            Attempts = Attempt,
+            EnqueuedAt = EnqueuedOnUtc,
+            DueAt = DueOnUtc,
+            StartedAt = StartedOnUtc,
+            EndedAt = EndedOnUtc,
+            LastError = JobErrorText.Read(Error)
+        };
+    }
+}
+
+/// <summary>The states as the store writes them: text, so an operator reads the table as the API names it.</summary>
+internal static class JobStates {
+    public const string Waiting = "waiting";
+    public const string Running = "running";
+    public const string Succeeded = "succeeded";
+    public const string Failed = "failed";
+    public const string Interrupted = "interrupted";
+    public const string Cancelled = "cancelled";
+    public const string Superseded = "superseded";
+
+    public static JobState Parse(string state) {
+        return state switch {
+            Waiting => JobState.Waiting,
+            Running => JobState.Running,
+            Succeeded => JobState.Succeeded,
+            Failed => JobState.Failed,
+            Interrupted => JobState.Interrupted,
+            Cancelled => JobState.Cancelled,
+            Superseded => JobState.Superseded,
+            _ => throw new InvalidOperationException($"The job store holds the unknown state '{state}'.")
+        };
+    }
+
+    public static string Of(JobState state) {
+        return state switch {
+            JobState.Waiting => Waiting,
+            JobState.Running => Running,
+            JobState.Succeeded => Succeeded,
+            JobState.Failed => Failed,
+            JobState.Interrupted => Interrupted,
+            JobState.Cancelled => Cancelled,
+            JobState.Superseded => Superseded,
+            _ => throw new ArgumentOutOfRangeException(nameof(state), state, null)
+        };
+    }
+}

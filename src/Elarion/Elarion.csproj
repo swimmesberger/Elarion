@@ -18,6 +18,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The job store provides the completion seam the generated pipeline calls (ADR-0221). -->
+    <InternalsVisibleTo Include="Elarion.Jobs"/>
     <InternalsVisibleTo Include="Elarion.Messaging.InMemory"/>
     <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>

@@ -1,0 +1,558 @@
+using System.Collections.Concurrent;
+using System.Data;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+using Elarion.Abstractions;
+using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Resilience;
+using Elarion.Jobs;
+using Elarion.Pipeline;
+using Elarion.Sql;
+using Elarion.Tests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Xunit;
+
+namespace Elarion.Tests.Jobs;
+
+/// <summary>
+/// The database the job-store suites run against (spec 0068, FR-045): one fixture per database hands out hosts whose
+/// job tables were created by the store's migration stream, each a node of its own on one database.
+/// </summary>
+public interface IJobStoreFixture {
+    /// <summary>Whether the database is PostgreSQL rather than SQLite.</summary>
+    bool IsPostgreSql { get; }
+
+    /// <summary>A node on a fresh database, with the test jobs, the script and short lease timings.</summary>
+    Task<JobTestHost> CreateHostAsync(StoreHost kind, JobScript script, Action<IServiceCollection>? configure = null);
+
+    /// <summary>Another node of <paramref name="host"/>'s deployment, on the same database.</summary>
+    JobTestHost CreatePeer(JobTestHost host, Action<IServiceCollection>? configure = null);
+}
+
+/// <summary>The lease timings of the tests: short, so a takeover is a matter of seconds, never of fixed sleeps.</summary>
+internal static class TestTimings {
+    public static readonly JobTimings Short = new() {
+        RenewInterval = TimeSpan.FromMilliseconds(150),
+        LeaseDuration = TimeSpan.FromSeconds(1.5),
+        SuspectWait = TimeSpan.FromSeconds(1),
+        LongTransaction = TimeSpan.FromSeconds(30),
+        UnknownCheckInterval = TimeSpan.FromMinutes(5),
+        Overdue = TimeSpan.FromMinutes(1),
+        PurgeInterval = TimeSpan.FromHours(1),
+        EndRetryDelay = TimeSpan.FromMilliseconds(50)
+    };
+}
+
+/// <summary>The registrations every job-store host gets: the store, the test jobs, short timings.</summary>
+internal static class JobStoreRegistration {
+    public const string QuickRetry = "jobs-test-quick";
+    public const string ShortTimeout = "jobs-test-timeout";
+
+    public static void Add(IServiceCollection services, StoreHost kind, JobScript script) {
+        services.AddSingleton(script);
+        services.AddSingleton(new JobHostKind(kind));
+        services.AddSingleton(TestTimings.Short);
+        services.AddSingleton(new ResiliencePolicyMetadataRegistration {
+            Metadata = new ResiliencePolicyMetadata {
+                Name = QuickRetry,
+                Retry = new ResilienceRetryOptions {
+                    MaxRetryAttempts = 2, Delay = TimeSpan.FromMilliseconds(10), Backoff = ResilienceBackoffType.Constant
+                }
+            }
+        });
+        services.AddSingleton(new ResiliencePolicyMetadataRegistration {
+            Metadata = new ResiliencePolicyMetadata { Name = ShortTimeout, Timeout = TimeSpan.FromMilliseconds(300) }
+        });
+        var logs = new JobLogs();
+        services.AddSingleton(logs);
+        services.AddSingleton<ILoggerProvider>(logs);
+        services.AddElarionJobs(configure: options => {
+            options.PollingInterval = TimeSpan.FromMilliseconds(50);
+            options.ShutdownGrace = TimeSpan.FromSeconds(5);
+        });
+        TestJobs.AddAll(services);
+    }
+}
+
+/// <summary>The kind of host, for the handlers that write a business row the way the host does.</summary>
+public sealed record JobHostKind(StoreHost Kind);
+
+/// <summary>The job store on PostgreSQL. Skips when Docker is unavailable.</summary>
+public sealed class PostgreSqlJobStoreFixture : PostgreSqlStoreFixture, IJobStoreFixture {
+    public bool IsPostgreSql => true;
+
+    public async Task<JobTestHost> CreateHostAsync(StoreHost kind, JobScript script, Action<IServiceCollection>? configure = null) {
+        var host = await CreateHostAsync(kind, services => {
+            JobStoreRegistration.Add(services, kind, script);
+            configure?.Invoke(services);
+        });
+        return new JobTestHost(this, host, script);
+    }
+
+    public JobTestHost CreatePeer(JobTestHost host, Action<IServiceCollection>? configure = null) {
+        var peer = CreatePeer((StoreTestHost)host.Inner, services => {
+            JobStoreRegistration.Add(services, host.Kind, host.Script);
+            configure?.Invoke(services);
+        });
+        return new JobTestHost(this, peer, host.Script);
+    }
+
+    protected override void AddStore(IServiceCollection services) {
+        // The jobs are registered per host, with the test's script.
+    }
+}
+
+/// <summary>The job store on SQLite, in process: always runs.</summary>
+public sealed class SqliteJobStoreFixture : SqliteStoreFixture, IJobStoreFixture {
+    public bool IsPostgreSql => false;
+
+    public async Task<JobTestHost> CreateHostAsync(StoreHost kind, JobScript script, Action<IServiceCollection>? configure = null) {
+        var host = await CreateHostAsync(kind, services => {
+            JobStoreRegistration.Add(services, kind, script);
+            configure?.Invoke(services);
+        });
+        return new JobTestHost(this, host, script);
+    }
+
+    public JobTestHost CreatePeer(JobTestHost host, Action<IServiceCollection>? configure = null) {
+        var peer = CreatePeer((SqliteStoreTestHost)host.Inner, services => {
+            JobStoreRegistration.Add(services, host.Kind, host.Script);
+            configure?.Invoke(services);
+        });
+        return new JobTestHost(this, peer, host.Script);
+    }
+
+    protected override void AddStore(IServiceCollection services) {
+        // The jobs are registered per host, with the test's script.
+    }
+}
+
+/// <summary>
+/// One node of a job-store test: its services, its worker (started on request), and the reads a test asserts with.
+/// Disposing it stops the worker gracefully unless it crashed.
+/// </summary>
+public sealed class JobTestHost : IAsyncDisposable {
+    private readonly IAsyncDisposable _inner;
+    private readonly StoreHostView _view;
+    private bool _started;
+    private bool _crashed;
+    private bool _stopped;
+
+    internal JobTestHost(IJobStoreFixture fixture, StoreTestHost host, JobScript script) {
+        Fixture = fixture;
+        Inner = host;
+        _inner = host;
+        _view = StoreHostView.Of(host);
+        Script = script;
+    }
+
+    internal JobTestHost(IJobStoreFixture fixture, SqliteStoreTestHost host, JobScript script) {
+        Fixture = fixture;
+        Inner = host;
+        _inner = host;
+        _view = StoreHostView.Of(host);
+        Script = script;
+    }
+
+    public IJobStoreFixture Fixture { get; }
+
+    public object Inner { get; }
+
+    public JobScript Script { get; }
+
+    public StoreHost Kind => _view.Kind;
+
+    public IServiceProvider Services => _view.Services;
+
+    internal JobWorker Worker => Services.GetRequiredService<JobWorker>();
+
+    public JobLogs Logs => Services.GetRequiredService<JobLogs>();
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public StoreScope CreateScope() {
+        return _view.CreateScope();
+    }
+
+    public Task<long> CountBusinessRowsAsync(string tag) {
+        return _view.CountBusinessRowsAsync(tag);
+    }
+
+    /// <summary>Starts this node's worker.</summary>
+    public async Task StartWorkerAsync() {
+        _started = true;
+        await Worker.StartAsync(Ct);
+    }
+
+    /// <summary>Stops this node's worker as a shutdown does.</summary>
+    public async Task StopWorkerAsync() {
+        _stopped = true;
+        await Worker.StopAsync(CancellationToken.None);
+    }
+
+    /// <summary>Kills this node's worker: no renewal, no claim, no write any more; its handlers may still finish.</summary>
+    public void Crash() {
+        _crashed = true;
+        Worker.Crash();
+    }
+
+    /// <summary>Enqueues on a scope of its own, outside a unit of work.</summary>
+    public async Task<EnqueuedJob> EnqueueAsync<TCommand>(TCommand command, JobOptions? options = null)
+        where TCommand : class, ICommand {
+        await using var scope = CreateScope();
+        return await scope.Get<IJobs>().EnqueueAsync(command, options ?? new JobOptions(), Ct);
+    }
+
+    public async Task<JobInfo> GetAsync(Guid id) {
+        await using var scope = CreateScope();
+        return (await scope.Get<IJobs>().GetAsync(id, Ct))!;
+    }
+
+    /// <summary>Polls the job until <paramref name="until"/> holds; fails after <paramref name="timeout"/>.</summary>
+    public async Task<JobInfo> WaitForAsync(Guid id, Func<JobInfo, bool> until, TimeSpan? timeout = null) {
+        JobInfo? last = null;
+        await Wait.UntilAsync(async () => until(last = await GetAsync(id)), timeout,
+            () => $"job {id} is {last?.State} after {last?.Attempts} attempt(s), error {last?.LastError?.Code}");
+        return last!;
+    }
+
+    public Task<JobInfo> WaitForStateAsync(Guid id, JobState state, TimeSpan? timeout = null) {
+        return WaitForAsync(id, job => job.State == state, timeout);
+    }
+
+    public Task<T> ValueAsync<T>(SqlInterpolatedStringHandler sql) {
+        return ValueAsync<T>(new SqlStatement(sql));
+    }
+
+    public Task<int> ExecuteAsync(SqlInterpolatedStringHandler sql) {
+        return ExecuteAsync(new SqlStatement(sql));
+    }
+
+    public async Task<T> ValueAsync<T>(SqlStatement statement) {
+        await using var scope = CreateScope();
+        return (await scope.Session.QueryValueAsync<T>(statement, Ct))!;
+    }
+
+    public async Task<int> ExecuteAsync(SqlStatement statement) {
+        await using var scope = CreateScope();
+        return await scope.Session.ExecuteAsync(statement, Ct);
+    }
+
+    public async ValueTask DisposeAsync() {
+        Script.ReleaseAll();
+        if (_started && !_crashed && !_stopped) {
+            try {
+                await Worker.StopAsync(new CancellationTokenSource(TimeSpan.FromSeconds(20)).Token);
+            }
+            catch (OperationCanceledException) {
+                // A test that left a handler hanging.
+            }
+        }
+
+        await _inner.DisposeAsync();
+    }
+}
+
+/// <summary>Polling without fixed sleeps in assertions: a condition is waited for, up to a generous timeout.</summary>
+public static class Wait {
+    public static readonly TimeSpan Default = TimeSpan.FromSeconds(30);
+
+    public static async Task UntilAsync(Func<Task<bool>> condition, TimeSpan? timeout = null, Func<string>? describe = null) {
+        var deadline = DateTime.UtcNow + (timeout ?? Default);
+        while (true) {
+            if (await condition()) return;
+
+            if (DateTime.UtcNow > deadline)
+                Assert.Fail($"Timed out waiting: {describe?.Invoke() ?? "condition"}");
+
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+    }
+
+    public static Task UntilAsync(Func<bool> condition, TimeSpan? timeout = null, Func<string>? describe = null) {
+        return UntilAsync(() => Task.FromResult(condition()), timeout, describe);
+    }
+}
+
+/// <summary>One call of a test job's handler.</summary>
+public sealed class JobCall(ITestJob command, IServiceProvider services, StoreHost kind, IJobContext context, CancellationToken ct) {
+    public ITestJob Command { get; } = command;
+
+    public IServiceProvider Services { get; } = services;
+
+    public Guid? JobId { get; } = context.JobId;
+
+    public int Attempt { get; } = context.Attempt;
+
+    public bool IsJob { get; } = context.IsJob;
+
+    public CancellationToken Token { get; } = ct;
+
+    public System.Diagnostics.Activity? Activity { get; } = System.Diagnostics.Activity.Current;
+
+    /// <summary>Whether the handler runs as an application call, without a user.</summary>
+    public bool IsApplicationCall { get; } = ApplicationCall.IsActive;
+
+    /// <summary>The tenant the handler runs inside, on a host whose tenants share one database.</summary>
+    public string? TenantId { get; } = (services.GetService(typeof(ITenantContext)) as ITenantContext)?.TenantId;
+
+    /// <summary>Writes a business row in the handler's unit of work, the way the host does.</summary>
+    public async Task WriteRowAsync(string? tag = null) {
+        await using var scope = new ScopeView(Services);
+        await new StoreScope(kind, scope.Scope).WriteBusinessRowAsync(tag ?? Command.Tag, Token);
+    }
+
+    // StoreScope wants a scope; the handler's own scope is passed without being disposed.
+    private sealed class ScopeView(IServiceProvider services) : IAsyncDisposable {
+        public AsyncServiceScope Scope { get; } = new(new Borrowed(services));
+
+        public ValueTask DisposeAsync() {
+            return ValueTask.CompletedTask;
+        }
+
+        private sealed class Borrowed(IServiceProvider services) : IServiceScope {
+            public IServiceProvider ServiceProvider => services;
+
+            public void Dispose() {
+                // Borrowed: the worker disposes the scope.
+            }
+        }
+    }
+}
+
+/// <summary>
+/// What the test jobs' handlers do, by tag: by default they write a business row and succeed. Every call is recorded;
+/// gates let a test hold a handler until it releases it.
+/// </summary>
+public sealed class JobScript {
+    private readonly ConcurrentDictionary<string, Func<JobCall, Task<Result>>> _byTag = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> _gates = new(StringComparer.Ordinal);
+
+    public ConcurrentQueue<JobCall> Calls { get; } = new();
+
+    /// <summary>What a handler does for a tag with no behavior of its own; by default it writes a row and succeeds.</summary>
+    public Func<JobCall, Task<Result>>? Default { get; set; }
+
+    public void On(string tag, Func<JobCall, Task<Result>> behavior) {
+        _byTag[tag] = behavior;
+    }
+
+    public IReadOnlyList<JobCall> CallsOf(string tag) {
+        return Calls.Where(call => call.Command.Tag == tag).ToList();
+    }
+
+    /// <summary>A gate the handler of <paramref name="name"/> waits at; released by <see cref="Release"/> or the test's end.</summary>
+    public Task GateAsync(string name, CancellationToken ct) {
+        return _gates.GetOrAdd(name, static _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
+            .Task.WaitAsync(ct);
+    }
+
+    public void Release(string name) {
+        _gates.GetOrAdd(name, static _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
+            .TrySetResult();
+    }
+
+    public void ReleaseAll() {
+        foreach (var gate in _gates.Values) gate.TrySetResult();
+    }
+
+    internal async Task<Result> RunAsync(JobCall call) {
+        Calls.Enqueue(call);
+        if (_byTag.TryGetValue(call.Command.Tag, out var behavior)) return await behavior(call);
+
+        if (Default is { } fallback) return await fallback(call);
+
+        await call.WriteRowAsync();
+        return Result.Success();
+    }
+}
+
+/// <summary>A test job's command.</summary>
+public interface ITestJob : ICommand {
+    string Tag { get; }
+}
+
+public sealed record PlainJob(string Tag) : ITestJob;
+
+public sealed record ReadCommittedJob(string Tag) : ITestJob;
+
+public sealed record RepeatableReadJob(string Tag) : ITestJob;
+
+public sealed record SerializableJob(string Tag) : ITestJob;
+
+public sealed record NoTransactionJob(string Tag) : ITestJob;
+
+/// <summary>A transactional job whose transaction takes no write lock until its first write, on SQLite too.</summary>
+public sealed record DeferredJob(string Tag) : ITestJob;
+
+public sealed record KeyedJob(string Tag, string Key) : ITestJob;
+
+public sealed record KeepJob(string Tag, string Key) : ITestJob;
+
+public sealed record SingleJob(string Tag) : ITestJob;
+
+public sealed record ReplaceJob(string Tag, string Key) : ITestJob;
+
+public sealed record MergeJob(string Tag, string Key, string[] Items) : ITestJob, IMergeableJob<MergeJob> {
+    /// <summary>The item that makes a merge throw, as an application's merge may for a pair it cannot combine.</summary>
+    public const string Refused = "refused";
+
+    public static MergeJob Merge(MergeJob waiting, MergeJob next) {
+        if (waiting.Items.Contains(Refused) || next.Items.Contains(Refused))
+            throw new InvalidOperationException("These two commands cannot be merged.");
+
+        return next with { Items = [.. waiting.Items, .. next.Items] };
+    }
+}
+
+public sealed record FailOnInterruptJob(string Tag) : ITestJob;
+
+public sealed record QuickRetryJob(string Tag) : ITestJob;
+
+public sealed record ReportJob(string Tag) : ITestJob;
+
+public sealed record UnknownJob(string Tag) : ITestJob;
+
+public sealed record TimeoutJob(string Tag) : ITestJob;
+
+[JsonSerializable(typeof(PlainJob))]
+[JsonSerializable(typeof(ReadCommittedJob))]
+[JsonSerializable(typeof(RepeatableReadJob))]
+[JsonSerializable(typeof(SerializableJob))]
+[JsonSerializable(typeof(NoTransactionJob))]
+[JsonSerializable(typeof(DeferredJob))]
+[JsonSerializable(typeof(KeyedJob))]
+[JsonSerializable(typeof(KeepJob))]
+[JsonSerializable(typeof(SingleJob))]
+[JsonSerializable(typeof(ReplaceJob))]
+[JsonSerializable(typeof(MergeJob))]
+[JsonSerializable(typeof(FailOnInterruptJob))]
+[JsonSerializable(typeof(QuickRetryJob))]
+[JsonSerializable(typeof(ReportJob))]
+[JsonSerializable(typeof(UnknownJob))]
+[JsonSerializable(typeof(TimeoutJob))]
+internal sealed partial class TestJobsJsonContext : JsonSerializerContext;
+
+/// <summary>
+/// The test jobs, registered the way the generator registers a <c>[Job]</c> handler (ADR-0221): the descriptor as a
+/// singleton, and the handler's pipeline with the completion stage directly inside the transaction stage.
+/// </summary>
+internal static class TestJobs {
+    public static void AddAll(IServiceCollection services) {
+        Add<PlainJob>(services, "test.plain", d => d with { Aliases = ["test.plain-former"] });
+        Add<ReadCommittedJob>(services, "test.read-committed", isolation: IsolationLevel.ReadCommitted);
+        Add<RepeatableReadJob>(services, "test.repeatable-read", isolation: IsolationLevel.RepeatableRead);
+        Add<SerializableJob>(services, "test.serializable", isolation: IsolationLevel.Serializable);
+        Add<NoTransactionJob>(services, "test.no-transaction", transactional: false);
+        Add<DeferredJob>(services, "test.deferred", isolation: IsolationLevel.ReadUncommitted);
+        // The jobs the tests hold at a gate take SQLite's write lock only at their first write, so the test and the
+        // other nodes can write while the handler waits (an immediate transaction would hold it from the start).
+        const IsolationLevel deferred = IsolationLevel.ReadUncommitted;
+        Add<KeyedJob>(services, "test.keyed", d => d with { Key = static c => "item:" + ((KeyedJob)c).Key }, isolation: deferred);
+        Add<KeepJob>(services, "test.keep",
+            d => d with { WhenWaiting = WhenWaiting.Keep, Key = static c => "keep:" + ((KeepJob)c).Key }, isolation: deferred);
+        Add<SingleJob>(services, "test.single", d => d with { WhenWaiting = WhenWaiting.Keep }, isolation: deferred);
+        Add<ReplaceJob>(services, "test.replace",
+            d => d with { WhenWaiting = WhenWaiting.Replace, Key = static c => "replace:" + ((ReplaceJob)c).Key },
+            isolation: deferred);
+        Add<MergeJob>(services, "test.merge", d => d with {
+            WhenWaiting = WhenWaiting.Merge,
+            Key = static c => "merge:" + ((MergeJob)c).Key,
+            Merge = static (waiting, next) => MergeJob.Merge((MergeJob)waiting, (MergeJob)next)
+        }, isolation: deferred);
+        Add<FailOnInterruptJob>(services, "test.fail-on-interrupt", d => d with { OnInterrupted = OnInterrupted.Fail });
+        Add<QuickRetryJob>(services, "test.quick-retry", d => d with { RetryPolicy = JobStoreRegistration.QuickRetry });
+        Add<ReportJob>(services, "test.report", d => d with { Queue = "reports" }, isolation: deferred);
+        Add<TimeoutJob>(services, "test.timeout", d => d with { RetryPolicy = JobStoreRegistration.ShortTimeout },
+            transactional: false);
+    }
+
+    public static void Add<TCommand>(
+        IServiceCollection services,
+        string name,
+        Func<JobDescriptor, JobDescriptor>? shape = null,
+        bool transactional = true,
+        IsolationLevel? isolation = null) where TCommand : class, ITestJob {
+        var descriptor = new JobDescriptor {
+            Name = name,
+            Module = "JobTests",
+            HandlerType = typeof(TestJobHandler<TCommand>),
+            CommandType = typeof(TCommand),
+            RunsInTransaction = transactional,
+            Serialize = static (command, _) => JsonSerializer.Serialize((TCommand)command, TypeInfo<TCommand>()),
+            Deserialize = static (json, _) => JsonSerializer.Deserialize(json, TypeInfo<TCommand>())!,
+            DispatchAsync = static async (services, command, ct) => {
+                using var call = ApplicationCall.Begin();
+                var result = await services.GetRequiredService<IHandler<TCommand, Result>>()
+                    .HandleAsync((TCommand)command, ct);
+                return ResultInspection.TryGetError(result, out var error) ? error : null;
+            }
+        };
+        services.AddSingleton(shape?.Invoke(descriptor) ?? descriptor);
+        services.AddScoped<IHandler<TCommand, Result>>(sp => {
+            var handler = new TestJobHandler<TCommand>(sp.GetRequiredService<JobScript>(),
+                sp.GetRequiredService<JobHostKind>().Kind, sp, sp.GetRequiredService<IJobContext>());
+            if (!transactional) return handler;
+
+            return new TransactionDecorator<TCommand, Result>(
+                new JobCompletionDecorator<TCommand, Result>(handler, sp.GetService<IJobContext>()),
+                sp.GetRequiredService<IUnitOfWork>(),
+                sp.GetServices<IUnitOfWorkFailureTranslator>(),
+                sp.GetServices<IConcurrencyFailureClassifier>(),
+                loggerFactory: sp.GetService<ILoggerFactory>(),
+                declaration: new TransactionDeclaration(isolation, Retries: 0));
+        });
+    }
+
+    private static JsonTypeInfo<T> TypeInfo<T>() {
+        return (JsonTypeInfo<T>)TestJobsJsonContext.Default.GetTypeInfo(typeof(T))!;
+    }
+}
+
+/// <summary>The handler of every test job: what it does is the script's.</summary>
+internal sealed class TestJobHandler<TCommand>(JobScript script, StoreHost kind, IServiceProvider services, IJobContext context)
+    : IHandler<TCommand, Result> where TCommand : class, ITestJob {
+    public async ValueTask<Result> HandleAsync(TCommand request, CancellationToken ct) {
+        return await script.RunAsync(new JobCall(request, services, kind, context, ct));
+    }
+}
+
+/// <summary>No tenant from the call: the tests that share one database between tenants enter them themselves.</summary>
+internal sealed class NoTenantResolver : ITenantResolver {
+    public string? Resolve() => null;
+}
+
+/// <summary>The log lines of one node, for the warnings the worker must write.</summary>
+public sealed class JobLogs : ILoggerProvider {
+    public ConcurrentQueue<(LogLevel Level, string Category, string Message)> Entries { get; } = new();
+
+    public bool Has(LogLevel level, string contains) {
+        return Entries.Any(entry => entry.Level == level && entry.Message.Contains(contains, StringComparison.Ordinal));
+    }
+
+    public ILogger CreateLogger(string categoryName) {
+        return new Logger(this, categoryName);
+    }
+
+    public void Dispose() {
+        // Nothing to release.
+    }
+
+    private sealed class Logger(JobLogs logs, string category) : ILogger {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Debug;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) {
+            // The exception's type and message too, so a test that reports the warnings says why.
+            var message = formatter(state, exception);
+            if (exception is not null) message += $" ({exception.GetType().Name}: {exception.Message})";
+            logs.Entries.Enqueue((logLevel, category, message));
+        }
+    }
+}

@@ -1,0 +1,270 @@
+using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
+using Elarion.Abstractions;
+using Elarion.Abstractions.Coordination;
+using Elarion.Sql;
+using Elarion.Sql.Stores;
+
+namespace Elarion.Jobs;
+
+/// <summary>
+/// The statements of the job store, written once for PostgreSQL and SQLite (ADR-0145) where both run them, and per
+/// database where they differ: the claim's lock, row locks, and the lease clock.
+/// </summary>
+/// <remarks>
+/// Leases use the database's clock on PostgreSQL (<c>clock_timestamp()</c>), so a clock difference between nodes does not
+/// matter, and the machine's on SQLite, whose file only processes of one machine share. Due times come from the
+/// application's <see cref="TimeProvider"/>, so tests move them.
+/// </remarks>
+internal static class JobStatements {
+    /// <summary>The text of the claim's advisory lock: the framework scope <c>elarion.jobs.claim</c>.</summary>
+    public static readonly string ClaimLockText = AdvisoryLockKey.FrameworkText("elarion.jobs.claim", "");
+
+    [SuppressMessage("Elarion.Sql", "ELSQL042", Justification = "The generated column list.")]
+    public static readonly SqlStatement Columns = SqlStatement.Verbatim(JobRowSqlMapper.Columns.All);
+
+    /// <summary>The lease clock, moved by <paramref name="offset"/>.</summary>
+    public static SqlStatement LeaseClock(StoreProvider provider, TimeSpan offset) {
+        return provider == StoreProvider.PostgreSql
+            ? new SqlStatement($"clock_timestamp() + make_interval(secs => {offset.TotalSeconds})")
+            : new SqlStatement($"{DateTimeOffset.UtcNow + offset}");
+    }
+
+    /// <summary><c>FOR UPDATE</c> on PostgreSQL; nothing on SQLite, whose write transaction already excludes every writer.</summary>
+    public static SqlStatement ForUpdate(StoreProvider provider, bool skipLocked = false) {
+        if (provider != StoreProvider.PostgreSql) return SqlStatement.Empty;
+
+        return skipLocked ? SqlStatement.Verbatim(" FOR UPDATE SKIP LOCKED") : SqlStatement.Verbatim(" FOR UPDATE");
+    }
+
+    /// <summary>The database of <paramref name="connection"/>.</summary>
+    public static StoreProvider ProviderOf(DbConnection connection) {
+        return StoreDatabase.PostgreSqlOrSqlite(connection, Migrations.JobsMigrations.StoreName);
+    }
+
+    /// <summary>The database of the session's connection.</summary>
+    public static async ValueTask<StoreProvider> ProviderOfAsync(ISqlStatementSession session, CancellationToken ct) {
+        return ProviderOf(await session.GetConnectionAsync(ct).ConfigureAwait(false));
+    }
+
+    /// <summary>Whether <paramref name="exception"/> is a unique violation: PostgreSQL's 23505, SQLite's constraint error.</summary>
+    public static bool IsUniqueViolation(Exception exception) {
+        return exception is DbException { SqlState: "23505" }
+               || (exception is DbException { ErrorCode: 19 } sqlite && IsSqlite(sqlite));
+    }
+
+    /// <summary>Whether <paramref name="exception"/> is SQLite's busy or locked database, which no other writer gets past either.</summary>
+    public static bool IsSqliteBusy(Exception exception) {
+        return exception is DbException { ErrorCode: 5 or 6 } sqlite && IsSqlite(sqlite);
+    }
+
+    private static bool IsSqlite(DbException exception) {
+        // By namespace, as the stores detect their providers: the package takes no driver dependency.
+        return exception.GetType().FullName?.StartsWith("Microsoft.Data.Sqlite.", StringComparison.Ordinal) == true;
+    }
+
+    /// <summary>
+    /// Runs <paramref name="write"/> under a savepoint of the session's open transaction, so a unique violation (a newer
+    /// job that waits under a <c>WhenWaiting</c> rule) leaves the transaction usable: <see langword="false"/> then.
+    /// Outside a transaction the statement fails alone.
+    /// </summary>
+    public static async ValueTask<bool> TryUniqueAsync(
+        ISqlStatementSession session, Func<CancellationToken, Task> write, CancellationToken ct) {
+        if (session.CurrentTransaction is not { } transaction) {
+            try {
+                await write(ct).ConfigureAwait(false);
+                return true;
+            }
+            catch (Exception ex) when (IsUniqueViolation(ex)) {
+                return false;
+            }
+        }
+
+        const string savepoint = "elarion_jobs_unique";
+        await transaction.SaveAsync(savepoint, ct).ConfigureAwait(false);
+        try {
+            await write(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsUniqueViolation(ex)) {
+            await transaction.RollbackAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
+            return false;
+        }
+
+        await transaction.ReleaseAsync(savepoint, ct).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
+    /// The waiting job of <paramref name="tenantId"/>, <paramref name="name"/> and <paramref name="key"/> under a
+    /// <c>WhenWaiting</c> rule, other than <paramref name="except"/>. The rule holds per tenant: a job of one tenant is
+    /// never kept for, replaced by or merged into one of another (FR-014).
+    /// </summary>
+    public static async Task<JobRow?> SingleWaitingAsync(
+        ISqlStatementSession session, StoreProvider provider, string? tenantId, string name, string? key, Guid? except,
+        CancellationToken ct) {
+        var tenantText = tenantId ?? "";
+        var keyText = key ?? "";
+        var other = except is { } id ? new SqlStatement($" AND id <> {id}") : SqlStatement.Empty;
+        return await session.QueryFirstOrDefaultAsync<JobRow>(
+                $"""
+                 SELECT {Columns} FROM {JobRow.Table}
+                 WHERE coalesce(tenant_id, '') = {tenantText} AND name = {name} AND coalesce(job_key, '') = {keyText}
+                   AND state = {JobStates.Waiting} AND single_waiting = {true}{other}{ForUpdate(provider)}
+                 """,
+                ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The conflict target of the unique index of waiting rows, for <c>INSERT … ON CONFLICT</c>: tenant, name and key.
+    /// </summary>
+    public static readonly SqlStatement SingleWaitingConflict = SqlStatement.Verbatim(
+        "ON CONFLICT (coalesce(tenant_id, ''), name, coalesce(job_key, '')) WHERE state = 'waiting' AND single_waiting");
+
+    /// <summary>
+    /// Ends a running job, or lets it wait again, guarded by its id, its worker and its attempt (the fence): no row
+    /// means another worker took the job over, and nothing changes.
+    /// </summary>
+    public static async Task<bool> EndAsync(
+        ISqlStatementSession session, JobRow job, Guid workerId, JobNext next, DateTimeOffset now, CancellationToken ct) {
+        var error = next.Error is { } e ? JobErrorText.Write(e) : job.Error;
+        var updated = next.Waits
+            ? await session.ExecuteAsync(
+                    $"""
+                     UPDATE {JobRow.Table}
+                     SET state = {JobStates.Waiting}, due_on_utc = {next.DueAt!.Value}, failures = {next.Failures},
+                         losses = {next.Losses}, error = {error}, worker_id = NULL, cancel_requested = {false}
+                     WHERE id = {job.Id} AND worker_id = {workerId} AND attempt = {job.Attempt}
+                       AND state = {JobStates.Running}
+                     """,
+                    ct)
+                .ConfigureAwait(false)
+            : await session.ExecuteAsync(
+                    $"""
+                     UPDATE {JobRow.Table}
+                     SET state = {next.State}, failures = {next.Failures}, losses = {next.Losses}, error = {error},
+                         ended_on_utc = {now}
+                     WHERE id = {job.Id} AND worker_id = {workerId} AND attempt = {job.Attempt}
+                       AND state = {JobStates.Running}
+                     """,
+                    ct)
+                .ConfigureAwait(false);
+        return updated == 1;
+    }
+
+    /// <summary>Marks a running job succeeded, guarded by the fence.</summary>
+    public static async Task<bool> SucceedAsync(
+        ISqlStatementSession session, Guid id, Guid workerId, int attempt, DateTimeOffset now, CancellationToken ct) {
+        return await session.ExecuteAsync(
+                   $"""
+                    UPDATE {JobRow.Table} SET state = {JobStates.Succeeded}, ended_on_utc = {now}
+                    WHERE id = {id} AND worker_id = {workerId} AND attempt = {attempt} AND state = {JobStates.Running}
+                    """,
+                   ct)
+               .ConfigureAwait(false) == 1;
+    }
+}
+
+/// <summary>The rule of a job that would wait again (FR-032): superseded when a newer one waits under its <c>WhenWaiting</c>.</summary>
+internal static class JobRules {
+    /// <summary>
+    /// Writes <paramref name="next"/> for a running <paramref name="job"/>, guarded by the fence. A job under
+    /// <c>Keep</c>, <c>Replace</c> or <c>Merge</c> that would wait again while a newer one of its tenant, name and key
+    /// waits ends as superseded instead, and under <c>Merge</c> its command is first merged into the newer one: the older
+    /// command is the waiting one, the newer the next. The merge is made before the first write, so a command that
+    /// cannot be read or merged leaves no half state: the job then ends as failed with an error that says why, and the
+    /// newer job stays as it is. The unique index on waiting rows decides a race with an enqueue: the write that loses
+    /// ends the job as superseded. Runs in an open transaction.
+    /// </summary>
+    /// <returns><see langword="false"/> when the fence matched no row: the job was taken over.</returns>
+    public static async Task<bool> EndAsync(
+        ISqlStatementSession session,
+        StoreProvider provider,
+        JobRow job,
+        Guid workerId,
+        JobNext next,
+        Abstractions.Jobs.JobDescriptor? descriptor,
+        System.Text.Json.JsonSerializerOptions json,
+        DateTimeOffset now,
+        CancellationToken ct) {
+        if (!next.Waits || !job.SingleWaiting)
+            return await JobStatements.EndAsync(session, job, workerId, next, now, ct).ConfigureAwait(false);
+
+        for (var round = 0; round < 3; round++) {
+            var newer = await JobStatements.SingleWaitingAsync(session, provider, job.TenantId, job.Name, job.JobKey,
+                    job.Id, ct)
+                .ConfigureAwait(false);
+            if (newer is not null) {
+                string? command = null;
+                if (descriptor?.Merge is { } merge) {
+                    var (merged, error) = TryMerge(descriptor, merge, job, newer, json);
+                    if (error is not null) {
+                        // FR-033: a job that cannot be merged ends alone; the newer one and every other job go on.
+                        return await JobStatements.EndAsync(session, job, workerId, new JobNext {
+                                State = JobStates.Failed, Failures = Math.Max(next.Failures, job.Failures + 1), Losses = next.Losses,
+                                Error = error
+                            }, now, ct)
+                            .ConfigureAwait(false);
+                    }
+
+                    command = merged;
+                }
+
+                // The fenced end first: a run that was taken over must not change the newer job either (FR-034).
+                if (!await JobStatements.EndAsync(session, job, workerId, next with { State = JobStates.Superseded }, now, ct)
+                        .ConfigureAwait(false))
+                    return false;
+
+                if (command is not null)
+                    await session.ExecuteAsync(
+                            $"UPDATE {JobRow.Table} SET command = {command} WHERE id = {newer.Id} AND state = {JobStates.Waiting}",
+                            ct)
+                        .ConfigureAwait(false);
+
+                return true;
+            }
+
+            var ended = false;
+            if (await JobStatements.TryUniqueAsync(session,
+                    async token => ended = await JobStatements.EndAsync(session, job, workerId, next, now, token)
+                        .ConfigureAwait(false),
+                    ct).ConfigureAwait(false))
+                return ended;
+        }
+
+        return await JobStatements.EndAsync(session, job, workerId, next with { State = JobStates.Superseded }, now, ct)
+            .ConfigureAwait(false);
+    }
+
+    // The merged command, or the error that says why there is none: a stored command that cannot be read
+    // (job.unreadable), or a merge of the application's that threw (job.merge_failed).
+    private static (string? Command, AppError? Error) TryMerge(
+        Abstractions.Jobs.JobDescriptor descriptor, Func<object, object, object> merge, JobRow job, JobRow newer,
+        System.Text.Json.JsonSerializerOptions json) {
+        object waiting, next;
+        try {
+            waiting = descriptor.Deserialize(job.Command, json);
+        }
+        catch (Exception ex) {
+            return (null, AppError.Internal($"The stored command cannot be read: {ex.Message}", "job.unreadable"));
+        }
+
+        try {
+            next = descriptor.Deserialize(newer.Command, json);
+        }
+        catch (Exception ex) {
+            return (null, AppError.Internal(
+                $"The command of the newer waiting job {newer.Id} cannot be read, so this one cannot be merged into it: "
+                + ex.Message, "job.unreadable"));
+        }
+
+        try {
+            return (descriptor.Serialize(merge(waiting, next), json), null);
+        }
+        catch (Exception ex) {
+            return (null, AppError.Internal(
+                $"The command could not be merged into the newer waiting job {newer.Id}: {ex.GetType().FullName}: "
+                + ex.Message, "job.merge_failed"));
+        }
+    }
+}
