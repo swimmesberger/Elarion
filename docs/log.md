@@ -2,6 +2,7 @@
 
 ## 2026-12-17
 
+* **Creation**: [Consolidation: persistence, data ownership, packages](consolidation.md), a proposed direction: what still works only on EF Core, with the event loss that ADR-0223 fixed as the example of what two tiers cost, why a schema for every module is not the target and one writing module per table is, and why stores must register by use before packages are merged; nothing in it is decided
 * **Decision**: accepted [ADR-0223](decisions/0223-the-in-memory-integration-bus-takes-part-in-the-sql-session.md), implemented in the same change; it now names the known limit of the overflow.
 * **Creation**: [ADR-0223](decisions/0223-the-in-memory-integration-bus-takes-part-in-the-sql-session.md), the in-memory integration bus taking part in the SQL session, after events published on a host without an EF Core context were found to be dropped although the unit of work committed.
 
