@@ -18,11 +18,14 @@ an ADR and a spec when it is taken up.
 |---|---|---|---|
 | 1. Persistence | the SQL tier is the main path, but two things an application needs still work only on EF Core | every feature works on the SQL session first; EF Core is an adapter with a fixed list of features | medium: two features and a rule |
 | 2. Data ownership | three forms: shared, `[WrittenBy]`, a schema per module | every table has one writing module; a schema is for what must also be private | medium: the existing check learns to read SQL text, then the database holds it |
-| 3. Packages | 87 NuGet packages, 13 more than in 0.5.2 | a package exists for a dependency or a different referencer; about 72 | small in code, but it has to happen before the next release |
+| 3. Packages | 87 NuGet packages, 13 more than in 0.5.2 | a package exists for a dependency or a different referencer; about 71 | small in code, but it has to happen before the next release |
 
 Two of the targets differ from what one would first propose. "Every module owns a schema" would cost an application
 its foreign keys between modules (section 2.3), and "merge the store packages" would switch stores on that nobody
 uses (section 3.3).
+
+All three targets are designed for PostgreSQL. What SQLite lacks is no argument here
+([ADR-0226](decisions/0226-postgresql-first-sqlite-second.md)).
 
 ## 1. One persistence tier, with EF Core as an adapter
 
@@ -64,7 +67,7 @@ and a forgotten one shows rows to the wrong caller.
 
 ### 1.3 Places that still say otherwise
 
-- `README.md` opens with a handler that injects `AppDbContext`.
+- `README.md` and the website's first page (`docs/index.mdx`) open with a handler that injects `AppDbContext`.
 - `.github/instructions/framework.instructions.md` tells agents that "application handlers inject the concrete
   `DbContext`", and does not say that the SQL session is the default.
 - `GLOSSARY.md`, "Host tier", says the two stacks "are not mixed". Since ADR-0142 they are, by design, and
@@ -158,8 +161,6 @@ It looks like the simplest model: one form, enforced by the database. It costs t
   the Billing sample references `clients`; with a schema each, the constraint goes and an event has to clean up.
   [Polymorphic references](concepts/polymorphic-references.mdx) says why that trade is bad: the database guarantees
   nothing, and cleanup is eventual.
-- **SQLite**, which three of the nine applications use, has no schemas, and a module with a schema and SQL of its own
-  needs a part per database there.
 - **Ceremony.** Every ordinary join across two modules needs a published view first.
 
 Packaged modules pay this because a package cannot know the application's tables. Modules of one application do not
@@ -183,8 +184,7 @@ needed: the glossary already has *writing module*.
 **Step A: the check reads SQL.** A `[SqlRecord("clients")]` with `[WrittenBy("Clients")]` gives the build the table's
 writer. The scan looks names up in that map besides the schemas, and resolves `{Record.Table}` to the record's table
 at build time, since the hole is a member of a type the compiler knows. `ELMOD032` then covers text, declared queries
-and deletes by key. The map needs no schema and no snapshot, so it works on SQLite. Resolving the hole also closes
-the gap in `ELMOD021`.
+and deletes by key. The map needs no schema and no snapshot. Resolving the hole also closes the gap in `ELMOD021`.
 
 **Step B: PostgreSQL holds it.** With `EnforceModuleBoundaries()`, `db migrate` today grants every module role
 `INSERT, UPDATE, DELETE` on every table of the application's schema. With the map it can grant them to the writing
@@ -260,34 +260,36 @@ This is worth doing even if no package is ever merged.
 
 ### 3.4 The target
 
-**A store lives with its battery. The stores of the batteries in core live in one package that naming the database
-brings.**
+**A store lives with its battery. The stores of the batteries in core live in `Elarion.Sql.PostgreSql`, which naming the
+database brings.**
 
 | Move | Packages | Change |
 |---|---|---|
-| `Elarion.Sql.Stores` (working name) holds the outbox, idempotency, the audit trail, role leases and resource grants; `Elarion.Sql.PostgreSql` depends on it | 5 → 1 | −4 |
+| The outbox, idempotency, the audit trail, role leases and resource grants move into `Elarion.Sql.PostgreSql` | 5 → 0 | −5 |
 | Agent sessions, app passwords, WebDAV, Web Push and the settings store move into `Elarion.Agents`, `Elarion.AppPasswords`, `Elarion.WebDav`, `Elarion.WebPush`, `Elarion.Settings` | 10 → 5 | −5 |
 | `Elarion.EntityFrameworkCore` takes in the unit of work, migrations, change capture, row rules and bulk inserts; all need EF Core and nothing more | 6 → 1 | −5 |
 | `Elarion.EntityFrameworkCore.LeasedWork` goes when jobs replace it | 1 → 0 | −1 |
 | `Elarion.Scheduling.PostgreSql` goes and `Elarion.Jobs` comes, as the jobs branch plans | 1 → 1 | 0 |
-| **Total** | 87 → 72 | **−15** |
+| **Total** | 87 → 71 | **−16** |
 
 What stays apart, and why:
 
 - `Elarion.Devices.PostgreSql`: a device written in .NET references `Elarion.Devices` to answer its challenge and
   should not get a database layer.
-- `Elarion.Actors.PostgreSql`: it builds on the role leases, so merging it into `Elarion.Actors` would bring the shared
-  stores into an application that uses actors without a database.
+- `Elarion.Actors.PostgreSql`: it builds on the role leases, so merging it into `Elarion.Actors` would bring Npgsql into
+  an application that uses actors without a database.
 - `Elarion.EntityFrameworkCore.Identity`, `.Design` and `Elarion.BulkOperations.PostgreSql`: each has a dependency of
   its own.
 - Every `*.AspNetCore` package, however small: they carry the ASP.NET Core framework.
 
-Streams, table names, seams and namespaces do not change, so no database notices. The shared package is neutral
-rather than part of `Elarion.Sql.PostgreSql`, because jobs already run on SQLite and the outbox may follow.
+Streams, table names, seams and namespaces do not change, so no database notices. All five stores of the first row
+refuse any other database today, so their place is the PostgreSQL package.
 
 Rejected:
 
 - **One package for everything.** It breaks ADR-0017.
+- **A neutral package for the five stores**, which both database packages reference, so that a store could move to
+  SQLite later. PostgreSQL applications would carry a package for the sake of SQLite (ADR-0226).
 - **A metapackage over today's packages.** It shortens the host's list and keeps every other cost.
 - **One migration stream for all stores.** ADR-0145 rejected it, and the gate makes that reason stronger: an
   application has the tables of the stores it uses.
@@ -329,8 +331,6 @@ For the author, with the answer this page would give:
 - **May a module lock another module's row?** Under step B it may not. If applications need it, the alternative is to
   grant `UPDATE` on one column kept for this: in the same test PostgreSQL then allowed `FOR UPDATE` and still refused
   an update of any other column.
-- **Does the outbox get a SQLite store?** The in-process bus gives SQLite events that a crash can lose.
-  Whether it needs durable ones is open; durable jobs may be the better answer there.
 
 ## 6. What this page did not verify
 
