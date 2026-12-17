@@ -9,6 +9,19 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A sealed audit trail: a change to the audit table shows** (`Elarion.Auditing.PostgreSql`, `Elarion.Abstractions`,
+  ADR-0229, spec 0072). `AddElarionAuditSealing(seals => seals.SignWith(keyId, key))` starts a worker that gathers the
+  records written since the last seal into an audit seal, every minute by default: the count and a SHA-256 digest of
+  its records and the signature of the seal before it, signed with HMAC-SHA-256 and a key the host takes from its
+  configuration, never from the database. `IAuditTrailVerifier.VerifyAsync` finds a sealed record that was changed,
+  removed or added and a seal that was changed, forged or removed, and answers the records not sealed yet and the
+  newest seal. `VerifyWith(keyId, key)` keeps seals of a retired key verifiable; an `IAuditSealSigner` registered
+  first signs in a key management service instead. With `RetainFor` set, the purge on a sealed trail removes whole
+  seals and records the purge in the chain. Opt-in and PostgreSQL only: the column `seal_no` and the table
+  `elarion_audit_seals` come from the migration stream `Elarion.Auditing.Sealing`, which only a host that seals
+  registers. A host that seals without a key does not start. A record is not protected before its seal, and sealing
+  does not defend against whoever holds the key. See
+  [Sealing the trail](https://elarion.wimmesberger.dev/docs/concepts/auditing#sealing-the-trail).
 - **Permission sets: a module bundles its permissions per task, the host grants the sets to its roles**
   (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, `Elarion.Schema`, `Elarion.Testing`, ADR-0217, spec 0064).
   `[PermissionSet("bookTime", "Book time", Description = …, Permissions = […])]` on a module class declares a set with

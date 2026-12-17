@@ -123,7 +123,8 @@ The trail writes one row of `elarion_audit_log` per audited invocation on the re
 whose contexts are enlisted in the session the record commits with what the handler wrote through them, and an
 EF-free host gets the same trail. Its table is not part of your EF Core model: it is version 1 of the migration stream
 `Elarion.Auditing` (history `elarion_audit_schema_history`), and a table an earlier EF Core model created is taken over
-with its records. The trail never reads the table; your audit screens read it with a statement or a record of your own.
+with its records. The trail never reads the table (only [verification](#verifying) of a sealed trail does); your audit
+screens read it with a statement or a record of your own.
 
 Attachment is **soft**: without a registered `IAuditTrail` the decorators never attach and the pipeline is
 unchanged, so a module using `[Auditable]` runs fine in a host without auditing.
@@ -237,13 +238,83 @@ builder.Services.AddElarionPostgreSqlAuditing(o => {
 });
 ```
 
-A hosted worker then purges older rows on an indexed probe (idempotent; safe on every node).
+A hosted worker then purges older rows on an indexed probe (idempotent; safe on every node). On a
+[sealed trail](#sealing-the-trail) it removes whole seals and records the purge.
+
+## Sealing the trail
+
+The audit table is written by the application's own database role, so whoever has that role, or a database
+administrator's, can change or remove a record with one statement. **Sealing makes that show.** It is opt-in, on
+PostgreSQL ([ADR-0229](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0229-a-sealed-audit-trail.md)):
+
+```csharp
+builder.Services.AddElarionAuditSealing(seals => seals
+    .SignWith("2026-12", Convert.FromBase64String(builder.Configuration["Audit:SealKey"]!)));
+```
+
+A worker gathers the records written since the last **audit seal** into a new one, every minute by default
+(`Interval`). A seal holds the count and a SHA-256 digest of its records and the signature of the seal before it,
+and is signed with the key you passed. The seals form one chain, in the table `elarion_audit_seals`; each record
+carries the number of its seal in the new column `seal_no`. Both come from the migration stream
+`Elarion.Auditing.Sealing`, which only a host that seals registers. Safe on every node: one seals, the others skip
+the cycle. Under a [store per tenant](/docs/capabilities/tenant-stores) every tenant store has its own chain.
+
+**The key must not rest in the database.** Whoever can write the audit table can write the seals as well, and cannot
+sign one without the key. Take it from the host's configuration or a secret store: at least 32 random bytes, used for
+HMAC-SHA-256. A host that seals without a key does not start. To sign in a key management service or a hardware
+module instead, register an `IAuditSealSigner` before `AddElarionAuditSealing`.
+
+To change the key, sign with the new one and keep the old one for verification, for as long as the trail holds a
+seal it signed:
+
+```csharp
+seals.SignWith("2027-06", newKey).VerifyWith("2026-12", oldKey);
+```
+
+### Verifying
+
+`IAuditTrailVerifier` reads the trail and answers whether it is as it was written:
+
+```csharp
+var verification = await verifier.VerifyAsync(ct);
+if (!verification.Intact)
+    logger.LogCritical("Audit trail altered at seal {Seal}: {Finding}", verification.BrokenSeal, verification.Finding);
+```
+
+It finds a sealed record that was changed, removed or added, and a seal that was changed, forged or removed. It also
+answers how many seals and records it checked, how many records are not sealed yet (`UnsealedRecords`; a number that
+keeps growing means sealing does not run) and the newest seal (`Head`). It reads the whole trail, so call it from a
+maintenance operation or a [scheduled job](/docs/capabilities/scheduling), not on a request a user waits for. It is
+scoped: under a store per tenant it verifies the tenant in scope.
+
+### Retention on a sealed trail
+
+With `RetainFor` set, the purge removes the records of **whole seals**: every seal whose newest record is older than
+the window, from the oldest on. It appends an entry to the chain that records the purge, so a purged trail still
+verifies while records removed any other way do not. Seals themselves are kept. A record can outlive the window by
+the span of its seal, and a record that is not sealed yet is never purged.
+
+### What sealing does not show
+
+- **A change before the seal.** Until the next cycle a record is not protected. The interval is that window.
+- **The end of the trail cut off**, seals and records together. The worker logs each seal's number and signature;
+  keep those log lines, or `Head`, somewhere the database's administrators cannot write, and compare.
+- **A record that was never written**, or one the application itself wrote with false content.
+- **Anything, once the key is known.** Every node holds the key, so sealing defends against whoever reaches the
+  database (a dump, a backup, a replica, an injected statement, a database administrator), not against whoever
+  controls a node.
+
+Sealing shows a change and does not prevent one; database permissions do that. The sealing worker itself needs
+`UPDATE` on `elarion_audit_log`, and retention needs `DELETE`.
+
+Each audit row is written twice with sealing on, once at insert and once for its seal number. The first cycle after
+you turn it on seals every record the trail already has.
 
 ## Scale and non-goals
 
 The append-only one-Postgres table serves the framework's 1–10-node tier. Past that — or for SIEM
-shipping, tamper-evidence chains, long-term archival — replace the `IAuditTrail` registration; the
-attributes, scope, and capture seams are unchanged. Full temporal entity history (point-in-time
+shipping, records kept where the application cannot write at all, long-term archival — replace the `IAuditTrail`
+registration; the attributes, scope, and capture seams are unchanged. Full temporal entity history (point-in-time
 reconstruction, undo) is a non-goal: the trail records *actions with their diffs*, not versioned state.
 
 It is also **not an application activity log.** The audit trail is a compliance record — framework-owned,
