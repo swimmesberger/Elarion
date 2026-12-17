@@ -551,6 +551,61 @@ key), `SingleHome` (one leased node is authoritative) or `VirtualShards` (each k
 fixed set of role-lease partitions).
 _Avoid_: single-homed flag, clustering, distribution mode
 
+**Job**:
+A command whose handler declares `[Job("name")]`, stored in the caller's unit of work and run later by a worker of any
+node, whoever enqueued it: a command, a schedule or an operator (ADR-0221).
+_Avoid_: task, background job, message, ticker
+
+**Worker lease**:
+The row one running process renews to show that it lives; its jobs go to others when the renewal stops. A job has no
+lease of its own: its attempt number keeps a worker that was given up from finishing it.
+_Avoid_: heartbeat, visibility timeout, job lease
+
+**Schedule**:
+A cron expression or an interval beside a job (`[Schedule]`) that enqueues it by the clock, once per cluster. It only
+enqueues; what runs is a job (ADR-0221).
+_Avoid_: scheduled job (as a kind of its own), recurring job, trigger, timer
+
+**Node timer**:
+A method that repeats the work of one process in memory, on every node (`[NodeTimer]`). It is not a job: it has no name,
+retry or history.
+_Avoid_: background job, scheduled job, local schedule
+
+**Job key**:
+A scope and a value of the command, declared with `[JobKey]`: no two running jobs share one, on any node. It promises no
+order (ADR-0221).
+_Avoid_: partition key, concurrency key, lock
+
+**Superseded job**:
+A job that ended without success because a newer one of the same name and key waits in its place.
+_Avoid_: replaced job, skipped job
+
+**Interrupted job**:
+A job that a dead process or a shutdown cut off and that does not start again unasked, because it declares so or because
+its worker died three times. It is not failed, and it
+has nothing to do with an agent's interrupt.
+_Avoid_: stale job, orphan, zombie
+
+**Workflow** (proposed):
+A class whose one method calls handlers as named steps, sleeps and waits for signals, and goes on after a crash from
+the steps already recorded. One execution of it is a **workflow run**.
+_Avoid_: saga, orchestration, process manager, pipeline
+
+**Workflow step** (proposed):
+One command or query a workflow run sends under a name; its result is recorded once and returned on every replay.
+_Avoid_: activity, stage
+
+**Signal** (proposed):
+A value sent to one workflow run under a name and type the workflow declares, kept when it arrives before the run waits
+for it. A fact for any number of
+listeners is an integration event.
+_Avoid_: external event, message, callback
+
+**Stalled run** (proposed):
+A workflow run whose recorded steps no longer fit the code. It waits for code that fits or for an operator, and is not
+failed.
+_Avoid_: broken run, non-deterministic run
+
 **Role lease**:
 A PostgreSQL lease that makes exactly one instance hold a long-lived application role: a row of
 `elarion_role_leases`, renewed on the SQL session with or without EF Core. It is not a distributed-lock API.

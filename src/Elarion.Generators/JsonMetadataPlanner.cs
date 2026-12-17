@@ -53,6 +53,7 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _settingDefinitions;
     private readonly INamedTypeSymbol? _settingDefinition1;
     private readonly INamedTypeSymbol? _handlerAttribute;
+    private readonly INamedTypeSymbol? _jobAttribute;
     private readonly INamedTypeSymbol? _converter;
     private readonly bool _hasUnsafeAccessor;
     private readonly Dictionary<ITypeSymbol, TypeShape> _shapes = new(SymbolEqualityComparer.Default);
@@ -76,6 +77,7 @@ internal sealed class JsonMetadataPlanner {
             compilation.GetTypeByMetadataName("Elarion.Abstractions.Settings.SettingDefinitionsAttribute");
         _settingDefinition1 = compilation.GetTypeByMetadataName("Elarion.Abstractions.Settings.SettingDefinition`1");
         _handlerAttribute = compilation.GetTypeByMetadataName("Elarion.Abstractions.HandlerAttribute");
+        _jobAttribute = compilation.GetTypeByMetadataName(HandlerRegistrationGenerator.JobAttributeMetadataName);
         _converter = compilation.GetTypeByMetadataName("System.Text.Json.Serialization.JsonConverter");
         _hasUnsafeAccessor =
             compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.UnsafeAccessorAttribute") is not null;
@@ -103,9 +105,12 @@ internal sealed class JsonMetadataPlanner {
 
         if (type.TypeKind == TypeKind.Class && !type.IsAbstract) {
             var onTransport = IsOnATransport(type);
+            // A job's command is stored as JSON (ADR-0221), so it is checked like a request on a transport; its response
+            // is not kept.
+            var stored = onTransport || (_jobAttribute is not null && HasAttribute(type, _jobAttribute));
             foreach (var contract in type.AllInterfaces) {
                 if (Is(contract.OriginalDefinition, _handler2)) {
-                    yield return new Root(contract.TypeArguments[0], "request", type, onTransport);
+                    yield return new Root(contract.TypeArguments[0], "request", type, stored);
                     if (UnwrapResponse(contract.TypeArguments[1]) is { } response)
                         yield return new Root(response, "response", type, onTransport);
                     // A declared error travels as the data of its AppError (ADR-0170).

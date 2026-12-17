@@ -118,7 +118,10 @@ public sealed partial class HandlerRegistrationGenerator {
         ErrorUnionInfo? ErrorUnion = null,
         // The handler reads a module the application may not compose ([OptionalSource], ADR-0171): the optional-source
         // gate turns it off while one of them is not composed. The decorator reads the names off the handler type.
-        bool HasOptionalSources = false
+        bool HasOptionalSources = false,
+        // The handler's [Job] (ADR-0221): a descriptor in its module's registration and, when it runs in a transaction,
+        // the completion stage; null for every other handler.
+        JobInfo? Job = null
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.

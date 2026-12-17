@@ -125,6 +125,7 @@ public static class ElarionComposition {
         var services = elarion.Services;
         services.AddElarionHandlerSender();
         services.AddElarionAfterCommit();
+        services.AddElarionJobContext();
         services.AddElarionErrorContractMonitor();
         services.AddElarionClaimsCurrentUser();
         services.AddElarionAuthorization();
@@ -196,6 +197,7 @@ public static class ElarionComposition {
             ElarionCapability.FeatureFlags => "is behind a feature gate",
             ElarionCapability.Transactions => "runs in a transaction",
             ElarionCapability.ProtectedColumns => "protects columns",
+            ElarionCapability.Jobs => "is a job",
             _ => "uses " + capability
         };
     }

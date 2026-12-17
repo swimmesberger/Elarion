@@ -251,6 +251,8 @@ public sealed partial class HandlerRegistrationGenerator {
         var exclusive = ParseExclusive(
             classDecl, classSymbol, requestType, handlerFqn, hasTransaction || idempotent is not null, isEventConsumer,
             diagnostics);
+        // [Job] and [JobKey] (ADR-0221): a command the job store enqueues and runs.
+        var job = ParseJob(classDecl, classSymbol, requestType, compilation, handlerFqn, hasTransaction, diagnostics);
         // Section 4.9 of the concurrency proposal: a lock taken where no transaction of the handler's own holds it.
         if (!hasTransaction && idempotent is null && !isEventConsumer)
             CheckLocksWithoutUnitOfWork(classSymbol, compilation, handlerFqn, diagnostics, ct);
@@ -314,7 +316,8 @@ public sealed partial class HandlerRegistrationGenerator {
             transaction,
             exclusive,
             errorUnion,
-            hasOptionalSources);
+            hasOptionalSources,
+            job);
     }
 
     private const string OptionalSourceAttributeMetadataName = "Elarion.Abstractions.Modules.OptionalSourceAttribute";

@@ -1,0 +1,452 @@
+using System.Collections.Immutable;
+using AwesomeAssertions;
+using Elarion.Generators;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Xunit;
+
+namespace Elarion.Tests.Generators;
+
+/// <summary>
+/// <c>[Job]</c> and <c>[JobKey]</c> (spec 0068, ADR-0221): a command handler that declares <c>[Job]</c> gets a descriptor
+/// in its module's registration with generated code for the key, the merge, the JSON round trip and the dispatch, and the
+/// completion stage directly inside the transaction stage; every declaration the store could not honour is a build error,
+/// and so is an enqueue of a command whose handler is no job.
+/// </summary>
+public sealed class JobGeneratorTests {
+    private const string Preamble =
+        """
+        using System;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Elarion.Abstractions;
+        using Elarion.Abstractions.Authorization;
+        using Elarion.Abstractions.Idempotency;
+        using Elarion.Abstractions.Jobs;
+        using Elarion.Abstractions.Messaging;
+        using Elarion.Abstractions.Modules;
+        using Elarion.Abstractions.Pipeline;
+
+        #nullable enable
+        namespace Sample.App {
+            [AppModule("App")]
+            public static class AppModule { }
+
+            public enum Region { North, South }
+
+            public sealed record Deploy : ICommand {
+                public Guid StackId { get; init; }
+                public string Name { get; init; } = "";
+                public string? Note { get; init; }
+                public int Number { get; init; }
+                public Region Region { get; init; }
+                public DateTime When { get; init; }
+            }
+            public sealed record Sync(string[] Ids) : ICommand, IMergeableJob<Sync> {
+                public static Sync Merge(Sync waiting, Sync next) => new([.. waiting.Ids, .. next.Ids]);
+            }
+            public sealed record Hidden(int Id) : ICommand, IMergeableJob<Hidden> {
+                static Hidden IMergeableJob<Hidden>.Merge(Hidden waiting, Hidden next) => next;
+            }
+            public readonly record struct Tick(int Id) : ICommand;
+            public sealed record Read(int Id) : IQuery;
+            public sealed record Changed(int Id) : IDomainEvent;
+
+        """;
+
+    [Fact]
+    public void Spec0068_FR001_AJobHandler_WithoutAnyOtherAttribute_GetsADescriptor_InItsModulesRegistration() {
+        var result = Run(Handler("[Job(\"stacks.deploy\")]"));
+
+        result.Diagnostics.Should().BeEmpty();
+        var handler = Generated(result);
+        handler.Should()
+            .Contain("internal static global::Elarion.Abstractions.Jobs.JobDescriptor __JobDescriptor(string module) => new()")
+            .And.Contain("Name = \"stacks.deploy\",")
+            .And.Contain("Aliases = global::System.Array.Empty<string>(),")
+            .And.Contain("HandlerType = typeof(global::Sample.App.SubjectHandler),")
+            .And.Contain("CommandType = typeof(global::Sample.App.Deploy),")
+            .And.Contain("Queue = \"default\",")
+            .And.Contain("WhenWaiting = (global::Elarion.Abstractions.Jobs.WhenWaiting)0,")
+            .And.Contain("OnInterrupted = (global::Elarion.Abstractions.Jobs.OnInterrupted)0,")
+            .And.Contain("RunsInTransaction = true,")
+            .And.Contain("Serialize = __JobSerialize,")
+            .And.Contain("Deserialize = __JobDeserialize,")
+            .And.Contain("DispatchAsync = __JobDispatchAsync,")
+            .And.NotContain("Key = __JobKey")
+            .And.NotContain("Merge = __JobMerge")
+            .And.NotContain("RetryPolicy =");
+        Module(result).Should()
+            .Contain("services.AddSingleton(Sample.App.SubjectHandlerRegistration.__JobDescriptor(\"App\"));")
+            .And.Contain("Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.Jobs, Module = \"App\", Handler = \"SubjectHandler\"");
+    }
+
+    [Fact]
+    public void Spec0068_FR001_TheCommand_IsStoredAndRead_WithTheCanonicalOptionsGeneratedMetadata_AndDispatchedThroughThePipeline() {
+        var handler = Generated(Run(Handler("[Job(\"stacks.deploy\")]")));
+
+        // The metadata comes from the canonical options, which the module's generated JSON context describes: no
+        // reflection, so it works on a NativeAOT host.
+        handler.Should()
+            .Contain("global::System.Text.Json.JsonSerializer.Serialize((global::Sample.App.Deploy)command, "
+                     + "(global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<global::Sample.App.Deploy>)options.GetTypeInfo(typeof(global::Sample.App.Deploy)));")
+            .And.Contain("global::System.Text.Json.JsonSerializer.Deserialize(stored, "
+                         + "(global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<global::Sample.App.Deploy>)options.GetTypeInfo(typeof(global::Sample.App.Deploy)))")
+            .And.Contain("?? throw new global::System.Text.Json.JsonException(\"The stored command of the job 'stacks.deploy' is null.\");")
+            .And.Contain("services.GetRequiredService<global::Elarion.Abstractions.IHandler<global::Sample.App.Deploy, global::Elarion.Abstractions.Result<int>>>()")
+            .And.Contain("global::Elarion.Abstractions.ResultInspection.TryGetError(response, out var error) ? error : null;")
+            .And.Contain("using var __applicationCall = global::Elarion.Pipeline.ApplicationCall.Begin();");
+    }
+
+    [Fact]
+    public void Spec0068_FR021_TheCompletionStage_IsDirectlyInsideTheTransactionStage() {
+        var handler = Generated(Run(Handler("[Job(\"stacks.deploy\"), Exclusive(\"stack\", nameof(Deploy.StackId))]")));
+
+        handler.Should()
+            .Contain("if (sp.GetService<global::Elarion.Abstractions.Jobs.IJobContext>() is { } __jobContext)")
+            .And.Contain("handler = new global::Elarion.Pipeline.JobCompletionDecorator<global::Sample.App.Deploy, global::Elarion.Abstractions.Result<int>>(handler, __jobContext);")
+            .And.Contain("PipelineStep(typeof(global::Elarion.Pipeline.JobCompletionDecorator<,>), true)");
+        // Emitted innermost first: the exclusive stage, then the completion stage, then the transaction stage, so the
+        // completion runs inside the transaction and the lock stays its first statement.
+        var exclusive = handler.IndexOf("ExclusiveDecorator<", StringComparison.Ordinal);
+        var completion = handler.IndexOf("JobCompletionDecorator<", StringComparison.Ordinal);
+        var transaction = handler.IndexOf("handler = new global::Elarion.Pipeline.TransactionDecorator<", StringComparison.Ordinal);
+        exclusive.Should().BeLessThan(completion);
+        completion.Should().BeLessThan(transaction);
+        // No other stage between the two.
+        var after = completion + "JobCompletionDecorator<".Length;
+        handler.Substring(after, transaction - after).Should().NotContain("handler = new");
+    }
+
+    [Fact]
+    public void Spec0068_FR022_ANoTransactionJob_HasNoCompletionStage_AndSaysSo() {
+        var handler = Generated(Run(Handler("[Job(\"stacks.deploy\"), NoTransaction]")));
+
+        handler.Should().NotContain("JobCompletionDecorator<").And.Contain("RunsInTransaction = false,");
+    }
+
+    [Fact]
+    public void AHandlerWithoutJob_HasNeitherDescriptorNorStage() {
+        var result = Run(Handler(""));
+
+        Generated(result).Should().NotContain("JobCompletionDecorator<").And.NotContain("__JobDescriptor");
+        Module(result).Should().NotContain("__JobDescriptor").And.NotContain("ElarionCapability.Jobs");
+    }
+
+    [Fact]
+    public void TheRules_AliasesQueueAndRetryPolicy_AreCarriedIntoTheDescriptor() {
+        var result = Run(Handler(
+            "[Job(\"stacks.deploy\", Aliases = new[] { \"stacks.rollout\", \"deploy\" }, Queue = \"long\", Retry = \"slow\", "
+            + "WhenWaiting = WhenWaiting.Replace, OnInterrupted = OnInterrupted.Fail)]"));
+
+        result.Diagnostics.Should().BeEmpty();
+        Generated(result).Should()
+            .Contain("Aliases = new[] { \"stacks.rollout\", \"deploy\" },")
+            .And.Contain("Queue = \"long\",")
+            .And.Contain("RetryPolicy = \"slow\",")
+            .And.Contain("WhenWaiting = (global::Elarion.Abstractions.Jobs.WhenWaiting)2,")
+            .And.Contain("OnInterrupted = (global::Elarion.Abstractions.Jobs.OnInterrupted)1,");
+    }
+
+    [Theory]
+    [InlineData("JobKey(\"stack\", nameof(Deploy.StackId))", "string.Concat(\"stack:\", global::Elarion.Pipeline.ExclusiveLocks.Key(request.@StackId))")]
+    [InlineData("JobKey(\"stack\", nameof(Deploy.Name))", "string.Concat(\"stack:\", global::Elarion.Pipeline.ExclusiveLocks.Key(request.@Name, \"Name\"))")]
+    [InlineData("JobKey(\"stack\", nameof(Deploy.Number))", "string.Concat(\"stack:\", global::Elarion.Pipeline.ExclusiveLocks.Key((long)request.@Number))")]
+    [InlineData("JobKey(\"stack\", nameof(Deploy.Region))", "string.Concat(\"stack:\", global::Elarion.Pipeline.ExclusiveLocks.Key((long)request.@Region))")]
+    [InlineData("JobKey(\"mailbox\")", "\"mailbox\"")]
+    public void Spec0068_FR008_AKey_IsAFunctionOfTheCommand_AsForExclusive(string key, string expression) {
+        var result = Run(Handler($"[Job(\"stacks.deploy\"), {key}]"));
+
+        result.Diagnostics.Should().BeEmpty();
+        Generated(result).Should()
+            .Contain("Key = __JobKey,")
+            .And.Contain("private static string __JobKey(object command)")
+            .And.Contain("var request = (global::Sample.App.Deploy)command;")
+            .And.Contain($"return {expression};");
+    }
+
+    [Theory]
+    [InlineData("Sync")]
+    [InlineData("Hidden")]
+    public void Spec0068_FR009_AMergingJob_CallsTheCommandsMerge_EvenWhenItIsImplementedExplicitly(string command) {
+        var result = Run(Handler("[Job(\"sync\", WhenWaiting = WhenWaiting.Merge)]", command));
+
+        result.Diagnostics.Should().BeEmpty();
+        Generated(result).Should()
+            .Contain("Merge = __JobMerge,")
+            .And.Contain($"__JobMerge(object waiting, object next) => __MergeJob((global::Sample.App.{command})waiting, (global::Sample.App.{command})next);")
+            .And.Contain("where T : global::Elarion.Abstractions.Jobs.IMergeableJob<T> => T.Merge(waiting, next);");
+    }
+
+    [Theory]
+    [InlineData("[Job(\"\")]")]
+    [InlineData("[Job(\"  \")]")]
+    [InlineData("[Job(\"stacks..deploy\")]")]
+    [InlineData("[Job(\"1stacks.deploy\")]")]
+    [InlineData("[Job(\"stacks deploy\")]")]
+    [InlineData("[Job(\"stacks.deploy\", Aliases = new[] { \"old name\" })]")]
+    [InlineData("[Job(\"stacks.deploy\", Queue = \"\")]")]
+    public void Spec0068_FR002_AnEmptyOrMalformedName_IsReported(string attribute) {
+        var result = Run(Handler(attribute), expectErrors: true);
+
+        result.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("ELJOB001");
+        Generated(result).Should().NotContain("__JobDescriptor");
+    }
+
+    [Fact]
+    public void Spec0068_FR002_ANameLongerThan128Characters_IsReported() {
+        var result = Run(Handler($"[Job(\"{new string('a', 129)}\")]"), expectErrors: true);
+
+        result.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("ELJOB001");
+    }
+
+    [Theory]
+    [InlineData("stacks.deploy")]
+    [InlineData("invoices.sendEmail")]
+    [InlineData("a_b-c.D9")]
+    public void Spec0068_FR002_AWellFormedName_IsNotReported(string name) {
+        Run(Handler($"[Job(\"{name}\")]")).Diagnostics.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("[Job(\"stacks.deploy\")]", "[Job(\"stacks.deploy\")]")]
+    [InlineData("[Job(\"stacks.deploy\")]", "[Job(\"stacks.backup\", Aliases = new[] { \"stacks.deploy\" })]")]
+    [InlineData("[Job(\"stacks.deploy\", Aliases = new[] { \"stacks.old\" })]", "[Job(\"stacks.backup\", Aliases = new[] { \"stacks.old\" })]")]
+    public void Spec0068_FR002_TwoJobsOfOneCompilation_ThatShareANameOrAFormerName_AreReported(string first, string second) {
+        var result = Run(TwoHandlers(first, second), expectErrors: true);
+
+        result.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("ELJOB002");
+    }
+
+    [Fact]
+    public void Spec0068_FR002_TwoJobsWithTheirOwnNames_AreNotReported() {
+        Run(TwoHandlers("[Job(\"stacks.deploy\")]", "[Job(\"stacks.backup\", Aliases = new[] { \"stacks.copy\" })]"))
+            .Diagnostics.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Read")]
+    [InlineData("Changed")]
+    [InlineData("Tick")]
+    public void Spec0068_FR004_JobOnTheHandlerOfAQueryAnEventOrAStructCommand_IsReported(string request) {
+        var result = Run(Handler("[Job(\"x\")]", request), expectErrors: true);
+
+        result.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("ELJOB003");
+        Generated(result).Should().NotContain("__JobDescriptor");
+    }
+
+    [Theory]
+    [InlineData("public sealed class NotAHandler { }")]
+    [InlineData("public abstract class BaseHandler : IHandler<Deploy, Result<int>> { public abstract ValueTask<Result<int>> HandleAsync(Deploy request, CancellationToken ct); }")]
+    [InlineData("public sealed class Streams : IStreamHandler<Deploy, int> { public ValueTask<Result<System.Collections.Generic.IAsyncEnumerable<int>>> HandleAsync(Deploy request, CancellationToken ct) => throw new NotSupportedException(); }")]
+    public void Spec0068_FR004_JobOnAClassThatIsNoHandler_IsReported(string declaration) {
+        var result = Run(Preamble + $"    [Job(\"x\")]\n    {declaration}\n}}\n", expectErrors: true);
+
+        result.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("ELJOB003");
+    }
+
+    [Theory]
+    [InlineData("[Job(\"x\"), Idempotent]", "[Idempotent]")]
+    [InlineData("[Job(\"x\"), RequirePermission(\"stacks\", \"deploy\")]", "[RequirePermission]")]
+    [InlineData("[Job(\"x\"), RequireRole(\"admin\")]", "[RequireRole]")]
+    [InlineData("[Job(\"x\"), RequireAuthenticated]", "[RequireAuthenticated]")]
+    public void Spec0068_FR007_JobWithIdempotentOrADeclaredRequirement_IsReported_SayingAJobHasNoCaller(
+        string attributes, string named) {
+        var result = Run(Handler(attributes), expectErrors: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELJOB005");
+        diagnostic.GetMessage().Should().Contain(named).And.Contain("a job runs as an application call without a user");
+        Generated(result).Should().NotContain("__JobDescriptor");
+    }
+
+    [Theory]
+    [InlineData("[Job(\"x\"), AllowAnonymous]")]
+    [InlineData("[Job(\"x\"), Handler(\"stacks.deploy\")]")]
+    public void Spec0068_FR007_AJobThatAUserMayAlsoCall_ByItsOperationsOwnPermission_IsNotReported(string attributes) {
+        Run(Handler(attributes)).Diagnostics.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("[Job(\"x\"), JobKey(\"\", nameof(Deploy.StackId))]")]
+    [InlineData("[Job(\"x\"), JobKey(\"stack:42\")]")]
+    [InlineData("[Job(\"x\"), JobKey(\"elarion.jobs\")]")]
+    [InlineData("[Job(\"x\"), JobKey(\"stack\", \"StackNumber\")]")]
+    [InlineData("[Job(\"x\"), JobKey(\"stack\", nameof(Deploy.Note))]")]
+    [InlineData("[Job(\"x\"), JobKey(\"stack\", nameof(Deploy.When))]")]
+    [InlineData("[JobKey(\"stack\", nameof(Deploy.StackId))]")]
+    public void Spec0068_FR008_AKeyThatExclusiveWouldRefuse_OrAKeyWithoutJob_IsReported(string attributes) {
+        var result = Run(Handler(attributes), expectErrors: true);
+
+        result.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("ELJOB006");
+        Generated(result).Should().NotContain("__JobDescriptor");
+    }
+
+    [Fact]
+    public void Spec0068_FR008_AKeyOnAClassThatIsNoHandler_IsReported() {
+        var result = Run(Preamble + "    [JobKey(\"stack\")]\n    public sealed class NotAHandler { }\n}\n", expectErrors: true);
+
+        result.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("ELJOB006");
+    }
+
+    [Fact]
+    public void Spec0068_FR008_TwoKeysOnOneHandler_AreRefusedByTheBuild() {
+        // [JobKey] allows one attribute per handler, so the compiler refuses a second before any generator runs.
+        var compilation = Compile(Handler("[Job(\"x\"), JobKey(\"stack\"), JobKey(\"region\")]"));
+
+        compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Should().Contain(d => d.Id == "CS0579");
+    }
+
+    [Fact]
+    public void Spec0068_FR009_MergeOnACommandThatCannotMerge_IsReported() {
+        var result = Run(Handler("[Job(\"x\", WhenWaiting = WhenWaiting.Merge)]"), expectErrors: true);
+
+        result.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("ELJOB007");
+        Generated(result).Should().NotContain("__JobDescriptor");
+    }
+
+    [Theory]
+    [InlineData("WhenWaiting.Keep")]
+    [InlineData("WhenWaiting.Replace")]
+    public void Spec0068_FR009_TheOtherRules_NeedNoMerge(string rule) {
+        Run(Handler($"[Job(\"x\", WhenWaiting = {rule})]")).Diagnostics.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Spec0068_FR005_AnEnqueueOfACommandWhoseHandlerHasNoJob_IsReportedAtTheCall() {
+        var diagnostics = await AnalyzeAsync(Handler("") + Enqueuer("jobs.EnqueueAsync(new Deploy(), ct)"));
+
+        var diagnostic = diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELJOB004");
+        diagnostic.GetMessage().Should().Contain("Sample.App.Deploy").And.Contain("SubjectHandler");
+        diagnostic.Location.SourceTree!.ToString().Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length)
+            .Should().Be("jobs.EnqueueAsync(new Deploy(), ct)");
+    }
+
+    [Theory]
+    // A job's command.
+    [InlineData("[Job(\"stacks.deploy\")]", "jobs.EnqueueAsync(new Deploy(), ct)")]
+    [InlineData("[Job(\"stacks.deploy\")]", "jobs.EnqueueAsync(new Deploy(), new JobOptions { Delay = TimeSpan.FromDays(1) }, ct)")]
+    // A command without a handler in this compilation, and a type parameter: left to the run-time check (FR-006).
+    [InlineData("", "jobs.EnqueueAsync(new Sync([]), ct)")]
+    [InlineData("", "Generic(new Deploy())")]
+    public async Task Spec0068_FR005_AnEnqueueTheBuildCannotFault_IsNotReported(string attributes, string call) {
+        var diagnostics = await AnalyzeAsync(Handler(attributes) + Enqueuer(call));
+
+        diagnostics.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void IrrelevantEdit_ReusesHandlerOutputs() {
+        GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
+            new HandlerRegistrationGenerator(),
+            Handler("[Job(\"stacks.deploy\", WhenWaiting = WhenWaiting.Keep), JobKey(\"stack\", nameof(Deploy.StackId))]"),
+            "Handlers", "JobSites", "JobKeySites");
+    }
+
+    private static string Handler(string attributes, string request = "Deploy") {
+        var signature = request == "Changed"
+            ? "IHandler<Changed> { public ValueTask<Result> HandleAsync(Changed request, CancellationToken ct) => ValueTask.FromResult(Result.Success()); }"
+            : $"IHandler<{request}, Result<int>> {{ public ValueTask<Result<int>> HandleAsync({request} request, CancellationToken ct) => ValueTask.FromResult(Result<int>.Success(1)); }}";
+        return Preamble + $"    {attributes}\n    public sealed class SubjectHandler : {signature}\n}}\n";
+    }
+
+    private static string TwoHandlers(string first, string second) {
+        return Preamble +
+               $$"""
+                     public sealed record Backup(Guid StackId) : ICommand;
+
+                     {{first}}
+                     public sealed class SubjectHandler : IHandler<Deploy, Result<int>> {
+                         public ValueTask<Result<int>> HandleAsync(Deploy request, CancellationToken ct) => ValueTask.FromResult(Result<int>.Success(1));
+                     }
+
+                     {{second}}
+                     public sealed class BackupHandler : IHandler<Backup> {
+                         public ValueTask<Result> HandleAsync(Backup request, CancellationToken ct) => ValueTask.FromResult(Result.Success());
+                     }
+                 }
+
+                 """;
+    }
+
+    // A class that enqueues, after the handler's namespace.
+    private static string Enqueuer(string call) {
+        return $$"""
+
+                 namespace Sample.Callers {
+                     using System;
+                     using System.Threading;
+                     using System.Threading.Tasks;
+                     using Elarion.Abstractions;
+                     using Elarion.Abstractions.Jobs;
+                     using Sample.App;
+
+                     public sealed class Caller(IJobs jobs) {
+                         public async Task RunAsync(CancellationToken ct) {
+                             await {{call}};
+                         }
+
+                         private ValueTask<EnqueuedJob> Generic<T>(T command) where T : class, ICommand => jobs.EnqueueAsync(command);
+                     }
+                 }
+
+                 """;
+    }
+
+    private static CSharpCompilation Compile(string source) {
+        var ct = TestContext.Current.CancellationToken;
+        return CSharpCompilation.Create(
+            "JobGeneratorTests",
+            [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Preview), cancellationToken: ct)],
+            ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+            .Split(Path.PathSeparator)
+            .Select(path => (MetadataReference)SharedMetadataReferences.FromFile(path)),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+    }
+
+    private static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(string source) {
+        var ct = TestContext.Current.CancellationToken;
+        var compilation = Compile(source);
+        compilation.GetDiagnostics(ct).Where(static d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        return await compilation.WithAnalyzers([new JobEnqueueAnalyzer()]).GetAnalyzerDiagnosticsAsync(ct);
+    }
+
+    // Runs the handler generator (with the module skeleton the module services generator adds in a real build) and
+    // asserts the source and everything generated compile, unless the test expects an error.
+    private static GeneratorDriverRunResult Run(string source, bool expectErrors = false) {
+        var ct = TestContext.Current.CancellationToken;
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+        var compilation = Compile(source);
+        compilation.GetDiagnostics(ct).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .Should().BeEmpty();
+
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new HandlerRegistrationGenerator().AsSourceGenerator(), new ModuleDefaultServicesGenerator().AsSourceGenerator()],
+            parseOptions: parseOptions);
+        driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, ct);
+        var result = driver.GetRunResult();
+        if (!expectErrors)
+            output.GetDiagnostics(ct).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+                .Should().BeEmpty();
+
+        return result;
+    }
+
+    private static string Generated(GeneratorDriverRunResult result) {
+        return File(result, "Sample_App_SubjectHandler.g.cs");
+    }
+
+    private static string Module(GeneratorDriverRunResult result) {
+        return File(result, "AppHandlerExtensions.g.cs");
+    }
+
+    private static string File(GeneratorDriverRunResult result, string name) {
+        return result.GeneratedTrees
+            .Single(tree => string.Equals(Path.GetFileName(tree.FilePath), name, StringComparison.Ordinal))
+            .GetText(TestContext.Current.CancellationToken)
+            .ToString();
+    }
+}

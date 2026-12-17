@@ -1,4 +1,6 @@
 using Elarion.Abstractions.Hosting;
+using Elarion.Abstractions.Jobs;
+using Elarion.Jobs;
 using Elarion.Modules;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -9,8 +11,8 @@ namespace Elarion.Hosting;
 /// The composition's checks (ADR-0152, ADR-0153), one sentence per gap. Two run when the service provider is built,
 /// reading the service collection only, so they come before the container's own validation and before anything touches
 /// infrastructure: the host names a database, every composed module and part is written for it (ADR-0209), every
-/// capability a composed module uses has its provider, and every required port of a composed module has exactly one
-/// implementation. The rest run when the host starts, as its first
+/// capability a composed module uses has its provider, every required port of a composed module has exactly one
+/// implementation, and no two composed jobs share a name or a former name (ADR-0221). The rest run when the host starts, as its first
 /// hosted service: the database's connection string, which a host that only builds (the schema export) may lack, and
 /// the checks packages added that read the built provider.
 /// </summary>
@@ -67,6 +69,15 @@ internal sealed class ElarionStartCheck(
         foreach (var settings in requirements.Where(static r => r is { Kind: ElarionHostRequirementKind.Settings, IsProvided: false })
                      .OrderBy(static r => r.Module, StringComparer.Ordinal))
             gaps.Add($"Module {settings.Module} declares settings, and the settings subsystem is not registered: {settings.Remedy}.");
+
+        // Two composed jobs with one name or former name (ADR-0221): a stored job of it would run with either.
+        var jobs = services
+            .Where(static descriptor => !descriptor.IsKeyedService)
+            .Select(static descriptor => descriptor.ImplementationInstance)
+            .OfType<JobDescriptor>()
+            .Distinct()
+            .ToList();
+        gaps.AddRange(JobCatalog.Conflicts(jobs));
 
         return gaps;
     }

@@ -381,6 +381,7 @@ public static class ElarionHostRequirements {
             ElarionCapability.Transactions => "handlers that run in a transaction",
             // A protected column's users are the types that inject the protector, a handler or a service (a DbContext).
             ElarionCapability.ProtectedColumns => "types that protect columns",
+            ElarionCapability.Jobs => "jobs",
             _ => $"handlers that use {capability}"
         };
     }

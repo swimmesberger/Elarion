@@ -40,6 +40,7 @@ public sealed partial class HandlerRegistrationGenerator {
         if (handler.Audit is not null) yield return "Auditing";
         if (handler.HasFeatureGates) yield return "FeatureFlags";
         if (handler.HasTransaction) yield return "Transactions";
+        if (handler.Job is not null) yield return "Jobs";
     }
 
     private static Dictionary<ModuleScanner.Module, List<HandlerInfo>> GroupHandlersByModule(
@@ -92,6 +93,11 @@ public sealed partial class HandlerRegistrationGenerator {
         foreach (var handler in handlers.OrderBy(x => x.HandlerName, StringComparer.Ordinal))
             sb.AppendLine(
                 $"        {handler.Namespace}.{handler.HandlerName}Registration.Add{handler.HandlerName}(services);");
+
+        // The module's jobs (ADR-0221): registered with the module, so a module that is switched off registers none.
+        foreach (var handler in handlers.Where(static h => h.Job is not null).OrderBy(x => x.HandlerName, StringComparer.Ordinal))
+            sb.AppendLine(
+                $"        services.AddSingleton({handler.Namespace}.{handler.HandlerName}Registration.__JobDescriptor({SymbolDisplay.FormatLiteral(module.Name, true)}));");
 
         // The capabilities the module's handlers use (ADR-0152): the composition entry calls the default of every
         // referenced package one of them needs, and its start check names the handler whose capability has no provider.

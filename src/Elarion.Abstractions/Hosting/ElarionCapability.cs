@@ -38,7 +38,13 @@ public enum ElarionCapability {
     /// A type of a module injects <c>IColumnProtector</c> to protect a column (spec 0056): an <c>IColumnProtector</c>
     /// (Elarion.DataProtection). The use names the type in <see cref="ElarionCapabilityUse.Handler"/>.
     /// </summary>
-    ProtectedColumns
+    ProtectedColumns,
+
+    /// <summary>
+    /// A handler is a job (<c>[Job]</c>, ADR-0221): the job store and its worker, which <c>Elarion.Jobs</c> registers on a
+    /// SQL database.
+    /// </summary>
+    Jobs
 }
 
 /// <summary>

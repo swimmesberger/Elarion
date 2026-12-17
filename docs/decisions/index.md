@@ -25,7 +25,7 @@
 * [ADR-0022](0022-inbox-idempotent-event-consumers.md) - Inbox pattern for integration-event consumers (idempotent consumers)
 * [ADR-0023](0023-canonical-json-serialization.md) - Canonical JSON serialization configuration
 * [ADR-0024](0024-postgres-listen-notify-settings-changes.md) - Cross-instance settings change notification over PostgreSQL LISTEN/NOTIFY
-* [ADR-0025](0025-distributed-scheduler-coordination.md) - Cross-instance scheduler coordination (per-occurrence claims over EF Core/PostgreSQL)
+* [ADR-0025](0025-distributed-scheduler-coordination.md) - Cross-instance scheduler coordination (per-occurrence claims over EF Core/PostgreSQL) (superseded by ADR-0221)
 * [ADR-0026](0026-openapi-http-transport.md) - OpenAPI for the HTTP transport
 * [ADR-0027](0027-declarative-request-validation.md) - Declarative request validation
 * [ADR-0028](0028-configuration-selected-service-variants.md) - Configuration-selected service variants (`[ConfigurationVariant]`)
@@ -215,3 +215,4 @@
 * [ADR-0218](0218-the-handler-attribute-becomes-operation.md) - `[Handler]` becomes `[Operation]`, and the handler's lifetime an attribute of its own (proposed)
 * [ADR-0219](0219-the-first-party-client-covers-http-only-endpoints.md) - The first-party client covers HTTP endpoints that are not operations: the generated mapping attaches an inert contract to each `[HttpEndpoint]` route the operation wire does not serve, the schema lists it in an `endpoints` block at the mapped route, and the TypeScript generator writes `http-client.ts`; OpenAPI stays the contract for third parties, amending ADR-0026 (proposed)
 * [ADR-0220](0220-a-handler-declares-its-request-limit.md) - A handler declares its request limit: `[RequestLimits(MaxBytes = …)]` without a web reference, projected to endpoint metadata and enforced by the HTTP mapping and the operation wire with a `413` problem (`request.too_large`) before the handler runs, raising the server's limit when lower and never lowering it (proposed)
+* [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md) - A durable job is a command handler that runs later, and a schedule enqueues it: `[Job]` and `IJobs`, stored in the caller's unit of work, a store of its own on PostgreSQL and SQLite, marked done in the handler's transaction, a lease per worker process, key and duplicate rule on the handler; `[Schedule]` beside `[Job]` for recurring work and `[NodeTimer]` for the work of one process; removes `[ScheduledJob]`, supersedes ADR-0025 and amends ADR-0123

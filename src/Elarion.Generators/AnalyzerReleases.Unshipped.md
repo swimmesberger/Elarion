@@ -207,3 +207,10 @@
  ELTX007    | Elarion.Generators                 | Error    | [Exclusive] key member cannot be a key
  ELTX008    | Elarion.Generators                 | Warning  | [Exclusive] scope names a member of the request
  ELTX009    | Elarion.Generators                 | Warning  | A lock in a handler without a unit of work of its own
+ ELJOB001   | Elarion.Generators                 | Error    | Job name cannot be used
+ ELJOB002   | Elarion.Generators                 | Error    | Two jobs share a name
+ ELJOB003   | Elarion.Generators                 | Error    | [Job] is not on the handler of a command
+ ELJOB004   | Elarion.Generators                 | Error    | The enqueued command's handler is no job
+ ELJOB005   | Elarion.Generators                 | Error    | A job has no caller
+ ELJOB006   | Elarion.Generators                 | Error    | [JobKey] cannot be used
+ ELJOB007   | Elarion.Generators                 | Error    | WhenWaiting.Merge on a command that cannot merge
