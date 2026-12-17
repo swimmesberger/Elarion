@@ -53,8 +53,8 @@ Each operation of the [operation wire](/docs/capabilities/transports/operations)
 - the `operationId` is the operation name, dot included (`invoices.create`);
 - the tag is the operation's module;
 - the request body is the request DTO as `application/json`;
-- the answers are `200` with the response DTO, or `204` for an operation without a value, beside the ProblemDetails
-  responses of the error kinds;
+- the answers are `200` with the response DTO, or `204` for an operation without a value, beside a ProblemDetails
+  response for each status its [declared errors](#typed-errors) map to, and `400` and `500`;
 - an `[Idempotent]` operation gets the [idempotency contract](#idempotency-parity).
 
 The document is OpenAPI 3.2 by default. A query is described under `query` (RFC 10008), with the `operationId`, and
@@ -97,8 +97,9 @@ of that the package contributes the parts that make it *Elarion's* contract:
   `[HttpEndpoint]`, the handler's fully-qualified type name (`Billing.Invoicing.GetInvoice`) is
   normalized to a readable `operationId` (`GetInvoice`), so generated clients get sensible method names.
   Colliding names keep their original id, so ids stay unique.
-- **The error contract's `code` and `data`.** The ProblemDetails schemas declare the stable `code` every Elarion
-  failure carries and its optional `data` payload, so generated clients can [branch on the code](#typed-errors).
+- **The error contract per operation.** Each route lists the problem statuses its handler's declared errors map to,
+  and each status is described by its codes, each with its typed `data` payload, so generated clients
+  [branch on the code](#typed-errors) without a cast.
 - **Uploaded files.** An [`UploadedFile`](/docs/capabilities/blob-uploads#passing-an-upload-to-a-handler) member is
   documented as what it is on the wire, a string (the staged upload's id) marked `x-elarion-upload: true` like in
   `rpc-schema.json`, instead of an opaque schema; a list of them gets its `items`. A member's declared
@@ -254,7 +255,7 @@ client.setConfig({ baseUrl: "/" });
 // sdk.clients.getClient — discovered by typing `sdk.clients.`
 const { data, error } = await sdk.clients.getClient({ path: { id } });
 if (error) {
-  // `error` is the typed RFC 7807 ProblemDetails body from ProducesElarionErrors().
+  // `error` is the RFC 7807 ProblemDetails body, typed by the codes the handler declares.
   console.error(error.title, error.status);
 } else {
   console.log(data.name); // `data` is the response DTO, fully typed.
@@ -283,8 +284,22 @@ Every Elarion failure over HTTP is an RFC 7807 ProblemDetails that carries the e
 when the error carries a typed payload. Validation failures, binding-tier ones included, use `code: "validation"`
 and keep their field messages in the standard `errors` map. An unexpected exception answers `500` with
 `code: "internal"` and a support `reference` ([Unexpected errors](/docs/concepts/results-and-errors#unexpected-errors)).
-The package declares `code`, `data` and `reference` on the document's ProblemDetails schemas, so the
-generated `error` type has them and a client branches on the code directly instead of parsing `detail`:
+
+The document carries each operation's declared errors
+([ADR-0235](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0235-the-openapi-document-carries-each-operation-s-declared-errors.md)):
+the cases of its result type, its `[ProducesError]` declarations, and the errors its pipeline adds (authorization,
+validation, idempotency, concurrency). An operation lists the problem statuses those errors map to, plus `400`
+(`validation`) and `500` (`internal`), which every route can answer, and no other: a query that declares nothing lists
+no `404`. Each status's schema narrows the ProblemDetails schema to the codes declared for it:
+
+| Declared for the status | Schema |
+| --- | --- |
+| One code | `allOf` of the ProblemDetails schema and `code` as a `const`, with `data` typed and required when the code has a payload |
+| Several codes | a `oneOf` of those members, one per code |
+| A decision (`[RequiresDecision]`) | the member also carries `x-elarion-decision`: its `options` and `perItem` |
+
+A client generator turns that into a union discriminated by `code`, so a branch reads `error.data` as the payload type
+the handler declared:
 
 ```ts
 const { data, error } = await sdk.invitations.getInvitationByToken({ path: { token } });
@@ -293,7 +308,7 @@ if (error) {
     case "not_found":
       return renderExpiredLink();
     case "invitation.already_answered":
-      return renderAlreadyAnswered(answeredSchema.parse(error.data)); // your own Zod schema for the payload
+      return renderAlreadyAnswered(error.data); // typed as the payload the handler declares
     default:
       throw new Error(error.detail ?? error.title ?? "Request failed");
   }
@@ -301,11 +316,10 @@ if (error) {
 render(data); // typed (and, with the Zod plugin, validated) response DTO
 ```
 
-Both members are optional in the schema, because the ProblemDetails component is shared with every route in the
-document, including hand-written ones whose problems an Elarion translator did not produce. The per-operation set
-of declared codes and their payload types is part of `rpc-schema.json` only, so over REST `code` is a `string` and
-`data` is untyped: validate a payload with your own schema at the branch that reads it, or call the operation through
-the generated operation client to get the [typed error union](/docs/capabilities/transports/typescript-client#error-handling).
+The shared ProblemDetails component keeps `code` a string and `data` untyped, because a route mapped by hand uses it
+too. Such a route calls `ProducesElarionErrors()` and lists every status a handler failure can produce; it has no
+contract to narrow them by. OpenAPI 3.0 has no `const`: a document set to 3.0 lists a status's codes as an `enum` on
+`code` and leaves `data` untyped.
 
 ### Automatic idempotency keys
 

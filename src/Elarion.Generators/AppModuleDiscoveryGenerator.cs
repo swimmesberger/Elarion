@@ -855,7 +855,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
         void Scan(List<HttpEndpointEmission.Model> entries, string? module) {
             foreach (var entry in entries) {
-                if (entry.ClientContract is not { } contract)
+                // An operation's contract is not a client name of its own: the client calls the operation.
+                if (entry.ClientContract is not { OnRpc: false } contract)
                     continue;
 
                 var name = HttpEndpointEmission.ClientName(contract, module);

@@ -101,9 +101,10 @@ internal static partial class HttpEndpointEmission {
         // authorization convention (a FallbackPolicy, a group's RequireAuthorization) leaves it open, exactly as
         // the handler pipeline does.
         bool IsAllowAnonymous = false,
-        // What the generated client needs to call a handler that is not on the operation wire (ADR-0219), read by the
-        // code that reads an operation: its inferred name, its errors and its client metadata. Null for a handler whose
-        // [Handler] puts it on the wire, where the client calls it already, and for a manifest written before this.
+        // The handler's contract, read by the code that reads an operation: its name, its errors and its client
+        // metadata. Its errors document the route (ADR-0235); for a handler the operation wire does not serve (OnRpc
+        // false) it is also what the generated client needs to call the route (ADR-0219). Null for a manifest written
+        // before the contract existed, and, for a handler on the operation wire, before ADR-0235.
         RpcMethodEmission.Model? ClientContract = null,
         // [RequestLimits] on the handler (ADR-0220). Null without one, and where the request has no body to limit.
         long? MaxRequestBytes = null

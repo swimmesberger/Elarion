@@ -279,9 +279,9 @@ public sealed class ModuleBootstrapperTransportTests {
             .RunGenerators(compilation, ct).GetRunResult().GeneratedTrees
             .Select(tree => tree.GetText(ct).ToString())
             .Single(static text => text.Contains("Elarion.Manifest.HttpEndpoint.v2"));
-        // The last field is the contract (none here, "-1:"); a manifest of an earlier version ends before it.
+        // The last field is the contract; a manifest of an earlier version ends before it.
         var old = string.Join('\n', manifest.Split('\n').Select(static line =>
-            line.Contains("Elarion.Manifest.HttpEndpoint.v2") ? line.Replace("-1:\")", "\")") : line));
+            line.Contains("Elarion.Manifest.HttpEndpoint.v2") ? WithoutLastField(line) : line));
         old.Should().NotBe(manifest);
         using var image = new MemoryStream();
         compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(old, parseOptions, cancellationToken: ct))
@@ -290,6 +290,83 @@ public sealed class ModuleBootstrapperTransportTests {
         var generated = RunGenerator([MetadataReference.CreateFromImage(image.ToArray())], out _);
 
         generated.Should().Contain(".MapGet(\"invoices\",");
+    }
+
+    // Spec 0079 (ADR-0235): every generated route attaches its handler's error contract, so OpenAPI lists the statuses it
+    // maps to; a handler the operation wire serves declares the same codes on its REST route as on the operation, and its
+    // route carries no client contract, since the client calls the operation.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Spec0079_FR008_ARouteOfAnOperation_DeclaresTheOperationsErrors(bool referenced) {
+        const string source =
+            """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+            using Elarion.Abstractions.Authorization;
+            using Elarion.Abstractions.Modules;
+
+            namespace Sample.Seats {
+                [AppModule("Seats")]
+                public static class SeatsModule { }
+
+                public sealed record Response(int Count);
+                public sealed record SeatTaken(string By);
+
+                [HttpEndpoint("seats")]
+                [Handler("seats.book")]
+                [ProducesError("seat.taken", ErrorKind.Conflict, typeof(SeatTaken))]
+                [ProducesError("seat.unknown", ErrorKind.NotFound)]
+                public sealed class BookSeat : IHandler<BookSeat.Command, Result<Response>> {
+                    public sealed record Command(string Seat) : ICommand;
+                    public ValueTask<Result<Response>> HandleAsync(Command request, CancellationToken ct) => default;
+                }
+
+                [HttpEndpoint("seats/count")]
+                [AllowAnonymous]
+                public sealed class CountSeats : IHandler<CountSeats.Query, Result<Response>> {
+                    public sealed record Query : IQuery;
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+                }
+            }
+            """;
+
+        var generated = referenced
+            ? RunGenerator([CompileToImage(source, "Sample.Contracts")], out _)
+            : RunGenerator(source, [], out _);
+        const string contract = "global::Elarion.Abstractions.ErrorContract";
+        // The operation's registration states its contract; the REST route states the same one.
+        const string registration = "(\"seats.book\", global::Elarion.Abstractions.HandlerTransports.All, errors: ";
+        var registered = generated[(generated.IndexOf(registration, StringComparison.Ordinal) + registration.Length)..];
+        var errors = registered[..registered.IndexOf(", client: ", StringComparison.Ordinal)];
+        errors.Should().Contain(
+            $"new {contract} {{ Code = \"seat.taken\", Kind = global::Elarion.Abstractions.ErrorKind.Conflict, "
+            + "DataType = typeof(global::Sample.Seats.SeatTaken) }");
+        errors.Should().Contain($"new {contract} {{ Code = \"seat.unknown\", Kind = global::Elarion.Abstractions.ErrorKind.NotFound }}");
+
+        generated.Should().Contain($".ProducesElarionErrors({errors})");
+        generated.Should().NotContain("HttpEndpointContract { Name = \"seats.book\"");
+        // A handler that declares nothing still documents the statuses every route can answer, and no fixed list.
+        generated.Should().Contain($".ProducesElarionErrors(global::System.Array.Empty<{contract}>())");
+        generated.Should().NotContain(".ProducesElarionErrors()");
+    }
+
+    // A manifest line whose encoded value ends before its last length-prefixed field, as a generator before that field
+    // wrote it. The value holds type names and codes only, so its literal has no escapes to account for.
+    private static string WithoutLastField(string line) {
+        var start = line.LastIndexOf(", \"", StringComparison.Ordinal) + 3;
+        var end = line.LastIndexOf('"');
+        var value = line[start..end];
+        var index = 0;
+        var lastField = 0;
+        while (index < value.Length) {
+            lastField = index;
+            var colon = value.IndexOf(':', index);
+            index = colon + 1 + Math.Max(int.Parse(value[index..colon], CultureInfo.InvariantCulture), 0);
+        }
+
+        return line[..start] + value[..lastField] + line[end..];
     }
 
     [Fact]

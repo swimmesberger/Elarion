@@ -204,14 +204,40 @@ public static class ElarionHttpResults {
     private const string UnexpectedErrorLoggerCategory = "Elarion.AspNetCore.HttpEndpoints";
 
     /// <summary>
-    /// Adds the ProblemDetails response metadata (for OpenAPI) covering every status code an Elarion handler
-    /// failure can produce: 400 validation, 401, 403, 404, 409, 422, and 500.
+    /// Adds the ProblemDetails response metadata (for OpenAPI) of the statuses <paramref name="errors"/> map to, with
+    /// <c>400</c> (validation) and <c>500</c>, and the contract itself as <see cref="ElarionErrorContractMetadata"/>, so
+    /// the OpenAPI document describes each status by the codes declared for it (ADR-0235). The generated
+    /// <c>[HttpEndpoint]</c> mapping and the operation wire call it with the handler's error contract.
     /// </summary>
     /// <remarks>
     /// Generic over the builder because the generated <c>[HttpEndpoint]</c> registrations use the AOT-safe
     /// <c>Map*(string, RequestDelegate)</c> overloads, which return <see cref="IEndpointConventionBuilder"/>
     /// rather than <see cref="RouteHandlerBuilder"/> (ADR-0071).
     /// </remarks>
+    /// <param name="builder">The endpoint.</param>
+    /// <param name="errors">The handler's declared errors (<see cref="HandlerRoute.Errors"/>).</param>
+    public static TBuilder ProducesElarionErrors<TBuilder>(this TBuilder builder, IReadOnlyList<ErrorContract> errors)
+        where TBuilder : IEndpointConventionBuilder {
+        ArgumentNullException.ThrowIfNull(errors);
+        // Every route that binds a request can answer 400 with `validation`, and every route 500 with `internal`, whatever
+        // its handler declares; the other statuses are the ones its declared kinds map to (ADR-0235).
+        builder.WithMetadata(new ElarionErrorContractMetadata(errors)).ProducesValidationProblem();
+        foreach (var status in errors
+                     .Select(static error => HttpAppErrorMapper.MapToStatusCode(error.Kind))
+                     .Where(static status => status is not (StatusCodes.Status400BadRequest
+                         or StatusCodes.Status500InternalServerError))
+                     .Distinct()
+                     .Order())
+            builder.ProducesProblem(status);
+
+        return builder.ProducesProblem(StatusCodes.Status500InternalServerError);
+    }
+
+    /// <summary>
+    /// Adds the ProblemDetails response metadata (for OpenAPI) covering every status code an Elarion handler
+    /// failure can produce: 400 validation, 401, 403, 404, 409, 422, and 500. For a route mapped by hand, whose
+    /// errors are not declared; a route that knows its handler's error contract uses the overload that takes it.
+    /// </summary>
     public static TBuilder ProducesElarionErrors<TBuilder>(this TBuilder builder)
         where TBuilder : IEndpointConventionBuilder {
         return builder

@@ -32,4 +32,11 @@ public static class ElarionOpenApiExtensionNames {
     /// <see cref="Elarion.Abstractions.UploadLimitsAttribute"/> (ADR-0105); the JSON-RPC schema uses the same keyword.
     /// </summary>
     public const string FileExtensions = "x-elarion-file-extensions";
+
+    /// <summary>
+    /// The decision a <see cref="Elarion.Abstractions.ErrorKind.DecisionRequired"/> code asks for (ADR-0101), on that
+    /// code's member of a problem response's schema: <c>options</c>, the wire names the caller picks from in declaration
+    /// order, and <c>perItem</c> when it answers per item. The operation schema's <c>decision</c> carries the same.
+    /// </summary>
+    public const string Decision = "x-elarion-decision";
 }

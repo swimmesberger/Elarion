@@ -53,6 +53,9 @@ public static class ElarionOpenApiServiceCollectionExtensions {
             // File downloads are per-operation too: the generator's marker turns the 200 response into an
             // explicit binary payload (type: string, format: binary) client generators understand.
             options.AddOperationTransformer<ElarionFileResponseOperationTransformer>();
+            // Error contract per operation (ADR-0235): each problem response is narrowed to the codes the handler
+            // declares for its status, each with its payload, from the contract the route carries.
+            options.AddOperationTransformer<ElarionErrorResponsesOperationTransformer>();
             // [EmailAddress] parity: Microsoft's DataAnnotations mapping stops short of email, but the JSON-RPC
             // schema exporter emits format:"email" — keep the two documents in agreement (ADR-0027).
             options.AddSchemaTransformer<ElarionEmailFormatSchemaTransformer>();

@@ -1181,6 +1181,16 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **The OpenAPI document carries each operation's declared errors** (`Elarion.AspNetCore`, `Elarion.AspNetCore.OpenApi`,
+  `Elarion.Generators`, ADR-0235, spec 0079). A route of the operation wire or of a generated `[HttpEndpoint]` lists the
+  problem statuses its handler's error contract maps to, plus `400` and `500`, instead of the same seven on every route,
+  and each status is described by its codes: a `const` `code` with its typed `data`, a `oneOf` when several codes share
+  the status, and `x-elarion-decision` on a decision. A client generated from the document branches on `error.code`
+  and reads `error.data` without a cast or a payload schema of its own. A route mapped by hand keeps
+  `ProducesElarionErrors()` and its fixed list; `ProducesElarionErrors(errors)` and `ElarionErrorContractMetadata` are
+  new. A client generated from the document no longer sees statuses a route cannot answer, such as `404` on a query
+  that declares no `NotFound`. Rebuild an assembly with `[HttpEndpoint]` handlers to get the contract on its routes; one
+  built before keeps the fixed list.
 - **BREAKING: secret settings refuse a key ring that is not persisted, or rests in the clear outside the file system**
   (`Elarion.Settings.DataProtection`, ADR-0230). Outside Development, a host that protects its settings with
   `AddElarionSettingsDataProtection` no longer starts when its Data Protection key ring has no repository, or has one
