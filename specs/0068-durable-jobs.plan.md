@@ -93,6 +93,10 @@ the job as superseded.
 **Stores per tenant**: the worker goes through `EveryStore` and keeps a worker row per store. The run enters the job's
 tenant as an outbox delivery does.
 
+**Tenants in one database** (FR-051): reading, cancelling and retrying by id add the ambient tenant to their condition
+when there is one, and the system scope adds nothing. The sample with one database and the tests of every store get a
+second tenant that tries all three.
+
 **Telemetry** (FR-048): an `Elarion.Jobs` source and meter.
 
 ## Removal (FR-050)
@@ -135,6 +139,12 @@ Nothing is released between 2 and 4: until then two ways to enqueue exist. The r
 
 ## Open for the build
 
+- **Found by the review of ADR-0225, still to fix in the store**:
+  - The claim can stall on every node. Moving a lost job reads the newer waiting job `FOR UPDATE`
+    (`JobStatements.SingleWaitingAsync`) while the claim's lock is held, without a limit. A long command that has just
+    written that row holds up all claims. The claim skips a locked row there and leaves the job to the next one.
+  - `Keep`, `Replace` and `Merge` compare the current name only, so a job that waited before a rename is not found (FR-014).
+    They compare the aliases as well.
 - **Load is not measured.** If the benchmark shows the claim too slow with many tenant stores, the poll of idle stores
   is what to slow down first.
 - **Progress** (a later spec) must not be written to the job row: a transactional job under repeatable read would then

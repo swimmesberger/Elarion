@@ -2,11 +2,16 @@
 type: Architecture Decision Record
 title: "ADR-0222: A job across tenants says so, and under a store per tenant it lives in the catalog"
 description: "[Job(AcrossTenants = true)] declares work of the whole application: it runs once and in no tenant on every host; under a store per tenant its job and its schedule are kept in the tenant catalog, which the job worker visits as one more store. It must be a [NoTransaction] handler, it hands work out with EnqueueInEachTenantAsync, which gives each tenant one ordinary job also after a crash, and a loop over tenants in a job is a warning."
-status: stable
+status: deprecated
+superseded_by: 0224
 ---
 # ADR-0222: A job across tenants says so, and under a store per tenant it lives in the catalog
 
-- Status: Accepted
+> Superseded: a job across tenants still says so and still lives in the catalog, but what says so and what hands work to
+> every tenant belong to tenancy and no longer to the contracts of jobs
+> ([ADR-0224](0224-tenancy-builds-on-jobs.md)). Nothing described here was built.
+
+- Status: Superseded by [ADR-0224](0224-tenancy-builds-on-jobs.md)
 - Date: 2026-12-17
 - Related: [ADR-0160](0160-a-store-per-tenant-on-the-sql-tier.md) (the catalog and its session),
   [ADR-0164](0164-the-framework-s-background-work-runs-in-every-store.md) (work in every store),

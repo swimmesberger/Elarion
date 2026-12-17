@@ -562,8 +562,8 @@ lease of its own: its attempt number keeps a worker that was given up from finis
 _Avoid_: heartbeat, visibility timeout, job lease
 
 **Job across tenants**:
-A job of the whole application (`[Job(AcrossTenants = true)]`), which runs once and in no tenant. Every other job belongs
-to the tenant it was enqueued in (ADR-0222).
+A job of the whole application (`[AcrossTenants]` beside `[Job]`), which runs once and in no tenant. Every other job
+belongs to the tenant it was enqueued in (ADR-0224).
 _Avoid_: global job, system job, host job
 
 **Schedule**:
@@ -580,6 +580,22 @@ _Avoid_: background job, scheduled job, local schedule
 A scope and a value of the command, declared with `[JobKey]`: no two running jobs share one, on any node. It promises no
 order (ADR-0221).
 _Avoid_: partition key, concurrency key, lock
+
+**Once-key**:
+A text a caller gives an enqueue so that the same enqueue again adds no second job, for as long as the first one is kept.
+It says nothing about two jobs running at a time; that is the job key.
+_Avoid_: idempotency key (which belongs to a command), deduplication id
+
+**Durable object** (proposed):
+A class with a key per instance, typed methods, a small state and one alarm. Each call is a **turn**; one that may change
+the object is a database transaction under its lock, on any node. It keeps nothing in memory between turns, which is what
+an actor does (ADR-0226).
+_Avoid_: grain, entity, virtual object, persistent actor, durable state (as a thing of its own)
+
+**Alarm** (proposed):
+The one moment at which a durable object acts by itself. It is stored with the object's state, setting it again replaces
+it, and a job merely wakes the object for it.
+_Avoid_: timer, reminder, schedule
 
 **Superseded job**:
 A job that ended without success because a newer one of the same name and key waits in its place.
@@ -599,6 +615,10 @@ _Avoid_: saga, orchestration, process manager, pipeline
 **Workflow step** (proposed):
 One command or query a workflow run sends under a name; its result is recorded once and returned on every replay.
 _Avoid_: activity, stage
+
+**Undo** (proposed):
+The command a workflow step names to take itself back, sent when the run ends with an error, the last step's first.
+_Avoid_: rollback (which is a transaction's), compensation handler, saga
 
 **Signal** (proposed):
 A value sent to one workflow run under a name and type the workflow declares, kept when it arrives before the run waits

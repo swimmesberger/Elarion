@@ -1,21 +1,26 @@
 ---
 type: Concept
-title: "Durable work: jobs and workflows on the application's database"
-description: "Proposed direction: a command handler that can run later as a durable job, written in the caller's unit of work and finished in its own, and a workflow whose steps are such handlers; the decisions, what was rejected, what eighteen other projects and nine consuming applications contributed, and the order to build it in."
+title: "Durable work: jobs, workflows and durable objects on the application's database"
+description: "Proposed direction: a command handler that can run later as a durable job, written in the caller's unit of work and finished in its own, and a workflow whose steps are such handlers; the decisions, what was rejected, what nineteen other projects and nine consuming applications contributed, and the order to build it in."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-16T18:00:00Z }
 status: draft
 stale_after: 2027-06-30
 ---
 
-# Durable work: jobs and workflows on the application's database
+# Durable work: jobs, workflows and durable objects on the application's database
 
-Elarion has no durable one-off job and no workflow. Its scheduler loses a one-off job with the process, and the
-published advice is to publish an outbox event instead. This page proposes both. Nothing on it is built.
+Elarion has no released durable one-off job and no workflow. Its scheduler loses a one-off job with the process, and the
+published advice is to publish an outbox event instead. This page is the plan for both and for what is built from the
+same parts. The job store is being built; nothing else on this page exists yet.
 
-Jobs and schedules are decided in [ADR-0221](decisions/0221-a-durable-job-is-a-command-that-runs-later.md)
-and specified in [spec 0068](../specs/0068-durable-jobs.md) and
-[spec 0069](../specs/0069-schedules-and-node-timers.md) (both approved), which win over sections 3 and 4 where they say
-more. Workflows (section 5) and operating (section 6) are still a proposal.
+Jobs and schedules are decided in [ADR-0221](decisions/0221-a-durable-job-is-a-command-that-runs-later.md) and specified
+in [spec 0068](../specs/0068-durable-jobs.md) and [spec 0069](../specs/0069-schedules-and-node-timers.md) (both
+approved), which win over sections 3 and 4 where they say more. [ADR-0224](decisions/0224-tenancy-builds-on-jobs.md) and
+[spec 0070](../specs/0070-jobs-across-tenants.md) decide how tenancy builds on jobs, and
+[ADR-0225](decisions/0225-the-job-row-is-the-one-durable-wake-up.md) with
+[spec 0071](../specs/0071-durable-primitives.md) the primitives of 3.7. Durable objects (3.7) are proposed in
+[ADR-0226](decisions/0226-a-durable-object-is-a-class-whose-calls-are-transactions.md). Workflows (section 5) and
+operating (section 6) are still a proposal.
 
 **In one paragraph.** A **job** is an ordinary command handler that runs later. Enqueueing it writes a row in the
 caller's unit of work, so it exists exactly when the caller's data does. When the handler runs in a transaction,
@@ -80,6 +85,7 @@ Each project has a note; this table holds only what decided something here.
 | [Hangfire](research/2026-12-16-hangfire-durable-work.md) | succeeded jobs expire, failed ones stay | type names as identity; a fixed lease |
 | [Quartz.NET](research/2026-12-16-quartz-net-durable-work.md) | `Keep` and `Replace` for a duplicate | at most once as the default |
 | [TickerQ](research/2026-12-16-tickerq-durable-work.md) | a separate count of lost workers | stopping every old node when a contract changes |
+| [Cloudflare](research/2026-12-17-cloudflare-durable-objects-and-workflows.md) | a named object with typed methods, one at a time, and one alarm; the undo registered at its step; waiting costs no slot | an object that lives in one place; a database per object; a wait that throws |
 
 **No library fits as a dependency.** MassTransit 8 loses its support on 2026-12-31 and version 9 is closed and
 paid. TickerQ has been commercial since 10.5 and needs a certificate to run. Hangfire stores type names and supports
@@ -187,11 +193,31 @@ schedule never overlap, at most one waits, one run catches up after a downtime, 
 A schedule is a row of its own, so an operator can pause it or run the job now without a deployment. `[Schedule]` will
 stand on a workflow as well, because a run is a job.
 
+### 3.7 What else a job row gives
+
+**The job row is the only thing in Elarion that wakes up later.** A delay, a retry, a schedule, an alarm and a
+workflow's sleep are the same due time, found by the same worker. Two small calls come with it
+([spec 0071](../specs/0071-durable-primitives.md)):
+
+| Call | For |
+|---|---|
+| `new JobOptions { OnceKey = "stripe:evt_1" }` | a webhook that arrives twice adds one job |
+| `jobs.CancelWaitingAsync<CancelUnpaidOrder.Command>(orderId)` | a deadline that is no longer needed; no id to store |
+
+A **durable object** adds a state ([spec 0072](../specs/0072-durable-objects.md)): a class with a key per instance, typed
+methods and one alarm. Each call is a database transaction under the object's lock, so any node can run it, and it commits
+together with the command that made it. It differs from an actor, which keeps its state in the memory of one process and
+forgets its timers with it. An actor with durable state may later be built on such an object; what that needs first is in
+[ADR-0226](decisions/0226-a-durable-object-is-a-class-whose-calls-are-transactions.md).
+
+Jobs are not built on objects, although Cloudflare's order suggests it. An object's storage is its own, so an enqueue
+would no longer commit with the caller's data.
+
 ## 4. The machine
 
 - **One package, `Elarion.Jobs`**, on the SQL session and with its own migration stream, like the outbox, for
-  **PostgreSQL and SQLite** from the first version. Contracts live in `Elarion.Abstractions`. A host that composes a
-  job without a database refuses to start. Under a store per tenant the worker visits every store (ADR-0164).
+  **PostgreSQL**, with SQLite following from the first version. Contracts live in `Elarion.Abstractions`. A host that
+  composes a job without a database refuses to start. Under a store per tenant the worker visits every store (ADR-0164).
 - **One due-time column** is delay, retry time and wake-up. A partial index covers waiting rows only.
 - **The claim** is one short transaction: return the jobs of dead workers, then take due rows whose name this node
   knows, whose key is free and whose queue has room. It runs under one advisory lock, so limits and keys are exact; a
@@ -205,8 +231,9 @@ stand on a workflow as well, because a run is a job.
   than the lease keeps a healthy worker from renewing. Tried for this page with SQLite 3.54.1 and two workers on one
   file: with one step, the waiting sweep got in before the waiting renewal in four of five runs and a live job ran
   twice; with two steps in none of ten, and a dead worker's jobs were still taken over.
-- **Wake-up**: at once on the same node after the commit, and polling every second on the others. `NOTIFY` needs a
-  package per driver and can follow if a second turns out to be too long.
+- **Wake-up**: at once on the same node after the commit. The others poll every second today. On PostgreSQL a node that
+  cannot run the job itself will wake them with `NOTIFY` after the commit
+  ([spec 0071](../specs/0071-durable-primitives.md), FR-010); the poll stays for hints that get lost.
 - **Retention**: succeeded jobs 7 days, failed and interrupted ones 90.
 
 **Why not a lease per job**, which several of the notes recommend: renewing it updates the row that a transactional
@@ -230,10 +257,8 @@ public sealed class SafeDeploy : IWorkflow<SafeDeploy.Input> {
         var approval = await run.WaitAsync(Approval, timeout: TimeSpan.FromDays(3));
         if (approval is not { Granted: true }) return AppError.BusinessRule("The deployment was not approved.");
 
-        var deployed = await run.StepAsync("deploy", new DeployStack.Command { … });
-        if (!deployed.IsSuccess)
-            await run.StepAsync("restore", new RestoreStack.Command { Archive = backup.Value.Archive });
-        return deployed;
+        return await run.StepAsync("deploy", new DeployStack.Command { … },
+            undo: _ => new RestoreStack.Command { Archive = backup.Value.Archive });
     }
 }
 
@@ -241,9 +266,10 @@ await workflows.StartAsync<SafeDeploy>(new(stackId, "2.4"), key: $"stack:{stackI
 await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approval(true), ct);
 ```
 
-**A run is a job.** It is claimed, leased, retried, cancelled and listed like one. Two tables come on top: recorded
-steps and signals. They are a package of their own, `Elarion.Workflows`, so an application without workflows has no
-empty tables.
+**A run is a job.** It is claimed, leased, retried, cancelled and listed like one. Cloudflare's engine comes down to the
+same four parts: a row for the run, its recorded steps, one worker at a time and a time to wake up. Two tables come on
+top of the job: recorded steps and signals. They are a package of their own, `Elarion.Workflows`, so an application
+without workflows has no empty tables.
 
 **Every step is a handler.** `StepAsync` sends a command or a query. There is no step that takes a lambda. That one
 rule carries the design:
@@ -263,15 +289,31 @@ seven policies for the two cases; one answer is enough here, and it makes starti
 **A signal is declared once**, on the workflow, with its name and type, and both sides use the declaration. A name
 written twice as a string would show its typing error after three days of waiting.
 
-**Waiting costs a row.** `WaitAsync`, `DelayAsync` and a step that runs as a job end the advance; nothing stays in
-memory. A signal that comes early is kept, and a timeout is recorded like any answer. `SignalAsync` is written in the
-caller's unit of work and answers *accepted*, *no such run* or *finished*. An approval page is therefore an ordinary
-command with its ordinary permission, which also validates and answers, so no second kind of message is needed. An
-integration event consumer that starts a run or sends a signal is the link to the rest of the application. What a run
-has done and what it waits for, until when, are rows: reading them runs no workflow code.
+**Waiting costs a row.** `WaitAsync`, `DelayAsync`, `DelayUntilAsync` and a step that runs as a job end the advance;
+nothing stays in memory, and a run that waits takes no place in its queue's limit. A signal that comes early is kept. The
+timeout of a wait has no default and has to be written down; it is recorded like any answer and returns nothing instead
+of throwing. A `DelayUntilAsync` whose time has passed goes on at once. On Cloudflare a wait ends after 24 hours unless
+told otherwise, and both cases throw and fail the run.
 
-**Failure is a value.** A step that used up its attempts returns a failed `Result`, so compensation is an `if`. There
-is no saga framework.
+`SignalAsync` is written in the caller's unit of work and answers *accepted*, *no such run* or *finished*. An approval
+page is therefore an ordinary command with its ordinary permission, which also validates and answers, so no second kind
+of message is needed. An integration event consumer that starts a run or sends a signal is the link to the rest of the
+application. What a run has done and what it waits for, until when, are rows: reading them runs no workflow code.
+
+**Failure is a value.** A step that used up its attempts returns a failed `Result`, so the method decides with an `if`
+what follows.
+
+**The undo stands at its step.** `undo:` names the command that takes a step back, made from the step's answer, which is
+empty for a step that failed. When the run ends with an error, the undo commands of the steps that succeeded and of the
+one that failed run as steps of their own, the last one first. An operator can cancel a run with or without them. An
+undo that fails for good stops there and the run ends as *failed, undo incomplete*, because somebody has to look.
+Without this, a chain of four steps needs four nested `if`s that all have to be right. It is Cloudflare's `rollback`,
+with a command in place of a lambda, so it keeps its own transaction, retries and tests.
+
+**Time comes from the run.** `run.StartedAt` is the same in every replay. Any other clock reading is an answer of a step.
+
+**An answer has at most 1 MB**; a larger result goes into blob storage, and the step returns its
+reference.
 
 ### Deploying while runs are in flight
 
@@ -301,7 +343,11 @@ Replay is chosen because the rule above removes most of its usual cost, because 
 three steps long, and because a reader understands the method without learning a model. What remains is the table
 above.
 
-The rest is checked at build time: a clock, `Guid.NewGuid`, `Random` or an await that does not come from `run`; a name
+Cloudflare replays as well, and tried a state machine first and gave it up, because it has to know the code ahead of
+time. Its rules for determinism are a page that asks for care; here most of them cannot be broken, and the build finds
+the rest.
+
+That rest is: a clock, `Guid.NewGuid`, `Random` or an await that does not come from `run`; a name
 used twice, or a constant one in a loop; a constructor with parameters; `using` or `finally` around a step. A run has
 at most 1,000 steps and warns at 500.
 
@@ -317,6 +363,7 @@ stored position over the same tables.**
   one API. The page is a component of the UI packages.
 - **Many at once**: retry and cancel take a filter (name, state, time), because after an outage the operation is "run
   every failed mail since 14:00 again". Each job is changed on its own, and the answer says how many were.
+- **Following a run**: each recorded step sends a client event, so a page shows the steps as they happen, from any node.
 - **Repair of a run**: *run again from step X* deletes the records from that step on and wakes the run; *accept the
   change* lets a stalled run go on with the new code. Both are written to the audit trail.
 - **Schedules**: list, pause with a note, resume, run now.
@@ -408,9 +455,10 @@ together.
 |---|---|---|
 | many rows, each for itself | one job finds them, one job per row does the work | no |
 | something in every tenant, by the clock | a plain `[Schedule]` | no |
-| something in every tenant, triggered | a job hands it out with `EnqueueInEachTenantAsync` | no |
+| something in every tenant, triggered | a job hands it out with `ITenantJobs.EnqueueInEachAsync` | no |
 | one result over all tenants | a job across tenants that reads in a loop and writes once | no |
 | a call to another system | pass the job's id along | the other system's |
+| a status that moves on: ordered, paid, fulfilled | a column, changed under a condition, and a job for what follows | no |
 
 #### Many rows
 
@@ -445,13 +493,14 @@ public sealed class PurgeSessions(ISqlSession sql) : IHandler<PurgeSessions.Comm
 ```
 
 When something triggers the work, such as a new price list, one job hands it out
-([ADR-0222](decisions/0222-a-job-across-tenants-lives-in-the-catalog.md)):
+([ADR-0224](decisions/0224-tenancy-builds-on-jobs.md)):
 
 ```csharp
-[Job("prices.recalculateAll", AcrossTenants = true)]
+[Job("prices.recalculateAll")]
+[AcrossTenants]                       // tenancy's attribute: once, for the application and in no tenant
 [NoTransaction]
-public sealed class RecalculateAll(IJobs jobs) : IHandler<RecalculateAll.Command> {
-    // await jobs.EnqueueInEachTenantAsync(new RecalculateTenant.Command(priceListId), ct);
+public sealed class RecalculateAll(ITenantJobs tenants) : IHandler<RecalculateAll.Command> {
+    // await tenants.EnqueueInEachAsync(new RecalculateTenant.Command(priceListId), ct);
 }
 
 [Job("prices.recalculateTenant")]
@@ -480,6 +529,26 @@ the idempotency key, so that the other system recognises the second call. Where 
 worse, twice or not at all; for the second declare `OnInterrupted.Fail`, and someone looks at it. Keep such a call in a
 job of its own, so nothing else is repeated with it.
 
+#### A status that moves on
+
+An order is ordered, then paid, then fulfilled. Pages list orders by this status, so it is a column, and each move is a
+command that names the status it expects:
+
+```csharp
+// UPDATE orders SET status = 'Paid' WHERE id = @id AND status = 'Ordered'
+var moved = await MarkPaidAsync(command.OrderId, ct);
+if (moved == 0) return Result.Success();                                   // paid already, or cancelled meanwhile
+await jobs.EnqueueAsync(new FulfilOrder.Command(command.OrderId), ct);     // commits with the status
+await jobs.CancelWaitingAsync<CancelUnpaidOrder.Command>(command.OrderId, ct);
+return Result.Success();
+```
+
+`CancelUnpaidOrder` is a job that the order enqueued with a delay of three days, with the order as its `[JobKey]` and
+`WhenWaiting.Replace`. It expects `Ordered` too, so a payment at the last second wins or loses as a whole.
+
+*Instead of* a workflow that holds the status: a list of unpaid orders would have to ask each run. Use a workflow when
+the place in the code is what matters and nobody lists by it, as in "back up, wait for the approval, deploy".
+
 ### Everything else
 
 | I want to … | Use |
@@ -488,7 +557,9 @@ job of its own, so nothing else is repeated with it.
 | let other modules react to a fact | integration event |
 | resume one long loop | job with a cursor |
 | do several things, wait for days or a person, undo on failure | workflow |
-| keep live state in memory per key | actor |
+| list, join or report on it, also when it has a status | a table and commands |
+| keep a small value per key with a rule, such as a quota, or give a thing with a key several operations, rules and a moment at which it acts | durable object (3.7) |
+| keep live state in memory per key, which may be lost | actor |
 
 The story in one sentence: *write a handler; call it now, later, on a schedule or as a step, and your database
 commits the rest.*
@@ -499,12 +570,17 @@ commits the rest.*
    in-memory one-offs. The tutorial's invoice mail and the Billing sample move over; the sample must get shorter. This
    slice alone replaces most of what the applications built.
 2. **Schedules and node timers** (3.6), released together with slice 1, so applications rewrite their jobs once.
-3. **Operate**: the module with its filters, the command line, progress and cursor (3.5), then the page.
-4. **Workflows**: steps, delays, typed signals, schedules on workflows, the analyzers, the replaying test host and
-   `workflows check`.
-5. **Then, on demand**: parallel steps over a list; schedules that users create; links that lead to a page whose button
-   sends a signal, never a link that acts by itself, because mail scanners open links; a module for tasks people claim;
-   strict order per key; encrypted payloads.
+3. **Once and the waiting job of a key** ([spec 0071](../specs/0071-durable-primitives.md), FR-001 to FR-009), the wake-up
+   of other nodes (FR-010 to FR-013), then
+   **jobs across tenants** ([spec 0070](../specs/0070-jobs-across-tenants.md)), then the removal of `[ScheduledJob]`.
+4. **Operate**: the module with its filters, the command line, progress and cursor (3.5), then the page.
+5. **Workflows**: steps with their undo, delays, typed signals, schedules on workflows, the analyzers, the replaying
+   test host and `workflows check`. They get a spec of their own first.
+6. **Durable objects** (3.7). They need only slice 1 and the first part of slice 3, so they can also come
+   before workflows.
+7. **Then, on demand**: parallel steps over a list; waiting for the first of several signals; schedules that users
+   create; links that lead to a page whose button sends a signal, never a link that acts by itself, because mail
+   scanners open links; a module for tasks people claim; strict order per key; encrypted payloads.
 
 Slices 1 and 2 supersede ADR-0025 and amend ADR-0123 (which names the outbox and leased work as the durable ways).
 [Leased work rows](decisions/0073-leased-work-rows.md) stay for tables whose rows are the application's own.
@@ -518,6 +594,10 @@ Slices 1 and 2 supersede ADR-0025 and amend ADR-0123 (which names the outbox and
   needs extra vocabulary.
 - **Steps from lambdas**: shorter for a small step, and the door through which I/O, captured services and unnamed types
   come back.
+- **Jobs on top of durable objects**, as Cloudflare's order would have it: section 3.7.
+- **A second table of timers** for objects or workflows: the job row already wakes up.
+- **The same step name counted up in a loop**, as Cloudflare does: the third "send" is then found by its position, and a
+  change of the loop moves every answer by one. A step in a loop names its item.
 - **Durability as an option** on a job: it looks durable until the restart.
 - **A second attribute for recurring jobs** with a store and states of its own, as `[ScheduledJob]` would have stayed.
 - **Retrying every failure**: a refused business rule would be refused ten times.
@@ -529,8 +609,10 @@ Slices 1 and 2 supersede ADR-0025 and amend ADR-0123 (which names the outbox and
   tests.
 - **Not measured**: the claim under load, and the claim across many tenant stores.
 - **Work for the whole application under a store per tenant.** Jobs live in the tenants' stores.
-  [ADR-0222](decisions/0222-a-job-across-tenants-lives-in-the-catalog.md) keeps a job across tenants in the
-  catalog.
+  [ADR-0224](decisions/0224-tenancy-builds-on-jobs.md) keeps a job across tenants in the catalog.
+- **Durable objects**: a review ran a model of them with plain SQL, not with Elarion's worker. Whether the class earns
+  its place beside the primitives is the question
+  [ADR-0226](decisions/0226-a-durable-object-is-a-class-whose-calls-are-transactions.md) asks.
 - **Replaying open runs before a deployment** is designed, not tried.
 - **The numbers** (attempts, delays, retention, limits) are proposals.
 - **The published comparison is out of date.** [Execution semantics](capabilities/scheduling/semantics.mdx) calls

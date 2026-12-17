@@ -174,6 +174,8 @@ await jobs.EnqueueAsync(new DeployStack.Command { StackId = id }, ct);
 - **FR-041**: `IJobs.CancelAsync(id)` MUST answer whether the job was cancelled, asked to stop, or had already ended.
 - **FR-042**: `IJobs.RetryAsync(id)` MUST let a failed, interrupted or cancelled job wait again with a fresh number of
   attempts, and MUST refuse when a newer one waits under `Keep`, `Replace` or `Merge`.
+- **FR-051**: Called in a tenant, `GetAsync`, `CancelAsync` and `RetryAsync` MUST answer for a job of another tenant, or
+  of none, as for an id that does not exist, also when all tenants share one database.
 - **FR-043**: Cancelling and retrying inside a unit of work MUST take effect when it commits.
 - **FR-044**: Ended jobs MUST be deleted after a retention period, by default seven days for succeeded, cancelled and
   superseded ones and ninety days for failed and interrupted ones.
