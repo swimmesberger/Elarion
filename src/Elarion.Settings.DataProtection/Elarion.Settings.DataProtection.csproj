@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>ASP.NET Core Data Protection implementation of the Elarion settings protector: secret settings are encrypted at rest with a purpose per setting, re-protected after key rotation, and never stored as plaintext. The opt-in companion to Elarion.Settings.</Description>
+    <Description>ASP.NET Core Data Protection implementation of the Elarion settings protector: secret settings are encrypted at rest with a purpose per setting, re-protected after key rotation, and never stored as plaintext. Outside Development, refuses a host whose key ring is not persisted, or is persisted off the file system without being encrypted at rest. The opt-in companion to Elarion.Settings.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -15,6 +15,12 @@
   <ItemGroup>
     <!-- The worker runs its work in every store (ADR-0164). -->
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
+    <!-- Where the key ring rests, read the same way for protected columns and for secret settings (ADR-0227). -->
+    <Compile Include="..\Shared\KeyRing\**\*.cs" LinkBase="KeyRing"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
 
 </Project>

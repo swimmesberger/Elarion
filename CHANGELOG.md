@@ -1162,6 +1162,16 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: secret settings refuse a key ring that is not persisted, or rests in the clear outside the file system**
+  (`Elarion.Settings.DataProtection`, ADR-0230). Outside Development, a host that protects its settings with
+  `AddElarionSettingsDataProtection` no longer starts when its Data Protection key ring has no repository, or has one
+  that is not the file system and no key encryptor: the checks protected columns make (ADR-0206, ADR-0227). Until now
+  such a host started, lost its secrets with the machine in the first case and kept the keys beside the secrets they
+  open in the second. What to do: call `PersistKeysToFileSystem(…)` or another `PersistKeysTo…`, and for a key ring in
+  a database, a cache or a blob store also `ProtectKeysWithCertificate(…)` or another `ProtectKeysWith…`. Keys written
+  before the encryptor was set stay in the clear: make a new key, protect the secrets again with
+  `ISettingReprotector`, and remove the old keys. There is no switch; a host with an `ISettingValueProtector` of its
+  own is not checked.
 - **BREAKING: an in-memory integration event published outside a transaction is delivered at once**
   (`Elarion.Messaging.InMemory`, ADR-0223). This is what the outbox does when it writes its row at once. Until now such an event waited for the next
   autocommitted `SaveChanges` of an EF Core context and was dropped if the save failed or never came. Publish inside a

@@ -1,12 +1,8 @@
 using System.Reflection;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Protection;
-using Microsoft.AspNetCore.DataProtection.KeyManagement;
-using Microsoft.AspNetCore.DataProtection.Repositories;
-using Microsoft.AspNetCore.DataProtection.XmlEncryption;
+using Elarion.DataProtection.KeyRing;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Options;
 
 [assembly: AssemblyMetadata(IElarionPackageDefaults.ManifestKey, "global::Elarion.DataProtection.DataProtectionPackageDefaults")]
 
@@ -53,21 +49,10 @@ public sealed class DataProtectionPackageDefaults : IElarionPackageDefaults {
         if (provider.GetService<IColumnProtector>() is not DataProtectionColumnProtector)
             return null;
 
-        if (provider.GetService<IHostEnvironment>() is { } environment && environment.IsDevelopment())
-            return null;
-
-        // Every PersistKeysTo… sets the repository; without one Data Protection picks its fallback when it first runs.
-        var keys = provider.GetService<IOptions<KeyManagementOptions>>()?.Value;
-        if (keys?.XmlRepository is null)
-            return UnpersistedKeyRing;
-
-        // With a repository set, Data Protection encrypts keys only when an encryptor is set too. Keys on the file
-        // system rest apart from the database, behind the host's file permissions. Any other repository may be the
-        // database the protected columns are in, and nothing here can tell, so it needs an encryptor (ADR-0227).
-        // NullXmlEncryptor is Data Protection's own way of writing keys in the clear.
-        if (keys.XmlRepository is FileSystemXmlRepository)
-            return null;
-
-        return keys.XmlEncryptor is null or NullXmlEncryptor ? UnencryptedKeyRing : null;
+        return KeyRingRest.Check(provider) switch {
+            KeyRingFinding.NotPersisted => UnpersistedKeyRing,
+            KeyRingFinding.InTheClear => UnencryptedKeyRing,
+            _ => null
+        };
     }
 }
