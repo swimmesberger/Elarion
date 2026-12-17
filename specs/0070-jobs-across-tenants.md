@@ -10,7 +10,7 @@ status: stable
 ## Intent
 
 [Spec 0068](0068-durable-jobs.md) and [spec 0069](0069-schedules-and-node-timers.md) are the baseline, and
-[spec 0071](0071-durable-primitives.md) supplies the enqueue that happens once. Under a store per tenant a job lives in
+[spec 0073](0073-durable-primitives.md) supplies the enqueue that happens once. Under a store per tenant a job lives in
 its tenant's store, and a schedule runs once in each. Work that belongs to the application and not to a tenant, such as
 a report over all tenants, has no place there, while `[ScheduledJob]` can do it today. After this change such a job says
 what it is, and runs once for the whole application. When it has work for every tenant, it hands it out, and each tenant

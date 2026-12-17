@@ -1,13 +1,13 @@
 ---
 type: Plan
-title: "Plan 0071: durable primitives"
-description: "How spec 0071 is built: a table of once-keys that points to the jobs, two statements over the existing index of waiting jobs, and a NOTIFY after the commit through a small signal in the SQL packages."
+title: "Plan 0073: durable primitives"
+description: "How spec 0073 is built: a table of once-keys that points to the jobs, two statements over the existing index of waiting jobs, and a NOTIFY after the commit through a small signal in the SQL packages."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-17T20:00:00Z }
 status: stable
 ---
-# Plan 0071: durable primitives
+# Plan 0073: durable primitives
 
-How [spec 0071](0071-durable-primitives.md) is built, on
+How [spec 0073](0073-durable-primitives.md) is built, on
 [ADR-0225](../docs/decisions/0225-the-job-row-is-the-one-durable-wake-up.md). It needs only the store of
 [plan 0068](0068-durable-jobs.plan.md), and comes before [plan 0070](0070-jobs-across-tenants.plan.md), which uses the
 once-key. Once and the waiting job are one pull request, the wake-up is a second.

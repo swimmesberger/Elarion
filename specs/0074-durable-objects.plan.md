@@ -1,14 +1,14 @@
 ---
 type: Plan
-title: "Plan 0072: durable objects"
-description: "How spec 0072 is built: a generated interface whose methods queue per key in memory, lock and load one row, run the method in a unit of work or a savepoint and save what changed, and an alarm stored in that row with a job that only wakes it."
+title: "Plan 0074: durable objects"
+description: "How spec 0074 is built: a generated interface whose methods queue per key in memory, lock and load one row, run the method in a unit of work or a savepoint and save what changed, and an alarm stored in that row with a job that only wakes it."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-17T20:00:00Z }
 status: draft
 ---
-# Plan 0072: durable objects
+# Plan 0074: durable objects
 
-How [spec 0072](0072-durable-objects.md) is built, on
-[ADR-0228](../docs/decisions/0228-a-durable-object-is-a-class-whose-calls-are-transactions.md). It comes after the jobs are
+How [spec 0074](0074-durable-objects.md) is built, on
+[ADR-0231](../docs/decisions/0231-a-durable-object-is-a-class-whose-calls-are-transactions.md). It comes after the jobs are
 complete and needs neither schedules nor tenancy.
 
 ## Parts

@@ -18,8 +18,8 @@ in [spec 0068](../specs/0068-durable-jobs.md) and [spec 0069](../specs/0069-sche
 approved), which win over sections 3 and 4 where they say more. [ADR-0224](decisions/0224-tenancy-builds-on-jobs.md) and
 [spec 0070](../specs/0070-jobs-across-tenants.md) decide how tenancy builds on jobs, and
 [ADR-0225](decisions/0225-the-job-row-is-the-one-durable-wake-up.md) with
-[spec 0071](../specs/0071-durable-primitives.md) the primitives of 3.7. Durable objects (3.7) are proposed in
-[ADR-0228](decisions/0228-a-durable-object-is-a-class-whose-calls-are-transactions.md). Workflows (section 5) and
+[spec 0073](../specs/0073-durable-primitives.md) the primitives of 3.7. Durable objects (3.7) are proposed in
+[ADR-0231](decisions/0231-a-durable-object-is-a-class-whose-calls-are-transactions.md). Workflows (section 5) and
 operating (section 6) are still a proposal.
 
 **In one paragraph.** A **job** is an ordinary command handler that runs later. Enqueueing it writes a row in the
@@ -197,18 +197,18 @@ stand on a workflow as well, because a run is a job.
 
 **The job row is the only thing in Elarion that wakes up later.** A delay, a retry, a schedule, an alarm and a
 workflow's sleep are the same due time, found by the same worker. Two small calls come with it
-([spec 0071](../specs/0071-durable-primitives.md)):
+([spec 0073](../specs/0073-durable-primitives.md)):
 
 | Call | For |
 |---|---|
 | `new JobOptions { OnceKey = "stripe:evt_1" }` | a webhook that arrives twice adds one job |
 | `jobs.CancelWaitingAsync<CancelUnpaidOrder.Command>(orderId)` | a deadline that is no longer needed; no id to store |
 
-A **durable object** adds a state ([spec 0072](../specs/0072-durable-objects.md)): a class with a key per instance, typed
+A **durable object** adds a state ([spec 0074](../specs/0074-durable-objects.md)): a class with a key per instance, typed
 methods and one alarm. Each call is a database transaction under the object's lock, so any node can run it, and it commits
 together with the command that made it. It differs from an actor, which keeps its state in the memory of one process and
 forgets its timers with it. An actor with durable state may later be built on such an object; what that needs first is in
-[ADR-0228](decisions/0228-a-durable-object-is-a-class-whose-calls-are-transactions.md).
+[ADR-0231](decisions/0231-a-durable-object-is-a-class-whose-calls-are-transactions.md).
 
 Jobs are not built on objects, although Cloudflare's order suggests it. An object's storage is its own, so an enqueue
 would no longer commit with the caller's data.
@@ -233,7 +233,7 @@ would no longer commit with the caller's data.
   twice; with two steps in none of ten, and a dead worker's jobs were still taken over.
 - **Wake-up**: at once on the same node after the commit. The others poll every second today. On PostgreSQL a node that
   cannot run the job itself will wake them with `NOTIFY` after the commit
-  ([spec 0071](../specs/0071-durable-primitives.md), FR-010); the poll stays for hints that get lost.
+  ([spec 0073](../specs/0073-durable-primitives.md), FR-010); the poll stays for hints that get lost.
 - **Retention**: succeeded jobs 7 days, failed and interrupted ones 90.
 
 **Why not a lease per job**, which several of the notes recommend: renewing it updates the row that a transactional
@@ -570,7 +570,7 @@ commits the rest.*
    in-memory one-offs. The tutorial's invoice mail and the Billing sample move over; the sample must get shorter. This
    slice alone replaces most of what the applications built.
 2. **Schedules and node timers** (3.6), released together with slice 1, so applications rewrite their jobs once.
-3. **Once and the waiting job of a key** ([spec 0071](../specs/0071-durable-primitives.md), FR-001 to FR-009), the wake-up
+3. **Once and the waiting job of a key** ([spec 0073](../specs/0073-durable-primitives.md), FR-001 to FR-009), the wake-up
    of other nodes (FR-010 to FR-013), then
    **jobs across tenants** ([spec 0070](../specs/0070-jobs-across-tenants.md)), then the removal of `[ScheduledJob]`.
 4. **Operate**: the module with its filters, the command line, progress and cursor (3.5), then the page.
@@ -612,7 +612,7 @@ Slices 1 and 2 supersede ADR-0025 and amend ADR-0123 (which names the outbox and
   [ADR-0224](decisions/0224-tenancy-builds-on-jobs.md) keeps a job across tenants in the catalog.
 - **Durable objects**: a review ran a model of them with plain SQL, not with Elarion's worker. Whether the class earns
   its place beside the primitives is the question
-  [ADR-0228](decisions/0228-a-durable-object-is-a-class-whose-calls-are-transactions.md) asks.
+  [ADR-0231](decisions/0231-a-durable-object-is-a-class-whose-calls-are-transactions.md) asks.
 - **Replaying open runs before a deployment** is designed, not tried.
 - **The numbers** (attempts, delays, retention, limits) are proposals.
 - **The published comparison is out of date.** [Execution semantics](capabilities/scheduling/semantics.mdx) calls

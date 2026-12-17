@@ -10,7 +10,7 @@ status: stable
 How [spec 0070](0070-jobs-across-tenants.md) is built, on
 [ADR-0224](../docs/decisions/0224-tenancy-builds-on-jobs.md). It needs the store of
 [plan 0068](0068-durable-jobs.plan.md), the schedules of [plan 0069](0069-schedules-and-node-timers.plan.md) and
-`JobOptions.OnceKey` of [plan 0071](0071-durable-primitives.plan.md), and comes before the removal of `[ScheduledJob]`.
+`JobOptions.OnceKey` of [plan 0073](0073-durable-primitives.plan.md), and comes before the removal of `[ScheduledJob]`.
 
 ## Who knows what
 

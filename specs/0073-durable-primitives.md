@@ -1,11 +1,11 @@
 ---
 type: Specification
-title: "Spec 0071: durable primitives"
+title: "Spec 0073: durable primitives"
 description: "Three small additions to jobs, for PostgreSQL first: an enqueue that happens once per key, the waiting job of a key found and cancelled without its id, and a commit that wakes the workers of other nodes."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-17T20:00:00Z }
 status: stable
 ---
-# Spec 0071: durable primitives
+# Spec 0073: durable primitives
 
 ## Intent
 
@@ -13,7 +13,7 @@ status: stable
 key. A caller that may be called twice, such as a webhook, still has to remember whether it enqueued. A deadline that is
 no longer needed can only be cancelled by a job id that somebody stored. And a job that one node commits waits for
 another node's next poll. After this change the first two are one call each, and the third happens by itself. The hand-out
-to tenants ([spec 0070](0070-jobs-across-tenants.md)), [durable objects](0072-durable-objects.md) and later workflows are
+to tenants ([spec 0070](0070-jobs-across-tenants.md)), [durable objects](0074-durable-objects.md) and later workflows are
 built from them, so nothing has to solve them again.
 
 ```csharp

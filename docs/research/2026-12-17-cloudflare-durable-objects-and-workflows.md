@@ -9,7 +9,7 @@ status: draft
 # Cloudflare Durable Objects and Workflows: a name, one turn at a time, storage and an alarm
 
 Scope: input for [ADR-0225](../decisions/0225-the-job-row-is-the-one-durable-wake-up.md) and
-[ADR-0228](../decisions/0228-a-durable-object-is-a-class-whose-calls-are-transactions.md). Two questions: is the Durable
+[ADR-0231](../decisions/0231-a-durable-object-is-a-class-whose-calls-are-transactions.md). Two questions: is the Durable
 Object a core primitive that durable jobs could be built on, and which parts of the two APIs are worth taking. The
 service itself is out of reach, because it runs only on Cloudflare's platform. The companion notes on
 [Restate](2026-12-16-restate-durable-work.md), [DBOS](2026-12-16-dbos-durable-work.md) and

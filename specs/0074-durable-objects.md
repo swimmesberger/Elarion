@@ -1,15 +1,15 @@
 ---
 type: Specification
-title: "Spec 0072: durable objects"
+title: "Spec 0074: durable objects"
 description: "[DurableObject] on a class makes it a thing with a key, typed methods, a state and one alarm: each call that may change it is a database transaction under its lock, on any node, commits with the caller's command when there is one, and keeps nothing in memory between calls."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-17T20:00:00Z }
 status: draft
 ---
-# Spec 0072: durable objects
+# Spec 0074: durable objects
 
 ## Intent
 
-[Spec 0068](0068-durable-jobs.md) and [spec 0071](0071-durable-primitives.md) are the baseline. Some things have a key,
+[Spec 0068](0068-durable-jobs.md) and [spec 0073](0073-durable-primitives.md) are the baseline. Some things have a key,
 several operations, rules between those operations, and a moment at which they act by themselves: a pairing code that
 expires, a quota that starts over each day, a countdown that each new event moves. Today such a thing is spread over
 several handlers that share a table, a lock and a job, or it is an actor, which forgets its timers with its process.
@@ -217,7 +217,7 @@ var outcome = await objects.Get<IPairing>(command.DeviceId).RedeemAsync(command.
 ## Out of scope
 
 - Memory, timers or sockets that live between calls. That is an actor. An actor with durable state on top of an object is a
-  direction in ADR-0228 and needs a spec of its own.
+  direction in ADR-0231 and needs a spec of its own.
 - Listing or searching objects by their state. That is a table.
 - The state without an object around it.
 - Tables of an object's own, several alarms, streaming methods and `[ConsumeEvent]` on a method. An event's handler calls
@@ -226,6 +226,6 @@ var outcome = await objects.Get<IPairing>(command.DeviceId).RedeemAsync(command.
 
 ## Decisions
 
-- [ADR-0228](../docs/decisions/0228-a-durable-object-is-a-class-whose-calls-are-transactions.md): a durable object is a
+- [ADR-0231](../docs/decisions/0231-a-durable-object-is-a-class-whose-calls-are-transactions.md): a durable object is a
   class whose calls are transactions.
 - [ADR-0225](../docs/decisions/0225-the-job-row-is-the-one-durable-wake-up.md): the job row is the one durable wake-up.

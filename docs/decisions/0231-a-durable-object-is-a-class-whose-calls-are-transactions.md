@@ -1,10 +1,10 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0228: A durable object is a class whose calls are transactions"
+title: "ADR-0231: A durable object is a class whose calls are transactions"
 description: "[DurableObject] on a class gives each key a state, typed methods and one alarm; a call is a database transaction under a row lock and runs on any node; the state's row is the only truth about the alarm and a job is merely its wake-up; nothing is kept in memory between calls; an actor with durable state may later be built on it."
 status: draft
 ---
-# ADR-0228: A durable object is a class whose calls are transactions
+# ADR-0231: A durable object is a class whose calls are transactions
 
 - Status: Proposed
 - Date: 2026-12-17
@@ -158,4 +158,4 @@ worker, on a machine under heavy load. Counts and large differences carry, absol
 
 ## Links
 
-- [Spec 0072](../../specs/0072-durable-objects.md) and its [plan](../../specs/0072-durable-objects.plan.md).
+- [Spec 0074](../../specs/0074-durable-objects.md) and its [plan](../../specs/0074-durable-objects.plan.md).
