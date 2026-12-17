@@ -1,12 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>The simple, best-effort in-memory integration-event (Plane B) bus for Elarion, commit-gated by the EF Core DbContext transaction. A non-durable sibling of the transactional outbox: buffered per scope, flushed to an in-process delivery pump after commit and discarded on rollback via EF Core interceptors. Events flushed but undelivered at process exit are lost; use the outbox for at-least-once durability.</Description>
+    <Description>The simple, best-effort in-memory integration-event (Plane B) bus for Elarion, commit-gated by the unit of work. A non-durable sibling of the transactional outbox: an event published in a transaction is held per scope, handed to an in-process delivery pump after the commit and discarded on rollback, on the SQL session with or without EF Core; an event published outside a transaction is handed over at once. Events handed over but undelivered at process exit are lost; use the outbox for at-least-once durability.</Description>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
     <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+    <!-- The buffer takes part in the scope's SQL session as a participant (ADR-0142), so a commit on the session delivers
+         with or without an EF Core context. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
   </ItemGroup>
 
   <ItemGroup>
