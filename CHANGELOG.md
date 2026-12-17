@@ -235,7 +235,9 @@ minor releases may include breaking changes.
   Data Protection key ring secret settings use, under a purpose of its own, and answers whether a value under a retired
   or revoked key needs writing again. A host composed with `AddElarion` refuses to start when a composed module's type
   injects `IColumnProtector` and none is registered (`ElarionCapability.ProtectedColumns`), and, outside Development,
-  when the key ring is not persisted.
+  when the key ring is not persisted, or is persisted anywhere but the file system without `ProtectKeysWith…`
+  (ADR-0227): Data Protection writes its keys in the clear otherwise, and a key ring in the database would rest beside
+  the columns it protects.
 - **A packaged module's HTTP routes are tested in its reference host, and what a host must give it is listed before
   start** (`Elarion.Testing.AspNetCore`, `Elarion`, `Elarion.Templates`, spec 0055). The module template's reference
   host had no HTTP, so a module's `[HttpEndpoint]` and `MapEndpoints` routes went untested; and an `[Auditable]`

@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: "Spec 0056: protected columns"
-description: "An EF Core entity or a SQL record keeps a secret in a ProtectedValue property, stored as a text column that only ever holds a payload; the application protects and unprotects it through IColumnProtector with a purpose bound to the column and the row; Elarion.DataProtection implements it over the Data Protection key ring secret settings use; a host refuses to start without a protector, or outside Development with a key ring that is not persisted."
+description: "An EF Core entity or a SQL record keeps a secret in a ProtectedValue property, stored as a text column that only ever holds a payload; the application protects and unprotects it through IColumnProtector with a purpose bound to the column and the row; Elarion.DataProtection implements it over the Data Protection key ring secret settings use; a host refuses to start without a protector, or outside Development with a key ring that is not persisted, or that is persisted anywhere but the file system without being encrypted at rest."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-13T14:00:00Z }
 status: stable
 ---
@@ -9,8 +9,10 @@ status: stable
 
 A new feature. Secret settings are protected at rest today (the published [settings](../docs/concepts/settings.mdx#secrets)
 page); a column of an entity or a SQL record is not. The decision and its rejected alternatives are in
-[ADR-0206](../docs/decisions/0206-a-protected-column-holds-a-protected-value-the-application-protects.md). How it is
-built is in the [plan](0056-protected-columns.plan.md).
+[ADR-0206](../docs/decisions/0206-a-protected-column-holds-a-protected-value-the-application-protects.md), and that
+on how the key ring rests in
+[ADR-0227](../docs/decisions/0227-a-key-ring-outside-the-file-system-is-encrypted-at-rest.md). How it is built is in
+the [plan](0056-protected-columns.plan.md).
 
 ## Intent
 
@@ -21,7 +23,8 @@ and on the SQL tier alike, only ever holds a payload encrypted with the applicat
 secret settings already use. The application turns a plaintext into a `ProtectedValue` and back through
 `IColumnProtector`, with a purpose that binds the payload to its column and row, so decryption happens only where the
 plaintext is used. There is no unprotected fallback: a host whose composed modules use the protector and that has none
-refuses to start, and so does a host outside Development whose key ring would be lost with the machine.
+refuses to start, and so does a host outside Development whose key ring would be lost with the machine, or would rest
+in the clear in a store such as the database the protected columns are in.
 
 ## User scenarios
 
@@ -63,8 +66,14 @@ A `[SqlRecord]` `Upstream` with `[SqlKey] Guid Id` and `ProtectedValue? Secret`,
   starts, then the protector is registered and the host starts.
 - Given a host in the Production environment that references `Elarion.DataProtection` and configures no key repository
   for Data Protection, when it starts, then it refuses with a sentence saying how to persist the key ring.
-- Given the same host with `PersistKeysToFileSystem(…)` (or any other `PersistKeysTo…`), or in the Development
-  environment, when it starts, then it starts.
+- Given the same host with `PersistKeysToFileSystem(…)`, or in the Development environment, when it starts, then it
+  starts.
+- Given a host in the Production environment whose key repository is not the file system (a database, as
+  `PersistKeysToDbContext` sets) and that configures no key encryptor, or `NullXmlEncryptor`, when it starts, then it
+  refuses with a sentence saying how to encrypt the key ring.
+- Given the same host with `ProtectKeysWithCertificate(…)` (or any other `ProtectKeysWith…`), when it starts, then it
+  starts, and a value it protects unprotects to its plaintext; in the Development environment it starts without an
+  encryptor.
 
 ### Bind a payload to its purpose (P2)
 
@@ -119,16 +128,19 @@ A `[SqlRecord]` `Upstream` with `[SqlKey] Guid Id` and `ProtectedValue? Secret`,
 - **FR-016**: Outside the Development environment, a host with the Data Protection protector and no configured Data
   Protection key repository MUST refuse to start, with a message naming how to persist the key ring.
 - **FR-017**: There MUST NOT be an option that stores a plaintext in a protected column or skips the start checks of
-  FR-014 and FR-016.
+  FR-014, FR-016 and FR-019.
 - **FR-018**: The published documentation SHOULD show a purpose made of the column and the row's key.
+- **FR-019**: Outside the Development environment, a host with the Data Protection protector whose key repository is
+  not the file system and that has no key encryptor configured (`NullXmlEncryptor` counts as none) MUST refuse to
+  start, with a message naming how to encrypt the key ring.
 
 ## Success criteria
 
 - **SC-001**: A module that keeps a credential per row adds a protected column with one property and two calls, on
   either tier, and writes no encryption code of its own.
 - **SC-002**: No test or scenario can make a protected column hold a plaintext through the framework's API.
-- **SC-003**: A host that cannot protect, or would lose its keys, is refused at start with one sentence, never at the
-  first request.
+- **SC-003**: A host that cannot protect, would lose its keys, or would keep them in the clear beside the columns
+  they open, is refused at start with one sentence, never at the first request.
 - **SC-004**: Several hosts in one process each use their own key ring.
 
 ## Out of scope
@@ -141,12 +153,16 @@ A `[SqlRecord]` `Upstream` with `[SqlKey] Guid Id` and `ProtectedValue? Secret`,
 - A `ProtectedValue` on the wire (a request, a response, an event).
 - Payloads other than text (bytes, a typed value as JSON).
 - A key per tenant, and protectors other than Data Protection (a KMS or a vault implements `IColumnProtector`).
-- Moving secret settings onto `IColumnProtector`, and the key-ring check of FR-016 for secret settings.
+- Moving secret settings onto `IColumnProtector`, and the key-ring checks of FR-016 and FR-019 for secret settings.
+- Finding keys that were stored in the clear before an encryptor was configured, and protecting again what they
+  protected.
 
 ## Decisions
 
 - [ADR-0206](../docs/decisions/0206-a-protected-column-holds-a-protected-value-the-application-protects.md): a protected
   column holds a protected value the application protects (this spec).
+- [ADR-0227](../docs/decisions/0227-a-key-ring-outside-the-file-system-is-encrypted-at-rest.md): a key ring outside
+  the file system is encrypted at rest (FR-019).
 - [ADR-0078](../docs/decisions/0078-settings-definitions-and-effective-value-resolver.md): secret settings, the
   protection this one follows.
 - [ADR-0152](../docs/decisions/0152-one-composition-entry-and-generation-on-reference.md): a capability a composed module

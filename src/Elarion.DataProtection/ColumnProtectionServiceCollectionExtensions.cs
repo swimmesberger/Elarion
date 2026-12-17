@@ -18,7 +18,10 @@ public static class ColumnProtectionServiceCollectionExtensions {
     /// This calls <c>AddDataProtection()</c>, which keeps what the application configured. Configure key persistence
     /// and sharing yourself (<c>AddDataProtection().PersistKeysToDbContext&lt;T&gt;()</c> or another
     /// <c>PersistKeysTo…</c>): outside Development the host refuses to start without it, because the fallback key ring
-    /// is local to the machine, or in memory in a container, and protected columns are lost with it.
+    /// is local to the machine, or in memory in a container, and protected columns are lost with it. A key ring kept
+    /// anywhere but the file system must also be encrypted at rest (<c>ProtectKeysWithCertificate</c> or another
+    /// <c>ProtectKeysWith…</c>), or the host refuses to start: keys that rest in the database in the clear are read by
+    /// whoever reads the protected columns.
     /// </remarks>
     public static IServiceCollection AddElarionColumnProtection(this IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(services);

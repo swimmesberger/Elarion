@@ -13,6 +13,8 @@ status: stable
   behind a seam, fail closed), [ADR-0144](0144-mapped-types-are-generated-conversions.md) (the SQL tier's mapped
   types), [ADR-0152](0152-one-composition-entry-and-generation-on-reference.md) (capabilities a composed module uses refuse a host
   without their provider), [spec 0056](../../specs/0056-protected-columns.md)
+- Amended by: [ADR-0227](0227-a-key-ring-outside-the-file-system-is-encrypted-at-rest.md) (decision 7: a key ring
+  persisted anywhere but the file system must also be encrypted at rest)
 
 ## Context
 

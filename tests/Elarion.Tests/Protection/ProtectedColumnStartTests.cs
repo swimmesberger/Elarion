@@ -1,9 +1,15 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Xml.Linq;
 using AwesomeAssertions;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Protection;
 using Elarion.DataProtection;
 using Elarion.Hosting;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.DataProtection.Repositories;
+using Microsoft.AspNetCore.DataProtection.XmlEncryption;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Xunit;
@@ -13,8 +19,9 @@ namespace Elarion.Tests.Protection;
 /// <summary>
 /// Spec 0056, "Refuse a host that cannot protect": the composition refuses a host whose composed module injects
 /// <see cref="IColumnProtector"/> without one, the package's defaults register it, and outside Development a key ring
-/// that is not persisted refuses the start. The tests hand the composition what a module's generated registration
-/// records, and call the package defaults the generated composition calls.
+/// that is not persisted, or that rests in a store other than the file system without an encryptor, refuses the start.
+/// The tests hand the composition what a module's generated registration records, and call the package defaults the
+/// generated composition calls.
 /// </summary>
 public sealed class ProtectedColumnStartTests : IDisposable {
     private readonly DirectoryInfo _keyRing = Directory.CreateTempSubdirectory("elarion-column-start-keys-");
@@ -77,6 +84,75 @@ public sealed class ProtectedColumnStartTests : IDisposable {
     }
 
     [Fact]
+    public async Task OutsideDevelopment_AKeyRingInAStore_WithoutAnEncryptor_RefusesToStart() {
+        var builder = Builder(Environments.Production);
+        PersistKeysToAStore(builder.Services);
+        Compose(builder, elarion => {
+            UseProtectedColumns(elarion);
+            DataProtectionPackageDefaults.Register(elarion);
+        });
+
+        using var host = builder.Build();
+        var act = () => host.StartAsync(Ct);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).WithMessage(
+            "*Protected columns need a Data Protection key ring that is encrypted at rest outside Development*"
+            + "ProtectKeysWith*");
+    }
+
+    [Fact]
+    public async Task OutsideDevelopment_AKeyRingInAStore_WithTheNullEncryptor_RefusesToStart() {
+        var builder = Builder(Environments.Production);
+        PersistKeysToAStore(builder.Services);
+        builder.Services.Configure<KeyManagementOptions>(static options => options.XmlEncryptor = new NullXmlEncryptor());
+        Compose(builder, elarion => {
+            UseProtectedColumns(elarion);
+            DataProtectionPackageDefaults.Register(elarion);
+        });
+
+        using var host = builder.Build();
+        var act = () => host.StartAsync(Ct);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*key ring that is encrypted at rest*");
+    }
+
+    [Fact]
+    public async Task OutsideDevelopment_AKeyRingInAStore_WithAnEncryptor_Starts_AndProtects() {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest("CN=elarion-tests", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+
+        var builder = Builder(Environments.Production);
+        PersistKeysToAStore(builder.Services).ProtectKeysWithCertificate(certificate);
+        Compose(builder, elarion => {
+            UseProtectedColumns(elarion);
+            DataProtectionPackageDefaults.Register(elarion);
+        });
+
+        using var host = builder.Build();
+        await host.StartAsync(Ct);
+
+        var protector = host.Services.GetRequiredService<IColumnProtector>();
+        protector.Unprotect("upstreams.secret/1", protector.Protect("upstreams.secret/1", "sk-live-123")).Plaintext
+            .Should().Be("sk-live-123");
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task InDevelopment_AKeyRingInAStore_WithoutAnEncryptor_Starts() {
+        var builder = Builder(Environments.Development);
+        PersistKeysToAStore(builder.Services);
+        Compose(builder, elarion => {
+            UseProtectedColumns(elarion);
+            DataProtectionPackageDefaults.Register(elarion);
+        });
+
+        using var host = builder.Build();
+        await host.StartAsync(Ct);
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
     public async Task AProtectorTheHostRegistered_IsCheckedToo() {
         var builder = Builder(Environments.Production);
         builder.Services.AddElarionColumnProtection();
@@ -128,11 +204,32 @@ public sealed class ProtectedColumnStartTests : IDisposable {
             services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
     }
 
+    // A key ring persisted anywhere but the file system, as PersistKeysToDbContext does.
+    private static IDataProtectionBuilder PersistKeysToAStore(IServiceCollection services) {
+        services.Configure<KeyManagementOptions>(static options => options.XmlRepository = new StoreKeyRing());
+        return services.AddDataProtection();
+    }
+
     // What a module's generated registration records for a type that injects the protector.
     private static void UseProtectedColumns(IElarionBuilder elarion) {
         elarion.Services.AddSingleton(new ElarionCapabilityUse {
             Capability = ElarionCapability.ProtectedColumns, Module = "AiGateway", Handler = "UpstreamSecrets"
         });
+    }
+
+    private sealed class StoreKeyRing : IXmlRepository {
+        private readonly Lock _gate = new();
+        private readonly List<XElement> _elements = [];
+
+        public IReadOnlyCollection<XElement> GetAllElements() {
+            lock (_gate)
+                return [.. _elements.Select(static element => new XElement(element))];
+        }
+
+        public void StoreElement(XElement element, string friendlyName) {
+            lock (_gate)
+                _elements.Add(new XElement(element));
+        }
     }
 
     private sealed class OtherProtector : IColumnProtector {
