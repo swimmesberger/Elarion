@@ -119,8 +119,8 @@ public sealed partial class HandlerRegistrationGenerator {
         Compilation compilation,
         EquatableArray<HandlerDecoratorDiscovery.Declaration> decoratorDeclarations,
         bool isHost,
-        IReadOnlyList<string> moduleAuditDefaults,
-        bool assemblyAuditDefault,
+        IReadOnlyList<(string Namespace, bool Reads)> moduleAuditDefaults,
+        bool? assemblyAuditDefault,
         EquatableArray<ModuleScanner.Module> modules,
         HashSet<string>? variantContracts,
         HashSet<string>? noRetryPolicies,
@@ -940,17 +940,18 @@ public sealed partial class HandlerRegistrationGenerator {
 
     // Decides whether the audit decorators attach (ADR-0045). Attachment is a compile-time presence decision
     // like authorization: an explicit [Auditable] (unless Enabled = false), or [ElarionAuditDefaults] at
-    // module/assembly scope — under which every ICommand handler is audited (queries and event consumers stay
-    // explicit-only; a consumer runs on a delivery scope with no caller, so default-driven attachment would
-    // only produce actor-less noise). No IResultFailureFactory guard is needed: the decorators never
+    // module/assembly scope — under which every ICommand handler is audited, and with Reads = true every other
+    // handler a caller invokes too (ADR-0228: a query, and a request that is neither a command nor a query). An
+    // event consumer stays explicit-only: it runs on a delivery scope with no caller, so default-driven attachment
+    // would only produce actor-less noise. No IResultFailureFactory guard is needed: the decorators never
     // short-circuit, they only observe. Attachment is additionally soft at runtime (no IAuditTrail => no-op),
     // so no diagnostic fires for a missing sink.
     private static AuditInfo? ParseAudit(
         INamedTypeSymbol classSymbol,
         ITypeSymbol requestType,
         Compilation compilation,
-        IReadOnlyList<string> moduleAuditDefaults,
-        bool assemblyAuditDefault,
+        IReadOnlyList<(string Namespace, bool Reads)> moduleAuditDefaults,
+        bool? assemblyAuditDefault,
         bool isEventConsumer,
         string operationName,
         string? moduleName) {
@@ -970,8 +971,10 @@ public sealed partial class HandlerRegistrationGenerator {
         }
         else {
             if (isEventConsumer ||
-                !RequestImplementsMarker(requestType, compilation, CommandMarkerMetadataName) ||
-                !ResolveAuditDefault(classSymbol, moduleAuditDefaults, assemblyAuditDefault))
+                ResolveAuditDefault(classSymbol, moduleAuditDefaults, assemblyAuditDefault) is not { } reads)
+                return null;
+
+            if (!reads && !RequestImplementsMarker(requestType, compilation, CommandMarkerMetadataName))
                 return null;
         }
 
@@ -980,28 +983,37 @@ public sealed partial class HandlerRegistrationGenerator {
         return new AuditInfo(operationName, moduleName);
     }
 
-    private static bool ResolveAuditDefault(
+    // The audit default in scope of a handler: null when neither the assembly nor a module it belongs to declares
+    // one, otherwise whether read access is covered too. Reads are covered where any declaration in scope says so,
+    // so a module cannot quietly drop what its assembly audits; a handler opts out with [Auditable(Enabled = false)].
+    private static bool? ResolveAuditDefault(
         INamedTypeSymbol classSymbol,
-        IReadOnlyList<string> moduleAuditDefaults,
-        bool assemblyAuditDefault) {
-        if (assemblyAuditDefault)
+        IReadOnlyList<(string Namespace, bool Reads)> moduleAuditDefaults,
+        bool? assemblyAuditDefault) {
+        if (assemblyAuditDefault is true)
             return true;
 
+        var resolved = assemblyAuditDefault;
         var handlerNamespace = classSymbol.ContainingNamespace?.ToDisplayString() ?? "";
-        foreach (var moduleNamespace in moduleAuditDefaults)
-            if (IsNamespaceInScope(handlerNamespace, moduleNamespace))
+        foreach (var (moduleNamespace, reads) in moduleAuditDefaults) {
+            if (!IsNamespaceInScope(handlerNamespace, moduleNamespace))
+                continue;
+
+            if (reads)
                 return true;
 
-        return false;
+            resolved = false;
+        }
+
+        return resolved;
     }
 
-    private static bool ResolveAssemblyAuditDefault(Compilation compilation) {
+    private static bool? ResolveAssemblyAuditDefault(Compilation compilation) {
         var defaultsAttr = compilation.GetTypeByMetadataName(AuditDefaultsAttributeMetadataName);
         if (defaultsAttr is null)
-            return false;
+            return null;
 
-        return compilation.Assembly.GetAttributes()
-            .Any(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, defaultsAttr));
+        return ReadAuditDefault(compilation.Assembly.GetAttributes(), defaultsAttr);
     }
 
     internal static bool ResponseSupportsFailure(ITypeSymbol responseType, Compilation compilation) {

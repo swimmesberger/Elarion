@@ -278,13 +278,21 @@ builder.Services.AddElarionSettingsDataProtection();   // Elarion.Settings.DataP
   the EF row — not a prefix inside the value. Add the column to an existing table with a migration.
 - **Fail closed:** a secret definition with no `ISettingValueProtector` registered fails host startup. There is
   no unprotected fallback; development hosts use Data Protection's default key ring.
+- **The key ring is checked at start.** Outside Development, a host that protects its settings with Data Protection
+  refuses to start when the key ring is not persisted (`PersistKeysToFileSystem` or another `PersistKeysTo…`), and
+  when it is persisted anywhere but the file system without an encryptor (`ProtectKeysWithCertificate` or another
+  `ProtectKeysWith…`). There is no switch. A host with a protector of its own is not checked.
 - `DescribeAsync` never returns a secret's value, and secrets are never projected into `IConfiguration` (it is
   routinely bound, logged and dumped). Read secrets through `ISettingsManager`, or bind one onto options (below).
 - `ISettingReprotector.ReprotectAsync(scope, prefix?)` converges legacy plaintext, rotated keys and older
   schemes; it is idempotent and version-guarded. `AddElarionSettingsDataProtection` also runs it once at start
   for the global scope (`ReprotectOnStartup`).
 - Persist and share the Data Protection key ring in production; a lost key ring makes protected settings
-  unrecoverable.
+  unrecoverable. A key ring kept in the database needs `ProtectKeysWith…` as well, or its keys rest in the clear
+  beside the secrets they protect ([where the key ring
+  rests](/docs/capabilities/protected-columns#where-the-key-ring-rests)). The check reads the configuration, not the
+  stored keys: a key written before the encryptor was set stays in the clear until you make a new key, protect the
+  secrets again (`ISettingReprotector`) and remove the old one.
 - A secret that belongs to a row rather than to a scope (an API key per upstream, a token per user) is a
   [protected column](/docs/capabilities/protected-columns): the same key ring, under a purpose of its own.
 

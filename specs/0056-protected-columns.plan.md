@@ -90,6 +90,12 @@ How [spec 0056](0056-protected-columns.md) is built. The decision is
   otherwise the gap "Protected columns need a persisted Data Protection key ring: call PersistKeysToDbContext,
   PersistKeysToFileSystem or another PersistKeysTo… on AddDataProtection()". Every `PersistKeysTo…` sets
   `XmlRepository`. FR-016.
+- The same check, second gap (ADR-0227): when `XmlRepository` is set and is not `FileSystemXmlRepository`,
+  `XmlEncryptor` must be set and not `NullXmlEncryptor`; otherwise the gap "Protected columns need a Data Protection
+  key ring that is encrypted at rest outside Development, unless it is kept on the file system: call
+  ProtectKeysWithCertificate or another ProtectKeysWith…". Every `ProtectKeysWith…` sets `XmlEncryptor`; with a
+  repository set and no encryptor, Data Protection writes the keys in the clear. An allow-list of the one repository
+  type the package can name, so `Elarion.DataProtection` needs no reference to the EF Core repository. FR-019.
 
 ## Documentation
 
@@ -109,7 +115,7 @@ How [spec 0056](0056-protected-columns.md) is built. The decision is
 | --- | --- |
 | Keep a credential in an EF Core entity | `Protection/ProtectedColumnEfTests` on SQLite in memory and on PostgreSQL (the existing Testcontainers fixture): round-trip, raw column ≠ and not containing plaintext, two protections differ, model maps `Secret` to text with no app configuration, change tracking on reassign |
 | Keep a credential in a SQL record | `Protection/ProtectedColumnSqlTests` on SQLite and PostgreSQL: insert/find, raw text, `Set`, `InsertManyAsync`, `CopyInAsync` (PostgreSQL), null, hand-written bind |
-| Refuse a host that cannot protect | `Protection/ProtectedColumnStartTests`: composition gap naming module and type; package defaults register it; Production without repository refuses; `PersistKeysToFileSystem` and Development start |
+| Refuse a host that cannot protect | `Protection/ProtectedColumnStartTests`: composition gap naming module and type; package defaults register it; Production without repository refuses; `PersistKeysToFileSystem` and Development start; Production with a repository that is not the file system refuses without an encryptor and with `NullXmlEncryptor`, starts and round-trips with `ProtectKeysWithCertificate`, and starts in Development |
 | Bind a payload to its purpose | `Protection/DataProtectionColumnProtectorTests`: other purpose, altered payload, never-protected text, `FromStored` refusing plaintext, settings payload not readable as column; messages contain neither payload nor plaintext |
 | Rotate the key | same class, with a key manager over an in-memory `IXmlRepository`: retired key, revoked key, other key ring |
 | Generators | `Generators/…`: EF generator emits the conversion for declared and inherited properties and skips other types; SQL generator maps `ProtectedValue` (mapper, `Set`, registration) and refuses it as a key; module registration records the capability use |
