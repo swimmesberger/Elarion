@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>ASP.NET Core Data Protection implementation of Elarion's protected columns: IColumnProtector encrypts a ProtectedValue at rest, bound to a purpose, on the key ring secret settings use. Registered by the composition entry when a composed module uses protected columns; refuses a host whose key ring is not persisted outside Development.</Description>
+    <Description>ASP.NET Core Data Protection implementation of Elarion's protected columns: IColumnProtector encrypts a ProtectedValue at rest, bound to a purpose, on the key ring secret settings use. Registered by the composition entry when a composed module uses protected columns; outside Development, refuses a host whose key ring is not persisted, or is persisted off the file system without being encrypted at rest.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 

@@ -284,7 +284,9 @@ builder.Services.AddElarionSettingsDataProtection();   // Elarion.Settings.DataP
   schemes; it is idempotent and version-guarded. `AddElarionSettingsDataProtection` also runs it once at start
   for the global scope (`ReprotectOnStartup`).
 - Persist and share the Data Protection key ring in production; a lost key ring makes protected settings
-  unrecoverable.
+  unrecoverable. A key ring kept in the database needs `ProtectKeysWith…` as well, or its keys rest in the clear
+  beside the secrets they protect ([where the key ring
+  rests](/docs/capabilities/protected-columns#where-the-key-ring-rests)).
 - A secret that belongs to a row rather than to a scope (an API key per upstream, a token per user) is a
   [protected column](/docs/capabilities/protected-columns): the same key ring, under a purpose of its own.
 
