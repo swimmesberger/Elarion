@@ -116,6 +116,8 @@ Given a host whose own authentication adds `elarion:permission-ceiling` claims t
 - FR-011: A caller with a ceiling MUST be refused with `403` by an operation that requires no permission, unless the
   operation is `[AllowAnonymous]`.
 - FR-012: The API token scheme MUST add one `elarion:permission-ceiling` claim for each name in the token's scope.
+- FR-013: The API token scheme MUST describe itself for the OpenAPI document (ADR-0238) as HTTP bearer, without a
+  format, so a route it authenticates lists it.
 
 ## Success criteria
 
@@ -126,8 +128,8 @@ Given a host whose own authentication adds `elarion:permission-ceiling` claims t
 
 - OAuth: authorization codes, refresh tokens, clients that request scopes. A host that maps an OAuth token's scopes
   sets the ceiling claims itself.
-- Describing the `ElarionApiToken` scheme in the OpenAPI document. ADR-0238's security description is on a branch of
-  its own.
+- Leaving the scheme out of the OpenAPI requirement of an operation that requires no permission (FR-011). The
+  requirement says which schemes authenticate a route, not what a caller of each may do there, as for roles.
 - A management UI or handlers for tokens. Management stays the application's.
 - Rate limits per token.
 - A maximum lifetime the host enforces.

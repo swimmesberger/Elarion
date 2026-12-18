@@ -115,6 +115,10 @@ public static class AppPasswordAuthenticationExtensions {
             .Configure(options => options.Realm = ApiTokenAuthenticationDefaults.Realm)
             .PostConfigure(options => ForwardWithoutCredential(options, ApiTokenAuthenticationHandler.HasCredential))
             .ValidateOnStart();
+        // How a client sends it, for the OpenAPI document (ADR-0238): an opaque token over Bearer.
+        builder.Services.AddSingleton(AuthenticationSchemeDescription.Bearer(authenticationScheme) with {
+            Description = "An API token: an app password with the api scope, sent as a bearer token."
+        });
         return builder.AddScheme<AppPasswordAuthenticationOptions, ApiTokenAuthenticationHandler>(
             authenticationScheme, ApiTokenAuthenticationDefaults.DisplayName, configure);
     }

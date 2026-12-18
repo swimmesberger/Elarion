@@ -132,6 +132,28 @@ public sealed partial class SecurityOpenApiTests {
     }
 
     [Fact]
+    public async Task Spec0081_FR013_ApiTokensAreHttpBearer_AndTheBrowsersSchemeStaysOutOfTheDocument() {
+        var (document, warnings) = await DocumentAsync(static builder => builder.Services
+            .AddAuthentication(ApiTokenAuthenticationDefaults.AuthenticationScheme)
+            .AddCookie()
+            .AddElarionApiTokenAuthentication(static options => {
+                options.ForwardWithoutCredentialTo = CookieAuthenticationDefaults.AuthenticationScheme;
+                options.Events.OnCreatePrincipal = static _ => ValueTask.FromResult<ClaimsPrincipal?>(null);
+            }));
+
+        // The default scheme decides the operation wire; the cookie it forwards to is the browser's, not the document's.
+        Security(Operation(document, "/rpc/invoices.read"))
+            .Should().Equal(Alternative(ApiTokenAuthenticationDefaults.AuthenticationScheme));
+        var token = Scheme(document, ApiTokenAuthenticationDefaults.AuthenticationScheme);
+        token.GetProperty("type").GetString().Should().Be("http");
+        token.GetProperty("scheme").GetString().Should().Be("bearer");
+        token.TryGetProperty("bearerFormat", out _).Should().BeFalse("an API token is opaque");
+        document.GetProperty("components").GetProperty("securitySchemes").EnumerateObject()
+            .Select(static scheme => scheme.Name).Should().Equal(ApiTokenAuthenticationDefaults.AuthenticationScheme);
+        warnings.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Spec0075_ASchemeTheFrameworkDoesNotKnow_IsLeftOutWithAWarning() {
         var (document, warnings) = await DocumentAsync(TokenAndApiKey, ApiKeyOrToken);
 

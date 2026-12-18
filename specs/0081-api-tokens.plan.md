@@ -97,6 +97,9 @@ starts from `main`.
   - A missing token: `401` with `WWW-Authenticate: Bearer realm="…"`.
   - A refused token: `401` with `Bearer realm="…", error="invalid_token"`.
   - Forbidden: `403` without a challenge.
+- **The OpenAPI document.** The registration adds `AuthenticationSchemeDescription.Bearer(scheme)` beside the scheme,
+  as the app-password scheme adds HTTP Basic (ADR-0238, FR-013). A test in `SecurityOpenApiTests` reads the document of
+  a host whose default scheme is the API token forwarding to a cookie.
 - **Forwarding.** `AppPasswordAuthenticationOptions.ForwardWithoutCredentialTo` names the scheme that gets every
   request without the scheme's credential, through `ForwardDefaultSelector`, set in a post-configure step unless the
   host set a selector itself (FR-008). Both schemes honor it: no Bearer token for the API token scheme, no Basic

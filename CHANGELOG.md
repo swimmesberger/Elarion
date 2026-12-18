@@ -40,7 +40,8 @@ minor releases may include breaking changes.
   only the `api` scope, answers `401` with `WWW-Authenticate: Bearer`, and with `ForwardWithoutCredentialTo` hands
   every request without a Bearer token to the browser's scheme. The caller holds a permission only when its user holds
   it and the token names it, and reaches only operations that require a permission. The app-password scheme never
-  accepts an API token, and an API token never reaches the DAV routes.
+  accepts an API token, and an API token never reaches the DAV routes. The OpenAPI document lists the scheme as HTTP
+  bearer.
 - **Every app password may expire** (`Elarion.AppPasswords`, spec 0081). `CreateAsync(userId, name, scope,
   new AppPasswordCreateOptions { ExpiresAt = … })`; verification refuses an expired password whatever its scope, the
   listing, the match and the record carry `ExpiresAt`, and creating a password removes the user's expired ones first,

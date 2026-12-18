@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+* **Update**: [ADR-0237](decisions/0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md) and [spec 0081](../specs/0081-api-tokens.md) describe the API token scheme in the OpenAPI document of [ADR-0238](decisions/0238-the-openapi-document-says-how-each-operation-authenticates.md), now that both are on one branch (FR-013)
 * **Update**: [ADR-0111](decisions/0111-caldav.md) is marked amended by [ADR-0237](decisions/0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md); the [plan of spec 0081](../specs/0081-api-tokens.plan.md) now says what was built: `SetContains`, the store seam unchanged, a `CreateAsync` overload, one options type for both schemes
 * **Update**: accepted [ADR-0237](decisions/0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md) and approved [spec 0081](../specs/0081-api-tokens.md); the [glossary](../GLOSSARY.md) entries no longer say proposed
 * **Creation**: [ADR-0237](decisions/0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md), proposed, which amends [ADR-0111](decisions/0111-caldav.md): an API token is an app password with the `api` scope, cut to the permissions it names by a permission ceiling, with an expiry and a Bearer scheme of its own, after feedback asked for personal access tokens and the app passwords lacked the expiry, the Bearer credential and a scope for the operations; [spec 0081](../specs/0081-api-tokens.md) and its plan are drafts, and the [glossary](../GLOSSARY.md) adds API token and permission ceiling

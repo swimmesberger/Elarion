@@ -98,8 +98,9 @@ tier's gates through `ICurrentUser.HoldsPermission`.
 - The app-password table gets a second migration step: `expires_at`, and the wider `scope`.
 - The glossary changes. An app password with the `api` scope signs in to the application itself; the new terms are
   **API token** and **Permission ceiling**.
-- The OpenAPI document does not yet describe the `ElarionApiToken` scheme. The security description of ADR-0238 is on
-  a branch of its own, and the scheme adds its description record when both meet.
+- The scheme registers its description record for the OpenAPI document (ADR-0238): HTTP bearer, opaque. The requirement
+  of an operation that requires no permission still lists it, though a token is refused there: the requirement says
+  which schemes authenticate a route, not what each caller may do, as it lists no roles.
 
 ## Rejected alternatives
 
