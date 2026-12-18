@@ -60,6 +60,20 @@ public sealed record JobDescriptor {
     public Func<object, string>? Key { get; init; }
 
     /// <summary>
+    /// The scope of the job's <see cref="JobKeyAttribute"/> when it names a member: what the key of a value given to
+    /// <see cref="IJobs.FindWaitingAsync{TCommand}(string, CancellationToken)"/> and
+    /// <see cref="IJobs.CancelWaitingAsync{TCommand}(string, CancellationToken)"/> is made of, with
+    /// <see cref="KeyValueType"/>. <see langword="null"/> without a key, or with a constant one.
+    /// </summary>
+    public string? KeyScope { get; init; }
+
+    /// <summary>
+    /// The type of the key value those calls take: <see cref="string"/>, <see cref="Guid"/>, or <see cref="long"/> for a
+    /// member of an integral type or an enum. <see langword="null"/> without a key, or with a constant one.
+    /// </summary>
+    public Type? KeyValueType { get; init; }
+
+    /// <summary>
     /// The command that replaces a waiting command and the next one, from <see cref="IMergeableJob{TSelf}.Merge"/>, for a
     /// job under <see cref="WhenWaiting.Merge"/>; <see langword="null"/> for every other job.
     /// </summary>

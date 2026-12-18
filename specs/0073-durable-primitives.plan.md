@@ -28,6 +28,20 @@ The job is written after its key, and a merge or a kept job has another id than 
 checked at the end of the transaction (`DEFERRABLE INITIALLY DEFERRED`) and `job_id` is set by a second statement in that
 case. The purge of ended jobs takes the keys with it.
 
+**Decided while building it.**
+
+- An enqueue without a once-key sends the statements it sent before; a test counts them. A new key costs one
+  statement more. A repeated key is one statement on PostgreSQL, which inserts and reads the existing key in one
+  `WITH`, and two on SQLite.
+- The names of a job are written in one order on every node, so an old and a new node wait for each other at the same
+  row and never in a circle.
+- Outside a unit of work an enqueue with a key opens a transaction of its own, because the reference is checked at the
+  commit.
+- When the purge deletes a key's job between the two statements of an enqueue, the enqueue throws and says to enqueue
+  again. It does not retry by itself.
+- SQLite has the same deferred reference, and a trigger that deletes the keys of a deleted job, because a connection
+  string can switch foreign keys off there. With them off, nothing checks the reference at the commit.
+
 ## The waiting job (FR-006 to FR-009)
 
 Overloads take the key as `string`, `Guid` or `long`, and none for a job without `[JobKey]`. `ELJOB012` is an analyzer
@@ -38,6 +52,20 @@ beside `ELJOB004`.
 - Finding takes **no row lock**. `SingleWaitingAsync` does, so it cannot be used: a page would wait for a command, and the
   claim would skip the job the page reads.
 - When cancelling changes no row, a second read tells *running* from *none*.
+
+**Decided while building it.**
+
+- There is no overload without a key. A job without a `[JobKey]` on a member, or with a constant one, is rejected by
+  `ELJOB012` and at run time: its waiting job is cancelled by the id the enqueue answered. A keyless overload can
+  follow when a case needs it.
+- Both calls compare the label an enqueue in the same scope would write. In no tenant and in the system scope that is
+  the job of no tenant, unlike `GetAsync`, which sees every job there. A cancel that saw all tenants would cancel one
+  job per tenant.
+- The descriptor carries `KeyScope` and `KeyValueType`, which the generator emits, so the check at run time and the
+  key's text need no reflection. A number or an enum takes the `long` overload.
+- `FindWaitingAsync` answers the job that is due first. While an old and a new node have each left a waiting job
+  under their name, `CancelWaitingAsync` cancels both.
+- `ELJOB012` also covers a command whose handler has no `[Job]`.
 
 ## Waking up (FR-010 to FR-013)
 

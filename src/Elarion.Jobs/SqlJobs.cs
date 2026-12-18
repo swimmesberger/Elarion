@@ -26,6 +26,20 @@ namespace Elarion.Jobs;
 /// opens a transaction of its own for that.
 /// </para>
 /// <para>
+/// An enqueue with a once-key (spec 0073) first inserts the key's rows into <c>elarion_job_once</c>, one per name of the
+/// job, <c>ON CONFLICT DO NOTHING</c>; when one of them was there it answers that row's job and writes nothing else. On
+/// PostgreSQL that is one statement, which reads the existing key in the same round trip; a key that a concurrent
+/// enqueue committed while this one waited at the primary key is read by a second. When a rule gives another job than the
+/// new row, a statement more points the keys at it. Outside a unit of work the key and the job are written in a
+/// transaction of their own, because the key's reference to the job is checked when it commits.
+/// </para>
+/// <para>
+/// The waiting job of a key is found and cancelled over the unique index of waiting rows, under the job's name and its
+/// former ones, in the caller's label: the job an enqueue in the same scope would keep, replace or merge into. Finding
+/// takes no row lock, so it never waits for a command that holds the row, and the claim never skips a job because a
+/// page reads it.
+/// </para>
+/// <para>
 /// The node's own worker is woken after the commit; an enqueue on another node is found by its next poll.
 /// </para>
 /// <para>
@@ -55,6 +69,11 @@ internal sealed class SqlJobs(
         CancellationToken ct = default) where TCommand : class, ICommand {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(options);
+        if (options.OnceKey is { Length: 0 })
+            throw new ArgumentException(
+                "A once-key is not empty: name what makes the enqueue unique (an event's id), or leave JobOptions.OnceKey "
+                + "null to enqueue every time.", nameof(options));
+
         if (options is { DueAt: not null, Delay: not null })
             throw new ArgumentException(
                 "A job is due at a time or after a delay, not both: set JobOptions.DueAt or JobOptions.Delay.",
@@ -67,6 +86,12 @@ internal sealed class SqlJobs(
             services.GetService(typeof(ICurrentUser)) is ICurrentUser { IsAuthenticated: true } user ? user.UserId : null,
             // The run enters the tenant of the enqueue; one of the system scope or of no tenant names none (ADR-0190).
             CallerTenant());
+
+        if (options.OnceKey is { } onceKey) {
+            var once = await EnqueueOnceAsync(row, descriptor, command, onceKey, ct).ConfigureAwait(false);
+            if (once.Outcome != EnqueueOutcome.AlreadyEnqueued) WakeAfterCommit();
+            return once;
+        }
 
         var enqueued = descriptor.WhenWaiting switch {
             WhenWaiting.Keep or WhenWaiting.Replace => await UpsertAsync(row, descriptor, ct).ConfigureAwait(false),
@@ -159,6 +184,131 @@ internal sealed class SqlJobs(
         return JobRetryOutcome.Waiting;
     }
 
+    /// <inheritdoc />
+    public ValueTask<JobInfo?> FindWaitingAsync<TCommand>(string key, CancellationToken ct = default)
+        where TCommand : class, ICommand {
+        ArgumentNullException.ThrowIfNull(key);
+        return FindWaitingAsync(WaitingKey<TCommand>(typeof(string), key), ct);
+    }
+
+    /// <inheritdoc />
+    public ValueTask<JobInfo?> FindWaitingAsync<TCommand>(Guid key, CancellationToken ct = default)
+        where TCommand : class, ICommand {
+        return FindWaitingAsync(WaitingKey<TCommand>(typeof(Guid), ExclusiveLocks.Key(key)), ct);
+    }
+
+    /// <inheritdoc />
+    public ValueTask<JobInfo?> FindWaitingAsync<TCommand>(long key, CancellationToken ct = default)
+        where TCommand : class, ICommand {
+        return FindWaitingAsync(WaitingKey<TCommand>(typeof(long), ExclusiveLocks.Key(key)), ct);
+    }
+
+    /// <inheritdoc />
+    public ValueTask<CancelWaitingOutcome> CancelWaitingAsync<TCommand>(string key, CancellationToken ct = default)
+        where TCommand : class, ICommand {
+        ArgumentNullException.ThrowIfNull(key);
+        return CancelWaitingAsync(WaitingKey<TCommand>(typeof(string), key), ct);
+    }
+
+    /// <inheritdoc />
+    public ValueTask<CancelWaitingOutcome> CancelWaitingAsync<TCommand>(Guid key, CancellationToken ct = default)
+        where TCommand : class, ICommand {
+        return CancelWaitingAsync(WaitingKey<TCommand>(typeof(Guid), ExclusiveLocks.Key(key)), ct);
+    }
+
+    /// <inheritdoc />
+    public ValueTask<CancelWaitingOutcome> CancelWaitingAsync<TCommand>(long key, CancellationToken ct = default)
+        where TCommand : class, ICommand {
+        return CancelWaitingAsync(WaitingKey<TCommand>(typeof(long), ExclusiveLocks.Key(key)), ct);
+    }
+
+    // The job and the stored key of a waiting job of TCommand: the check the build makes (ELJOB012), for a call it could
+    // not judge, and the key's text as the job's generated key code writes it (scope:value).
+    private (JobDescriptor Descriptor, string Key) WaitingKey<TCommand>(Type valueType, string value)
+        where TCommand : class, ICommand {
+        var descriptor = catalog.For(typeof(TCommand));
+        if (descriptor.WhenWaiting == WhenWaiting.Add)
+            throw new InvalidOperationException(
+                $"The waiting job of the command '{typeof(TCommand).FullName}' cannot be found or cancelled by its key: its "
+                + $"job '{descriptor.Name}' is declared with WhenWaiting.Add, so many of its jobs may wait under one key. "
+                + "Declare WhenWaiting.Keep, Replace or Merge, or cancel a job by the id its enqueue answered.");
+
+        if (descriptor is not { KeyScope: { } scope, KeyValueType: { } keyType })
+            throw new InvalidOperationException(
+                $"The waiting job of the command '{typeof(TCommand).FullName}' cannot be found or cancelled by a key: its "
+                + $"job '{descriptor.Name}' declares no [JobKey] with a member, so no value names its job. Add "
+                + "[JobKey(\"scope\", nameof(Command.Member))] to its handler.");
+
+        if (keyType != valueType)
+            throw new InvalidOperationException(
+                $"The waiting job of the command '{typeof(TCommand).FullName}' is looked for by a key of type "
+                + $"'{valueType.Name}', but the [JobKey] of its job '{descriptor.Name}' is of type '{keyType.Name}'. Pass "
+                + "the value of the command's key member.");
+
+        return (descriptor, scope + ":" + value);
+    }
+
+    // FR-006: a plain read, without a row lock, so it never waits for a command that holds the row, and the claim, which
+    // skips locked rows, never skips the job because a page reads it.
+    private async ValueTask<JobInfo?> FindWaitingAsync((JobDescriptor Descriptor, string Key) waiting,
+        CancellationToken ct) {
+        var row = await session.QueryFirstOrDefaultAsync<JobRow>(
+                $"""
+                 SELECT {JobStatements.Columns} FROM {JobRow.Table}
+                 WHERE {WaitingOf(waiting.Descriptor, waiting.Key, CallerTenant())}
+                 ORDER BY due_on_utc, id
+                 LIMIT 1
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        return row?.ToInfo();
+    }
+
+    // FR-007: one statement in the common case; a second read only when nothing waited, to tell a job that runs from none.
+    // Every waiting job of the key is cancelled: there is one, or, while an old and a new node enqueued at once across a
+    // rename, one per stored name.
+    private async ValueTask<CancelWaitingOutcome> CancelWaitingAsync((JobDescriptor Descriptor, string Key) waiting,
+        CancellationToken ct) {
+        var tenant = CallerTenant();
+        var now = time.GetUtcNow();
+        var cancelled = await session.ExecuteAsync(
+                $"""
+                 UPDATE {JobRow.Table} SET state = {JobStates.Cancelled}, ended_on_utc = {now}
+                 WHERE {WaitingOf(waiting.Descriptor, waiting.Key, tenant)}
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        if (cancelled > 0) {
+            if (JobTelemetry.Ended.Enabled)
+                CountCancelled(waiting.Descriptor.Name, waiting.Descriptor.Queue, cancelled);
+            return CancelWaitingOutcome.Cancelled;
+        }
+
+        var names = JobStatements.NamesOf(waiting.Descriptor, waiting.Descriptor.Name);
+        // Over the unique index of running keys.
+        var running = await session.QueryValueAsync<bool>(
+                $"""
+                 SELECT EXISTS (
+                     SELECT 1 FROM {JobRow.Table}
+                     WHERE job_key = {waiting.Key} AND state = 'running' AND coalesce(tenant_id, '') = {tenant ?? ""}
+                       AND name IN {names})
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        return running ? CancelWaitingOutcome.Running : CancelWaitingOutcome.NotFound;
+    }
+
+    // The waiting job of a key under its job's rule, as the unique index of waiting rows holds it: the caller's label (the
+    // one an enqueue in the same scope writes), the job's name or a former one, and the key (FR-009).
+    private static SqlStatement WaitingOf(JobDescriptor descriptor, string key, string? tenant) {
+        var names = JobStatements.NamesOf(descriptor, descriptor.Name);
+        return new SqlStatement(
+            $"""
+             coalesce(tenant_id, '') = {tenant ?? ""} AND name IN {names} AND coalesce(job_key, '') = {key}
+               AND {JobStatements.WaitingSingle}
+             """);
+    }
+
     // The caller's label (ADR-0224, FR-051): the tenant the scope is in, which an enqueue writes on the job and which
     // limits what a call finds; none in the system scope, in no tenant, or without tenancy.
     private string? CallerTenant() {
@@ -227,6 +377,123 @@ internal sealed class SqlJobs(
                 return new EnqueuedJob { Id = row.Id, Outcome = EnqueueOutcome.Created };
         }
     }
+
+    // Spec 0073, FR-001 to FR-004: the key's rows and the job commit together, in the caller's unit of work or in a
+    // transaction of its own, because the key's reference to the job is checked at the commit.
+    private async Task<EnqueuedJob> EnqueueOnceAsync(JobRow row, JobDescriptor descriptor, object command, string onceKey,
+        CancellationToken ct) {
+        if (session.CurrentTransaction is not null)
+            return await EnqueueOnceAsync(session, row, descriptor, command, onceKey, json.Options, ct).ConfigureAwait(false);
+
+        await using var transaction = await database.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var answer = await EnqueueOnceAsync(transaction, row, descriptor, command, onceKey, json.Options, ct)
+            .ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return answer;
+    }
+
+    private static async Task<EnqueuedJob> EnqueueOnceAsync(ISqlStatementSession on, JobRow row, JobDescriptor descriptor,
+        object command, string onceKey, System.Text.Json.JsonSerializerOptions json, CancellationToken ct) {
+        var tenant = row.TenantId ?? "";
+        // In one order on every node, so two enqueues of a renamed job wait for each other at the first name, never in a
+        // circle; an old node writes only the former name, and the two meet on it.
+        string[] names = [descriptor.Name, .. descriptor.Aliases];
+        Array.Sort(names, StringComparer.Ordinal);
+        if (await ClaimOnceKeyAsync(on, tenant, names, onceKey, row.Id, ct).ConfigureAwait(false) is { } first)
+            return new EnqueuedJob { Id = first, Outcome = EnqueueOutcome.AlreadyEnqueued };
+
+        var enqueued = await EnqueueInTransactionAsync(on, row, descriptor, command, json, ct).ConfigureAwait(false);
+        // Kept for, replaced or merged into a job that waited: the keys point to that job, not to the row never written.
+        if (enqueued.Id != row.Id)
+            await on.ExecuteAsync(
+                    $"""
+                     UPDATE {OnceTable} SET job_id = {enqueued.Id}
+                     WHERE tenant_id = {tenant} AND name IN {names} AND once_key = {onceKey} AND job_id = {row.Id}
+                     """,
+                    ct)
+                .ConfigureAwait(false);
+
+        return enqueued;
+    }
+
+    // Writes the key's rows for the new job, and answers null when they were all new, or the id of the job an earlier
+    // enqueue of the key took. A concurrent enqueue of the key waits at the primary key for the first one's commit, and
+    // takes the key when the first rolls back.
+    private static async Task<Guid?> ClaimOnceKeyAsync(ISqlStatementSession on, string tenant, string[] names,
+        string onceKey, Guid newId, CancellationToken ct) {
+        var rows = SqlStatement.Empty;
+        for (var index = 0; index < names.Length; index++)
+            rows += new SqlStatement(
+                $"{(index == 0 ? SqlStatement.Empty : Comma)}({tenant}, {names[index]}, {onceKey}, {newId})");
+
+        Guid? first;
+        bool someInserted;
+        if (await JobStatements.ProviderOfAsync(on, ct).ConfigureAwait(false) == StoreProvider.PostgreSql) {
+            // One round trip for a new and for a repeated key: the read sees the rows that were there when the statement
+            // began, never its own. Guid.Empty: a row that another enqueue committed while this one waited at it, or a
+            // key that only some names had (across a rename), which the statements below finish.
+            var answer = await on.QueryValueAsync<Guid>(
+                    $"""
+                     WITH inserted AS (
+                         INSERT INTO {OnceTable} (tenant_id, name, once_key, job_id) VALUES {rows}
+                         ON CONFLICT DO NOTHING
+                         RETURNING 1),
+                     counted AS (SELECT count(*) AS n FROM inserted)
+                     SELECT CASE
+                         WHEN (SELECT n FROM counted) = {names.Length} THEN {newId}
+                         WHEN (SELECT n FROM counted) = 0 THEN coalesce(
+                             (SELECT job_id FROM {OnceTable}
+                              WHERE tenant_id = {tenant} AND name IN {names} AND once_key = {onceKey}
+                              LIMIT 1), {Guid.Empty})
+                         ELSE {Guid.Empty} END
+                     """,
+                    ct)
+                .ConfigureAwait(false);
+            if (answer == newId) return null;
+
+            first = answer == Guid.Empty ? null : answer;
+            someInserted = first is null;
+        }
+        else {
+            // SQLite has no INSERT in a WITH; it has one writer at a time, so nobody commits the key in between.
+            var inserted = await on.ExecuteAsync(
+                    $"INSERT INTO {OnceTable} (tenant_id, name, once_key, job_id) VALUES {rows} ON CONFLICT DO NOTHING", ct)
+                .ConfigureAwait(false);
+            if (inserted == names.Length) return null;
+
+            first = null;
+            someInserted = inserted > 0;
+        }
+
+        first ??= await on.QueryValueOrDefaultAsync<Guid?>(
+                $"""
+                 SELECT job_id FROM {OnceTable}
+                 WHERE tenant_id = {tenant} AND name IN {names} AND once_key = {onceKey} AND job_id <> {newId}
+                 LIMIT 1
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        if (first is null)
+            // The rows that stood in the way were deleted since: their job was purged in between.
+            throw new InvalidOperationException(
+                $"The once-key '{onceKey}' could not be taken: the job it named was deleted while this enqueue ran. Enqueue "
+                + "again.");
+
+        // Across a rename only some names may have had the key: the rows this enqueue added point to the same job.
+        if (names.Length > 1 && someInserted)
+            await on.ExecuteAsync(
+                    $"""
+                     UPDATE {OnceTable} SET job_id = {first.Value}
+                     WHERE tenant_id = {tenant} AND name IN {names} AND once_key = {onceKey} AND job_id = {newId}
+                     """,
+                    ct)
+                .ConfigureAwait(false);
+
+        return first;
+    }
+
+    private static readonly SqlStatement OnceTable = SqlStatement.Verbatim("elarion_job_once");
+    private static readonly SqlStatement Comma = SqlStatement.Verbatim(", ");
 
     private async Task<EnqueuedJob> InsertAsync(JobRow row, CancellationToken ct) {
         await session.InsertAsync(row, ct).ConfigureAwait(false);
@@ -376,6 +643,25 @@ internal sealed class SqlJobs(
                  {row.DueOnUtc}, 0, 0, 0, NULL, {false}, {row.EnqueuedOnUtc}, NULL, NULL, NULL, {row.TraceParent},
                  {row.EnqueuedBy}, {row.TenantId}, {row.PlannedFor}, {row.ScheduleName})
              """);
+    }
+
+    // FR-048 for a cancel by key: counted under the job's current name and queue, after the commit as CountCancelledAsync.
+    private void CountCancelled(string name, string queue, int count) {
+        void Record() {
+            for (var index = 0; index < count; index++)
+                JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false);
+        }
+
+        if (session.CurrentTransaction is null) {
+            Record();
+            return;
+        }
+
+        if (services.GetService(typeof(IAfterCommit)) is AfterCommitWork afterCommit && afterCommit.OwnFrame() is not null)
+            afterCommit.Enqueue(_ => {
+                Record();
+                return ValueTask.CompletedTask;
+            });
     }
 
     // FR-048: the end of a waiting job is counted once it committed: after the caller's commit, at once without a

@@ -20,7 +20,8 @@ public sealed partial class HandlerRegistrationGenerator {
     private const int MaxJobNameLength = 128;
 
     // A job as the generator emits it: its declared names and rules, the expression that builds the key's text from
-    // `request` (null without [JobKey]), whether its command merges, and whether it runs in a transaction of its own.
+    // `request` (null without [JobKey]), the scope and the value type a key of a value is made of (null without a key
+    // member, spec 0073), whether its command merges, and whether it runs in a transaction of its own.
     internal sealed record JobInfo(
         string Name,
         EquatableArray<string> Aliases,
@@ -29,6 +30,8 @@ public sealed partial class HandlerRegistrationGenerator {
         int WhenWaitingValue,
         int OnInterruptedValue,
         string? KeyExpression,
+        string? KeyScope,
+        string? KeyValueType,
         bool Merges,
         bool RunsInTransaction,
         JobScheduleInfo? Schedule,
@@ -187,8 +190,11 @@ public sealed partial class HandlerRegistrationGenerator {
         }
 
         string? keyExpression = null;
+        string? keyScope = null;
+        string? keyValueType = null;
         if (key is not null) {
-            keyExpression = ParseJobKey(key, classDecl, requestType, handlerFqn, diagnostics);
+            keyExpression = ParseJobKey(key, classDecl, requestType, handlerFqn, diagnostics, out keyScope,
+                out keyValueType);
             valid &= keyExpression is not null;
         }
 
@@ -208,7 +214,8 @@ public sealed partial class HandlerRegistrationGenerator {
             return null;
 
         return new JobInfo(
-            name!, aliases.ToImmutableArray(), queue, retry, whenWaiting, onInterrupted, keyExpression, merges,
+            name!, aliases.ToImmutableArray(), queue, retry, whenWaiting, onInterrupted, keyExpression, keyScope,
+            keyValueType, merges,
             hasTransaction, scheduled, LocationInfo.From(location));
     }
 
@@ -248,13 +255,18 @@ public sealed partial class HandlerRegistrationGenerator {
     }
 
     // [JobKey] reuses the scope and member rules of [Exclusive] (ADR-0156), with at most one member: the expression that
-    // builds the key's text from `request`, or null when the declaration is unusable (ELJOB006).
+    // builds the key's text from `request`, or null when the declaration is unusable (ELJOB006). A member also gives the
+    // scope and the type of the value a waiting job is found by (spec 0073).
     private static string? ParseJobKey(
         AttributeData key,
         ClassDeclarationSyntax classDecl,
         ITypeSymbol requestType,
         string handlerFqn,
-        ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
+        ImmutableArray<DiagnosticInfo>.Builder diagnostics,
+        out string? keyScope,
+        out string? keyValueType) {
+        keyScope = null;
+        keyValueType = null;
         var location = AttributeLocation(key, classDecl);
         var scope = KeyScope(key);
         if (ScopeProblem(scope) is { } problem) {
@@ -288,7 +300,28 @@ public sealed partial class HandlerRegistrationGenerator {
             return null;
         }
 
+        keyScope = scope;
+        keyValueType = WaitingKeyType(memberType);
         return "string.Concat(" + FormatStringLiteral(scope + ":") + ", " + text + ")";
+    }
+
+    /// <summary>
+    /// The type of the value <c>IJobs.FindWaitingAsync</c> and <c>IJobs.CancelWaitingAsync</c> take for a
+    /// <c>[JobKey]</c> member of <paramref name="memberType"/> (spec 0073): <c>string</c>, <c>global::System.Guid</c>, or
+    /// <c>long</c> for an integral type or an enum, whose key is its underlying value; <see langword="null"/> for a type
+    /// that cannot be a key.
+    /// </summary>
+    internal static string? WaitingKeyType(ITypeSymbol memberType) {
+        if (memberType.SpecialType == SpecialType.System_String)
+            return "string";
+
+        if (memberType.ToDisplayString() == "System.Guid")
+            return "global::System.Guid";
+
+        var integral = memberType is INamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType: { } underlying }
+            ? underlying.SpecialType
+            : memberType.SpecialType;
+        return IntegralCast(integral) is null ? null : "long";
     }
 
     private static string KeyScope(AttributeData key) {
@@ -447,6 +480,10 @@ public sealed partial class HandlerRegistrationGenerator {
         // A schedule's job without [JobKey] has its name as its key, so two of its runs never run at once (FR-013).
         else if (job.Schedule is not null)
             sb.AppendLine($"        Key = static _ => {FormatStringLiteral(job.Name)},");
+        if (job.KeyScope is not null && job.KeyValueType is not null) {
+            sb.AppendLine($"        KeyScope = {FormatStringLiteral(job.KeyScope)},");
+            sb.AppendLine($"        KeyValueType = typeof({job.KeyValueType}),");
+        }
         if (job.Merges)
             sb.AppendLine("        Merge = __JobMerge,");
         AppendJobSchedule(sb, handler, job);

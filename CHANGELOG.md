@@ -78,6 +78,21 @@ minor releases may include breaking changes.
     module, and points to `[Schedule]` when the interval is a cron expression.
 
   `[ScheduledJob(Placement = JobPlacement.EveryNode)]` works as before beside it until `[ScheduledJob]` is removed.
+- **Jobs: enqueue once, and find or cancel the waiting job of a key** (`Elarion.Jobs`, `Elarion.Abstractions`,
+  `Elarion.Generators`, ADR-0225, spec 0073).
+  - **Once:** `JobOptions.OnceKey` adds at most one job for the same job, tenant and key, also when several nodes
+    enqueue at the same moment. A repeat answers the first job's id with `EnqueueOutcome.AlreadyEnqueued` and changes
+    nothing. A rollback frees the key. The key is kept with its job and ends with the job's retention. The keys are the
+    table `elarion_job_once`, version 3 of the migration stream `Elarion.Jobs`.
+  - **The waiting job of a key:** `IJobs.FindWaitingAsync<TCommand>(key)` reads it without a lock, and
+    `IJobs.CancelWaitingAsync<TCommand>(key)` cancels it when the caller's unit of work commits and answers
+    `Cancelled`, `Running` or `NotFound`. Nobody has to store a job's id to move or drop a deadline. Both need a job
+    with `Keep`, `Replace` or `Merge` and a `[JobKey]` on a member; the build says so with `ELJOB012`.
+  - `JobDescriptor` gained `KeyScope` and `KeyValueType`.
+
+  An enqueue without a once-key sends the statements it sent before. See
+  [Enqueueing once](https://elarion.wimmesberger.dev/docs/capabilities/jobs#enqueueing-once) and
+  [The waiting job of a key](https://elarion.wimmesberger.dev/docs/capabilities/jobs#the-waiting-job-of-a-key).
 - **A sealed audit trail: a change to the audit table shows** (`Elarion.Auditing.PostgreSql`, `Elarion.Abstractions`,
   ADR-0229, spec 0072). `AddElarionAuditSealing(seals => seals.SignWith(keyId, key))` starts a worker that gathers the
   records written since the last seal into an audit seal, every minute by default: the count and a SHA-256 digest of

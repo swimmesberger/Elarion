@@ -64,6 +64,7 @@ public static class JobsServiceCollectionExtensions {
             services.AddSingleton<JobsMigrationMarker>();
             services.AddCodeMigration<JobsTableMigration>();
             services.AddCodeMigration<JobSchedulesMigration>();
+            services.AddCodeMigration<JobOnceMigration>();
         }
 
         // Read once: whether this node runs jobs is decided when the host starts.

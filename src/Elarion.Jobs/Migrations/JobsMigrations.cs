@@ -205,3 +205,68 @@ internal sealed class JobSchedulesMigration : ICodeMigration {
         return context.ExecuteSqlAsync(sql, cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 3 of the job stream (spec 0073): <c>elarion_job_once</c>, the once-keys of enqueues, one row per tenant, job
+/// name and key that points to the job that took the enqueue.
+/// </summary>
+/// <remarks>
+/// <para>
+/// An enqueue with a once-key writes its rows first, one for the job's name and one for each former name, so the primary
+/// key decides between enqueues of the same key, also of an old and a new node across a rename. The tenant is
+/// <c>''</c> for a job of no tenant, so it can be part of the primary key.
+/// </para>
+/// <para>
+/// The reference to the job is checked when the transaction commits (<c>DEFERRABLE INITIALLY DEFERRED</c>): the key is
+/// written before the job, and a job that was kept, replaced or merged into has another id than the new row. It deletes
+/// the keys with their job, so the purge of ended jobs takes them along; <c>ix_elarion_job_once_job</c> serves that
+/// delete. SQLite has the same reference, but enforces it only on a connection with foreign keys on, the default of the
+/// library Microsoft.Data.Sqlite bundles that a connection string can switch off; a trigger deletes the keys of a deleted
+/// job there in any case.
+/// </para>
+/// </remarks>
+internal sealed class JobOnceMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "3";
+
+    /// <inheritdoc />
+    public string Description => "Create the once-key table";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        var sql = StoreDatabase.PostgreSqlOrSqlite(context.Connection, JobsMigrations.StoreName) switch {
+            StoreProvider.PostgreSql =>
+                """
+                CREATE TABLE IF NOT EXISTS elarion_job_once (
+                    tenant_id text NOT NULL DEFAULT '',
+                    name character varying(128) NOT NULL,
+                    once_key text NOT NULL,
+                    job_id uuid NOT NULL,
+                    CONSTRAINT pk_elarion_job_once PRIMARY KEY (tenant_id, name, once_key),
+                    CONSTRAINT fk_elarion_job_once_job FOREIGN KEY (job_id) REFERENCES elarion_jobs (id)
+                        ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+                );
+                CREATE INDEX IF NOT EXISTS ix_elarion_job_once_job ON elarion_job_once (job_id);
+                """,
+            _ =>
+                """
+                CREATE TABLE IF NOT EXISTS "elarion_job_once" (
+                    "tenant_id" TEXT NOT NULL DEFAULT '',
+                    "name" TEXT NOT NULL,
+                    "once_key" TEXT NOT NULL,
+                    "job_id" TEXT NOT NULL,
+                    CONSTRAINT "pk_elarion_job_once" PRIMARY KEY ("tenant_id", "name", "once_key"),
+                    CONSTRAINT "fk_elarion_job_once_job" FOREIGN KEY ("job_id") REFERENCES "elarion_jobs" ("id")
+                        ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+                );
+                CREATE INDEX IF NOT EXISTS ix_elarion_job_once_job ON elarion_job_once (job_id);
+                CREATE TRIGGER IF NOT EXISTS tr_elarion_jobs_delete_once AFTER DELETE ON elarion_jobs
+                BEGIN
+                    DELETE FROM elarion_job_once WHERE job_id = old.id;
+                END;
+                """
+        };
+        return context.ExecuteSqlAsync(sql, cancellationToken);
+    }
+}

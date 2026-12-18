@@ -132,6 +132,12 @@ internal static class JobStatements {
     }
 
     /// <summary>
+    /// The condition of the unique index of waiting rows, written as the index declares it, so both databases see that the
+    /// index serves a statement that names it.
+    /// </summary>
+    public static readonly SqlStatement WaitingSingle = SqlStatement.Verbatim("state = 'waiting' AND single_waiting");
+
+    /// <summary>
     /// The conflict target of the unique index of waiting rows, for <c>INSERT … ON CONFLICT</c>: tenant, name and key.
     /// </summary>
     public static readonly SqlStatement SingleWaitingConflict = SqlStatement.Verbatim(

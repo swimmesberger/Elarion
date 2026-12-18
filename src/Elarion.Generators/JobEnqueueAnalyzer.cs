@@ -8,18 +8,32 @@ namespace Elarion.Generators;
 
 /// <summary>
 /// Reports an enqueue of a command whose handler in the same compilation declares no <c>[Job]</c> (<c>ELJOB004</c>,
-/// ADR-0221), at the call, so the mistake shows where it is made and not when the job would have run.
+/// ADR-0221), and a search or a cancel by key of a waiting job that a key does not name (<c>ELJOB012</c>, spec 0073,
+/// FR-008), at the call, so the mistake shows where it is made and not when the job would have run.
 /// </summary>
 /// <remarks>
-/// The analyzer judges a call of <c>IJobs.EnqueueAsync&lt;TCommand&gt;</c> only when <c>TCommand</c> is a concrete type
-/// declared in this compilation and a handler of it is declared here too. A type parameter, a command of another
-/// assembly, and a command whose handler lives elsewhere are left to the run-time check, which throws and names the
-/// command (spec 0068, FR-006). The handlers are found once per compilation, the first time an enqueue is seen.
+/// <para>
+/// The analyzer judges a call of <c>IJobs.EnqueueAsync&lt;TCommand&gt;</c>, <c>FindWaitingAsync&lt;TCommand&gt;</c> or
+/// <c>CancelWaitingAsync&lt;TCommand&gt;</c> only when <c>TCommand</c> is a concrete type declared in this compilation and
+/// a handler of it is declared here too. A type parameter, a command of another assembly, and a command whose handler
+/// lives elsewhere are left to the run-time check, which throws and names the command (spec 0068, FR-006; spec 0073,
+/// FR-008). The handlers are found once per compilation, the first time such a call is seen.
+/// </para>
+/// <para>
+/// A key names one waiting job only of a job under <c>WhenWaiting.Keep</c>, <c>Replace</c> or <c>Merge</c> whose
+/// <c>[JobKey]</c> names a member, and only by a value of that member's type: <c>string</c>, <c>Guid</c>, or <c>long</c>
+/// for an integral or enum member. Anything else is <c>ELJOB012</c>.
+/// </para>
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class JobEnqueueAnalyzer : DiagnosticAnalyzer {
     private const string JobsMetadataName = "Elarion.Abstractions.Jobs.IJobs";
     private const string EnqueueMethodName = "EnqueueAsync";
+    private const string FindWaitingMethodName = "FindWaitingAsync";
+    private const string CancelWaitingMethodName = "CancelWaitingAsync";
+
+    // WhenWaiting.Add's value in Elarion.Abstractions, the default of [Job].
+    private const int WhenWaitingAdd = 0;
 
     private static readonly DiagnosticDescriptor EnqueueWithoutJobDescriptor = new(
         "ELJOB004",
@@ -30,8 +44,16 @@ public sealed class JobEnqueueAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         true);
 
+    private static readonly DiagnosticDescriptor WaitingKeyDescriptor = new(
+        "ELJOB012",
+        "A key does not name one waiting job",
+        "'{0}' cannot name a waiting job of the command '{1}' by a key: {2}",
+        "Elarion.Generators",
+        DiagnosticSeverity.Error,
+        true);
+
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedDiagnosticsArray =
-        ImmutableArray.Create(EnqueueWithoutJobDescriptor);
+        ImmutableArray.Create(EnqueueWithoutJobDescriptor, WaitingKeyDescriptor);
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => SupportedDiagnosticsArray;
@@ -59,21 +81,58 @@ public sealed class JobEnqueueAnalyzer : DiagnosticAnalyzer {
         Lazy<ConcurrentDictionary<ITypeSymbol, Handlers>> handlers) {
         var invocation = (IInvocationOperation)context.Operation;
         var method = invocation.TargetMethod;
-        if (method.Name != EnqueueMethodName || method.TypeArguments.Length != 1 || !IsJobs(method.ContainingType, jobs))
+        var byKey = method.Name is FindWaitingMethodName or CancelWaitingMethodName;
+        if ((method.Name != EnqueueMethodName && !byKey) || method.TypeArguments.Length != 1
+                                                         || !IsJobs(method.ContainingType, jobs))
             return;
 
         if (method.TypeArguments[0] is not INamedTypeSymbol command
             || !SymbolEqualityComparer.Default.Equals(command.ContainingAssembly, assembly))
             return;
 
-        if (!handlers.Value.TryGetValue(command, out var found) || found.HasJob)
+        if (!handlers.Value.TryGetValue(command, out var found))
             return;
 
-        context.ReportDiagnostic(Diagnostic.Create(
-            EnqueueWithoutJobDescriptor,
-            invocation.Syntax.GetLocation(),
-            command.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat),
-            found.First));
+        var display = command.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
+        if (!byKey) {
+            if (!found.HasJob)
+                context.ReportDiagnostic(Diagnostic.Create(
+                    EnqueueWithoutJobDescriptor, invocation.Syntax.GetLocation(), display, found.First));
+            return;
+        }
+
+        if (WaitingKeyProblem(found, method.Parameters.Length > 0 ? method.Parameters[0].Type : null) is { } problem)
+            context.ReportDiagnostic(Diagnostic.Create(
+                WaitingKeyDescriptor, invocation.Syntax.GetLocation(), method.Name, display, problem));
+    }
+
+    // Why a key of `keyType` does not name one waiting job of the command, or null when it does (spec 0073, FR-008).
+    private static string? WaitingKeyProblem(Handlers found, ITypeSymbol? keyType) {
+        if (!found.HasJob)
+            return $"its handler '{found.First}' declares no [Job]; add [Job(\"name\")] to the handler";
+
+        if (found.WhenWaiting == WhenWaitingAdd)
+            return $"the job of '{found.JobHandler}' is declared with WhenWaiting.Add, so many of its jobs may wait under "
+                   + "one key; declare WhenWaiting.Keep, Replace or Merge, or cancel a job by the id its enqueue answered";
+
+        if (found.KeyType is null)
+            return $"the job of '{found.JobHandler}' declares no [JobKey] with a member, so no value names its job; add "
+                   + "[JobKey(\"scope\", nameof(Command.Member))] to the handler";
+
+        var given = keyType is null ? null : HandlerRegistrationGenerator.WaitingKeyType(keyType);
+        if (given == found.KeyType)
+            return null;
+
+        return $"the key is a '{Display(given)}', but the [JobKey] member of the job of '{found.JobHandler}' takes a "
+               + $"'{Display(found.KeyType)}'; pass the value of that member";
+    }
+
+    private static string Display(string? keyType) {
+        return keyType switch {
+            "global::System.Guid" => "Guid",
+            null => "?",
+            _ => keyType
+        };
     }
 
     // IJobs itself, or a class that implements it (a call on the concrete store, or on a test double).
@@ -110,17 +169,54 @@ public sealed class JobEnqueueAnalyzer : DiagnosticAnalyzer {
 
             if (type.TypeKind == TypeKind.Class && !type.IsAbstract && !type.IsGenericType
                 && HandlerShape.FindHandlerInterface(type) is { } handler) {
-                var hasJob = type.GetAttributes().Any(static attribute =>
-                    attribute.AttributeClass?.ToDisplayString() == HandlerRegistrationGenerator.JobAttributeMetadataName);
+                var request = handler.TypeArguments[0];
+                var found = Read(type, request);
                 result.AddOrUpdate(
-                    handler.TypeArguments[0],
-                    _ => new Handlers(hasJob, type.Name),
-                    (_, existing) => existing with { HasJob = existing.HasJob || hasJob });
+                    request,
+                    _ => found,
+                    (_, existing) => existing.HasJob || !found.HasJob ? existing : found with { First = existing.First });
             }
 
             Walk(type, result);
         }
     }
 
-    private sealed record Handlers(bool HasJob, string First);
+    // A handler of a request: whether it declares [Job], and for a job its WhenWaiting value and the type of the value its
+    // [JobKey] member is found by (null without one).
+    private static Handlers Read(INamedTypeSymbol type, ITypeSymbol request) {
+        AttributeData? job = null;
+        AttributeData? key = null;
+        foreach (var attribute in type.GetAttributes())
+            switch (attribute.AttributeClass?.ToDisplayString()) {
+                case HandlerRegistrationGenerator.JobAttributeMetadataName:
+                    job = attribute;
+                    break;
+                case HandlerRegistrationGenerator.JobKeyAttributeMetadataName:
+                    key = attribute;
+                    break;
+            }
+
+        if (job is null)
+            return new Handlers(false, type.Name, type.Name, WhenWaitingAdd, null);
+
+        var whenWaiting = WhenWaitingAdd;
+        foreach (var named in job.NamedArguments)
+            if (named is { Key: "WhenWaiting", Value.Value: int value })
+                whenWaiting = value;
+
+        string? keyType = null;
+        if (key is { ConstructorArguments.Length: > 1 } && key.ConstructorArguments[1].Value is string memberName
+            && HandlerRegistrationGenerator.FindKeyMember(request, memberName) is { } member) {
+            var memberType = member switch {
+                IPropertySymbol property => property.Type,
+                IFieldSymbol field => field.Type,
+                _ => null
+            };
+            keyType = memberType is null ? null : HandlerRegistrationGenerator.WaitingKeyType(memberType);
+        }
+
+        return new Handlers(true, type.Name, type.Name, whenWaiting, keyType);
+    }
+
+    private sealed record Handlers(bool HasJob, string First, string JobHandler, int WhenWaiting, string? KeyType);
 }

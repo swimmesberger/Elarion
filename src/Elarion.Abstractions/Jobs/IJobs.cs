@@ -21,6 +21,13 @@ namespace Elarion.Abstractions.Jobs;
 /// does not exist, also when all tenants share one database. Called in no tenant or in the system scope, they find every
 /// job of the store.
 /// </para>
+/// <para>
+/// An enqueue with <see cref="JobOptions.OnceKey"/> adds at most one job for the same job, tenant and key, for as long as
+/// the store keeps that job (spec 0073). <see cref="FindWaitingAsync{TCommand}(string, CancellationToken)"/> and
+/// <see cref="CancelWaitingAsync{TCommand}(string, CancellationToken)"/> find and cancel the one waiting job of a key of a
+/// job under <see cref="WhenWaiting.Keep"/>, <see cref="WhenWaiting.Replace"/> or <see cref="WhenWaiting.Merge"/>,
+/// without its id; the build rejects them for any other job (<c>ELJOB012</c>).
+/// </para>
 /// </remarks>
 /// <example>
 /// <code>
@@ -92,6 +99,79 @@ public interface IJobs {
     /// tenant or of none when called in a tenant.
     /// </returns>
     ValueTask<JobRetryOutcome> RetryAsync(Guid id, CancellationToken ct = default);
+
+    /// <summary>
+    /// The job of <typeparamref name="TCommand"/> that waits under <paramref name="key"/> in the caller's tenant, or under
+    /// a former name of the job: for a page that shows a deadline. It takes no lock and does not wait for another
+    /// transaction, so a command that moved the job and has not committed yet leaves the page with the time before.
+    /// </summary>
+    /// <param name="key">The value of the command's <see cref="JobKeyAttribute"/> member, a <see cref="string"/>.</param>
+    /// <param name="ct">Cancels the read.</param>
+    /// <typeparam name="TCommand">
+    /// The command of a job under <see cref="WhenWaiting.Keep"/>, <see cref="WhenWaiting.Replace"/> or
+    /// <see cref="WhenWaiting.Merge"/>, whose <see cref="JobKeyAttribute"/> names a member of this type; the build rejects
+    /// any other (<c>ELJOB012</c>).
+    /// </typeparam>
+    /// <returns>The waiting job, or <see langword="null"/> when none waits under the key: it runs, ended, or never was.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The build could not judge the call, and the job may wait many times under one key, or its key is no
+    /// <see cref="string"/>; or no composed handler with <c>[Job]</c> takes <typeparamref name="TCommand"/>.
+    /// </exception>
+    ValueTask<JobInfo?> FindWaitingAsync<TCommand>(string key, CancellationToken ct = default)
+        where TCommand : class, ICommand;
+
+    /// <inheritdoc cref="FindWaitingAsync{TCommand}(string, CancellationToken)" />
+    /// <param name="key">The value of the command's <see cref="JobKeyAttribute"/> member, a <see cref="Guid"/>.</param>
+    /// <param name="ct">Cancels the read.</param>
+    ValueTask<JobInfo?> FindWaitingAsync<TCommand>(Guid key, CancellationToken ct = default)
+        where TCommand : class, ICommand;
+
+    /// <inheritdoc cref="FindWaitingAsync{TCommand}(string, CancellationToken)" />
+    /// <param name="key">
+    /// The value of the command's <see cref="JobKeyAttribute"/> member, of an integral type, or an enum's underlying value.
+    /// </param>
+    /// <param name="ct">Cancels the read.</param>
+    ValueTask<JobInfo?> FindWaitingAsync<TCommand>(long key, CancellationToken ct = default)
+        where TCommand : class, ICommand;
+
+    /// <summary>
+    /// Cancels the job of <typeparamref name="TCommand"/> that waits under <paramref name="key"/> in the caller's tenant,
+    /// or under a former name of the job, so it never runs, and the caller never had to store its id: a deadline that is
+    /// no longer needed. Inside a unit of work it takes effect when that commits. A job that runs goes on.
+    /// </summary>
+    /// <param name="key">The value of the command's <see cref="JobKeyAttribute"/> member, a <see cref="string"/>.</param>
+    /// <param name="ct">Cancels the request.</param>
+    /// <typeparam name="TCommand">
+    /// The command of a job under <see cref="WhenWaiting.Keep"/>, <see cref="WhenWaiting.Replace"/> or
+    /// <see cref="WhenWaiting.Merge"/>, whose <see cref="JobKeyAttribute"/> names a member of this type; the build rejects
+    /// any other (<c>ELJOB012</c>).
+    /// </typeparam>
+    /// <returns>Whether the waiting job was cancelled, the job of the key runs, or none exists.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The build could not judge the call, and the job may wait many times under one key, or its key is no
+    /// <see cref="string"/>; or no composed handler with <c>[Job]</c> takes <typeparamref name="TCommand"/>.
+    /// </exception>
+    /// <example>
+    /// <code>
+    /// CancelWaitingOutcome outcome = await jobs.CancelWaitingAsync&lt;CancelUnpaidOrder.Command&gt;(orderId, ct);
+    /// </code>
+    /// </example>
+    ValueTask<CancelWaitingOutcome> CancelWaitingAsync<TCommand>(string key, CancellationToken ct = default)
+        where TCommand : class, ICommand;
+
+    /// <inheritdoc cref="CancelWaitingAsync{TCommand}(string, CancellationToken)" />
+    /// <param name="key">The value of the command's <see cref="JobKeyAttribute"/> member, a <see cref="Guid"/>.</param>
+    /// <param name="ct">Cancels the request.</param>
+    ValueTask<CancelWaitingOutcome> CancelWaitingAsync<TCommand>(Guid key, CancellationToken ct = default)
+        where TCommand : class, ICommand;
+
+    /// <inheritdoc cref="CancelWaitingAsync{TCommand}(string, CancellationToken)" />
+    /// <param name="key">
+    /// The value of the command's <see cref="JobKeyAttribute"/> member, of an integral type, or an enum's underlying value.
+    /// </param>
+    /// <param name="ct">Cancels the request.</param>
+    ValueTask<CancelWaitingOutcome> CancelWaitingAsync<TCommand>(long key, CancellationToken ct = default)
+        where TCommand : class, ICommand;
 }
 
 /// <summary>When an enqueued job is due: at a time, or after a delay. Without either, it is due now.</summary>
@@ -106,6 +186,23 @@ public sealed record JobOptions {
 
     /// <summary>How long from the enqueue, on the application's clock, before the job may start.</summary>
     public TimeSpan? Delay { get; init; }
+
+    /// <summary>
+    /// Makes the enqueue happen once: a later enqueue of the same job with the same key in the same tenant adds no job and
+    /// answers the first one's id with <see cref="EnqueueOutcome.AlreadyEnqueued"/>, also when both run at once on two
+    /// nodes, and also after the job ended, for as long as the store keeps it (its retention). A rollback frees the key.
+    /// <see langword="null"/>, the default, enqueues every time.
+    /// </summary>
+    /// <remarks>
+    /// The key holds per job, not across jobs: one event that enqueues two jobs under its id adds both. Unlike
+    /// <c>[Idempotent]</c>, which repeats the answer of a command, it only keeps the job from being added twice.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// await jobs.EnqueueAsync(new BookPayment.Command(paymentId), new JobOptions { OnceKey = $"provider:{eventId}" }, ct);
+    /// </code>
+    /// </example>
+    public string? OnceKey { get; init; }
 }
 
 /// <summary>What an enqueue did: the job's id, and whether it created the job or changed one that waited.</summary>
@@ -132,7 +229,13 @@ public enum EnqueueOutcome {
     Replaced,
 
     /// <summary>A job of the name and key already waited and now carries the merged command and the new due time.</summary>
-    Merged
+    Merged,
+
+    /// <summary>
+    /// An enqueue with the same <see cref="JobOptions.OnceKey"/> came first: no job was added and nothing changed; the id
+    /// is the job that took that enqueue, which may wait, run or have ended.
+    /// </summary>
+    AlreadyEnqueued
 }
 
 /// <summary>Where a job stands.</summary>
@@ -219,6 +322,18 @@ public enum JobCancelOutcome {
     AlreadyEnded,
 
     /// <summary>No job has the id, or, called in a tenant, the job is one of another tenant or of none; nothing changed.</summary>
+    NotFound
+}
+
+/// <summary>What <see cref="IJobs.CancelWaitingAsync{TCommand}(string, CancellationToken)"/> did.</summary>
+public enum CancelWaitingOutcome {
+    /// <summary>The job waited under the key, and now never runs.</summary>
+    Cancelled,
+
+    /// <summary>No job waits under the key, but one runs; it goes on, and nothing changed.</summary>
+    Running,
+
+    /// <summary>No job of the key waits or runs in the caller's tenant; nothing changed.</summary>
     NotFound
 }
 

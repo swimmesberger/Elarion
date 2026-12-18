@@ -185,12 +185,53 @@ await jobs.EnqueueAsync(
     ct);
 ```
 
-The enqueue answers an `EnqueuedJob`: the job's id, and whether the job was `Created`, or a waiting one was `Kept`,
-`Replaced` or `Merged`.
+The enqueue answers an `EnqueuedJob`: the job's id, and whether the job was `Created`, a waiting one was `Kept`,
+`Replaced` or `Merged`, or the enqueue was `AlreadyEnqueued` under its [once-key](#enqueueing-once).
 
 The build rejects an enqueue of a command whose handler in the same compilation has no `[Job]` (`ELJOB004`). An
 enqueue the build cannot judge, of a type parameter or of a command of another assembly, throws when no composed
 handler with `[Job]` takes the command.
+
+## Enqueueing once
+
+A caller that may be called twice remembers nothing: it passes a once-key. The receiver of a webhook is the usual
+case, because the sender repeats a notification until it gets an answer.
+
+```csharp
+await jobs.EnqueueAsync(
+    new BookPayment.Command { PaymentId = payment.Id },
+    new JobOptions { OnceKey = $"payment-notification:{notification.Id}" },
+    ct);
+```
+
+- **The first enqueue of a key adds the job.** Every later one answers that job's id with
+  `EnqueueOutcome.AlreadyEnqueued` and changes nothing: neither the job's command nor its due time.
+- **A key counts for one job and one tenant.** Two different jobs with the same key are two jobs, and so is one key in
+  two tenants.
+- **At the same moment:** enqueues of one key on any nodes add one job. The second waits until the first commits.
+- **A rollback frees the key,** because the key commits with the job.
+- **With `WhenWaiting`:** the key also holds when the enqueue was kept for, replaced or merged into a job that already
+  waited. The key then names that job.
+- **After a rename:** a job that lists its former name in `Aliases` keeps its keys, also while nodes with both names
+  run.
+- **Outside a unit of work** the call stores the key and the job in a transaction of its own.
+
+**How long a key holds.** A key is kept with its job and deleted with it. It holds while the job waits or runs, however
+long, and then for the retention of ended jobs: seven days after a job that succeeded, ninety days after one that
+failed. A repeat that arrives later adds a job again. Choose a key whose repeats arrive within days, as a sender's
+retries do.
+
+**A once-key or `[Idempotent]`?** They answer different questions.
+
+| | `JobOptions.OnceKey` | [`[Idempotent]`](/docs/reference/attributes#idempotency) |
+| --- | --- | --- |
+| Is on | an enqueue | a command that a client calls |
+| A repeat | adds no second job and answers the first job's id | does not run the handler again and repeats its first answer |
+| The key comes from | the caller's code, such as an event's id | the client's request |
+| Holds for | the life of the job and its retention | the retention of idempotency keys |
+
+A handler that only enqueues what a sender delivers needs the once-key. A command whose answer a client may ask for
+again needs `[Idempotent]`; what it enqueues is then not enqueued twice either, since the handler does not run twice.
 
 ## How a job runs
 
@@ -280,6 +321,42 @@ two commands: no I/O, no clock.
 
 Together, a key and `Merge` replace a hand-written queue with one running and one collected waiting job per key: the
 running job works on what it was given, and everything that arrives meanwhile is one waiting job.
+
+## The waiting job of a key
+
+A job with a `[JobKey]` on a member and `Keep`, `Replace` or `Merge` has at most one waiting job per key. That job can
+be found and cancelled by the key, so nobody has to store its id. A deadline is the usual case:
+
+```csharp
+[Job("orders.cancelUnpaid", WhenWaiting = WhenWaiting.Replace)]
+[JobKey("order", nameof(Command.OrderId))]
+public sealed class CancelUnpaidOrder(/* … */) : IHandler<CancelUnpaidOrder.Command> { /* … */ }
+
+// Set the deadline, or move it: enqueue again.
+await jobs.EnqueueAsync(
+    new CancelUnpaidOrder.Command { OrderId = orderId }, new JobOptions { DueAt = deadline }, ct);
+
+// The order was paid: the deadline is no longer needed.
+CancelWaitingOutcome outcome = await jobs.CancelWaitingAsync<CancelUnpaidOrder.Command>(orderId, ct);
+
+// A page shows when the order would be cancelled.
+JobInfo? waiting = await jobs.FindWaitingAsync<CancelUnpaidOrder.Command>(orderId, ct);
+```
+
+- **The key** is the value of the command's key member: a `string`, a `Guid`, or a `long` for a member that is a
+  number or an enum.
+- **`CancelWaitingAsync`** answers `Cancelled`, `Running` or `NotFound`. It never stops a job that runs: `Running`
+  says that the job has started, and it may still fail and wait again. To stop a running job, use `CancelAsync` with
+  its id. Inside a unit of work the cancel takes effect when it commits, and a rollback leaves the job waiting.
+- **`FindWaitingAsync`** takes no lock and does not wait. Beside a command that is moving the deadline and has not
+  committed, it answers the time before.
+- **Tenants:** both see only the waiting job an enqueue in the same place would meet: in a tenant that tenant's, and in
+  no tenant or in the system scope the job of no tenant.
+- **After a rename** a job that was stored under a former name is found by its key.
+
+The build rejects both calls for a job with `WhenWaiting.Add`, for a job without a `[JobKey]` on a member, and for a
+key of another type than that member (`ELJOB012`): the key would not name one job. A call the build cannot judge
+throws for the same reasons.
 
 ## Queues and limits
 
@@ -443,6 +520,8 @@ Jobs are designed for PostgreSQL and also work on SQLite, with these differences
   them `[NoTransaction]`.
 - On PostgreSQL, moving a job whose process died never waits long for a transaction of the application that still
   holds the job's row: the job stays as it is and is tried at the next poll. SQLite has no such case.
+- A once-key and the waiting job of a key work on both. On SQLite the keys of a deleted job go by a trigger as well,
+  because a connection string can switch its foreign keys off.
 
 ## What it is not
 

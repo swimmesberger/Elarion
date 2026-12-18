@@ -49,6 +49,11 @@
           "kind": "code",
           "version": "2",
           "name": "JobSchedulesMigration"
+        },
+        {
+          "kind": "code",
+          "version": "3",
+          "name": "JobOnceMigration"
         }
       ]
     },
@@ -442,6 +447,50 @@
             "scope",
             "owner",
             "key"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_job_once",
+      "stream": "Elarion.Jobs",
+      "columns": [
+        {
+          "name": "tenant_id",
+          "type": "text",
+          "nullable": false,
+          "default": "''::text"
+        },
+        {
+          "name": "name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "once_key",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "job_id",
+          "type": "uuid",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "tenant_id",
+        "name",
+        "once_key"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_job_once",
+          "columns": [
+            "tenant_id",
+            "name",
+            "once_key"
           ],
           "primary": true
         }

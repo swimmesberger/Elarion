@@ -216,3 +216,4 @@
  ELJOB009   | Elarion.Generators                 | Error    | Schedule cannot be used
  ELJOB010   | Elarion.Generators                 | Error    | A schedule's command cannot be created
  ELJOB011   | Elarion.Generators                 | Error    | [NodeTimer] cannot be used
+ ELJOB012   | Elarion.Generators                 | Error    | A key does not name one waiting job

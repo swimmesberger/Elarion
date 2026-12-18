@@ -341,6 +341,67 @@ public sealed class JobGeneratorTests {
         diagnostics.Should().BeEmpty();
     }
 
+    // Spec 0073: the descriptor carries the scope and the value type a waiting job is found by.
+    [Theory]
+    [InlineData("JobKey(\"stack\", nameof(Deploy.StackId))", "global::System.Guid")]
+    [InlineData("JobKey(\"stack\", nameof(Deploy.Name))", "string")]
+    [InlineData("JobKey(\"stack\", nameof(Deploy.Number))", "long")]
+    [InlineData("JobKey(\"stack\", nameof(Deploy.Region))", "long")]
+    public void Spec0073_FR008_AKeyOfAMember_GivesTheDescriptorItsScopeAndValueType(string key, string valueType) {
+        var result = Run(Handler($"[Job(\"stacks.deploy\", WhenWaiting = WhenWaiting.Keep), {key}]"));
+
+        result.Diagnostics.Should().BeEmpty();
+        Generated(result).Should()
+            .Contain("KeyScope = \"stack\",")
+            .And.Contain($"KeyValueType = typeof({valueType}),");
+    }
+
+    [Theory]
+    [InlineData("[Job(\"stacks.deploy\", WhenWaiting = WhenWaiting.Keep), JobKey(\"mailbox\")]")]
+    [InlineData("[Job(\"stacks.deploy\", WhenWaiting = WhenWaiting.Keep)]")]
+    public void Spec0073_FR008_AConstantKeyOrNone_GivesNoScopeOrValueType(string attributes) {
+        var result = Run(Handler(attributes));
+
+        result.Diagnostics.Should().BeEmpty();
+        Generated(result).Should().NotContain("KeyScope =").And.NotContain("KeyValueType =");
+    }
+
+    [Theory]
+    [InlineData("[Job(\"x\"), JobKey(\"stack\", nameof(Deploy.StackId))]", "jobs.FindWaitingAsync<Deploy>(Guid.Empty, ct)", "WhenWaiting.Add")]
+    [InlineData("[Job(\"x\", WhenWaiting = WhenWaiting.Add), JobKey(\"stack\", nameof(Deploy.StackId))]", "jobs.CancelWaitingAsync<Deploy>(Guid.Empty, ct)", "WhenWaiting.Add")]
+    [InlineData("[Job(\"x\", WhenWaiting = WhenWaiting.Keep)]", "jobs.CancelWaitingAsync<Deploy>(\"a\", ct)", "declares no [JobKey] with a member")]
+    [InlineData("[Job(\"x\", WhenWaiting = WhenWaiting.Replace), JobKey(\"mailbox\")]", "jobs.FindWaitingAsync<Deploy>(\"mailbox\", ct)", "declares no [JobKey] with a member")]
+    [InlineData("[Job(\"x\", WhenWaiting = WhenWaiting.Keep), JobKey(\"stack\", nameof(Deploy.StackId))]", "jobs.FindWaitingAsync<Deploy>(\"a\", ct)", "the key is a 'string', but the [JobKey] member of the job of 'SubjectHandler' takes a 'Guid'")]
+    [InlineData("[Job(\"x\", WhenWaiting = WhenWaiting.Keep), JobKey(\"stack\", nameof(Deploy.Number))]", "jobs.CancelWaitingAsync<Deploy>(Guid.Empty, ct)", "the key is a 'Guid', but the [JobKey] member of the job of 'SubjectHandler' takes a 'long'")]
+    [InlineData("[Job(\"x\", WhenWaiting = WhenWaiting.Keep), JobKey(\"stack\", nameof(Deploy.Name))]", "jobs.CancelWaitingAsync<Deploy>(42, ct)", "the key is a 'long', but the [JobKey] member of the job of 'SubjectHandler' takes a 'string'")]
+    [InlineData("", "jobs.FindWaitingAsync<Deploy>(\"a\", ct)", "its handler 'SubjectHandler' declares no [Job]")]
+    public async Task Spec0073_FR008_AKeyThatNamesNoOneWaitingJob_IsReportedAtTheCall(string attributes, string call,
+        string reason) {
+        var diagnostics = await AnalyzeAsync(Handler(attributes) + Enqueuer(call));
+
+        var diagnostic = diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELJOB012");
+        diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
+        diagnostic.GetMessage().Should().Contain("Sample.App.Deploy").And.Contain(reason);
+        diagnostic.Location.SourceTree!.ToString().Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length)
+            .Should().Be(call);
+    }
+
+    [Theory]
+    [InlineData("[Job(\"x\", WhenWaiting = WhenWaiting.Keep), JobKey(\"stack\", nameof(Deploy.StackId))]", "jobs.FindWaitingAsync<Deploy>(Guid.Empty, ct)")]
+    [InlineData("[Job(\"x\", WhenWaiting = WhenWaiting.Replace), JobKey(\"stack\", nameof(Deploy.Name))]", "jobs.CancelWaitingAsync<Deploy>(\"a\", ct)")]
+    [InlineData("[Job(\"x\", WhenWaiting = WhenWaiting.Keep), JobKey(\"stack\", nameof(Deploy.Number))]", "jobs.FindWaitingAsync<Deploy>(42, ct)")]
+    [InlineData("[Job(\"x\", WhenWaiting = WhenWaiting.Keep), JobKey(\"stack\", nameof(Deploy.Region))]", "jobs.CancelWaitingAsync<Deploy>((long)Region.South, ct)")]
+    // A command without a handler in this compilation, and a type parameter: left to the run-time check.
+    [InlineData("", "jobs.FindWaitingAsync<Sync>(\"a\", ct)")]
+    [InlineData("", "GenericFind<Deploy>()")]
+    public async Task Spec0073_FR008_AKeyThatNamesOneWaitingJob_OrACallTheBuildCannotJudge_IsNotReported(string attributes,
+        string call) {
+        var diagnostics = await AnalyzeAsync(Handler(attributes) + Enqueuer(call));
+
+        diagnostics.Should().BeEmpty();
+    }
+
     [Fact]
     public void Spec0069_FR001_AScheduledJob_GetsItsScheduleInItsDescriptor_WithTheCodeThatCreatesItsCommand() {
         var result = Run(Handler("[Job(\"reports.nightly\"), Schedule(Cron = \"0 3 * * *\", TimeZone = \"Europe/Vienna\")]"));
@@ -506,6 +567,8 @@ public sealed class JobGeneratorTests {
                          }
 
                          private ValueTask<EnqueuedJob> Generic<T>(T command) where T : class, ICommand => jobs.EnqueueAsync(command);
+
+                         private ValueTask<JobInfo?> GenericFind<T>() where T : class, ICommand => jobs.FindWaitingAsync<T>("a");
                      }
                  }
 

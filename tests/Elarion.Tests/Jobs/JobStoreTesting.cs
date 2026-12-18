@@ -449,6 +449,12 @@ public sealed record RenamedReplaceJob(string Tag, string Key) : ITestJob;
 /// <summary>A <c>Merge</c> job that was renamed: its former name is an alias.</summary>
 public sealed record RenamedMergeJob(string Tag, string Key, string[] Items) : ITestJob;
 
+/// <summary>A <c>Replace</c> job keyed by a <see cref="Guid"/>: the deadline of an order (spec 0073).</summary>
+public sealed record DeadlineJob(string Tag, Guid OrderId) : ITestJob;
+
+/// <summary>A <c>Keep</c> job keyed by an integral member (spec 0073).</summary>
+public sealed record NumberedJob(string Tag, int Number) : ITestJob;
+
 /// <summary>The command of a schedule's job (spec 0069): created without a value, as <c>ELJOB010</c> demands.</summary>
 public sealed record ScheduledJob(string Tag) : ITestJob {
     public const string Scheduled = "scheduled";
@@ -486,6 +492,8 @@ public sealed record OtherScheduledJob(string Tag) : ITestJob {
 [JsonSerializable(typeof(RenamedKeepJob))]
 [JsonSerializable(typeof(RenamedReplaceJob))]
 [JsonSerializable(typeof(RenamedMergeJob))]
+[JsonSerializable(typeof(DeadlineJob))]
+[JsonSerializable(typeof(NumberedJob))]
 [JsonSerializable(typeof(ScheduledJob))]
 [JsonSerializable(typeof(OtherScheduledJob))]
 internal sealed partial class TestJobsJsonContext : JsonSerializerContext;
@@ -507,14 +515,21 @@ internal static class TestJobs {
         const IsolationLevel deferred = IsolationLevel.ReadUncommitted;
         Add<KeyedJob>(services, "test.keyed", d => d with { Key = static c => "item:" + ((KeyedJob)c).Key }, isolation: deferred);
         Add<KeepJob>(services, "test.keep",
-            d => d with { WhenWaiting = WhenWaiting.Keep, Key = static c => "keep:" + ((KeepJob)c).Key }, isolation: deferred);
+            d => d with {
+                WhenWaiting = WhenWaiting.Keep, Key = static c => "keep:" + ((KeepJob)c).Key, KeyScope = "keep",
+                KeyValueType = typeof(string)
+            }, isolation: deferred);
         Add<SingleJob>(services, "test.single", d => d with { WhenWaiting = WhenWaiting.Keep }, isolation: deferred);
         Add<ReplaceJob>(services, "test.replace",
-            d => d with { WhenWaiting = WhenWaiting.Replace, Key = static c => "replace:" + ((ReplaceJob)c).Key },
-            isolation: deferred);
+            d => d with {
+                WhenWaiting = WhenWaiting.Replace, Key = static c => "replace:" + ((ReplaceJob)c).Key, KeyScope = "replace",
+                KeyValueType = typeof(string)
+            }, isolation: deferred);
         Add<MergeJob>(services, "test.merge", d => d with {
             WhenWaiting = WhenWaiting.Merge,
             Key = static c => "merge:" + ((MergeJob)c).Key,
+            KeyScope = "merge",
+            KeyValueType = typeof(string),
             Merge = static (waiting, next) => MergeJob.Merge((MergeJob)waiting, (MergeJob)next)
         }, isolation: deferred);
         Add<FailOnInterruptJob>(services, "test.fail-on-interrupt", d => d with { OnInterrupted = OnInterrupted.Fail });
@@ -525,17 +540,36 @@ internal static class TestJobs {
         Add<SlowRetryJob>(services, "test.slow-retry", d => d with { RetryPolicy = JobStoreRegistration.SlowRetry });
         Add<RenamedKeepJob>(services, "test.renamed-keep", d => d with {
             Aliases = ["test.renamed-keep-former"], WhenWaiting = WhenWaiting.Keep,
-            Key = static c => "renamed:" + ((RenamedKeepJob)c).Key
+            Key = static c => "renamed:" + ((RenamedKeepJob)c).Key,
+            KeyScope = "renamed",
+            KeyValueType = typeof(string)
         }, isolation: deferred);
         Add<RenamedReplaceJob>(services, "test.renamed-replace", d => d with {
             Aliases = ["test.renamed-replace-former"], WhenWaiting = WhenWaiting.Replace,
-            Key = static c => "renamed:" + ((RenamedReplaceJob)c).Key
+            Key = static c => "renamed:" + ((RenamedReplaceJob)c).Key,
+            KeyScope = "renamed",
+            KeyValueType = typeof(string)
         }, isolation: deferred);
         Add<RenamedMergeJob>(services, "test.renamed-merge", d => d with {
             Aliases = ["test.renamed-merge-former"], WhenWaiting = WhenWaiting.Merge,
             Key = static c => "renamed:" + ((RenamedMergeJob)c).Key,
+            KeyScope = "renamed",
+            KeyValueType = typeof(string),
             Merge = static (waiting, next) =>
                 (RenamedMergeJob)next with { Items = [.. ((RenamedMergeJob)waiting).Items, .. ((RenamedMergeJob)next).Items] }
+        }, isolation: deferred);
+        // Spec 0073: jobs found and cancelled by a key of the other two types the calls take.
+        Add<DeadlineJob>(services, "test.deadline", d => d with {
+            WhenWaiting = WhenWaiting.Replace,
+            Key = static c => "deadline:" + ExclusiveLocks.Key(((DeadlineJob)c).OrderId),
+            KeyScope = "deadline",
+            KeyValueType = typeof(Guid)
+        }, isolation: deferred);
+        Add<NumberedJob>(services, "test.numbered", d => d with {
+            WhenWaiting = WhenWaiting.Keep,
+            Key = static c => "numbered:" + ExclusiveLocks.Key(((NumberedJob)c).Number),
+            KeyScope = "numbered",
+            KeyValueType = typeof(long)
         }, isolation: deferred);
     }
 
