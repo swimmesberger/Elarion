@@ -208,13 +208,13 @@ public sealed partial class HandlerRegistrationGenerator {
     }
 
     // A whole-value placeholder, "${key}" or "${key:-default}", as VariableSubstitution.IsPlaceholder reads it.
-    private static bool IsPlaceholder(string value) {
+    internal static bool IsPlaceholder(string value) {
         return value.StartsWith("${", StringComparison.Ordinal) && value.EndsWith("}", StringComparison.Ordinal)
                                                                 && value.IndexOf('}') == value.Length - 1;
     }
 
     // As ScheduledJobSchedule.ParseDuration reads it: invariant TimeSpan text, or a number with ms, s, m, h or d.
-    private static TimeSpan? ParseDuration(string value) {
+    internal static TimeSpan? ParseDuration(string value) {
         if (TimeSpan.TryParse(value, CultureInfo.InvariantCulture, out var parsed))
             return parsed;
 

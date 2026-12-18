@@ -421,7 +421,7 @@ See [One job per key](/docs/capabilities/jobs#one-job-per-key).
 - **Triggers:** starts the job of this handler by the clock, once for the whole application, however many nodes run.
   When a time comes, the job's command is enqueued, created without a value. A run survives a crash as every job does,
   and the times missed while no node ran lead to one run. For work that every process repeats for itself, use
-  `[ScheduledJob(Placement = JobPlacement.EveryNode)]` until `[NodeTimer]` ships.
+  [`[NodeTimer]`](#nodetimer).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -439,6 +439,29 @@ See [One job per key](/docs/capabilities/jobs#one-job-per-key).
   be used is `ELJOB009`.
 
 ## Scheduling
+
+### `[NodeTimer]`
+
+- **Package:** `Elarion.Abstractions` (Scheduling) · **Applies to:** method (single, not inherited)
+- **Triggers:** repeats this method in memory on every node: with three nodes it runs three times. It runs when the
+  host starts, or after `InitialDelay`, and again when the interval has passed since the end of the run before. Nothing
+  is stored, a run that a crash cuts off is lost, and the host needs no database. For work the application must do
+  once, use `[Job]` with [`[Schedule]`](#schedule).
+- The method returns `Task` or `ValueTask`, takes nothing or a `CancellationToken`, and is not generic. Its class is in
+  a module; the module registers it as a scoped service, and a static method needs no instance.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `interval` | `string` (ctor) → `Interval` | required | The time between the end of a run and the next one: a time span (`"00:05:00"`) or a number with `ms`, `s`, `m`, `h` or `d` (`"5m"`). No cron expression and no time zone. |
+| `InitialDelay` | `string?` (init) | none | How long after the start the first run waits. |
+| `Enabled` | `string?` (init) | `"true"` | Whether the timer runs. A timer switched on again runs as soon as its interval has passed since its last run. |
+
+- Every value takes a configuration placeholder, such as `"${Prices:Refresh:-5m}"`. A changed value ends the current
+  wait, and the host refuses to start with a value that cannot be used.
+- A run has a scope of its own and is an application call, as its module's code. A run that throws is logged, and the
+  next run comes after the interval.
+- Each run is a span and a failed run is counted, under the source and meter `Elarion.NodeTimers`.
+- Diagnostic: `ELJOB011`.
 
 ### `[ScheduledJob]`
 

@@ -41,6 +41,7 @@ internal static class ModuleDefaultsEmitter {
     public const string AddProtectedColumnsMethod = "AddProtectedColumns";
     public const string AddSettingDefinitionsMethod = "AddSettingDefinitions";
     public const string AddPortsMethod = "AddPorts";
+    public const string AddNodeTimersMethod = "AddNodeTimers";
 
     public const string ServiceCollectionFqn =
         "global::Microsoft.Extensions.DependencyInjection.IServiceCollection";
@@ -67,7 +68,8 @@ internal static class ModuleDefaultsEmitter {
         AddClientConstantsMethod,
         AddProtectedColumnsMethod,
         AddSettingDefinitionsMethod,
-        AddPortsMethod
+        AddPortsMethod,
+        AddNodeTimersMethod
     ];
 
     public static string SiblingClassName(string moduleTypeName) {

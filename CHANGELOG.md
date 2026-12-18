@@ -63,6 +63,21 @@ minor releases may include breaking changes.
   New diagnostics: `ELJOB008` (`[Schedule]` without `[Job]`), `ELJOB009` (a schedule that cannot be used) and
   `ELJOB010` (a command that cannot be created without a value). `[ScheduledJob]` works as before beside it; the
   published page on schedules follows with its removal.
+- **Node timers: a method that every process repeats for itself** (`Elarion.Abstractions`, `Elarion`,
+  `Elarion.Generators`, spec 0069). `[NodeTimer("5m")]` on a method of a module's service runs it in memory on every
+  node: at the start, or after `InitialDelay`, and again when the interval has passed since the end of the run before.
+  Nothing is stored and a run that a crash cuts off is lost, so it suits what one process keeps for itself, such as a
+  cache it refreshes. Work the application must do once is a `[Job]` with `[Schedule]`.
+  - **A run:** it has a scope of its own, is an application call and runs as its module's code. A run that throws is
+    logged, and the next one comes after the interval. The host needs no database.
+  - **Configuration:** the interval, `InitialDelay` and `Enabled` take a placeholder. A changed value ends the current
+    wait, and the host refuses to start with a value that cannot be used.
+  - **Telemetry:** a span per run and the counter `elarion.node_timers.failed`, under the source and meter
+    `Elarion.NodeTimers` (`NodeTimerTelemetry`).
+  - **The build:** `ELJOB011` rejects a method the timer cannot call, a value it cannot read and a timer in no
+    module, and points to `[Schedule]` when the interval is a cron expression.
+
+  `[ScheduledJob(Placement = JobPlacement.EveryNode)]` works as before beside it until `[ScheduledJob]` is removed.
 - **A sealed audit trail: a change to the audit table shows** (`Elarion.Auditing.PostgreSql`, `Elarion.Abstractions`,
   ADR-0229, spec 0072). `AddElarionAuditSealing(seals => seals.SignWith(keyId, key))` starts a worker that gathers the
   records written since the last seal into an audit seal, every minute by default: the count and a SHA-256 digest of

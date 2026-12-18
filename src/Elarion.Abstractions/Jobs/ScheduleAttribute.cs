@@ -1,8 +1,10 @@
+using Elarion.Abstractions.Scheduling;
+
 namespace Elarion.Abstractions.Jobs;
 
 /// <summary>
 /// Starts this job by the clock, once for the whole application, however many nodes run. A run survives a crash, and one
-/// run catches up after a downtime. To refresh what each process holds in memory, use <c>[NodeTimer]</c>.
+/// run catches up after a downtime. To refresh what each process holds in memory, use <see cref="NodeTimerAttribute"/>.
 /// </summary>
 /// <remarks>
 /// <para>

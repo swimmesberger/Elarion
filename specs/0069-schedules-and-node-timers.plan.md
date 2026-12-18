@@ -126,6 +126,24 @@ One hosted service in core starts one loop per timer: scope, application call, r
 placeholder ends the wait early, through the variable source the scheduler uses now. No queue, no concurrency limit and
 no inspector. `ElarionCapability.Scheduling` goes; the service is registered when a composed module has a timer.
 
+**Decided while building it.**
+
+- A timer is named by the full name of its type and its method. The build fixes that set, so the metric's tag stays
+  bounded, and classes of the same name in two modules do not collide.
+- The generator emits a `NodeTimerDescriptor` per method through a module hook of its own, `AddNodeTimers`, so timers
+  sit behind the module's switch. The composition adds the hosted service when a descriptor is registered. There is no
+  public call that registers it; a host that does not go through the composition has no timers.
+- The spans and the failure counter are instruments of their own, source and meter `Elarion.NodeTimers`, apart from
+  those of jobs and of the scheduler that goes.
+- The host refuses to start with a configured value that cannot be used. A value that turns unusable while the host
+  runs is logged once, and the timer keeps its last values; stopping it would end a refresh without a word.
+- A timer that is switched off keeps its loop and runs nothing. Switched on again, it runs as soon as its interval has
+  passed since its last run, which is usually at once and suits a cache that went stale meanwhile.
+- An interval only has to be above zero. A timer has no lower bound as a schedule has, because it costs no claim.
+- `ELJOB011` also rejects a method that generated code cannot call, and a timer whose class is in no module, because
+  nothing would run it. The scheduler only warned about the second (`ELSG010`).
+- Not built: the composition document does not list timers, and no sample uses one yet. Both come with the removal.
+
 ## Tenants (FR-022 to FR-024)
 
 The worker already goes through every store, so a schedule row and its jobs are the tenant's. `ITenantLoop` checks the
