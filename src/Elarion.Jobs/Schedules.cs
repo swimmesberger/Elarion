@@ -543,7 +543,6 @@ internal sealed class SqlSchedules(
     JobCatalog catalog,
     IElarionJsonSerialization json,
     TimeProvider time,
-    JobWakeUp wakeUp,
     IServiceProvider services,
     IVariableSource? variables = null) : ISchedules {
     private const int Rounds = 5;
@@ -619,7 +618,7 @@ internal sealed class SqlSchedules(
                     ct)
                 .ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
-        SqlJobs.WakeAfterCommit(session, services, wakeUp);
+        SqlJobs.EnqueuedAfterCommit(session, services, job.Queue, now);
         return enqueued;
     }
 

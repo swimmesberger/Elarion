@@ -30,7 +30,8 @@ public static class JobsServiceCollectionExtensions {
     /// The host registers its PostgreSQL or SQLite database for the SQL session, with or without EF Core contexts on it,
     /// and runs the migration plan, which picks up the stream <c>Elarion.Jobs</c> and creates <c>elarion_jobs</c> and
     /// <c>elarion_job_workers</c>. Set <see cref="JobsOptions.RunWorker"/> to <see langword="false"/> on a node that only
-    /// enqueues.
+    /// enqueues. On PostgreSQL such a node wakes the workers of the other nodes after it committed a due job
+    /// (<see cref="JobsOptions.WakeOtherNodes"/>).
     /// </remarks>
     public static IServiceCollection AddElarionJobs(
         this IServiceCollection services,
@@ -52,6 +53,10 @@ public static class JobsServiceCollectionExtensions {
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(JobTimings.Default);
         services.TryAddSingleton<JobWakeUp>();
+        // Spec 0073: a commit of a due job that this node cannot start wakes the other nodes, where the database carries
+        // hints (ISqlHints, PostgreSQL); the participant holds the jobs of a transaction until it commits.
+        services.TryAddSingleton<JobHints>();
+        services.TryAddScoped<JobsCommitted>();
         services.TryAddScoped<IJobs, SqlJobs>();
         services.TryAddScoped<ISchedules, SqlSchedules>();
         // A schedule's placeholders resolve through the source [ScheduledJob] resolves through (spec 0069, FR-005).

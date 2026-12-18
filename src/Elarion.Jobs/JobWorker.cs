@@ -46,6 +46,7 @@ internal sealed class JobWorker : BackgroundService {
     private readonly IElarionJsonSerialization _json;
     private readonly ILogger<JobWorker> _logger;
     private readonly IStoreLoop? _storeLoop;
+    private readonly ISqlHints? _hints;
     private readonly JobScheduleSet _schedules;
     private readonly HashSet<string> _knownSet;
     private readonly Func<string, bool> _knows;
@@ -68,6 +69,8 @@ internal sealed class JobWorker : BackgroundService {
     private int _claims;
     private int _polls;
     private int _waitingReads;
+    private int _hintsTaken;
+    private int _listenings;
 
     public JobWorker(
         IServiceScopeFactory scopes,
@@ -80,7 +83,8 @@ internal sealed class JobWorker : BackgroundService {
         ILogger<JobWorker> logger,
         IEnumerable<ResiliencePolicyMetadataRegistration> policies,
         IStoreLoop? storeLoop = null,
-        IVariableSource? variables = null) {
+        IVariableSource? variables = null,
+        ISqlHints? hints = null) {
         _scopes = scopes;
         _catalog = catalog;
         _options = options;
@@ -90,6 +94,7 @@ internal sealed class JobWorker : BackgroundService {
         _json = json;
         _logger = logger;
         _storeLoop = storeLoop;
+        _hints = hints;
         _poll = PollAsync;
         _purge = PurgeAsync;
         _countWaiting = CountWaitingAsync;
@@ -130,6 +135,50 @@ internal sealed class JobWorker : BackgroundService {
 
     /// <summary>How often this process counted the waiting jobs for the metrics.</summary>
     internal int WaitingReads => Volatile.Read(ref _waitingReads);
+
+    /// <summary>How many hints of other nodes woke this worker (spec 0073); a hint for a queue it has no place for does not.</summary>
+    internal int HintsTaken => Volatile.Read(ref _hintsTaken);
+
+    /// <summary>How often this worker's node began to listen for hints, the first time included.</summary>
+    internal int Listenings => Volatile.Read(ref _listenings);
+
+    /// <summary>How many polls this process made in each store, by store.</summary>
+    internal IReadOnlyDictionary<string, int> PollsByStore =>
+        _stores.ToDictionary(static s => s.Key, static s => s.Value.Polls);
+
+    /// <summary>
+    /// Whether this worker would start a job of <paramref name="queue"/> now: its loop runs, it runs the queue, and it has
+    /// a free place for it (spec 0073, FR-010). Read without a lock; a place that is taken meanwhile costs a poll.
+    /// </summary>
+    internal bool CanStart(string queue) {
+        if (_crashed || Array.BinarySearch(_queues, queue, StringComparer.Ordinal) < 0) return false;
+
+        var options = _options.CurrentValue;
+        var running = 0;
+        var inQueue = 0;
+        foreach (var run in _runs.Values) {
+            running++;
+            if (run.Job.Queue == queue) inQueue++;
+        }
+
+        if (running >= options.MaxConcurrentJobs) return false;
+
+        return !options.Queues.TryGetValue(queue, out var limits) || limits.PerNode is not { } perNode || inQueue < perNode;
+    }
+
+    /// <summary>A hint of another node arrived: wakes the worker for the store it names if it has a place for its queue.</summary>
+    internal void Hinted(string name) {
+        if (!JobHints.TryRead(name, out var store, out var queue) || !CanStart(queue)) return;
+
+        Interlocked.Increment(ref _hintsTaken);
+        _wakeUp.SignalStore(store);
+    }
+
+    /// <summary>The node listens for hints from now on: the worker looks into every store once.</summary>
+    internal void BeganListening() {
+        Interlocked.Increment(ref _listenings);
+        _wakeUp.Signal();
+    }
 
     /// <summary>The worker ids of this process, by store.</summary>
     internal IReadOnlyDictionary<string, Guid> WorkerIds =>
@@ -200,14 +249,37 @@ internal sealed class JobWorker : BackgroundService {
         using var loop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, _crash.Token);
         var renewalToken = CancellationTokenSource.CreateLinkedTokenSource(_renewalStop.Token, _crash.Token).Token;
         _renewal = Task.Run(() => RenewLoopAsync(renewalToken), CancellationToken.None);
+        _wakeUp.Worker = this;
+        // Spec 0073: the hints of other nodes wake the worker, on one connection of the node's (FR-013).
+        var listening = _hints is not null && _options.CurrentValue.WakeOtherNodes
+            ? _hints.Listen(JobHints.Channel, new HintListener(this))
+            : null;
+        try {
+            await LoopAsync(loop.Token).ConfigureAwait(false);
+        }
+        finally {
+            if (ReferenceEquals(_wakeUp.Worker, this)) _wakeUp.Worker = null;
+            if (listening is not null) {
+                try {
+                    await listening.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex) {
+                    _logger.LogDebug(ex, "The job worker's listening for hints did not end cleanly.");
+                }
+            }
+        }
+    }
+
+    private async Task LoopAsync(CancellationToken token) {
         var lastPurge = DateTimeOffset.MinValue;
         long? lastWaitingRead = null;
-        while (!loop.IsCancellationRequested) {
+        // Null: every store; otherwise the stores hints of other nodes named (spec 0073).
+        IReadOnlyCollection<string>? stores = null;
+        while (!token.IsCancellationRequested) {
             try {
-                await EveryStore.RunAsync(_storeLoop, _scopes, _poll, _logger, "The job claim", loop.Token)
-                    .ConfigureAwait(false);
+                await PollStoresAsync(stores, token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (loop.IsCancellationRequested) {
+            catch (OperationCanceledException) when (token.IsCancellationRequested) {
                 break;
             }
             catch (Exception ex) when (JobStatements.IsSqliteBusy(ex)) {
@@ -222,10 +294,10 @@ internal sealed class JobWorker : BackgroundService {
             if (now - lastPurge >= _timings.PurgeInterval) {
                 lastPurge = now;
                 try {
-                    await EveryStore.RunAsync(_storeLoop, _scopes, _purge, _logger, "The job purge", loop.Token)
+                    await EveryStore.RunAsync(_storeLoop, _scopes, _purge, _logger, "The job purge", token)
                         .ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (loop.IsCancellationRequested) {
+                catch (OperationCanceledException) when (token.IsCancellationRequested) {
                     break;
                 }
                 catch (Exception ex) {
@@ -239,9 +311,9 @@ internal sealed class JobWorker : BackgroundService {
                 && (lastWaitingRead is not { } read || Stopwatch.GetElapsedTime(read) >= _timings.WaitingRefresh)) {
                 lastWaitingRead = Stopwatch.GetTimestamp();
                 try {
-                    await RefreshWaitingAsync(loop.Token).ConfigureAwait(false);
+                    await RefreshWaitingAsync(token).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (loop.IsCancellationRequested) {
+                catch (OperationCanceledException) when (token.IsCancellationRequested) {
                     break;
                 }
                 catch (Exception ex) {
@@ -250,10 +322,40 @@ internal sealed class JobWorker : BackgroundService {
             }
 
             try {
-                await _wakeUp.WaitAsync(_options.CurrentValue.PollingInterval, loop.Token).ConfigureAwait(false);
+                stores = await _wakeUp.WaitAsync(_options.CurrentValue.PollingInterval, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) {
                 break;
+            }
+        }
+    }
+
+    // Every store, or only those hints named: a store this node has not polled yet makes it poll every store.
+    private async Task PollStoresAsync(IReadOnlyCollection<string>? stores, CancellationToken ct) {
+        var known = new List<JobStoreWorker>();
+        if (stores is not null)
+            foreach (var key in stores) {
+                if (!_stores.TryGetValue(key, out var store)) {
+                    known = null;
+                    break;
+                }
+
+                known.Add(store);
+            }
+
+        if (stores is null || known is null) {
+            await EveryStore.RunAsync(_storeLoop, _scopes, _poll, _logger, "The job claim", ct).ConfigureAwait(false);
+            return;
+        }
+
+        foreach (var store in known) {
+            try {
+                await PollAsync(store.Scopes, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (_storeLoop is not null && !ct.IsCancellationRequested
+                                                               && !JobStatements.IsSqliteBusy(ex)) {
+                // As the loop across stores reports a store's failure: the others go on.
+                _logger.LogError(ex, "{Work} failed in the store of tenant {TenantId}.", "The job claim", store.Key);
             }
         }
     }
@@ -420,6 +522,7 @@ internal sealed class JobWorker : BackgroundService {
 
         var now = _time.GetUtcNow();
         Interlocked.Increment(ref _polls);
+        store.CountPoll();
         // The jobs this store's runs own, taken before the read and the claim: a running job of this worker that is not
         // among them has no run, and the claim moves it (FR-033).
         var owned = running.Where(run => ReferenceEquals(run.Store, store)).Select(static run => run.Job.Id).ToHashSet();
@@ -824,6 +927,24 @@ internal sealed class JobWorker : BackgroundService {
             return null;
 
         return tenant.Scope(tenantId);
+    }
+}
+
+/// <summary>
+/// How a hint of another node reaches the worker (spec 0073): a hint for a queue the worker has a free place for wakes it
+/// to look into the store the hint names; every other hint is left, since the worker polls when a place frees. When the
+/// node begins to listen, again after a broken connection too, the worker looks into every store once, because the hints
+/// sent meanwhile are gone.
+/// </summary>
+internal sealed class HintListener(JobWorker worker) : ISqlHintListener {
+    /// <inheritdoc />
+    public void Received(string name) {
+        worker.Hinted(name);
+    }
+
+    /// <inheritdoc />
+    public void Listening() {
+        worker.BeganListening();
     }
 }
 

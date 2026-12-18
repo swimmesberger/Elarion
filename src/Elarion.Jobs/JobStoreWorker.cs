@@ -58,6 +58,15 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
 
     private readonly Dictionary<string, DateTimeOffset> _scheduleHeld = new(StringComparer.Ordinal);
     private int _scheduleReads;
+    private int _polls;
+
+    /// <summary>How many polls looked into this store, for the tests that a hint wakes its store only (spec 0073).</summary>
+    public int Polls => Volatile.Read(ref _polls);
+
+    /// <summary>Counts a poll of this store.</summary>
+    public void CountPoll() {
+        Interlocked.Increment(ref _polls);
+    }
 
     /// <summary>How often this store's schedule rows were read, for the tests that a poll with nothing due reads none.</summary>
     public int ScheduleReads => Volatile.Read(ref _scheduleReads);

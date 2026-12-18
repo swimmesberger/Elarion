@@ -93,6 +93,13 @@ minor releases may include breaking changes.
   An enqueue without a once-key sends the statements it sent before. See
   [Enqueueing once](https://elarion.wimmesberger.dev/docs/capabilities/jobs#enqueueing-once) and
   [The waiting job of a key](https://elarion.wimmesberger.dev/docs/capabilities/jobs#the-waiting-job-of-a-key).
+- **Jobs: a node that cannot start a job wakes the others** (`Elarion.Jobs`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`,
+  ADR-0225, spec 0073). On PostgreSQL a node that commits a due job and runs no jobs, not that queue, or has no free
+  place sends a `NOTIFY` after the commit, and a node with room starts the job without waiting for its polling
+  interval. A host on PostgreSQL has it without registering anything; `Elarion:Jobs:WakeOtherNodes` set to `false`
+  turns it off. A node that runs jobs holds one more connection of the host's pool, to listen. A lost hint costs a
+  polling interval and no job. SQLite keeps polling. The seam is `ISqlHints` in `Elarion.Sql`. See
+  [Waking other nodes](https://elarion.wimmesberger.dev/docs/capabilities/jobs#waking-other-nodes).
 - **A sealed audit trail: a change to the audit table shows** (`Elarion.Auditing.PostgreSql`, `Elarion.Abstractions`,
   ADR-0229, spec 0072). `AddElarionAuditSealing(seals => seals.SignWith(keyId, key))` starts a worker that gathers the
   records written since the last seal into an audit seal, every minute by default: the count and a SHA-256 digest of

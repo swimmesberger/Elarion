@@ -382,6 +382,25 @@ The worker reads the limits at every claim, so a changed limit applies without a
 A node that should only enqueue sets `Elarion:Jobs:RunWorker` to `false`. It still enqueues, follows, cancels and
 retries jobs.
 
+### Waking other nodes
+
+A job that is due when its enqueue commits wakes the node's own worker, which starts it at once. When that node cannot
+start it, the job would otherwise wait for another node's next poll, up to the polling interval. On PostgreSQL the
+node tells the others instead, and one of them starts the job within milliseconds.
+
+- **When a node tells the others:** after the commit of a job that is due now, when the node runs no jobs, does not
+  run the job's queue, or has no free place. A node that can start the job itself tells nobody, so a busy cluster does
+  not wake ten nodes for every job. A job that is due later and a rollback tell nobody either.
+- **What it costs:** one `NOTIFY` after the commit, outside the enqueue's transaction and not awaited by it. A node
+  that runs jobs holds one connection of the host's pool to listen, also under a store per tenant, where the hint goes
+  through the catalog and names the tenant's store.
+- **A hint may be lost:** it is not stored. A hint that is lost, such as one sent while a node's listening connection
+  was down, costs a polling interval and no job. A node whose connection comes back looks into every store once.
+- **Turning it off:** set `Elarion:Jobs:WakeOtherNodes` to `false`. Jobs are then found by polling only.
+
+The hint names the store and the queue on the channel `elarion_jobs`. Every role that may `LISTEN` on the database can
+read it, so do not put anything secret into a queue's name or a tenant's id.
+
 ## Failures and retries
 
 | How the attempt ended | What happens |
@@ -520,6 +539,7 @@ Jobs are designed for PostgreSQL and also work on SQLite, with these differences
   them `[NoTransaction]`.
 - On PostgreSQL, moving a job whose process died never waits long for a transaction of the application that still
   holds the job's row: the job stays as it is and is tried at the next poll. SQLite has no such case.
+- Nodes wake each other on PostgreSQL only. On SQLite the workers poll; all processes on one file are on one machine.
 - A once-key and the waiting job of a key work on both. On SQLite the keys of a deleted job go by a trigger as well,
   because a connection string can switch its foreign keys off.
 

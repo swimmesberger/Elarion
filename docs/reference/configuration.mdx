@@ -101,7 +101,8 @@ database. The worker reads the section again at every claim, so a changed limit 
 | --- | --- | --- |
 | `Elarion:Jobs:RunWorker` | `true` | Whether this node runs jobs. A node with `false` still enqueues, follows, cancels and retries them. |
 | `Elarion:Jobs:MaxConcurrentJobs` | `10` | How many jobs this node runs at once, across its queues. |
-| `Elarion:Jobs:PollingInterval` | `00:00:01` | How long the worker waits between claims when nothing woke it. A job enqueued on this node wakes it after the commit; one enqueued on another node waits up to this long. |
+| `Elarion:Jobs:PollingInterval` | `00:00:01` | How long the worker waits between claims when nothing woke it. A job enqueued on this node wakes it after the commit; one enqueued on another node waits up to this long, unless that node woke this one (`WakeOtherNodes`). |
+| `Elarion:Jobs:WakeOtherNodes` | `true` | PostgreSQL only. Whether a node that commits a due job it cannot start itself tells the other nodes with a `NOTIFY`, and whether a node that runs jobs listens for it on one connection. With `false` jobs are found by polling. See [Waking other nodes](/docs/capabilities/jobs#waking-other-nodes). |
 | `Elarion:Jobs:SucceededRetention` | `7.00:00:00` | How long a job that succeeded, was cancelled or was superseded is kept. |
 | `Elarion:Jobs:FailedRetention` | `90.00:00:00` | How long a job that failed or was interrupted is kept. |
 | `Elarion:Jobs:ShutdownGrace` | `00:00:10` | How long a shutdown waits for the running jobs before it cancels their tokens. |

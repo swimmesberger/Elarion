@@ -83,6 +83,32 @@ those for settings and client events; whether the three can share one connection
 - After the listener has connected again the worker looks into every store once, because hints sent meanwhile are gone.
 - SQLite has no implementation and keeps polling. All processes on one file are on one machine.
 
+**Decided while building it.**
+
+- The seam is `ISqlHints` with `ISqlHintListener`: "hint" is the word of ADR-0225 for a wake-up that may be lost, and
+  "signal" is taken by workflows. The channel is the fixed name `elarion_jobs`; two applications in one database cost
+  each other an idle poll at most.
+- A hint carries the store and the queue (`{store}/{queue}`; the store is empty on one database and the tenant's id
+  under a store per tenant). A node without room for the queue stays asleep. Equal hints that wait for the send are
+  one, and one statement carries up to 50.
+- A node tells the others when its worker is off, does not run the queue, has no free place, or has reached the
+  queue's limit per node. A retry and a schedule's run-now tell like an enqueue; a cancel request does not.
+- The hint follows the commit as a participant of the session, not as after-commit work, which sees only a handler's
+  unit of work. The wake-up of the node's own worker moved with it: it now follows the commit of every transaction the
+  session sees. A transaction the session cannot follow wakes nobody, and its job is found at the next poll.
+- The worker listens, not a hosted service: a node that runs no jobs opens no listening connection. Listening and
+  sending use the host's pooled data source, the catalog's under a store per tenant, so they count against its pool:
+  one connection held to listen, and one borrowed for the length of a statement to send.
+- A hint wakes every listening node with room for the queue. Each reads first and claims only when it sees work, so
+  the nodes that come second pay a read and, at worst, an empty claim.
+- A listening connection that breaks is opened again after one second, doubling to thirty across attempts that fail,
+  and from one second again after a connection that listened. A quiet connection is asked something every thirty
+  seconds, because one that is half open neither delivers nor fails.
+- A stop waits at most ten seconds for the two loops, so a host never waits for ever on a database that does not
+  answer.
+- The settings and the client-events listeners keep their own connections. They could share this one if they became
+  listeners of `ISqlHints`, which would save up to two connections per node; that is a change of its own.
+
 ## Tests
 
 - `Jobs/OnceKeyTests` on both databases: the scenarios, 20 enqueues at once, each waiting rule, a job that is merged and
@@ -97,3 +123,12 @@ those for settings and client events; whether the three can share one connection
 
 The cost of `NOTIFY` was measured with pgbench. The table of once-keys and everything inside Elarion's unit of work was
 not tried.
+
+- **SC-002 is not shown.** The benchmark `jobs-wake-up` (`tests/Elarion.Benchmarks/Jobs/JobWakeUpLatencyRunner.cs`) ran
+  once, on a machine loaded by other work: 24 ms in the median with the wake-up, 771 ms with polling only, 200 jobs,
+  ten nodes. Its polling arm overstates plain polling, because all workers start together and poll at the same
+  moments. It has to run again on an idle PostgreSQL.
+- **Hints under load are not measured:** web nodes that only enqueue send a hint for every due job, and every node
+  with room wakes. What that costs the claim at a few hundred enqueues a second is unknown.
+- A scope with two transactions in a row has no test of its own for the hints; the session's contract covers it.
+- The stop of the listener has no test of its own, and no NativeAOT publish was run.

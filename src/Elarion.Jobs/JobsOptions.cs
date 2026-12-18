@@ -34,9 +34,20 @@ public sealed class JobsOptions {
 
     /// <summary>
     /// How long the worker waits between claims when nothing woke it. A job enqueued on this node wakes it after the
-    /// commit; one enqueued on another node waits up to this long. Defaults to 1 second.
+    /// commit; one enqueued on another node waits up to this long, unless that node woke it (<see cref="WakeOtherNodes"/>).
+    /// Defaults to 1 second.
     /// </summary>
     public TimeSpan PollingInterval { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Whether nodes wake each other on PostgreSQL (spec 0073): a node that commits a job that is due and that its own
+    /// worker cannot start (it runs none, or has no free place for the job's queue) sends a hint after the commit, and the
+    /// workers of the other nodes look at once instead of at their next poll. A hint can be lost; the job then starts at a
+    /// poll. Turned off, a node neither sends hints nor listens for them, and holds no connection for them. Sending reads
+    /// the value at every commit, listening when the worker starts. Has no effect on SQLite, where the workers poll.
+    /// Defaults to <see langword="true"/>.
+    /// </summary>
+    public bool WakeOtherNodes { get; set; } = true;
 
     /// <summary>How long a job that succeeded, was cancelled or superseded is kept. Defaults to 7 days.</summary>
     public TimeSpan SucceededRetention { get; set; } = TimeSpan.FromDays(7);
@@ -57,6 +68,7 @@ public sealed class JobsOptions {
         RunWorker = ReadBool(section, nameof(RunWorker), RunWorker);
         MaxConcurrentJobs = ReadInt(section, nameof(MaxConcurrentJobs), MaxConcurrentJobs);
         PollingInterval = ReadSpan(section, nameof(PollingInterval), PollingInterval);
+        WakeOtherNodes = ReadBool(section, nameof(WakeOtherNodes), WakeOtherNodes);
         SucceededRetention = ReadSpan(section, nameof(SucceededRetention), SucceededRetention);
         FailedRetention = ReadSpan(section, nameof(FailedRetention), FailedRetention);
         ShutdownGrace = ReadSpan(section, nameof(ShutdownGrace), ShutdownGrace);

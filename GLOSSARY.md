@@ -591,6 +591,12 @@ A text a caller gives an enqueue so that the same enqueue again adds no second j
 It says nothing about two jobs running at a time; that is the job key.
 _Avoid_: idempotency key (which belongs to a command), deduplication id
 
+**Hint**:
+A message without a guarantee that one node sends the others through the database (`ISqlHints`; `NOTIFY` on PostgreSQL),
+so they look now and not at their next poll. It carries a name and no data, and one that is lost costs a polling
+interval and nothing else (ADR-0225).
+_Avoid_: signal (a workflow's), notification, event, message
+
 **Durable object** (proposed):
 A class with a key per instance, typed methods, a small state and one alarm. Each call is a **turn**; one that may change
 the object is a database transaction under its lock, on any node. It keeps nothing in memory between turns, which is what

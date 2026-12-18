@@ -40,7 +40,9 @@ namespace Elarion.Jobs;
 /// page reads it.
 /// </para>
 /// <para>
-/// The node's own worker is woken after the commit; an enqueue on another node is found by its next poll.
+/// The node's own worker is woken after the commit. When it cannot start a job that is due, because the node runs no jobs
+/// or has no free place, the workers of other nodes are woken by a hint after the commit, on PostgreSQL (spec 0073);
+/// otherwise, and when a hint is lost, an enqueue on another node is found by its next poll.
 /// </para>
 /// <para>
 /// A call in a tenant finds only jobs of that tenant's label (FR-051): <c>GetAsync</c>, <c>CancelAsync</c> and
@@ -89,7 +91,7 @@ internal sealed class SqlJobs(
 
         if (options.OnceKey is { } onceKey) {
             var once = await EnqueueOnceAsync(row, descriptor, command, onceKey, ct).ConfigureAwait(false);
-            if (once.Outcome != EnqueueOutcome.AlreadyEnqueued) WakeAfterCommit();
+            if (once.Outcome != EnqueueOutcome.AlreadyEnqueued) EnqueuedAfterCommit(row.Queue, row.DueOnUtc);
             return once;
         }
 
@@ -98,7 +100,7 @@ internal sealed class SqlJobs(
             WhenWaiting.Merge => await MergeAsync(row, descriptor, command, ct).ConfigureAwait(false),
             _ => await InsertAsync(row, ct).ConfigureAwait(false)
         };
-        WakeAfterCommit();
+        EnqueuedAfterCommit(row.Queue, row.DueOnUtc);
         return enqueued;
     }
 
@@ -180,7 +182,8 @@ internal sealed class SqlJobs(
 
         if (updated == 0) return JobRetryOutcome.NotRetryable;
 
-        WakeAfterCommit();
+        // Due now, as a new job: the same wake-up.
+        EnqueuedAfterCommit(row.Queue, now);
         return JobRetryOutcome.Waiting;
     }
 
@@ -703,25 +706,33 @@ internal sealed class SqlJobs(
 
         wakeUp.Signal();
     }
-}
 
-/// <summary>Wakes this node's worker: after an enqueue committed, or a run ended and freed a place.</summary>
-internal sealed class JobWakeUp {
-    private readonly SemaphoreSlim _signal = new(0, 1);
-
-    public void Signal() {
-        if (_signal.CurrentCount == 0) {
-            try {
-                _signal.Release();
-            }
-            catch (SemaphoreFullException) {
-                // Another signal got in first; one wake-up is enough.
-            }
-        }
+    // Spec 0073, FR-010: an enqueue that took effect wakes this node's worker once it committed, and, when that worker
+    // cannot start the job, the workers of other nodes. Nothing is sent before the commit, nor after a rollback, nor in the
+    // caller's transaction.
+    private void EnqueuedAfterCommit(string queue, DateTimeOffset due) {
+        EnqueuedAfterCommit(session, services, queue, due);
     }
 
-    /// <summary>Waits for a signal or <paramref name="timeout"/>.</summary>
-    public Task WaitAsync(TimeSpan timeout, CancellationToken ct) {
-        return _signal.WaitAsync(timeout, ct);
+    /// <summary>
+    /// After the caller's transaction committed, or now outside one: wakes this node's worker for a job of
+    /// <paramref name="queue"/> that waits until <paramref name="due"/>, and the workers of other nodes when this one
+    /// cannot start it (<see cref="JobHints"/>).
+    /// </summary>
+    internal static void EnqueuedAfterCommit(ISqlSession session, IServiceProvider services, string queue,
+        DateTimeOffset due) {
+        var hints = (JobHints)services.GetService(typeof(JobHints))!;
+        // The store as the worker keys it: the tenant of the store under a store per tenant, empty on one database.
+        var store = services.GetService(typeof(IStoreLoop)) is not null
+                    && services.GetService(typeof(ITenantContext)) is ITenantContext { TenantId: { } tenant }
+            ? tenant
+            : "";
+        if (session.CurrentTransaction is not null
+            && services.GetService(typeof(ISqlSessionEnlistment)) is ISqlSessionEnlistment enlistment) {
+            ((JobsCommitted)services.GetService(typeof(JobsCommitted))!).Add(enlistment, store, queue, due);
+            return;
+        }
+
+        hints.Committed(store, queue, due);
     }
 }

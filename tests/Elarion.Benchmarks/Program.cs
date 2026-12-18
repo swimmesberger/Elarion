@@ -31,6 +31,8 @@ using BenchmarkDotNet.Running;
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- web-load
 if (args is ["web-load", .. var loadArgs])
     return await Elarion.Benchmarks.Web.WebLoadRunner.RunAsync(loadArgs);
+// SC-002 of spec 0073, the delay from an enqueue's commit to the job's start on another node: see Jobs/JobWakeUpLatencyRunner.cs.
+if (args is ["jobs-wake-up", .. var wakeUpArgs]) return await Elarion.Benchmarks.Jobs.JobWakeUpLatencyRunner.RunAsync(wakeUpArgs);
 
 IConfig config = DefaultConfig.Instance;
 if (Environment.GetEnvironmentVariable("ELARION_BENCH_DOTTRACE") is "1" or "true")
