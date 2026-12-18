@@ -131,7 +131,7 @@ job), generates the mapping at build time and checks it against a snapshot of th
 database is application logic and yours.
 
 This line is **intent-vs-specifics, not database-vs-no-database** — so infrastructure may still own its own
-persisted state and stay infrastructure. A scheduler's tables, or Elarion's outbox table, are
+persisted state and stay infrastructure. The job store's tables, or Elarion's outbox table, are
 *mechanism state*: your domain code reaches them only through a port (`IJobs`, `IIntegrationEventBus`)
 and never queries them as domain. Your **domain model** is application logic; a mechanism's private
 bookkeeping is infrastructure, even when it shares the same database.
@@ -202,7 +202,7 @@ principles above, viewed against idiomatic ASP.NET Core.
 | Host responsibilities | The host often knows every feature and registers most feature services. | The host owns platform capabilities, middleware, auth, telemetry, database setup, and transports; modules own composition. |
 | Serialization metadata | Global JSON options plus reflection fallback. | The generators write each module's contract metadata, contributed along the module boundary; a context is written only for a shape they cannot describe. |
 | Data access | EF Core with hand-written `DbSet<T>` and `ApplyConfigurationsFromAssembly(…)`, or Dapper with reflection mapping. | Generated SQL tier: `[SqlRecord]` row mappers and key statements at build time, interpolated SQL that cannot be injected, one SQL session as the unit of work, and a build that checks records and statements against the schema snapshot. EF Core stays available: `[GenerateDbSets]` on the concrete `DbContext` joins the same unit of work. |
-| Background work | Individual `BackgroundService` loops own their timers, overlap, logging, and cancellation. | Source-generated scheduled jobs share one scheduler with typed invocation, explicit overlap, `TimeProvider`, and telemetry. |
+| Background work | Individual `BackgroundService` loops own their timers, overlap, logging, and cancellation. | A durable job is a command handler that runs later, stored in the application's database; a schedule enqueues it once across all nodes, and a node timer repeats a method in every process. All run through the pipeline, with `TimeProvider` and telemetry. |
 | Error model | Exceptions, `ProblemDetails`, action results, or ad-hoc DTOs. | Handlers return `Result<T>` with transport-agnostic `AppError`; the host maps errors per transport. |
 | Transport | HTTP REST is the default API. | HTTP endpoints, the operation wire, and MCP are parallel first-class optional transports over the same handlers; all three live outside the core package. |
 | Client contracts | Frontends hand-write DTOs or ad-hoc REST helpers. | Frontends consume generated TypeScript/Zod artifacts and a portable fetch client from the schema. |
@@ -219,7 +219,7 @@ and it gets in the way when each endpoint needs to be bespoke.
   [.NET↔TypeScript contract](/docs/capabilities/transports/typescript-client) removes hand-written DTOs;
 - something with AOT or trimming goals, where [compile-time generation](/docs/concepts/source-generation)
   and a reflection-free startup matter;
-- an app with [in-process background work](/docs/capabilities/scheduling), domain/integration
+- an app with [background work](/docs/concepts/background-work), domain/integration
   [events](/docs/capabilities/events), or cross-cutting concerns you want expressed as
   [decorator pipelines](/docs/concepts/decorator-pipelines) instead of scattered middleware.
 

@@ -24,9 +24,9 @@ builder.Services.AddElarionMigrations(
 // builds the host without it and never connects. Handlers inject the session (ISqlSession), so their statements and the
 // framework stores commit together. Because the database is PostgreSQL and the packages are referenced, the entry also registers
 // what the composed modules use: the transactional outbox for integration events, the durable job store with its worker
-// for the invoice email, the audit trail of the [Auditable] handlers (CreateClient, CreateInvoice), the dunning actor's
+// for the invoice email and the morning's overdue run, the audit trail of the [Auditable] handlers (CreateClient, CreateInvoice), the dunning actor's
 // state snapshots, the handler cache with its PostgreSQL
-// second level, the resilience runtime and the generated policies, the validator, the scheduler, and every module's and
+// second level, the resilience runtime and the generated policies, the validator, and every module's and
 // assembly's services. MCP and OpenAPI are served because their packages are referenced.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("billing"))

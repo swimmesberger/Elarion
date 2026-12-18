@@ -90,8 +90,8 @@ stale screen/photo cannot later rotate a newly established key. A pending device
 capability without deleting its identity: call `IDevicePairingService.RevokeAsync(deviceId)`. Revoked,
 expired, unknown, and used codes all redeem as the same `null` result.
 
-Expired codes are tiny rows swept by `IPairingCodeStore.DeleteExpiredAsync` — schedule it with a
-`[ScheduledJob]`. Revoking established credentials is
+Expired codes are tiny rows swept by `IPairingCodeStore.DeleteExpiredAsync` — run it from a
+[scheduled job](/docs/capabilities/schedules-and-timers). Revoking established credentials is
 still `IDeviceKeyStore.RemoveAsync(deviceId)`: the device can no longer authenticate (to force the point immediately, look up its live connections with
 `registry.GetForPrincipal(deviceId)` and close each adapter connection).
 

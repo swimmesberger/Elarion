@@ -1,10 +1,10 @@
 ---
 title: Modules
-description: A module is an application boundary marked with [AppModule], in one assembly or spread over a contract assembly, an implementation and parts. Its handlers, services, validation metadata, scheduled jobs, and event consumers are registered automatically, its dependencies are derived from what it injects and what its SQL reads of other modules' read surfaces, and the host decides whether configuration may switch it off.
+description: A module is an application boundary marked with [AppModule], in one assembly or spread over a contract assembly, an implementation and parts. Its handlers, services, validation metadata, node timers, and event consumers are registered automatically, its dependencies are derived from what it injects and what its SQL reads of other modules' read surfaces, and the host decides whether configuration may switch it off.
 ---
 
 A module is an application boundary: a static partial class marked with `[AppModule]`, sitting at the
-root of a namespace that contains the module's handlers, services, scheduled jobs, and
+root of a namespace that contains the module's handlers, services, node timers, and
 event consumers. The module decides what it exposes; the host only composes modules.
 
 You do **not** wire a module's own building blocks by hand. Everything that belongs to a module is discovered and
@@ -65,7 +65,7 @@ extra manifest metadata.
 | `AddServices` | The module's `[Service]` registrations — see [services](/docs/concepts/services). |
 | `AddVariantServices` | The module's `[FeatureVariant]`/`[ConfigurationVariant]` implementations — see [variant service injection](/docs/concepts/feature-flags#variant-service-injection). |
 | `AddValidators` | The module's generated [request-validation](/docs/concepts/validation) resolver — the DataAnnotations metadata for its handlers' request types. |
-| `AddScheduledJobs` | The module's [scheduled jobs](/docs/capabilities/scheduling). |
+| `AddNodeTimers` | The module's [node timers](/docs/capabilities/schedules-and-timers#node-timers). A job and its schedule are registered with their handler, by `AddHandlers`. |
 | `AddEventConsumers` | The module's [event consumers](/docs/capabilities/events/consuming-events). |
 | `AddAuthorizationPolicies` | The module's `[AuthorizationPolicy]` classes — see [named policies](/docs/concepts/authorization#named-policies). |
 | `AddPermissions` | The module's slice of the runtime [permission catalog](/docs/concepts/authorization#permission-catalog). |
@@ -611,7 +611,7 @@ GROUP BY person;
 ```
 
 For a report too slow to compute on every call, make it a materialized view and refresh it from a
-[scheduled job](/docs/capabilities/scheduling) of the module. That is a recipe, not framework machinery:
+[scheduled job](/docs/capabilities/schedules-and-timers) of the module. That is a recipe, not framework machinery:
 
 ```sql title="Statistics/Migrations/V2__monthly_hours.sql"
 CREATE MATERIALIZED VIEW statistics.monthly_hours AS
@@ -619,10 +619,15 @@ SELECT person, project, sum(hours) AS hours FROM time_tracking.booked_hours GROU
 ```
 
 ```csharp
-public sealed class MonthlyHoursRefresh(ISqlSession db) {
-    [ScheduledJob("statistics.refreshMonthlyHours", Cron = "0 3 * * *")]
-    public async ValueTask RunAsync(CancellationToken ct) =>
+[Job("statistics.refreshMonthlyHours")]
+[Schedule(Cron = "0 3 * * *")]
+public sealed class RefreshMonthlyHours(ISqlSession db) : IHandler<RefreshMonthlyHours.Command> {
+    public sealed record Command : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
         await db.ExecuteAsync($"REFRESH MATERIALIZED VIEW statistics.monthly_hours", ct);
+        return Result.Success();
+    }
 }
 ```
 
@@ -797,7 +802,7 @@ module assemblies that stay web-free.
 ## What stays in the host
 
 Concrete infrastructure is a **platform capability**, not a second module system. Module switches decide
-which module handlers, endpoints, JSON metadata, scheduled jobs, and event consumers are exposed; the
+which module handlers, endpoints, JSON metadata, jobs, node timers, and event consumers are exposed; the
 platform registers capability providers up front, and unused providers stay dormant until a feature
 resolves the corresponding application port.
 

@@ -2,6 +2,7 @@ using System.Text.Json;
 using AwesomeAssertions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Hosting;
+using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Features;
 using Elarion.Hosting;
@@ -96,9 +97,13 @@ public sealed class CompositionDocumentTests : IDisposable {
             Roles = []
         });
         builder.Services.AddElarionBackendFeatureFlag("timeTracking.overtime", "TimeTracking");
-        builder.Services.AddSingleton(new ScheduledJobDescriptor {
-            Name = "timeTracking.closeWeek", Schedule = ScheduledJobSchedule.FixedRate("7d"),
-            InvokeAsync = static (_, _, _) => ValueTask.CompletedTask
+        builder.Services.AddSingleton(Job("timeTracking.remind"));
+        builder.Services.AddSingleton(Job("timeTracking.closeWeek") with {
+            Schedule = new JobSchedule { Every = "7d", CreateCommand = static () => new object() }
+        });
+        builder.Services.AddSingleton(new NodeTimerDescriptor {
+            Name = "Acme.TimeTracking.RateCache.RefreshAsync", DeclaringType = typeof(CompositionDocumentTests),
+            Interval = "5m", InvokeAsync = static (_, _) => ValueTask.CompletedTask
         });
         Compose(builder);
 
@@ -108,7 +113,13 @@ public sealed class CompositionDocumentTests : IDisposable {
         root.GetProperty("format").GetInt32().Should().Be(1);
         root.GetProperty("application").GetProperty("version").GetString().Should().Be("1.0.0+abc");
         root.GetProperty("database").GetString().Should().Be("InMemory");
-        root.GetProperty("jobs").EnumerateArray().Select(static j => j.GetString()).Should().Equal("timeTracking.closeWeek");
+        // Spec 0069: the recurring work of the host, a job on one node of the cluster and a node timer on every node.
+        root.GetProperty("jobs").EnumerateArray().Select(static j => j.GetString()).Should()
+            .Equal("timeTracking.closeWeek", "timeTracking.remind");
+        root.GetProperty("schedules").EnumerateArray().Select(static j => j.GetString()).Should()
+            .Equal("timeTracking.closeWeek");
+        root.GetProperty("nodeTimers").EnumerateArray().Select(static t => t.GetString()).Should()
+            .Equal("Acme.TimeTracking.RateCache.RefreshAsync");
 
         var modules = root.GetProperty("modules").EnumerateArray().ToList();
         modules.Select(static m => m.GetProperty("name").GetString()).Should().Equal("TimeTracking", "Payroll");
@@ -300,6 +311,19 @@ public sealed class CompositionDocumentTests : IDisposable {
             static elarion => elarion.Describe(Description),
             static (services, validate) => services.BuildServiceProvider(
                 new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
+    }
+
+    // A job as the generated registration of the TimeTracking module adds it; the document reads only its name and schedule.
+    private static JobDescriptor Job(string name) {
+        return new JobDescriptor {
+            Name = name,
+            Module = "TimeTracking",
+            HandlerType = typeof(CompositionDocumentTests),
+            CommandType = typeof(object),
+            Serialize = static (_, _) => "{}",
+            Deserialize = static (_, _) => new object(),
+            DispatchAsync = static (_, _, _) => ValueTask.FromResult<Elarion.Abstractions.AppError?>(null)
+        };
     }
 
     private static string Text(IHostApplicationBuilder builder) {

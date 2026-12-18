@@ -135,8 +135,6 @@ public static class ElarionComposition {
         services.TryAddTimeProvider();
         services.TryAddPublicBaseUrl();
         elarion.CheckAtStart(ConfiguredPublicBaseUrl.StartCheck);
-        if (elarion.Uses(ElarionCapability.Scheduling))
-            services.AddElarionScheduler(elarion.Configuration);
         // A node timer is module content (spec 0069): its service runs when a composed module that is switched on has one,
         // and needs no capability, provider or database.
         if (services.Any(static descriptor => descriptor.ServiceType == typeof(NodeTimerDescriptor)))

@@ -122,7 +122,7 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   transactional migration in the same history as everything else: `CREATE EXTENSION`, the table with
   its **composite natural key** (TimescaleDB's rule: every unique constraint must contain the
   partition column — and the same key makes ingest idempotent), `create_hypertable`, and an
-  in-database `add_retention_policy` (zero application code; use an Elarion scheduled job instead
+  in-database `add_retention_policy` (zero application code; use an Elarion job with a schedule instead
   when the window must live in app configuration).
 - **`Modules/Telemetry/Handlers`** — the business logic, in the same `[Handler]` shape as every
   Elarion app, on the self-mapping Elarion.Sql surface: `db.QueryAsync<ReadingRow>($"{ReadingRow.Select} …")`

@@ -58,7 +58,7 @@ public static class PostgreSqlElarionBuilderExtensions {
     /// the same server, <c>{catalog}_{tenantId}</c>. The scope's SQL session is its tenant's store and the unit of work
     /// commits there; <c>ISqlCatalogSession</c> is the catalog. Every referenced package whose store belongs to a tenant
     /// (the outbox, idempotency, the audit trail, actor snapshots) registers it on the tenant's store; the stores that
-    /// belong to no tenant (scheduler claims, role leases, app passwords, device identity) open the catalog. The handler
+    /// belong to no tenant (role leases, app passwords, device identity) open the catalog. The handler
     /// cache keeps no second level in the catalog. The host also calls <c>AddElarionMigrations</c>: the plan makes and
     /// migrates every tenant's store. Nothing opens a connection before the first request.
     /// </summary>
@@ -101,7 +101,7 @@ public static class PostgreSqlElarionBuilderExtensions {
     /// of its own that owns its schema's objects and may only use the other modules' schemas and read their read surfaces
     /// (<c>[ReadSurface]</c>), and the application gets a role for its own stream and the framework's stores. <c>db
     /// migrate</c> creates the roles and grants them on every run, and runs each module's migrations under its role; every
-    /// path that runs a module's code (a handler, stream handler, scheduled job, event consumer, actor, connection, code
+    /// path that runs a module's code (a handler, stream handler, job, node timer, event consumer, actor, connection, code
     /// migration step, seed, contract call) runs its statements under the role of its module, switched per transaction on
     /// the one connection (<c>SET LOCAL ROLE</c>), so a module that reads another module's private table is refused by the
     /// database (SQLSTATE 42501), at run time, whatever the build saw. Code in no module runs under the application's role,

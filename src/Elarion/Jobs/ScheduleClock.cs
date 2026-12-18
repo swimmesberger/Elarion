@@ -2,6 +2,7 @@ using System.Globalization;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Abstractions.Substitution;
+using Elarion.Scheduling;
 
 namespace Elarion.Jobs;
 
@@ -62,7 +63,7 @@ internal sealed class ScheduleClock {
 
             TimeSpan interval;
             try {
-                interval = ScheduledJobSchedule.ParseDuration(every!.Trim());
+                interval = Durations.Parse(every!.Trim());
             }
             catch (FormatException ex) {
                 throw new FormatException($"Every '{every}' cannot be read: {ex.Message}", ex);
@@ -153,7 +154,7 @@ internal sealed class ScheduleClock {
 
 /// <summary>
 /// A job's schedule as this node reads it now (FR-005, FR-006): the placeholders resolved through the variable source
-/// that <c>[ScheduledJob]</c> resolves through, the clock and whether the schedule is switched on.
+/// the host registers (the one <c>[NodeTimer]</c> resolves through), the clock and whether the schedule is switched on.
 /// </summary>
 /// <param name="Job">The job.</param>
 /// <param name="Clock">Its times.</param>
@@ -210,7 +211,7 @@ internal sealed record ResolvedJobSchedule(JobDescriptor Job, ScheduleClock Cloc
         if (value is null) return true;
 
         var resolved = VariableSubstitution.Resolve(value, variables);
-        // An unset placeholder without a default means enabled, as for [ScheduledJob].
+        // An unset placeholder without a default means enabled, as for [NodeTimer].
         if (string.IsNullOrWhiteSpace(resolved)) return true;
 
         return bool.TryParse(resolved.Trim(), out var enabled)

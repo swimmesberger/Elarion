@@ -4,7 +4,7 @@ namespace Elarion.Abstractions.Resilience;
 /// Marks a static partial type as a source-generated resilience policy definition.
 /// </summary>
 /// <remarks>
-/// A policy is a named execution behavior that can be applied to generated handlers and scheduled jobs.
+/// A policy is a named execution behavior that can be applied to generated handlers and durable jobs.
 /// Retry options create additional attempts after a handled exception. <see cref="Timeout"/> limits each
 /// individual attempt and cancels the attempt token; operation code must observe the cancellation token for
 /// the underlying work to stop promptly. The timeout is not a total deadline across all retries.
@@ -29,7 +29,7 @@ public sealed class ResiliencePolicyAttribute(string name) : Attribute {
 
     /// <summary>
     /// Base delay before a retry attempt, e.g. <c>200ms</c>, <c>2s</c>, <c>5m</c>, or invariant <see cref="TimeSpan"/> text.
-    /// Inline execution waits inside the current invocation; scheduler-deferred retry re-enqueues a future attempt.
+    /// Inline execution waits inside the current invocation; a durable job's store waits before its next attempt.
     /// </summary>
     /// <remarks>
     /// The effective delay may be changed by <see cref="Backoff"/>, capped by <see cref="MaxDelay"/>,

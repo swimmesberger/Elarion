@@ -213,7 +213,8 @@ public sealed partial class HandlerRegistrationGenerator {
                                                                 && value.IndexOf('}') == value.Length - 1;
     }
 
-    // As ScheduledJobSchedule.ParseDuration reads it: invariant TimeSpan text, or a number with ms, s, m, h or d.
+    // As Elarion.Scheduling.Durations.Parse reads it at run time: invariant TimeSpan text, or a number with ms, s, m, h
+    // or d.
     internal static TimeSpan? ParseDuration(string value) {
         if (TimeSpan.TryParse(value, CultureInfo.InvariantCulture, out var parsed))
             return parsed;

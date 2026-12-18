@@ -2,7 +2,7 @@ namespace Elarion.Abstractions.Modules;
 
 /// <summary>
 /// Declares that every type of this assembly belongs to the named module: <c>[assembly: ModulePart("TimeTracking")]</c>
-/// on a provider assembly beside the module's own assembly. The part's handlers, services, scheduled jobs, event
+/// on a provider assembly beside the module's own assembly. The part's handlers, services, jobs, node timers, event
 /// consumers and the rest are registered and switched with the module, and the modules its types inject are the
 /// module's dependencies.
 /// </summary>

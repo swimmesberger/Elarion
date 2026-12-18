@@ -5,7 +5,7 @@ description: Spring-style ${key:-default} placeholders resolved from a pluggable
 
 Variable substitution is a small, reusable building block: resolve `${key}` placeholders (with optional
 `${key:-default}` fallbacks) from a pluggable source. It is **not tied to any one subsystem** — the
-scheduler uses it for `${...}` variables in cron/interval expressions, and you can use it anywhere you want
+schedules and node timers use it for `${...}` variables in cron and interval values, and you can use it anywhere you want
 configurable, runtime-changeable string values.
 
 ## The pieces
@@ -61,20 +61,18 @@ A source that can signal change implements `IObservableVariableSource` (`IChange
 provider reload (appsettings change, or a settings-backed provider reload) propagates to consumers. A static
 source (a dictionary) simply doesn't implement it.
 
-## How the scheduler uses it
+## How schedules and node timers use it
 
-Scheduled jobs resolve `${...}` variables in their schedule (interval, cron, time zone, enabled flag) on
-**every occurrence**, so changing a variable changes the schedule on its next fire. The scheduler injects an
-`IVariableSource` (config-backed by default), so pointing it at a settings-backed `IConfiguration` makes job
-schedules runtime-changeable with no scheduler-specific wiring — the substitution concept is shared, not
-duplicated.
+A [schedule](/docs/capabilities/schedules-and-timers) resolves the `${...}` variables of its cron expression, time
+zone, interval and enabled flag, and a [node timer](/docs/capabilities/schedules-and-timers#node-timers) those of its
+interval, initial delay and enabled flag. Both read an `IVariableSource` (config-backed by default), so pointing it
+at a settings-backed `IConfiguration` makes them changeable at runtime with no wiring of their own — the substitution
+concept is shared, not duplicated.
 
-Because the default source is **observable**, the scheduler goes further than next-fire pickup: when a
-watched variable changes it **reschedules affected recurring jobs immediately**, re-resolving each job whose
-variables changed and replacing its queued occurrence (a job with a literal schedule, or one whose variables
-didn't change, is left untouched; a fixed-delay job mid-run reschedules itself on completion). So shortening a
-job's interval, changing its cron, or enabling a `${...}`-disabled job takes effect at once rather than after
-the (possibly long) current interval. A reschedule only replaces the *queued successor* — it never injects an
-extra run alongside one already executing: when a fixed-rate or cron job has a run in flight, its recomputed
-successor lands on the new grid strictly after now, so the new schedule applies without a duplicate immediate
-execution.
+A changed value applies without a restart:
+
+- **A schedule** is resolved again by the nodes that run jobs. A changed schedule may start one run at once, when its
+  new time has already passed since the last run; it never adds a run beside one that is waiting or running.
+- **A node timer** resolves its values before every wait, and a changed value ends the current wait.
+- **The host refuses to start** with a value that cannot be used. A value that turns unusable while the host runs is
+  logged, and a node timer keeps its last values.

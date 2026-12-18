@@ -3,8 +3,7 @@ title: Services
 description: Annotate a class with [Service] and the generator registers it in DI — with conventional contract and lifetime resolution — through the module's ConfigureDefaultServices.
 ---
 
-A service is any module-owned class you want in DI that is not a [handler](/docs/concepts/handlers)
-or scheduled job. `[Service]` is an auto-detected application
+A service is any module-owned class you want in DI that is not a [handler](/docs/concepts/handlers). `[Service]` is an auto-detected application
 pattern: annotate the class and Elarion emits its registration and wires it into the owning module
 automatically — you never hand-write an `Add…()` call or touch a service collection.
 
@@ -37,7 +36,7 @@ to the module's generated `ConfigureDefaultServices(IServiceCollection)`, which 
 module disappears alongside its handlers, jobs, and consumers.
 
 `ConfigureDefaultServices` aggregates all of a module's discovered registrations (handlers, services,
-validation metadata, scheduled jobs, event consumers, module API); a module's hand-written `ConfigureServices`
+validation metadata, node timers, event consumers, module API); a module's hand-written `ConfigureServices`
 is reserved for the non-generated registrations only. See
 [Modules](/docs/concepts/modules) and [Source generation](/docs/concepts/source-generation).
 
@@ -69,7 +68,7 @@ is registered twice. No `Modules:{Name}:Enabled` switch gates it, because a kern
 could be switched off.
 
 - **Compilation-local.** Each assembly registers its own kernel services; the host reaches every referenced one.
-- **Only the registration.** A `[ConsumeEvent]` method, a scheduled job or an actor still needs a module;
+- **Only the registration.** A `[ConsumeEvent]` method, a node timer or an actor still needs a module;
   their own `… is not in any module` warnings stay.
 
 ## Contract resolution
@@ -167,9 +166,9 @@ application. A hosted service the host registers by hand (`AddHostedService<T>()
 with `using var code = ModuleCode.Enter(typeof(Self));`.
 
 <Callout type="info">
-  For recurring or delayed background work, prefer [scheduled jobs](/docs/capabilities/scheduling) over a
-  hand-rolled `BackgroundService` loop. Scheduled jobs share one scheduler with explicit overlap,
-  misfire, and resilience policies plus telemetry.
+  For recurring or delayed background work, prefer a [durable job, a schedule or a node timer](/docs/concepts/background-work)
+  over a hand-rolled `BackgroundService` loop. A scheduled job runs once across all nodes and again after a crash;
+  a node timer repeats a method in every process, with its own scope, logging and telemetry.
 </Callout>
 
 ## Module services vs. contract sets

@@ -10,7 +10,7 @@ namespace Elarion.Generators;
 /// <para>
 /// For each module it emits a sibling <c>{ModuleType}ElarionModuleServices</c> partial class with a single
 /// <c>ConfigureDefaultServices(IServiceCollection)</c> method that invokes one <c>static partial void</c> hook per
-/// category (handlers, services, validators, scheduled jobs, event consumers, …). The category generators
+/// category (handlers, services, validators, jobs, node timers, event consumers, …). The category generators
 /// implement the hooks via filler partials; unimplemented hooks elide to no-ops, so a module that uses only some
 /// categories costs nothing for the rest.
 /// </para>
@@ -235,7 +235,7 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
         sb.AppendLine($"public static partial class {className}");
         sb.AppendLine("{");
         sb.AppendLine(
-            "    /// <summary>Registers all generated default services for this module (handlers, stream handlers, services, validators, scheduled jobs, event consumers) and contributes the module's JSON contexts.</summary>");
+            "    /// <summary>Registers all generated default services for this module (handlers, stream handlers, services, validators, jobs, node timers, event consumers) and contributes the module's JSON contexts.</summary>");
         sb.AppendLine($"    public static {services} ConfigureDefaultServices({services} services)");
         sb.AppendLine("    {");
         foreach (var method in ModuleDefaultsEmitter.PartialMethods)

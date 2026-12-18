@@ -376,6 +376,9 @@ See [Modules](/docs/concepts/modules#declaring-the-hooks-outside-the-module-modu
 
 ## Durable jobs
 
+[Work that runs later](/docs/concepts/background-work) says when to use a job, a schedule, a node timer, after-commit
+work or an integration event.
+
 ### `[Job]`
 
 - **Package:** `Elarion.Abstractions` (Jobs) · **Applies to:** class (single, not inherited)
@@ -450,6 +453,9 @@ See [One job per key](/docs/capabilities/jobs#one-job-per-key).
 
 ## Scheduling
 
+A node timer runs in every process; work of the application is a [`[Schedule]`](#schedule).
+[Work that runs later](/docs/concepts/background-work) compares them.
+
 ### `[NodeTimer]`
 
 - **Package:** `Elarion.Abstractions` (Scheduling) · **Applies to:** method (single, not inherited)
@@ -473,32 +479,17 @@ See [One job per key](/docs/capabilities/jobs#one-job-per-key).
 - Each run is a span and a failed run is counted, under the source and meter `Elarion.NodeTimers`.
 - Diagnostic: `ELJOB011`.
 
-### `[ScheduledJob]`
+### `[ScheduledJob]` (removed)
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** method
-- **Triggers:** marks a method as a recurring or one-time startup job. It must declare exactly one of `FixedRate`, `FixedDelay`, or `Cron`, or only `InitialDelay` for a one-time startup job. Work that a request leaves behind is a durable job instead ([`[Job]`](#job)). String values accept `${Config:Key}` and `${Config:Key:-default}` placeholders re-resolved per occurrence.
+- The attribute is obsolete and fails the build wherever it is used; the type stays for one release, so that the
+  error can name its replacements. The in-memory scheduler behind it is removed.
+- Work the application does once, whatever the number of nodes, is a [`[Job]`](#job) with [`[Schedule]`](#schedule).
+  Work each process does for itself is a [`[NodeTimer]`](#nodetimer). The changelog has the table of every former
+  setting and what replaces it.
 
-| Parameter | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `name` | `string` (ctor) → `Name` | required | Stable unique job name used in logs and telemetry. |
-| `FixedRate` | `string?` (init) | `null` | Grid-aligned interval between due times regardless of run duration. Accepts `TimeSpan` text or suffixes (`50ms`, `30s`, `15m`, `6h`, `1d`). |
-| `FixedDelay` | `string?` (init) | `null` | Delay between completion of one run and start of the next (polling-loop style). Same duration format; misfire policy does not apply. |
-| `Cron` | `string?` (init) | `null` | Cron expression with 5 (minute-level) or 6 (second-level) fields, evaluated in `TimeZone`. `"-"` disables the schedule. |
-| `TimeZone` | `string?` (init) | `null` (UTC) | Time-zone id used to evaluate `Cron`; passed to `TimeZoneInfo.FindSystemTimeZoneById` after placeholder resolution (prefer IANA ids). |
-| `InitialDelay` | `string?` (init) | `null` | Optional delay before the first execution (same format as `FixedRate`). Not valid with `Cron`. |
-| `RunOnStart` | `bool` (init) | `true` | Whether interval jobs run once immediately at host start. Not valid with `Cron`. |
-| `Group` | `string?` (init) | `null` | Optional key serializing jobs that must not run concurrently; jobs sharing a non-empty group share a serialization gate. |
-| `Overlap` | `ScheduledJobOverlap` (init) | `Skip` | How occurrences behave when another is already active. |
-| `MisfirePolicy` | `ScheduledJobMisfirePolicy` (init) | `FireOnce` | How fixed-rate/cron schedules handle missed in-process occurrences. |
-| `MaxConcurrentRuns` | `int` (init) | `0` | Max concurrently executing occurrences when `Overlap = AllowConcurrent`. `0` means no job-local cap (global scheduler limit still applies); negative is rejected by the generator. |
-| `Enabled` | `string?` (init) | `null` (always enabled) | `"true"`, `"false"`, or a placeholder, evaluated per occurrence. An unconfigured placeholder without inline default means enabled; an unparseable value means disabled. |
-| `Placement` | `JobPlacement` (init) | `Cluster` | Multi-node execution: `Cluster` = exactly one node per occurrence when a cross-instance coordinator is registered; `EveryNode` = every node runs every occurrence (for jobs maintaining process-local in-memory state). Identical on a single node. |
-
-**`ScheduledJobOverlap`:** `Skip`, `Queue`, `AllowConcurrent`.
-
-**`ScheduledJobMisfirePolicy`:** `FireOnce` (one overdue, skip intermediate), `Skip`, `CatchUp`.
-
-See [Scheduling](/docs/capabilities/scheduling), [Schedules](/docs/capabilities/scheduling/schedules), and [Overlap and misfire](/docs/capabilities/scheduling/overlap-and-misfire).
+See [Schedules and node timers](/docs/capabilities/schedules-and-timers) and
+[Work that runs later](/docs/concepts/background-work).
 
 ## Events
 
@@ -586,7 +577,7 @@ See [Caching](/docs/capabilities/caching).
 ### `[ResiliencePolicy]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** marks a static partial type as a source-generated resilience policy (a named execution behavior applied to handlers and scheduled jobs). Retry options create additional attempts after a handled exception; `Timeout` limits each individual attempt (not a total deadline across retries).
+- **Triggers:** marks a static partial type as a source-generated resilience policy (a named execution behavior applied to handlers, and to durable jobs as their retry policy). Retry options create additional attempts after a handled exception; `Timeout` limits each individual attempt (not a total deadline across retries).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -602,8 +593,8 @@ See [Caching](/docs/capabilities/caching).
 
 ### `[Resilient]`
 
-- **Package:** `Elarion.Abstractions` · **Applies to:** class | method
-- **Triggers:** applies a named resilience policy to a generated handler or scheduled-job invocation. The policy executes inline around the current invocation. A durable job names its policy with `[Job(Retry = …)]` instead, and its retries are later runs of the stored job.
+- **Package:** `Elarion.Abstractions` · **Applies to:** class
+- **Triggers:** applies a named resilience policy to a generated handler invocation. The policy executes inline around the current invocation. A durable job names its policy with `[Job(Retry = …)]` instead, and its retries are later runs of the stored job.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -611,7 +602,7 @@ See [Caching](/docs/capabilities/caching).
 
 <Callout type="warn">
   **Runtime:** the resilience runner was extracted out of Elarion core ([ADR-0017](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0017-dependency-light-core.md)). `[Resilient]`
-  handlers and scheduled jobs **require** the `Elarion.Resilience` package: referencing it is enough,
+  handlers **require** the `Elarion.Resilience` package: referencing it is enough,
   because `builder.AddElarion(…)` registers the Microsoft/Polly-backed `IResiliencePipelineRunner` and the generated
   policies when a composed handler is `[Resilient]`. Without it the host refuses to start.
 </Callout>
@@ -1349,7 +1340,7 @@ The build properties `ElarionGeneration` and `ElarionBootstrapper` change the ru
 [Configuration › Build properties](/docs/reference/configuration#build-properties).
 
 What used to need a trigger is generated in every assembly that references Elarion: the per-module handler, service,
-scheduled-job, event-consumer, actor, authorization-policy and client-event registrations, the resilience policies,
+node-timer, event-consumer, actor, authorization-policy and client-event registrations, the resilience policies,
 and these registries:
 
 - **The permission catalog.** The `PermissionCatalogGenerator` harvests every `[RequirePermission]`/`[RequireRole]`/`[DeclarePermission]` (on a class or record) in the assembly into a runtime `IPermissionCatalog` (a K8s-style resource + verb catalog, with `Verbs`, in `Elarion.Abstractions.Authorization`), so admin UIs, role editors, and audits read straight from the handler attributes with no second source of truth to drift. Diagnostics `ELPERM001` (handler with requirements outside any `[AppModule]`) / `ELPERM002` (two permissions colliding on the same typed accessor). See [Authorization](/docs/concepts/authorization).

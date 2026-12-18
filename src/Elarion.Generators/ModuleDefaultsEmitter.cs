@@ -10,7 +10,7 @@ namespace Elarion.Generators;
 /// <see cref="ModuleDefaultServicesGenerator"/> emits, per <c>[AppModule]</c>, a sibling
 /// <c>{ModuleType}ElarionModuleServices</c> partial class declaring the aggregating method and a
 /// <c>static partial void</c> hook per category. Each category generator (handlers, services, validators,
-/// scheduled jobs, event consumers) contributes a filler partial that implements its hook. Unimplemented
+/// node timers, event consumers) contributes a filler partial that implements its hook. Unimplemented
 /// hooks elide to no-ops, so a module without a given category costs nothing and the host call always compiles.
 /// </para>
 /// <para>
@@ -28,7 +28,6 @@ internal static class ModuleDefaultsEmitter {
     public const string AddServicesMethod = "AddServices";
     public const string AddVariantServicesMethod = "AddVariantServices";
     public const string AddValidatorsMethod = "AddValidators";
-    public const string AddScheduledJobsMethod = "AddScheduledJobs";
     public const string AddEventConsumersMethod = "AddEventConsumers";
     public const string AddAuthorizationPoliciesMethod = "AddAuthorizationPolicies";
     public const string AddPermissionsMethod = "AddPermissions";
@@ -56,7 +55,6 @@ internal static class ModuleDefaultsEmitter {
         AddServicesMethod,
         AddVariantServicesMethod,
         AddValidatorsMethod,
-        AddScheduledJobsMethod,
         AddEventConsumersMethod,
         AddAuthorizationPoliciesMethod,
         AddPermissionsMethod,

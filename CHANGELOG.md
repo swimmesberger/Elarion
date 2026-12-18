@@ -1905,6 +1905,51 @@ minor releases may include breaking changes.
   [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
 
 ### Removed
+- **BREAKING: `[ScheduledJob]` and the in-memory scheduler** (`Elarion.Abstractions`, `Elarion`,
+  `Elarion.Scheduling.PostgreSql`, spec 0069 FR-032 to FR-036, ADR-0221). Recurring work is now one of two things, and
+  [Work that runs later](docs/concepts/background-work.mdx) says which: work the application does once, whatever the
+  number of nodes, is a command handler with `[Job]` and `[Schedule]`, a durable job that survives a crash; work each
+  process does for itself is a method with `[NodeTimer]`. Removed: `IJobScheduler`, `IJobSchedulerInspector`,
+  `IScheduledJobContext`, `IScheduledOccurrenceCoordinator`, `JobPlacement`, `ScheduledJobOverlap`,
+  `ScheduledJobMisfirePolicy`, `ScheduledJobDescriptor`, `ScheduledJobReference`, `ScheduledJobSchedule`,
+  `ScheduledJobRunStatus`, `ScheduledJobScheduleKind`, `ResolvedSchedule`, `SchedulerOptions` with the configuration
+  section `Scheduler`, `SchedulerSnapshot`, `SchedulerTelemetry` (source and meter `Elarion.Scheduling`),
+  `AddElarionScheduler`, the generated job references and the module hook `AddScheduledJobs`,
+  `ElarionCapability.Scheduling` (its value 7 is not reused, and the other members keep theirs),
+  `AdvisoryLockKey.Scopes.SchedulerJob`, the diagnostics `ELSG004` and `ELSG007` to `ELSG010`, and the package
+  `Elarion.Scheduling.PostgreSql` with `AddElarionPostgreSqlSchedulerClaims()` and the migration stream
+  `Elarion.Scheduling`. `ScheduledJobAttribute` stays for one release as an obsolete type: a use fails the build with
+  one error that names both replacements. `[Resilient]` applies to classes only, since nothing reads it on a method
+  any more.
+
+  | Before | Now |
+  | --- | --- |
+  | `[ScheduledJob]` on a method, run by one node per cluster | a command handler with `[Job]` and `[Schedule]` |
+  | `Placement = EveryNode` | `[NodeTimer]` on the method |
+  | `Cron`, `TimeZone` | `[Schedule(Cron = …, TimeZone = …)]`; `Cron = "-"` becomes `Enabled = "false"` |
+  | `FixedRate`, `FixedDelay` | `[Schedule(Every = …)]`, at least ten seconds, or the timer's interval |
+  | `Group = "mailbox"` | `[JobKey("mailbox")]` on both jobs |
+  | `Overlap`, `MisfirePolicy`, `MaxConcurrentRuns` | gone, the rules are fixed: one run at a time, at most one waiting, and the times missed during a downtime lead to one run |
+  | `[Resilient]` on the method | `[Job(Retry = …)]`: each retry is a later run |
+  | `IScheduledJobContext` | `IJobContext`; the planned time is `PlannedFor` |
+  | `IJobSchedulerInspector.GetSnapshot`, `CancelRunAsync`, the job references | `ISchedules` (`ListAsync`, `PauseAsync`, `ResumeAsync`, `RunNowAsync`) and `IJobs` for the runs |
+  | `Scheduler:Enabled = false` on a node | `Elarion:Jobs:RunWorker = false`; a node timer has its own `Enabled` |
+  | `Scheduler:MaxConcurrentExecutions` | `Elarion:Jobs:MaxConcurrentJobs`, or a queue's limit |
+  | polling a table for work every few seconds | a `[Job]` enqueued by whoever writes the row |
+  | `InitialDelay` alone, once after the start | a hosted service |
+  | a loop with one transaction per row (`RunEachInTransactionAsync`) | a job per row with `[JobKey]` and `WhenWaiting.Keep`, or `[NoTransaction]` on the job that keeps the loop |
+  | a loop across tenants (`ITenantLoop`) under a store per tenant | nothing: the schedule runs once in each tenant. Work of the whole application is `[AcrossTenants]` with `ITenantJobs.EnqueueInEachAsync` |
+
+  A scheduled job is a command handler, so it runs in the command's transaction unless it declares `[NoTransaction]`,
+  and its command has no required member. A schedule needs the job store, which a host with a SQL database and
+  `Elarion.Jobs` has; a host without a database keeps node timers only. To upgrade: remove the package reference and
+  the call `AddElarionPostgreSqlSchedulerClaims()`, and remove `SchedulerTelemetry` from the OpenTelemetry
+  registration (add `JobTelemetry` and `NodeTimerTelemetry`). The table `elarion_scheduler_claims` and its history
+  table `elarion_scheduler_schema_history` are no longer read or written, and no migration drops them; drop them when
+  the last node runs the new version. In `elarion-composition.json`, still format 1, `jobs` now lists every durable
+  job, where it listed the scheduled methods, and the new `schedules` and `nodeTimers` list the jobs a schedule starts
+  and the node timers. The pages under `capabilities/scheduling` became
+  [Schedules and node timers](docs/capabilities/schedules-and-timers.mdx).
 - **BREAKING: one-off jobs of the in-memory scheduler** (`Elarion.Abstractions`, `Elarion`, spec 0068 FR-050,
   ADR-0221): `IJobScheduler.EnqueueAsync`, `ScheduleAsync` and `CancelJobAsync`, `IScheduledJob<TPayload>`,
   `ScheduledJobOptions`, `ScheduledJobResilienceMode` (deferred retry), `ScheduledJobRunHandle`, `ScheduledJobState`,

@@ -166,7 +166,7 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
 
     /// <summary>
     /// The registrations behind <c>EnforceModuleBoundaries</c> (ADR-0172): the options the migration databases read, the
-    /// marker that makes the handler pipeline, the scheduler and the event buses track module code, the roles the SQL
+    /// marker that makes the handler pipeline, the node timers and the event buses track module code, the roles the SQL
     /// session takes on for it, and the startup check of the login (ADR-0181).
     /// </summary>
     internal static IServiceCollection AddPostgreSqlModuleBoundaries(this IServiceCollection services,

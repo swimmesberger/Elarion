@@ -12,7 +12,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class ElarionResilienceServiceCollectionExtensions {
     /// <summary>
     /// Adds the dependency-light in-memory resilience policy catalog (<see cref="IResiliencePolicyCatalog"/>).
-    /// This carries no third-party runtime dependency and is what the scheduler needs to resolve policy metadata;
+    /// This carries no third-party runtime dependency and is where a pipeline runner resolves policy metadata;
     /// the executable Polly-backed pipeline runner is opt-in via <c>AddElarionResilience</c> in the
     /// <c>Elarion.Resilience</c> package.
     /// </summary>
@@ -28,7 +28,8 @@ public static class ElarionResilienceServiceCollectionExtensions {
     public static IServiceCollection AddElarionResiliencePolicyMetadata(
         this IServiceCollection services,
         ResiliencePolicyMetadata metadata) {
-        // Note 30: Metadata is separate from the executable pipeline so deferred scheduler retry can calculate future due times.
+        // Note 30: Metadata is separate from the executable pipeline so a durable job's retry can calculate future due
+        // times.
         services.AddSingleton(new ResiliencePolicyMetadataRegistration { Metadata = metadata });
         return services;
     }

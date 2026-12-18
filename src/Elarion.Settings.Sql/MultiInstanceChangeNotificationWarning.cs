@@ -21,8 +21,8 @@ internal sealed class MultiInstanceChangeNotificationWarning(
             logger.LogWarning(
                 "Elarion settings use the durable database store with the in-process change source: change " +
                 "notifications are single-instance, so in a multi-node deployment a settings change on one node " +
-                "will not reach other nodes' watchers or scheduler until they restart. Register a cross-instance " +
-                "ISettingsChangeSource (Postgres LISTEN/NOTIFY, Redis) to propagate changes across nodes.");
+                "will not reach other nodes' watchers, schedules or node timers until they restart. Register a " +
+                "cross-instance ISettingsChangeSource (Postgres LISTEN/NOTIFY, Redis) to propagate changes across nodes.");
 
         return Task.CompletedTask;
     }

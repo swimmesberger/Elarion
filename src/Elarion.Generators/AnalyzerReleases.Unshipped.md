@@ -12,11 +12,6 @@
  ELSG001    | Elarion.Generators                 | Error    | Hosted service scope must be singleton
  ELSG002    | Elarion.Generators                 | Error    | Invalid explicit service contract
  ELSG003    | Elarion.Generators                 | Error    | Generic services are not supported
- ELSG004    | Elarion.Generators                 | Error    | Invalid scheduled job method signature
- ELSG007    | Elarion.Generators                 | Error    | Duplicate scheduled job name
- ELSG008    | Elarion.Generators                 | Error    | Invalid schedule specification
- ELSG009    | Elarion.Generators                 | Error    | Invalid scheduled job concurrency
- ELSG010    | Elarion.Generators                 | Warning  | Scheduled job is not in any module
  ELSG011    | Elarion.Generators                 | Error    | Singleton handler dependency must be singleton
  ELSG012    | Elarion.Generators                 | Error    | Singleton handler dependency lifetime cannot be verified
  ELSG013    | Elarion.Generators                 | Error    | Singleton handler cannot use a scope-dependent pipeline feature

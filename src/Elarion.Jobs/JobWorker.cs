@@ -119,7 +119,7 @@ internal sealed class JobWorker : BackgroundService {
         var own = new JobStoreKind(catalog.All, true);
         _own = storeLoop is null || own.IsEmpty ? null : own;
         _ownTables = ownStoreTables is not null;
-        // The schedules resolve their placeholders through the source [ScheduledJob] resolves through; a host without
+        // The schedules resolve their placeholders through the source [NodeTimer] resolves through; a host without
         // one reads the values as written, and a placeholder then takes its default.
         _schedules = new JobScheduleSet(catalog, variables ?? EmptyVariables.Instance, logger);
 

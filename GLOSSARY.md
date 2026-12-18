@@ -790,7 +790,7 @@ that records the purge.
 _Avoid_: audit hash chain, tamper-proof log, audit block, checkpoint
 
 **Framework store**:
-A table-backed store a framework package ships (the outbox, the idempotency keys, the scheduling claims, the audit
+A table-backed store a framework package ships (the outbox, the idempotency keys, the jobs, the audit
 trail, the role leases, the actor snapshots, app passwords, device identity, the resource grants, settings, Web Push,
 WebDAV, the PostgreSQL blob and staged-upload stores), written once against the SQL session so it works with or without EF Core,
 its tables a migration stream of its own and nothing of it in the application's `DbContext` (ADR-0145).
@@ -1489,7 +1489,7 @@ _Avoid_: scaffold, starter, boilerplate, project template (which names the kind,
 The file `elarion-composition.json` an application writes with `dotnet run -- composition`: what its host composes, for
 the tool that deploys it. The modules in order with their assemblies and versions, dependencies, switch, schema,
 required ports and their implementations, extension points and their contributions, the capabilities their handlers
-use and whether the host provides them, permissions and flags, and the host's scheduled jobs. An output of the build, never committed (ADR-0163).
+use and whether the host provides them, permissions and flags, and the host's schedules and node timers. An output of the build, never committed (ADR-0163).
 _Avoid_: manifest (which is the Elarion manifest an assembly carries), deployment descriptor, composition file,
 lock file
 

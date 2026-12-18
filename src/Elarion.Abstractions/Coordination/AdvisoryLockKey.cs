@@ -31,9 +31,6 @@ public static class AdvisoryLockKey {
 
     /// <summary>The scopes the framework locks, so an application can see that none of its keys share their text.</summary>
     public static class Scopes {
-        /// <summary>One scheduled job's occurrence claim (key: the job name).</summary>
-        public const string SchedulerJob = "elarion.scheduler.job";
-
         /// <summary>Reissuing one device's pairing code (key: the device id).</summary>
         public const string DevicePairing = "elarion.devices.pairing";
 

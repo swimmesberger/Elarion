@@ -1,14 +1,14 @@
 ---
 title: Background work
-description: Build the Invoicing module — send invoice emails through a durable job that retries, observe its status, and chase overdue invoices on a nightly cron.
+description: Build the Invoicing module — send invoice emails through a durable job that retries, observe its status, and flag overdue invoices with a job on a schedule.
 ---
 
 Creating an invoice should return instantly; actually delivering the email — over flaky SMTP — should
 happen in the background and survive a transient failure and a restart. That is exactly what
 [durable jobs](/docs/capabilities/jobs) and [resilience](/docs/capabilities/resilience) are for. This page builds the
 Invoicing module around that flow, announces each creation as a durable
-[integration event](/docs/capabilities/events) delivered after commit, and adds a nightly cron job that flags
-overdue invoices.
+[integration event](/docs/capabilities/events) delivered after commit, and adds a job on a schedule that flags
+overdue invoices every morning.
 
 <Steps>
 
@@ -151,9 +151,8 @@ public sealed class SendInvoiceEmail(ISqlSession db, IInvoiceEmailSender email, 
 ```
 
 <Callout type="info">
-  The job names its policy itself, with `Retry`. `OverdueReminderJob` further down names the same policy with
-  `[Resilient(InvoiceEmailPolicy.Name)]`: there the retries happen inside one occurrence of a schedule, here each
-  retry is a later run of the stored job.
+  The job names its policy itself, with `Retry`: each retry is a later run of the stored job, which holds no worker
+  while it waits. `[Resilient]` on a handler retries inside one call instead.
 </Callout>
 
 </Step>
@@ -324,7 +323,7 @@ returned.
   The handler both publishes an event and enqueues a job, and the two are not the same thing. The job is an
   instruction: this handler knows that an email must be sent. The event is a fact: other modules may react to a new
   invoice, and this handler knows none of them.
-  [Job, event or after-commit work](/docs/capabilities/jobs#job-event-or-after-commit-work) says when to use which.
+  [Job, event or after-commit work](/docs/concepts/background-work#job-event-or-after-commit-work) says when to use which.
 </Callout>
 
 </Step>
@@ -412,39 +411,42 @@ public sealed partial class ListInvoices(ISqlSession db, ICurrentUser user)
 
 <Step>
 
-### Chase overdue invoices nightly
+### Flag overdue invoices every morning
 
-A recurring [scheduled job](/docs/capabilities/scheduling/schedules) flags sent-but-unpaid invoices as overdue
-every morning. It is one `UPDATE`, so the database changes every matching row at once and no row is loaded into
-the process; declared with `[SqlQuery]`, it answers the number of rows it changed. It uses **inline** resilience (`[Resilient]`) — short, idempotent work where one
-occurrence owns its retries — and a config placeholder for the schedule so operators can retune it
-without a redeploy.
+Work by the clock is a durable job too: [`[Schedule]`](/docs/capabilities/schedules-and-timers) beside `[Job]`
+enqueues the job's command when its time comes, once for the whole application, however many nodes run. The run is an
+ordinary job, so it is retried and survives a crash. [Work that runs later](/docs/concepts/background-work) says when
+a schedule is the right choice and when a node timer is.
+
+The job below flags sent-but-unpaid invoices as overdue. It is one `UPDATE`, so the database changes every matching
+row at once and no row is loaded into the process; declared with `[SqlQuery]`, it answers the number of rows it
+changed. The cron expression is a config placeholder, so operators can retune it without a redeploy.
 
 ```csharp title="src/Billing.Application/Modules/Invoicing/Jobs/OverdueReminderJob.cs"
 using Billing.Application.Domain;
-using Elarion.Abstractions.Resilience;
-using Elarion.Abstractions.Scheduling;
+using Elarion.Abstractions;
+using Elarion.Abstractions.Jobs;
 using Elarion.Sql;
 using Microsoft.Extensions.Logging;
 
 namespace Billing.Application.Modules.Invoicing.Jobs;
 
+[Job("invoicing.overdueReminders")]
+[Schedule(Cron = "${Invoicing:OverdueCron:-0 0 8 * * *}", TimeZone = "Europe/Vienna")]
 public sealed partial class OverdueReminderJob(
     ISqlSession db,
     TimeProvider clock,
     ILogger<OverdueReminderJob> logger
-) {
-    [Resilient(InvoiceEmailPolicy.Name)]
-    [ScheduledJob(
-        "invoicing.overdueReminders",
-        Cron = "${Invoicing:OverdueCron:-0 0 8 * * *}",
-        TimeZone = "Europe/Vienna",
-        Enabled = "${Modules:Invoicing:Enabled:-true}")]
-    public async ValueTask RunAsync(CancellationToken ct) {
+) : IHandler<OverdueReminderJob.Command> {
+    // The schedule creates the command without a value, so it has no required member.
+    public sealed record Command : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
         var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
         var flagged = await FlagOverdueAsync(db, InvoiceStatus.Overdue, InvoiceStatus.Sent, today, ct);
 
         logger.LogInformation("Flagged {Count} invoices as overdue", flagged);
+        return Result.Success();
     }
 
     [SqlQuery("UPDATE invoices SET status = @overdue WHERE status = @sent AND due_date < @today")]
@@ -453,8 +455,9 @@ public sealed partial class OverdueReminderJob(
 }
 ```
 
-The schedule defaults to `0 0 8 * * *` (daily at 08:00 `Europe/Vienna`) and re-resolves
-`Modules:Invoicing:Enabled` before every occurrence — so disabling the module also stops this job.
+The schedule defaults to `0 0 8 * * *` (daily at 08:00 `Europe/Vienna`). The handler is a command handler, so the
+update runs in the command's transaction, and the job belongs to the Invoicing module: switching the module off
+stops it. A morning on which no node ran leads to one run when a node is back, not to none.
 
 </Step>
 
@@ -466,9 +469,9 @@ The schedule defaults to `0 0 8 * * *` (daily at 08:00 `Europe/Vienna`) and re-r
 - A durable send job, stored with the invoice, that survives a restart and retries a failed send.
 - An `InvoiceCreated` integration event, published in the same transaction and delivered durably after
   commit through the transactional outbox — the seam for any further after-the-fact reactions.
-- A pollable send status and a nightly cron job that keeps invoice state honest.
+- A pollable send status and a job on a schedule that keeps invoice state honest.
 
-All of this still runs nowhere until the host composes the modules and registers the job store, the scheduler and
+All of this still runs nowhere until the host composes the modules and registers the job store and
 the resilience runtime — that is the next step.
 
 <Cards>

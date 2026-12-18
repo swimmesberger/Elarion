@@ -142,7 +142,8 @@ no inspector. `ElarionCapability.Scheduling` goes; the service is registered whe
 - An interval only has to be above zero. A timer has no lower bound as a schedule has, because it costs no claim.
 - `ELJOB011` also rejects a method that generated code cannot call, and a timer whose class is in no module, because
   nothing would run it. The scheduler only warned about the second (`ELSG010`).
-- Not built: the composition document does not list timers, and no sample uses one yet. Both come with the removal.
+- The composition document lists the timers since the removal (`nodeTimers`). No sample uses one: none has work a
+  process repeats for itself, and none was invented for the sake of an example; the published pages show one.
 
 ## Tenants (FR-022 to FR-024)
 
@@ -178,9 +179,29 @@ one. Moved over unchanged, such a job throws in every attempt. There are two way
 
 The helper's documentation and its error text name the scheduled job as the place to call it from; both change.
 
+**Decided while removing.**
+
+- `ScheduledJobAttribute` keeps its constructor and the members of plain types, so an old use reports one error
+  (CS0619) with the message and not a second one about an argument. The members whose types are gone (`Overlap`,
+  `MisfirePolicy`, `Placement`) are not kept; a use that sets one of them gets a second error.
+- `ElarionCapability.Scheduling` goes, and the members after it keep their numbers. A module's generated registration
+  holds the values as compiled constants, so a module built against an earlier version would otherwise report another
+  capability on a newer host. A test pins the values.
+- `[Resilient]` applies to classes only. Only the scheduler read it on a method, and there it would now do nothing
+  without a word.
+- The duration parser moved from the removed `ScheduledJobSchedule` to the internal `Elarion.Scheduling.Durations`,
+  with the same rules and error text.
+- The composition document stays format 1. `jobs` changed its meaning from the scheduled methods to every durable
+  job, and `schedules` and `nodeTimers` are new. A reader of the old `jobs` saw the names of recurring work only; no
+  reader in the repository depends on that.
+- The Billing sample's overdue job is one job, not a job per row: it changes all rows in one statement and publishes
+  its events in the same transaction, so there is no loop to split. It lost `[Resilient]` (a job retries as a later
+  run) and its `Enabled` placeholder (the module switch already gates it).
+- No migration drops `elarion_scheduler_claims`; the changelog says it can be dropped.
+
 ## Documentation (FR-033 to FR-036)
 
-`docs/concepts/background-work.mdx`, "When to use what", takes over section 7 of
+`docs/concepts/background-work.mdx`, "Work that runs later", takes over section 7 of
 [Durable work](../docs/durable-work.md#7-when-to-use-what), without the workflow rows until workflows ship. It is a
 concept page and not a part of the scheduling pages, because the question comes before the feature. Afterwards section
 7 keeps a link to it, so there is one copy.

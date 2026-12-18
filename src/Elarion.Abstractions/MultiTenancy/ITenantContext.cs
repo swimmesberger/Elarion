@@ -46,11 +46,17 @@ public interface ITenantContext {
     /// </remarks>
     /// <example>
     /// <code>
-    /// public sealed class PurgeExpired(AppDbContext db, ITenantContext tenant) {
-    ///     [ScheduledJob("sessions.purgeExpired", Cron = "0 3 * * *")]
-    ///     public async Task RunAsync(CancellationToken ct) {
+    /// [Job("sessions.purgeExpired")]
+    /// [Schedule(Cron = "0 3 * * *")]
+    /// public sealed class PurgeExpired(AppDbContext db, ITenantContext tenant, TimeProvider clock)
+    ///     : IHandler&lt;PurgeExpired.Command&gt; {
+    ///     public sealed record Command : ICommand;
+    ///
+    ///     public async ValueTask&lt;Result&gt; HandleAsync(Command command, CancellationToken ct) {
     ///         using var _ = tenant.SystemScope();          // deliberately every tenant
+    ///         var now = clock.GetUtcNow();
     ///         await db.Sessions.Where(s =&gt; s.ExpiresAt &lt; now).ExecuteDeleteAsync(ct);
+    ///         return Result.Success();
     ///     }
     /// }
     /// </code>

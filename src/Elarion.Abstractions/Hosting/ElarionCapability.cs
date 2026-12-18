@@ -6,45 +6,48 @@ namespace Elarion.Abstractions.Hosting;
 /// default registration of the packages the host references, and the host refuses to start when a used capability
 /// has no provider.
 /// </summary>
+/// <remarks>
+/// The values are fixed: a module's generated registration holds them as compiled constants, so a module built against an
+/// earlier version must name the same capability on a newer host. A removed member's value is never reused.
+/// </remarks>
 public enum ElarionCapability {
     /// <summary>A request carries validation attributes: an <c>IRequestValidator</c> (Elarion.Validation).</summary>
-    Validation,
+    Validation = 0,
 
     /// <summary>A handler is <c>[Cacheable]</c> or invalidates a cache: an <c>IHandlerCache</c> (Elarion.Caching).</summary>
-    Caching,
+    Caching = 1,
 
     /// <summary>A handler is <c>[Resilient]</c>: an <c>IResiliencePipelineRunner</c> (Elarion.Resilience).</summary>
-    Resilience,
+    Resilience = 2,
 
     /// <summary>A handler is <c>[Idempotent]</c> or an inbox consumer: an <c>IIdempotencyStore</c>.</summary>
-    Idempotency,
+    Idempotency = 3,
 
     /// <summary>A handler is <c>[Auditable]</c>: an <c>IAuditTrail</c> (Elarion.Auditing.PostgreSql).</summary>
-    Auditing,
+    Auditing = 4,
 
     /// <summary>A handler is behind a <c>[FeatureGate]</c>: an <c>IFeatureFlagService</c>.</summary>
-    FeatureFlags,
+    FeatureFlags = 5,
 
     /// <summary>A command runs in a transaction: an <c>IUnitOfWork</c>, which the named database provides.</summary>
-    Transactions,
+    Transactions = 6,
 
-    /// <summary>A module declares a scheduled job: the scheduler.</summary>
-    Scheduling,
+    // 7 was the in-memory scheduler's (removed, spec 0069) and is not reused.
 
     /// <summary>A module has an operation on the operation wire: the routes <c>MapElarionOperations</c> maps in a web host.</summary>
-    Rpc,
+    Rpc = 8,
 
     /// <summary>
     /// A type of a module injects <c>IColumnProtector</c> to protect a column (spec 0056): an <c>IColumnProtector</c>
     /// (Elarion.DataProtection). The use names the type in <see cref="ElarionCapabilityUse.Handler"/>.
     /// </summary>
-    ProtectedColumns,
+    ProtectedColumns = 9,
 
     /// <summary>
     /// A handler is a job (<c>[Job]</c>, ADR-0221): the job store and its worker, which <c>Elarion.Jobs</c> registers on a
     /// SQL database.
     /// </summary>
-    Jobs
+    Jobs = 10
 }
 
 /// <summary>

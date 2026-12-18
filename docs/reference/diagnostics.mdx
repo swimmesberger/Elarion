@@ -227,21 +227,16 @@ Keyset-definition generation for `[Keyset<TEntity>]`. See [Pagination](/docs/cap
 | ELKEY004 | Warning | The target entity has a primary-key property (a `[Key]`-annotated property, or the conventional `Id`/`{EntityType}Id`) that is not part of its `[Keyset]`, so paging order may not be deterministic (no unique tiebreaker). | Append the key (or another unique column) to the keyset so ordering is deterministic and cannot skip or repeat rows. |
 | ELKEY005 | Error | A `[Keyset<TEntity>]`-annotated class is nested or non-partial; the generator emits the `IKeysetDefinition` implementation into it and requires a non-nested partial class. | Declare the keyset class as a top-level (non-nested) `partial` class. |
 
-## ELSG — Services, scheduled jobs
+## ELSG — Services
 
-Service registration and scheduled-job discovery. See [Services](/docs/concepts/services) and
-[Scheduling](/docs/capabilities/scheduling).
+Service registration. See [Services](/docs/concepts/services). `ELSG004` and `ELSG007` to `ELSG010` belonged to
+`[ScheduledJob]` and are retired with it; a schedule and a node timer report `ELJOB008` to `ELJOB011`.
 
 | Id | Severity | Meaning | Fix |
 | --- | --- | --- | --- |
 | ELSG001 | Error | A `[Service]` class that is an `IHostedService`/`BackgroundService` is registered with a non-singleton `ServiceScope`. Hosted services must be singletons. | Set the service's scope to `ServiceScope.Singleton` on its `[Service]` attribute. |
 | ELSG002 | Error | A `[Service]` declares an explicit contract type that the implementation class is not assignable to. | Make the implementation implement/inherit the declared contract, or correct the contract type on the `[Service]` attribute so it matches the implementation. |
 | ELSG003 | Error | A `[Service]` is declared on a generic (open) class; the generator cannot register an open-generic service. | Make the service a non-generic (closed) class, or register the open generic manually outside the generator. |
-| ELSG004 | Error | A `[ScheduledJob]` method has an unsupported signature. It must be accessible, non-generic, return `Task`/`ValueTask`, and accept only `IScheduledJobContext` and/or `CancellationToken` parameters. | Make the method accessible and non-generic, return `Task`/`ValueTask`, and take only `IScheduledJobContext` and/or `CancellationToken`. |
-| ELSG007 | Error | Two or more scheduled jobs declare the same job name. Names must be unique. | Give each scheduled job a unique name. |
-| ELSG008 | Error | A scheduled job's schedule is invalid: it must declare exactly one of `FixedRate`, `FixedDelay`, `Cron`, or `InitialDelay`-only one-time scheduling, and `InitialDelay`/`RunOnStart` cannot be combined with `Cron`. | Specify exactly one schedule mode, and do not combine `InitialDelay`/`RunOnStart` with `Cron`. |
-| ELSG009 | Error | A scheduled job's `MaxConcurrentRuns` is negative (must be 0 or greater). | Set `MaxConcurrentRuns` to 0 (unbounded) or a positive integer. |
-| ELSG010 | Warning | A `[ScheduledJob]` type's namespace is not under any `[AppModule]`; under a module-bootstrapper host it will not be registered. | Move the job under a module's namespace so it is wired by that module's gated registration. |
 | ELSG011 | Error | A `[Handler(Scope = ServiceScope.Singleton)]` handler has a constructor dependency that is registered scoped or transient — a singleton handler is constructed once from the root provider, so the dependency would be captured for the application lifetime. | Make the dependency singleton or keep the handler scoped. |
 | ELSG012 | Error | A singleton handler's constructor dependency cannot be verified as singleton at compile time (unknown registration, keyed service, or a `[Service]` contract declared with conflicting scopes). There is deliberately no escape hatch: a captive scoped dependency must be impossible to ship. | Annotate the dependency's implementation with `[Service(Scope = ServiceScope.Singleton)]` in this assembly, or keep the handler scoped. |
 | ELSG013 | Error | A singleton handler's pipeline attaches a scope-dependent feature — `[Idempotent]` (or the default integration-event inbox), `[Auditable]`, `[Cacheable]`/`[CacheInvalidate]`, an authorization requirement (the operation's own permission included, which every handler that declares nothing takes), a `[FeatureGate]`, request validation, a `[VisibleWith]` response member, a feature-variant dependency, or a custom decorator with a per-dispatch dependency (the transaction decorator's `IUnitOfWork` included). These resolve per-dispatch services when the chain is built once from the root provider. | Remove the feature or keep the handler scoped; a public singleton handler is `[AllowAnonymous]`. Singleton handlers pair with singleton dependencies and `[Resilient]` (the resilience runner is a singleton). |

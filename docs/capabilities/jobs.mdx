@@ -12,89 +12,20 @@ when the data of the command that enqueued it does, and it survives a restart, a
 Use a job for work the application must do once, whoever asked for it, and that must not get lost: a mail after an
 invoice was stored, a deployment, an export that takes an hour.
 
-## Job, event or after-commit work
+## Job, schedule, timer, event or after-commit work
 
-Three things can run work after a command, and two of them are durable. A durable job and an
-[integration event through the outbox](/docs/capabilities/events/backends) are both written in the command's
-transaction, both survive a crash, and both are retried. For the simplest case, "after the invoice is stored, send
-the mail once", either works. They differ in who decides what happens, and in what you can do with the work
-afterwards.
+[Work that runs later](/docs/concepts/background-work) compares the five ways to run work outside a request, with
+examples, the signs of a wrong choice and a pattern for each common case. In short:
 
-| | Durable job | Integration event (outbox, inbox) | After-commit work |
-| --- | --- | --- | --- |
-| What you write | An instruction: "send this mail" | A fact: "an invoice was created" | A callback |
-| Who runs it | One handler, which the caller names | Every consumer of the event, in any module; the publisher knows none of them | The process that handled the request |
-| Survives a crash | Yes | Yes | No |
-| How often it takes effect | Database work once; `[NoTransaction]` work at least once | Delivered at least once; the inbox makes a consumer's database work take effect once | At most once |
-| Due later, or after a delay | Yes | No | No |
-| One at a time per thing | `[JobKey]` | No | No |
-| Many requests, one run | `WhenWaiting.Keep`, `Replace`, `Merge` | No | No |
-| Limit of concurrent runs | Per queue, per node and across nodes | No | No |
-| Follow, cancel, retry by id | `IJobs.GetAsync`, `CancelAsync`, `RetryAsync` | No | No |
-| Work of minutes or hours | Yes | No: a delivery holds a lease of two minutes, and a slow consumer delays the events behind it | No |
-| SQLite | Yes | No, the outbox is for PostgreSQL | Yes |
-
-**Start with the sentence you would say.**
-
-- "Do this." You know the one piece of work and its handler: enqueue a **job**.
-- "This happened." Other parts of the application may react, now or in a later release, and the code that stores the
-  data should not know them: publish an **integration event**.
-- "Do this now if you can; nothing breaks if it never happens": **after-commit work**, for example dropping a cache
-  entry of this process.
-
-**Then check what the work needs.** A delay, one run at a time per thing, many requests collected into one run, a
-limit, a way to follow or cancel it, or a run of minutes: each of these makes it a job, also when an event would say
-it more naturally. In that case the event's consumer enqueues the job (see [Both together](#both-together)).
-
-### Examples
-
-| Work | Use | Because |
-| --- | --- | --- |
-| Send the invoice mail after the invoice is created | Job | One instruction with one handler. It can have its own retry policy, and an operator can see and retry the one that failed. |
-| Tell the search index, the statistics and the customer sync that an invoice was created | Integration event | Three reactions in three modules, and invoicing knows none of them. A fourth needs no change to `CreateInvoice`. |
-| Remind the customer three days after the order, unless it was paid | Job with `Delay` | An event has no due time. Keep the job's id and cancel it when the payment arrives, or let the job check the order when it runs. |
-| Export a year of bookings, which takes an hour; the user watches it and may cancel | Job, `[NoTransaction]` | A long run with a state to follow and a cancel button. A consumer would hold up event delivery. |
-| Deploy a stack; never two deployments of one stack at once, and never start again unasked after a crash | Job with `[JobKey]` and `OnInterrupted.Fail` | Events promise neither. |
-| Push changed records to another system, where a hundred changes arrive within a second | Job with `[JobKey]` and `WhenWaiting.Merge` | One running sync and one waiting job that collects the ids, in place of a hundred deliveries. |
-| Add the amount of a payment to the customer's statistics, in another module | Integration event; the consumer keeps the default inbox | A reaction to a fact, across a module boundary. The inbox makes the increment take effect once. |
-| Rebuild a search index when any of five modules changed something | Integration events, whose consumer enqueues a job with `WhenWaiting.Keep` | The modules announce facts; the index decides that one rebuild is enough for all of them. |
-| Drop this process's cached price list after a change | After-commit work | Losing it costs a stale read, and other nodes need their own signal anyway. |
-| Anything durable in an application on SQLite | Job | The outbox does not run on SQLite. |
-
-### Signs of the wrong choice
-
-- **An event with a name like an order** (`SendInvoiceEmailRequested`), one consumer, in the same module: it is a job.
-- **A consumer that runs for minutes**, or that must not run twice at once for one customer: let it enqueue a job.
-- **A table, a column or a timer of your own** that remembers "send this later", "already queued" or "how far is it":
-  a job has the due time, the waiting rule and the state.
-- **A job whose handler only calls handlers of other modules** to tell them that something happened: publish an
-  event, and let each module consume it.
-- **The same job enqueued from every place that changes an invoice**, so that one module stays up to date: publish
-  the event once, and let that module consume it.
-- **Work enqueued on `IAfterCommit` that must not be lost**: it is lost when the process stops after the commit.
-  Enqueue a job in the transaction instead.
-
-### Both together
-
-An event carries the fact across the module boundary, and the consuming module decides how its work runs. The
-consumer below is short and safe to deliver again, because the enqueue is in the consumer's own transaction, with the
-inbox claim; the slow work runs as a job with a key, one rebuild per customer at a time.
-
-```csharp
-[ConsumeEvent]
-public sealed class InvoiceCreatedConsumer(IJobs jobs) : IHandler<InvoiceCreated> {
-    public async ValueTask<Result> HandleAsync(InvoiceCreated e, CancellationToken ct) {
-        await jobs.EnqueueAsync(new RebuildCustomerStatement.Command { CustomerId = e.CustomerId }, ct);
-        return Result.Success();
-    }
-}
-
-[Job("statements.rebuild", WhenWaiting = WhenWaiting.Keep)]
-[JobKey("customer", nameof(Command.CustomerId))]
-public sealed class RebuildCustomerStatement(/* … */) : IHandler<RebuildCustomerStatement.Command> { /* … */ }
-```
-
-Work that repeats on a clock is neither of the three: it is a [scheduled job](/docs/capabilities/scheduling).
+- "Do this." You know the one piece of work and its handler: enqueue a **job**. A delay, one run at a time per thing,
+  many requests collected into one run, a limit, a way to follow or cancel it, or a run of minutes also make it a job.
+- "This happened", and other modules may react: publish an
+  [integration event](/docs/capabilities/events). Its consumer can enqueue a job for slow work.
+- "Do this every night, once for the application": a job with a
+  [schedule](/docs/capabilities/schedules-and-timers).
+- "Each process keeps something of its own up to date": a
+  [node timer](/docs/capabilities/schedules-and-timers#node-timers), which is not a job.
+- "Do this now if you can; nothing breaks if it never happens": after-commit work.
 
 ## Setting it up
 
@@ -637,9 +568,11 @@ Jobs are designed for PostgreSQL and also work on SQLite, with these differences
 
 ## What it is not
 
-- **Not a schedule.** Work that repeats on a clock is a [scheduled job](/docs/capabilities/scheduling).
+- **Not a schedule by itself.** Work that repeats on a clock is a job with a
+  [schedule](/docs/capabilities/schedules-and-timers), or a node timer.
 - **Not an event.** A job is one instruction to one handler. A fact that other modules react to is an
-  [integration event](/docs/capabilities/events); see [Job, event or after-commit work](#job-event-or-after-commit-work).
+  [integration event](/docs/capabilities/events); see
+  [Job, event or after-commit work](/docs/concepts/background-work#job-event-or-after-commit-work).
 - **Not a job engine for any volume.** The defaults target one to ten nodes on the one PostgreSQL the application
   already runs. Beyond that tier, run a dedicated job engine beside Elarion.
 

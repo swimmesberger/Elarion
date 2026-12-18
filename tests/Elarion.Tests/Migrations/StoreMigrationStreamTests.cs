@@ -1,11 +1,9 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.MultiTenancy;
-using Elarion.Abstractions.Scheduling;
 using Elarion.Idempotency.PostgreSql;
 using Elarion.Messaging.Outbox;
 using Elarion.Migrations;
-using Elarion.Scheduling.PostgreSql;
 using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Sqlite;
 using Elarion.Sql.Tenancy;
@@ -31,8 +29,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
     // queue order.
     private static readonly (string Stream, string History, string Table, string Versions)[] Stores = [
         ("Elarion.Outbox", "elarion_outbox_schema_history", "elarion_outbox_messages", "1,2,3"),
-        ("Elarion.Idempotency", "elarion_idempotency_schema_history", "elarion_idempotency_keys", "1"),
-        ("Elarion.Scheduling", "elarion_scheduler_schema_history", "elarion_scheduler_claims", "1")
+        ("Elarion.Idempotency", "elarion_idempotency_schema_history", "elarion_idempotency_keys", "1")
     ];
 
     private async Task<string> CreateDatabaseAsync() {
@@ -47,7 +44,6 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
         services.AddElarionOutbox(options => options.RunDeliveryWorker = false);
         services.AddElarionPostgreSqlIdempotency();
-        services.AddElarionPostgreSqlSchedulerClaims();
         return services.BuildServiceProvider();
     }
 
@@ -76,8 +72,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
             ("Elarion.Outbox", "1", MigrationOutcome.Applied),
             ("Elarion.Outbox", "2", MigrationOutcome.Applied),
             ("Elarion.Outbox", "3", MigrationOutcome.Applied),
-            ("Elarion.Idempotency", "1", MigrationOutcome.Applied),
-            ("Elarion.Scheduling", "1", MigrationOutcome.Applied)
+            ("Elarion.Idempotency", "1", MigrationOutcome.Applied)
         ]);
         foreach (var (_, history, table, versions) in Stores) {
             (await ScalarAsync<long>(connectionString,
@@ -192,7 +187,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
     public async Task TablesAnEfCoreModelCreated_AreTakenOver_WithTheirRows() {
         var connectionString = await CreateDatabaseAsync();
         // The tables as the EF Core mappings of the removed packages created them (UseElarionOutbox,
-        // [GenerateElarionIdempotencyKeys], UseElarionSchedulerClaims with their defaults), with a row each.
+        // [GenerateElarionIdempotencyKeys] with their defaults), with a row each.
         await ExecuteAsync(connectionString,
             """
             CREATE TABLE elarion_outbox_messages (
@@ -212,24 +207,18 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
                 completed_on_utc timestamp with time zone, expires_on_utc timestamp with time zone,
                 version integer NOT NULL,
                 CONSTRAINT "PK_elarion_idempotency_keys" PRIMARY KEY (operation, scope, owner, key));
-            CREATE TABLE elarion_scheduler_claims (
-                job_name character varying(256) NOT NULL, occurrence_utc timestamp with time zone NOT NULL,
-                claimed_at_utc timestamp with time zone NOT NULL,
-                CONSTRAINT "PK_elarion_scheduler_claims" PRIMARY KEY (job_name, occurrence_utc));
             INSERT INTO elarion_outbox_messages (id, message_id, occurred_on_utc, event_type, payload, correlation_id, attempts)
                 VALUES ('0190f0f0-0000-7000-8000-000000000001', '0190f0f0-0000-7000-8000-000000000001', now(),
                         'Legacy.Event', '{}', '0190f0f0-0000-7000-8000-000000000002', 0);
             INSERT INTO elarion_idempotency_keys (operation, scope, owner, key, fingerprint, completed, is_failure, payload,
                                                   created_on_utc, completed_on_utc, version)
                 VALUES ('Legacy.Operation', 'global', '', 'legacy-key', '', true, false, '"ok"', now(), now(), 2);
-            INSERT INTO elarion_scheduler_claims (job_name, occurrence_utc, claimed_at_utc)
-                VALUES ('legacy-job', '2026-01-01T00:00:00Z', now());
             """);
 
         await using var host = BuildHost(connectionString);
         var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
-        applied.Should().HaveCount(5);
+        applied.Should().HaveCount(4);
         foreach (var (_, history, table, versions) in Stores) {
             (await ScalarAsync<long>(connectionString, $"SELECT count(*) FROM {table}")).Should().Be(1, table);
             (await ScalarAsync<string>(connectionString, $"SELECT string_agg(version, ',' ORDER BY version) FROM {history}"))
@@ -256,11 +245,6 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
             IdempotencyConflictBehavior.Conflict, Ct);
         replay.Status.Should().Be(IdempotencyBeginStatus.Replay);
         replay.Payload.Should().Be("\"ok\"");
-
-        (await host.GetRequiredService<IScheduledOccurrenceCoordinator>().TryClaimAsync(
-                new ScheduledOccurrence { JobName = "legacy-job", DueTimeUtc = DateTimeOffset.Parse("2026-01-01T00:00:00Z") },
-                Ct))
-            .Should().BeFalse("the occurrence was claimed before the takeover");
     }
 }
 
@@ -275,8 +259,7 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
 
     public static TheoryData<string, string> StoreRegistrations => new() {
         { "outbox", "The Elarion outbox" },
-        { "idempotency", "The Elarion idempotency store" },
-        { "scheduling", "The Elarion scheduler claims store" }
+        { "idempotency", "The Elarion idempotency store" }
     };
 
     [Fact]
@@ -323,8 +306,7 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
         _ = store switch {
             "outbox" => services.AddElarionOutbox(options => options.RunDeliveryWorker = false),
-            "idempotency" => services.AddElarionPostgreSqlIdempotency(),
-            _ => services.AddElarionPostgreSqlSchedulerClaims()
+            _ => services.AddElarionPostgreSqlIdempotency()
         };
         await using var host = services.BuildServiceProvider();
 

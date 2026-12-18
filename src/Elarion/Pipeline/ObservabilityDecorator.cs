@@ -19,7 +19,7 @@ namespace Elarion.Pipeline;
 /// The handler registration generator applies this as the <b>outermost</b> decorator for every handler, so the
 /// span parents any cache/resilience/pipeline child spans and the log scope wraps the
 /// authorization/validation/handler chain — a denied or invalid request is still attributed to its caller,
-/// across <b>every</b> transport (JSON-RPC, HTTP, MCP, scheduler jobs, event consumers). Merging the two
+/// across <b>every</b> transport (JSON-RPC, HTTP, MCP, jobs, event consumers). Merging the two
 /// always-on decorators into one removes an object allocation per handler resolution on the framework's hottest
 /// path (see ADR-0059); enrichment used to be a second decorator immediately inside tracing, and the observable
 /// behavior is unchanged.

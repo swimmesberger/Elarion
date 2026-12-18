@@ -29,8 +29,8 @@ public readonly record struct EachInTransactionResult {
 /// </summary>
 /// <remarks>
 /// <para>
-/// A scheduled job has no pipeline transaction, and one transaction around the whole list makes every item share the
-/// fate of the worst one. Per item this method opens a transaction (on the scope's SQL session when the context was
+/// Call it from a job marked <c>[NoTransaction]</c>, which has no pipeline transaction: one transaction around the whole
+/// list would make every item share the fate of the worst one. Per item this method opens a transaction (on the scope's SQL session when the context was
 /// registered with <c>AddElarionDbContext</c>, so the item's statements on the session commit with it; on the context
 /// otherwise), runs the work, saves and commits
 /// when the work returns <see langword="true"/>, and rolls back when it returns <see langword="false"/> (the item no
@@ -46,27 +46,41 @@ public readonly record struct EachInTransactionResult {
 /// </para>
 /// <para>
 /// The method refuses a context that already has a transaction (the items would share it) or unsaved changes (the
-/// first item would commit them, and the clear would drop them). Inside a command handler, dispatch one command per
-/// item through <c>IHandlerSender</c> instead. Each item runs through the context's execution strategy, so a
-/// provider configured to retry transient failures retries the item's whole transaction.
+/// first item would commit them, and the clear would drop them). Inside a command handler that runs in a transaction,
+/// dispatch one command per item through <c>IHandlerSender</c> instead. Each item runs through the context's execution
+/// strategy, so a provider configured to retry transient failures retries the item's whole transaction.
+/// </para>
+/// <para>
+/// The method suits many small items that need no retry of their own: a failed item waits for the job's next run. When
+/// each item needs its own retries and its own error, the job enqueues a job per item instead, keyed by the item's id
+/// (<c>[JobKey]</c>) with <c>WhenWaiting.Keep</c>, so the next run adds no second job for an item that still waits.
 /// </para>
 /// </remarks>
 /// <example>
 /// <code>
-/// [ScheduledJob("tasks.dueNotices", FixedRate = "1h")]
-/// public async ValueTask RunAsync(CancellationToken ct) {
-///     var due = await db.Tasks.Where(t =&gt; t.DueOn &lt;= today &amp;&amp; t.NotifiedOn == null).Select(t =&gt; t.Id).ToListAsync(ct);
+/// [Job("tasks.dueNotices")]
+/// [Schedule(Every = "1h")]
+/// [NoTransaction]                                          // each item commits on its own
+/// public sealed class SendDueNotices(AppDbContext db, TimeProvider clock, ILogger&lt;SendDueNotices&gt; logger)
+///     : IHandler&lt;SendDueNotices.Command&gt; {
+///     public sealed record Command : ICommand;
 ///
-///     var result = await db.RunEachInTransactionAsync(due, async (id, ct) =&gt; {
-///         if (!await db.LockRowAsync&lt;TaskItem&gt;(id, RowLockMode.NoKeyUpdate, ct)) return false;
-///         var task = await db.Tasks.SingleAsync(t =&gt; t.Id == id, ct);
-///         if (task.NotifiedOn is not null) return false;   // told meanwhile
-///         task.NotifiedOn = today;
-///         db.Notices.Add(Notice.TaskDue(task));
-///         return true;                                     // saved and committed together
-///     }, logger, ct);
+///     public async ValueTask&lt;Result&gt; HandleAsync(Command command, CancellationToken ct) {
+///         var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+///         var due = await db.Tasks.Where(t =&gt; t.DueOn &lt;= today &amp;&amp; t.NotifiedOn == null).Select(t =&gt; t.Id).ToListAsync(ct);
 ///
-///     logger.LogInformation("Due notices: {Committed} sent, {Failed} failed", result.Committed, result.Failed);
+///         var result = await db.RunEachInTransactionAsync(due, async (id, ct) =&gt; {
+///             if (!await db.LockRowAsync&lt;TaskItem&gt;(id, RowLockMode.NoKeyUpdate, ct)) return false;
+///             var task = await db.Tasks.SingleAsync(t =&gt; t.Id == id, ct);
+///             if (task.NotifiedOn is not null) return false;   // told meanwhile
+///             task.NotifiedOn = today;
+///             db.Notices.Add(Notice.TaskDue(task));
+///             return true;                                     // saved and committed together
+///         }, logger, ct);
+///
+///         logger.LogInformation("Due notices: {Committed} sent, {Failed} failed", result.Committed, result.Failed);
+///         return Result.Success();
+///     }
 /// }
 /// </code>
 /// </example>
@@ -108,8 +122,8 @@ public static class DbContextEachInTransactionExtensions {
         if (db.Database.CurrentTransaction is not null)
             throw new InvalidOperationException(
                 "RunEachInTransactionAsync opens one transaction per item, but the context already has one, which " +
-                "every item would share. Call it outside a transaction (a scheduled job, a query, a [NoTransaction] " +
-                "command), or dispatch one command per item through IHandlerSender.");
+                "every item would share. Call it outside a transaction (a [NoTransaction] job or command, a query), or " +
+                "dispatch one command per item through IHandlerSender.");
         if (db.ChangeTracker.HasChanges())
             throw new InvalidOperationException(
                 "RunEachInTransactionAsync clears the change tracker after every item, but the context has unsaved " +

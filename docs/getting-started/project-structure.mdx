@@ -65,7 +65,7 @@ MyApp.Application/Modules/Clients/
 ```
 
 For each `[AppModule]`, the generators emit a `{Module}ElarionModuleServices.ConfigureDefaultServices(IServiceCollection)`
-method that auto-wires the module's handlers, services, validation metadata, scheduled jobs, and event
+method that auto-wires the module's handlers, services, validation metadata, node timers, and event
 consumers. The host bootstrapper calls it for every enabled module — you do not hand-write any
 `Add{Module}…()` calls. The optional `ConfigureServices` method on the module is reserved for
 non-generated registrations. See [Modules](/docs/concepts/modules) for the full model.

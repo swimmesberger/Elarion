@@ -453,14 +453,15 @@ registers its stream and its steps in its registration call, so the host only ca
 streams keep their tables in the application's schema and name their history table instead
 (`MigrationStream.HistoryTableName`):
 
-The outbox, idempotency, actor-snapshot and audit-trail registrations are made by `builder.AddElarion(…)` when their
-packages are referenced and the host names PostgreSQL; the others are host calls.
+The outbox, idempotency, actor-snapshot, audit-trail and job registrations are made by `builder.AddElarion(…)` when
+their packages are referenced and the host names its database; the others are host calls.
 
 | Registration | Stream | History table | Tables |
 | --- | --- | --- | --- |
 | `AddElarionOutbox()` | `Elarion.Outbox` | `elarion_outbox_schema_history` | `elarion_outbox_messages` |
 | `AddElarionPostgreSqlIdempotency()` | `Elarion.Idempotency` | `elarion_idempotency_schema_history` | `elarion_idempotency_keys` |
-| `AddElarionPostgreSqlSchedulerClaims()` | `Elarion.Scheduling` | `elarion_scheduler_schema_history` | `elarion_scheduler_claims` |
+| `AddElarionJobs()` | `Elarion.Jobs` | `elarion_jobs_schema_history` | `elarion_jobs`, `elarion_job_workers`, `elarion_job_schedules`, `elarion_job_once` |
+| `AddElarionJobs()`, under a store per tenant | `Elarion.Jobs.Catalog` (catalog) | `elarion_catalog_jobs_schema_history` | `elarion_catalog_jobs`, `elarion_catalog_job_workers`, `elarion_catalog_job_schedules`, `elarion_catalog_job_once` |
 | `AddElarionPostgreSqlRoleLease(…)`, `AddElarionPostgreSqlRolePartition(…)` | `Elarion.Coordination` | `elarion_coordination_schema_history` | `elarion_role_leases` |
 | `AddElarionPostgreSqlActorSnapshots()` | `Elarion.Actors` | `elarion_actor_schema_history` | `elarion_actor_snapshots` |
 | `AddElarionPostgreSqlAppPasswords()` | `Elarion.AppPasswords` | `elarion_app_passwords_schema_history` | `elarion_app_passwords` |
@@ -476,8 +477,8 @@ packages are referenced and the host names PostgreSQL; the others are host calls
 | `AddElarionSqlWebPush()` | `Elarion.WebPush.Keys` (catalog) | `elarion_webpush_keys_schema_history` | `elarion_vapid_keys` |
 
 Version 1 of each creates its tables and indexes only where they are missing, so a database whose EF Core migrations
-created them keeps them and their rows. Each refuses, by name, a database it does not support: the settings and Web
-Push stores support PostgreSQL and SQLite, the others PostgreSQL only.
+created them keeps them and their rows. Each refuses, by name, a database it does not support: the settings, Web
+Push and job stores support PostgreSQL and SQLite, the others PostgreSQL only.
 
 ### The catalog's steps and the tenant's
 
@@ -487,7 +488,7 @@ Under [a store per tenant](/docs/capabilities/tenant-stores) a stream belongs to
 every active tenant's store, a few at a time, and records in the catalog where each store stands; a node refuses a
 tenant whose store is behind its plan. On a host with one database both sets run there, in the order above.
 
-The scheduler claims, the role leases, app passwords and device identity are the catalog's; every other store above
+The role leases, app passwords, device identity and the jobs across tenants are the catalog's; every other store above
 is the tenant's, because it commits with the tenant's data. `MigrationStreamInfo.Store` says which set a stream of
 `DescribePlan()` belongs to, and `MigrationRunnerFactory` builds a runner of one set over a database of your choosing.
 

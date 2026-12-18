@@ -55,7 +55,6 @@
     <Project Path="src/Elarion.Messaging.Outbox/Elarion.Messaging.Outbox.csproj"/>
     <Project Path="src/Elarion.Paging/Elarion.Paging.csproj"/>
     <Project Path="src/Elarion.Resilience/Elarion.Resilience.csproj"/>
-    <Project Path="src/Elarion.Scheduling.PostgreSql/Elarion.Scheduling.PostgreSql.csproj"/>
     <Project Path="src/Elarion.Settings/Elarion.Settings.csproj"/>
     <Project Path="src/Elarion.Settings.Sql/Elarion.Settings.Sql.csproj"/>
     <Project Path="src/Elarion.Settings.Configuration/Elarion.Settings.Configuration.csproj"/>

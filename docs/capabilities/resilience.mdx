@@ -38,7 +38,7 @@ These are behavioral, not just metadata:
 | Property | Runtime meaning |
 | --- | --- |
 | `MaxRetryAttempts` | Retries after the original attempt. `4` means up to 5 total attempts. Supplying any retry property enables retry generation. |
-| `Delay` | Base delay before the next retry. On a handler or a scheduled job it is awaited in the current call or run. On a [durable job](/docs/capabilities/jobs#failures-and-retries) it is the time until the job is due again. |
+| `Delay` | Base delay before the next retry. On a handler it is awaited in the current call. On a [durable job](/docs/capabilities/jobs#failures-and-retries) it is the time until the job is due again. |
 | `Backoff` | Delay growth: `Constant` reuses `Delay`, `Linear` multiplies by attempt number, `Exponential` doubles from the base. |
 | `MaxDelay` | Optional cap for calculated retry delays. |
 | `UseJitter` | Randomizes retry delays so many jobs do not retry at the same instant. |
@@ -60,8 +60,8 @@ delays, and other async work so the underlying operation stops promptly.
 Generated registration stores neutral `ResiliencePolicyMetadataRegistration` instances only — it does
 not build pipelines. The host picks a runtime by the package it references: with `Elarion.Resilience` referenced,
 `builder.AddElarion(…)` registers it when a composed module has a `[Resilient]` handler, and a module with such a handler
-and no runtime refuses the host at start. A host that uses policies only for
-[scheduled jobs](#scheduler-resilience) registers the runtime itself:
+and no runtime refuses the host at start. A host with no `[Resilient]` handler that runs a policy by hand, through
+`IResiliencePipelineRunner`, registers the runtime itself:
 
 ```csharp
 builder.Services.AddElarionResilience();
@@ -111,24 +111,10 @@ attempts. The flow with the policy above:
   `[Idempotent]` unless the policy is declared timeout-only in the same assembly.
 </Callout>
 
-## Scheduler resilience
+## Resilience and jobs
 
-A recurring job retries inside its run. A durable job retries as a later run.
-
-### Inline resilience
-
-`[Resilient]` on a scheduled method retries inside the current scheduler run — Spring-style
-composition. `RunId` and scheduler status still represent one occurrence. This is right for short
-idempotent work where one occurrence owns all attempts. While it waits for the next attempt it holds its place in
-the scheduler.
-
-```csharp
-[Resilient(InvoiceEmailPolicy.Name)]
-[ScheduledJob("invoice-email.retryOutbox", FixedDelay = "1m")]
-public async ValueTask RetryOutboxAsync(CancellationToken ct) {
-    await outbox.SendPendingAsync(ct);
-}
-```
+`[Resilient]` on a handler retries inside the call. A durable job retries as a later run, and a
+[scheduled run](/docs/capabilities/schedules-and-timers) is a durable job, so it retries the same way.
 
 ### Retries of a durable job
 

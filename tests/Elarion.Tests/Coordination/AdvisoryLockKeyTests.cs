@@ -14,7 +14,7 @@ public sealed class AdvisoryLockKeyTests {
     [Theory]
     [InlineData("")]
     [InlineData("a:b")]
-    [InlineData("elarion.scheduler.job")]
+    [InlineData("elarion.devices.pairing")]
     [InlineData("elarion.mine")]
     public void Text_RejectsEmptyAmbiguousAndReservedScopes(string scope) {
         var act = () => AdvisoryLockKey.Text(scope, "42");
@@ -24,10 +24,10 @@ public sealed class AdvisoryLockKeyTests {
 
     [Fact]
     public void FrameworkScopes_AreReservedAndFormatLikeApplicationScopes() {
-        AdvisoryLockKey.Scopes.SchedulerJob.Should().StartWith(AdvisoryLockKey.ReservedScopePrefix);
         AdvisoryLockKey.Scopes.DevicePairing.Should().StartWith(AdvisoryLockKey.ReservedScopePrefix);
-        AdvisoryLockKey.FrameworkText(AdvisoryLockKey.Scopes.SchedulerJob, "nightly")
-            .Should().Be("elarion.scheduler.job:nightly");
+        AdvisoryLockKey.Scopes.AuditSeal.Should().StartWith(AdvisoryLockKey.ReservedScopePrefix);
+        AdvisoryLockKey.FrameworkText(AdvisoryLockKey.Scopes.AuditSeal, "chain")
+            .Should().Be("elarion.auditing.seal:chain");
     }
 
     [Fact]

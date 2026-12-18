@@ -249,7 +249,7 @@ internal sealed class NodeTimerService(
     private static TimeSpan? Duration(string text, string name, out string? problem) {
         try {
             problem = null;
-            return ScheduledJobSchedule.ParseDuration(text);
+            return Durations.Parse(text);
         }
         catch (FormatException) {
             problem = IsCron(text)

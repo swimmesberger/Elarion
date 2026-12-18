@@ -10,6 +10,7 @@
       "invoices.list",
       "invoices.sendStatus",
       "invoices.unbilledTime",
+      "invoicing.overdueReminders",
       "invoicing.sendInvoiceEmail",
       "timeTracking.addTask",
       "timeTracking.book",

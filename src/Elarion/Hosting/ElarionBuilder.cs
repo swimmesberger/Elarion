@@ -1,5 +1,4 @@
 using Elarion.Abstractions.Hosting;
-using Elarion.Abstractions.Scheduling;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -47,10 +46,6 @@ internal sealed class ElarionBuilder(
                 continue;
 
             if (descriptor.ImplementationInstance is ElarionCapabilityUse use && use.Capability == capability)
-                return true;
-
-            // A scheduled job is a registered descriptor of its own; it needs no recorded use.
-            if (capability == ElarionCapability.Scheduling && descriptor.ServiceType == typeof(ScheduledJobDescriptor))
                 return true;
         }
 

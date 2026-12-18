@@ -123,9 +123,9 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 - Durable integration delivery needs an outbox. Handler-form integration consumers are inbox-deduped when a
   durable idempotency store is registered; opting out declares redelivery safe. Method-form consumers and
   external side effects still need explicit idempotency reasoning around the message id.
-- All generated event consumers, scheduled jobs, and other discovered module content remain module-scoped and
-  feature-gated. Do not bypass generated catalog/registration paths to make a consumer run in a disabled
-  module.
+- All generated event consumers, jobs with their schedules, node timers, and other discovered module content
+  remain module-scoped and feature-gated. Do not bypass generated catalog/registration paths to make a consumer
+  run in a disabled module.
 - Synchronous cross-module calls use a published `[ModuleContract]`; implementations remain internal. Solve
   a boundary violation with a genuine contract, a platform capability port outside modules, or a shared-kernel
   type outside modules—never another module's internal handler/service type. `ELMOD002` is location-based;

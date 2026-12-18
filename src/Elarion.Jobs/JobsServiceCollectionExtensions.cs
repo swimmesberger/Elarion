@@ -61,7 +61,7 @@ public static class JobsServiceCollectionExtensions {
         services.TryAddScoped<JobsCommitted>();
         services.TryAddScoped<IJobs, SqlJobs>();
         services.TryAddScoped<ISchedules, SqlSchedules>();
-        // A schedule's placeholders resolve through the source [ScheduledJob] resolves through (spec 0069, FR-005).
+        // A schedule's placeholders resolve through the source [NodeTimer] resolves through (spec 0069, FR-005).
         if (configuration is not null) services.TryAddSingleton<IVariableSource>(new ConfigurationVariableSource(configuration));
         // The test support's list and drain (FR-049); nothing resolves it outside a test.
         services.TryAddSingleton<IJobTestSupport>(static sp => new JobTestSupport(sp));

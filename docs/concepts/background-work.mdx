@@ -1,0 +1,414 @@
+---
+title: Work that runs later
+description: When to use a durable job, a schedule, a node timer, after-commit work or an integration event, with the questions that decide, examples, the signs of a wrong choice and a pattern for each common case.
+icon: Signpost
+---
+
+Elarion has five ways to run work outside the request that caused it. They differ in what starts the work, whether
+it survives a crash, and how often it happens when several nodes run.
+
+| | Starts it | Survives a crash | With three nodes it runs |
+| --- | --- | --- | --- |
+| [Durable job](/docs/capabilities/jobs) | a call of `IJobs.EnqueueAsync` | yes | once |
+| [Schedule](/docs/capabilities/schedules-and-timers) | the clock, which enqueues a job | yes | once |
+| [Integration event](/docs/capabilities/events) (outbox) | a published fact | yes | once per consumer |
+| [Node timer](/docs/capabilities/schedules-and-timers#node-timers) | the clock, in each process | no | three times |
+| After-commit work (`IAfterCommit`) | the commit of a command | no | in the process that handled the request |
+
+## The questions that decide
+
+**1. Start with the sentence you would say.**
+
+- "Do this." You know the one piece of work and its handler: enqueue a **job**.
+- "This happened." Other parts of the application may react, now or in a later release, and the code that stores the
+  data should not know them: publish an **integration event**.
+- "Do this every night", or "every fifteen minutes", once for the application: a job with a **schedule**.
+- "Each process keeps something of its own up to date": a **node timer**.
+- "Do this now if you can; nothing breaks if it never happens": **after-commit work**, for example dropping a cache
+  entry of this process.
+
+**2. Must it happen even when the process dies?** Then it is a job, a schedule or an event. A node timer and
+after-commit work are lost with the process, which is right for what the process holds in memory and wrong for
+anything the application owes somebody.
+
+**3. With three nodes, should it happen once or three times?** Work of the application, such as flagging overdue
+invoices, happens once: a schedule. Work of a process, such as refreshing its cached price list, happens in each: a
+node timer. Not sure: a schedule, because running once is right for nearly all recurring work and a run is not
+lost. `[NodeTimer]` takes no cron expression, and a cron value passed to it fails the build with a pointer to
+`[Schedule]`.
+
+The answer does not depend on how many nodes run today. A reminder sent by a timer looks right on one node and goes
+out twice on the day a second one starts.
+
+**4. What does the work need?** A delay, one run at a time per thing, many requests collected into one run, a limit
+of concurrent runs, a way to follow or cancel it, or a run of minutes: each of these makes it a job, also when an
+event would say it more naturally. In that case the event's consumer enqueues the job
+(see [A fact that leads to slow work](#a-fact-that-leads-to-slow-work)).
+
+## Job, event or after-commit work
+
+Three of the five run work after a command, and two of those are durable. A durable job and an
+[integration event through the outbox](/docs/capabilities/events/backends) are both written in the command's
+transaction, both survive a crash, and both are retried. For the simplest case, "after the invoice is stored, send
+the mail once", either works. They differ in who decides what happens, and in what you can do with the work
+afterwards.
+
+| | Durable job | Integration event (outbox, inbox) | After-commit work |
+| --- | --- | --- | --- |
+| What you write | An instruction: "send this mail" | A fact: "an invoice was created" | A callback |
+| Who runs it | One handler, which the caller names | Every consumer of the event, in any module; the publisher knows none of them | The process that handled the request |
+| Survives a crash | Yes | Yes | No |
+| How often it takes effect | Database work once; `[NoTransaction]` work at least once | Delivered at least once; the inbox makes a consumer's database work take effect once | At most once |
+| Due later, or after a delay | Yes | No | No |
+| One at a time per thing | `[JobKey]` | No | No |
+| Many requests, one run | `WhenWaiting.Keep`, `Replace`, `Merge` | No | No |
+| Limit of concurrent runs | Per queue, per node and across nodes | No | No |
+| Follow, cancel, retry by id | `IJobs.GetAsync`, `CancelAsync`, `RetryAsync` | No | No |
+| Work of minutes or hours | Yes | No: a delivery holds a lease of two minutes, and a slow consumer delays the events behind it | No |
+| SQLite | Yes | No, the outbox is for PostgreSQL | Yes |
+
+## Schedule or node timer
+
+Both repeat work by the clock, and they share nothing else.
+
+| | `[Job]` with `[Schedule]` | `[NodeTimer]` |
+| --- | --- | --- |
+| Runs on | one node per occurrence | every node |
+| Declared on | the handler of a job | a method of a service in a module |
+| When | a cron expression with a time zone, or an interval of at least ten seconds | an interval, counted from the end of the run before |
+| Needs a database | yes, the job store | no |
+| A run that a crash cuts off | runs again, as every job | is lost; the next run comes after the interval |
+| Times missed while no node ran | lead to one run | are not known |
+| Retries, key, cancel, state | everything a job has | none |
+| Under a [store per tenant](/docs/capabilities/tenant-stores) | once in each tenant's store, or once for the application with `[AcrossTenants]` | once per node, in no tenant |
+
+An interval alone does not decide it. Both of these run every five minutes:
+
+```csharp
+[Job("sessions.purge")]
+[Schedule(Every = "5m")]        // the rows exist once, so one node deletes them
+public sealed class PurgeSessions(/* … */) : IHandler<PurgeSessions.Command> { /* … */ }
+
+[NodeTimer("5m")]               // every process holds its own copy, so every node reloads it
+public ValueTask ReloadPricesAsync(CancellationToken ct) { /* … */ }
+```
+
+## Examples
+
+| Work | Use | Because |
+| --- | --- | --- |
+| Send the invoice mail after the invoice is created | Job | One instruction with one handler. It can have its own retry policy, and an operator can see and retry the one that failed. |
+| Tell the search index, the statistics and the customer sync that an invoice was created | Integration event | Three reactions in three modules, and invoicing knows none of them. A fourth needs no change to `CreateInvoice`. |
+| Remind the customer three days after the order, unless it was paid | Job with `Delay` | An event has no due time. Keep the job's id and cancel it when the payment arrives, or let the job check the order when it runs. |
+| Export a year of bookings, which takes an hour; the user watches it and may cancel | Job, `[NoTransaction]` | A long run with a state to follow and a cancel button. A consumer would hold up event delivery. |
+| Deploy a stack; never two deployments of one stack at once, and never start again unasked after a crash | Job with `[JobKey]` and `OnInterrupted.Fail` | Events promise neither. |
+| Push changed records to another system, where a hundred changes arrive within a second | Job with `[JobKey]` and `WhenWaiting.Merge` | One running sync and one waiting job that collects the ids, in place of a hundred deliveries. |
+| Add the amount of a payment to the customer's statistics, in another module | Integration event; the consumer keeps the default inbox | A reaction to a fact, across a module boundary. The inbox makes the increment take effect once. |
+| Rebuild a search index when any of five modules changed something | Integration events, whose consumer enqueues a job with `WhenWaiting.Keep` | The modules announce facts; the index decides that one rebuild is enough for all of them. |
+| Flag the invoices that became overdue, every morning at eight | Job with `[Schedule]` | Work of the application: once, whatever the number of nodes, and again after a crash. |
+| Send the monthly statements on the first of the month at six, Vienna time | Job with `[Schedule(Cron = …, TimeZone = …)]` | A cron expression in a time zone, with the clock changes handled. |
+| Fetch exchange rates every hour and store them | Job with `[Schedule]` | One table, for all nodes. |
+| Delete old files in the blob store | Job with `[Schedule]` | One store, for all nodes. |
+| Refresh the price list every process holds in memory | `[NodeTimer]` | Every process needs its own copy, and a lost run costs a stale read. |
+| Delete temporary files on the node's own disk | `[NodeTimer]` | Each node has its own disk. |
+| Ping the connections this process holds | `[NodeTimer]` | No other process can. |
+| Look every five seconds whether a row is waiting | Job, enqueued by whoever writes the row | The clock is only a substitute for the action. |
+| Warm a cache once at the start | A hosted service | It does not repeat. |
+| Drop this process's cached price list after a change | After-commit work | Losing it costs a stale read, and other nodes need their own signal anyway. |
+| Anything durable in an application on SQLite | Job | The outbox does not run on SQLite. |
+
+## Signs of the wrong choice
+
+- **An event with a name like an order** (`SendInvoiceEmailRequested`), one consumer, in the same module: it is a job.
+- **A consumer that runs for minutes**, or that must not run twice at once for one customer: let it enqueue a job.
+- **A table, a column or a timer of your own** that remembers "send this later", "already queued" or "how far is it":
+  a job has the due time, the waiting rule and the state.
+- **A job whose handler only calls handlers of other modules** to tell them that something happened: publish an
+  event, and let each module consume it.
+- **The same job enqueued from every place that changes an invoice**, so that one module stays up to date: publish
+  the event once, and let that module consume it.
+- **Work enqueued on `IAfterCommit` that must not be lost**: it is lost when the process stops after the commit.
+  Enqueue a job in the transaction instead.
+- **A node timer that sends a mail, calls another system to change something, or writes rows every node shares**: it
+  does so once per node, and a crash loses the run. It is a scheduled job.
+- **A node timer that begins with a check whether another node has already done the work**: that check is what a
+  schedule does.
+- **A schedule that refreshes a field or an in-memory cache**: only the node that happened to run it is up to date.
+  It is a node timer.
+- **A schedule every few seconds that looks into a table for work**: whoever writes the row knows that there is
+  work. Let that code enqueue a job, and nothing polls.
+- **A scheduled job that reads the clock to decide which day it works on**: after a retry or a late start that is
+  another day. `IJobContext.PlannedFor` is the time the run was planned for.
+- **A hosted service with a loop and a delay**: it is a node timer, or a scheduled job when the work is the
+  application's.
+- **A lock of your own around recurring work**, so that only one node does it: a schedule enqueues once.
+
+## Patterns
+
+One rule is behind all of them: **make each job the size of what should be repeated when it fails.** A job that does
+one thing in its own transaction needs no check whether it was already done, because its changes and its end commit
+together.
+
+| The work | The pattern | A check of your own? |
+| --- | --- | --- |
+| One thing after a command | [a job, enqueued in the command](#one-thing-after-a-command-once) | no |
+| Slow work after a fact | [an event whose consumer enqueues a job](#a-fact-that-leads-to-slow-work) | no |
+| Work by the clock | [a job with a schedule](#work-by-the-clock-once-for-the-application) | no |
+| Many rows, each for itself | [one job finds them, one job per row does the work](#a-row-at-a-time) | no |
+| A call to another system | [pass the job's id along](#a-call-to-another-system) | the other system's |
+| A status that moves on: ordered, paid, fulfilled | [a column, changed under a condition, and a job for what follows](#a-status-that-moves-on) | no |
+| Something in every tenant, by the clock | [a plain schedule](#work-in-every-tenant-by-the-clock) | no |
+| Something in every tenant, triggered | [a job hands it out](#work-in-every-tenant-when-something-triggers-it) | no |
+| One result over all tenants | [a job across tenants that reads in a loop and writes once](#one-result-over-all-tenants) | no, when the write replaces an earlier one |
+
+Each pattern names the mistake it avoids.
+
+### One thing after a command, once
+
+Enqueue the job in the command's transaction. The job exists exactly when the command's data does.
+
+```csharp
+await jobs.EnqueueAsync(new SendInvoiceEmail.Command { InvoiceId = invoice.Id }, ct);
+```
+
+**Avoids:** after-commit work that is lost when the process stops between the commit and the mail, and an enqueue
+after the commit that can be lost the same way.
+
+### A fact that leads to slow work
+
+An event carries the fact across the module boundary, and the consuming module decides how its work runs. The
+consumer is short and safe to deliver again, because the enqueue is in the consumer's own transaction, with the inbox
+claim; the slow work runs as a job with a key, one rebuild per customer at a time.
+
+```csharp
+[ConsumeEvent]
+public sealed class InvoiceCreatedConsumer(IJobs jobs) : IHandler<InvoiceCreated> {
+    public async ValueTask<Result> HandleAsync(InvoiceCreated e, CancellationToken ct) {
+        await jobs.EnqueueAsync(new RebuildCustomerStatement.Command { CustomerId = e.CustomerId }, ct);
+        return Result.Success();
+    }
+}
+
+[Job("statements.rebuild", WhenWaiting = WhenWaiting.Keep)]
+[JobKey("customer", nameof(Command.CustomerId))]
+public sealed class RebuildCustomerStatement(/* … */) : IHandler<RebuildCustomerStatement.Command> { /* … */ }
+```
+
+**Avoids:** a consumer that runs for minutes and holds up the events behind it, and a publisher that knows who
+reacts.
+
+### Work by the clock, once for the application
+
+```csharp
+[Job("invoices.flagOverdue")]
+[Schedule(Cron = "0 8 * * *", TimeZone = "Europe/Vienna")]
+public sealed class FlagOverdueInvoices(ISqlSession sql, IJobContext job) : IHandler<FlagOverdueInvoices.Command> {
+    public sealed record Command : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        var day = job.PlannedFor ?? DateTimeOffset.UtcNow;    // the planned time, also in a retry; none when run by hand
+        await sql.ExecuteAsync($"UPDATE invoices SET overdue = true WHERE due_on < {day} AND paid_on IS NULL", ct);
+        return Result.Success();
+    }
+}
+```
+
+**Avoids:** a timer in every process that does the work once per node, a lock of your own, and a run that a
+deployment at eight o'clock silently skips.
+
+### A row at a time
+
+A scheduled job that works through many rows does not do them in one transaction. It reads the ids that are due and
+enqueues a job for each. The key and `WhenWaiting.Keep` keep tomorrow's run from adding a second job for a row that
+still waits.
+
+```csharp
+[Job("subscriptions.renewDue")]
+[Schedule(Cron = "0 2 * * *")]
+public sealed class RenewDueSubscriptions(ISqlSession sql, IJobs jobs) : IHandler<RenewDueSubscriptions.Command> {
+    public sealed record Command : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        var due = await sql.QueryAsync<Guid>($"SELECT id FROM subscriptions WHERE renews_on <= now()", ct);
+        foreach (var id in due)
+            await jobs.EnqueueAsync(new RenewSubscription.Command { SubscriptionId = id }, ct);
+        return Result.Success();
+    }
+}
+
+[Job("subscriptions.renew", WhenWaiting = WhenWaiting.Keep)]
+[JobKey("subscription", nameof(Command.SubscriptionId))]
+public sealed class RenewSubscription(/* … */) : IHandler<RenewSubscription.Command> { /* … */ }
+```
+
+Each row has its own transaction, its own retries and its own error.
+
+**Avoids:** one transaction that holds a thousand rows for minutes, a loop that starts over from the first row after
+a crash, and one bad row that fails the whole night's run. A job that runs in the command transaction cannot use
+`RunEachInTransactionAsync`, which refuses a context that already has a transaction; where one job must keep the
+loop, make it `[NoTransaction]`.
+
+### A call to another system
+
+A payment or a mail cannot be rolled back. When the process dies after the call and before the job is marked done,
+the call is made again, and no framework can prevent that. Pass `IJobContext.JobId`, which is the same in every
+attempt, as the idempotency key, so that the other system recognises the second call.
+
+```csharp
+await payments.ChargeAsync(order.Total, idempotencyKey: job.JobId!.Value.ToString("N"), ct);
+```
+
+Where the other system has no such key, decide which is worse, twice or not at all; for the second declare
+`OnInterrupted.Fail` on the job, and someone looks at it. Keep such a call in a job of its own, so nothing else is
+repeated with it.
+
+**Avoids:** a second charge after a crash, and a job that repeats its database work because it shares a job with the
+call.
+
+### A status that moves on
+
+An order is ordered, then paid, then fulfilled. Pages list orders by this status, so it is a column, and each move
+is a command that names the status it expects:
+
+```csharp
+// UPDATE orders SET status = 'Paid' WHERE id = @id AND status = 'Ordered'
+var moved = await MarkPaidAsync(command.OrderId, ct);
+if (moved == 0) return Result.Success();                                   // paid already, or cancelled meanwhile
+await jobs.EnqueueAsync(new FulfilOrder.Command(command.OrderId), ct);     // commits with the status
+await jobs.CancelWaitingAsync<CancelUnpaidOrder.Command>(command.OrderId, ct);
+return Result.Success();
+```
+
+`CancelUnpaidOrder` is a job that the order enqueued with a delay of three days, with the order as its `[JobKey]` and
+`WhenWaiting.Replace`. It expects `Ordered` too, so a payment at the last second wins or loses as a whole.
+
+**Avoids:** a status kept in the job, which no page can list by, and a timer that looks for unpaid orders.
+
+### Something each process keeps for itself
+
+```csharp
+public sealed class PriceListCache(IPriceLists lists) {
+    [NodeTimer("5m")]
+    public async Task RefreshAsync(CancellationToken ct) => Current = await lists.LoadAsync(ct);
+
+    public PriceList? Current { get; private set; }
+}
+```
+
+**Avoids:** a schedule, which would refresh the one node that happened to run it and leave the others stale.
+
+### Work that waits for rows to appear
+
+Do not poll. The command that writes the row enqueues the job, in the same transaction; a job that must not start
+yet gets a `Delay` or a `DueAt`.
+
+**Avoids:** a schedule every few seconds, whose cost does not depend on whether there is work, and a row that waits
+up to an interval for no reason.
+
+### Once after the start
+
+Work that a process does once when it starts is a hosted service (`IHostedService`). Neither a schedule nor a node
+timer is meant for it.
+
+## Patterns with tenants
+
+Under a [store per tenant](/docs/capabilities/tenant-stores) a job lives in its tenant's store, and the question
+becomes whose work it is. A host with one database has no list of tenants, so `ITenantLoop` and `ITenantJobs` are not
+offered there; a scheduled job runs once, in no tenant.
+
+### Work in every tenant, by the clock
+
+Declare the job and its schedule as for one tenant. The schedule runs once in each tenant's store, and each run is
+inside its tenant, in its transaction, with its own retries.
+
+```csharp
+[Job("sessions.purgeExpired")]
+[Schedule(Cron = "0 3 * * *")]
+public sealed class PurgeExpiredSessions(ISqlSession sql) : IHandler<PurgeExpiredSessions.Command> { /* one tenant's work */ }
+```
+
+It needs no check whether a tenant was already done.
+
+**Avoids:** a loop over the tenants in the job. `ITenantLoop` refuses to run there, because the job already runs in
+every tenant and the loop would visit every tenant once per tenant.
+
+### Work in every tenant, when something triggers it
+
+Something that happens once for the application, such as a new price list for all tenants, starts a
+[job across tenants](/docs/capabilities/jobs#jobs-across-tenants), which hands a command out. Each tenant gets an
+ordinary job of its own.
+
+```csharp
+[Job("prices.recalculateAll")]
+[AcrossTenants]
+[NoTransaction]
+public sealed class RecalculateAll(ITenantJobs tenants) : IHandler<RecalculateAll.Command> {
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        await tenants.EnqueueInEachAsync(new RecalculateTenant.Command(command.PriceListId), cancellationToken: ct);
+        return Result.Success();
+    }
+}
+```
+
+It needs no check either: when the first job dies half way, it starts again, and a tenant that already got the
+command gets no second job. When a tenant's job dies, only that tenant runs again.
+
+Take care that the command is the same in every attempt. `new Command(DateTimeOffset.UtcNow)` is a new one each time
+and is handed out again; take such a value from the command of the first job, or from `IJobContext.PlannedFor`.
+
+**Avoids:** a loop that changes each tenant's data and, after a crash, starts again from the first tenant. The build
+warns about such a loop in a `[Job]` class (`ELTEN003`).
+
+### One result over all tenants
+
+A report over all tenants is one piece of work for the application: a job across tenants that reads each tenant with
+`ITenantLoop` and writes one result into the catalog, which is the session of such a job.
+
+```csharp
+[Job("reports.usage")]
+[AcrossTenants]
+[NoTransaction]
+[Schedule(Cron = "0 4 * * *")]
+public sealed class UsageReport(ITenantLoop tenants, ISqlSession catalog, IJobContext job) : IHandler<UsageReport.Command> {
+    public sealed record Command : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        var total = 0L;
+#pragma warning disable ELTEN003 // The loop only reads, and the job builds one result over all tenants.
+        await tenants.ForEachTenantAsync(async (services, token) => {
+            var sql = services.GetRequiredService<ISqlSession>();
+            var orders = await sql.QueryValueAsync<long>($"SELECT count(*) FROM orders", token);
+            Interlocked.Add(ref total, orders);
+        }, cancellationToken: ct);
+#pragma warning restore ELTEN003
+
+        var day = job.PlannedFor ?? DateTimeOffset.UtcNow;
+        await catalog.ExecuteAsync(
+            $"INSERT INTO usage_reports (day, orders) VALUES ({day}, {total}) ON CONFLICT (day) DO UPDATE SET orders = excluded.orders",
+            ct);
+        return Result.Success();
+    }
+}
+```
+
+This is what the loop is for: reading twice harms nobody. None of the three patterns needs a check whether a tenant
+was already done. This one is the only one where you make something safe yourself: the job has no transaction and
+runs at least once, so its one write must replace the result of an earlier attempt, as the upsert by day does.
+
+**Avoids:** a query across stores, which does not exist, and a view that asks every store on every request.
+
+## Everything else
+
+| I want to … | Use |
+| --- | --- |
+| change several rows together | one command |
+| let other modules react to a fact | an integration event |
+| list, join or report on it, also when it has a status | a table and commands |
+| keep live state in memory per key, which may be lost | an [actor](/docs/concepts/actors) |
+
+## Related
+
+- [Durable jobs](/docs/capabilities/jobs)
+- [Schedules and node timers](/docs/capabilities/schedules-and-timers)
+- [Events](/docs/capabilities/events)
+- [Tenant stores](/docs/capabilities/tenant-stores)

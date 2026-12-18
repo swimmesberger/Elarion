@@ -20,7 +20,7 @@ A module the host names in `[assembly: SwitchableModules]` is enabled by default
 
 | Key | Default | Effect |
 | --- | --- | --- |
-| `Modules:{Name}:Enabled` | `true` | Disables a module the host names in `[assembly: SwitchableModules]`: its services, its parts' registrations, handlers, endpoints, JSON metadata, and scheduled jobs; its migrations still run. `false` for any other module refuses start, and so does disabling a module an enabled module depends on. |
+| `Modules:{Name}:Enabled` | `true` | Disables a module the host names in `[assembly: SwitchableModules]`: its services, its parts' registrations, handlers, endpoints, JSON metadata, jobs with their schedules, and node timers; its migrations still run. `false` for any other module refuses start, and so does disabling a module an enabled module depends on. |
 
 See [Modules](/docs/concepts/modules).
 
@@ -55,28 +55,6 @@ Generation needs no assembly attribute: it runs in every assembly that reference
 ([ADR-0152](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0152-one-composition-entry-and-generation-on-reference.md)).
 A repository that references the generator as a project, not through the package, imports
 `src/Elarion/buildTransitive/Elarion.targets` itself. See [Source generation](/docs/concepts/source-generation).
-
-## Scheduler
-
-Read by the scheduler, which `builder.AddElarion(…)` registers when a composed module has a scheduled job:
-
-```json
-{
-  "Scheduler": {
-    "Enabled": true,
-    "MaxConcurrentExecutions": 8,
-    "MaxMisfireCatchUpRuns": 32
-  }
-}
-```
-
-| Key | Default | Effect |
-| --- | --- | --- |
-| `Scheduler:Enabled` | `true` | Master switch for the in-memory scheduler. When `false`, no recurring or startup job runs in this process. |
-| `Scheduler:MaxConcurrentExecutions` | `Environment.ProcessorCount` (at least 1) | Global cap on concurrent job executions. |
-| `Scheduler:MaxMisfireCatchUpRuns` | `32` | Upper bound on catch-up runs for the `CatchUp` misfire policy. |
-
-See [Scheduling](/docs/capabilities/scheduling).
 
 ## Durable jobs
 
@@ -115,17 +93,19 @@ before `AddElarion`; the configuration section is read on top of it.
 
 See [Durable jobs](/docs/capabilities/jobs).
 
-## Scheduled job placeholders
+## Schedule and node timer placeholders
 
-`[ScheduledJob]` string properties (`FixedRate`, `FixedDelay`, `Cron`, `Enabled`, …) support
-Spring-style configuration placeholders, re-resolved per occurrence:
+The values of `[Schedule]` (`Cron`, `TimeZone`, `Every`, `Enabled`) and of `[NodeTimer]` (the interval,
+`InitialDelay`, `Enabled`) take configuration placeholders. A changed value applies without a restart, and the host
+refuses to start with a value that cannot be used:
 
 | Placeholder | Behavior |
 | --- | --- |
-| `${Jobs:Interval}` | Resolve the key; throw during resolution if missing. |
-| `${Jobs:Interval:-15m}` | Resolve the key; fall back to `15m` if missing or blank. |
+| `${Reports:Every}` | Resolve the key. A missing key stands for a value that is not declared: `Enabled` is then on, and a schedule left with neither `Cron` nor `Every` refuses the host at start. |
+| `${Reports:Every:-15m}` | Resolve the key; fall back to `15m` if missing or blank. |
 
-See [Schedules](/docs/capabilities/scheduling/schedules).
+There is no configuration section for schedules: they run on the nodes that run jobs (`Elarion:Jobs:RunWorker`).
+See [Schedules and node timers](/docs/capabilities/schedules-and-timers).
 
 ## Feature flags
 

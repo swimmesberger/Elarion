@@ -334,7 +334,7 @@ if (!verification.Intact)
 It finds a sealed record that was changed, removed or added, and a seal that was changed, forged or removed. It also
 answers how many seals and records it checked, how many records are not sealed yet (`UnsealedRecords`; a number that
 keeps growing means sealing does not run) and the newest seal (`Head`). It reads the whole trail, so call it from a
-maintenance operation or a [scheduled job](/docs/capabilities/scheduling), not on a request a user waits for. It is
+maintenance operation or a [scheduled job](/docs/capabilities/schedules-and-timers), not on a request a user waits for. It is
 scoped: under a store per tenant it verifies the tenant in scope.
 
 ### Retention on a sealed trail

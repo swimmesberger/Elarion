@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <Description>Billing sample — ASP.NET Core host: JSON-RPC, MCP, job/scheduler/resilience/cache runtimes, telemetry.</Description>
+    <Description>Billing sample — ASP.NET Core host: JSON-RPC, MCP, job/resilience/cache runtimes, telemetry.</Description>
   </PropertyGroup>
 
   <ItemGroup>

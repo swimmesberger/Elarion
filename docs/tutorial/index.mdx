@@ -19,7 +19,7 @@ on just to demo an attribute.
     validation, a transactional decorator pipeline, and per-user result caching.
   </Card>
   <Card title="Reliable background work">
-    Invoice emails sent through a resilient, retrying background job, plus a nightly cron job that
+    Invoice emails sent through a resilient, retrying background job, plus a job on a schedule that
     chases overdue invoices.
   </Card>
   <Card title="An AI-ready surface">
@@ -47,7 +47,7 @@ Every Elarion capability shows up exactly where it pulls its weight in a real bi
 | "Who is calling?" for scoping and audit | [Current user](/docs/capabilities/current-user) | [Write the features](/docs/tutorial/features) |
 | Fast, per-user reads that stay fresh on writes | [Caching](/docs/capabilities/caching) | [Write the features](/docs/tutorial/features) |
 | Flaky SMTP that must not drop an invoice | [Resilience](/docs/capabilities/resilience) | [Background work](/docs/tutorial/background-work) |
-| Send-in-the-background + nightly reminders | [Scheduling](/docs/capabilities/scheduling) | [Background work](/docs/tutorial/background-work) |
+| Send-in-the-background + nightly reminders | [Durable jobs](/docs/capabilities/jobs), [schedules](/docs/capabilities/schedules-and-timers) | [Background work](/docs/tutorial/background-work) |
 | After-commit reactions that must not be lost | [Events](/docs/capabilities/events) (durable outbox) | [Background work](/docs/tutorial/background-work) |
 | A number generator, an email port | [Services](/docs/concepts/services) | [Background work](/docs/tutorial/background-work) |
 | A typed, optional transport | [Operation wire](/docs/capabilities/transports/operations) | [Host the API](/docs/tutorial/hosting) |
@@ -179,7 +179,7 @@ cd ../..
 ### Generation is on
 
 There is nothing to opt in: referencing the `Elarion` package turns generation on for module handlers, services,
-scheduled jobs and resilience policies in every assembly, and the host, an executable, also gets the bootstrapper.
+jobs, node timers and resilience policies in every assembly, and the host, an executable, also gets the bootstrapper.
 We will add an application decorator in [Write the features](/docs/tutorial/features).
 
 </Step>

@@ -44,7 +44,7 @@ registration list.
 
 <Cards>
   <Card title="Compile-time, not reflection" href="/docs/concepts/source-generation">
-    Handlers, services, modules, RPC maps, validation metadata, and scheduled jobs are generated as
+    Handlers, services, modules, RPC maps, validation metadata, jobs, and node timers are generated as
     ordinary DI code. Startup is deterministic and AOT-friendly; missing wiring is a build error,
     not a runtime surprise.
   </Card>
@@ -65,9 +65,9 @@ registration list.
     and input schemas are generated from your handlers and `[Description]` attributes at compile
     time — no separate tool layer, no duplicated schemas.
   </Card>
-  <Card title="In-process scheduling" href="/docs/capabilities/scheduling">
-    Source-generated scheduled jobs share one scheduler with explicit overlap, misfire, and
-    resilience policies — and full OpenTelemetry instrumentation.
+  <Card title="Durable jobs and schedules" href="/docs/concepts/background-work">
+    A command handler that runs later, stored with your data, retried and taken over after a crash; a schedule
+    starts it by the clock, once across all nodes.
   </Card>
   <Card title="Declarative feature flags" href="/docs/concepts/feature-flags">
     Gate any handler behind a flag with `[FeatureGate]` — runtime rollouts, kill switches, and

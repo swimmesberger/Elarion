@@ -374,7 +374,7 @@ pre-assigned at issue; redeem atomically mints the per-device key; codes stored 
 `HmacChallengeVerifier` for the in-socket handshake: `CreateNonce()` → send → device answers
 `HMAC-SHA256(key, nonce)` → `VerifyAsync(deviceId, nonce, mac)` returns the device `ClaimsPrincipal`
 (constant-time; null = reject) → build the ticket with `PrincipalId = deviceId`. The redeem endpoint is
-app-owned and must be rate-limited; sweep expired codes with a `[ScheduledJob]` calling
+app-owned and must be rate-limited; sweep expired codes with a `[Job]` that has a `[Schedule]` and calls
 `IPairingCodeStore.DeleteExpiredAsync`.
 
 Don't hand-roll Basic auth for calendar apps or feed links — `Elarion.AppPasswords` owns app passwords (ADR-0111):
@@ -527,7 +527,7 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   Identity's tables come from `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the context.
 - **The framework's stores are written on the SQL session and are not in your model.** The outbox, idempotency and
   the inbox, the audit trail and the actor snapshots (registered by the composition entry when their package is
-  referenced), the scheduling claims (`AddElarionPostgreSqlSchedulerClaims()`), the resource grants
+  referenced), the job store, the resource grants
   (`AddElarionPostgreSqlResourceGrants()`), settings (`AddElarionSqlSettings()`), Web Push (`AddElarionSqlWebPush(…)`),
   WebDAV (`AddElarionPostgreSqlWebDav()`), the PostgreSQL blob stores (`AddElarionPostgreSqlBlobLifecycle()`,
   `AddElarionPostgreSqlStagedUploads()`), the role leases, the actor snapshots, app passwords and device identity name
@@ -653,7 +653,10 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
 - **Two event planes.** Same-transaction reaction → domain event (inline, a failure rolls the
   command back). After-commit side effect → integration event (outbox, retried, deduped). Pub/sub
   only — no request/reply over the bus.
-- **Work that must happen later is a durable job.** `[Job("invoices.sendEmail")]` on a command handler, then
+- **Work that must happen later is a durable job.** Which of job, schedule, node timer, after-commit work and
+  integration event fits is on the page `concepts/background-work` ("Work that runs later"); read it before
+  writing any of them.
+  `[Job("invoices.sendEmail")]` on a command handler, then
   `await jobs.EnqueueAsync(new SendInvoiceEmail.Command { … }, ct)` (`IJobs`) inside the command that stores the data:
   the job commits with it or not at all, and a worker of any node runs it through the handler's pipeline, retries it
   and takes it over after a crash (`Elarion.Jobs`, on the host's SQL database, nothing to register). Never enqueue it
@@ -662,8 +665,17 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   job per key. A transactional job's database work takes effect once; a `[NoTransaction]` job runs at least once, so
   pass `IJobContext.JobId` to the other system as the idempotency key. A job has no user: no `[RequirePermission]`, no
   `[Idempotent]` on its handler (`ELJOB005`). One piece of work with one handler → job; a fact several modules react
-  to → integration event; work on a clock → `[ScheduledJob]`. In tests: `host.Jobs.EnqueuedAsync<TCommand>()` and
+  to → integration event. In tests: `host.Jobs.EnqueuedAsync<TCommand>()` and
   `host.Jobs.RunDueAsync()`, with `Elarion:Jobs:RunWorker` off.
+- **Work on a clock is a schedule or a node timer, never `[ScheduledJob]`** (removed; a use fails the build). Work
+  the application does once, whatever the number of nodes: `[Schedule(Cron = "0 8 * * *", TimeZone = "Europe/Vienna")]`
+  or `[Schedule(Every = "15m")]` beside `[Job]`, on a handler whose command has no required member. It enqueues the
+  job once per cluster, missed times lead to one run, and `IJobContext.PlannedFor` is the time the run stands for.
+  Work each process does for itself, such as refreshing what it holds in memory: `[NodeTimer("5m")]` on a method of a
+  class in a module, returning `Task` or `ValueTask`; it runs on every node and a crash loses the run. Do not write a
+  schedule that polls a table for work: the code that writes the row enqueues the job. Under a store per tenant a
+  schedule runs once in each tenant; work of the whole application adds `[AcrossTenants]` and hands work out with
+  `ITenantJobs.EnqueueInEachAsync`. In tests: `host.Jobs.AdvanceAsync(TimeSpan)` with a `FakeTimeProvider`.
 - **One canonical serializer.** JSON comes from source-generated metadata: a module's is generated and its contexts are
   found under its namespace, anything else is composed via `ConfigureElarionJson`; never register a bare `JsonSerializerOptions` in DI. Reflection
   serialization is off by default — a "type not supported" JSON error means a type outside every module's contracts

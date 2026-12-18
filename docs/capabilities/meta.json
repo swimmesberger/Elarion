@@ -14,7 +14,7 @@
     "resilience",
     "feature-flags",
     "jobs",
-    "scheduling",
+    "schedules-and-timers",
     "events",
     "coordination",
     "connections",

@@ -1,6 +1,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Elarion.Abstractions.Authorization;
+using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Features;
 using Elarion.Modules;
@@ -16,16 +17,17 @@ namespace Elarion.Hosting;
 /// composed module with its assemblies and versions, dependencies, switch, schema, the database it and its parts are
 /// written for, required ports and who implements
 /// them, extension points and their contributions, the capabilities its handlers use and whether the host provides
-/// them, operations on the wire, permissions and flags, and the scheduled jobs.
+/// them, operations on the wire, permissions and flags, and the host's recurring work: its jobs, the jobs that run on a
+/// schedule, and its node timers.
 /// </summary>
 /// <remarks>
 /// <para>
 /// The document is read from the host's registrations without building a provider, so writing it touches no
 /// infrastructure. What the build knows (assemblies, versions, dependencies, switches, schemas, ports) comes from the
 /// description the generated composition registers, for every composed module, switched off or not. What
-/// registrations add (implementations, contributions, permissions, flags, jobs) is what the configuration the command
-/// runs with composes: a module that configuration switches off is listed as off, with its build facts and without
-/// its registrations.
+/// registrations add (implementations, contributions, permissions, flags, jobs, timers) is what the configuration the
+/// command runs with composes: a module that configuration switches off is listed as off, with its build facts and
+/// without its registrations.
 /// </para>
 /// <para>
 /// The output is deterministic: modules in initialization order, every list sorted ordinally, LF line endings. It
@@ -74,7 +76,12 @@ public static class ElarionCompositionDocument {
             WriteModule(json, module, services, configuration);
         json.WriteEndArray();
 
-        WriteStrings(json, "jobs", Instances<ScheduledJobDescriptor>(services).Select(static job => job.Name));
+        // A job runs on one node of the cluster, a schedule enqueues it by the clock, and a node timer runs on every node
+        // (spec 0069): what a deployment tool needs to know before it scales the host out.
+        var jobs = Instances<JobDescriptor>(services).ToList();
+        WriteStrings(json, "jobs", jobs.Select(static job => job.Name));
+        WriteStrings(json, "schedules", jobs.Where(static job => job.Schedule is not null).Select(static job => job.Name));
+        WriteStrings(json, "nodeTimers", Instances<NodeTimerDescriptor>(services).Select(static timer => timer.Name));
         json.WriteEndObject();
         json.Flush();
         output.WriteByte((byte)'\n');

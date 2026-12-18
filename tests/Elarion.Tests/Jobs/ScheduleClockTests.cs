@@ -153,7 +153,7 @@ public sealed class ScheduleClockTests {
     }
 
     [Fact]
-    public void Spec0069_FR005_PlaceholdersResolveThroughTheVariableSource_AndEnabledFollowsTheScheduledJobRules() {
+    public void Spec0069_FR005_PlaceholdersResolveThroughTheVariableSource_AndEnabledFollowsTheNodeTimerRules() {
         var variables = new Variables { ["nightly"] = "0 4 * * *", ["on"] = "false" };
         var resolved = ResolvedJobSchedule.Resolve(Job(new JobSchedule {
             Cron = "${nightly}", TimeZone = "${zone:-Europe/Vienna}", Enabled = "${on}", CreateCommand = static () => new object()
@@ -162,7 +162,7 @@ public sealed class ScheduleClockTests {
         Assert.Equal("Europe/Vienna", resolved.Clock.TimeZone);
         Assert.False(resolved.Enabled);
 
-        // An unset placeholder of Enabled means on, as for [ScheduledJob].
+        // An unset placeholder of Enabled means on, as for [NodeTimer].
         Assert.True(ResolvedJobSchedule.Resolve(Job(new JobSchedule {
             Every = "1h", Enabled = "${unset}", CreateCommand = static () => new object()
         }), variables).Enabled);

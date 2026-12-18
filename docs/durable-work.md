@@ -376,190 +376,21 @@ stored position over the same tables.**
 
 ## 7. When to use what
 
-This section is the source text of the published guide, which appears with the feature: the website describes only what
-has shipped ([spec 0069](../specs/0069-schedules-and-node-timers.md), FR-033).
+This section was the source text of the published guide. The guide now exists:
+[Work that runs later](concepts/background-work.mdx) says when to use a job, a schedule, a node timer, after-commit work
+or an integration event, with examples, the signs of a wrong choice and the patterns
+([spec 0069](../specs/0069-schedules-and-node-timers.md), FR-033). It is the one copy; change it there.
 
-### Three questions
+What the guide leaves out, because the website describes only what has shipped:
 
-1. **What starts the work?** Someone's action, or the clock?
-   - An action, and the work must happen: enqueue a **job**. This also holds for "in three days" (a job with a delay)
-     and for "as soon as a row is there" (whoever writes the row enqueues the job).
-   - An action, and the work may be lost: `IAfterCommit`.
-   - The clock: question 2.
-2. **With three nodes, should it happen once or three times?**
-   - Once: a **job with a `[Schedule]`**. The work belongs to the application.
-   - Three times, because each process has its own copy of something: a **`[NodeTimer]`**.
-   - Not sure: `[Schedule]`. Running once is right for nearly all recurring work, and a run is not lost.
-3. **Does it have several steps, with a wait for days or for a person between them?** Then it is a **workflow**,
-   whatever starts it.
-
-The answer does not depend on how many nodes run today. A reminder sent by a timer looks right on one node and goes out
-twice on the day a second one starts.
-
-### Schedule or node timer
-
-| | `[Job]` and `[Schedule]` | `[NodeTimer]` |
-|---|---|---|
-| Whose work | the application's | one process's |
-| On three nodes | runs once | runs three times, once on each |
-| When | `Cron = "0 0 8 * * *"` or `Every = "5m"` | an interval only, `"5m"` |
-| The process dies during a run | it runs again | the run is lost; the timer starts with the next process |
-| Every node was down | one run catches up | nothing to catch up |
-| Retry, history, cancel, pause, run now | yes | no |
-| Needs a database | yes | no |
-| Written on | a command handler | a method of a service |
-
-An interval alone does not decide it. Both of these run every five minutes:
-
-```csharp
-[Job("sessions.purge")]
-[Schedule(Every = "5m")]        // the rows exist once, so one node deletes them
-public sealed class PurgeSessions(…) : IHandler<PurgeSessions.Command> { … }
-
-[NodeTimer("5m")]               // every process holds its own copy, so every node reloads it
-public ValueTask ReloadPricesAsync(CancellationToken ct) { … }
-```
-
-### Examples
-
-| Work | Use | Because |
-|---|---|---|
-| flag overdue invoices every morning | `[Schedule]` | one set of invoices |
-| fetch exchange rates every hour and store them | `[Schedule]` | one table |
-| delete old files in the blob store | `[Schedule]` | one store for all nodes |
-| delete temporary files on the node's own disk | `[NodeTimer]` | each node has its own disk |
-| reload a price list held in memory | `[NodeTimer]` | each process has its own copy |
-| ping the connections this process holds | `[NodeTimer]` | no other process can |
-| send the invoice mail after the invoice is created | job | an action starts it |
-| remind the customer three days after the order | job with a delay | an action starts it, once per order |
-| look every five seconds whether a row is waiting | job, enqueued by whoever writes the row | the clock is only a substitute for the action |
-| warm a cache once at start | a hosted service | it does not repeat |
-| deploy, wait for an approval, then go on | workflow | it waits between steps |
-
-### Signs of the wrong choice
-
-- A `[NodeTimer]` sends a mail, calls another system to change something, or writes rows that every node shares: it
-  does so once per node. Make it a job.
-- A `[NodeTimer]` begins with a check whether another node has already done the work: that check is what a schedule
-  does.
-- A `[Schedule]` refreshes a field or an in-memory cache: only the node that happened to run it is up to date.
-- A schedule runs every few seconds and usually finds nothing: enqueue a job where the work arises.
-
-### Patterns
-
-One rule is behind all of them: **make each job the size of what should be repeated when it fails.** A job that does one
-thing in its own transaction needs no check whether it was already done, because its changes and its end commit
-together.
-
-| The work | The pattern | A check of your own? |
-|---|---|---|
-| many rows, each for itself | one job finds them, one job per row does the work | no |
-| something in every tenant, by the clock | a plain `[Schedule]` | no |
-| something in every tenant, triggered | a job hands it out with `ITenantJobs.EnqueueInEachAsync` | no |
-| one result over all tenants | a job across tenants that reads in a loop and writes once | no |
-| a call to another system | pass the job's id along | the other system's |
-| a status that moves on: ordered, paid, fulfilled | a column, changed under a condition, and a job for what follows | no |
-
-#### Many rows
-
-```csharp
-[Job("invoices.remindOverdue")]
-[Schedule(Cron = "0 0 8 * * *", TimeZone = "Europe/Vienna")]
-public sealed class RemindOverdue(…) : IHandler<RemindOverdue.Command> {
-    // reads the ids of the overdue invoices, then for each:
-    //     await jobs.EnqueueAsync(new RemindCustomer.Command(id), ct);
-}
-
-[Job("invoices.remindCustomer", WhenWaiting = WhenWaiting.Keep)]
-[JobKey("reminder", nameof(Command.InvoiceId))]
-public sealed class RemindCustomer(…) : IHandler<RemindCustomer.Command> { … }
-```
-
-A row that fails is retried alone, and the others are done. `Keep` with the key stops tomorrow's run from adding a
-second job for a row that still waits.
-
-*Instead of* one job that loops over the rows: its one transaction makes every row share the fate of the worst. A loop
-that opens a transaction per row fails inside a command handler, which already has one. For many small rows that need no
-retry of their own, declare `[NoTransaction]` on the scheduled job and send a command per row.
-
-#### Something in every tenant
-
-Under a store per tenant every schedule already runs once in each tenant. By the clock there is nothing to add:
-
-```csharp
-[Job("sessions.purge")]
-[Schedule(Cron = "0 0 3 * * *")]      // once in each tenant, each with its own transaction and retries
-public sealed class PurgeSessions(ISqlSession sql) : IHandler<PurgeSessions.Command> { … }
-```
-
-When something triggers the work, such as a new price list, one job hands it out
-([ADR-0224](decisions/0224-tenancy-builds-on-jobs.md)):
-
-```csharp
-[Job("prices.recalculateAll")]
-[AcrossTenants]                       // tenancy's attribute: once, for the application and in no tenant
-[NoTransaction]
-public sealed class RecalculateAll(ITenantJobs tenants) : IHandler<RecalculateAll.Command> {
-    // await tenants.EnqueueInEachAsync(new RecalculateTenant.Command(priceListId), ct);
-}
-
-[Job("prices.recalculateTenant")]
-public sealed class RecalculateTenant(ISqlSession sql) : IHandler<RecalculateTenant.Command> { … }
-```
-
-When the first job dies half way, it starts again, and the tenants that already have their job get no second one. When a
-tenant's job dies, only that tenant runs again.
-
-*Instead of* a loop with `ITenantLoop` that does the work itself: after a crash it starts with the first tenant again,
-and every tenant's work needs a check whether it was done. The build warns about it.
-
-*Take care* that the command is the same in every attempt. `new Command(DateTimeOffset.UtcNow)` is a new one each time
-and is handed out again; take the time from the command of the first job.
-
-#### One result over all tenants
-
-A report reads every tenant and writes one result. This is what the loop is for: reading twice harms nobody, and the
-result is written once at the end, over the one of an earlier attempt. Suppress the warning with that reason.
-
-#### A call to another system
-
-A payment or a mail cannot be rolled back. When the process dies after the call and before the job is marked done, the
-call is made again, and no framework can prevent that. Pass `IJobContext.JobId`, which is the same in every attempt, as
-the idempotency key, so that the other system recognises the second call. Where it has no such key, decide which is
-worse, twice or not at all; for the second declare `OnInterrupted.Fail`, and someone looks at it. Keep such a call in a
-job of its own, so nothing else is repeated with it.
-
-#### A status that moves on
-
-An order is ordered, then paid, then fulfilled. Pages list orders by this status, so it is a column, and each move is a
-command that names the status it expects:
-
-```csharp
-// UPDATE orders SET status = 'Paid' WHERE id = @id AND status = 'Ordered'
-var moved = await MarkPaidAsync(command.OrderId, ct);
-if (moved == 0) return Result.Success();                                   // paid already, or cancelled meanwhile
-await jobs.EnqueueAsync(new FulfilOrder.Command(command.OrderId), ct);     // commits with the status
-await jobs.CancelWaitingAsync<CancelUnpaidOrder.Command>(command.OrderId, ct);
-return Result.Success();
-```
-
-`CancelUnpaidOrder` is a job that the order enqueued with a delay of three days, with the order as its `[JobKey]` and
-`WhenWaiting.Replace`. It expects `Ordered` too, so a payment at the last second wins or loses as a whole.
-
-*Instead of* a workflow that holds the status: a list of unpaid orders would have to ask each run. Use a workflow when
-the place in the code is what matters and nobody lists by it, as in "back up, wait for the approval, deploy".
-
-### Everything else
-
-| I want to … | Use |
-|---|---|
-| change several rows together | one command |
-| let other modules react to a fact | integration event |
-| resume one long loop | job with a cursor |
-| do several things, wait for days or a person, undo on failure | workflow |
-| list, join or report on it, also when it has a status | a table and commands |
-| keep a small value per key with a rule, such as a quota, or give a thing with a key several operations, rules and a moment at which it acts | durable object (3.7) |
-| keep live state in memory per key, which may be lost | actor |
+- **The third question.** Does the work have several steps, with a wait for days or for a person between them? Then
+  it is a **workflow**, whatever starts it. Example: deploy, wait for an approval, then go on.
+- **A status that moves on is not a workflow.** A workflow that holds the status would have to be asked, run by run,
+  for a list of unpaid orders. Use a workflow when the place in the code is what matters and nobody lists by it, as in
+  "back up, wait for the approval, deploy".
+- **Three rows of "Everything else":** resume one long loop with a job that keeps a cursor; do several things, wait
+  for days or a person and undo on failure with a workflow; keep a small value per key with a rule, such as a quota,
+  or give a thing with a key several operations, rules and a moment at which it acts, with a durable object (3.7).
 
 The story in one sentence: *write a handler; call it now, later, on a schedule or as a step, and your database
 commits the rest.*
@@ -615,7 +446,7 @@ Slices 1 and 2 supersede ADR-0025 and amend ADR-0123 (which names the outbox and
   [ADR-0231](decisions/0231-a-durable-object-is-a-class-whose-calls-are-transactions.md) asks.
 - **Replaying open runs before a deployment** is designed, not tried.
 - **The numbers** (attempts, delays, retention, limits) are proposals.
-- **The published comparison is out of date.** [Execution semantics](capabilities/scheduling/semantics.mdx) calls
-  Quartz.NET's dashboard minimal, its clustering near exactly-once and its jobs reflection-based, calls TickerQ
-  reflection-free without its EF Core store, and does not mention TickerQ's licence. The notes found otherwise on each.
-  It can be corrected before any of this.
+- **The published comparison is gone.** The scheduler's page *Execution semantics* compared it with Quartz.NET and
+  TickerQ, and the notes found otherwise on several points. It was removed with `[ScheduledJob]`
+  ([Schedules and node timers](capabilities/schedules-and-timers.mdx) replaces the scheduler's pages); a new
+  comparison would start from the notes.

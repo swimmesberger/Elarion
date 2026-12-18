@@ -4,7 +4,7 @@ description: Compose the modules in an ASP.NET Core host, serve each operation a
 ---
 
 The application project declared *what* the app does. The host says *how* it runs: the database, who may call,
-authentication, and telemetry. Everything the modules use (validation, durable jobs, the scheduler, resilience, caching, the
+authentication, and telemetry. Everything the modules use (validation, durable jobs with their schedules, resilience, caching, the
 outbox, the audit trail, the operation wire and MCP) is registered by one call, because a module uses it and its package is
 referenced. None of this leaks back into the modules.
 
@@ -60,7 +60,7 @@ vulnerability, and with warnings treated as errors the restore fails on it
 
 <Callout type="info">
   Handler caching and resilience are opt-in packages — `Elarion.Caching` (`[Cacheable]`/`[CacheInvalidate]`)
-  and `Elarion.Resilience` (`[Resilient]` on handlers and scheduled jobs). Since ADR-0017 the Elarion core
+  and `Elarion.Resilience` (`[Resilient]` on handlers). Since ADR-0017 the Elarion core
   no longer ships these runtimes, so reference each package only when you use it; the
   [installation page](/docs/getting-started/installation) lists them. Referencing one is enough: the host registers
   it when a module uses it, and refuses to start when a module uses one that is not referenced.
@@ -94,7 +94,7 @@ builder.Services.AddElarionMigrations(
 // The composition entry. The database is named once: PostgreSQL, whose scoped SQL session owns the connection and the
 // transaction of a request and is the unit of work behind every command's transaction stage. Because the modules use
 // them and their packages are referenced, this call also registers the outbox, the job store with its worker, the audit
-// trail, the idempotency store, the scheduler, the resilience runtime with the generated policies, the handler cache, the validator, the operation
+// trail, the idempotency store, the resilience runtime with the generated policies, the handler cache, the validator, the operation
 // wire and MCP.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("billing"))
@@ -187,17 +187,6 @@ See [HTTP endpoints](/docs/capabilities/transports/http-endpoints) for routing, 
   [`ConfigureElarionJson`](/docs/capabilities/serialization) only to change naming or add an extra resolver.
   The operation wire and MCP are thin adapters over one handler bus, built once.
 </Callout>
-
-Add the scheduler section to configuration so the in-memory runtime is enabled:
-
-```json title="src/Billing.Api/appsettings.json"
-{
-  "Scheduler": {
-    "Enabled": true,
-    "MaxConcurrentExecutions": 8
-  }
-}
-```
 
 </Step>
 
