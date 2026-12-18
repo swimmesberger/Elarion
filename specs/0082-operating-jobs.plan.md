@@ -23,9 +23,10 @@ Each of these has a reasonable alternative. The spec is written for the first on
    it (FR-002). A host that calls `GrantAll(role)` grants these too, as it grants every permission. *Instead:* off
    until the host opts in. That is safer for a host that grants everything to one role, and costs a call for every
    other host.
-3. **The operations are on the operation wire and on MCP.** The design page wants one API for a page, a script and an
-   agent. The Agents module keeps its operations off MCP, for a reason that does not hold here: those are a user's
-   own sessions. *Instead:* the wire only, and a host adds MCP per operation.
+3. **The operations may be MCP tools; the host chooses.** They declare the MCP transport, so one API serves a page, a
+   script and an agent. Since [ADR-0234](../docs/decisions/0234-mcp-serves-the-operations-the-host-chooses.md) MCP
+   serves only what the host's tool selection names, so a host that references `Elarion.Jobs` gets no new tool until
+   it names the module `Jobs`. The earlier worry, tools nobody chose, is gone with that.
 4. **`jobs.get` answers the stored command, `jobs.list` does not.** An operator who decides whether to retry a job
    needs to see what it would do. A command can hold personal data, so it is behind the permission of `jobs.get` and
    never in a list or a client event (FR-007, FR-029). *Instead:* a permission of its own for the command.

@@ -34,7 +34,9 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
 - **Permissions:** each operation requires the permission of its own name, such as `jobs.retryMany`. The set `Read`
   holds the three that change nothing, `Operate` holds all ten. A role that the host grants every permission
   (`GrantAll`) holds these too.
-- **Where they are offered:** on the operation wire, over connections and as MCP tools.
+- **Where they are offered:** on the operation wire and over connections. They become
+  [MCP tools](/docs/capabilities/transports/mcp#choosing-the-tools) when the host's tool selection names the module `Jobs`, as for every
+  module.
 - **One job and one schedule** behave as the calls of [`IJobs`](/docs/capabilities/jobs#following-cancelling-and-retrying)
   and [`ISchedules`](/docs/capabilities/schedules-and-timers#looking-and-operating) do, and answer their outcome.
 

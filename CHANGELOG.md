@@ -126,8 +126,9 @@ minor releases may include breaking changes.
   counts by outcome, an empty filter refused), and `jobs.schedules.list`, `.pause`, `.resume` and `.runNow`. Each
   operation requires the permission of its name, which nobody holds until the host grants it;
   `ElarionPermissionSets.Jobs.Read` and `.Operate` bundle them. **A role that holds every permission (`GrantAll`)
-  holds these too.** The operations see what `IJobs` sees for the caller's tenant, are offered on the operation wire,
-  over connections and as MCP tools, and are recorded in the audit trail of a host that has one. A host that does not
+  holds these too.** The operations see what `IJobs` sees for the caller's tenant, are offered on the operation wire
+  and over connections, become MCP tools when the host's tool selection names the module, and are recorded in the
+  audit trail of a host that has one. A host that does not
   want them names `Jobs` in `[assembly: SwitchableModules]` and switches it off; a host that composes the module and
   names no SQL database is refused at start with a sentence that says so. The job stream gets version 4 and the
   catalog stream version 2, an index of the jobs by state; run the migrations. **`JobState`, `EnqueueOutcome`,
