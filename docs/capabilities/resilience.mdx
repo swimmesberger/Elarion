@@ -38,7 +38,7 @@ These are behavioral, not just metadata:
 | Property | Runtime meaning |
 | --- | --- |
 | `MaxRetryAttempts` | Retries after the original attempt. `4` means up to 5 total attempts. Supplying any retry property enables retry generation. |
-| `Delay` | Base delay before the next retry. Inline: awaited in the current call/run. Deferred: becomes the next attempt's due time. |
+| `Delay` | Base delay before the next retry. On a handler or a scheduled job it is awaited in the current call or run. On a [durable job](/docs/capabilities/jobs#failures-and-retries) it is the time until the job is due again. |
 | `Backoff` | Delay growth: `Constant` reuses `Delay`, `Linear` multiplies by attempt number, `Exponential` doubles from the base. |
 | `MaxDelay` | Optional cap for calculated retry delays. |
 | `UseJitter` | Randomizes retry delays so many jobs do not retry at the same instant. |
@@ -113,14 +113,14 @@ attempts. The flow with the policy above:
 
 ## Scheduler resilience
 
-Scheduled jobs can opt into resilience two ways.
+A recurring job retries inside its run. A durable job retries as a later run.
 
 ### Inline resilience
 
 `[Resilient]` on a scheduled method retries inside the current scheduler run — Spring-style
 composition. `RunId` and scheduler status still represent one occurrence. This is right for short
-idempotent work where one occurrence owns all attempts; it is not ideal for long operations that
-should show `WaitingRetry` between attempts.
+idempotent work where one occurrence owns all attempts. While it waits for the next attempt it holds its place in
+the scheduler.
 
 ```csharp
 [Resilient(InvoiceEmailPolicy.Name)]
@@ -130,40 +130,19 @@ public async ValueTask RetryOutboxAsync(CancellationToken ct) {
 }
 ```
 
-### Deferred retry
+### Retries of a durable job
 
-For runtime one-off jobs where another handler needs to observe status, use scheduler-deferred retry
-with the same generated policy reference:
+A [durable job](/docs/capabilities/jobs) names the policy with `Retry`:
 
 ```csharp
-var handle = await scheduler.EnqueueAsync<SendEmailJob, SendEmailPayload>(
-    payload,
-    new ScheduledJobOptions {
-        ResiliencePolicy = InvoiceEmailPolicy.Reference,
-        ResilienceMode = ScheduledJobResilienceMode.DeferredRetry,
-        CorrelationId = payload.InvoiceId.ToString()
-    },
-    ct);
-
-return new QueueEmailResponse(handle.JobId);
+[Job("invoicing.sendInvoiceEmail", Retry = InvoiceEmailPolicy.Name)]
+public sealed class SendInvoiceEmail(/* … */) : IHandler<SendInvoiceEmail.Command> { /* … */ }
 ```
 
-Deferred retry releases scheduler concurrency between attempts. A failed attempt records
-`WaitingRetry`, calculates the next due time from the generated retry metadata, and enqueues a fresh
-attempt with a new `RunId` and the same `JobId`. `Timeout` remains per attempt:
-
-1. Attempt 1 starts with its own `RunId`.
-2. If it throws or times out, the scheduler records that attempt outcome.
-3. If retries remain, the logical state becomes `WaitingRetry` and `NextAttemptDueTimeUtc` is set from
-   the policy delay/backoff.
-4. At the retry due time, attempt 2 starts with a new `RunId`, the same `JobId`, and a fresh timeout.
-
-<Callout type="warn">
-  Deferred retry requires generated policy metadata, because the scheduler needs framework-owned
-  retry settings to calculate future due times without sleeping inside an executing pipeline. It
-  stays in-memory — missing state can mean the id was never known, the process restarted, or a
-  terminal state aged out. Use durable infrastructure if retry history must survive restarts.
-</Callout>
+The job store applies the policy's attempts, delays and timeout itself. A failed attempt is written to the job's
+row with the time of the next one, and the job waits there: it holds no worker, and the wait survives a restart.
+`Timeout` applies to each attempt. Which failures are retried at all is a rule of jobs, not of the policy
+([Failures and retries](/docs/capabilities/jobs#failures-and-retries)).
 
 Resilience execution is also [trace-visible](/docs/capabilities/telemetry): named policy spans expose the final
 outcome and duration, and retry/timeout callbacks add span events under the default runtime.

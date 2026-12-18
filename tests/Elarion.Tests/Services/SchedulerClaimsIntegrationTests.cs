@@ -215,7 +215,7 @@ public sealed class SchedulerClaimsIntegrationTests(PostgreSqlSchedulerClaimsFix
         services.AddSingleton(new ScheduledJobDescriptor {
             Name = jobName,
             Schedule = ScheduledJobSchedule.Cron("* * * * * *"),
-            InvokeAsync = (_, _, context, _) => {
+            InvokeAsync = (_, context, _) => {
                 executions.AddOrUpdate(context.DueTimeUtc, 1, static (_, count) => count + 1);
                 return ValueTask.CompletedTask;
             }

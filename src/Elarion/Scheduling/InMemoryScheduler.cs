@@ -3,7 +3,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
-using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Resilience;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Abstractions.Substitution;
@@ -15,8 +14,8 @@ namespace Elarion.Scheduling;
 /// Runs source-generated scheduled job descriptors in memory.
 /// </summary>
 /// <remarks>
-/// The dispatch loop sleeps until the earliest due time and is woken early by runtime
-/// scheduling or cancellation. All waits go through <see cref="TimeProvider"/>, so the
+/// The dispatch loop sleeps until the earliest due time and is woken early by cancellation or a
+/// live reschedule. All waits go through <see cref="TimeProvider"/>, so the
 /// scheduler can be driven deterministically in tests and supports millisecond-level
 /// intervals (subject to OS timer resolution, typically 1-15 ms of jitter).
 /// </remarks>
@@ -26,7 +25,6 @@ public sealed class InMemoryScheduler(
     IVariableSource variableSource,
     TimeProvider timeProvider,
     SchedulerOptions options,
-    IResiliencePolicyCatalog resiliencePolicies,
     IScheduledOccurrenceCoordinator occurrenceCoordinator,
     ILogger<InMemoryScheduler> logger
 ) : BackgroundService, IJobScheduler, IJobSchedulerInspector {
@@ -63,127 +61,16 @@ public sealed class InMemoryScheduler(
     private readonly HashSet<Guid> _cancelledRuns = [];
     private readonly Dictionary<string, int> _activeRunsByJob = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, ActiveScheduledJobRun> _activeRuns = new();
-    private readonly Dictionary<Guid, ScheduledJobState> _jobStates = new();
-    private readonly Queue<Guid> _completedJobStateOrder = new();
-    private readonly HashSet<Guid> _completedJobStates = [];
     private readonly Dictionary<string, ScheduledJobOutcomeInfo> _lastOutcomesByJob = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SemaphoreSlim> _serializationSemaphores = new(StringComparer.Ordinal);
     private readonly List<Task> _inFlightRuns = [];
     private readonly Lock _stateLock = new();
     private readonly SemaphoreSlim _concurrencyLimiter = new(Math.Max(1, options.MaxConcurrentExecutions));
 
-    private readonly Dictionary<(Type JobType, Type PayloadType), ScheduledJobDescriptor> _runtimeDescriptors =
-        // ReSharper disable once PossibleMultipleEnumeration
-        descriptors
-            .Where(descriptor => descriptor.SupportsRuntimeScheduling)
-            .ToDictionary(descriptor => (descriptor.JobType!, descriptor.PayloadType!));
-
     /// <summary>Last successfully resolved schedule per job, used when a config reload turns invalid.</summary>
     private readonly Dictionary<string, ResolvedSchedule> _resolvedSchedules = new(StringComparer.Ordinal);
 
     private TaskCompletionSource _wakeSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-    /// <inheritdoc />
-    public ValueTask<ScheduledJobRunHandle> EnqueueAsync<TJob, TPayload>(
-        TPayload payload,
-        CancellationToken ct = default)
-        where TJob : IScheduledJob<TPayload> {
-        return EnqueueAsync<TJob, TPayload>(payload, null, ct);
-    }
-
-    /// <inheritdoc />
-    public ValueTask<ScheduledJobRunHandle> EnqueueAsync<TJob, TPayload>(
-        TPayload payload,
-        ScheduledJobOptions? jobOptions,
-        CancellationToken ct = default)
-        where TJob : IScheduledJob<TPayload> {
-        return ScheduleAsync<TJob, TPayload>(payload, timeProvider.GetUtcNow(), jobOptions, ct);
-    }
-
-    /// <inheritdoc />
-    public ValueTask<ScheduledJobRunHandle> ScheduleAsync<TJob, TPayload>(
-        TPayload payload,
-        DateTimeOffset dueTimeUtc,
-        CancellationToken ct = default)
-        where TJob : IScheduledJob<TPayload> {
-        return ScheduleAsync<TJob, TPayload>(payload, dueTimeUtc, null, ct);
-    }
-
-    /// <inheritdoc />
-    public ValueTask<ScheduledJobRunHandle> ScheduleAsync<TJob, TPayload>(
-        TPayload payload,
-        DateTimeOffset dueTimeUtc,
-        ScheduledJobOptions? jobOptions,
-        CancellationToken ct = default)
-        where TJob : IScheduledJob<TPayload> {
-        ct.ThrowIfCancellationRequested();
-        jobOptions ??= new ScheduledJobOptions();
-
-        var key = (typeof(TJob), typeof(TPayload));
-        if (!_runtimeDescriptors.TryGetValue(key, out var descriptor))
-            throw new InvalidOperationException(
-                $"Runtime job '{typeof(TJob).FullName}' with payload '{typeof(TPayload).FullName}' is not registered with the generated scheduler registry.");
-
-        if (!options.Enabled)
-            // The dispatch loop never starts on a disabled scheduler, so accepting the item would grow
-            // the queue without bound and never run it; fail loud instead of silently losing work.
-            throw new InvalidOperationException(
-                $"Cannot schedule job '{descriptor.Name}': the scheduler is disabled. Enable " +
-                $"{nameof(SchedulerOptions)}.{nameof(SchedulerOptions.Enabled)} or don't enqueue runtime jobs on this instance.");
-
-        var normalizedDueTimeUtc = dueTimeUtc.ToUniversalTime();
-        var jobId = Guid.CreateVersion7();
-        var runId = Guid.CreateVersion7();
-        var maxAttempts = GetMaxAttempts(jobOptions);
-        var item = new ScheduledJobWorkItem(
-            runId,
-            jobId,
-            descriptor,
-            normalizedDueTimeUtc,
-            payload,
-            true,
-            1,
-            maxAttempts,
-            jobOptions.ResiliencePolicy,
-            jobOptions.ResilienceMode,
-            jobOptions.CorrelationId,
-            0,
-            null);
-
-        using var activity = SchedulerTelemetry.Source.HasListeners()
-            ? SchedulerTelemetry.Source.StartActivity($"scheduler schedule {descriptor.Name}", ActivityKind.Internal)
-            : null;
-        var started = Stopwatch.GetTimestamp();
-        var outcome = "success";
-        if (activity?.IsAllDataRequested == true) {
-            activity.SetTag("scheduler.operation", "schedule");
-            SetJobTags(activity, item);
-        }
-
-        try {
-            item = item with {
-                TraceParent = activity?.Context ?? Activity.Current?.Context
-            };
-            Enqueue(item);
-        }
-        catch (Exception ex) {
-            outcome = "error";
-            RecordException(activity, ex);
-            throw;
-        }
-        finally {
-            RecordOperation(activity, "schedule", outcome, started);
-        }
-
-        return ValueTask.FromResult(new ScheduledJobRunHandle {
-            JobId = jobId,
-            RunId = runId,
-            JobName = descriptor.Name,
-            DueTimeUtc = normalizedDueTimeUtc,
-            Attempt = 1,
-            MaxAttempts = maxAttempts
-        });
-    }
 
     /// <inheritdoc />
     public ValueTask<bool> CancelRunAsync(Guid runId, CancellationToken ct = default) {
@@ -203,19 +90,11 @@ public sealed class InMemoryScheduler(
                 _cancelledRuns.Add(runId);
                 outcome = "queued";
                 if (activity?.IsAllDataRequested == true) SetJobTags(activity, queued);
-
-                if (queued.IsRuntimeScheduled)
-                    RecordJobStateLocked(queued, ScheduledJobLifecycleStatus.Cancelled, null, "cancelled",
-                        timeProvider.GetUtcNow());
             }
             else if (_dispatchingRuns.TryGetValue(runId, out var dispatching)) {
                 _cancelledRuns.Add(runId);
                 outcome = "dispatching";
                 if (activity?.IsAllDataRequested == true) SetJobTags(activity, dispatching);
-
-                if (dispatching.IsRuntimeScheduled)
-                    RecordJobStateLocked(dispatching, ScheduledJobLifecycleStatus.Cancelled, null, "cancelled",
-                        timeProvider.GetUtcNow());
             }
             else if (_activeRuns.TryGetValue(runId, out var activeRun)) {
                 activeCancellation = activeRun.Cancellation;
@@ -236,60 +115,6 @@ public sealed class InMemoryScheduler(
 
         Wake();
         RecordOperation(activity, "cancel-run", outcome, started);
-        return ValueTask.FromResult(true);
-    }
-
-    /// <inheritdoc />
-    public ValueTask<bool> CancelJobAsync(Guid jobId, CancellationToken ct = default) {
-        ct.ThrowIfCancellationRequested();
-
-        using var activity = SchedulerTelemetry.Source.StartActivity("scheduler cancel job", ActivityKind.Internal);
-        var started = Stopwatch.GetTimestamp();
-        var outcome = "not-found";
-        if (activity?.IsAllDataRequested == true) {
-            activity.SetTag("scheduler.operation", "cancel-job");
-            activity.SetTag("scheduler.job.id", jobId);
-        }
-
-        ScheduledRunCancellation? activeCancellation = null;
-        lock (_stateLock) {
-            if (!_jobStates.ContainsKey(jobId)) {
-                RecordOperation(activity, "cancel-job", outcome, started);
-                return ValueTask.FromResult(false);
-            }
-
-            var pending = _queuedRuns.Values
-                .Concat(_dispatchingRuns.Values)
-                .FirstOrDefault(item => item.JobId == jobId);
-            if (pending is not null) {
-                _cancelledRuns.Add(pending.RunId);
-                outcome = "pending";
-                if (activity?.IsAllDataRequested == true) SetJobTags(activity, pending);
-
-                RecordJobStateLocked(pending, ScheduledJobLifecycleStatus.Cancelled, null, "cancelled",
-                    timeProvider.GetUtcNow());
-            }
-            else {
-                var active = _activeRuns.Values.FirstOrDefault(run => run.Item.JobId == jobId);
-                if (active is null) {
-                    RecordOperation(activity, "cancel-job", "not-active", started);
-                    return ValueTask.FromResult(false);
-                }
-
-                activeCancellation = active.Cancellation;
-                outcome = "active";
-                if (activity?.IsAllDataRequested == true) SetJobTags(activity, active.Item);
-            }
-        }
-
-        if (activeCancellation is not null && !activeCancellation.Cancel()) {
-            // The run completed and released its cancellation source between the lookup and this call.
-            RecordOperation(activity, "cancel-job", "disposed", started);
-            return ValueTask.FromResult(false);
-        }
-
-        Wake();
-        RecordOperation(activity, "cancel-job", outcome, started);
         return ValueTask.FromResult(true);
     }
 
@@ -316,8 +141,7 @@ public sealed class InMemoryScheduler(
                 .OrderBy(descriptor => descriptor.Name, StringComparer.Ordinal)
                 .Select(descriptor => new ScheduledJobDescriptorInfo {
                     Name = descriptor.Name,
-                    ScheduleKind = descriptor.Schedule?.Kind,
-                    SupportsRuntimeScheduling = descriptor.SupportsRuntimeScheduling,
+                    ScheduleKind = descriptor.Schedule.Kind,
                     Group = descriptor.Group,
                     Overlap = descriptor.Overlap,
                     MisfirePolicy = descriptor.MisfirePolicy,
@@ -337,13 +161,6 @@ public sealed class InMemoryScheduler(
                     .OrderByDescending(outcome => outcome.CompletedAtUtc)
                     .ToArray()
             };
-        }
-    }
-
-    /// <inheritdoc />
-    public ScheduledJobState? GetJob(Guid jobId) {
-        lock (_stateLock) {
-            return _jobStates.TryGetValue(jobId, out var state) ? state : null;
         }
     }
 
@@ -373,10 +190,7 @@ public sealed class InMemoryScheduler(
     /// per-run failure loop rather than an actionable configuration error.
     /// </summary>
     private void ValidateResilienceRunnerRegistration() {
-        // Inline resilience is driven by a descriptor-level policy (deferred retry takes a separate path that
-        // never resolves the runner). Runtime one-offs may also carry an inline policy, but those descriptors are
-        // exactly the ones that expose a descriptor policy or support runtime scheduling with resilience overrides;
-        // the descriptor-level policy is the compile-time-known signal we can validate at startup.
+        // A job's resilience policy is declared on its descriptor, so the jobs that need the runner are known at startup.
         var jobsNeedingRunner = _descriptors
             .Where(descriptor => descriptor.ResiliencePolicy is not null)
             .Select(descriptor => descriptor.Name)
@@ -436,8 +250,6 @@ public sealed class InMemoryScheduler(
         // without restarting the host. Invalid startup configuration fails fast here.
         var now = timeProvider.GetUtcNow();
         foreach (var descriptor in _descriptors) {
-            if (descriptor.Schedule is null) continue;
-
             var resolved = descriptor.Schedule.Resolve(_variableSource);
             var signature = ComputeSignature(descriptor);
             lock (_stateLock) {
@@ -453,26 +265,13 @@ public sealed class InMemoryScheduler(
 
     private static ScheduledJobWorkItem BuildRecurringOccurrence(ScheduledJobDescriptor descriptor,
         DateTimeOffset dueTimeUtc) {
-        return new ScheduledJobWorkItem(
-            Guid.CreateVersion7(),
-            Guid.CreateVersion7(),
-            descriptor,
-            dueTimeUtc,
-            null,
-            false,
-            1,
-            1,
-            null,
-            ScheduledJobResilienceMode.Inline,
-            null,
-            0,
-            null);
+        return new ScheduledJobWorkItem(Guid.CreateVersion7(), descriptor, dueTimeUtc, 0);
     }
 
     // Resolves the schedule's variable-bearing inputs to a signature, so a live change can be matched to the
     // jobs it actually affects (a job whose schedule is all literals never reschedules on an unrelated change).
     private string ComputeSignature(ScheduledJobDescriptor descriptor) {
-        var schedule = descriptor.Schedule!;
+        var schedule = descriptor.Schedule;
         return string.Join(
             "\u001f",
             VariableSubstitution.Resolve(schedule.Value, _variableSource),
@@ -492,8 +291,7 @@ public sealed class InMemoryScheduler(
         try {
             var now = timeProvider.GetUtcNow();
             foreach (var descriptor in _descriptors)
-                if (descriptor.Schedule is not null)
-                    ResyncDescriptor(descriptor, now);
+                ResyncDescriptor(descriptor, now);
         }
         catch (Exception ex) {
             logger.LogError(ex, "Failed to resync scheduled jobs after a variable change.");
@@ -573,7 +371,7 @@ public sealed class InMemoryScheduler(
 
     private ResolvedSchedule ResolveScheduleSafely(ScheduledJobDescriptor descriptor) {
         try {
-            var resolved = descriptor.Schedule!.Resolve(_variableSource);
+            var resolved = descriptor.Schedule.Resolve(_variableSource);
             lock (_stateLock) {
                 _resolvedSchedules[descriptor.Name] = resolved;
             }
@@ -621,43 +419,23 @@ public sealed class InMemoryScheduler(
         return false;
     }
 
-    private int GetMaxAttempts(ScheduledJobOptions options) {
-        if (options.ResilienceMode != ScheduledJobResilienceMode.DeferredRetry ||
-            options.ResiliencePolicy is not { } policy)
-            return 1;
-
-        var metadata = resiliencePolicies.GetPolicy(policy);
-        if (metadata is null)
-            throw new InvalidOperationException(
-                $"Deferred scheduler retry requires generated resilience metadata for policy '{policy.Name}'. Register the generated resilience policy before scheduling jobs with deferred retry.");
-
-        return metadata.Retry is { } retry
-            ? Math.Max(1, retry.MaxRetryAttempts + 1)
-            : 1;
-    }
-
     private void Enqueue(ScheduledJobWorkItem item) {
         lock (_stateLock) {
             // Note 34: The priority queue gives the scheduler an efficient "next due run" without a fixed polling interval.
             _queue.Enqueue(item, item.DueTimeUtc);
             _queuedRuns[item.RunId] = item;
-            if (!item.IsRuntimeScheduled) {
-                // A recurring job has exactly one chain: if another occurrence is still queued for it
-                // (a fork — e.g. a live resync raced the chain advance), tombstone the older one so
-                // forks from any origin collapse back into a single chain.
-                if (_recurringRunIds.TryGetValue(item.Descriptor.Name, out var previousRunId) &&
-                    previousRunId != item.RunId &&
-                    _queuedRuns.Remove(previousRunId))
-                    _supersededRuns.Add(previousRunId);
+            // A job has exactly one chain: if another occurrence is still queued for it (a fork — e.g. a live
+            // resync raced the chain advance), tombstone the older one so forks from any origin collapse back
+            // into a single chain.
+            if (_recurringRunIds.TryGetValue(item.Descriptor.Name, out var previousRunId) &&
+                previousRunId != item.RunId &&
+                _queuedRuns.Remove(previousRunId))
+                _supersededRuns.Add(previousRunId);
 
-                // Track the current queued recurring occurrence so a live variable change can supersede it.
-                _recurringRunIds[item.Descriptor.Name] = item.RunId;
-                // The successor is queued: the dequeue→reschedule window (if any) is closed.
-                _chainAdvancingJobs.Remove(item.Descriptor.Name);
-            }
-
-            if (item.IsRuntimeScheduled && !_jobStates.ContainsKey(item.JobId))
-                RecordJobStateLocked(item, ScheduledJobLifecycleStatus.Queued, item.DueTimeUtc, null, null);
+            // Track the current queued occurrence so a live variable change can supersede it.
+            _recurringRunIds[item.Descriptor.Name] = item.RunId;
+            // The successor is queued: the dequeue→reschedule window (if any) is closed.
+            _chainAdvancingJobs.Remove(item.Descriptor.Name);
         }
 
         RecordEnqueue(item);
@@ -733,23 +511,19 @@ public sealed class InMemoryScheduler(
 
     /// <summary>
     /// True when the occurrence is part of a recurring chain that must advance after the occurrence is
-    /// consumed (dispatched or cancelled): a non-runtime item with a schedule that has successors.
+    /// consumed (dispatched or cancelled): every schedule but a one-time startup schedule has successors.
     /// </summary>
     private static bool IsRecurringChainItem(ScheduledJobWorkItem item) {
-        return !item.IsRuntimeScheduled &&
-               item.Descriptor.Schedule is { } schedule &&
-               schedule.Kind != ScheduledJobScheduleKind.OneTime;
+        return item.Descriptor.Schedule.Kind != ScheduledJobScheduleKind.OneTime;
     }
 
     private void StartRun(ScheduledJobWorkItem item, CancellationToken stoppingToken) {
         // Fixed-rate and cron chains advance at dispatch; fixed-delay chains advance when
-        // the run completes (see RunItemAsync). Runtime-scheduled one-offs and one-time
-        // schedules never advance a chain — a one-time occurrence has no successor, and
-        // letting it reach RescheduleRecurring would hit the no-next-due-time error path
-        // and re-enqueue the job hourly forever.
+        // the run completes (see RunItemAsync). One-time schedules never advance a chain — a
+        // one-time occurrence has no successor, and letting it reach RescheduleRecurring would
+        // hit the no-next-due-time error path and re-enqueue the job hourly forever.
         if (IsRecurringChainItem(item) &&
-            item.Descriptor.Schedule is { } schedule &&
-            schedule.Kind != ScheduledJobScheduleKind.FixedDelay) {
+            item.Descriptor.Schedule.Kind != ScheduledJobScheduleKind.FixedDelay) {
             if (TrySkipMisfiredOccurrence(item, stoppingToken)) return;
 
             RescheduleRecurring(item);
@@ -788,19 +562,7 @@ public sealed class InMemoryScheduler(
                 return;
             }
 
-            if (!IsDescriptorEnabled(descriptor)) {
-                if (item.IsRuntimeScheduled) {
-                    RecordSkipped(item, "disabled");
-                    RecordOutcome(
-                        item,
-                        null,
-                        timeProvider.GetUtcNow(),
-                        ScheduledJobRunStatus.Skipped,
-                        "disabled");
-                }
-
-                return;
-            }
+            if (!IsDescriptorEnabled(descriptor)) return;
 
             if (IsScheduleDisabled(descriptor)) {
                 RecordSkipped(item, "schedule-disabled");
@@ -874,17 +636,7 @@ public sealed class InMemoryScheduler(
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) {
             logger.LogWarning("Scheduled job {JobName} was cancelled during scheduler shutdown.", descriptor.Name);
-            if (!executionStarted) {
-                if (item.IsRuntimeScheduled)
-                    RecordOutcome(
-                        item,
-                        null,
-                        timeProvider.GetUtcNow(),
-                        ScheduledJobRunStatus.Cancelled,
-                        "scheduler shutdown");
-
-                RecordTerminalStatus(descriptor, "cancelled", TimeSpan.Zero);
-            }
+            if (!executionStarted) RecordTerminalStatus(descriptor, "cancelled", TimeSpan.Zero);
         }
         catch (OperationCanceledException) when (runCancellation.IsCancellationRequested) {
             logger.LogWarning("Scheduled job {JobName} ({RunId}) was cancelled before execution.", descriptor.Name,
@@ -911,17 +663,16 @@ public sealed class InMemoryScheduler(
 
     /// <summary>
     /// Claims a recurring occurrence cluster-wide right before the overlap gate, so on a multi-node
-    /// deployment exactly one node executes it (ADR-0025). Runtime one-off jobs and one-time startup
-    /// schedules are never coordinated; cron occurrences claim their exact (wall-clock deterministic) slot,
+    /// deployment exactly one node executes it (ADR-0025). One-time startup schedules are never
+    /// coordinated; cron occurrences claim their exact (wall-clock deterministic) slot,
     /// while interval schedules — whose due times are anchored per node — dedupe by a one-interval window.
     /// The local default coordinator always claims, keeping single-node semantics unchanged. Jobs declared
     /// <see cref="JobPlacement.EveryNode"/> are likewise never coordinated — they maintain process-local
     /// state, so every node must run them.
     /// </summary>
     private async ValueTask<bool> TryClaimOccurrenceAsync(ScheduledJobWorkItem item, CancellationToken ct) {
-        if (item.IsRuntimeScheduled ||
-            item.Descriptor.Schedule is not { } schedule ||
-            schedule.Kind == ScheduledJobScheduleKind.OneTime ||
+        var schedule = item.Descriptor.Schedule;
+        if (schedule.Kind == ScheduledJobScheduleKind.OneTime ||
             item.Descriptor.Placement == JobPlacement.EveryNode)
             return true;
 
@@ -963,8 +714,7 @@ public sealed class InMemoryScheduler(
     }
 
     private void RescheduleFixedDelayOccurrence(ScheduledJobWorkItem item, CancellationToken stoppingToken) {
-        if (!item.IsRuntimeScheduled &&
-            item.Descriptor.Schedule is { Kind: ScheduledJobScheduleKind.FixedDelay } &&
+        if (item.Descriptor.Schedule.Kind == ScheduledJobScheduleKind.FixedDelay &&
             !stoppingToken.IsCancellationRequested)
             RescheduleRecurring(item);
     }
@@ -1010,7 +760,7 @@ public sealed class InMemoryScheduler(
                     return false;
                 // Recurring queued occurrences coalesce into at most one pending run so a
                 // job that is consistently slower than its interval cannot pile up waiters.
-                case ScheduledJobOverlap.Queue when !item.IsRuntimeScheduled && active >= 2:
+                case ScheduledJobOverlap.Queue when active >= 2:
                     _dispatchingRuns.Remove(item.RunId);
                     skipReason = "coalesced";
                     return false;
@@ -1024,8 +774,6 @@ public sealed class InMemoryScheduler(
             _dispatchingRuns.Remove(item.RunId);
             _activeRunsByJob[descriptor.Name] = active + 1;
             _activeRuns[item.RunId] = new ActiveScheduledJobRun(item, startedAtUtc, runCancellation);
-            if (item.IsRuntimeScheduled)
-                RecordJobStateLocked(item, ScheduledJobLifecycleStatus.Running, null, null, null);
 
             skipReason = string.Empty;
             return true;
@@ -1058,60 +806,6 @@ public sealed class InMemoryScheduler(
         }
     }
 
-    private void RecordJobStateLocked(
-        ScheduledJobWorkItem item,
-        ScheduledJobLifecycleStatus status,
-        DateTimeOffset? nextAttemptDueTimeUtc,
-        string? lastError,
-        DateTimeOffset? completedAtUtc) {
-        var existing = _jobStates.TryGetValue(item.JobId, out var state) ? state : null;
-        _jobStates[item.JobId] = new ScheduledJobState {
-            JobId = item.JobId,
-            CurrentRunId = item.RunId,
-            JobName = item.Descriptor.Name,
-            Status = status,
-            Attempt = item.Attempt,
-            MaxAttempts = item.MaxAttempts,
-            NextAttemptDueTimeUtc = nextAttemptDueTimeUtc,
-            CorrelationId = item.CorrelationId,
-            LastError = lastError,
-            CreatedAtUtc = existing?.CreatedAtUtc ?? timeProvider.GetUtcNow(),
-            CompletedAtUtc = completedAtUtc
-        };
-
-        if (IsTerminal(status) && _completedJobStates.Add(item.JobId)) {
-            _completedJobStateOrder.Enqueue(item.JobId);
-            PruneCompletedJobStatesLocked();
-        }
-    }
-
-    private void PruneCompletedJobStatesLocked() {
-        var maxRetained = Math.Max(0, options.MaxRetainedCompletedJobs);
-        while (_completedJobStateOrder.Count > maxRetained) {
-            var jobId = _completedJobStateOrder.Dequeue();
-            _completedJobStates.Remove(jobId);
-            if (_jobStates.TryGetValue(jobId, out var state) && IsTerminal(state.Status)) _jobStates.Remove(jobId);
-        }
-    }
-
-    private static bool IsTerminal(ScheduledJobLifecycleStatus status) {
-        return status is ScheduledJobLifecycleStatus.Succeeded
-            or ScheduledJobLifecycleStatus.Failed
-            or ScheduledJobLifecycleStatus.Cancelled
-            or ScheduledJobLifecycleStatus.Skipped;
-    }
-
-    private static ScheduledJobLifecycleStatus ToLifecycleStatus(ScheduledJobRunStatus status) {
-        return status switch {
-            ScheduledJobRunStatus.Succeeded => ScheduledJobLifecycleStatus.Succeeded,
-            ScheduledJobRunStatus.Cancelled => ScheduledJobLifecycleStatus.Cancelled,
-            ScheduledJobRunStatus.Skipped => ScheduledJobLifecycleStatus.Skipped,
-            ScheduledJobRunStatus.Failed => ScheduledJobLifecycleStatus.Failed,
-            ScheduledJobRunStatus.Running => ScheduledJobLifecycleStatus.Running,
-            _ => ScheduledJobLifecycleStatus.Queued
-        };
-    }
-
     private SemaphoreSlim? GetSerializationSemaphore(ScheduledJobDescriptor descriptor) {
         var key = !string.IsNullOrWhiteSpace(descriptor.Group)
             ? descriptor.Group
@@ -1141,14 +835,10 @@ public sealed class InMemoryScheduler(
         var status = "success";
         var runStatus = ScheduledJobRunStatus.Succeeded;
         string? outcomeMessage = null;
-        var retryScheduled = false;
 
-        using var activity = !SchedulerTelemetry.Source.HasListeners()
-            ? null
-            : item.TraceParent is { } traceParent
-                ? SchedulerTelemetry.Source.StartActivity($"scheduled {descriptor.Name}", ActivityKind.Internal,
-                    traceParent)
-                : SchedulerTelemetry.Source.StartActivity($"scheduled {descriptor.Name}", ActivityKind.Internal);
+        using var activity = SchedulerTelemetry.Source.HasListeners()
+            ? SchedulerTelemetry.Source.StartActivity($"scheduled {descriptor.Name}", ActivityKind.Internal)
+            : null;
         if (activity?.IsAllDataRequested == true) {
             SetJobTags(activity, item);
             activity.SetTag("scheduler.job.scheduling_lag_ms", Math.Max(0, lag.TotalMilliseconds));
@@ -1160,47 +850,26 @@ public sealed class InMemoryScheduler(
             // the requirements that handler declares, not against the implicit one of an entering caller.
             using var applicationCall = ApplicationCall.Begin();
             await using var scope = scopeFactory.CreateAsyncScope();
-            // The job runs as its own module's code (ADR-0172): its statements take on its module's database role.
-            using var moduleCode = ModuleCode.EnterIfTracked(scope.ServiceProvider, descriptor.JobType);
             var context = new InMemoryScheduledJobContext(
                 item.RunId,
                 descriptor.Name,
                 item.DueTimeUtc,
                 startedAt,
-                item.IsRuntimeScheduled,
                 runCancellation);
 
             // A routine run is not news: start and successful completion log at Debug, so a job on a short
             // interval does not flood an application's console; cancelled, failed and overrunning runs warn.
             logger.LogDebug("Starting scheduled job {JobName} ({RunId}).", descriptor.Name, item.RunId);
-            var invocationPolicy = item.ResilienceMode == ScheduledJobResilienceMode.DeferredRetry
-                ? null
-                : item.ResiliencePolicy ?? descriptor.ResiliencePolicy;
-            if (item.ResilienceMode == ScheduledJobResilienceMode.DeferredRetry &&
-                item.ResiliencePolicy is { } deferredPolicy) {
-                // Note 38: Deferred retry cannot use a sleeping pipeline because scheduler capacity should be released between attempts.
-                var metadata = resiliencePolicies.GetPolicy(deferredPolicy);
-                if (metadata?.Timeout is { } timeout)
-                    await InvokeDescriptorWithTimeoutAsync(
-                        descriptor,
-                        scope.ServiceProvider,
-                        item.Payload,
-                        context,
-                        timeout,
-                        runCancellation.Token);
-                else
-                    await descriptor.InvokeAsync(scope.ServiceProvider, item.Payload, context, runCancellation.Token);
-            }
-            else if (invocationPolicy is { } policy) {
+            if (descriptor.ResiliencePolicy is { } policy) {
                 // Note 39: Inline resilience keeps all attempts inside the current RunId, similar to retrying a normal method call.
                 var runner = scope.ServiceProvider.GetRequiredService<IResiliencePipelineRunner>();
                 await runner.ExecuteAsync(
                     policy,
-                    token => descriptor.InvokeAsync(scope.ServiceProvider, item.Payload, context, token),
+                    token => descriptor.InvokeAsync(scope.ServiceProvider, context, token),
                     runCancellation.Token);
             }
             else {
-                await descriptor.InvokeAsync(scope.ServiceProvider, item.Payload, context, runCancellation.Token);
+                await descriptor.InvokeAsync(scope.ServiceProvider, context, runCancellation.Token);
             }
 
             if (runCancellation.IsCancellationRequested && !stoppingToken.IsCancellationRequested) {
@@ -1233,21 +902,8 @@ public sealed class InMemoryScheduler(
             status = "failed";
             runStatus = ScheduledJobRunStatus.Failed;
             outcomeMessage = ex.Message;
-            if (TryScheduleDeferredRetry(item, ex, activity)) {
-                retryScheduled = true;
-                status = "waiting-retry";
-                logger.LogWarning(
-                    ex,
-                    "Scheduled job {JobName} ({RunId}) failed on attempt {Attempt}/{MaxAttempts}; retry was scheduled.",
-                    descriptor.Name,
-                    item.RunId,
-                    item.Attempt,
-                    item.MaxAttempts);
-            }
-            else {
-                logger.LogError(ex, "Scheduled job {JobName} ({RunId}) failed.", descriptor.Name, item.RunId);
-                activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            }
+            logger.LogError(ex, "Scheduled job {JobName} ({RunId}) failed.", descriptor.Name, item.RunId);
+            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
 
             activity?.AddEvent(new ActivityEvent("exception", tags: new ActivityTagsCollection {
                 { "exception.type", ex.GetType().FullName },
@@ -1258,7 +914,7 @@ public sealed class InMemoryScheduler(
             var elapsed = timeProvider.GetElapsedTime(startedTimestamp);
             var completedAt = timeProvider.GetUtcNow();
             lock (_stateLock) {
-                RecordOutcomeLocked(item, startedAt, completedAt, runStatus, outcomeMessage, !retryScheduled);
+                RecordOutcomeLocked(item, startedAt, completedAt, runStatus, outcomeMessage);
             }
 
             SchedulerTelemetry.ActiveJobRuns.Add(-1, CreateTags(descriptor, "active"));
@@ -1270,84 +926,6 @@ public sealed class InMemoryScheduler(
 
             RecordTerminalStatus(descriptor, status, elapsed);
         }
-    }
-
-    private async ValueTask InvokeDescriptorWithTimeoutAsync(
-        ScheduledJobDescriptor descriptor,
-        IServiceProvider serviceProvider,
-        object? payload,
-        IScheduledJobContext context,
-        TimeSpan timeout,
-        CancellationToken runToken) {
-        using var timeoutCancellation = CancellationTokenSource.CreateLinkedTokenSource(runToken);
-        try {
-            await descriptor
-                .InvokeAsync(serviceProvider, payload, context, timeoutCancellation.Token)
-                .AsTask()
-                .WaitAsync(timeout, timeProvider, runToken);
-        }
-        catch (TimeoutException ex) {
-            timeoutCancellation.Cancel();
-            throw new TimeoutException(
-                $"Scheduled job {descriptor.Name} ({context.RunId}) timed out after {timeout}.",
-                ex);
-        }
-    }
-
-    private bool TryScheduleDeferredRetry(
-        ScheduledJobWorkItem item,
-        Exception exception,
-        Activity? activity) {
-        if (!item.IsRuntimeScheduled ||
-            item.ResilienceMode != ScheduledJobResilienceMode.DeferredRetry ||
-            item.ResiliencePolicy is not { } policy ||
-            exception is NonRetryableException ||
-            item.Attempt >= item.MaxAttempts)
-            return false;
-
-        var metadata = resiliencePolicies.GetPolicy(policy);
-        if (metadata?.Retry is not { } retry) return false;
-
-        var now = timeProvider.GetUtcNow();
-        var delay = CalculateRetryDelay(retry, item.Attempt);
-        var nextDue = now + delay;
-        var retryItem = item with {
-            RunId = Guid.CreateVersion7(),
-            DueTimeUtc = nextDue,
-            Attempt = item.Attempt + 1
-        };
-
-        lock (_stateLock) {
-            // Note 40: The logical JobId stays the same, but each retry attempt gets a new RunId for telemetry and cancellation.
-            _queue.Enqueue(retryItem, retryItem.DueTimeUtc);
-            _queuedRuns[retryItem.RunId] = retryItem;
-            RecordJobStateLocked(retryItem, ScheduledJobLifecycleStatus.WaitingRetry, nextDue, exception.Message, null);
-        }
-
-        activity?.AddEvent(new ActivityEvent("retry scheduled", tags: new ActivityTagsCollection {
-            { "scheduler.job.next_attempt", retryItem.Attempt },
-            { "scheduler.job.next_due_time", nextDue },
-            { "scheduler.job.retry_delay_ms", delay.TotalMilliseconds }
-        }));
-        RecordEnqueue(retryItem);
-        Wake();
-        return true;
-    }
-
-    private static TimeSpan CalculateRetryDelay(ResilienceRetryOptions retry, int completedAttempt) {
-        var multiplier = retry.Backoff switch {
-            ResilienceBackoffType.Constant => 1d,
-            ResilienceBackoffType.Linear => completedAttempt,
-            ResilienceBackoffType.Exponential => Math.Pow(2d, Math.Max(0, completedAttempt - 1)),
-            _ => 1d
-        };
-        var delay = TimeSpan.FromMilliseconds(retry.Delay.TotalMilliseconds * multiplier);
-        if (retry.MaxDelay is { } maxDelay && delay > maxDelay) delay = maxDelay;
-
-        if (retry.UseJitter && delay > TimeSpan.Zero)
-            delay += TimeSpan.FromMilliseconds(Random.Shared.NextDouble() * delay.TotalMilliseconds);
-
-        return delay;
     }
 
     private bool TrySkipMisfiredOccurrence(ScheduledJobWorkItem item, CancellationToken stoppingToken) {
@@ -1431,17 +1009,8 @@ public sealed class InMemoryScheduler(
 
         Enqueue(item with {
             RunId = Guid.CreateVersion7(),
-            JobId = Guid.CreateVersion7(),
             DueTimeUtc = nextDue,
-            Payload = null,
-            IsRuntimeScheduled = false,
-            Attempt = 1,
-            MaxAttempts = 1,
-            ResiliencePolicy = null,
-            ResilienceMode = ScheduledJobResilienceMode.Inline,
-            CorrelationId = null,
-            MisfireCatchUpRuns = nextCatchUpRuns,
-            TraceParent = null
+            MisfireCatchUpRuns = nextCatchUpRuns
         });
     }
 
@@ -1487,12 +1056,12 @@ public sealed class InMemoryScheduler(
         };
     }
 
-    private static bool IsRecurringGridSchedule(ScheduledJobSchedule? schedule) {
-        return schedule?.Kind is ScheduledJobScheduleKind.FixedRate or ScheduledJobScheduleKind.Cron;
+    private static bool IsRecurringGridSchedule(ScheduledJobSchedule schedule) {
+        return schedule.Kind is ScheduledJobScheduleKind.FixedRate or ScheduledJobScheduleKind.Cron;
     }
 
     private bool IsScheduleDisabled(ScheduledJobDescriptor descriptor) {
-        return descriptor.Schedule is { Kind: ScheduledJobScheduleKind.Cron } &&
+        return descriptor.Schedule.Kind == ScheduledJobScheduleKind.Cron &&
                ResolveScheduleSafely(descriptor).IsDisabled;
     }
 
@@ -1563,13 +1132,9 @@ public sealed class InMemoryScheduler(
     }
 
     private static void RecordSkipped(ScheduledJobWorkItem item, string reason) {
-        using var activity = !SchedulerTelemetry.Source.HasListeners()
-            ? null
-            : item.TraceParent is { } traceParent
-                ? SchedulerTelemetry.Source.StartActivity($"scheduled {item.Descriptor.Name} skipped",
-                    ActivityKind.Internal, traceParent)
-                : SchedulerTelemetry.Source.StartActivity($"scheduled {item.Descriptor.Name} skipped",
-                    ActivityKind.Internal);
+        using var activity = SchedulerTelemetry.Source.HasListeners()
+            ? SchedulerTelemetry.Source.StartActivity($"scheduled {item.Descriptor.Name} skipped", ActivityKind.Internal)
+            : null;
         if (activity?.IsAllDataRequested == true) {
             SetJobTags(activity, item);
             activity.SetTag("scheduler.job.status", "skipped");
@@ -1595,10 +1160,9 @@ public sealed class InMemoryScheduler(
         DateTimeOffset? startedAtUtc,
         DateTimeOffset completedAtUtc,
         ScheduledJobRunStatus status,
-        string? message,
-        bool recordJobState = true) {
+        string? message) {
         lock (_stateLock) {
-            RecordOutcomeLocked(item, startedAtUtc, completedAtUtc, status, message, recordJobState);
+            RecordOutcomeLocked(item, startedAtUtc, completedAtUtc, status, message);
         }
     }
 
@@ -1607,21 +1171,16 @@ public sealed class InMemoryScheduler(
         DateTimeOffset? startedAtUtc,
         DateTimeOffset completedAtUtc,
         ScheduledJobRunStatus status,
-        string? message,
-        bool recordJobState = true) {
+        string? message) {
         _lastOutcomesByJob[item.Descriptor.Name] = new ScheduledJobOutcomeInfo {
             RunId = item.RunId,
             JobName = item.Descriptor.Name,
             DueTimeUtc = item.DueTimeUtc,
             StartedAtUtc = startedAtUtc,
             CompletedAtUtc = completedAtUtc,
-            IsRuntimeScheduled = item.IsRuntimeScheduled,
             Status = status,
             Message = message
         };
-
-        if (item.IsRuntimeScheduled && recordJobState)
-            RecordJobStateLocked(item, ToLifecycleStatus(status), null, message, completedAtUtc);
     }
 
     private static ScheduledJobRunInfo CreateRunInfo(
@@ -1633,7 +1192,6 @@ public sealed class InMemoryScheduler(
             JobName = item.Descriptor.Name,
             DueTimeUtc = item.DueTimeUtc,
             StartedAtUtc = startedAtUtc,
-            IsRuntimeScheduled = item.IsRuntimeScheduled,
             Status = status
         };
     }
@@ -1660,13 +1218,9 @@ public sealed class InMemoryScheduler(
     }
 
     private static void RecordPreExecutionOutcome(ScheduledJobWorkItem item, string status, string reason) {
-        using var activity = !SchedulerTelemetry.Source.HasListeners()
-            ? null
-            : item.TraceParent is { } traceParent
-                ? SchedulerTelemetry.Source.StartActivity($"scheduled {item.Descriptor.Name} {status}",
-                    ActivityKind.Internal, traceParent)
-                : SchedulerTelemetry.Source.StartActivity($"scheduled {item.Descriptor.Name} {status}",
-                    ActivityKind.Internal);
+        using var activity = SchedulerTelemetry.Source.HasListeners()
+            ? SchedulerTelemetry.Source.StartActivity($"scheduled {item.Descriptor.Name} {status}", ActivityKind.Internal)
+            : null;
         if (activity?.IsAllDataRequested == true) {
             SetJobTags(activity, item);
             activity.SetTag("scheduler.job.status", status);
@@ -1676,15 +1230,9 @@ public sealed class InMemoryScheduler(
 
     private static void SetJobTags(Activity activity, ScheduledJobWorkItem item) {
         activity.SetTag("scheduler.job.name", item.Descriptor.Name);
-        activity.SetTag("scheduler.job.id", item.JobId);
         activity.SetTag("scheduler.job.run_id", item.RunId);
-        activity.SetTag("scheduler.job.attempt", item.Attempt);
-        activity.SetTag("scheduler.job.max_attempts", item.MaxAttempts);
-        activity.SetTag("scheduler.job.runtime_scheduled", item.IsRuntimeScheduled);
         activity.SetTag("scheduler.job.due_time", item.DueTimeUtc);
-        activity.SetTag("scheduler.job.schedule_kind", item.Descriptor.Schedule?.Kind.ToString() ?? "runtime");
-        if (!string.IsNullOrWhiteSpace(item.CorrelationId))
-            activity.SetTag("scheduler.job.correlation_id", item.CorrelationId);
+        activity.SetTag("scheduler.job.schedule_kind", item.Descriptor.Schedule.Kind.ToString());
     }
 
     private static void RecordOperation(Activity? activity, string operation, string outcome, long started) {
@@ -1694,14 +1242,6 @@ public sealed class InMemoryScheduler(
             operation,
             outcome,
             Stopwatch.GetElapsedTime(started));
-    }
-
-    private static void RecordException(Activity? activity, Exception exception) {
-        activity?.AddEvent(new ActivityEvent("exception", tags: new ActivityTagsCollection {
-            { "exception.type", exception.GetType().FullName },
-            { "exception.message", exception.Message }
-        }));
-        activity?.SetStatus(ActivityStatusCode.Error, exception.Message);
     }
 
     /// <summary>
@@ -1758,7 +1298,6 @@ public sealed class InMemoryScheduler(
         string jobName,
         DateTimeOffset dueTimeUtc,
         DateTimeOffset startedAtUtc,
-        bool isRuntimeScheduled,
         ScheduledRunCancellation cancellation
     ) : IScheduledJobContext {
         public Guid RunId { get; } = runId;
@@ -1771,8 +1310,6 @@ public sealed class InMemoryScheduler(
 
         public TimeSpan SchedulingLag => StartedAtUtc - DueTimeUtc;
 
-        public bool IsRuntimeScheduled { get; } = isRuntimeScheduled;
-
         public void RequestCancellation() {
             cancellation.Cancel();
         }
@@ -1780,16 +1317,7 @@ public sealed class InMemoryScheduler(
 
     private sealed record ScheduledJobWorkItem(
         Guid RunId,
-        Guid JobId,
         ScheduledJobDescriptor Descriptor,
         DateTimeOffset DueTimeUtc,
-        object? Payload,
-        bool IsRuntimeScheduled,
-        int Attempt,
-        int MaxAttempts,
-        ResiliencePolicyReference? ResiliencePolicy,
-        ScheduledJobResilienceMode ResilienceMode,
-        string? CorrelationId,
-        int MisfireCatchUpRuns,
-        ActivityContext? TraceParent);
+        int MisfireCatchUpRuns);
 }

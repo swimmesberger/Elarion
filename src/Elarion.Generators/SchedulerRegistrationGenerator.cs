@@ -7,16 +7,13 @@ using Microsoft.CodeAnalysis.Text;
 namespace Elarion.Generators;
 
 /// <summary>
-/// Generates DI registration for compile-time scheduled jobs and runtime-schedulable job types.
+/// Generates DI registration for recurring and startup jobs (<c>[ScheduledJob]</c> methods).
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class SchedulerRegistrationGenerator : IIncrementalGenerator {
 
     private const string ScheduledJobAttributeMetadataName =
         "Elarion.Abstractions.Scheduling.ScheduledJobAttribute";
-
-    private const string ScheduledJobInterfaceMetadataName =
-        "Elarion.Abstractions.Scheduling.IScheduledJob`1";
 
     private const string ResilientAttributeMetadataName =
         "Elarion.Abstractions.Resilience.ResilientAttribute";
@@ -37,22 +34,6 @@ public sealed class SchedulerRegistrationGenerator : IIncrementalGenerator {
         "ELSG004",
         "Invalid scheduled job method signature",
         "Scheduled job method '{0}' must be accessible, non-generic, return Task or ValueTask, and accept only IScheduledJobContext and/or CancellationToken parameters",
-        "Elarion.Generators",
-        DiagnosticSeverity.Error,
-        true);
-
-    private static readonly DiagnosticDescriptor GenericScheduledJobType = new(
-        "ELSG005",
-        "Generic scheduled job type is not supported",
-        "Scheduled job type '{0}' is not supported because it is generic or nested in a generic type",
-        "Elarion.Generators",
-        DiagnosticSeverity.Error,
-        true);
-
-    private static readonly DiagnosticDescriptor InvalidRuntimeScheduledJobType = new(
-        "ELSG006",
-        "Invalid runtime scheduled job type",
-        "Runtime scheduled job type '{0}' must implement exactly one IScheduledJob<TPayload> interface",
         "Elarion.Generators",
         DiagnosticSeverity.Error,
         true);
@@ -94,15 +75,13 @@ public sealed class SchedulerRegistrationGenerator : IIncrementalGenerator {
         string Name,
         string HintName,
         string Namespace,
-        string? JobTypeFqn,
-        string? PayloadTypeFqn,
-        string? MethodContainingTypeFqn,
-        string? MethodName,
+        string MethodContainingTypeFqn,
+        string MethodName,
         bool IsStaticMethod,
         string ReturnKind,
         EquatableArray<MethodParameterKind> MethodParameters,
-        string? ScheduleKind,
-        string? ScheduleValue,
+        string ScheduleKind,
+        string ScheduleValue,
         string? TimeZone,
         string? InitialDelay,
         bool RunOnStart,
@@ -129,12 +108,11 @@ public sealed class SchedulerRegistrationGenerator : IIncrementalGenerator {
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context) {
-        // [ScheduledJob] applies to both methods (compile-time jobs) and types (runtime jobs); a single
-        // attribute-index pass discovers both, and the transform branches on the target symbol kind.
+        // [ScheduledJob] applies to methods only (AttributeUsage), so one attribute-index pass over methods finds every job.
         var results = context.SyntaxProvider
             .ForAttributeWithMetadataName(
                 ScheduledJobAttributeMetadataName,
-                static (node, _) => node is MethodDeclarationSyntax or ClassDeclarationSyntax,
+                static (node, _) => node is MethodDeclarationSyntax,
                 static (ctx, ct) => CreateJobResult(ctx, ct))
             .Where(static result => result is not null)
             .Select(static (result, _) => result!)
@@ -183,30 +161,19 @@ public sealed class SchedulerRegistrationGenerator : IIncrementalGenerator {
         var compilation = ctx.SemanticModel.Compilation;
         var diagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
 
-        if (ctx.TargetSymbol is IMethodSymbol method) {
-            var contextType = compilation.GetTypeByMetadataName(ScheduledJobContextMetadataName);
-            var cancellationTokenType = compilation.GetTypeByMetadataName(CancellationTokenMetadataName);
-            var taskType = compilation.GetTypeByMetadataName(TaskMetadataName);
-            var valueTaskType = compilation.GetTypeByMetadataName(ValueTaskMetadataName);
-            if (contextType is null || cancellationTokenType is null || taskType is null ||
-                valueTaskType is null) return null;
+        if (ctx.TargetSymbol is not IMethodSymbol method) return null;
 
-            var location = (ctx.TargetNode as MethodDeclarationSyntax)?.Identifier.GetLocation();
-            var job = TryCreateMethodJob(
-                method, attribute, contextType, cancellationTokenType, taskType, valueTaskType, location, diagnostics);
-            return new JobResult(job, diagnostics.ToImmutable());
-        }
+        var contextType = compilation.GetTypeByMetadataName(ScheduledJobContextMetadataName);
+        var cancellationTokenType = compilation.GetTypeByMetadataName(CancellationTokenMetadataName);
+        var taskType = compilation.GetTypeByMetadataName(TaskMetadataName);
+        var valueTaskType = compilation.GetTypeByMetadataName(ValueTaskMetadataName);
+        if (contextType is null || cancellationTokenType is null || taskType is null ||
+            valueTaskType is null) return null;
 
-        if (ctx.TargetSymbol is INamedTypeSymbol type) {
-            var scheduledJobInterface = compilation.GetTypeByMetadataName(ScheduledJobInterfaceMetadataName);
-            if (scheduledJobInterface is null) return null;
-
-            var location = (ctx.TargetNode as ClassDeclarationSyntax)?.Identifier.GetLocation();
-            var job = TryCreateRuntimeJob(type, attribute, scheduledJobInterface, location, diagnostics);
-            return new JobResult(job, diagnostics.ToImmutable());
-        }
-
-        return null;
+        var location = (ctx.TargetNode as MethodDeclarationSyntax)?.Identifier.GetLocation();
+        var job = TryCreateMethodJob(
+            method, attribute, contextType, cancellationTokenType, taskType, valueTaskType, location, diagnostics);
+        return new JobResult(job, diagnostics.ToImmutable());
     }
 
     private static void EmitPerModule(
@@ -308,7 +275,7 @@ public sealed class SchedulerRegistrationGenerator : IIncrementalGenerator {
             return null;
         }
 
-        if (!TryGetScheduleSpec(attribute, true, out var scheduleKind, out var scheduleValue)) {
+        if (!TryGetScheduleSpec(attribute, out var scheduleKind, out var scheduleValue)) {
             diagnostics.Add(DiagnosticInfo.Create(
                 InvalidScheduleSpecification,
                 location,
@@ -329,8 +296,6 @@ public sealed class SchedulerRegistrationGenerator : IIncrementalGenerator {
             GetRequiredName(attribute),
             GetHintName(type) + "_" + method.Name,
             GetNamespace(type),
-            null,
-            null,
             type.ToDisplayString(fmt),
             method.Name,
             method.IsStatic,
@@ -350,98 +315,17 @@ public sealed class SchedulerRegistrationGenerator : IIncrementalGenerator {
             GetResiliencePolicyName(method) ?? GetResiliencePolicyName(type));
     }
 
-    private static ScheduledJobInfo? TryCreateRuntimeJob(
-        INamedTypeSymbol type,
-        AttributeData attribute,
-        INamedTypeSymbol scheduledJobInterface,
-        Location? location,
-        ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
-        var fmt = SymbolDisplayFormat.FullyQualifiedFormat;
-        if (IsGenericOrNestedInGenericType(type)) {
-            diagnostics.Add(DiagnosticInfo.Create(
-                GenericScheduledJobType,
-                location,
-                type.ToDisplayString(fmt)));
-            return null;
-        }
-
-        if (!IsAccessible(type.DeclaredAccessibility)) {
-            diagnostics.Add(DiagnosticInfo.Create(
-                InvalidRuntimeScheduledJobType,
-                location,
-                type.ToDisplayString(fmt)));
-            return null;
-        }
-
-        var matchingInterfaces = type.AllInterfaces
-            .Where(candidate => SymbolEqualityComparer.Default.Equals(
-                candidate.OriginalDefinition,
-                scheduledJobInterface))
-            .ToArray();
-        // Note 53: Runtime-scheduled jobs still need exactly one typed payload so the generated delegate can cast safely.
-        if (matchingInterfaces.Length != 1 || matchingInterfaces[0].TypeArguments.Length != 1) {
-            diagnostics.Add(DiagnosticInfo.Create(
-                InvalidRuntimeScheduledJobType,
-                location,
-                type.ToDisplayString(fmt)));
-            return null;
-        }
-
-        if (!TryGetScheduleSpec(attribute, false, out var scheduleKind, out var scheduleValue)) {
-            diagnostics.Add(DiagnosticInfo.Create(
-                InvalidScheduleSpecification,
-                location,
-                GetRequiredName(attribute)));
-            return null;
-        }
-
-        var maxConcurrentRuns = GetIntNamedArgument(attribute, "MaxConcurrentRuns", 0);
-        if (maxConcurrentRuns < 0) {
-            diagnostics.Add(DiagnosticInfo.Create(
-                InvalidMaxConcurrentRuns,
-                location,
-                GetRequiredName(attribute)));
-            return null;
-        }
-
-        return new ScheduledJobInfo(
-            GetRequiredName(attribute),
-            GetHintName(type),
-            GetNamespace(type),
-            type.ToDisplayString(fmt),
-            matchingInterfaces[0].TypeArguments[0].ToDisplayString(fmt),
-            null,
-            null,
-            false,
-            "ValueTask",
-            ImmutableArray<MethodParameterKind>.Empty,
-            scheduleKind,
-            scheduleValue,
-            GetStringNamedArgument(attribute, "TimeZone"),
-            GetStringNamedArgument(attribute, "InitialDelay"),
-            GetBoolNamedArgument(attribute, "RunOnStart", true),
-            GetStringNamedArgument(attribute, "Group"),
-            GetOverlapNamedArgument(attribute),
-            GetMisfirePolicyNamedArgument(attribute),
-            GetPlacementNamedArgument(attribute),
-            maxConcurrentRuns,
-            GetStringNamedArgument(attribute, "Enabled"),
-            GetResiliencePolicyName(type));
-    }
-
     /// <summary>
-    /// Extracts the schedule kind and value. Methods require exactly one of FixedRate,
-    /// FixedDelay, Cron, or InitialDelay-only one-time scheduling; classes allow none
-    /// (runtime-only jobs). InitialDelay and an explicit RunOnStart are rejected
-    /// together with Cron.
+    /// Extracts the schedule kind and value. A job requires exactly one of FixedRate,
+    /// FixedDelay, Cron, or InitialDelay-only one-time scheduling. InitialDelay and an
+    /// explicit RunOnStart are rejected together with Cron.
     /// </summary>
     private static bool TryGetScheduleSpec(
         AttributeData attribute,
-        bool scheduleRequired,
-        out string? scheduleKind,
-        out string? scheduleValue) {
-        scheduleKind = null;
-        scheduleValue = null;
+        out string scheduleKind,
+        out string scheduleValue) {
+        scheduleKind = string.Empty;
+        scheduleValue = string.Empty;
 
         var fixedRate = GetStringNamedArgument(attribute, "FixedRate");
         var fixedDelay = GetStringNamedArgument(attribute, "FixedDelay");
@@ -476,9 +360,7 @@ public sealed class SchedulerRegistrationGenerator : IIncrementalGenerator {
             return true;
         }
 
-        if (specified == 0 && scheduleRequired) return false;
-
-        return true;
+        return specified == 1;
     }
 
     private static void ReportDuplicateNames(
@@ -533,12 +415,9 @@ public sealed class SchedulerRegistrationGenerator : IIncrementalGenerator {
             $"    public static global::Microsoft.Extensions.DependencyInjection.IServiceCollection {methodName}(this global::Microsoft.Extensions.DependencyInjection.IServiceCollection services)");
         sb.AppendLine("    {");
 
-        foreach (var job in jobs.OrderBy(job => job.HintName, StringComparer.Ordinal)) {
-            if (job.JobTypeFqn is not null) sb.AppendLine($"        services.TryAddScoped<{job.JobTypeFqn}>();");
-
-            if (job.MethodContainingTypeFqn is not null && !job.IsStaticMethod)
+        foreach (var job in jobs.OrderBy(job => job.HintName, StringComparer.Ordinal))
+            if (!job.IsStaticMethod)
                 sb.AppendLine($"        services.TryAddScoped<{job.MethodContainingTypeFqn}>();");
-        }
 
         foreach (var job in jobs) AppendDescriptorRegistration(sb, job);
 
@@ -555,27 +434,20 @@ public sealed class SchedulerRegistrationGenerator : IIncrementalGenerator {
             "        services.AddSingleton(new global::Elarion.Abstractions.Scheduling.ScheduledJobDescriptor");
         sb.AppendLine("        {");
         sb.AppendLine($"            Name = \"{EscapeString(job.Name)}\",");
-        if (job.JobTypeFqn is not null) sb.AppendLine($"            JobType = typeof({job.JobTypeFqn}),");
-
-        if (job.PayloadTypeFqn is not null) sb.AppendLine($"            PayloadType = typeof({job.PayloadTypeFqn}),");
-
-        if (job.ScheduleKind is null) {
-            sb.AppendLine("            Schedule = null,");
-        }
-        else if (job.ScheduleKind == "Cron") {
+        if (job.ScheduleKind == "Cron") {
             var timeZone = job.TimeZone is null ? "null" : $"\"{EscapeString(job.TimeZone)}\"";
             // Note 54: The emitted descriptor stores metadata only; the runtime scheduler owns actual due-time calculation.
             sb.AppendLine(
-                $"            Schedule = global::Elarion.Abstractions.Scheduling.ScheduledJobSchedule.Cron(\"{EscapeString(job.ScheduleValue!)}\", {timeZone}),");
+                $"            Schedule = global::Elarion.Abstractions.Scheduling.ScheduledJobSchedule.Cron(\"{EscapeString(job.ScheduleValue)}\", {timeZone}),");
         }
         else if (job.ScheduleKind == "OneTime") {
             sb.AppendLine(
-                $"            Schedule = global::Elarion.Abstractions.Scheduling.ScheduledJobSchedule.Once(\"{EscapeString(job.ScheduleValue!)}\"),");
+                $"            Schedule = global::Elarion.Abstractions.Scheduling.ScheduledJobSchedule.Once(\"{EscapeString(job.ScheduleValue)}\"),");
         }
         else {
             var initialDelay = job.InitialDelay is null ? "null" : $"\"{EscapeString(job.InitialDelay)}\"";
             sb.AppendLine(
-                $"            Schedule = global::Elarion.Abstractions.Scheduling.ScheduledJobSchedule.{job.ScheduleKind}(\"{EscapeString(job.ScheduleValue!)}\", {initialDelay}, {ToCSharpBool(job.RunOnStart)}),");
+                $"            Schedule = global::Elarion.Abstractions.Scheduling.ScheduledJobSchedule.{job.ScheduleKind}(\"{EscapeString(job.ScheduleValue)}\", {initialDelay}, {ToCSharpBool(job.RunOnStart)}),");
         }
 
         sb.AppendLine(job.Group is null
@@ -598,19 +470,8 @@ public sealed class SchedulerRegistrationGenerator : IIncrementalGenerator {
     }
 
     private static void AppendInvokeDelegate(StringBuilder sb, ScheduledJobInfo job) {
-        if (job.JobTypeFqn is not null && job.PayloadTypeFqn is not null) {
-            sb.AppendLine("            InvokeAsync = static (serviceProvider, payload, context, ct) =>");
-            sb.AppendLine("            {");
-            // Note 55: Runtime payloads are typed at registration time, avoiding reflection when the scheduler invokes them.
-            sb.AppendLine($"                var typedPayload = ({job.PayloadTypeFqn})payload!;");
-            sb.AppendLine($"                var job = serviceProvider.GetRequiredService<{job.JobTypeFqn}>();");
-            sb.AppendLine("                return job.ExecuteAsync(typedPayload, context, ct);");
-            sb.AppendLine("            }");
-            return;
-        }
-
         var receiver = job.IsStaticMethod
-            ? job.MethodContainingTypeFqn!
+            ? job.MethodContainingTypeFqn
             : "job";
         var arguments = string.Join(", ", job.MethodParameters.Select(parameter => parameter switch {
             MethodParameterKind.Context => "context",
@@ -618,7 +479,7 @@ public sealed class SchedulerRegistrationGenerator : IIncrementalGenerator {
         }));
         var invocation = $"{receiver}.{job.MethodName}({arguments})";
 
-        sb.AppendLine("            InvokeAsync = static (serviceProvider, payload, context, ct) =>");
+        sb.AppendLine("            InvokeAsync = static (serviceProvider, context, ct) =>");
         sb.AppendLine("            {");
         if (!job.IsStaticMethod)
             sb.AppendLine(

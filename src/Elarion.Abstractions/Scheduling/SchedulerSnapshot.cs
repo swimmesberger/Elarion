@@ -12,7 +12,7 @@ public sealed record SchedulerSnapshot {
     public required DateTimeOffset CapturedAtUtc { get; init; }
 
     /// <summary>
-    /// Registered job descriptors known to the scheduler, including runtime-only job types.
+    /// Registered job descriptors known to the scheduler.
     /// </summary>
     public required IReadOnlyList<ScheduledJobDescriptorInfo> Jobs { get; init; }
 
@@ -26,9 +26,7 @@ public sealed record SchedulerSnapshot {
     /// Most recent terminal outcome per job name.
     /// </summary>
     /// <remarks>
-    /// Only the latest outcome per job name is kept in the snapshot. Use
-    /// <see cref="IJobSchedulerInspector.GetJob(Guid)"/> for current runtime-job state by
-    /// logical job id.
+    /// Only the latest outcome per job name is kept in the snapshot.
     /// </remarks>
     public required IReadOnlyList<ScheduledJobOutcomeInfo> RecentOutcomes { get; init; }
 }
@@ -40,13 +38,8 @@ public sealed record ScheduledJobDescriptorInfo {
     /// <summary>The stable job name.</summary>
     public required string Name { get; init; }
 
-    /// <summary>
-    /// Static schedule kind for recurring/startup jobs, or null for runtime-only job types.
-    /// </summary>
-    public ScheduledJobScheduleKind? ScheduleKind { get; init; }
-
-    /// <summary>True when this job can be scheduled through <see cref="IJobScheduler"/>.</summary>
-    public required bool SupportsRuntimeScheduling { get; init; }
+    /// <summary>The kind of the job's recurring or one-time startup schedule.</summary>
+    public required ScheduledJobScheduleKind ScheduleKind { get; init; }
 
     /// <summary>Optional group key used for cross-job serialization.</summary>
     public string? Group { get; init; }
@@ -65,8 +58,8 @@ public sealed record ScheduledJobDescriptorInfo {
     /// </summary>
     /// <remarks>
     /// This is the value a dashboard can display as "next fire time". It is null for disabled
-    /// schedules, runtime-only jobs with no queued run, or jobs whose next occurrence has not
-    /// been enqueued yet.
+    /// schedules, startup jobs that already ran, or jobs whose next occurrence has not been
+    /// enqueued yet.
     /// </remarks>
     public DateTimeOffset? NextDueTimeUtc { get; init; }
 }
@@ -86,9 +79,6 @@ public sealed record ScheduledJobRunInfo {
 
     /// <summary>The instant this run started, if it has started.</summary>
     public DateTimeOffset? StartedAtUtc { get; init; }
-
-    /// <summary>True when this occurrence was created through <see cref="IJobScheduler"/>.</summary>
-    public required bool IsRuntimeScheduled { get; init; }
 
     /// <summary>The current state of the run.</summary>
     public required ScheduledJobRunStatus Status { get; init; }
@@ -112,9 +102,6 @@ public sealed record ScheduledJobOutcomeInfo {
 
     /// <summary>The instant this run reached a terminal outcome.</summary>
     public required DateTimeOffset CompletedAtUtc { get; init; }
-
-    /// <summary>True when this occurrence was created through <see cref="IJobScheduler"/>.</summary>
-    public required bool IsRuntimeScheduled { get; init; }
 
     /// <summary>The terminal state of the run.</summary>
     public required ScheduledJobRunStatus Status { get; init; }

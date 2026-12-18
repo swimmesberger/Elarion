@@ -97,7 +97,8 @@ public sealed class CompositionDocumentTests : IDisposable {
         });
         builder.Services.AddElarionBackendFeatureFlag("timeTracking.overtime", "TimeTracking");
         builder.Services.AddSingleton(new ScheduledJobDescriptor {
-            Name = "timeTracking.closeWeek", InvokeAsync = static (_, _, _, _) => ValueTask.CompletedTask
+            Name = "timeTracking.closeWeek", Schedule = ScheduledJobSchedule.FixedRate("7d"),
+            InvokeAsync = static (_, _, _) => ValueTask.CompletedTask
         });
         Compose(builder);
 

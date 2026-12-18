@@ -238,8 +238,6 @@ Service registration and scheduled-job discovery. See [Services](/docs/concepts/
 | ELSG002 | Error | A `[Service]` declares an explicit contract type that the implementation class is not assignable to. | Make the implementation implement/inherit the declared contract, or correct the contract type on the `[Service]` attribute so it matches the implementation. |
 | ELSG003 | Error | A `[Service]` is declared on a generic (open) class; the generator cannot register an open-generic service. | Make the service a non-generic (closed) class, or register the open generic manually outside the generator. |
 | ELSG004 | Error | A `[ScheduledJob]` method has an unsupported signature. It must be accessible, non-generic, return `Task`/`ValueTask`, and accept only `IScheduledJobContext` and/or `CancellationToken` parameters. | Make the method accessible and non-generic, return `Task`/`ValueTask`, and take only `IScheduledJobContext` and/or `CancellationToken`. |
-| ELSG005 | Error | A scheduled-job type is generic or is nested inside a generic type. | Make the job type non-generic and not nested in a generic type. |
-| ELSG006 | Error | A runtime-schedulable job type does not implement exactly one `IScheduledJob<TPayload>` interface (zero or more than one). | Implement exactly one `IScheduledJob<TPayload>` on the job type. |
 | ELSG007 | Error | Two or more scheduled jobs declare the same job name. Names must be unique. | Give each scheduled job a unique name. |
 | ELSG008 | Error | A scheduled job's schedule is invalid: it must declare exactly one of `FixedRate`, `FixedDelay`, `Cron`, or `InitialDelay`-only one-time scheduling, and `InitialDelay`/`RunOnStart` cannot be combined with `Cron`. | Specify exactly one schedule mode, and do not combine `InitialDelay`/`RunOnStart` with `Cron`. |
 | ELSG009 | Error | A scheduled job's `MaxConcurrentRuns` is negative (must be 0 or greater). | Set `MaxConcurrentRuns` to 0 (unbounded) or a positive integer. |
@@ -255,6 +253,23 @@ Service registration and scheduled-job discovery. See [Services](/docs/concepts/
 | ELSG019 | Error | A `[GenerateContractSetRegistration]` attribute sits on a method that is not a valid contract-set declaration. The generator fills in a partial method body, so the shape is fixed: `static partial IServiceCollection Name(this IServiceCollection services)` on a non-generic static partial class, with no hand-written implementation part. | Match the required signature — static, partial without an implementation, an extension method taking and returning `IServiceCollection`, non-generic. |
 | ELSG020 | Warning | A class the container creates (a `[Service]` or a handler) has a constructor parameter whose type is a `[Service]` class registered only under its interfaces, so resolving the constructor fails at run time. | Inject one of the interfaces, or set `[Service(AsSelf = true)]` on the injected class. Suppress it where the class is registered as itself by hand. |
 | ELSG021 | Warning | A module's `[Service]` is registered under a module contract its generated forwarder cannot implement (a static abstract or virtual member, a non-public member, an `init` accessor, a pointer or `__arglist` in a signature), so a call through it does not switch to the implementation's module code: on a host that enforces module boundaries it runs under the calling module's role. | Enter the module code in the implementation (`using var code = ModuleCode.Enter(typeof(Impl));`) and suppress the warning, or reshape the contract. |
+
+## ELJOB — Durable jobs
+
+The declaration of a [durable job](/docs/capabilities/jobs) and its enqueues.
+
+| Id | Severity | Meaning | Fix |
+| --- | --- | --- | --- |
+| ELJOB001 | Error | A `[Job]` declares a name or a former name (`Aliases`) that cannot be used: empty, not a constant the build can read, longer than 128 characters, or not made of segments of letters, digits, `_` and `-` that each start with a letter and are separated by dots. | Give the job a name such as `"invoices.sendEmail"`. |
+| ELJOB002 | Error | Two jobs of one compilation share a name or a former name, so a stored job of that name would run with either handler. | Rename one, and list a former name in the `Aliases` of one job only. |
+| ELJOB003 | Error | `[Job]` is on something other than the handler of a command that is a class. | Put `[Job]` on the handler of a command class. |
+| ELJOB004 | Error | A command is enqueued with `IJobs.EnqueueAsync`, but its handler in the same compilation declares no `[Job]`, so no worker could run it. | Add `[Job("name")]` to the handler. |
+| ELJOB005 | Error | A handler declares `[Job]` together with `[Idempotent]` or with an authorization requirement. A job runs as an application call without a user, so the requirement would refuse every run and the idempotency key has no caller. | Remove the other attribute, or give the job a handler of its own. |
+| ELJOB006 | Error | A `[JobKey]` cannot be used: it is on a handler without `[Job]`, its scope is empty, holds `:` or starts with `elarion.`, or its member is not a non-nullable `string`, `Guid`, integral type or enum of the command. | Correct the scope or the member; a key of several values is a computed property of the command. |
+| ELJOB007 | Error | A handler declares `[Job(WhenWaiting = WhenWaiting.Merge)]`, but its command does not implement `IMergeableJob<TSelf>`. | Implement the static `Merge` on the command, or choose another `WhenWaiting`. |
+
+Two composed modules that declare jobs with one name or former name are found when the host starts: it refuses to
+start and names both.
 
 ## ELPIPE — Decorator pipelines
 

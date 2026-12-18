@@ -12,13 +12,4 @@ public interface IJobSchedulerInspector {
     /// Captures a point-in-time scheduler snapshot for dashboards, diagnostics, or health checks.
     /// </summary>
     SchedulerSnapshot GetSnapshot();
-
-    /// <summary>
-    /// Gets in-memory state for one runtime-scheduled logical job by stable job id.
-    /// </summary>
-    /// <returns>
-    /// The current state, or null when the id was never known, the process restarted, or a
-    /// terminal state aged out of retention.
-    /// </returns>
-    ScheduledJobState? GetJob(Guid jobId);
 }

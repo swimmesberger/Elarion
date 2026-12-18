@@ -1,11 +1,11 @@
 ---
 title: Scheduling
-description: Source-generated scheduled jobs share one in-memory scheduler with typed invocation, explicit policies, and OpenTelemetry instrumentation.
+description: Source-generated recurring jobs share one in-memory scheduler with typed invocation, explicit policies, and OpenTelemetry instrumentation.
 ---
 
-Scheduled jobs are in-memory background work owned by one host-local scheduler. They are intended for
-recurring application tasks and delayed one-off jobs where persistence, dashboards, distributed locks,
-and cross-process catch-up are **not** required.
+Scheduled jobs are recurring background work owned by one host-local, in-memory scheduler: application
+tasks on a fixed rate, a fixed delay or a cron expression, and work at process start. Work that is
+enqueued at runtime and must not get lost is a [durable job](/docs/capabilities/jobs).
 
 The scheduler uses source-generated descriptors and invocation delegates — there is no runtime
 assembly scanning, `Type` activation, or reflection-based method invocation. Every run executes
@@ -14,8 +14,8 @@ through an async DI scope, receives a cancellation token, is tracked during shut
 
 ## Implementation-neutral by design
 
-The source-generation surface is implementation-neutral. `[ScheduledJob]`,
-`IScheduledJob<TPayload>`, and the scheduler contracts live in `Elarion.Abstractions`; application
+The source-generation surface is implementation-neutral. `[ScheduledJob]` and the scheduler contracts
+live in `Elarion.Abstractions`; application
 assemblies reference `Elarion` (which bundles the generator), and the generated descriptors never
 choose the default in-memory scheduler. The runtime is a separate registration that consumes the generated
 descriptors: the in-memory one, `AddElarionScheduler(...)`, which the host's `builder.AddElarion(…)` registers when a
@@ -48,7 +48,6 @@ The runtime reads the `Scheduler` section:
   "Scheduler": {
     "Enabled": true,
     "MaxConcurrentExecutions": 8,
-    "MaxRetainedCompletedJobs": 1024,
     "MaxMisfireCatchUpRuns": 32
   }
 }
@@ -85,7 +84,7 @@ fails is logged and counted, and the others still commit.
 
 ## Operational characteristics
 
-- The scheduler runtime is **in-memory**. Queued runtime jobs and due recurring state are lost when
+- The scheduler runtime is **in-memory**. Due recurring state is lost when
   the process stops; recurring jobs re-derive their schedules at the next start. Cross-instance
   coordination of recurring jobs is an opt-in database backend (below).
 - Fixed-rate and cron schedules **skip missed in-process slots** instead of replaying a burst (tunable
@@ -94,7 +93,7 @@ fails is logged and counted, and the others still commit.
   when an earlier item is enqueued.
 - `TimeProvider` is used throughout, so tests can drive millisecond schedules deterministically with a
   fake clock. Production precision is bounded by OS timer resolution and host load.
-- Scheduling, enqueue, cancel, and execution all emit [telemetry](/docs/capabilities/telemetry).
+- Enqueueing an occurrence, cancelling a run and running a job all emit [telemetry](/docs/capabilities/telemetry).
 - A routine run is not news. Under the `Elarion.Scheduling` log category, a run's start and its successful
   completion (with its duration in milliseconds) log at `Debug`, the scheduler's own lifecycle (started with
   N descriptors, shutting down, stopped) at `Information`, a cancelled run or an occurrence skipped because an
@@ -103,9 +102,10 @@ fails is logged and counted, and the others still commit.
   category's level (`Logging:LogLevel:Elarion.Scheduling` = `Debug`).
 
 <Callout type="warn">
-  If you need durable queues or retry history that survives restarts, use dedicated job
-  infrastructure. Elarion's scheduler runtime is deliberately in-process and lightweight; what it
-  does offer for clusters is the recurring-job coordination below.
+  The scheduler runtime is deliberately in-process and lightweight: it keeps no queue and no retry
+  history that survives a restart. Work that must survive one is a
+  [durable job](/docs/capabilities/jobs); what the scheduler offers for clusters is the recurring-job
+  coordination below.
 </Callout>
 
 ## Running on more than one node
@@ -133,15 +133,13 @@ cluster-wide); **one-time** startup schedules are never coordinated (startup wor
 design). If a claim cannot be made — say the database is briefly unreachable — the node fails
 **closed** and skips the occurrence rather than risking a duplicate; the next occurrence retries.
 A claim-retention purge worker keeps the table small (`SchedulerClaimsOptions`, default 7 days).
-Runtime one-shot jobs (`IJobScheduler`) remain in-memory; durable one-shot scheduling is a planned
-follow-up phase of ADR-0025.
 
 ## In this section
 
 <Cards>
   <Card title="Schedules" href="/docs/capabilities/scheduling/schedules">FixedRate, FixedDelay, Cron, initial delay, and config placeholders.</Card>
   <Card title="Overlap & misfire" href="/docs/capabilities/scheduling/overlap-and-misfire">What happens when runs collide or fall behind.</Card>
-  <Card title="Runtime jobs" href="/docs/capabilities/scheduling/runtime-jobs">Typed one-off jobs scheduled at runtime with a payload.</Card>
+  <Card title="Durable jobs" href="/docs/capabilities/jobs">One-off work that runs later, survives a restart and is retried.</Card>
   <Card title="Inspection" href="/docs/capabilities/scheduling/inspection">Snapshots, next-due times, and cancellation.</Card>
   <Card title="Execution semantics & positioning" href="/docs/capabilities/scheduling/semantics">Where each kind of work runs, what survives restarts, and when to pick a dedicated job system.</Card>
   <Card title="Multi-node coordination" href="/docs/capabilities/scheduling/multi-node">How recurring jobs execute exactly once across a cluster, and why it matters.</Card>

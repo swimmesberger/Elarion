@@ -7,7 +7,7 @@ namespace Elarion.Abstractions.Scheduling;
 /// A misfire happens when the scheduler observes a fixed-rate or cron occurrence so late that
 /// one or more later occurrences would also already be due. This can happen after a long host
 /// pause, debugger break, clock jump, or saturated scheduler. Misfire policy does not apply to
-/// <see cref="ScheduledJobScheduleKind.FixedDelay"/> jobs or runtime one-off jobs.
+/// <see cref="ScheduledJobScheduleKind.FixedDelay"/> jobs or one-time startup schedules.
 /// </remarks>
 public enum ScheduledJobMisfirePolicy {
     /// <summary>

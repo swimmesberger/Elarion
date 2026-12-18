@@ -286,6 +286,42 @@ The tier's statements are parameterised, so equal text means equal statement. St
 are not seen. Another tool can listen too: `SqlCommandListeners.Add(listener)` in `Elarion.Sql` tells an
 `ISqlCommandListener` about every command the tier creates, at the cost of one field read while none listens.
 
+## Durable jobs
+
+`host.Jobs` lists the [durable jobs](/docs/capabilities/jobs) the host under test enqueued and runs the due ones on
+the calling test, so a test neither starts a worker nor waits for one:
+
+```csharp
+await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IHandlerSender>()
+    .SendAsync(new PlaceOrder.Command("book"), ct).AsTask());
+
+var mails = await host.Jobs.EnqueuedAsync<SendConfirmation.Command>();
+mails.Should().ContainSingle(job => job.Command.Title == "book");
+
+var runs = await host.Jobs.RunDueAsync();
+runs.Should().OnlyContain(run => run.Succeeded);
+```
+
+- Turn the host's own worker off (`Elarion:Jobs:RunWorker` set to `false`). With the worker on, `RunDueAsync` throws,
+  because the worker would race the test for the jobs.
+- `EnqueuedAsync<TCommand>()` lists the committed jobs of a command, oldest first, whatever their state, each with its
+  command read back as the worker would dispatch it.
+- `RunDueAsync()` runs the due jobs one at a time until none is due, through the worker's own claim, scope, tenant,
+  pipeline and end, and returns every attempt. A handler's failure does not throw: it is an attempt with an `Error`,
+  and its job waits for a retry or ended as failed by its retry rules.
+- Due is by the host's `TimeProvider`. A test that moves that clock makes a delayed job or a retry due.
+- Pass the test's cancellation token to `RunDueAsync`: cancelling it stops a running handler, so a handler that hangs
+  ends with the test's timeout.
+- After 1,000 runs with a job still due, `RunDueAsync` throws and names the job, such as one that enqueues itself
+  again whenever it runs. `RunDueAsync(maxRuns)` sets another limit.
+
+Both calls see what committed. A job enqueued in a test scope is in the scope's transaction, which no worker sees:
+list it with `scope.Jobs.EnqueuedAsync<TCommand>()`. To run it, let the test commit (`RunInScopeAsync`, or an HTTP
+request) and call `RunDueAsync`, which commits too, so reset before the next test.
+
+Under a [store per tenant](#a-store-per-tenant), `JobsIn(tenant)` of the tenant-store fixture gives the same two
+calls for one tenant's store.
+
 ## Concurrent commands
 
 `ConcurrentCalls` (`Elarion.Testing`) sends a command many times at once and returns every result, so "one succeeds,

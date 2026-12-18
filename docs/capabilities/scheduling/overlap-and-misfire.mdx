@@ -58,6 +58,6 @@ completion.
 | `CatchUp` | Run missed occurrences in due-time order, respecting normal overlap/concurrency rules. Bounded by `Scheduler:MaxMisfireCatchUpRuns`; after the cap, the scheduler coalesces to the next future occurrence. |
 
 <Callout type="info">
-  Runtime one-off jobs scheduled through `IJobScheduler` do not use recurring misfire policy. A
-  one-off job with a due time in the past runs as soon as scheduler capacity is available.
+  Misfire policy is for recurring jobs. One-off work is a [durable job](/docs/capabilities/jobs): one whose due
+  time has passed runs as soon as a worker has room for it.
 </Callout>

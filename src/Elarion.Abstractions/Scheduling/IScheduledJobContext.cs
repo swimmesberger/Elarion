@@ -4,10 +4,8 @@ namespace Elarion.Abstractions.Scheduling;
 /// Carries metadata and cooperative cancellation control for a single scheduled job execution.
 /// </summary>
 /// <remarks>
-/// A new context is created for every scheduler run attempt. In scheduler-deferred retry,
-/// each retry attempt receives a new <see cref="RunId"/> and context. The concrete context
-/// implementation is owned by the scheduler runtime, so scheduler-specific state does not leak
-/// into the public job-authoring API.
+/// A new context is created for every occurrence. The concrete context implementation is owned by the
+/// scheduler runtime, so scheduler-specific state does not leak into the public job-authoring API.
 /// </remarks>
 public interface IScheduledJobContext {
     /// <summary>The unique run identifier for this occurrence.</summary>
@@ -30,9 +28,6 @@ public interface IScheduledJobContext {
     /// serialization, host pauses, or clock changes.
     /// </remarks>
     TimeSpan SchedulingLag { get; }
-
-    /// <summary>True when this occurrence was created dynamically through <see cref="IJobScheduler"/>.</summary>
-    bool IsRuntimeScheduled { get; }
 
     /// <summary>
     /// Requests cooperative cancellation for this run.

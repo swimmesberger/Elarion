@@ -65,7 +65,6 @@ Read by the scheduler, which `builder.AddElarion(…)` registers when a composed
   "Scheduler": {
     "Enabled": true,
     "MaxConcurrentExecutions": 8,
-    "MaxRetainedCompletedJobs": 1024,
     "MaxMisfireCatchUpRuns": 32
   }
 }
@@ -73,12 +72,47 @@ Read by the scheduler, which `builder.AddElarion(…)` registers when a composed
 
 | Key | Default | Effect |
 | --- | --- | --- |
-| `Scheduler:Enabled` | `true` | Master switch for the in-memory scheduler. When `false`, descriptor-declared jobs are not enqueued and the runtime `IJobScheduler` enqueue/schedule APIs throw `InvalidOperationException` (a disabled instance never drains its queue). |
+| `Scheduler:Enabled` | `true` | Master switch for the in-memory scheduler. When `false`, no recurring or startup job runs in this process. |
 | `Scheduler:MaxConcurrentExecutions` | `Environment.ProcessorCount` (at least 1) | Global cap on concurrent job executions. |
-| `Scheduler:MaxRetainedCompletedJobs` | `1024` | How many terminal job states are kept in memory. |
 | `Scheduler:MaxMisfireCatchUpRuns` | `32` | Upper bound on catch-up runs for the `CatchUp` misfire policy. |
 
 See [Scheduling](/docs/capabilities/scheduling).
+
+## Durable jobs
+
+Read by the job store and its worker (`Elarion.Jobs`), which `builder.AddElarion(…)` registers for a host with a SQL
+database. The worker reads the section again at every claim, so a changed limit applies without a restart;
+`RunWorker` is read once, when the host starts.
+
+```json
+{
+  "Elarion": {
+    "Jobs": {
+      "MaxConcurrentJobs": 4,
+      "Queues": {
+        "deploy": { "PerNode": 1, "AcrossNodes": 2 }
+      }
+    }
+  }
+}
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `Elarion:Jobs:RunWorker` | `true` | Whether this node runs jobs. A node with `false` still enqueues, follows, cancels and retries them. |
+| `Elarion:Jobs:MaxConcurrentJobs` | `10` | How many jobs this node runs at once, across its queues. |
+| `Elarion:Jobs:PollingInterval` | `00:00:01` | How long the worker waits between claims when nothing woke it. A job enqueued on this node wakes it after the commit; one enqueued on another node waits up to this long. |
+| `Elarion:Jobs:SucceededRetention` | `7.00:00:00` | How long a job that succeeded, was cancelled or was superseded is kept. |
+| `Elarion:Jobs:FailedRetention` | `90.00:00:00` | How long a job that failed or was interrupted is kept. |
+| `Elarion:Jobs:ShutdownGrace` | `00:00:10` | How long a shutdown waits for the running jobs before it cancels their tokens. |
+| `Elarion:Jobs:Queues:{name}:PerNode` | none | How many jobs of the queue one node runs at once. |
+| `Elarion:Jobs:Queues:{name}:AcrossNodes` | none | How many jobs of the queue run at once across all nodes. |
+
+Time spans are written as `TimeSpan` text and must be positive; counts are positive integers. A value that cannot be
+read stops the host and names the key. To set the options in code, call `AddElarionJobs(configuration, options => …)`
+before `AddElarion`; the configuration section is read on top of it.
+
+See [Durable jobs](/docs/capabilities/jobs).
 
 ## Scheduled job placeholders
 

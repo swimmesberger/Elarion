@@ -7,8 +7,7 @@ namespace Elarion.Abstractions.Scheduling;
 /// Placement is a compile-time property of the job, declared on <see cref="ScheduledJobAttribute.Placement"/>.
 /// It only changes behavior when a cross-instance <see cref="IScheduledOccurrenceCoordinator"/> is registered
 /// (see <c>docs/decisions/0025-distributed-scheduler-coordination.md</c>); on a single node both values behave
-/// identically. One-time startup schedules and runtime one-off jobs always execute locally regardless of this
-/// value.
+/// identically. One-time startup schedules always execute locally regardless of this value.
 /// </remarks>
 public enum JobPlacement {
     /// <summary>

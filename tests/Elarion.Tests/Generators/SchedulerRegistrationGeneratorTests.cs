@@ -54,6 +54,18 @@ public sealed class SchedulerRegistrationGeneratorTests {
     }
 
     [Fact]
+    public void Spec0068_FR050_ScheduledJob_MarksMethodsOnly() {
+        // A one-off job is a [Job] command handler now (spec 0068): [ScheduledJob] on a class is a compile error
+        // (CS0592), not a type the generator registers.
+        var usage = typeof(Elarion.Abstractions.Scheduling.ScheduledJobAttribute)
+            .GetCustomAttributes(typeof(AttributeUsageAttribute), false)
+            .Cast<AttributeUsageAttribute>()
+            .Single();
+
+        usage.ValidOn.Should().Be(AttributeTargets.Method);
+    }
+
+    [Fact]
     public void GenerateScheduledJobs_EveryNodePlacement_EmitsPlacement() {
         var source = CreateSource(
             """
@@ -218,36 +230,6 @@ public sealed class SchedulerRegistrationGeneratorTests {
         generatedSource.Should().Contain("ScheduledJobSchedule.FixedRate(\"1d\", null, true)");
         generatedSource.Should()
             .Contain("MisfirePolicy = global::Elarion.Abstractions.Scheduling.ScheduledJobMisfirePolicy.FireOnce");
-    }
-
-    [Fact]
-    public void GenerateScheduledJobs_RuntimeJob_EmitsTypedPayloadDescriptor() {
-        var source = CreateSource(
-            """
-            namespace Sample.Jobs {
-                public sealed record SendMailPayload {
-                    public required string Subject { get; init; }
-                }
-
-                [Elarion.Abstractions.Scheduling.ScheduledJob("mail.send")]
-                public sealed class SendMailJob : Elarion.Abstractions.Scheduling.IScheduledJob<SendMailPayload> {
-                    public System.Threading.Tasks.ValueTask ExecuteAsync(
-                        SendMailPayload payload,
-                        Elarion.Abstractions.Scheduling.IScheduledJobContext context,
-                        System.Threading.CancellationToken ct) =>
-                        System.Threading.Tasks.ValueTask.CompletedTask;
-                }
-            }
-            """);
-
-        var result = Generate(source);
-        var generatedSource = AllGenerated(result);
-
-        generatedSource.Should().Contain("services.TryAddScoped<global::Sample.Jobs.SendMailJob>();");
-        generatedSource.Should().Contain("JobType = typeof(global::Sample.Jobs.SendMailJob)");
-        generatedSource.Should().Contain("PayloadType = typeof(global::Sample.Jobs.SendMailPayload)");
-        generatedSource.Should().Contain("var typedPayload = (global::Sample.Jobs.SendMailPayload)payload!;");
-        generatedSource.Should().Contain("job.ExecuteAsync(typedPayload, context, ct)");
     }
 
     [Fact]
@@ -482,28 +464,6 @@ public sealed class SchedulerRegistrationGeneratorTests {
     }
 
     [Fact]
-    public void GenerateScheduledJobs_GenericRuntimeJob_EmitsDiagnostic() {
-        var source = CreateSource(
-            """
-            namespace Sample.Jobs {
-                [Elarion.Abstractions.Scheduling.ScheduledJob("generic")]
-                public sealed class GenericJob<T> : Elarion.Abstractions.Scheduling.IScheduledJob<T> {
-                    public System.Threading.Tasks.ValueTask ExecuteAsync(
-                        T payload,
-                        Elarion.Abstractions.Scheduling.IScheduledJobContext context,
-                        System.Threading.CancellationToken ct) =>
-                        System.Threading.Tasks.ValueTask.CompletedTask;
-                }
-            }
-            """);
-
-        var result = Generate(source, false, ["ELSG005"]);
-
-        result.Diagnostics.Any(d => d.Id == "ELSG005" && d.Severity == DiagnosticSeverity.Error)
-            .Should().BeTrue();
-    }
-
-    [Fact]
     public void GenerateScheduledJobs_DuplicateNames_EmitsDiagnostic() {
         var source = CreateSource(
             """
@@ -595,7 +555,7 @@ public sealed class SchedulerRegistrationGeneratorTests {
                          EveryNode
                      }
 
-                     [System.AttributeUsage(System.AttributeTargets.Method | System.AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
+                     [System.AttributeUsage(System.AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
                      public sealed class ScheduledJobAttribute : System.Attribute {
                          public ScheduledJobAttribute(string name) {
                              Name = name;
@@ -622,24 +582,14 @@ public sealed class SchedulerRegistrationGeneratorTests {
                          public required string Name { get; init; }
                      }
 
-                     public interface IScheduledJob<in TPayload> {
-                         System.Threading.Tasks.ValueTask ExecuteAsync(
-                             TPayload payload,
-                             IScheduledJobContext context,
-                             System.Threading.CancellationToken ct);
-                     }
-
                      public delegate System.Threading.Tasks.ValueTask ScheduledJobInvokeDelegate(
                          System.IServiceProvider serviceProvider,
-                         object? payload,
                          IScheduledJobContext context,
                          System.Threading.CancellationToken ct);
 
                      public sealed record ScheduledJobDescriptor {
                          public required string Name { get; init; }
-                         public System.Type? JobType { get; init; }
-                         public System.Type? PayloadType { get; init; }
-                         public ScheduledJobSchedule? Schedule { get; init; }
+                         public required ScheduledJobSchedule Schedule { get; init; }
                          public string? Group { get; init; }
                          public ScheduledJobOverlap Overlap { get; init; } = ScheduledJobOverlap.Skip;
                          public ScheduledJobMisfirePolicy MisfirePolicy { get; init; } = ScheduledJobMisfirePolicy.FireOnce;

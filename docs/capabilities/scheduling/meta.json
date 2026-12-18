@@ -3,7 +3,6 @@
   "pages": [
     "schedules",
     "overlap-and-misfire",
-    "runtime-jobs",
     "inspection",
     "semantics",
     "multi-node"

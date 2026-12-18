@@ -374,16 +374,57 @@ See [HTTP endpoints](/docs/capabilities/transports/http-endpoints).
 
 See [Modules](/docs/concepts/modules#declaring-the-hooks-outside-the-module-moduleendpoints) and [ADR-0040](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0040-host-declared-module-endpoints.md).
 
+## Durable jobs
+
+### `[Job]`
+
+- **Package:** `Elarion.Abstractions` (Jobs) · **Applies to:** class (single, not inherited)
+- **Triggers:** makes the command of this handler a durable job: `IJobs.EnqueueAsync` stores the command in the
+  caller's unit of work, and a worker of any node runs it later through the handler's whole pipeline. The handler
+  needs neither `[Handler]` nor a route, and may have both. Running the job needs the package `Elarion.Jobs` and a SQL
+  database in the host.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | `string` (ctor) → `Name` | required | The job's stable name, which the store keeps with every job: segments of letters, digits, `_` and `-`, each starting with a letter, separated by dots; at most 128 characters. |
+| `Aliases` | `string[]` (init) | none | The names the job had before. A job stored under one of them runs with this handler. |
+| `Queue` | `string` (init) | `"default"` | The queue the job waits in; its limits are configuration (`Elarion:Jobs:Queues`). |
+| `Retry` | `string?` (init) | `null` | The name of a `[ResiliencePolicy]` whose attempts, delays and timeout the retries follow. Without one: ten attempts, ten seconds apart at first, doubling up to an hour, randomized. |
+| `WhenWaiting` | `WhenWaiting` (init) | `Add` | What an enqueue does when a job of the same tenant, name and key already waits. |
+| `OnInterrupted` | `OnInterrupted` (init) | `Retry` | What happens to a run that a dead process or a shutdown cut off. |
+
+**`WhenWaiting`:** `Add`, `Keep`, `Replace`, `Merge` (the command implements `IMergeableJob<TSelf>`).
+
+**`OnInterrupted`:** `Retry` (the job waits again, and ends as interrupted after its process died three times), `Fail`
+(the job ends as interrupted and runs again only through `IJobs.RetryAsync`).
+
+- Not together with `[Idempotent]` or an authorization requirement (`ELJOB005`). Diagnostics: `ELJOB001` to `ELJOB007`.
+
+See [Durable jobs](/docs/capabilities/jobs).
+
+### `[JobKey]`
+
+- **Package:** `Elarion.Abstractions` (Jobs) · **Applies to:** class (single, not inherited)
+- **Triggers:** names what a job works on: `[JobKey(scope, member)]`. No two running jobs share a key, on any node and
+  across every job that names the same scope; a job whose key is taken waits until the running one ended. The key also
+  takes part in `WhenWaiting`, which compares it per tenant.
+  - **scope** (`string`): what is worked on; not empty, without `:`, not starting with `elarion.`.
+  - **member** (`string?`): the command's member whose value is the key, written with `nameof`; none for one constant
+    key. A `string`, `Guid`, integral type or enum, not nullable.
+- Only on a `[Job]` handler; anything else is `ELJOB006`.
+
+See [One job per key](/docs/capabilities/jobs#one-job-per-key).
+
 ## Scheduling
 
 ### `[ScheduledJob]`
 
-- **Package:** `Elarion.Abstractions` · **Applies to:** method | class
-- **Triggers:** marks a method as a compile-time scheduled job or a class as a runtime-schedulable job type. Methods must declare exactly one of `FixedRate`, `FixedDelay`, or `Cron`; runtime-schedulable classes may declare at most one. String values accept `${Config:Key}` and `${Config:Key:-default}` placeholders re-resolved per occurrence.
+- **Package:** `Elarion.Abstractions` · **Applies to:** method
+- **Triggers:** marks a method as a recurring or one-time startup job. It must declare exactly one of `FixedRate`, `FixedDelay`, or `Cron`, or only `InitialDelay` for a one-time startup job. Work that a request leaves behind is a durable job instead ([`[Job]`](#job)). String values accept `${Config:Key}` and `${Config:Key:-default}` placeholders re-resolved per occurrence.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `name` | `string` (ctor) → `Name` | required | Stable unique job name used in logs, telemetry, and runtime scheduling. |
+| `name` | `string` (ctor) → `Name` | required | Stable unique job name used in logs and telemetry. |
 | `FixedRate` | `string?` (init) | `null` | Grid-aligned interval between due times regardless of run duration. Accepts `TimeSpan` text or suffixes (`50ms`, `30s`, `15m`, `6h`, `1d`). |
 | `FixedDelay` | `string?` (init) | `null` | Delay between completion of one run and start of the next (polling-loop style). Same duration format; misfire policy does not apply. |
 | `Cron` | `string?` (init) | `null` | Cron expression with 5 (minute-level) or 6 (second-level) fields, evaluated in `TimeZone`. `"-"` disables the schedule. |
@@ -493,7 +534,7 @@ See [Caching](/docs/capabilities/caching).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `name` | `string` (ctor) → `Name` | required | Stable policy name used by `[Resilient]` and `ScheduledJobOptions.ResiliencePolicy`. |
+| `name` | `string` (ctor) → `Name` | required | Stable policy name used by `[Resilient]` and by `[Job(Retry = …)]`. |
 | `MaxRetryAttempts` | `int` (init) | `3` | Maximum retry attempts after the original attempt (`0` = no retries; `3` = up to four total). Supplying this or another retry property enables retry generation. |
 | `Delay` | `string` (init) | `"2s"` | Base delay before a retry, e.g. `200ms`, `2s`, `5m`, or `TimeSpan` text. May be changed by `Backoff`, capped by `MaxDelay`, randomized by `UseJitter`. |
 | `Backoff` | `ResilienceBackoffType` (init) | `Constant` | How retry delays grow between attempts. |
@@ -506,7 +547,7 @@ See [Caching](/docs/capabilities/caching).
 ### `[Resilient]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class | method
-- **Triggers:** applies a named resilience policy to a generated handler or scheduled-job invocation. On handlers and compile-time jobs the policy executes inline around the current invocation; runtime scheduled jobs can alternatively use `ScheduledJobOptions` for scheduler-deferred retry.
+- **Triggers:** applies a named resilience policy to a generated handler or scheduled-job invocation. The policy executes inline around the current invocation. A durable job names its policy with `[Job(Retry = …)]` instead, and its retries are later runs of the stored job.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -514,7 +555,7 @@ See [Caching](/docs/capabilities/caching).
 
 <Callout type="warn">
   **Runtime:** the resilience runner was extracted out of Elarion core ([ADR-0017](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0017-dependency-light-core.md)). `[Resilient]`
-  handlers and scheduler-deferred retries now **require** the `Elarion.Resilience` package: referencing it is enough,
+  handlers and scheduled jobs **require** the `Elarion.Resilience` package: referencing it is enough,
   because `builder.AddElarion(…)` registers the Microsoft/Polly-backed `IResiliencePipelineRunner` and the generated
   policies when a composed handler is `[Resilient]`. Without it the host refuses to start.
 </Callout>

@@ -155,8 +155,8 @@ cd ../..
 The **host** project references the ASP.NET Core integration, which serves the operations, and the MCP server. It also
 references `Elarion` directly so the bundled generator runs in the host (it emits the module bootstrapper and the
 `AddElarion` entry); the opt-in resilience and handler-caching runtimes, which the host registers because the modules
-use them; the PostgreSQL provider, which brings the migration plan; and the integration-event outbox and the audit
-trail, which write on the same SQL session as the handlers.
+use them; the PostgreSQL provider, which brings the migration plan; and the integration-event outbox, the store of
+durable jobs and the audit trail, which write on the same SQL session as the handlers.
 
 ```bash
 cd src/Billing.Api
@@ -167,6 +167,7 @@ dotnet add package Elarion.Resilience
 dotnet add package Elarion.Caching
 dotnet add package Elarion.Sql.PostgreSql
 dotnet add package Elarion.Messaging.Outbox
+dotnet add package Elarion.Jobs
 dotnet add package Elarion.Auditing.PostgreSql
 cd ../..
 ```

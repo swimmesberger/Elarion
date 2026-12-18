@@ -375,8 +375,10 @@ public sealed class RenderInvoiceDocuments(AppDbContext db, InvoiceDocuments doc
 <Callout type="warn">
   After-commit work is **best-effort and in-process**. It runs once, on the node that handled the request, and is lost
   if the process stops between the commit and the work. Anything that must happen — a mail that must go out, a document
-  that must exist — is written in the transaction as durable work: an [integration event through the
-  outbox](/docs/capabilities/events/backends) or a [leased-work](/docs/capabilities/scheduling) item. The two combine:
+  that must exist — is written in the transaction as durable work: a [durable job](/docs/capabilities/jobs), an
+  [integration event through the outbox](/docs/capabilities/events/backends) or a
+  [leased-work](/docs/capabilities/scheduling) item;
+  [Job, event or after-commit work](/docs/capabilities/jobs#job-event-or-after-commit-work) says which. The two combine:
   write the durable record in the transaction and enqueue an after-commit attempt that does it at once; the durable
   worker finds it done, or does it after a crash.
 </Callout>

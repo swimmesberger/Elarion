@@ -109,6 +109,12 @@ When in doubt: if the side effect should be undone when the command rolls back, 
 if it should be retried until it succeeds *after* the command is durably committed, it is an
 **integration** event.
 
+An integration event announces a **fact**, to consumers the publisher does not know. When the code knows the one piece
+of work it wants done ("send this mail", "run this export"), or the work needs a delay, a key, a limit or a way to
+follow and cancel it, enqueue a [durable job](/docs/capabilities/jobs) instead;
+[Job, event or after-commit work](/docs/capabilities/jobs#job-event-or-after-commit-work) compares the two with
+examples.
+
 A third audience sits past both planes: the **browser**. When a committed fact should nudge connected UIs
 to refresh, project the integration event onto a [client event](/docs/capabilities/events/client-events) —
 an at-most-once hint carrying ids/refs, pushed over Server-Sent Events, with the client converging by

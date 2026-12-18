@@ -13,8 +13,7 @@ namespace Elarion.Abstractions.Resilience;
 [AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
 public sealed class ResiliencePolicyAttribute(string name) : Attribute {
     /// <summary>
-    /// Stable policy name used by <see cref="ResilientAttribute"/> and
-    /// <see cref="Elarion.Abstractions.Scheduling.ScheduledJobOptions.ResiliencePolicy"/>.
+    /// Stable policy name used by <see cref="ResilientAttribute"/> and <see cref="Jobs.JobAttribute.Retry"/>.
     /// </summary>
     public string Name { get; } = name;
 

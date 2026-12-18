@@ -13,6 +13,7 @@
     "caching",
     "resilience",
     "feature-flags",
+    "jobs",
     "scheduling",
     "events",
     "coordination",

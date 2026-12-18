@@ -1,11 +1,13 @@
 namespace Elarion.Abstractions.Scheduling;
 
 /// <summary>
-/// Marks a method as a compile-time scheduled job or a class as a runtime-schedulable job type.
+/// Marks a method as a recurring or one-time startup job.
 /// </summary>
 /// <remarks>
 /// Methods must declare exactly one of <see cref="FixedRate"/>, <see cref="FixedDelay"/>, or
-/// <see cref="Cron"/>; runtime-schedulable classes may declare at most one. All string values
+/// <see cref="Cron"/>, or only <see cref="InitialDelay"/> for a one-time startup job. Work that a
+/// request leaves behind is a durable job instead: a command handler marked
+/// <see cref="Jobs.JobAttribute"/> and enqueued through <see cref="Jobs.IJobs"/>. All string values
 /// also accept <c>${Config:Key}</c> and <c>${Config:Key:-default}</c> placeholders, which are
 /// re-resolved against configuration for every occurrence:
 /// <code>
@@ -13,9 +15,9 @@ namespace Elarion.Abstractions.Scheduling;
 /// [ScheduledJob("mailbox.poll", FixedDelay = "${Mailbox:PollingInterval:-15m}", Enabled = "${Mailbox:Enabled:-false}")]
 /// </code>
 /// </remarks>
-[AttributeUsage(AttributeTargets.Method | AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
 public sealed class ScheduledJobAttribute(string name) : Attribute {
-    /// <summary>The stable unique job name used in logs, telemetry, and runtime scheduling.</summary>
+    /// <summary>The stable unique job name used in logs and telemetry.</summary>
     public string Name { get; } = name;
 
     /// <summary>

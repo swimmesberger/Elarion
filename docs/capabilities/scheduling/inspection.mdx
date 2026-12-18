@@ -1,10 +1,10 @@
 ---
 title: Inspection
-description: Read scheduler state through IJobSchedulerInspector — snapshots, next-due times, and per-job status.
+description: Read scheduler state through IJobSchedulerInspector — the declared jobs, their next due times, the queued and running occurrences, and each job's last outcome.
 ---
 
 The scheduler exposes lightweight, read-only state through `IJobSchedulerInspector`. This is enough
-to build an admin dashboard or a job-status endpoint without a separate trigger API.
+to build an admin dashboard for recurring jobs without a separate trigger API.
 
 ## Snapshots
 
@@ -14,37 +14,32 @@ var activeRuns = snapshot.ActiveRuns;
 var nextDue = snapshot.Jobs
     .Single(job => job.Name == "reports.daily")
     .NextDueTimeUtc;
-
-var job = schedulerInspector.GetJob(handle.JobId);
 ```
+
+| Member | What it holds |
+| --- | --- |
+| `Jobs` | Every declared job with its schedule kind, overlap and misfire policy, and `NextDueTimeUtc`. |
+| `QueuedRuns` | Occurrences that are due and have not started. |
+| `ActiveRuns` | Occurrences that are running. |
+| `RecentOutcomes` | The last outcome of each job: when it was due, started and ended, its status and its message. |
 
 `NextDueTimeUtc` is the next queued due time known to the running in-memory scheduler — enough to show
-the next fire time for enabled recurring jobs. Runtime jobs with deferred retry expose their next
-retry due time through `ScheduledJobState.NextAttemptDueTimeUtc`.
+the next fire time for enabled recurring jobs.
 
-## Per-job status
+## Cancelling a run
 
-A status handler can inspect the logical job and surface it to a caller:
+A queued or running occurrence is cancelled by its `RunId`, taken from the snapshot:
 
 ```csharp
-var state = schedulerInspector.GetJob(jobId);
-if (state is null) {
-    return AppError.NotFound("Job state is no longer available.");
-}
-
-return new JobStatusResponse(
-    state.Status,
-    state.Attempt,
-    state.MaxAttempts,
-    state.NextAttemptDueTimeUtc,
-    state.LastError);
+var run = snapshot.ActiveRuns.Single(run => run.JobName == "reports.daily");
+var cancelled = await scheduler.CancelRunAsync(run.RunId, ct);
 ```
 
-<Callout type="warn">
-  Job state is in-memory. A missing state can mean the id was never known, the process restarted, or
-  a terminal state aged out beyond `Scheduler:MaxRetainedCompletedJobs`. Use durable infrastructure if
-  status history must survive restarts.
-</Callout>
+A queued occurrence does not start, and the job's next occurrence is scheduled as usual. A running one gets its
+cancellation token cancelled and ends when the job observes it.
 
-Terminal states are `Succeeded`, `Failed`, `Cancelled`, or `Skipped`, retained in memory up to
-`Scheduler:MaxRetainedCompletedJobs`.
+<Callout type="warn">
+  The snapshot is in-memory and describes this process only. It is gone after a restart, and another node has its
+  own. One-off work that must be followed, cancelled and retried by id is a
+  [durable job](/docs/capabilities/jobs#following-cancelling-and-retrying), whose state is a row in the database.
+</Callout>

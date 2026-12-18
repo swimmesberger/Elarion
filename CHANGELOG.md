@@ -9,6 +9,31 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Durable jobs: a command handler that runs later and does not get lost** (`Elarion.Jobs`, `Elarion.Abstractions`,
+  `Elarion`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0221, spec 0068). `[Job("invoices.sendEmail")]` on the
+  handler of a command makes the command enqueueable. `IJobs.EnqueueAsync` stores it in the application's own
+  PostgreSQL or SQLite database, in the caller's transaction, so the job exists exactly when the caller's data does; a
+  worker in every process runs it through the handler's whole pipeline, in the tenant and under the trace that
+  enqueued it. A host with a SQL database that references `Elarion.Jobs` gets the store and the worker from
+  `builder.AddElarion(…)`; the tables are the migration stream `Elarion.Jobs`.
+  - **Once or at least once:** a job that runs in the command transaction is marked done in that transaction, so its
+    database work takes effect exactly once; a `[NoTransaction]` job runs at least once, with the same
+    `IJobContext.JobId` in every attempt.
+  - **Keys and waiting jobs:** `[JobKey(scope, member)]` runs one job per key at a time, on any node.
+    `WhenWaiting.Keep`, `Replace` and `Merge` (with `IMergeableJob<TSelf>`) leave one waiting job per tenant, name and
+    key.
+  - **Failures:** ten attempts with growing delays, or the attempts, delays and timeout of the resilience policy that
+    `[Job(Retry = …)]` names; `JobError.RetryAfter(delay)` lets the handler set the next attempt. A job of a dead
+    process is taken over within two minutes; `OnInterrupted.Fail` ends such a job as interrupted instead.
+  - **Following:** `IJobs.GetAsync`, `CancelAsync` and `RetryAsync`. Called in a tenant, they find only that tenant's
+    jobs.
+  - **Operating:** queues with a limit per node and across nodes (`Elarion:Jobs:Queues`), retention of ended jobs, a
+    span per attempt and the metrics `elarion.jobs.*` of the source and meter `Elarion.Jobs`.
+  - **Testing:** `host.Jobs.EnqueuedAsync<TCommand>()` and `host.Jobs.RunDueAsync()` list the enqueued jobs and run
+    the due ones on the test, with the test's clock.
+
+  New diagnostics: `ELJOB001` to `ELJOB007`. See
+  [Durable jobs](https://elarion.wimmesberger.dev/docs/capabilities/jobs).
 - **A sealed audit trail: a change to the audit table shows** (`Elarion.Auditing.PostgreSql`, `Elarion.Abstractions`,
   ADR-0229, spec 0072). `AddElarionAuditSealing(seals => seals.SignWith(keyId, key))` starts a worker that gathers the
   records written since the last seal into an audit seal, every minute by default: the count and a SHA-256 digest of
@@ -1790,6 +1815,26 @@ minor releases may include breaking changes.
   [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
 
 ### Removed
+- **BREAKING: one-off jobs of the in-memory scheduler** (`Elarion.Abstractions`, `Elarion`, spec 0068 FR-050,
+  ADR-0221): `IJobScheduler.EnqueueAsync`, `ScheduleAsync` and `CancelJobAsync`, `IScheduledJob<TPayload>`,
+  `ScheduledJobOptions`, `ScheduledJobResilienceMode` (deferred retry), `ScheduledJobRunHandle`, `ScheduledJobState`,
+  `ScheduledJobLifecycleStatus`, `IJobSchedulerInspector.GetJob`, `IScheduledJobContext.IsRuntimeScheduled`, the
+  setting `Scheduler:MaxRetainedCompletedJobs` and the diagnostics `ELSG005` and `ELSG006`. Such a job lived in memory
+  and was lost with the process. It becomes a [durable job](docs/capabilities/jobs.mdx) in two steps: the payload
+  becomes a command (`public sealed record Command(Guid InvoiceId) : ICommand`), and the job class becomes its handler
+  with `[Job("name")]`, where `ExecuteAsync(payload, context, ct)` turns into `HandleAsync(command, ct)` and answers a
+  `Result`. The caller replaces `scheduler.EnqueueAsync<TJob, TPayload>(payload, options, ct)` with
+  `jobs.EnqueueAsync(command, ct)`, inside its handler and without `IAfterCommit`, since the job commits with the
+  caller's writes. A resilience policy that was passed in `ScheduledJobOptions` goes to `[Job(Retry = …)]`, a delay to
+  `JobOptions.Delay` or `DueAt`, and `GetJob` and `CancelJobAsync` to `IJobs.GetAsync` and `CancelAsync`. Recurring and
+  startup jobs (`[ScheduledJob]` on a method), `CancelRunAsync` and `GetSnapshot` stay. With the removal:
+  `[ScheduledJob]` applies to methods only; `ScheduledJobDescriptor.Schedule` is required and `JobType`, `PayloadType`
+  and `SupportsRuntimeScheduling` are gone; `ScheduledJobInvokeDelegate` has no payload parameter;
+  `ScheduledJobDescriptorInfo.ScheduleKind` is required; `IsRuntimeScheduled` and `SupportsRuntimeScheduling` left the
+  snapshot records; `InMemoryScheduler` takes no `IResiliencePolicyCatalog`; `AddElarionScheduler` no longer registers
+  the policy catalog, which `AddElarionResilience` does; and the scheduler's spans lost the tags `scheduler.job.id`,
+  `scheduler.job.attempt`, `scheduler.job.max_attempts`, `scheduler.job.runtime_scheduled` and
+  `scheduler.correlation_id`.
 - **BREAKING: JSON-RPC over HTTP** (`Elarion.AspNetCore`, `Elarion.JsonRpc`, ADR-0161): `MapElarionJsonRpc`,
   `AddElarionJsonRpc`, `JsonRpcOptions`, the batch, `MaxBatchSize`, `IBatchExecutionStrategy`, the key at
   `params._meta.idempotencyKey` on HTTP, and the client's `batch`. A caller of `POST /rpc` moves to

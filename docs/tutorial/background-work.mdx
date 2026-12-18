@@ -1,11 +1,11 @@
 ---
 title: Background work
-description: Build the Invoicing module — send invoice emails through a resilient retrying job, observe its status, and chase overdue invoices on a nightly cron.
+description: Build the Invoicing module — send invoice emails through a durable job that retries, observe its status, and chase overdue invoices on a nightly cron.
 ---
 
 Creating an invoice should return instantly; actually delivering the email — over flaky SMTP — should
-happen in the background and survive a transient failure. That is exactly what
-[scheduling](/docs/capabilities/scheduling) and [resilience](/docs/capabilities/resilience) are for. This page builds the
+happen in the background and survive a transient failure and a restart. That is exactly what
+[durable jobs](/docs/capabilities/jobs) and [resilience](/docs/capabilities/resilience) are for. This page builds the
 Invoicing module around that flow, announces each creation as a durable
 [integration event](/docs/capabilities/events) delivered after commit, and adds a nightly cron job that flags
 overdue invoices.
@@ -94,69 +94,66 @@ method the host calls. You will reference both below.
 
 <Step>
 
-### Write the resilient send job
+### Write the send job
 
-The actual delivery is a runtime job — `IScheduledJob<TPayload>` — so it can be enqueued on demand with
-a typed payload. It loads the invoice and its client by key, sends the email, and marks the invoice `Sent` with an
+The delivery is a [durable job](/docs/capabilities/jobs): a command handler with `[Job]`. Its command is stored in
+the database when it is enqueued, and a worker of any node runs it later, so the email is not lost when the process
+stops. The handler loads the invoice and its client by key, sends the email, and marks the invoice `Sent` with an
 update of two columns, `Invoice.Set.Status(…)` and `Invoice.Set.SentAt(…)`, without loading or writing the rest of
-the row. The no-op-if-not-`Draft` guard makes it **idempotent**, which matters because deferred retry may run a fresh
-attempt after a transient failure.
+the row.
 
-A job has no pipeline transaction: each statement it runs on the session commits on its own. That is all this job
-needs, one update after the email went out. A job that must write several statements together opens a transaction
-of its own with `ISqlDatabase.BeginTransactionAsync`
-([Transactions](/docs/capabilities/sql-mapping#transactions-unit-of-work)).
+`Retry = InvoiceEmailPolicy.Name` makes a failed send wait and run again as the policy says. Between two attempts
+the job is a row that waits; it holds no worker.
 
-```csharp title="src/Billing.Application/Modules/Invoicing/Jobs/SendInvoiceEmailJob.cs"
+The handler is marked `[NoTransaction]`. An email cannot be rolled back, so a transaction around the send would
+promise nothing: the job runs **at least once**, and each statement on the session commits on its own. The check for
+`Draft` makes a second run do nothing once the invoice is marked `Sent`
+([How a job runs](/docs/capabilities/jobs#how-a-job-runs)).
+
+```csharp title="src/Billing.Application/Modules/Invoicing/Jobs/SendInvoiceEmail.cs"
 using Billing.Application.Domain;
 using Billing.Application.Modules.Invoicing.Services;
-using Elarion.Abstractions.Scheduling;
+using Elarion.Abstractions;
+using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Jobs;
 
-public sealed record SendInvoiceEmailPayload {
-    public required Guid InvoiceId { get; init; }
-}
+[Job("invoicing.sendInvoiceEmail", Retry = InvoiceEmailPolicy.Name)]
+// The email leaves the database, where no rollback reaches it: the job runs at least once, and the Draft check below
+// makes a run after the invoice was marked Sent do nothing.
+[NoTransaction]
+public sealed class SendInvoiceEmail(ISqlSession db, IInvoiceEmailSender email, TimeProvider clock)
+    : IHandler<SendInvoiceEmail.Command> {
+    public sealed record Command(Guid InvoiceId) : ICommand;
 
-[ScheduledJob("invoicing.sendInvoiceEmail")]
-public sealed class SendInvoiceEmailJob(
-    ISqlSession db,
-    IInvoiceEmailSender email,
-    TimeProvider clock
-) : IScheduledJob<SendInvoiceEmailPayload> {
-    public async ValueTask ExecuteAsync(
-        SendInvoiceEmailPayload payload, IScheduledJobContext context, CancellationToken ct) {
-        var invoice = await db.FindAsync(Invoice.ByKey(payload.InvoiceId), ct);
-        if (invoice is null || invoice.Status != InvoiceStatus.Draft) {
-            return;   // already sent, or rolled back — nothing to do
-        }
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        var invoice = await db.FindAsync(Invoice.ByKey(command.InvoiceId), ct);
+        if (invoice is not { Status: InvoiceStatus.Draft }) return Result.Success(); // already sent, or deleted
 
         var client = await db.FindAsync(Client.ByKey(invoice.ClientId), ct)
-            ?? throw new InvalidOperationException($"Invoice {invoice.Number} has no client.");
+                     ?? throw new InvalidOperationException($"Invoice {invoice.Number} has no client.");
         await email.SendAsync(new InvoiceEmail {
             To = client.Email,
             InvoiceNumber = invoice.Number,
             AmountCents = invoice.AmountCents,
-            Currency = invoice.Currency,
+            Currency = invoice.Currency
         }, ct);
 
         await db.UpdateAsync(
             Invoice.ByKey(invoice.Id),
             [Invoice.Set.Status(InvoiceStatus.Sent), Invoice.Set.SentAt(clock.GetUtcNow())],
             ct);
+        return Result.Success();
     }
 }
 ```
 
 <Callout type="info">
-  Notice the job class itself carries no `[Resilient]` attribute and no reference to
-  `InvoiceEmailPolicy`. That is deliberate: it runs under **deferred retry**, where the policy is
-  supplied by the *caller* at enqueue time (`ResiliencePolicy = InvoiceEmailPolicy.Reference` in the
-  next step), not declared on the job. A job has no fixed resilience behavior of its own — different
-  callers could enqueue it with different policies, or none. Compare this to `OverdueReminderJob`
-  further down, which uses **inline** resilience via `[Resilient(InvoiceEmailPolicy.Name)]` directly on
-  the method, because there the schedule itself owns the retry behavior.
+  The job names its policy itself, with `Retry`. `OverdueReminderJob` further down names the same policy with
+  `[Resilient(InvoiceEmailPolicy.Name)]`: there the retries happen inside one occurrence of a schedule, here each
+  retry is a later run of the stored job.
 </Callout>
 
 </Step>
@@ -236,15 +233,10 @@ and delivery.
 
 ### Create the invoice and enqueue the send
 
-`CreateInvoice` persists a `Draft` invoice and **enqueues** the send job with the resilience policy in
-**deferred-retry** mode. Deferred retry releases scheduler capacity between attempts instead of holding a
-worker while it waits.
-
-The job is enqueued **after the commit**. A runtime job lives in memory and is not part of the command's
-transaction: enqueued inside the handler, it could start before the invoice commits, find no invoice and send
-nothing. `IAfterCommit` holds the work until the outermost handler returned a success and everything committed,
-then runs it before the response goes out. A failed or rolled-back command runs none of it
-([Work after the commit](/docs/concepts/persistence-and-transactions#work-after-the-commit)).
+`CreateInvoice` persists a `Draft` invoice and **enqueues** the send job. `IJobs.EnqueueAsync` writes the job on the
+same session as the invoice, so both are part of the command's transaction: when the command commits, the job
+exists, and when it fails or rolls back, no job was ever there. No worker can see the job before the commit, so it
+cannot run before the invoice exists.
 
 ```csharp title="src/Billing.Application/Modules/Invoicing/Handlers/CreateInvoice.cs"
 using System.ComponentModel;
@@ -255,9 +247,8 @@ using Billing.Application.Modules.Invoicing.Events;
 using Billing.Application.Modules.Invoicing.Jobs;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Identity;
+using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Messaging;
-using Elarion.Abstractions.Pipeline;
-using Elarion.Abstractions.Scheduling;
 using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Handlers;
@@ -267,10 +258,9 @@ namespace Billing.Application.Modules.Invoicing.Handlers;
 public sealed class CreateInvoice(
     ISqlSession db,
     ICurrentUser user,
-    IJobScheduler scheduler,
+    IJobs jobs,
     IIntegrationEventBus integrationEvents,
     IAccountStanding accountStanding,
-    IAfterCommit afterCommit,
     TimeProvider clock
 ) : IHandler<CreateInvoice.Command, Result<CreateInvoice.Response>> {
     public sealed record Command : ICommand {
@@ -312,18 +302,9 @@ public sealed class CreateInvoice(
             CreatedAt = clock.GetUtcNow(),
         }, ct);
 
-        // Record the integration event in the same unit of work — it commits with the invoice, or not at all.
+        // The event and the email job are written in the same unit of work: they commit with the invoice, or not at all.
         await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id), ct);
-
-        // Send once the invoice has committed. The work gets the host's stopping token, not the request's.
-        afterCommit.Enqueue(async stopping => await scheduler.EnqueueAsync<SendInvoiceEmailJob, SendInvoiceEmailPayload>(
-            new SendInvoiceEmailPayload { InvoiceId = invoice.Id },
-            new ScheduledJobOptions {
-                ResiliencePolicy = InvoiceEmailPolicy.Reference,
-                ResilienceMode = ScheduledJobResilienceMode.DeferredRetry,
-                CorrelationId = invoice.Id.ToString(),
-            },
-            stopping));
+        await jobs.EnqueueAsync(new SendInvoiceEmail.Command(invoice.Id), ct);
 
         return new Response(invoice.Id, invoice.Number);
     }
@@ -335,14 +316,15 @@ auto-attached [validation gate](/docs/concepts/validation) before the transactio
 to the operation schema and the frontend's Zod client. The existence check on `ClientId` is a database
 question, so it stays in the handler, and a client of another account is as missing as one that does not exist.
 
-The insert, the outbox row and the commit are one transaction: the framework's transaction stage commits them when
+The insert, the outbox row and the job row are one transaction: the framework's transaction stage commits them when
 the handler returns a success. There is no `SaveChanges` to call, because the insert ran when `InsertAsync`
-returned. The send job comes after all of that.
+returned.
 
 <Callout type="info">
-  After-commit work is **best-effort and in-process**: if the process stops between the commit and the work, the
-  email is not sent. The `InvoiceCreated` event above is the durable record that the invoice exists; an application
-  that must never miss the email sends it from a consumer of that event, which the outbox delivers at least once.
+  The handler both publishes an event and enqueues a job, and the two are not the same thing. The job is an
+  instruction: this handler knows that an email must be sent. The event is a fact: other modules may react to a new
+  invoice, and this handler knows none of them.
+  [Job, event or after-commit work](/docs/capabilities/jobs#job-event-or-after-commit-work) says when to use which.
 </Callout>
 
 </Step>
@@ -379,10 +361,10 @@ public sealed class GetSendStatus(ISqlSession db, ICurrentUser user)
 }
 ```
 
-The row is durable, so the answer survives a restart. The scheduler's own view of the job, its attempts and its
-next retry, is in-memory and keyed by the job's id (`IJobSchedulerInspector.GetJob`); it suits an operator's
-dashboard more than a caller. See [Inspection](/docs/capabilities/scheduling/inspection) and
-[JobId vs. RunId](/docs/capabilities/scheduling/runtime-jobs#jobid-vs-runid).
+The row is durable, so the answer survives a restart. The job has a state of its own as well, with its attempts and
+its last error: the result of `EnqueueAsync` carries the job's id, and `IJobs.GetAsync` reads the job by it
+([Following, cancelling and retrying](/docs/capabilities/jobs#following-cancelling-and-retrying)). That view suits
+an operator more than a caller, who wants to know about the invoice.
 
 </Step>
 
@@ -481,13 +463,13 @@ The schedule defaults to `0 0 8 * * *` (daily at 08:00 `Europe/Vienna`) and re-r
 ## What you have so far
 
 - A create flow that returns immediately and delivers email in the background.
-- A retrying, idempotent send job that survives transient SMTP failures via deferred retry.
+- A durable send job, stored with the invoice, that survives a restart and retries a failed send.
 - An `InvoiceCreated` integration event, published in the same transaction and delivered durably after
   commit through the transactional outbox — the seam for any further after-the-fact reactions.
 - A pollable send status and a nightly cron job that keeps invoice state honest.
 
-All of this still runs nowhere until the host composes the modules and registers the scheduler and
-resilience runtimes — that is the next step.
+All of this still runs nowhere until the host composes the modules and registers the job store, the scheduler and
+the resilience runtime — that is the next step.
 
 <Cards>
   <Card title="Next: Host the API" href="/docs/tutorial/hosting">

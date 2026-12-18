@@ -6,12 +6,11 @@ namespace Elarion.Abstractions.Scheduling;
 /// Invokes a generated scheduled job delegate without runtime reflection.
 /// </summary>
 /// <remarks>
-/// The source generator emits delegates of this shape so the runtime scheduler can invoke
-/// methods and runtime job classes without reflection or dynamic dispatch.
+/// The source generator emits delegates of this shape so the scheduler can invoke job methods
+/// without reflection or dynamic dispatch.
 /// </remarks>
 public delegate ValueTask ScheduledJobInvokeDelegate(
     IServiceProvider serviceProvider,
-    object? payload,
     IScheduledJobContext context,
     CancellationToken ct);
 
@@ -26,16 +25,8 @@ public sealed record ScheduledJobDescriptor {
     /// <summary>The stable unique job name.</summary>
     public required string Name { get; init; }
 
-    /// <summary>The concrete runtime job type for jobs scheduled through <see cref="IJobScheduler"/>.</summary>
-    public Type? JobType { get; init; }
-
-    /// <summary>The runtime payload type for jobs scheduled through <see cref="IJobScheduler"/>.</summary>
-    public Type? PayloadType { get; init; }
-
-    /// <summary>
-    /// Recurring/startup schedule for compile-time known jobs, or null for runtime-only jobs.
-    /// </summary>
-    public ScheduledJobSchedule? Schedule { get; init; }
+    /// <summary>The job's recurring or one-time startup schedule.</summary>
+    public required ScheduledJobSchedule Schedule { get; init; }
 
     /// <summary>Optional key used to serialize jobs that share the same external resource.</summary>
     public string? Group { get; init; }
@@ -68,14 +59,8 @@ public sealed record ScheduledJobDescriptor {
     /// <summary>
     /// Optional resilience policy used to wrap this job invocation inline.
     /// </summary>
-    /// <remarks>
-    /// Runtime one-off jobs can override or defer resilience through <see cref="ScheduledJobOptions"/>.
-    /// </remarks>
     public ResiliencePolicyReference? ResiliencePolicy { get; init; }
 
     /// <summary>The generated strongly typed invocation delegate.</summary>
     public required ScheduledJobInvokeDelegate InvokeAsync { get; init; }
-
-    /// <summary>True when this descriptor can be scheduled dynamically through <see cref="IJobScheduler"/>.</summary>
-    public bool SupportsRuntimeScheduling => JobType is not null && PayloadType is not null;
 }

@@ -1,5 +1,4 @@
 using Elarion.Abstractions.Scheduling;
-using Elarion.Resilience;
 using Elarion.Scheduling;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -13,21 +12,19 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// </summary>
 public static class SchedulerServiceCollectionExtensions {
     /// <summary>
-    /// Adds the scheduler hosted service and runtime scheduling API using explicit options.
+    /// Adds the scheduler hosted service that runs recurring and startup jobs, using explicit options.
     /// </summary>
     /// <remarks>
     /// Registers <see cref="IJobScheduler"/>, <see cref="IJobSchedulerInspector"/>,
     /// <see cref="TimeProvider"/> when absent, and the hosted scheduler loop. Generated
-    /// scheduled job descriptor registration must still be called separately.
+    /// scheduled job descriptor registration must still be called separately. A job's inline
+    /// resilience policy needs the runner of <c>Elarion.Resilience</c>
+    /// (<c>AddElarionResilience()</c>).
     /// </remarks>
     public static IServiceCollection AddElarionScheduler(
         this IServiceCollection services,
         SchedulerOptions? options = null) {
         options ??= new SchedulerOptions();
-        // The scheduler needs the (dependency-light) policy catalog to resolve job retry policies. The Polly-backed
-        // pipeline runner that actually executes deferred retries is opt-in via the Elarion.Resilience package's
-        // AddElarionResilience() — kept out of core so scheduling does not force Microsoft.Extensions.Resilience.
-        services.AddElarionResiliencePolicyCatalog();
         // The scheduler resolves ${...} schedule variables through IVariableSource; default to the
         // config-backed source (observable, so reloads drive live reschedule). Register a different
         // IVariableSource first to override.
@@ -50,8 +47,7 @@ public static class SchedulerServiceCollectionExtensions {
     /// Adds the scheduler hosted service using values from the <c>Scheduler</c> configuration section.
     /// </summary>
     /// <remarks>
-    /// Reads <c>Scheduler:Enabled</c>, <c>Scheduler:MaxConcurrentExecutions</c>,
-    /// <c>Scheduler:MaxRetainedCompletedJobs</c>, and
+    /// Reads <c>Scheduler:Enabled</c>, <c>Scheduler:MaxConcurrentExecutions</c>, and
     /// <c>Scheduler:MaxMisfireCatchUpRuns</c>. Invalid boolean or integer values throw during
     /// service registration.
     /// </remarks>
@@ -64,10 +60,6 @@ public static class SchedulerServiceCollectionExtensions {
                 configuration,
                 "Scheduler:MaxConcurrentExecutions",
                 Math.Max(1, Environment.ProcessorCount))),
-            MaxRetainedCompletedJobs = Math.Max(0, ReadInt(
-                configuration,
-                "Scheduler:MaxRetainedCompletedJobs",
-                1024)),
             MaxMisfireCatchUpRuns = Math.Max(0, ReadInt(
                 configuration,
                 "Scheduler:MaxMisfireCatchUpRuns",

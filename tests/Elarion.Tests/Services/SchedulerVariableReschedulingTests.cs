@@ -108,7 +108,7 @@ public sealed class SchedulerVariableReschedulingTests {
         var descriptor = Recurring(
             "test.active",
             ScheduledJobSchedule.FixedRate("${Jobs:Interval:-10m}", runOnStart: true),
-            async (_, _, _, ct) => {
+            async (_, _, ct) => {
                 running.TrySetResult();
                 await gate.Task.WaitAsync(ct);
             });
@@ -147,7 +147,7 @@ public sealed class SchedulerVariableReschedulingTests {
         var descriptor = Recurring(
             "test.fixedDelayFork",
             ScheduledJobSchedule.FixedDelay("${Jobs:Delay:-10m}", runOnStart: true),
-            async (_, _, _, ct) => {
+            async (_, _, ct) => {
                 Interlocked.Increment(ref runCount);
                 running.TrySetResult();
                 await gate.Task.WaitAsync(ct);
@@ -242,7 +242,7 @@ public sealed class SchedulerVariableReschedulingTests {
             Name = name,
             Schedule = schedule,
             Overlap = ScheduledJobOverlap.AllowConcurrent,
-            InvokeAsync = invoke ?? (static (_, _, _, _) => ValueTask.CompletedTask)
+            InvokeAsync = invoke ?? (static (_, _, _) => ValueTask.CompletedTask)
         };
     }
 

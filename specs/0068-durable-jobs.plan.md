@@ -127,7 +127,7 @@ no tenant and in the system scope, for a job of a tenant and one of none; no sam
 ## Removal (FR-050)
 
 `IJobScheduler` keeps `CancelRunAsync`. `InMemoryScheduler` loses its runtime jobs, their states and the deferred
-retry, and so do the snapshot types and `SchedulerRegistrationGenerator` (`ELSG006`). Changelog entry under breaking
+retry, and so do the snapshot types and `SchedulerRegistrationGenerator` (`ELSG006`, and `ELSG005`, which only a job class could raise). Changelog entry under breaking
 changes, with the two-step migration: payload becomes command, job class becomes handler.
 
 ## Tests

@@ -130,8 +130,8 @@ public sealed record ScheduledJobSchedule {
     /// Creates a one-time startup schedule due after <paramref name="initialDelay"/>.
     /// </summary>
     /// <remarks>
-    /// This is for compile-time startup work, not for user/request-created delayed jobs. Use
-    /// <see cref="IJobScheduler"/> for runtime one-off jobs.
+    /// This is for compile-time startup work, not for work a request leaves behind: that is a durable job, a command
+    /// handler marked <see cref="Jobs.JobAttribute"/> and enqueued through <see cref="Jobs.IJobs"/>.
     /// </remarks>
     public static ScheduledJobSchedule Once(string initialDelay) {
         ArgumentException.ThrowIfNullOrWhiteSpace(initialDelay);

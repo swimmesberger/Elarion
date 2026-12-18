@@ -13,8 +13,6 @@
  ELSG002    | Elarion.Generators                 | Error    | Invalid explicit service contract
  ELSG003    | Elarion.Generators                 | Error    | Generic services are not supported
  ELSG004    | Elarion.Generators                 | Error    | Invalid scheduled job method signature
- ELSG005    | Elarion.Generators                 | Error    | Generic scheduled job type is not supported
- ELSG006    | Elarion.Generators                 | Error    | Invalid runtime scheduled job type
  ELSG007    | Elarion.Generators                 | Error    | Duplicate scheduled job name
  ELSG008    | Elarion.Generators                 | Error    | Invalid schedule specification
  ELSG009    | Elarion.Generators                 | Error    | Invalid scheduled job concurrency

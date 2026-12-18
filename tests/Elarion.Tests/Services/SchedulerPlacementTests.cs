@@ -27,7 +27,7 @@ public sealed class SchedulerPlacementTests {
             Name = "test.everyNode",
             Schedule = ScheduledJobSchedule.FixedRate("1h"),
             Placement = JobPlacement.EveryNode,
-            InvokeAsync = (_, _, _, _) => {
+            InvokeAsync = (_, _, _) => {
                 executed.TrySetResult();
                 return ValueTask.CompletedTask;
             }
@@ -50,7 +50,7 @@ public sealed class SchedulerPlacementTests {
         await using var provider = CreateProvider(new ScheduledJobDescriptor {
             Name = "test.cluster",
             Schedule = ScheduledJobSchedule.FixedRate("1h"),
-            InvokeAsync = (_, _, _, _) => {
+            InvokeAsync = (_, _, _) => {
                 executed = true;
                 return ValueTask.CompletedTask;
             }

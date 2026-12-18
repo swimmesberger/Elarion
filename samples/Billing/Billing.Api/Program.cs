@@ -13,9 +13,9 @@ builder.WebHost.UseKestrelHttpsConfiguration();
 
 // The migration plan, applied before the host reports ready. The application's stream is the scripts the application
 // project embeds, Billing.Application/Migrations: the schema the SQL records map, one script per change. The framework
-// stores written on the SQL session ship their tables as migration streams of their own (the outbox's, the audit
-// trail's and the actor snapshots', ADR-0145). Registered before AddElarion, so it starts before the outbox worker:
-// hosted services start in registration order.
+// stores written on the SQL session ship their tables as migration streams of their own (the outbox's, the job store's,
+// the audit trail's and the actor snapshots', ADR-0145). Registered before AddElarion, so it starts before the outbox
+// and job workers: hosted services start in registration order.
 builder.Services.AddElarionMigrations(
     o => o.AddScripts(typeof(CoreModule).Assembly, "Billing.Application.Migrations."));
 
@@ -23,8 +23,9 @@ builder.Services.AddElarionMigrations(
 // of every request; the connection string is injected by the Aspire AppHost ("billing"), and the build-time schema tool
 // builds the host without it and never connects. Handlers inject the session (ISqlSession), so their statements and the
 // framework stores commit together. Because the database is PostgreSQL and the packages are referenced, the entry also registers
-// what the composed modules use: the transactional outbox for integration events, the audit trail of the [Auditable]
-// handlers (CreateClient, CreateInvoice), the dunning actor's state snapshots, the handler cache with its PostgreSQL
+// what the composed modules use: the transactional outbox for integration events, the durable job store with its worker
+// for the invoice email, the audit trail of the [Auditable] handlers (CreateClient, CreateInvoice), the dunning actor's
+// state snapshots, the handler cache with its PostgreSQL
 // second level, the resilience runtime and the generated policies, the validator, the scheduler, and every module's and
 // assembly's services. MCP and OpenAPI are served because their packages are referenced.
 builder.AddElarion(elarion => elarion

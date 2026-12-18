@@ -22,43 +22,18 @@ public sealed class InMemorySchedulerTests {
     // only a genuinely stuck scheduler waits this long before failing.
     private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(50);
-    private const string RetryPolicyName = "test-deferred-retry";
     private const string InlineRetryPolicyName = "test-inline-retry";
-
-    [Fact]
-    public async Task EnqueueAsync_RuntimeJob_ExecutesTypedPayload() {
-        using var cts = new CancellationTokenSource(WaitTimeout);
-        var time = new FakeTimeProvider();
-        await using var provider = CreateProvider(time);
-        var hostedService = provider.GetRequiredService<IHostedService>();
-        await hostedService.StartAsync(cts.Token);
-
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
-        var recorder = provider.GetRequiredService<SchedulerRecorder>();
-
-        await scheduler.EnqueueAsync<TestRuntimeJob, TestPayload>(
-            new TestPayload { Value = "queued" },
-            cts.Token);
-
-        var observed = await recorder.WaitAsync(cts.Token);
-        await hostedService.StopAsync(cts.Token);
-
-        observed.Should().Be("queued");
-    }
 
     [Fact]
     public async Task AJob_RunsAsAnApplicationCall() {
         // ADR-0141: a job acts on behalf of the application, so a handler it calls in process skips the implicit
         // requirement of an entering caller (a declared requirement still applies).
         using var cts = new CancellationTokenSource(WaitTimeout);
-        await using var provider = CreateProvider(new FakeTimeProvider());
+        await using var provider = CreateProvider(new FakeTimeProvider(), CreateRecordingDescriptor("test.application", "application"));
         var hostedService = provider.GetRequiredService<IHostedService>();
-        await hostedService.StartAsync(cts.Token);
         var recorder = provider.GetRequiredService<SchedulerRecorder>();
 
-        await provider.GetRequiredService<IJobScheduler>().EnqueueAsync<TestRuntimeJob, TestPayload>(
-            new TestPayload { Value = "application" },
-            cts.Token);
+        await hostedService.StartAsync(cts.Token);
         await recorder.WaitAsync(cts.Token);
         await hostedService.StopAsync(cts.Token);
 
@@ -67,170 +42,50 @@ public sealed class InMemorySchedulerTests {
     }
 
     [Fact]
-    public async Task EnqueueAsync_RuntimeJob_EmitsScheduleEnqueueAndExecutionTrace() {
-        using var activities = new ActivityCollector(SchedulerTelemetry.ActivitySourceName, "Elarion.Tests.Parent");
+    public async Task RecurringJob_EmitsEnqueueAndExecutionTrace() {
+        using var activities = new ActivityCollector(SchedulerTelemetry.ActivitySourceName);
         using var meters = new MeterCollector(SchedulerTelemetry.MeterName);
-        using var parentSource = new ActivitySource("Elarion.Tests.Parent");
-        using var parent = parentSource.StartActivity("rpc parent");
         using var cts = new CancellationTokenSource(WaitTimeout);
-        var time = new FakeTimeProvider();
-        await using var provider = CreateProvider(time);
+        await using var provider = CreateProvider(new FakeTimeProvider(), CreateRecordingDescriptor("test.traced", "traced"));
         var hostedService = provider.GetRequiredService<IHostedService>();
-        await hostedService.StartAsync(cts.Token);
-
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
         var recorder = provider.GetRequiredService<SchedulerRecorder>();
 
-        await scheduler.EnqueueAsync<TestRuntimeJob, TestPayload>(
-            new TestPayload { Value = "traced" },
-            cts.Token);
-
+        await hostedService.StartAsync(cts.Token);
         var observed = await recorder.WaitAsync(cts.Token);
+        await WaitUntilAsync(() => activities.Activities.Any(activity => activity.DisplayName == "scheduled test.traced"));
         await hostedService.StopAsync(cts.Token);
 
         observed.Should().Be("traced");
-        var schedule =
-            activities.Activities.Single(activity => activity.DisplayName == "scheduler schedule test.runtime");
-        var execution = activities.Activities.Single(activity => activity.DisplayName == "scheduled test.runtime");
+        var execution = activities.Activities.First(activity => activity.DisplayName == "scheduled test.traced");
         activities.Activities.Should().Contain(activity =>
-            activity.DisplayName == "scheduler enqueue test.runtime" &&
+            activity.DisplayName == "scheduler enqueue test.traced" &&
             Equals(activity.GetTag("scheduler.operation.outcome"), "queued"));
-        execution.TraceId.Should().Be(schedule.TraceId);
-        execution.ParentSpanId.Should().Be(schedule.SpanId);
         execution.GetTag("scheduler.job.status").Should().Be("success");
         meters.Measurements.Should().Contain(measurement =>
             measurement.InstrumentName == "scheduler.operation.count" &&
-            measurement.HasTag("scheduler.operation", "schedule") &&
-            measurement.HasTag("scheduler.operation.outcome", "success"));
+            measurement.HasTag("scheduler.operation", "enqueue") &&
+            measurement.HasTag("scheduler.operation.outcome", "queued"));
     }
 
     [Fact]
-    public async Task EnqueueAsync_DisabledScheduler_RejectsInsteadOfQueueingForever() {
+    public async Task Spec0068_FR050_ARecurringJob_StillRunsOnItsSchedule() {
         using var cts = new CancellationTokenSource(WaitTimeout);
         var time = new FakeTimeProvider();
-        await using var provider = CreateProvider(
-            time, new SchedulerOptions { Enabled = false, MaxConcurrentExecutions = 8 });
+        var descriptor = CreateCountingDescriptor("test.stillRecurring", ScheduledJobSchedule.FixedRate("1h"));
+        await using var provider = CreateProvider(time, descriptor);
         var hostedService = provider.GetRequiredService<IHostedService>();
-        await hostedService.StartAsync(cts.Token);
-
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
-
-        // A disabled scheduler never drains its queue, so runtime enqueue/schedule must fail loud
-        // instead of silently accumulating work that can never run.
-        var enqueue = async () => await scheduler.EnqueueAsync<TestRuntimeJob, TestPayload>(
-            new TestPayload { Value = "rejected" },
-            cts.Token);
-        await enqueue.Should().ThrowAsync<InvalidOperationException>().WithMessage("*scheduler is disabled*");
-
-        var schedule = async () => await scheduler.ScheduleAsync<TestRuntimeJob, TestPayload>(
-            new TestPayload { Value = "rejected" },
-            time.GetUtcNow().AddSeconds(5),
-            cts.Token);
-        await schedule.Should().ThrowAsync<InvalidOperationException>().WithMessage("*scheduler is disabled*");
-
-        await hostedService.StopAsync(cts.Token);
-    }
-
-    [Fact]
-    public async Task ScheduleAsync_FutureRun_ExecutesOnceDueTimeIsReached() {
-        using var cts = new CancellationTokenSource(WaitTimeout);
-        var time = new FakeTimeProvider();
-        await using var provider = CreateProvider(time);
-        var hostedService = provider.GetRequiredService<IHostedService>();
-        await hostedService.StartAsync(cts.Token);
-
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
-        var recorder = provider.GetRequiredService<SchedulerRecorder>();
-
-        await scheduler.ScheduleAsync<TestRuntimeJob, TestPayload>(
-            new TestPayload { Value = "future" },
-            time.GetUtcNow().AddSeconds(5),
-            cts.Token);
-
-        await Task.Delay(100, cts.Token);
-        recorder.HasObserved.Should().BeFalse();
-
-        await AdvanceUntilAsync(time, TimeSpan.FromSeconds(5), () => recorder.HasObserved);
-        var observed = await recorder.WaitAsync(cts.Token);
-        await hostedService.StopAsync(cts.Token);
-
-        observed.Should().Be("future");
-    }
-
-    [Fact]
-    public async Task ScheduleAsync_PastRun_ExecutesWithoutRecurringMisfireHandling() {
-        using var cts = new CancellationTokenSource(WaitTimeout);
-        var time = new FakeTimeProvider();
-        await using var provider = CreateProvider(time);
-        var hostedService = provider.GetRequiredService<IHostedService>();
-        await hostedService.StartAsync(cts.Token);
-
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
-        var recorder = provider.GetRequiredService<SchedulerRecorder>();
-
-        await scheduler.ScheduleAsync<TestRuntimeJob, TestPayload>(
-            new TestPayload { Value = "past" },
-            time.GetUtcNow().AddSeconds(-30),
-            cts.Token);
-
-        var observed = await recorder.WaitAsync(cts.Token);
-        await hostedService.StopAsync(cts.Token);
-
-        observed.Should().Be("past");
-    }
-
-    [Fact]
-    public async Task CancelRunAsync_QueuedFutureRun_PreventsExecution() {
-        using var cts = new CancellationTokenSource(WaitTimeout);
-        var time = new FakeTimeProvider();
-        await using var provider = CreateProvider(time);
-        var hostedService = provider.GetRequiredService<IHostedService>();
-        await hostedService.StartAsync(cts.Token);
-
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
-        var recorder = provider.GetRequiredService<SchedulerRecorder>();
-        var handle = await scheduler.ScheduleAsync<TestRuntimeJob, TestPayload>(
-            new TestPayload { Value = "cancelled" },
-            time.GetUtcNow().AddSeconds(5),
-            cts.Token);
-
-        var cancelled = await scheduler.CancelRunAsync(handle.RunId, cts.Token);
-        time.Advance(TimeSpan.FromSeconds(6));
-        await Task.Delay(100, cts.Token);
-        await hostedService.StopAsync(cts.Token);
-
-        cancelled.Should().BeTrue();
-        recorder.HasObserved.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task EnqueueAsync_DisabledRuntimeJob_ParentsSkippedTraceToScheduleTrace() {
-        using var activities = new ActivityCollector(SchedulerTelemetry.ActivitySourceName);
-        using var cts = new CancellationTokenSource(WaitTimeout);
-        var time = new FakeTimeProvider();
-        await using var provider = CreateProvider(time);
-        var hostedService = provider.GetRequiredService<IHostedService>();
-        await hostedService.StartAsync(cts.Token);
-
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
         var inspector = provider.GetRequiredService<IJobSchedulerInspector>();
+        var counter = provider.GetRequiredService<RunCounter>();
 
-        await scheduler.EnqueueAsync<DisabledRuntimeJob, TestPayload>(
-            new TestPayload { Value = "disabled" },
-            cts.Token);
-
-        await WaitUntilAsync(() => inspector.GetSnapshot().RecentOutcomes.Any(outcome =>
-            outcome.JobName == "test.disabledRuntime" &&
-            outcome.Status == ScheduledJobRunStatus.Skipped &&
-            outcome.Message == "disabled"));
+        await hostedService.StartAsync(cts.Token);
+        await WaitUntilAsync(() => counter.Count >= 1);
+        await AdvanceUntilDispatchedAsync(time, inspector, "test.stillRecurring", TimeSpan.FromHours(1));
+        await WaitUntilAsync(() => counter.Count >= 2);
         await hostedService.StopAsync(cts.Token);
 
-        var schedule =
-            activities.Activities.Single(activity => activity.DisplayName == "scheduler schedule test.disabledRuntime");
-        var skipped =
-            activities.Activities.Single(activity => activity.DisplayName == "scheduled test.disabledRuntime skipped");
-        skipped.TraceId.Should().Be(schedule.TraceId);
-        skipped.ParentSpanId.Should().Be(schedule.SpanId);
+        counter.Count.Should().Be(2);
+        inspector.GetSnapshot().Jobs.Should().ContainSingle(job =>
+            job.Name == "test.stillRecurring" && job.ScheduleKind == ScheduledJobScheduleKind.FixedRate);
     }
 
     [Fact]
@@ -747,22 +602,23 @@ public sealed class InMemorySchedulerTests {
     }
 
     [Fact]
-    public async Task CancelRunAsync_ActiveRun_RequestsCancellation() {
+    public async Task Spec0068_FR050_CancelRunAsync_StillCancelsTheActiveRunOfARecurringJob() {
         using var cts = new CancellationTokenSource(WaitTimeout);
         var time = new FakeTimeProvider();
-        await using var provider = CreateProvider(time);
+        await using var provider = CreateProvider(time, CreateCancellableDescriptor("test.cancellable"));
         var hostedService = provider.GetRequiredService<IHostedService>();
         var scheduler = provider.GetRequiredService<IJobScheduler>();
+        var inspector = provider.GetRequiredService<IJobSchedulerInspector>();
         var probe = provider.GetRequiredService<CancellationProbe>();
 
         await hostedService.StartAsync(cts.Token);
-        var handle = await scheduler.EnqueueAsync<CancellableRuntimeJob, TestPayload>(
-            new TestPayload { Value = "active" },
-            cts.Token);
         await probe.WaitStartedAsync(cts.Token);
+        var active = inspector.GetSnapshot().ActiveRuns.Single(run => run.JobName == "test.cancellable");
 
-        var cancelled = await scheduler.CancelRunAsync(handle.RunId, cts.Token);
+        var cancelled = await scheduler.CancelRunAsync(active.RunId, cts.Token);
         await probe.WaitCancelledAsync(cts.Token);
+        await WaitUntilAsync(() => inspector.GetSnapshot().RecentOutcomes.Any(outcome =>
+            outcome.RunId == active.RunId && outcome.Status == ScheduledJobRunStatus.Cancelled));
         await hostedService.StopAsync(cts.Token);
 
         cancelled.Should().BeTrue();
@@ -774,7 +630,9 @@ public sealed class InMemorySchedulerTests {
         var time = new FakeTimeProvider();
         await using var provider = CreateProvider(
             time,
-            new SchedulerOptions { Enabled = true, MaxConcurrentExecutions = 1 });
+            new SchedulerOptions { Enabled = true, MaxConcurrentExecutions = 1 },
+            CreateCancellableDescriptor("test.blocking"),
+            CreateRecordingDescriptor("test.waiting", "waiting", ScheduledJobSchedule.FixedRate("1h", "1m")));
         var hostedService = provider.GetRequiredService<IHostedService>();
         var scheduler = provider.GetRequiredService<IJobScheduler>();
         var inspector = provider.GetRequiredService<IJobSchedulerInspector>();
@@ -782,61 +640,24 @@ public sealed class InMemorySchedulerTests {
         var recorder = provider.GetRequiredService<SchedulerRecorder>();
 
         await hostedService.StartAsync(cts.Token);
-        var blockingHandle = await scheduler.EnqueueAsync<CancellableRuntimeJob, TestPayload>(
-            new TestPayload { Value = "blocking" },
-            cts.Token);
         await probe.WaitStartedAsync(cts.Token);
 
-        var waitingHandle = await scheduler.EnqueueAsync<TestRuntimeJob, TestPayload>(
-            new TestPayload { Value = "waiting" },
-            cts.Token);
-        await WaitUntilAsync(() => inspector.GetSnapshot().ActiveRuns.Any(run => run.RunId == waitingHandle.RunId));
+        // The waiting job falls due while the blocking run holds the only slot: it is active, waiting for the slot.
+        await AdvanceUntilAsync(time, TimeSpan.FromMinutes(1), () =>
+            inspector.GetSnapshot().ActiveRuns.Any(run => run.JobName == "test.waiting"));
+        var waiting = inspector.GetSnapshot().ActiveRuns.Single(run => run.JobName == "test.waiting");
 
-        var cancelled = await scheduler.CancelRunAsync(waitingHandle.RunId, cts.Token);
+        var cancelled = await scheduler.CancelRunAsync(waiting.RunId, cts.Token);
         await WaitUntilAsync(() => inspector.GetSnapshot().RecentOutcomes.Any(outcome =>
-            outcome.RunId == waitingHandle.RunId &&
+            outcome.RunId == waiting.RunId &&
             outcome.Status == ScheduledJobRunStatus.Cancelled));
 
-        await scheduler.CancelRunAsync(blockingHandle.RunId, cts.Token);
+        var blocking = inspector.GetSnapshot().ActiveRuns.Single(run => run.JobName == "test.blocking");
+        await scheduler.CancelRunAsync(blocking.RunId, cts.Token);
         await probe.WaitCancelledAsync(cts.Token);
         await hostedService.StopAsync(cts.Token);
 
         cancelled.Should().BeTrue();
-        recorder.HasObserved.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task Shutdown_RunWaitingForConcurrencySlot_RecordsCancelledOutcome() {
-        using var cts = new CancellationTokenSource(WaitTimeout);
-        var time = new FakeTimeProvider();
-        await using var provider = CreateProvider(
-            time,
-            new SchedulerOptions { Enabled = true, MaxConcurrentExecutions = 1 });
-        var hostedService = provider.GetRequiredService<IHostedService>();
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
-        var inspector = provider.GetRequiredService<IJobSchedulerInspector>();
-        var probe = provider.GetRequiredService<CancellationProbe>();
-        var recorder = provider.GetRequiredService<SchedulerRecorder>();
-
-        await hostedService.StartAsync(cts.Token);
-        await scheduler.EnqueueAsync<CancellableRuntimeJob, TestPayload>(
-            new TestPayload { Value = "blocking" },
-            cts.Token);
-        await probe.WaitStartedAsync(cts.Token);
-
-        var waitingHandle = await scheduler.EnqueueAsync<TestRuntimeJob, TestPayload>(
-            new TestPayload { Value = "waiting" },
-            cts.Token);
-        await WaitUntilAsync(() => inspector.GetSnapshot().ActiveRuns.Any(run => run.RunId == waitingHandle.RunId));
-
-        // Shutdown cancels the run while it still waits for the global concurrency slot; the run never
-        // executed, so the scheduler itself must record the outcome instead of dropping it silently.
-        await hostedService.StopAsync(cts.Token);
-
-        inspector.GetSnapshot().RecentOutcomes.Should().Contain(outcome =>
-            outcome.RunId == waitingHandle.RunId &&
-            outcome.Status == ScheduledJobRunStatus.Cancelled &&
-            outcome.Message == "scheduler shutdown");
         recorder.HasObserved.Should().BeFalse();
     }
 
@@ -849,7 +670,7 @@ public sealed class InMemorySchedulerTests {
         var descriptor = new ScheduledJobDescriptor {
             Name = "test.stashedContext",
             Schedule = ScheduledJobSchedule.Once("50ms"),
-            InvokeAsync = (_, _, context, _) => {
+            InvokeAsync = (_, context, _) => {
                 stashedContext.TrySetResult(context);
                 return ValueTask.CompletedTask;
             }
@@ -875,7 +696,7 @@ public sealed class InMemorySchedulerTests {
         var descriptor = new ScheduledJobDescriptor {
             Name = "test.contextCancellation",
             Schedule = ScheduledJobSchedule.Once("50ms"),
-            InvokeAsync = (_, _, context, ct) => {
+            InvokeAsync = (_, context, ct) => {
                 context.RequestCancellation();
                 observedCancellation.SetResult(ct.IsCancellationRequested);
                 return ValueTask.CompletedTask;
@@ -931,19 +752,15 @@ public sealed class InMemorySchedulerTests {
         using var cts = new CancellationTokenSource(WaitTimeout);
         var time = new FakeTimeProvider();
         var descriptor = CreateBlockingDescriptor("test.snapshot", ScheduledJobOverlap.AllowConcurrent);
-        await using var provider = CreateProvider(time, descriptor);
+        var later = CreateCountingDescriptor("test.snapshotLater", ScheduledJobSchedule.FixedRate("1h", "5s"));
+        await using var provider = CreateProvider(time, descriptor, later);
         var hostedService = provider.GetRequiredService<IHostedService>();
         var inspector = provider.GetRequiredService<IJobSchedulerInspector>();
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
         var probe = provider.GetRequiredService<OverlapProbe>();
 
         await hostedService.StartAsync(cts.Token);
         await WaitUntilAsync(() => probe.StartedCount >= 1);
 
-        var handle = await scheduler.ScheduleAsync<TestRuntimeJob, TestPayload>(
-            new TestPayload { Value = "future" },
-            time.GetUtcNow().AddSeconds(5),
-            cts.Token);
         var runningSnapshot = inspector.GetSnapshot();
 
         runningSnapshot.Jobs.Should().Contain(job =>
@@ -954,7 +771,7 @@ public sealed class InMemorySchedulerTests {
         runningSnapshot.ActiveRuns.Should().Contain(run =>
             run.JobName == "test.snapshot" && run.Status == ScheduledJobRunStatus.Running);
         runningSnapshot.QueuedRuns.Should()
-            .Contain(run => run.RunId == handle.RunId && run.Status == ScheduledJobRunStatus.Queued);
+            .Contain(run => run.JobName == "test.snapshotLater" && run.Status == ScheduledJobRunStatus.Queued);
 
         probe.ReleaseAll();
         await WaitUntilAsync(() =>
@@ -971,26 +788,23 @@ public sealed class InMemorySchedulerTests {
         using var cts = new CancellationTokenSource(WaitTimeout);
         var time = new FakeTimeProvider();
         var descriptor = CreateBlockingDescriptor("test.starvation", ScheduledJobOverlap.Queue);
+        // The other job falls due one interval later, together with the occurrence that queues behind the blocked run.
+        var other = CreateRecordingDescriptor("test.other", "not starved", ScheduledJobSchedule.FixedRate("1h", "50ms"));
         await using var provider = CreateProvider(
             time,
             new SchedulerOptions { Enabled = true, MaxConcurrentExecutions = 2 },
-            descriptor);
+            descriptor,
+            other);
         var hostedService = provider.GetRequiredService<IHostedService>();
         var probe = provider.GetRequiredService<OverlapProbe>();
         var recorder = provider.GetRequiredService<SchedulerRecorder>();
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
 
         await hostedService.StartAsync(cts.Token);
         await WaitUntilAsync(() => probe.StartedCount >= 1);
 
-        // Let one occurrence queue up behind the blocked run. It must wait on the
-        // job's serialization semaphore without holding a global concurrency slot.
-        time.Advance(Interval);
-        await Task.Delay(100, cts.Token);
-
-        await scheduler.EnqueueAsync<TestRuntimeJob, TestPayload>(
-            new TestPayload { Value = "not starved" },
-            cts.Token);
+        // An occurrence of the blocked job queues up behind its run. It must wait on the job's serialization
+        // semaphore without holding a global concurrency slot, so the other job still gets the second one.
+        await AdvanceUntilAsync(time, Interval, () => recorder.HasObserved);
         var observed = await recorder.WaitAsync(cts.Token);
 
         probe.ReleaseAll();
@@ -1000,235 +814,30 @@ public sealed class InMemorySchedulerTests {
     }
 
     [Fact]
-    public async Task DeferredRetry_RuntimeJob_SucceedsAfterRetryWithStableJobId() {
-        using var activities = new ActivityCollector(SchedulerTelemetry.ActivitySourceName);
-        using var meters = new MeterCollector(SchedulerTelemetry.MeterName);
+    public async Task InlineResilience_RecurringJob_RetriesInsideSingleSchedulerRun() {
         using var cts = new CancellationTokenSource(WaitTimeout);
         var time = new FakeTimeProvider();
-        await using var provider = CreateProvider(time);
+        var attempts = 0;
+        var descriptor = new ScheduledJobDescriptor {
+            Name = "test.inlineResilience",
+            Schedule = ScheduledJobSchedule.Once("50ms"),
+            ResiliencePolicy = new ResiliencePolicyReference { Name = InlineRetryPolicyName },
+            InvokeAsync = (_, _, _) => Interlocked.Increment(ref attempts) == 1
+                ? throw new InvalidOperationException("transient failure")
+                : ValueTask.CompletedTask
+        };
+        await using var provider = CreateProvider(time, descriptor);
         var hostedService = provider.GetRequiredService<IHostedService>();
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
-        var inspector = provider.GetRequiredService<IJobSchedulerInspector>();
-        var recorder = provider.GetRequiredService<SchedulerRecorder>();
-
-        await hostedService.StartAsync(cts.Token);
-        var handle = await scheduler.EnqueueAsync<FlakyRuntimeJob, TestPayload>(
-            new TestPayload { Value = "retry-success", FailAttempts = 1 },
-            new ScheduledJobOptions {
-                ResiliencePolicy = new ResiliencePolicyReference { Name = RetryPolicyName },
-                ResilienceMode = ScheduledJobResilienceMode.DeferredRetry,
-                CorrelationId = "invoice-42"
-            },
-            cts.Token);
-
-        await WaitUntilAsync(() =>
-            inspector.GetJob(handle.JobId)?.Status == ScheduledJobLifecycleStatus.WaitingRetry);
-        var waiting = inspector.GetJob(handle.JobId)!;
-
-        waiting.JobId.Should().Be(handle.JobId);
-        waiting.CurrentRunId.Should().NotBe(handle.RunId);
-        waiting.Attempt.Should().Be(2);
-        waiting.MaxAttempts.Should().Be(3);
-        waiting.CorrelationId.Should().Be("invoice-42");
-        waiting.LastError.Should().Contain("transient");
-        waiting.NextAttemptDueTimeUtc.Should().NotBeNull();
-
-        await AdvanceUntilAsync(time, Interval, () => recorder.HasObserved);
-        var observed = await recorder.WaitAsync(cts.Token);
-        await WaitUntilAsync(() =>
-            inspector.GetJob(handle.JobId)?.Status == ScheduledJobLifecycleStatus.Succeeded);
-        await hostedService.StopAsync(cts.Token);
-
-        observed.Should().Be("retry-success");
-        var succeeded = inspector.GetJob(handle.JobId)!;
-        succeeded.Attempt.Should().Be(2);
-        succeeded.CompletedAtUtc.Should().NotBeNull();
-        succeeded.CurrentRunId.Should().Be(waiting.CurrentRunId);
-        activities.Activities.Should().Contain(activity =>
-            activity.DisplayName == "scheduler enqueue test.flakyRuntime" &&
-            Equals(activity.GetTag("scheduler.job.attempt"), 2));
-        meters.Measurements.Should().Contain(measurement =>
-            measurement.InstrumentName == "scheduler.operation.count" &&
-            measurement.HasTag("scheduler.operation", "enqueue") &&
-            measurement.HasTag("scheduler.operation.outcome", "queued"));
-    }
-
-    [Fact]
-    public async Task DeferredRetry_CancelJobAsync_CancelsWaitingRetry() {
-        using var cts = new CancellationTokenSource(WaitTimeout);
-        var time = new FakeTimeProvider();
-        await using var provider = CreateProvider(time);
-        var hostedService = provider.GetRequiredService<IHostedService>();
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
-        var inspector = provider.GetRequiredService<IJobSchedulerInspector>();
-        var recorder = provider.GetRequiredService<SchedulerRecorder>();
-
-        await hostedService.StartAsync(cts.Token);
-        var handle = await scheduler.EnqueueAsync<FlakyRuntimeJob, TestPayload>(
-            new TestPayload { Value = "cancelled-retry", FailAttempts = 10 },
-            new ScheduledJobOptions {
-                ResiliencePolicy = new ResiliencePolicyReference { Name = RetryPolicyName },
-                ResilienceMode = ScheduledJobResilienceMode.DeferredRetry
-            },
-            cts.Token);
-        await WaitUntilAsync(() =>
-            inspector.GetJob(handle.JobId)?.Status == ScheduledJobLifecycleStatus.WaitingRetry);
-
-        var cancelled = await scheduler.CancelJobAsync(handle.JobId, cts.Token);
-        time.Advance(TimeSpan.FromSeconds(1));
-        await Task.Delay(100, cts.Token);
-        await hostedService.StopAsync(cts.Token);
-
-        cancelled.Should().BeTrue();
-        inspector.GetJob(handle.JobId)?.Status.Should().Be(ScheduledJobLifecycleStatus.Cancelled);
-        recorder.HasObserved.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task DeferredRetry_ExhaustionRecordsFailedState() {
-        using var cts = new CancellationTokenSource(WaitTimeout);
-        var time = new FakeTimeProvider();
-        await using var provider = CreateProvider(time);
-        var hostedService = provider.GetRequiredService<IHostedService>();
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
         var inspector = provider.GetRequiredService<IJobSchedulerInspector>();
 
         await hostedService.StartAsync(cts.Token);
-        var handle = await scheduler.EnqueueAsync<FlakyRuntimeJob, TestPayload>(
-            new TestPayload { Value = "exhaust", FailAttempts = 10 },
-            new ScheduledJobOptions {
-                ResiliencePolicy = new ResiliencePolicyReference { Name = RetryPolicyName },
-                ResilienceMode = ScheduledJobResilienceMode.DeferredRetry
-            },
-            cts.Token);
-
-        while (inspector.GetJob(handle.JobId)?.Status != ScheduledJobLifecycleStatus.Failed) {
-            await WaitUntilAsync(() => inspector.GetJob(handle.JobId)?.Status is
-                ScheduledJobLifecycleStatus.WaitingRetry or ScheduledJobLifecycleStatus.Failed);
-            var state = inspector.GetJob(handle.JobId)!;
-            if (state.Status == ScheduledJobLifecycleStatus.Failed) break;
-
-            // Advance until this waiting attempt actually dispatches (a single exact-to-due advance
-            // can lose the tick, after which "due - now" is zero and the loop would spin forever).
-            // The retry item is a one-shot, so over-advancing past the due time is harmless.
-            var attempt = state.Attempt;
-            await AdvanceUntilAsync(time, Interval, () =>
-                inspector.GetJob(handle.JobId) is not { } current ||
-                current.Status != ScheduledJobLifecycleStatus.WaitingRetry ||
-                current.Attempt > attempt);
-        }
-
+        await AdvanceUntilAsync(time, Interval, () => inspector.GetSnapshot().RecentOutcomes.Any(outcome =>
+            outcome.JobName == "test.inlineResilience"));
         await hostedService.StopAsync(cts.Token);
 
-        var failed = inspector.GetJob(handle.JobId)!;
-        failed.Status.Should().Be(ScheduledJobLifecycleStatus.Failed);
-        failed.Attempt.Should().Be(3);
-        failed.MaxAttempts.Should().Be(3);
-        failed.LastError.Should().Contain("transient");
-        failed.CompletedAtUtc.Should().NotBeNull();
-    }
-
-    [Fact]
-    public async Task DeferredRetry_NonRetryableExceptionRecordsFailedWithoutRetry() {
-        using var cts = new CancellationTokenSource(WaitTimeout);
-        var time = new FakeTimeProvider();
-        await using var provider = CreateProvider(time);
-        var hostedService = provider.GetRequiredService<IHostedService>();
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
-        var inspector = provider.GetRequiredService<IJobSchedulerInspector>();
-
-        await hostedService.StartAsync(cts.Token);
-        var handle = await scheduler.EnqueueAsync<FlakyRuntimeJob, TestPayload>(
-            new TestPayload { Value = "terminal", FailAttempts = 10, NonRetryable = true },
-            new ScheduledJobOptions {
-                ResiliencePolicy = new ResiliencePolicyReference { Name = RetryPolicyName },
-                ResilienceMode = ScheduledJobResilienceMode.DeferredRetry
-            },
-            cts.Token);
-
-        await WaitUntilAsync(() =>
-            inspector.GetJob(handle.JobId)?.Status == ScheduledJobLifecycleStatus.Failed);
-        await hostedService.StopAsync(cts.Token);
-
-        var failed = inspector.GetJob(handle.JobId)!;
-        failed.Attempt.Should().Be(1);
-        failed.MaxAttempts.Should().Be(3);
-        failed.LastError.Should().Contain("terminal");
-    }
-
-    [Fact]
-    public async Task InlineResilience_RuntimeJob_RetriesInsideSingleSchedulerRun() {
-        using var cts = new CancellationTokenSource(WaitTimeout);
-        var time = new FakeTimeProvider();
-        await using var provider = CreateProvider(time);
-        var hostedService = provider.GetRequiredService<IHostedService>();
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
-        var inspector = provider.GetRequiredService<IJobSchedulerInspector>();
-        var recorder = provider.GetRequiredService<SchedulerRecorder>();
-
-        await hostedService.StartAsync(cts.Token);
-        var handle = await scheduler.EnqueueAsync<FlakyRuntimeJob, TestPayload>(
-            new TestPayload { Value = "inline-success", FailAttempts = 1 },
-            new ScheduledJobOptions {
-                ResiliencePolicy = new ResiliencePolicyReference { Name = InlineRetryPolicyName }
-            },
-            cts.Token);
-
-        var observed = await recorder.WaitAsync(cts.Token);
-        await WaitUntilAsync(() =>
-            inspector.GetJob(handle.JobId)?.Status == ScheduledJobLifecycleStatus.Succeeded);
-        await hostedService.StopAsync(cts.Token);
-
-        observed.Should().Be("inline-success");
-        var succeeded = inspector.GetJob(handle.JobId)!;
-        succeeded.CurrentRunId.Should().Be(handle.RunId);
-        succeeded.Attempt.Should().Be(1);
-        succeeded.MaxAttempts.Should().Be(1);
-    }
-
-    [Fact]
-    public async Task DeferredRetry_UnknownPolicyMetadata_ThrowsWhenScheduling() {
-        using var cts = new CancellationTokenSource(WaitTimeout);
-        var time = new FakeTimeProvider();
-        await using var provider = CreateProvider(time);
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
-
-        var act = async () => await scheduler.EnqueueAsync<FlakyRuntimeJob, TestPayload>(
-            new TestPayload { Value = "unknown", FailAttempts = 1 },
-            new ScheduledJobOptions {
-                ResiliencePolicy = new ResiliencePolicyReference { Name = "unknown-policy" },
-                ResilienceMode = ScheduledJobResilienceMode.DeferredRetry
-            },
-            cts.Token);
-
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(act);
-        exception.Message.Should().Contain("generated resilience metadata");
-    }
-
-    [Fact]
-    public async Task DisabledRuntimeJob_RecordsSkippedState() {
-        using var cts = new CancellationTokenSource(WaitTimeout);
-        var time = new FakeTimeProvider();
-        await using var provider = CreateProvider(time);
-        var hostedService = provider.GetRequiredService<IHostedService>();
-        var scheduler = provider.GetRequiredService<IJobScheduler>();
-        var inspector = provider.GetRequiredService<IJobSchedulerInspector>();
-        var recorder = provider.GetRequiredService<SchedulerRecorder>();
-
-        await hostedService.StartAsync(cts.Token);
-        var handle = await scheduler.EnqueueAsync<DisabledRuntimeJob, TestPayload>(
-            new TestPayload { Value = "disabled" },
-            cts.Token);
-
-        await WaitUntilAsync(() =>
-            inspector.GetJob(handle.JobId)?.Status == ScheduledJobLifecycleStatus.Skipped);
-        await hostedService.StopAsync(cts.Token);
-
-        var skipped = inspector.GetJob(handle.JobId)!;
-        skipped.Attempt.Should().Be(1);
-        skipped.LastError.Should().Be("disabled");
-        skipped.CompletedAtUtc.Should().NotBeNull();
-        recorder.HasObserved.Should().BeFalse();
+        Volatile.Read(ref attempts).Should().Be(2);
+        inspector.GetSnapshot().RecentOutcomes.Should().ContainSingle(outcome =>
+            outcome.JobName == "test.inlineResilience" && outcome.Status == ScheduledJobRunStatus.Succeeded);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition) {
@@ -1333,19 +942,6 @@ public sealed class InMemorySchedulerTests {
         services.AddSingleton<OverlapProbe>();
         services.AddSingleton<RunCounter>();
         services.AddSingleton<CancellationProbe>();
-        services.AddSingleton<FlakyRuntimeProbe>();
-        services.AddScoped<TestRuntimeJob>();
-        services.AddScoped<CancellableRuntimeJob>();
-        services.AddScoped<FlakyRuntimeJob>();
-        services.AddScoped<DisabledRuntimeJob>();
-        services.AddElarionResiliencePolicyMetadata(new ResiliencePolicyMetadata {
-            Name = RetryPolicyName,
-            Retry = new ResilienceRetryOptions {
-                MaxRetryAttempts = 2,
-                Delay = Interval,
-                Backoff = ResilienceBackoffType.Constant
-            }
-        });
         services.AddElarionResiliencePolicyMetadata(new ResiliencePolicyMetadata {
             Name = InlineRetryPolicyName,
             Retry = new ResilienceRetryOptions {
@@ -1354,53 +950,11 @@ public sealed class InMemorySchedulerTests {
                 Backoff = ResilienceBackoffType.Constant
             }
         });
-        services.AddSingleton(new ScheduledJobDescriptor {
-            Name = "test.runtime",
-            JobType = typeof(TestRuntimeJob),
-            PayloadType = typeof(TestPayload),
-            InvokeAsync = static (serviceProvider, payload, context, ct) => {
-                var typedPayload = (TestPayload)payload!;
-                var job = serviceProvider.GetRequiredService<TestRuntimeJob>();
-                return job.ExecuteAsync(typedPayload, context, ct);
-            }
-        });
-        services.AddSingleton(new ScheduledJobDescriptor {
-            Name = "test.cancellableRuntime",
-            JobType = typeof(CancellableRuntimeJob),
-            PayloadType = typeof(TestPayload),
-            InvokeAsync = static (serviceProvider, payload, context, ct) => {
-                var typedPayload = (TestPayload)payload!;
-                var job = serviceProvider.GetRequiredService<CancellableRuntimeJob>();
-                return job.ExecuteAsync(typedPayload, context, ct);
-            }
-        });
-        services.AddSingleton(new ScheduledJobDescriptor {
-            Name = "test.flakyRuntime",
-            JobType = typeof(FlakyRuntimeJob),
-            PayloadType = typeof(TestPayload),
-            InvokeAsync = static (serviceProvider, payload, context, ct) => {
-                var typedPayload = (TestPayload)payload!;
-                var job = serviceProvider.GetRequiredService<FlakyRuntimeJob>();
-                return job.ExecuteAsync(typedPayload, context, ct);
-            }
-        });
-        services.AddSingleton(new ScheduledJobDescriptor {
-            Name = "test.disabledRuntime",
-            JobType = typeof(DisabledRuntimeJob),
-            PayloadType = typeof(TestPayload),
-            Enabled = "false",
-            InvokeAsync = static (serviceProvider, payload, context, ct) => {
-                var typedPayload = (TestPayload)payload!;
-                var job = serviceProvider.GetRequiredService<DisabledRuntimeJob>();
-                return job.ExecuteAsync(typedPayload, context, ct);
-            }
-        });
-
         foreach (var descriptor in descriptors) services.AddSingleton(descriptor);
 
         services.AddElarionScheduler(options);
-        // The scheduler registers the (core) policy catalog; the Polly-backed runner that executes deferred/inline
-        // retries is opt-in via the Elarion.Resilience package, so wire it explicitly for resilience-exercising tests.
+        // The Polly-backed runner that executes a job's inline retries is opt-in via the Elarion.Resilience package, so
+        // wire it explicitly for resilience-exercising tests.
         services.AddElarionResilience();
 
         return services.BuildServiceProvider();
@@ -1416,7 +970,7 @@ public sealed class InMemorySchedulerTests {
             Schedule = schedule ?? ScheduledJobSchedule.FixedRate("50ms"),
             Overlap = overlap,
             MaxConcurrentRuns = maxConcurrentRuns,
-            InvokeAsync = static (serviceProvider, payload, context, ct) =>
+            InvokeAsync = static (serviceProvider, _, ct) =>
                 serviceProvider.GetRequiredService<OverlapProbe>().RunAsync(ct)
         };
     }
@@ -1430,19 +984,47 @@ public sealed class InMemorySchedulerTests {
             Schedule = schedule,
             Overlap = ScheduledJobOverlap.AllowConcurrent,
             MisfirePolicy = misfirePolicy,
-            InvokeAsync = static (serviceProvider, payload, context, ct) => {
+            InvokeAsync = static (serviceProvider, _, _) => {
                 serviceProvider.GetRequiredService<RunCounter>().Increment();
                 return ValueTask.CompletedTask;
             }
         };
     }
 
-    private sealed record TestPayload {
-        public required string Value { get; init; }
+    // A job that records value once it runs, by default at start.
+    private static ScheduledJobDescriptor CreateRecordingDescriptor(
+        string name,
+        string value,
+        ScheduledJobSchedule? schedule = null) {
+        return new ScheduledJobDescriptor {
+            Name = name,
+            Schedule = schedule ?? ScheduledJobSchedule.FixedRate("1h"),
+            InvokeAsync = (serviceProvider, _, _) => {
+                var recorder = serviceProvider.GetRequiredService<SchedulerRecorder>();
+                recorder.RanAsApplicationCall = ApplicationCall.IsActive;
+                recorder.Record(value);
+                return ValueTask.CompletedTask;
+            }
+        };
+    }
 
-        public int FailAttempts { get; init; }
-
-        public bool NonRetryable { get; init; }
+    // A job that runs at start until its run is cancelled.
+    private static ScheduledJobDescriptor CreateCancellableDescriptor(string name) {
+        return new ScheduledJobDescriptor {
+            Name = name,
+            Schedule = ScheduledJobSchedule.FixedRate("1h"),
+            InvokeAsync = static async (serviceProvider, _, ct) => {
+                var probe = serviceProvider.GetRequiredService<CancellationProbe>();
+                probe.MarkStarted();
+                try {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+                    probe.MarkCancelled();
+                    throw;
+                }
+            }
+        };
     }
 
     private sealed class RunCounter {
@@ -1474,61 +1056,6 @@ public sealed class InMemorySchedulerTests {
             }, _completion);
 
             return await _completion.Task;
-        }
-    }
-
-    [ScheduledJob("test.runtime")]
-    private sealed class TestRuntimeJob(SchedulerRecorder recorder) : IScheduledJob<TestPayload> {
-        public ValueTask ExecuteAsync(TestPayload payload, IScheduledJobContext context, CancellationToken ct) {
-            recorder.RanAsApplicationCall = ApplicationCall.IsActive;
-            recorder.Record(payload.Value);
-            return ValueTask.CompletedTask;
-        }
-    }
-
-    [ScheduledJob("test.cancellableRuntime")]
-    private sealed class CancellableRuntimeJob(CancellationProbe probe) : IScheduledJob<TestPayload> {
-        public async ValueTask ExecuteAsync(TestPayload payload, IScheduledJobContext context, CancellationToken ct) {
-            probe.MarkStarted();
-            try {
-                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) {
-                probe.MarkCancelled();
-                throw;
-            }
-        }
-    }
-
-    [ScheduledJob("test.flakyRuntime")]
-    private sealed class FlakyRuntimeJob(SchedulerRecorder recorder, FlakyRuntimeProbe probe)
-        : IScheduledJob<TestPayload> {
-        public ValueTask ExecuteAsync(TestPayload payload, IScheduledJobContext context, CancellationToken ct) {
-            var attempt = probe.Record(context.RunId);
-            if (attempt <= payload.FailAttempts) {
-                if (payload.NonRetryable) throw new NonRetryableException("terminal failure");
-
-                throw new InvalidOperationException("transient failure");
-            }
-
-            recorder.Record(payload.Value);
-            return ValueTask.CompletedTask;
-        }
-    }
-
-    private sealed class FlakyRuntimeProbe {
-        private int _attempts;
-
-        public int Record(Guid runId) {
-            return Interlocked.Increment(ref _attempts);
-        }
-    }
-
-    [ScheduledJob("test.disabledRuntime")]
-    private sealed class DisabledRuntimeJob(SchedulerRecorder recorder) : IScheduledJob<TestPayload> {
-        public ValueTask ExecuteAsync(TestPayload payload, IScheduledJobContext context, CancellationToken ct) {
-            recorder.Record(payload.Value);
-            return ValueTask.CompletedTask;
         }
     }
 

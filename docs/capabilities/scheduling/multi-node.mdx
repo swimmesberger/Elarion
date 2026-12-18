@@ -162,8 +162,8 @@ register the PostgreSQL coordinator.
 - **Interval kinds dedupe by window, not slot** — across a pathological pause, two runs can land
   closer than one interval (one late, one on time). Use cron for hard "once per calendar slot"
   semantics.
-- **Runtime one-off jobs (`IJobScheduler`) are not durable yet** — they remain in-memory per node;
-  durable one-shot scheduling is the planned phase 2 of ADR-0025.
+- **One-off work is not the scheduler's** — enqueue it as a [durable job](/docs/capabilities/jobs), which is a
+  row in the database and runs on whichever node claims it.
 - **PostgreSQL-specific** (`ON CONFLICT`, advisory locks), like the idempotency store.
 
 ## Wiring
