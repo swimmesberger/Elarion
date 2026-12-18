@@ -215,6 +215,7 @@ public sealed class JobCompletionStageTests {
         public bool IsJob => true;
         public Guid? JobId => Guid.Empty;
         public int Attempt => 1;
+        public DateTimeOffset? PlannedFor => null;
     }
 
     // Succeeds (or fails, when told to); with a nested pipeline, it first sends a new command of its own type through it.

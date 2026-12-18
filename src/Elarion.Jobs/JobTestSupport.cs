@@ -1,6 +1,7 @@
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Resilience;
 using Elarion.Abstractions.Serialization;
+using Elarion.Abstractions.Substitution;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -47,13 +48,26 @@ internal sealed class JobTestSupport(IServiceProvider services) : IJobTestSuppor
     public async Task<IReadOnlyList<JobAttemptReport>> RunDueAsync(IServiceScopeFactory scopes, int maxRuns,
         CancellationToken ct) {
         ArgumentNullException.ThrowIfNull(scopes);
+        using var worker = Worker(scopes, "The due jobs cannot run on the test");
+        return await worker.DrainAsync(scopes, maxRuns, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Guid>> StartDueSchedulesAsync(IServiceScopeFactory scopes, CancellationToken ct) {
+        ArgumentNullException.ThrowIfNull(scopes);
+        using var worker = Worker(scopes, "The schedules cannot start on the test");
+        return await worker.StartDueSchedulesAsync(scopes, ct).ConfigureAwait(false);
+    }
+
+    // A worker made for the call and never hosted, refused beside the host's own.
+    private JobWorker Worker(IServiceScopeFactory scopes, string refusal) {
         // The host's own worker would claim the same jobs at the same time; which one ran a job would be chance.
         if (services.GetService<JobWorker>() is not null)
             throw new InvalidOperationException(
-                "The due jobs cannot run on the test: the host runs its own job worker, which would race the test for "
-                + "them. Set Elarion:Jobs:RunWorker to false in the host under test (JobsOptions.RunWorker).");
+                refusal + ": the host runs its own job worker, which would race the test for them. Set "
+                + "Elarion:Jobs:RunWorker to false in the host under test (JobsOptions.RunWorker).");
 
-        using var worker = new JobWorker(
+        return new JobWorker(
             scopes,
             services.GetRequiredService<JobCatalog>(),
             services.GetRequiredService<IOptionsMonitor<JobsOptions>>(),
@@ -63,7 +77,7 @@ internal sealed class JobTestSupport(IServiceProvider services) : IJobTestSuppor
             services.GetRequiredService<IElarionJsonSerialization>(),
             services.GetService<ILogger<JobWorker>>() ?? NullLogger<JobWorker>.Instance,
             services.GetServices<ResiliencePolicyMetadataRegistration>(),
-            services.GetService<IStoreLoop>());
-        return await worker.DrainAsync(scopes, maxRuns, ct).ConfigureAwait(false);
+            services.GetService<IStoreLoop>(),
+            services.GetService<IVariableSource>());
     }
 }

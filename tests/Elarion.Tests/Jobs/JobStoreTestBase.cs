@@ -191,9 +191,11 @@ public abstract class JobStoreTestBase(IJobStoreFixture fixture) : IAsyncDisposa
 
     /// <summary>
     /// One claim of a worker of its own on <paramref name="host"/>'s store, outside the hosted loop: with room for every
-    /// due job of the default queue. Fails when it does not return within twenty seconds.
+    /// due job of the default queue, and the schedule step for <paramref name="schedules"/>. Fails when it does not return
+    /// within twenty seconds.
     /// </summary>
-    internal static async Task<Elarion.Jobs.ClaimResult> ClaimOnceAsync(JobTestHost host) {
+    internal static async Task<Elarion.Jobs.ClaimResult> ClaimOnceAsync(JobTestHost host,
+        Elarion.Jobs.ScheduleClaim? schedules = null) {
         Elarion.Jobs.JobStoreWorker store;
         await using (var scope = host.CreateScope()) {
             var provider = await Elarion.Jobs.JobStatements.ProviderOfAsync(scope.Get<ISqlSession>(), Ct);
@@ -205,7 +207,8 @@ public abstract class JobStoreTestBase(IJobStoreFixture fixture) : IAsyncDisposa
         string[] known = [.. catalog.All.SelectMany(static job => job.Aliases.Prepend(job.Name))];
         var json = host.Services.GetRequiredService<Elarion.Abstractions.Serialization.IElarionJsonSerialization>().Options;
         return await store.ClaimAsync(known, [], catalog, [("default", 100)], 100, static _ => null,
-                host.Services.GetRequiredService<TimeProvider>(), Random.Shared.NextDouble, json, TestTimings.Short, Ct)
+                host.Services.GetRequiredService<TimeProvider>(), Random.Shared.NextDouble, json, TestTimings.Short,
+                schedules, Ct)
             .WaitAsync(TimeSpan.FromSeconds(20), Ct);
     }
 

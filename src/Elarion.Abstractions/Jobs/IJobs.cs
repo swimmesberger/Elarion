@@ -195,6 +195,12 @@ public sealed record JobInfo {
     public DateTimeOffset? EndedAt { get; init; }
 
     /// <summary>
+    /// The time a run of a schedule was planned for, the latest of those it covers (<see cref="IJobContext.PlannedFor"/>);
+    /// <see langword="null"/> for a job enqueued otherwise.
+    /// </summary>
+    public DateTimeOffset? PlannedFor { get; init; }
+
+    /// <summary>
     /// The error of the last attempt that failed: the error its handler answered, or an internal error that names the
     /// exception it threw. <see langword="null"/> while no attempt failed.
     /// </summary>

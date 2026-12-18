@@ -300,6 +300,9 @@ public sealed class JobCall(ITestJob command, IServiceProvider services, StoreHo
 
     public int Attempt { get; } = context.Attempt;
 
+    /// <summary>The time the schedule's run was planned for (spec 0069, FR-016).</summary>
+    public DateTimeOffset? PlannedFor { get; } = context.PlannedFor;
+
     public bool IsJob { get; } = context.IsJob;
 
     public CancellationToken Token { get; } = ct;
@@ -446,6 +449,22 @@ public sealed record RenamedReplaceJob(string Tag, string Key) : ITestJob;
 /// <summary>A <c>Merge</c> job that was renamed: its former name is an alias.</summary>
 public sealed record RenamedMergeJob(string Tag, string Key, string[] Items) : ITestJob;
 
+/// <summary>The command of a schedule's job (spec 0069): created without a value, as <c>ELJOB010</c> demands.</summary>
+public sealed record ScheduledJob(string Tag) : ITestJob {
+    public const string Scheduled = "scheduled";
+
+    public ScheduledJob() : this(Scheduled) {
+    }
+}
+
+/// <summary>The command of a second schedule's job, which takes over a former name of the first.</summary>
+public sealed record OtherScheduledJob(string Tag) : ITestJob {
+    public const string Other = "other-scheduled";
+
+    public OtherScheduledJob() : this(Other) {
+    }
+}
+
 [JsonSerializable(typeof(PlainJob))]
 [JsonSerializable(typeof(ReadCommittedJob))]
 [JsonSerializable(typeof(RepeatableReadJob))]
@@ -467,6 +486,8 @@ public sealed record RenamedMergeJob(string Tag, string Key, string[] Items) : I
 [JsonSerializable(typeof(RenamedKeepJob))]
 [JsonSerializable(typeof(RenamedReplaceJob))]
 [JsonSerializable(typeof(RenamedMergeJob))]
+[JsonSerializable(typeof(ScheduledJob))]
+[JsonSerializable(typeof(OtherScheduledJob))]
 internal sealed partial class TestJobsJsonContext : JsonSerializerContext;
 
 /// <summary>

@@ -49,6 +49,45 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
     /// <summary>The renewal that runs, if any.</summary>
     public Task? Renewal { get; set; }
 
+    /// <summary>
+    /// This node's copy of the store's schedule rows (spec 0069), read when a time may be due and patched with what the
+    /// schedule step wrote; <see langword="null"/> before the first read. A poll in which no time is due by the copy sends
+    /// no statement for schedules.
+    /// </summary>
+    public Dictionary<string, ScheduleRead>? ScheduleRows { get; set; }
+
+    private readonly Dictionary<string, DateTimeOffset> _scheduleHeld = new(StringComparer.Ordinal);
+    private int _scheduleReads;
+
+    /// <summary>How often this store's schedule rows were read, for the tests that a poll with nothing due reads none.</summary>
+    public int ScheduleReads => Volatile.Read(ref _scheduleReads);
+
+    /// <summary>Whether the schedule of <paramref name="name"/> waits after an error it could not be handled with.</summary>
+    public bool ScheduleHeld(string name, DateTimeOffset now) {
+        lock (_scheduleHeld) {
+            if (!_scheduleHeld.TryGetValue(name, out var until)) return false;
+            if (until > now) return true;
+
+            _scheduleHeld.Remove(name);
+            return false;
+        }
+    }
+
+    /// <summary>Holds the schedule of <paramref name="name"/> until <paramref name="until"/>.</summary>
+    public void HoldSchedule(string name, DateTimeOffset until) {
+        lock (_scheduleHeld) _scheduleHeld[name] = until;
+    }
+
+    /// <summary>Reads every schedule row of the store, outside a write transaction, into <see cref="ScheduleRows"/>.</summary>
+    public async Task<Dictionary<string, ScheduleRead>> ReadSchedulesAsync(CancellationToken ct) {
+        Interlocked.Increment(ref _scheduleReads);
+        await using var scope = Scopes.CreateAsyncScope();
+        var rows = await Jobs.ScheduleRows.ReadAllAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), ct)
+            .ConfigureAwait(false);
+        ScheduleRows = rows;
+        return rows;
+    }
+
     /// <summary>Whether the worker cancelled its runs because it could not renew, and claims nothing until it can.</summary>
     public bool LeaseLapsed { get; private set; }
 
@@ -272,6 +311,10 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
     /// <param name="random">The jitter.</param>
     /// <param name="json">The canonical options, for a merge of a lost job.</param>
     /// <param name="timings">The lease timings.</param>
+    /// <param name="schedules">
+    /// The schedules whose times the claim handles before it looks for due jobs (spec 0069), with the names this node
+    /// knows; <see langword="null"/> for a claim in which no time is due, which then sends no statement more.
+    /// </param>
     /// <param name="ct">Cancels the claim.</param>
     /// <returns>The claimed jobs, the moves the sweep made, and whether the worker is still registered.</returns>
     public async Task<ClaimResult> ClaimAsync(
@@ -285,6 +328,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         Func<double> random,
         JsonSerializerOptions json,
         JobTimings timings,
+        ScheduleClaim? schedules,
         CancellationToken ct) {
         var workerId = WorkerId;
         var stamp = Stopwatch.GetTimestamp();
@@ -330,6 +374,11 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         var (moved, lostHeld) = await SweepAsync(tx, known, catalog, workerId, now, random, json, timings, unmovable,
                 written, waits, ct)
             .ConfigureAwait(false);
+        // Before the due jobs are looked for, so a job a schedule enqueues starts in this claim.
+        var scheduled = schedules is { Schedules.Count: > 0 }
+            ? await ScheduleStep.RunAsync(tx, Provider, Key, schedules.Schedules, schedules.Knows, json, now, waits, ct)
+                .ConfigureAwait(false)
+            : null;
 
         var claimed = new List<JobRow>();
         foreach (var (queue, queueRoom) in rooms) {
@@ -365,7 +414,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         return new ClaimResult {
             WorkerId = workerId, Registered = true, Claimed = claimed, Moved = moved,
             Unowned = unowned.Count - unownedHeld, Held = unownedHeld + lostHeld, CancelRequests = cancels,
-            Unmovable = unmovable
+            Unmovable = unmovable, Schedules = scheduled
         };
     }
 
@@ -524,7 +573,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
     /// none of this: the claim holds its one write lock, so no other transaction has a write open beside it.
     /// </para>
     /// </remarks>
-    private sealed class MoveWaits(ISqlTransaction tx) {
+    internal sealed class MoveWaits(ISqlTransaction tx) {
         /// <summary>The longest a move waits for one lock.</summary>
         public static readonly TimeSpan PerWait = TimeSpan.FromMilliseconds(20);
 
@@ -650,7 +699,13 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         IsRegistered = false;
     }
 
-    /// <summary>Deletes ended jobs past their retention (FR-044), in batches.</summary>
+    /// <summary>The succeeded runs of each schedule the purge keeps, whatever the retention of other jobs (spec 0069, FR-021).</summary>
+    public const int ScheduleRunsKept = 20;
+
+    /// <summary>
+    /// Deletes ended jobs past their retention (FR-044), in batches. The succeeded runs of a schedule follow a rule of
+    /// their own: the last <see cref="ScheduleRunsKept"/> of each schedule stay, and older ones go, however young.
+    /// </summary>
     public async Task<int> PurgeAsync(DateTimeOffset now, TimeSpan succeeded, TimeSpan failed, CancellationToken ct) {
         const int batch = 1_000;
         var shortBefore = now - succeeded;
@@ -666,7 +721,8 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
                      DELETE FROM {JobRow.Table} WHERE id IN (
                          SELECT id FROM {JobRow.Table}
                          WHERE ended_on_utc IS NOT NULL
-                           AND ((state IN {shortLived} AND ended_on_utc < {shortBefore})
+                           AND ((state IN {shortLived} AND ended_on_utc < {shortBefore}
+                                 AND NOT (state = {JobStates.Succeeded} AND schedule_name IS NOT NULL))
                              OR (state IN {longLived} AND ended_on_utc < {longBefore}))
                          ORDER BY ended_on_utc
                          LIMIT {batch})
@@ -674,8 +730,21 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
                     ct)
                 .ConfigureAwait(false);
             purged += deleted;
-            if (deleted < batch) return purged;
+            if (deleted < batch) break;
         }
+
+        purged += await session.ExecuteAsync(
+                $"""
+                 DELETE FROM {JobRow.Table} WHERE id IN (
+                     SELECT id FROM (
+                         SELECT id, row_number() OVER (PARTITION BY schedule_name ORDER BY ended_on_utc DESC, id DESC) AS n
+                         FROM {JobRow.Table}
+                         WHERE schedule_name IS NOT NULL AND state = {JobStates.Succeeded}) runs
+                     WHERE n > {ScheduleRunsKept})
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        return purged;
     }
 }
 
@@ -705,7 +774,15 @@ internal sealed record ClaimResult {
 
     /// <summary>The jobs the claim could not move, with why; they stay as they were, and every other job went on.</summary>
     public IReadOnlyList<(Guid JobId, string Name, Exception Error)> Unmovable { get; init; } = [];
+
+    /// <summary>What the schedule step did; <see langword="null"/> for a claim without one.</summary>
+    public ScheduleStepResult? Schedules { get; init; }
 }
+
+/// <summary>The schedules a claim handles, and the names this node knows, which decide whether a forwarding row is followed.</summary>
+/// <param name="Schedules">The schedules whose time may be due.</param>
+/// <param name="Knows">Whether this node knows a job name, current or former.</param>
+internal sealed record ScheduleClaim(IReadOnlyList<ResolvedJobSchedule> Schedules, Func<string, bool> Knows);
 
 /// <summary>A due job the claim may start.</summary>
 [SqlRecord("elarion_jobs")]

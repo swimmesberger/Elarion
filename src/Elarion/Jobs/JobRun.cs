@@ -25,6 +25,9 @@ internal sealed class JobRun : IJobContext {
     /// <inheritdoc />
     public int Attempt { get; private set; }
 
+    /// <inheritdoc />
+    public DateTimeOffset? PlannedFor { get; private set; }
+
     /// <summary>
     /// Whether the completion stage marked the job done in the handler's transaction in the last run of that
     /// transaction. The worker reads it with the handler's outcome: a success without it was never marked done.
@@ -36,8 +39,9 @@ internal sealed class JobRun : IJobContext {
     /// <param name="jobId">The job's id.</param>
     /// <param name="attempt">The attempt the claim counted, starting at 1.</param>
     /// <param name="completion">Marks the job done in the handler's transaction, guarded by the attempt.</param>
+    /// <param name="plannedFor">The time a schedule's run was planned for; <see langword="null"/> for any other job.</param>
     /// <exception cref="InvalidOperationException">The scope already runs a job: a run has a scope of its own.</exception>
-    public void Begin(object command, Guid jobId, int attempt, IJobCompletion completion) {
+    public void Begin(object command, Guid jobId, int attempt, IJobCompletion completion, DateTimeOffset? plannedFor = null) {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(completion);
         ArgumentOutOfRangeException.ThrowIfLessThan(attempt, 1);
@@ -49,6 +53,7 @@ internal sealed class JobRun : IJobContext {
         _completion = completion;
         JobId = jobId;
         Attempt = attempt;
+        PlannedFor = plannedFor;
     }
 
     /// <summary>Whether <paramref name="request"/> is the very command instance the worker dispatched in this scope.</summary>

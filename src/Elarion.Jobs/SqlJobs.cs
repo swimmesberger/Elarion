@@ -63,27 +63,10 @@ internal sealed class SqlJobs(
         var descriptor = catalog.For(typeof(TCommand));
         var now = time.GetUtcNow();
         var due = options.DueAt?.ToUniversalTime() ?? now + (options.Delay ?? TimeSpan.Zero);
-        var row = new JobRow {
-            Id = Guid.CreateVersion7(),
-            Name = descriptor.Name,
-            JobKey = descriptor.Key?.Invoke(command),
-            Queue = descriptor.Queue,
-            Command = descriptor.Serialize(command, json.Options),
-            State = JobStates.Waiting,
-            SingleWaiting = descriptor.WhenWaiting != WhenWaiting.Add,
-            DueOnUtc = due,
-            Attempt = 0,
-            Failures = 0,
-            Losses = 0,
-            CancelRequested = false,
-            EnqueuedOnUtc = now,
-            TraceParent = Activity.Current?.Id,
-            EnqueuedBy = services.GetService(typeof(ICurrentUser)) is ICurrentUser { IsAuthenticated: true } user
-                ? user.UserId
-                : null,
+        var row = NewRow(descriptor, command, json.Options, now, due,
+            services.GetService(typeof(ICurrentUser)) is ICurrentUser { IsAuthenticated: true } user ? user.UserId : null,
             // The run enters the tenant of the enqueue; one of the system scope or of no tenant names none (ADR-0190).
-            TenantId = CallerTenant()
-        };
+            CallerTenant());
 
         var enqueued = descriptor.WhenWaiting switch {
             WhenWaiting.Keep or WhenWaiting.Replace => await UpsertAsync(row, descriptor, ct).ConfigureAwait(false),
@@ -200,6 +183,51 @@ internal sealed class SqlJobs(
             .ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// The row of a new job of <paramref name="descriptor"/>: what every enqueue writes, by a caller or by a schedule.
+    /// </summary>
+    internal static JobRow NewRow(JobDescriptor descriptor, object command, System.Text.Json.JsonSerializerOptions json,
+        DateTimeOffset now, DateTimeOffset due, string? enqueuedBy, string? tenantId, DateTimeOffset? plannedFor = null,
+        string? scheduleName = null) {
+        return new JobRow {
+            Id = Guid.CreateVersion7(),
+            Name = descriptor.Name,
+            JobKey = descriptor.Key?.Invoke(command),
+            Queue = descriptor.Queue,
+            Command = descriptor.Serialize(command, json),
+            State = JobStates.Waiting,
+            SingleWaiting = descriptor.WhenWaiting != WhenWaiting.Add,
+            DueOnUtc = due,
+            Attempt = 0,
+            Failures = 0,
+            Losses = 0,
+            CancelRequested = false,
+            EnqueuedOnUtc = now,
+            TraceParent = Activity.Current?.Id,
+            EnqueuedBy = enqueuedBy,
+            TenantId = tenantId,
+            PlannedFor = plannedFor,
+            ScheduleName = scheduleName
+        };
+    }
+
+    /// <summary>
+    /// Enqueues <paramref name="row"/> by its job's <c>WhenWaiting</c> rule on <paramref name="on"/>, an open
+    /// transaction: the enqueue of a schedule, inside the claim (spec 0069), through the code of every enqueue.
+    /// </summary>
+    internal static async Task<EnqueuedJob> EnqueueInTransactionAsync(ISqlStatementSession on, JobRow row,
+        JobDescriptor descriptor, object command, System.Text.Json.JsonSerializerOptions json, CancellationToken ct) {
+        switch (descriptor.WhenWaiting) {
+            case WhenWaiting.Keep or WhenWaiting.Replace:
+                return await UpsertAsync(on, row, descriptor, ct).ConfigureAwait(false);
+            case WhenWaiting.Merge:
+                return await MergeAsync(on, row, descriptor, command, json, ct).ConfigureAwait(false);
+            default:
+                await on.InsertAsync(row, ct).ConfigureAwait(false);
+                return new EnqueuedJob { Id = row.Id, Outcome = EnqueueOutcome.Created };
+        }
+    }
+
     private async Task<EnqueuedJob> InsertAsync(JobRow row, CancellationToken ct) {
         await session.InsertAsync(row, ct).ConfigureAwait(false);
         return new EnqueuedJob { Id = row.Id, Outcome = EnqueueOutcome.Created };
@@ -288,17 +316,17 @@ internal sealed class SqlJobs(
     private async Task<EnqueuedJob> MergeAsync(JobRow row, JobDescriptor descriptor, object command,
         CancellationToken ct) {
         if (session.CurrentTransaction is not null)
-            return await MergeAsync(session, row, descriptor, command, ct).ConfigureAwait(false);
+            return await MergeAsync(session, row, descriptor, command, json.Options, ct).ConfigureAwait(false);
 
         // The read, the merge and the write commit together, or two merges outside a unit of work could lose one.
         await using var transaction = await database.BeginTransactionAsync(ct).ConfigureAwait(false);
-        var merged = await MergeAsync(transaction, row, descriptor, command, ct).ConfigureAwait(false);
+        var merged = await MergeAsync(transaction, row, descriptor, command, json.Options, ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
         return merged;
     }
 
-    private async Task<EnqueuedJob> MergeAsync(ISqlStatementSession on, JobRow row, JobDescriptor descriptor,
-        object command, CancellationToken ct) {
+    private static async Task<EnqueuedJob> MergeAsync(ISqlStatementSession on, JobRow row, JobDescriptor descriptor,
+        object command, System.Text.Json.JsonSerializerOptions json, CancellationToken ct) {
         var provider = await JobStatements.ProviderOfAsync(on, ct).ConfigureAwait(false);
         // A job that waits under a former name is merged into and keeps that name (UpdateUnderFormerNameAsync says why).
         var names = JobStatements.NamesOf(descriptor, row.Name);
@@ -306,8 +334,8 @@ internal sealed class SqlJobs(
             var waiting = await JobStatements.SingleWaitingAsync(on, provider, row.TenantId, names, row.JobKey, null, ct)
                 .ConfigureAwait(false);
             if (waiting is not null) {
-                var merged = descriptor.Merge!(descriptor.Deserialize(waiting.Command, json.Options), command);
-                var text = descriptor.Serialize(merged, json.Options);
+                var merged = descriptor.Merge!(descriptor.Deserialize(waiting.Command, json), command);
+                var text = descriptor.Serialize(merged, json);
                 var updated = await on.ExecuteAsync(
                         $"""
                          UPDATE {JobRow.Table}
@@ -343,10 +371,10 @@ internal sealed class SqlJobs(
             $"""
              INSERT INTO {JobRow.Table} (id, name, job_key, queue, command, state, single_waiting, due_on_utc, attempt,
                  failures, losses, worker_id, cancel_requested, enqueued_on_utc, started_on_utc, ended_on_utc, error,
-                 trace_parent, enqueued_by, tenant_id)
+                 trace_parent, enqueued_by, tenant_id, planned_for, schedule_name)
              VALUES ({row.Id}, {row.Name}, {row.JobKey}, {row.Queue}, {row.Command}, {row.State}, {row.SingleWaiting},
                  {row.DueOnUtc}, 0, 0, 0, NULL, {false}, {row.EnqueuedOnUtc}, NULL, NULL, NULL, {row.TraceParent},
-                 {row.EnqueuedBy}, {row.TenantId})
+                 {row.EnqueuedBy}, {row.TenantId}, {row.PlannedFor}, {row.ScheduleName})
              """);
     }
 
@@ -372,6 +400,11 @@ internal sealed class SqlJobs(
     // After the commit when a handler's unit of work holds the write, at once otherwise: a worker that is woken before
     // the commit would not see the job.
     private void WakeAfterCommit() {
+        WakeAfterCommit(session, services, wakeUp);
+    }
+
+    /// <summary>Wakes this node's worker once the caller's transaction committed, or now outside one.</summary>
+    internal static void WakeAfterCommit(ISqlSession session, IServiceProvider services, JobWakeUp wakeUp) {
         if (session.CurrentTransaction is not null
             && services.GetService(typeof(IAfterCommit)) is AfterCommitWork afterCommit
             && afterCommit.OwnFrame() is not null) {

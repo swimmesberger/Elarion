@@ -3,6 +3,7 @@ using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Jobs;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Elarion.Testing.Sql;
 
@@ -104,13 +105,50 @@ public sealed class ElarionTestJobs {
         var support = Support(services);
         // The runs commit: the next test scope starts from a reset.
         _fixture.MarkCommitted();
-        IServiceScopeFactory scopes = _tenantId is null
-            ? services.GetRequiredService<IServiceScopeFactory>()
-            : new TenantScopes(services, _tenantId);
-        var reports = await support.RunDueAsync(scopes, maxRuns, cancellationToken);
+        var reports = await support.RunDueAsync(Scopes(services), maxRuns, cancellationToken);
         return [.. reports.Select(static report => new TestJobRun {
             Job = report.Job, Command = report.Command, Attempt = report.Attempt, Error = report.Error
         })];
+    }
+
+    /// <summary>
+    /// Moves the host's clock by <paramref name="by"/>, starts the schedules whose time came due (spec 0069, FR-031) and
+    /// runs the due jobs as <see cref="RunDueAsync(CancellationToken)"/> does. A schedule starts only so in a test: the
+    /// host's worker is off, and <see cref="RunDueAsync(CancellationToken)"/> leaves schedules alone, so a test of one
+    /// command does not run the application's nightly work.
+    /// </summary>
+    /// <param name="by">How far the clock moves; zero starts what is due now.</param>
+    /// <param name="cancellationToken">Cancels the claims, and the token of a running handler.</param>
+    /// <returns>Every attempt the call made, in order.</returns>
+    /// <remarks>
+    /// The clock moves in one step: a schedule whose times passed more than once in it runs once, planned for the last of
+    /// them, as after a downtime (<see cref="IJobContext.PlannedFor"/>). Move it in steps to see each run. The first call
+    /// on a schedule that never ran creates its row: an interval starts at once, a cron expression at its next time after
+    /// the clock.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The host's <see cref="TimeProvider"/> is not a <see cref="FakeTimeProvider"/>; or as for
+    /// <see cref="RunDueAsync(CancellationToken)"/>.
+    /// </exception>
+    public async Task<IReadOnlyList<TestJobRun>> AdvanceAsync(TimeSpan by, CancellationToken cancellationToken = default) {
+        ArgumentOutOfRangeException.ThrowIfLessThan(by, TimeSpan.Zero);
+        var services = _fixture.Services;
+        var support = Support(services);
+        if (services.GetService<TimeProvider>() is not FakeTimeProvider clock)
+            throw new InvalidOperationException(
+                "The host's clock cannot be moved: register a FakeTimeProvider (Microsoft.Extensions.TimeProvider.Testing) "
+                + "as the host's TimeProvider, started at a whole microsecond for PostgreSQL.");
+
+        if (by > TimeSpan.Zero) clock.Advance(by);
+        _fixture.MarkCommitted();
+        await support.StartDueSchedulesAsync(Scopes(services), cancellationToken);
+        return await RunDueAsync(DefaultMaxRuns, cancellationToken);
+    }
+
+    private IServiceScopeFactory Scopes(IServiceProvider services) {
+        return _tenantId is null
+            ? services.GetRequiredService<IServiceScopeFactory>()
+            : new TenantScopes(services, _tenantId);
     }
 
     internal static IJobTestSupport Support(IServiceProvider services) {

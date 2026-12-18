@@ -34,6 +34,35 @@ minor releases may include breaking changes.
 
   New diagnostics: `ELJOB001` to `ELJOB007`. See
   [Durable jobs](https://elarion.wimmesberger.dev/docs/capabilities/jobs).
+- **Schedules: a job that starts by the clock, once for the whole application** (`Elarion.Jobs`,
+  `Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0221, spec 0069).
+  `[Schedule(Cron = "0 0 8 * * *", TimeZone = "Europe/Vienna")]` or `[Schedule(Every = "15m")]` beside `[Job]` enqueues
+  the job's command when its time comes. What runs is a job, with its retries, its key and its place in `IJobs`. The
+  schedules are rows of the migration stream `Elarion.Jobs` (version 2: `elarion_job_schedules`, and `planned_for` and
+  `schedule_name` on `elarion_jobs`).
+  - **Once, and not lost:** a time enqueues the job once, however many nodes run. Times missed while no node ran lead
+    to one run. A schedule seen for the first time starts at its next cron time, or at once with `Every`.
+  - **No pile-up:** a scheduled job without a `[JobKey]` gets its own name as key, so no two of its runs overlap. A
+    run that still waits covers the times that come due meanwhile; one that waits for a retry ends as failed
+    (`job.overtaken`) when the next time comes, and a new run takes its place.
+  - **How late:** `IJobContext.PlannedFor` is the time the run was planned for, and for a run that covers several
+    times the latest of them.
+  - **Operating:** `ISchedules` lists the schedules and pauses one with a note, resumes it and runs it now. A pause
+    holds on every node and across deployments; nothing is caught up after a resume.
+  - **Renaming:** a job that is renamed and lists its former name in `Aliases` keeps its schedule's pause, note and
+    last time, also while nodes with both names run.
+  - **Configuration:** `Cron`, `TimeZone`, `Every` and `Enabled` take a placeholder (`"${Reports:Cron}"`). A changed
+    value applies without a restart, and the host refuses to start with a value the build would have rejected.
+  - **Tenants:** under a store per tenant a schedule runs once in each tenant's store, inside the tenant, and
+    `ITenantLoop` refuses to run inside such a job.
+  - **Testing:** `host.Jobs.AdvanceAsync(TimeSpan)` moves the host's `FakeTimeProvider`, starts the schedules that
+    came due and runs the due jobs. `RunDueAsync` leaves schedules alone. `Elarion.Testing.Sql` therefore brings
+    `Microsoft.Extensions.TimeProvider.Testing`.
+  - **Retention:** the last twenty succeeded runs of a schedule are kept, whatever the retention of other jobs.
+
+  New diagnostics: `ELJOB008` (`[Schedule]` without `[Job]`), `ELJOB009` (a schedule that cannot be used) and
+  `ELJOB010` (a command that cannot be created without a value). `[ScheduledJob]` works as before beside it; the
+  published page on schedules follows with its removal.
 - **A sealed audit trail: a change to the audit table shows** (`Elarion.Auditing.PostgreSql`, `Elarion.Abstractions`,
   ADR-0229, spec 0072). `AddElarionAuditSealing(seals => seals.SignWith(keyId, key))` starts a worker that gathers the
   records written since the last seal into an audit seal, every minute by default: the count and a SHA-256 digest of
@@ -1206,6 +1235,12 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A cron time that a clock change skips now runs at the end of the gap** (`Elarion.Abstractions`, spec 0069
+  FR-011). `CronExpression.GetNextOccurrence` used to drop a local time that does not exist on the night the clock goes
+  forward, so `[ScheduledJob(Cron = "0 30 2 * * *", TimeZone = "Europe/Vienna")]` did not run that day. It now runs at
+  the first valid instant after the gap, 03:00 in that example; several skipped times lead to one run. An expression
+  whose hour field names every hour still skips such times, since the hours after the gap have times of their own. A
+  local time that the clock repeats occurs once, as before. This holds for `[ScheduledJob]` and for `[Schedule]`.
 - **BREAKING: secret settings refuse a key ring that is not persisted, or rests in the clear outside the file system**
   (`Elarion.Settings.DataProtection`, ADR-0230). Outside Development, a host that protects its settings with
   `AddElarionSettingsDataProtection` no longer starts when its Data Protection key ring has no repository, or has one

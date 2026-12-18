@@ -220,7 +220,7 @@ public abstract class JobTelemetryTests(IJobStoreFixture fixture) : JobStoreTest
         await store.RegisterAsync(TestTimings.Short, Ct);
         var claim = async () => await store.ClaimAsync([_name], [], catalog, [(queue, 1), ("other", 1)], 2,
             static other => other == "other" ? throw new InvalidOperationException("The claim fails after it took a job.") : null,
-            TimeProvider.System, static () => 0.5, System.Text.Json.JsonSerializerOptions.Default, TestTimings.Short, Ct);
+            TimeProvider.System, static () => 0.5, System.Text.Json.JsonSerializerOptions.Default, TestTimings.Short, null, Ct);
 
         await claim.Should().ThrowAsync<InvalidOperationException>();
         (await host.GetAsync(job.Id)).State.Should().Be(JobState.Waiting, "the claim rolled back");

@@ -45,6 +45,37 @@ back for `Every` (FR-009).
 While a schedule is paused or disabled the step still moves `handled_until` and enqueues nothing. Resuming therefore
 has nothing to catch up (FR-019), and no node has to remember that the schedule was off.
 
+**What a node keeps, and what a poll costs.** Each node keeps a copy of the store's schedule rows. It reads them at its
+first poll and patches the copy with what its own claims wrote. A poll in which no time is due by the copy sends no
+statement for schedules, so an idle claim is as cheap as before; a test counts the reads. When a time is due by the
+copy, the node reads all rows once, outside a transaction, and makes a claim only if something must be written. Inside
+the claim the step reads that schedule's rows again, locked, and decides again. A node therefore learns of a pause, a
+resume or a rename made elsewhere at its next due time, which is the only moment it matters. One due time costs up to
+one read per node and one claim in the cluster.
+
+**Decided while building it.**
+
+- `handled_until` is the time the step handled the schedule, not the planned time. `Every` therefore counts from when
+  the schedule last enqueued (FR-010) and drifts by up to one polling interval per run.
+- `ResumeAsync` moves `handled_until` to now when it is older. Without that, a time that passed while no node polled
+  would run at once after the resume (FR-019).
+- `RunNowAsync` makes its job the schedule's `last_job_id`, so a time that comes due while that run waits is covered by
+  it (FR-014). It writes no planned time and leaves `handled_until` alone (FR-020).
+- A run that is overtaken ends as failed with the code `job.overtaken` (FR-015). The step writes that end itself; no
+  job telemetry is emitted for it.
+- A schedule that throws while it is handled, for example in creating its command, is left alone by that node for a
+  minute, so it does not turn every poll into a claim. The other schedules of the claim go on.
+- A row that another transaction holds, such as an operator's pause that is not committed, is waited for within the
+  claim's short lock timeout and then left for the next claim, as a held job is (plan 0068).
+- The descriptor carries the schedule as the public record `JobSchedule`, with a delegate that creates the command.
+- `ITenantLoop` learns that it runs inside a schedule's job from an ambient value the worker sets, not from
+  `IJobContext`: a run started with `RunNowAsync` has no planned time, and the job context shows nothing else of the
+  schedule. Core grants `Elarion.Sql.Tenancy` its internals for that.
+- `fixture.Jobs.AdvanceAsync` needs a clock it can move, so `Elarion.Testing.Sql` references
+  `Microsoft.Extensions.TimeProvider.Testing`, and the host under test registers a `FakeTimeProvider`.
+- `ELJOB009` does not check the time zone when the compiler runs on .NET Framework, which knows Windows zone names
+  only. The host's start check catches an unknown zone then.
+
 ## Renaming (FR-037, FR-038)
 
 The row is looked up by the job's name and then by its former names. When only a former name has a row, the step renames
@@ -57,6 +88,11 @@ rolled back keeps its schedule.
 - The two names are two default keys, so for a schedule whose last run goes on under the other name the step waits until
   that run has ended.
 - `ISchedules` accepts a former name, because an operator's note or script may still hold it.
+- A node follows up to four renames in a row. When the chain is longer, loops, or ends at a row that is missing, the
+  node does nothing for that schedule: it resets no row, and a pause or a resume through `ISchedules` on that node fails
+  with an error. Only a node that knows the name a row forwards to resets it.
+- While the last run still goes on under the other name's key, the node reads the rows once per poll, without a claim,
+  until that run has ended.
 
 Rejected: keeping the row under the former name for as long as `Aliases` lists it. It needs no forwarding row, but the
 day the alias is removed the pause is lost without a word.
@@ -172,5 +208,12 @@ public sealed class NodeTimerAttribute(string interval) : Attribute;
 
 ## Not tested yet
 
-The step inside the claim, the rolling deployment and the clock mapping are designed on paper. `ScheduleStoreTests` and
-`ScheduleClockTests` come first in pull request 1.
+Pull request 1 tried the step inside the claim, the rolling deployment and the clock mapping; `ScheduleStoreTests` and
+`ScheduleClockTests` hold them. Still open after it:
+
+- The cost of a claim that handles a schedule is not measured. A due schedule adds a savepoint, a read and two to four
+  writes under the claim's lock.
+- A refused start with a bad configured value is tested on the check the worker calls, not on a whole host.
+- A scheduled run that a `Keep`, `Replace` or `Merge` rule folds into a job that already waits has no test of its own.
+- A schedule that is switched off by configuration is handled only by a node that polls meanwhile. With every node
+  down for the whole time it was off, the first poll after it is switched on again finds the time due and runs once.

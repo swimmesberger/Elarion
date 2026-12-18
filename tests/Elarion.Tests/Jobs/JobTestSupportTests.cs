@@ -287,6 +287,56 @@ public abstract class JobTestSupportScenarios {
         (await host.JobsIn("acme").EnqueuedAsync<PlainJob>(Ct)).Single().State.Should().Be(JobState.Succeeded);
     }
 
+    [Fact]
+    public async Task Spec0069_FR031_AScheduleDoesNotStartByItself_AndRunningTheDueJobsLeavesItAlone() {
+        await using var host = await StartAsync(new JobsHost(this));
+        await EnqueueAsync(host, new PlainJob(Tag()));
+
+        var runs = await host.Jobs.RunDueAsync(Ct);
+
+        runs.Should().ContainSingle().Which.Job.Name.Should().Be("test.plain", "a test of one command runs no nightly work");
+        (await host.Jobs.EnqueuedAsync<ScheduledJob>(Ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Spec0069_FR031_MovingTheClock_StartsTheSchedulesThatBecameDue_AndRunsTheirJobs() {
+        await using var host = await StartAsync(new JobsHost(this));
+
+        var first = await host.Jobs.AdvanceAsync(TimeSpan.Zero, Ct);
+        first.Should().ContainSingle("an interval starts at once").Which.Command.Should().Be(new ScheduledJob());
+        (await host.Jobs.AdvanceAsync(TimeSpan.FromMinutes(59), Ct)).Should().BeEmpty();
+
+        var next = await host.Jobs.AdvanceAsync(TimeSpan.FromMinutes(1), Ct);
+
+        var run = next.Should().ContainSingle().Which;
+        run.Succeeded.Should().BeTrue();
+        run.Job.PlannedFor.Should().Be(_clock.GetUtcNow());
+        _script.Calls.Where(static call => call.Command is ScheduledJob).Should().HaveCount(2);
+        (await host.Jobs.RunDueAsync(Ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Spec0069_FR005_FR031_AComposedHostReadsTheSchedulesPlaceholderFromItsConfiguration() {
+        await using var host = await StartAsync(new ComposedHost(this));
+
+        (await host.Jobs.AdvanceAsync(TimeSpan.Zero, Ct)).Should().ContainSingle();
+        (await host.Jobs.AdvanceAsync(TimeSpan.FromMinutes(30), Ct))
+            .Should().ContainSingle("the configuration sets the interval to thirty minutes");
+    }
+
+    [Fact]
+    public async Task Spec0069_FR031_UnderAStorePerTenant_MovingTheClockStartsTheScheduleInTheTenantsStore() {
+        await using var host = await StartAsync(new TenantJobsHost(this));
+
+        var acme = await host.JobsIn("acme").AdvanceAsync(TimeSpan.Zero, Ct);
+
+        acme.Should().ContainSingle();
+        _script.Calls.Where(static call => call.Command is ScheduledJob).Should().ContainSingle()
+            .Which.TenantId.Should().Be("acme");
+        (await host.JobsIn("globex").EnqueuedAsync<ScheduledJob>(Ct)).Should().BeEmpty();
+        (await host.JobsIn("globex").AdvanceAsync(TimeSpan.Zero, Ct)).Should().ContainSingle();
+    }
+
     private async Task<EnqueuedJob> EnqueueAsync<TCommand>(ElarionTestFixture host, TCommand command, TimeSpan? delay = null)
         where TCommand : class, ITestJob {
         return await host.RunInScopeAsync(async (services, ct) => await services.GetRequiredService<IJobs>()
@@ -315,6 +365,13 @@ public abstract class JobTestSupportScenarios {
     private void AddJobs(IServiceCollection services, bool runWorker) {
         JobStoreRegistration.Add(services, StoreHost.Sql, _script, runWorker);
         services.AddSingleton<TimeProvider>(_clock);
+        AddSchedule(services, "1h");
+    }
+
+    // A schedule in every host: the tests of single commands show that it does not run unasked.
+    private static void AddSchedule(IServiceCollection services, string every) {
+        ScheduleStoreTests.AddScheduled<ScheduledJob>(services, "test.scheduled",
+            new JobSchedule { Every = every, CreateCommand = static () => new ScheduledJob() });
     }
 
     /// <summary>A command that enqueues a mail job now and another job in ten minutes, in its transaction.</summary>
@@ -384,6 +441,7 @@ public abstract class JobTestSupportScenarios {
                 EnvironmentName = Environments.Production
             });
             builder.Configuration["Elarion:Jobs:RunWorker"] = "false";
+            builder.Configuration["Jobs:Scheduled:Every"] = "30m";
             builder.Services.AddLogging();
             builder.Services.AddElarionMigrations(options => options.ApplyOnStartup = false);
             ElarionComposition.Compose(builder, elarion => scenarios.UseDatabase(elarion, database), elarion => {
@@ -402,6 +460,7 @@ public abstract class JobTestSupportScenarios {
                     Metadata = new ResiliencePolicyMetadata { Name = JobStoreRegistration.SlowRetry }
                 });
                 TestJobs.AddAll(services);
+                AddSchedule(services, "${Jobs:Scheduled:Every:-1h}");
                 services.AddScoped<IHandler<PlaceOrder, Result<int>>>(sp => new TransactionDecorator<PlaceOrder, Result<int>>(
                     new PlaceOrderHandler(sp.GetRequiredService<IJobs>()),
                     sp.GetRequiredService<IUnitOfWork>(),

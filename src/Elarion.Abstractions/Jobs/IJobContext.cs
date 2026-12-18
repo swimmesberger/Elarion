@@ -36,4 +36,17 @@ public interface IJobContext {
 
     /// <summary>Which attempt this is, starting at 1 and counting interrupted runs; 0 outside a job.</summary>
     int Attempt { get; }
+
+    /// <summary>
+    /// The time a run of a <see cref="ScheduleAttribute">schedule</see> was planned for: for a run that covers several
+    /// times, such as the one run after a downtime, the latest of them. <see langword="null"/> for a job enqueued
+    /// otherwise, and outside a job. A handler compares it with the clock to tell that a run comes too late.
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// if (job.PlannedFor is { } planned &amp;&amp; time.GetUtcNow() - planned &gt; TimeSpan.FromHours(2))
+    ///     return Result.Success(); // the morning report is of no use in the afternoon
+    /// </code>
+    /// </example>
+    DateTimeOffset? PlannedFor { get; }
 }

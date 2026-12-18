@@ -6,6 +6,7 @@ using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Resilience;
 using Elarion.Abstractions.Serialization;
+using Elarion.Abstractions.Substitution;
 using Elarion.Sql;
 using Elarion.Sql.Stores;
 using Elarion.StoreLoop;
@@ -45,6 +46,9 @@ internal sealed class JobWorker : BackgroundService {
     private readonly IElarionJsonSerialization _json;
     private readonly ILogger<JobWorker> _logger;
     private readonly IStoreLoop? _storeLoop;
+    private readonly JobScheduleSet _schedules;
+    private readonly HashSet<string> _knownSet;
+    private readonly Func<string, bool> _knows;
 
     private readonly ConcurrentDictionary<string, JobStoreWorker> _stores = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Guid, JobRunState> _runs = new();
@@ -75,7 +79,8 @@ internal sealed class JobWorker : BackgroundService {
         IElarionJsonSerialization json,
         ILogger<JobWorker> logger,
         IEnumerable<ResiliencePolicyMetadataRegistration> policies,
-        IStoreLoop? storeLoop = null) {
+        IStoreLoop? storeLoop = null,
+        IVariableSource? variables = null) {
         _scopes = scopes;
         _catalog = catalog;
         _options = options;
@@ -92,6 +97,11 @@ internal sealed class JobWorker : BackgroundService {
             .ToArray();
         _queues = catalog.All.Select(static job => job.Queue).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
             .ToArray();
+        _knownSet = new HashSet<string>(_known, StringComparer.Ordinal);
+        _knows = _knownSet.Contains;
+        // The schedules resolve their placeholders through the source [ScheduledJob] resolves through; a host without
+        // one reads the values as written, and a placeholder then takes its default.
+        _schedules = new JobScheduleSet(catalog, variables ?? EmptyVariables.Instance, logger);
 
         var byName = policies.GroupBy(static p => p.Metadata.Name, StringComparer.Ordinal)
             .ToDictionary(static g => g.Key, static g => g.Last().Metadata, StringComparer.Ordinal);
@@ -115,6 +125,9 @@ internal sealed class JobWorker : BackgroundService {
     /// <summary>How many polls this process made, idle ones included, for tests that wait for a number of them.</summary>
     internal int Polls => Volatile.Read(ref _polls);
 
+    /// <summary>How often this process read the schedule rows of its stores (spec 0069).</summary>
+    internal int ScheduleReads => _stores.Values.Sum(static store => store.ScheduleReads);
+
     /// <summary>How often this process counted the waiting jobs for the metrics.</summary>
     internal int WaitingReads => Volatile.Read(ref _waitingReads);
 
@@ -128,7 +141,46 @@ internal sealed class JobWorker : BackgroundService {
             throw new InvalidOperationException("The job worker cannot start:"
                                                 + string.Concat(_policyGaps.Select(static g => Environment.NewLine + "- " + g)));
 
+        // Spec 0069, FR-005: a schedule whose configured value the build would have rejected stops the start.
+        _schedules.Validate();
         return base.StartAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Handles the times of the schedules that are due, in one claim of the store, without running a job: the step of
+    /// the test support (spec 0069, FR-031), on a host whose own worker is off. The jobs it enqueues wait for
+    /// <see cref="DrainAsync"/>.
+    /// </summary>
+    /// <returns>The jobs the schedules enqueued.</returns>
+    internal async Task<IReadOnlyList<Guid>> StartDueSchedulesAsync(IServiceScopeFactory scopes, CancellationToken ct) {
+        if (!_schedules.Any) return [];
+
+        _schedules.Validate();
+        var store = await StoreAsync(scopes, ct).ConfigureAwait(false);
+        // The test support moves the clock between calls: what it reads now is the store as it is.
+        store.ScheduleRows = null;
+        var now = _time.GetUtcNow();
+        if (await DueSchedulesAsync(store, now, ct).ConfigureAwait(false) is not { } due) return [];
+
+        await store.RegisterAsync(_timings, ct).ConfigureAwait(false);
+        try {
+            var result = await store.ClaimAsync(_known, [], _catalog, [], 0, static _ => null, _time,
+                    Random.Shared.NextDouble, _json.Options, _timings, due, ct)
+                .ConfigureAwait(false);
+            if (result.Schedules is { Errors: [var (name, error), ..] })
+                throw new InvalidOperationException($"The schedule of the job '{name}' could not be handled: {error.Message}",
+                    error);
+
+            return result.Schedules?.Enqueued ?? [];
+        }
+        finally {
+            try {
+                await store.UnregisterAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) {
+                _logger.LogWarning(ex, "The schedule step could not remove its worker row; its lease expires instead.");
+            }
+        }
     }
 
     /// <summary>
@@ -279,8 +331,9 @@ internal sealed class JobWorker : BackgroundService {
                         + "a delay and move the test's clock, or end the chain in the test.");
                 }
 
+                // No schedule step: the drain runs what is due, and only the test's move of the clock starts schedules.
                 var result = await store.ClaimAsync(_known, [], _catalog, [(due.Queue, 1)], 1, static _ => null, _time,
-                        Random.Shared.NextDouble, _json.Options, _timings, ct)
+                        Random.Shared.NextDouble, _json.Options, _timings, null, ct)
                     .ConfigureAwait(false);
                 if (!result.Registered)
                     throw new InvalidOperationException(
@@ -373,7 +426,11 @@ internal sealed class JobWorker : BackgroundService {
         // An idle poll reads only: the claim's write transaction opens when the read finds work, or when the lease is due
         // for renewal, so the claim's renewal still gets past a long SQLite transaction first (FR-036).
         var queuesWithRoom = rooms.Where(static room => room.Room > 0).Select(static room => room.Queue).ToList();
-        if (!store.RenewalDue(_timings)
+        // A schedule's time that is due by this node's copy of the rows makes the claim, which handles it under its lock;
+        // while none is, the schedules send no statement (spec 0069).
+        var schedules = await DueSchedulesAsync(store, now, ct).ConfigureAwait(false);
+        if (schedules is null
+            && !store.RenewalDue(_timings)
             && !await store.HasWorkAsync(_known, queuesWithRoom, owned, now, ct).ConfigureAwait(false)) {
             if (running.Any(run => ReferenceEquals(run.Store, store)))
                 StopForRequests(await store.ReadCancelRequestsAsync(ct).ConfigureAwait(false));
@@ -384,9 +441,10 @@ internal sealed class JobWorker : BackgroundService {
         var result = await store.ClaimAsync(
                 _known, owned, _catalog, rooms, total,
                 queue => options.Queues.TryGetValue(queue, out var limits) ? limits.AcrossNodes : null,
-                _time, Random.Shared.NextDouble, _json.Options, _timings, ct)
+                _time, Random.Shared.NextDouble, _json.Options, _timings, schedules, ct)
             .ConfigureAwait(false);
         Interlocked.Increment(ref _claims);
+        if (result.Schedules is { } scheduled) Scheduled(store, scheduled, now);
         if (!result.Registered) {
             LoseRuns(store, result.WorkerId, "was given up by another worker's sweep");
             store.GivenUp(result.WorkerId);
@@ -417,6 +475,47 @@ internal sealed class JobWorker : BackgroundService {
         foreach (var job in result.Claimed) Start(store, job);
 
         await WarnUnknownAsync(store, now, ct).ConfigureAwait(false);
+    }
+
+    // The schedules whose time is due, decided on this node's copy of the rows and, when one is, on the rows as they are
+    // now: a pause, a resume or a run that another node made is seen at the next time that comes due, by one read. A time
+    // that waits for a run under another key is read again at every poll, so the node sees that run end; only a decision
+    // on the rows as they are now that writes makes the claim.
+    private async Task<ScheduleClaim?> DueSchedulesAsync(JobStoreWorker store, DateTimeOffset now, CancellationToken ct) {
+        if (!_schedules.Any) return null;
+
+        var current = _schedules.Current();
+        if (current.Count == 0) return null;
+
+        var fresh = store.ScheduleRows is null;
+        var rows = store.ScheduleRows ?? await store.ReadSchedulesAsync(ct).ConfigureAwait(false);
+        if (!Decisions(rows).Any(static decision => decision.Writes || decision.Action == ScheduleAction.Wait)) return null;
+
+        if (!fresh) rows = await store.ReadSchedulesAsync(ct).ConfigureAwait(false);
+        var acting = Decisions(rows).Where(static decision => decision.Writes)
+            .Select(static decision => decision.Schedule).ToList();
+        return acting.Count == 0 ? null : new ScheduleClaim(acting, _knows);
+
+        IEnumerable<ScheduleDecision> Decisions(Dictionary<string, ScheduleRead> read) {
+            return current.Where(schedule => !store.ScheduleHeld(schedule.Job.Name, now))
+                .Select(schedule => ScheduleDecision.Decide(schedule, read, _knows, now));
+        }
+    }
+
+    private void Scheduled(JobStoreWorker store, ScheduleStepResult result, DateTimeOffset now) {
+        if (store.ScheduleRows is { } rows)
+            foreach (var row in result.Rows)
+                rows[row.Name] = row;
+
+        foreach (var (name, error) in result.Errors) {
+            // Not before a minute, or a schedule that cannot be handled would make every poll a claim.
+            store.HoldSchedule(name, now + TimeSpan.FromMinutes(1));
+            _logger.LogError(error, "The schedule of the job {JobName} could not be handled; it is tried again in a minute.",
+                name);
+        }
+
+        if (result.Enqueued.Count > 0)
+            _logger.LogDebug("The job worker enqueued {Count} run(s) of schedules.", result.Enqueued.Count);
     }
 
     private async Task WarnUnknownAsync(JobStoreWorker store, DateTimeOffset now, CancellationToken ct) {
@@ -600,7 +699,13 @@ internal sealed class JobWorker : BackgroundService {
             run.Command = command;
             var jobRun = scope.ServiceProvider.GetRequiredService<JobRun>();
             jobRun.Begin(command, job.Id, job.Attempt, new SqlJobCompletion(
-                scope.ServiceProvider.GetRequiredService<ISqlSession>(), job.Id, run.WorkerId, job.Attempt, _time));
+                scope.ServiceProvider.GetRequiredService<ISqlSession>(), job.Id, run.WorkerId, job.Attempt, _time),
+                job.PlannedFor);
+            // A schedule's job in a tenant's store runs once per tenant already: the loop across tenants refuses inside it
+            // (spec 0069, FR-023).
+            using var scheduled = job.ScheduleName is not null && run.Store.Key.Length > 0
+                ? ScheduleRunInTenant.Enter(descriptor.Name)
+                : null;
             using var longTransaction = descriptor.RunsInTransaction
                 ? TimeProvider.System.CreateTimer(WarnLongTransaction, run, _timings.LongTransaction, Timeout.InfiniteTimeSpan)
                 : null;

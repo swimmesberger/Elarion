@@ -1,5 +1,6 @@
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Serialization;
+using Elarion.Abstractions.Substitution;
 using Elarion.Jobs;
 using Elarion.Jobs.Migrations;
 using Elarion.Migrations;
@@ -52,6 +53,9 @@ public static class JobsServiceCollectionExtensions {
         services.TryAddSingleton(JobTimings.Default);
         services.TryAddSingleton<JobWakeUp>();
         services.TryAddScoped<IJobs, SqlJobs>();
+        services.TryAddScoped<ISchedules, SqlSchedules>();
+        // A schedule's placeholders resolve through the source [ScheduledJob] resolves through (spec 0069, FR-005).
+        if (configuration is not null) services.TryAddSingleton<IVariableSource>(new ConfigurationVariableSource(configuration));
         // The test support's list and drain (FR-049); nothing resolves it outside a test.
         services.TryAddSingleton<IJobTestSupport>(static sp => new JobTestSupport(sp));
 
@@ -59,6 +63,7 @@ public static class JobsServiceCollectionExtensions {
         if (services.All(static d => d.ServiceType != typeof(JobsMigrationMarker))) {
             services.AddSingleton<JobsMigrationMarker>();
             services.AddCodeMigration<JobsTableMigration>();
+            services.AddCodeMigration<JobSchedulesMigration>();
         }
 
         // Read once: whether this node runs jobs is decided when the host starts.

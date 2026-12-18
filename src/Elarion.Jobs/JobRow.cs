@@ -75,6 +75,15 @@ internal sealed partial record JobRow {
     /// <summary>The tenant the job was enqueued in; its runs enter it.</summary>
     public string? TenantId { get; init; }
 
+    /// <summary>
+    /// The time a schedule's run was planned for, the latest of the times it covers (spec 0069, FR-016); <see langword="null"/>
+    /// for a job enqueued otherwise.
+    /// </summary>
+    public DateTimeOffset? PlannedFor { get; init; }
+
+    /// <summary>The schedule that enqueued the job, by its row's name; <see langword="null"/> for a job a caller enqueued.</summary>
+    public string? ScheduleName { get; init; }
+
     /// <summary>The row as <see cref="IJobs.GetAsync"/> answers it.</summary>
     public JobInfo ToInfo() {
         return new JobInfo {
@@ -88,6 +97,7 @@ internal sealed partial record JobRow {
             DueAt = DueOnUtc,
             StartedAt = StartedOnUtc,
             EndedAt = EndedOnUtc,
+            PlannedFor = PlannedFor,
             LastError = JobErrorText.Read(Error)
         };
     }

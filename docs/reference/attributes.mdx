@@ -415,6 +415,29 @@ See [Durable jobs](/docs/capabilities/jobs).
 
 See [One job per key](/docs/capabilities/jobs#one-job-per-key).
 
+### `[Schedule]`
+
+- **Package:** `Elarion.Abstractions` (Jobs) · **Applies to:** class (single, not inherited)
+- **Triggers:** starts the job of this handler by the clock, once for the whole application, however many nodes run.
+  When a time comes, the job's command is enqueued, created without a value. A run survives a crash as every job does,
+  and the times missed while no node ran lead to one run. For work that every process repeats for itself, use
+  `[ScheduledJob(Placement = JobPlacement.EveryNode)]` until `[NodeTimer]` ships.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `Cron` | `string?` (init) | `null` | A cron expression of five or six fields. Either `Cron` or `Every`. |
+| `TimeZone` | `string?` (init) | UTC | The time zone the cron expression is read in, such as `"Europe/Vienna"`. Only with `Cron`. |
+| `Every` | `string?` (init) | `null` | An interval of at least ten seconds, such as `"15m"`, counted from the time the schedule last enqueued the job. |
+| `Enabled` | `string?` (init) | `"true"` | Whether the schedule enqueues. A time that passes while it is off is not caught up. |
+
+- Every value takes a configuration placeholder, such as `"${Reports:Cron}"`. A changed value applies without a
+  restart, and the host refuses to start with a value the build would have rejected.
+- A scheduled job without a `[JobKey]` gets its own name as key, so no two of its runs overlap.
+- A local time that a clock change skips runs at the end of the gap, unless the expression runs every hour; one that
+  the clock repeats runs once.
+- Only on a `[Job]` handler (`ELJOB008`) whose command can be created without a value (`ELJOB010`); a value that cannot
+  be used is `ELJOB009`.
+
 ## Scheduling
 
 ### `[ScheduledJob]`

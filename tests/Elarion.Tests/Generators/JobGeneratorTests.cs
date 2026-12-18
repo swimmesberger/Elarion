@@ -50,6 +50,9 @@ public sealed class JobGeneratorTests {
                 static Hidden IMergeableJob<Hidden>.Merge(Hidden waiting, Hidden next) => next;
             }
             public readonly record struct Tick(int Id) : ICommand;
+            public sealed record Pinned : ICommand {
+                public required string Region { get; init; }
+            }
             public sealed record Read(int Id) : IQuery;
             public sealed record Changed(int Id) : IDomainEvent;
 
@@ -339,11 +342,124 @@ public sealed class JobGeneratorTests {
     }
 
     [Fact]
+    public void Spec0069_FR001_AScheduledJob_GetsItsScheduleInItsDescriptor_WithTheCodeThatCreatesItsCommand() {
+        var result = Run(Handler("[Job(\"reports.nightly\"), Schedule(Cron = \"0 3 * * *\", TimeZone = \"Europe/Vienna\")]"));
+
+        result.Diagnostics.Should().BeEmpty();
+        Generated(result).Should()
+            .Contain("Schedule = new global::Elarion.Abstractions.Jobs.JobSchedule")
+            .And.Contain("Cron = \"0 3 * * *\",")
+            .And.Contain("TimeZone = \"Europe/Vienna\",")
+            .And.Contain("CreateCommand = static () => new global::Sample.App.Deploy(),")
+            .And.NotContain("Every =")
+            .And.NotContain("Enabled =");
+    }
+
+    [Fact]
+    public void Spec0069_FR001_AnInterval_AndAPlaceholderThatSwitchesTheSchedule_AreCarriedAsWritten() {
+        var result = Run(Handler("[Job(\"stacks.sweep\"), Schedule(Every = \"15m\", Enabled = \"${Jobs:Sweep:Enabled:-true}\")]"));
+
+        result.Diagnostics.Should().BeEmpty();
+        Generated(result).Should()
+            .Contain("Every = \"15m\",")
+            .And.Contain("Enabled = \"${Jobs:Sweep:Enabled:-true}\",")
+            .And.NotContain("Cron =");
+    }
+
+    [Fact]
+    public void Spec0069_FR013_AScheduledJobWithoutAKey_IsKeyedByItsName_AndOneWithAKeyKeepsIt() {
+        Generated(Run(Handler("[Job(\"reports.nightly\"), Schedule(Every = \"1h\")]")))
+            .Should().Contain("Key = static _ => \"reports.nightly\",");
+        Generated(Run(Handler("[Job(\"reports.nightly\"), Schedule(Every = \"1h\"), JobKey(\"stack\", nameof(Deploy.StackId))]")))
+            .Should().Contain("Key = __JobKey,").And.NotContain("Key = static _ =>");
+        Generated(Run(Handler("[Job(\"stacks.deploy\")]"))).Should().NotContain("Key =");
+    }
+
+    [Fact]
+    public void Spec0069_FR002_AScheduleOnAHandlerWithoutJob_IsReported() {
+        var result = Run(Handler("[Schedule(Every = \"1h\")]"), expectErrors: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELJOB008");
+        diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Should().Contain("[NodeTimer]");
+        Generated(result).Should().NotContain("__JobDescriptor");
+    }
+
+    [Theory]
+    [InlineData("public sealed class NotAHandler { }")]
+    [InlineData("public abstract class BaseHandler : IHandler<Deploy, Result<int>> { public abstract ValueTask<Result<int>> HandleAsync(Deploy request, CancellationToken ct); }")]
+    public void Spec0069_FR002_AScheduleOnAClassThatIsNoHandler_IsReported(string declaration) {
+        var result = Run(Preamble + $"    [Schedule(Every = \"1h\")]\n    {declaration}\n}}\n", expectErrors: true);
+
+        result.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("ELJOB008");
+    }
+
+    [Theory]
+    [InlineData("Cron = \"0 3 * * *\", Every = \"1h\"", "both Cron and Every")]
+    [InlineData("TimeZone = \"Europe/Vienna\"", "neither Cron nor Every")]
+    [InlineData("Cron = \"0 3 * *\"", "5 or 6")]
+    [InlineData("Cron = \"0 25 * * *\"", "outside the range 0-23")]
+    [InlineData("Cron = \"*/0 * * * *\"", "step")]
+    [InlineData("Cron = \"0 3 * * MON-XYZ\"", "'XYZ'")]
+    [InlineData("Cron = \"0 3 * * *\", TimeZone = \"Mars/Olympus_Mons\"", "not known")]
+    [InlineData("Every = \"soon\"", "cannot be read")]
+    [InlineData("Every = \"1h\", TimeZone = \"Europe/Vienna\"", "TimeZone belongs to Cron")]
+    [InlineData("Every = \"1h\", Enabled = \"yes\"", "neither true nor false")]
+    public void Spec0069_FR003_AScheduleThatCannotBeUsed_IsReported_SayingWhy(string arguments, string reason) {
+        var result = Run(Handler($"[Job(\"x\"), Schedule({arguments})]"), expectErrors: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELJOB009");
+        diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Should().Contain(reason);
+        Generated(result).Should().NotContain("__JobDescriptor");
+    }
+
+    [Theory]
+    [InlineData("5s")]
+    [InlineData("00:00:09")]
+    [InlineData("500ms")]
+    public void Spec0069_FR003_FR036_AnIntervalUnderTenSeconds_IsReported_PointingToANodeTimerAndAnEnqueue(string every) {
+        var result = Run(Handler($"[Job(\"x\"), Schedule(Every = \"{every}\")]"), expectErrors: true);
+
+        var message = result.Diagnostics.Should().ContainSingle().Which.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+        message.Should().Contain("[NodeTimer]").And.Contain("enqueues");
+    }
+
+    [Theory]
+    [InlineData("Every = \"10s\"")]
+    [InlineData("Cron = \"0 0/15 8-18 ? JAN-DEC MON-FRI\"")]
+    [InlineData("Cron = \"30 0 3 * * *\", TimeZone = \"UTC\"")]
+    [InlineData("Every = \"01:00:00\", Enabled = \"false\"")]
+    public void Spec0069_FR003_AUsableSchedule_IsNotReported(string arguments) {
+        Run(Handler($"[Job(\"x\"), Schedule({arguments})]")).Diagnostics.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Cron = \"${Jobs:Nightly:Cron}\", TimeZone = \"${Jobs:Nightly:Zone:-Europe/Vienna}\"")]
+    [InlineData("Every = \"${Jobs:Sweep:Every:-2s}\"")]
+    [InlineData("Every = \"1h\", Enabled = \"${Jobs:Sweep:Enabled}\"")]
+    public void Spec0069_FR005_APlaceholder_IsLeftToTheHostsStart(string arguments) {
+        Run(Handler($"[Job(\"x\"), Schedule({arguments})]")).Diagnostics.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Sync", "no accessible constructor without parameters")]
+    [InlineData("Pinned", "'Region' is required")]
+    public void Spec0069_FR004_AScheduleWhoseCommandCannotBeCreatedWithoutAValue_IsReported(string command, string reason) {
+        var result = Run(Handler("[Job(\"x\"), Schedule(Every = \"1h\")]", command), expectErrors: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELJOB010");
+        diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Should().Contain(reason);
+    }
+
+    [Fact]
     public void IrrelevantEdit_ReusesHandlerOutputs() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
             new HandlerRegistrationGenerator(),
-            Handler("[Job(\"stacks.deploy\", WhenWaiting = WhenWaiting.Keep), JobKey(\"stack\", nameof(Deploy.StackId))]"),
-            "Handlers", "JobSites", "JobKeySites");
+            Handler("[Job(\"stacks.deploy\", WhenWaiting = WhenWaiting.Keep), JobKey(\"stack\", nameof(Deploy.StackId)), "
+                    + "Schedule(Cron = \"0 3 * * *\")]"),
+            "Handlers", "JobSites", "JobKeySites", "ScheduleSites");
     }
 
     private static string Handler(string attributes, string request = "Deploy") {

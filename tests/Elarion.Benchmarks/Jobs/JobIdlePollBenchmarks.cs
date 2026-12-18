@@ -92,7 +92,7 @@ public class JobIdlePollBenchmarks {
     [Benchmark]
     public async Task<int> ClaimTransactionOnAnIdleTable() {
         var result = await _worker.ClaimAsync(_known, _owned, _catalog, _rooms, 10, static _ => null, TimeProvider.System,
-            Random.Shared.NextDouble, _json.Options, JobTimings.Default, CancellationToken.None);
+            Random.Shared.NextDouble, _json.Options, JobTimings.Default, null, CancellationToken.None);
         return result.Claimed.Count;
     }
 }

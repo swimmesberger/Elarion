@@ -8,7 +8,8 @@ namespace Elarion.Generators;
 // [Job] and [JobKey] (ADR-0221, spec 0068): a command handler that declares [Job] gets a JobDescriptor in its module's
 // registration, with generated code that keys, merges, stores and runs its command, and, when it runs in a transaction,
 // the completion stage directly inside the transaction stage. The declarations the store could not honour are build
-// errors (ELJOB001 to ELJOB003, ELJOB005 to ELJOB007); ELJOB004 is the enqueue analyzer's.
+// errors (ELJOB001 to ELJOB003, ELJOB005 to ELJOB007); ELJOB004 is the enqueue analyzer's. [Schedule] is read beside
+// [Job] (HandlerRegistrationGenerator.Schedules.cs, ELJOB008 to ELJOB010).
 public sealed partial class HandlerRegistrationGenerator {
     internal const string JobAttributeMetadataName = "Elarion.Abstractions.Jobs.JobAttribute";
     internal const string JobKeyAttributeMetadataName = "Elarion.Abstractions.Jobs.JobKeyAttribute";
@@ -30,6 +31,7 @@ public sealed partial class HandlerRegistrationGenerator {
         string? KeyExpression,
         bool Merges,
         bool RunsInTransaction,
+        JobScheduleInfo? Schedule,
         LocationInfo Location);
 
     private static readonly DiagnosticDescriptor JobNameDescriptor = new(
@@ -98,11 +100,16 @@ public sealed partial class HandlerRegistrationGenerator {
         ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
         var job = FindAttribute(classSymbol, JobAttributeMetadataName);
         var key = FindAttribute(classSymbol, JobKeyAttributeMetadataName);
+        var schedule = FindAttribute(classSymbol, ScheduleAttributeMetadataName);
         if (job is null) {
             if (key is not null)
                 diagnostics.Add(DiagnosticInfo.Create(
                     JobKeyDescriptor, AttributeLocation(key, classDecl), handlerFqn, KeyScope(key),
                     "only a job has a key; add [Job(\"name\")] to the handler, or remove [JobKey]"));
+            if (schedule is not null)
+                diagnostics.Add(DiagnosticInfo.Create(
+                    ScheduleWithoutJobDescriptor, AttributeLocation(schedule, classDecl), handlerFqn,
+                    "the handler declares no [Job]"));
             return null;
         }
 
@@ -192,12 +199,17 @@ public sealed partial class HandlerRegistrationGenerator {
             valid = false;
         }
 
+        // [Schedule] (spec 0069): the job enqueued by the clock.
+        var scheduled = schedule is null
+            ? null
+            : ParseSchedule(schedule, classDecl, requestType, handlerFqn, diagnostics, ref valid);
+
         if (!valid)
             return null;
 
         return new JobInfo(
             name!, aliases.ToImmutableArray(), queue, retry, whenWaiting, onInterrupted, keyExpression, merges,
-            hasTransaction, LocationInfo.From(location));
+            hasTransaction, scheduled, LocationInfo.From(location));
     }
 
     // A name, a former name or a queue: dot-separated segments of letters, digits, '_' and '-', each starting with a
@@ -432,8 +444,12 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine($"        RunsInTransaction = {(job.RunsInTransaction ? "true" : "false")},");
         if (job.KeyExpression is not null)
             sb.AppendLine("        Key = __JobKey,");
+        // A schedule's job without [JobKey] has its name as its key, so two of its runs never run at once (FR-013).
+        else if (job.Schedule is not null)
+            sb.AppendLine($"        Key = static _ => {FormatStringLiteral(job.Name)},");
         if (job.Merges)
             sb.AppendLine("        Merge = __JobMerge,");
+        AppendJobSchedule(sb, handler, job);
         sb.AppendLine("        Serialize = __JobSerialize,");
         sb.AppendLine("        Deserialize = __JobDeserialize,");
         sb.AppendLine("        DispatchAsync = __JobDispatchAsync,");

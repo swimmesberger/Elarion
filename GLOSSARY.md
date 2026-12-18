@@ -571,6 +571,11 @@ A cron expression or an interval beside a job (`[Schedule]`) that enqueues it by
 enqueues; what runs is a job (ADR-0221).
 _Avoid_: scheduled job (as a kind of its own), recurring job, trigger, timer
 
+**Planned time**:
+The time of its schedule that a run stands for (`IJobContext.PlannedFor`). A run that covers several times, such as the
+one run after a downtime, is planned for the latest of them; a job enqueued otherwise has none.
+_Avoid_: fire time, scheduled time, due time (a job's due time is when it may start)
+
 **Node timer**:
 A method that repeats the work of one process in memory, on every node (`[NodeTimer]`). It is not a job: it has no name,
 retry or history.

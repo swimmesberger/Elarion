@@ -14,6 +14,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- ElarionTestJobs.AdvanceAsync moves the host's clock (spec 0069, FR-031). -->
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing"/>
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
     <!-- The web fixture marks the fixture committed when it hands out an HTTP client (spec 0055, FR-005). -->
     <InternalsVisibleTo Include="Elarion.Testing.AspNetCore"/>

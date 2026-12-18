@@ -141,3 +141,67 @@ internal sealed class JobsTableMigration : ICodeMigration {
         return context.ExecuteSqlAsync(sql, cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 2 of the job stream (spec 0069): <c>elarion_job_schedules</c>, one row per schedule, and on
+/// <c>elarion_jobs</c> the time a schedule's run was planned for and the schedule that enqueued it.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A schedule's row holds no next time, only <c>handled_until</c>, the time up to which its times are handled, so nodes
+/// with different definitions never overwrite each other's next time. <c>last_job_id</c> is the job it last enqueued,
+/// which a time that comes due while the job waits is covered by. <c>renamed_to</c> makes the row of a renamed job's
+/// former name a forwarding row, which a node of the former version follows to the row under the new name.
+/// </para>
+/// <para>
+/// <c>ix_elarion_jobs_schedule</c> serves the purge, which keeps the last twenty succeeded runs of each schedule. On
+/// SQLite the columns are added without <c>IF NOT EXISTS</c>, which it does not have; the history runs the step once.
+/// </para>
+/// </remarks>
+internal sealed class JobSchedulesMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Create the schedule table";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        var sql = StoreDatabase.PostgreSqlOrSqlite(context.Connection, JobsMigrations.StoreName) switch {
+            StoreProvider.PostgreSql =>
+                """
+                CREATE TABLE IF NOT EXISTS elarion_job_schedules (
+                    name character varying(128) NOT NULL,
+                    handled_until timestamp with time zone NOT NULL,
+                    last_job_id uuid,
+                    paused_on_utc timestamp with time zone,
+                    pause_note text,
+                    renamed_to character varying(128),
+                    CONSTRAINT pk_elarion_job_schedules PRIMARY KEY (name)
+                );
+                ALTER TABLE elarion_jobs ADD COLUMN IF NOT EXISTS planned_for timestamp with time zone;
+                ALTER TABLE elarion_jobs ADD COLUMN IF NOT EXISTS schedule_name character varying(128);
+                CREATE INDEX IF NOT EXISTS ix_elarion_jobs_schedule
+                    ON elarion_jobs (schedule_name, ended_on_utc) WHERE schedule_name IS NOT NULL AND state = 'succeeded';
+                """,
+            _ =>
+                """
+                CREATE TABLE IF NOT EXISTS "elarion_job_schedules" (
+                    "name" TEXT NOT NULL,
+                    "handled_until" TEXT NOT NULL,
+                    "last_job_id" TEXT NULL,
+                    "paused_on_utc" TEXT NULL,
+                    "pause_note" TEXT NULL,
+                    "renamed_to" TEXT NULL,
+                    CONSTRAINT "pk_elarion_job_schedules" PRIMARY KEY ("name")
+                );
+                ALTER TABLE "elarion_jobs" ADD COLUMN "planned_for" TEXT NULL;
+                ALTER TABLE "elarion_jobs" ADD COLUMN "schedule_name" TEXT NULL;
+                CREATE INDEX IF NOT EXISTS ix_elarion_jobs_schedule
+                    ON elarion_jobs (schedule_name, ended_on_utc) WHERE schedule_name IS NOT NULL AND state = 'succeeded';
+                """
+        };
+        return context.ExecuteSqlAsync(sql, cancellationToken);
+    }
+}

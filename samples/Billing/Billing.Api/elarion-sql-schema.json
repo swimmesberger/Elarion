@@ -44,6 +44,11 @@
           "kind": "code",
           "version": "1",
           "name": "JobsTableMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "JobSchedulesMigration"
         }
       ]
     },
@@ -444,6 +449,55 @@
     },
     {
       "schema": "public",
+      "name": "elarion_job_schedules",
+      "stream": "Elarion.Jobs",
+      "columns": [
+        {
+          "name": "name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "handled_until",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "last_job_id",
+          "type": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "paused_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "pause_note",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "renamed_to",
+          "type": "varchar",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "name"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_job_schedules",
+          "columns": [
+            "name"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
       "name": "elarion_job_workers",
       "stream": "Elarion.Jobs",
       "columns": [
@@ -589,6 +643,16 @@
         {
           "name": "tenant_id",
           "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "planned_for",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "schedule_name",
+          "type": "varchar",
           "nullable": true
         }
       ],

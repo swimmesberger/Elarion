@@ -66,6 +66,12 @@ public sealed record JobDescriptor {
     public Func<object, object, object>? Merge { get; init; }
 
     /// <summary>
+    /// The schedule that enqueues the job by the clock, from <see cref="ScheduleAttribute"/>; <see langword="null"/> for a
+    /// job that only a caller enqueues.
+    /// </summary>
+    public JobSchedule? Schedule { get; init; }
+
+    /// <summary>
     /// Writes a command as the JSON the store keeps, with the metadata of the canonical options, which the module's
     /// generated JSON context describes, so it works on a NativeAOT host.
     /// </summary>

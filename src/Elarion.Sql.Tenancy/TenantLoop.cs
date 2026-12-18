@@ -15,6 +15,13 @@ internal sealed class TenantLoop(IServiceProvider services, ITenantCatalog catal
         Func<IServiceProvider, CancellationToken, Task> work, TenantLoopOptions? options = null,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(work);
+        // Spec 0069, FR-023: a schedule's job already runs in every tenant's store, inside the tenant.
+        if (global::Elarion.Jobs.ScheduleRunInTenant.Schedule is { } schedule)
+            throw new InvalidOperationException(
+                $"The loop across tenants cannot run inside the job '{schedule}': its schedule already runs the job in "
+                + "every tenant's store, inside the tenant, so the loop would visit every tenant once per tenant. Do the "
+                + "work of the tenant the job runs in.");
+
         var concurrency = options?.MaxConcurrency ?? new TenantLoopOptions().MaxConcurrency;
         ArgumentOutOfRangeException.ThrowIfLessThan(concurrency, 1, nameof(options));
 

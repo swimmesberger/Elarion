@@ -35,6 +35,17 @@ internal interface IJobTestSupport {
     /// something is still due.
     /// </exception>
     Task<IReadOnlyList<JobAttemptReport>> RunDueAsync(IServiceScopeFactory scopes, int maxRuns, CancellationToken ct);
+
+    /// <summary>
+    /// Handles the times of the schedules of a store that are due by the host's clock, as the worker's claim does, and
+    /// runs nothing (spec 0069, FR-031): <see cref="RunDueAsync"/> leaves schedules alone, so a test starts them only by
+    /// moving its clock.
+    /// </summary>
+    /// <param name="scopes">The store's scopes.</param>
+    /// <param name="ct">Cancels the claim.</param>
+    /// <returns>The jobs the schedules enqueued.</returns>
+    /// <exception cref="InvalidOperationException">The host runs its own worker, or a schedule could not be handled.</exception>
+    Task<IReadOnlyList<Guid>> StartDueSchedulesAsync(IServiceScopeFactory scopes, CancellationToken ct);
 }
 
 /// <summary>A job as <see cref="IJobTestSupport.ListAsync"/> found it, with its command read back.</summary>

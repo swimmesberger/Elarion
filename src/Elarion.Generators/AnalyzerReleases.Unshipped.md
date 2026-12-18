@@ -212,3 +212,6 @@
  ELJOB005   | Elarion.Generators                 | Error    | A job has no caller
  ELJOB006   | Elarion.Generators                 | Error    | [JobKey] cannot be used
  ELJOB007   | Elarion.Generators                 | Error    | WhenWaiting.Merge on a command that cannot merge
+ ELJOB008   | Elarion.Generators                 | Error    | [Schedule] is not on a job's handler
+ ELJOB009   | Elarion.Generators                 | Error    | Schedule cannot be used
+ ELJOB010   | Elarion.Generators                 | Error    | A schedule's command cannot be created
