@@ -98,6 +98,15 @@ internal static class JobStores {
             JobTables.Own, OwnKey, provider, scope);
     }
 
+    /// <summary>
+    /// The store a call that reads or changes jobs works on: the scope's; in a scope without a label, where the host keeps
+    /// stores apart, the application's own (spec 0070, FR-006). <see cref="SqlJobs"/> and the Jobs module's reads open it
+    /// alike, so the operations see the jobs <see cref="IJobs"/> sees (spec 0075, FR-012).
+    /// </summary>
+    public static JobStoreCall OpenForCaller(IServiceProvider services, ISqlSession session, ISqlDatabase database) {
+        return Open(services, session, database, ReadsOwnStore(services));
+    }
+
     /// <summary>Whether the scope of <paramref name="services"/> works on the application's own store when it reads jobs.</summary>
     public static bool ReadsOwnStore(IServiceProvider services) {
         return services.GetService(typeof(IStoreLoop)) is not null && TenantLabel.Read(services) is null;

@@ -1,0 +1,142 @@
+---
+title: Operating jobs
+description: The Jobs module gives a host operations to list, retry and cancel durable jobs, one at a time or by a filter, and to pause, resume and run schedules, each behind a permission the host grants.
+icon: Wrench
+---
+
+A host that runs [durable jobs](/docs/capabilities/jobs) composes the **Jobs module**: operations for the jobs and
+the [schedules](/docs/capabilities/schedules-and-timers) of the application. A page, a script and an agent call the
+same operations, so an application writes no handler of its own to see what failed last night or to run it again.
+
+Nobody may call them until the host grants a permission:
+
+```csharp
+builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
+    .Grant("support", ElarionPermissionSets.Jobs.Read)        // look, change nothing
+    .Grant("operator", ElarionPermissionSets.Jobs.Operate))); // look, retry, cancel, pause, run now
+```
+
+## The operations
+
+| Operation | What it does | In `Read` |
+| --- | --- | --- |
+| `jobs.list` | Lists the jobs that match a filter, newest first, a page at a time. | yes |
+| `jobs.get` | Answers one job, with its stored command. | yes |
+| `jobs.retry` | Lets a failed, interrupted or cancelled job wait again, due now. | |
+| `jobs.cancel` | Cancels a waiting job, or asks a running one to stop. | |
+| `jobs.retryMany` | Retries every job that matches a filter. | |
+| `jobs.cancelMany` | Cancels every job that matches a filter. | |
+| `jobs.schedules.list` | Lists the schedules with their next time, last job and pause. | yes |
+| `jobs.schedules.pause` | Stops new runs of a schedule on every node, with a note. | |
+| `jobs.schedules.resume` | Lets a paused schedule run again. | |
+| `jobs.schedules.runNow` | Enqueues a schedule's job now, without changing the schedule. | |
+
+- **Permissions:** each operation requires the permission of its own name, such as `jobs.retryMany`. The set `Read`
+  holds the three that change nothing, `Operate` holds all ten. A role that the host grants every permission
+  (`GrantAll`) holds these too.
+- **Where they are offered:** on the operation wire, over connections and as MCP tools.
+- **One job and one schedule** behave as the calls of [`IJobs`](/docs/capabilities/jobs#following-cancelling-and-retrying)
+  and [`ISchedules`](/docs/capabilities/schedules-and-timers#looking-and-operating) do, and answer their outcome.
+
+## Finding jobs
+
+`jobs.list` takes a filter. Every part is optional, and the parts narrow each other:
+
+```json
+{
+  "filter": {
+    "name": "invoices.sendEmail",
+    "state": "Failed",
+    "endedFrom": "2026-03-02T14:00:00Z",
+    "endedBefore": "2026-03-02T15:00:00Z"
+  },
+  "size": 50
+}
+```
+
+| Part | Matches |
+| --- | --- |
+| `name` | The jobs of one name, such as `invoices.sendEmail`, also those stored under one of its [former names](/docs/capabilities/jobs#declaring-a-job). |
+| `queue` | The jobs of one queue. |
+| `state` | `Waiting`, `Running`, `Succeeded`, `Failed`, `Interrupted`, `Cancelled` or `Superseded`. |
+| `key` | The jobs of one key. |
+| `enqueuedFrom`, `enqueuedBefore` | The jobs that were enqueued from a time on and before a time. |
+| `endedFrom`, `endedBefore` | The jobs that ended from a time on and before a time. |
+
+- **The answer** holds each job as [`JobInfo`](/docs/capabilities/jobs#following-cancelling-and-retrying) describes
+  it: id, name, key, queue, state, attempts, times and last error. States, outcomes and error kinds are written by
+  their names, such as `"state": "Failed"`.
+- **Paging** is by cursor, as in every [keyset page](/docs/capabilities/pagination): `size` is 20 by default and at
+  most 100, and `after` takes the `endCursor` of the page before. The first page of a large table is as fast as that
+  of a small one.
+- **Newest first** means in the order the jobs were enqueued, the latest at the top.
+- **The stored command** is not in the list. It can hold personal data, so only `jobs.get` answers it, behind its own
+  permission.
+- **Ended jobs** are listed until their [retention period](/docs/capabilities/jobs#following-cancelling-and-retrying)
+  deletes them.
+
+## Many jobs at once
+
+After an outage the question is not one job. The mail server was down for an hour, and every mail of that hour
+failed: `jobs.retryMany` with the name `invoices.sendEmail`, the state `Failed` and the hour runs them again.
+
+- **The filter is that of `jobs.list`.** List first to see what a filter holds, then send the same filter to
+  `jobs.retryMany` or `jobs.cancelMany`.
+- **An empty filter is refused,** so no call can retry or cancel every job of the application by mistake.
+- **Each job is changed on its own.** A job that cannot be retried, such as one that a newer job of its key has
+  replaced, stays as it is and does not stop the others.
+- **The answer counts by outcome:** `jobs.retryMany` answers how many jobs were `retried`, were `notRetryable`, had
+  a newer job waiting (`newerWaits`) or were gone meanwhile (`notFound`). `jobs.cancelMany` answers `cancelled`,
+  `stopRequested`, `alreadyEnded` and `notFound`.
+- **Only the jobs a change can act on are visited:** failed, interrupted and cancelled jobs for a retry, waiting and
+  running jobs for a cancel. A filter with another state matches nothing.
+- **A call looks at up to 1,000 jobs.** When more match, the answer says `more` and carries `next`. Call again with
+  the same filter and `next` as `after`, so the call goes on after the jobs it has looked at.
+- **Each job commits on its own.** A call that is cut off has changed the jobs it reached, and the next call changes
+  the rest.
+
+## Tenants
+
+The operations see what [`IJobs`](/docs/capabilities/jobs#following-cancelling-and-retrying) sees for the caller.
+
+- **In a tenant:** that tenant's jobs and schedules. A job of another tenant is not listed, and its id answers as one
+  that does not exist.
+- **In no tenant or in the system scope:** every job of the store. Under a
+  [store per tenant](/docs/capabilities/tenant-stores) that store is the tenant catalog, which keeps the
+  [jobs across tenants](/docs/capabilities/jobs#jobs-across-tenants).
+
+No operation lists the jobs of all tenants' stores at once.
+
+## Audit trail
+
+In a host with an [audit trail](/docs/concepts/auditing), every operation that changes something is recorded with the
+caller, the operation and what it named: the job's id or the schedule's name, the outcome, and for a change to many
+jobs the filter and the counts. A host without an audit trail starts and runs the operations unrecorded: the module
+does not require a trail.
+
+## Switching the module off
+
+A host that does not want the operations names the module as
+[switchable](/docs/concepts/modules#switching-a-module-off) and switches it off in its configuration:
+
+```csharp title="ElarionAssembly.cs (host)"
+[assembly: SwitchableModules("Jobs")]
+```
+
+```json title="appsettings.json"
+{ "Modules": { "Jobs": { "Enabled": false } } }
+```
+
+Jobs, schedules, `IJobs` and `ISchedules` work as before; only the operations are gone.
+
+The module needs the job store, which exists on a SQL database. A host that composes the module and names no SQL
+database is refused at start with a sentence that names the two ways out: name a SQL database, or switch the module
+off.
+
+## Related
+
+- [Durable jobs](/docs/capabilities/jobs): declaring, enqueueing, failures and retries.
+- [Schedules and node timers](/docs/capabilities/schedules-and-timers): work by the clock.
+- [Work that runs later](/docs/concepts/background-work): when to use a job, a schedule, a node timer, after-commit
+  work or an integration event.
+- [Authorization](/docs/concepts/authorization): granting permissions and permission sets.

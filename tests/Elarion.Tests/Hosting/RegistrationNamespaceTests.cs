@@ -67,11 +67,13 @@ public sealed class RegistrationNamespaceTests {
         string.Join(Environment.NewLine, duplicates).Should().BeEmpty();
     }
 
-    // A framework package that ships a module (the Agents module, ADR-0207) carries the wiring the generator emits for
-    // any module, in the module's namespace: a host's generated composition calls it, a host does not.
+    // A framework package that ships a module (the Agents module, ADR-0207; the Jobs module, spec 0075) carries the
+    // wiring the generator emits for any module, in the module's namespace: a host's generated composition calls it, a
+    // host does not.
     private static bool IsGeneratedModuleWiring(Type type) {
         return (type.Name.EndsWith("Registration", StringComparison.Ordinal) ||
-                type.Name.EndsWith("HandlerExtensions", StringComparison.Ordinal))
+                type.Name.EndsWith("HandlerExtensions", StringComparison.Ordinal) ||
+                type.Name.EndsWith("PermissionCatalogExtensions", StringComparison.Ordinal))
                && type.Assembly.GetExportedTypes().Any(candidate => candidate.Namespace == type.Namespace &&
                    candidate.IsDefined(typeof(Elarion.Abstractions.Modules.AppModuleAttribute), false));
     }

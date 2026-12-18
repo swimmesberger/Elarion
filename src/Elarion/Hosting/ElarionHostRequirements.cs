@@ -184,6 +184,8 @@ public static class ElarionHostRequirements {
             .Where(static descriptor => !descriptor.IsKeyedService)
             .Select(static descriptor => descriptor.ImplementationInstance)
             .OfType<ElarionCapabilityUse>()
+            // An optional use runs without the provider (an audit that does not require a trail): no requirement.
+            .Where(static use => !use.IsOptional)
             .GroupBy(static use => (use.Capability, use.Module));
         foreach (var group in uses) {
             if (ElarionComposition.ProviderOf(group.Key.Capability) is not { } provider)

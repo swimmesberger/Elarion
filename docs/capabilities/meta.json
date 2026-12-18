@@ -15,6 +15,7 @@
     "feature-flags",
     "jobs",
     "schedules-and-timers",
+    "operating-jobs",
     "events",
     "coordination",
     "connections",

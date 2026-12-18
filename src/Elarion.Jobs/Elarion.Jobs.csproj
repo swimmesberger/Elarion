@@ -24,6 +24,17 @@
                       PrivateAssets="all"/>
   </ItemGroup>
 
+  <!-- The package declares the Jobs module (its operations, spec 0075), so the Elarion generator runs on it, as on any
+       module assembly. A package consumer gets the generator from the Elarion package; inside the repository it is a
+       project reference, and the build file that makes the generation properties visible is imported below. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+  <Import Project="..\Elarion\buildTransitive\Elarion.targets"/>
+
   <ItemGroup>
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
     <!-- The worker runs in every store (ADR-0164). -->

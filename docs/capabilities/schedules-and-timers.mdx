@@ -96,6 +96,8 @@ EnqueuedJob? run = await schedules.RunNowAsync("invoices.flagOverdue", ct);
 - **`ResumeAsync`** does not catch up what was missed meanwhile, and neither does switching `Enabled` on again.
 - **`RunNowAsync`** enqueues the job without changing the schedule.
 
+The [Jobs module](/docs/capabilities/operating-jobs) offers these calls as operations for an operator.
+
 The last twenty succeeded runs of a schedule are kept, whatever the [retention](/docs/capabilities/jobs#following-cancelling-and-retrying)
 of other jobs.
 

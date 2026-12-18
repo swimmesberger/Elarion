@@ -119,6 +119,11 @@ builder.AddElarion(elarion => elarion
 builder.Services.AddElarionAuditChangeCapture<AppDbContext>();   // only with [Audited] EF Core entities
 ```
 
+A module that a package ships cannot know whether its host keeps a trail. Its handlers declare
+`[Auditable(RequiresTrail = false)]`: they are recorded in a host with a trail and run unrecorded in a host without
+one, which starts all the same. The operations of the [Jobs module](/docs/capabilities/operating-jobs#audit-trail) are
+audited this way. An application's own handlers keep the default, so a missing trail does not go unnoticed there.
+
 The trail writes one row of `elarion_audit_log` per audited invocation on the request's SQL session, so in a host
 whose contexts are enlisted in the session the record commits with what the handler wrote through them, and an
 EF-free host gets the same trail. Its table is not part of your EF Core model: it is version 1 of the migration stream

@@ -964,10 +964,16 @@ public sealed partial class HandlerRegistrationGenerator {
                 break;
             }
 
+        var requiresTrail = true;
         if (auditable is not null) {
-            foreach (var named in auditable.NamedArguments)
+            foreach (var named in auditable.NamedArguments) {
                 if (named.Key == "Enabled" && named.Value.Value is false)
                     return null;
+                // [Auditable(RequiresTrail = false)]: the decorators attach as always, but the capability use is optional,
+                // so a host without a trail is not refused for it (a packaged module's operation).
+                if (named.Key == "RequiresTrail" && named.Value.Value is false)
+                    requiresTrail = false;
+            }
         }
         else {
             if (isEventConsumer ||
@@ -980,7 +986,7 @@ public sealed partial class HandlerRegistrationGenerator {
 
         // The action is the operation's name, resolved exactly like the RPC map resolves a wire name, so audit records
         // and the exported schema agree; the record's default resource is its prefix (ADR-0141).
-        return new AuditInfo(operationName, moduleName);
+        return new AuditInfo(operationName, moduleName, requiresTrail);
     }
 
     // The audit default in scope of a handler: null when neither the assembly nor a module it belongs to declares

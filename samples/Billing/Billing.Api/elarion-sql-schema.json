@@ -54,6 +54,11 @@
           "kind": "code",
           "version": "3",
           "name": "JobOnceMigration"
+        },
+        {
+          "kind": "code",
+          "version": "4",
+          "name": "JobStateIndexMigration"
         }
       ]
     },

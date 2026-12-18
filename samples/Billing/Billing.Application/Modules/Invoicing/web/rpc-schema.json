@@ -411,6 +411,16 @@
         "permission": "invoices.unbilledTime",
         "resource": "invoices",
         "verb": "unbilledTime"
+      },
+      {
+        "permission": "invoicing.overdueReminderJob",
+        "resource": "invoicing",
+        "verb": "overdueReminderJob"
+      },
+      {
+        "permission": "invoicing.sendInvoiceEmail",
+        "resource": "invoicing",
+        "verb": "sendInvoiceEmail"
       }
     ]
   }

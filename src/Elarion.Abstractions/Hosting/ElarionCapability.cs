@@ -67,4 +67,12 @@ public sealed record ElarionCapabilityUse {
     /// protector, a handler or a service.
     /// </summary>
     public required string Handler { get; init; }
+
+    /// <summary>
+    /// Whether the handler works without the capability's provider, and uses it only where the host has one: an
+    /// <c>[Auditable(RequiresTrail = false)]</c> handler of a module a package ships, which cannot know whether its host
+    /// keeps an audit trail. The start check refuses no host for an optional use; a package's default registration still
+    /// counts it (<see cref="IElarionBuilder.Uses"/>), so a host that references the provider's package gets the provider.
+    /// </summary>
+    public bool IsOptional { get; init; }
 }

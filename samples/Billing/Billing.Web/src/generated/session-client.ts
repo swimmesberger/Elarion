@@ -34,6 +34,7 @@ export const Modules = {
   "Clients": "Clients",
   "Core": "Core",
   "Invoicing": "Invoicing",
+  "Jobs": "Jobs",
   "TimeTracking": "TimeTracking",
 } as const
 export type ModuleName = (typeof Modules)[keyof typeof Modules]
@@ -59,6 +60,24 @@ export const Permissions = {
     "sendStatus": "invoices.sendStatus",
     "unbilledTime": "invoices.unbilledTime",
   },
+  "invoicing": {
+    "overdueReminderJob": "invoicing.overdueReminderJob",
+    "sendInvoiceEmail": "invoicing.sendInvoiceEmail",
+  },
+  "jobs": {
+    "cancel": "jobs.cancel",
+    "cancelMany": "jobs.cancelMany",
+    "get": "jobs.get",
+    "list": "jobs.list",
+    "retry": "jobs.retry",
+    "retryMany": "jobs.retryMany",
+  },
+  "jobs.schedules": {
+    "list": "jobs.schedules.list",
+    "pause": "jobs.schedules.pause",
+    "resume": "jobs.schedules.resume",
+    "runNow": "jobs.schedules.runNow",
+  },
   "timeTracking": {
     "addTask": "timeTracking.addTask",
     "book": "timeTracking.book",
@@ -67,7 +86,7 @@ export const Permissions = {
     "searchTargets": "timeTracking.searchTargets",
   },
 } as const
-export type PermissionName = "clients.create" | "clients.get" | "clients.list" | "invoices.clientDunning" | "invoices.create" | "invoices.list" | "invoices.sendStatus" | "invoices.unbilledTime" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets"
+export type PermissionName = "clients.create" | "clients.get" | "clients.list" | "invoices.clientDunning" | "invoices.create" | "invoices.list" | "invoices.sendStatus" | "invoices.unbilledTime" | "invoicing.overdueReminderJob" | "invoicing.sendInvoiceEmail" | "jobs.cancel" | "jobs.cancelMany" | "jobs.get" | "jobs.list" | "jobs.retry" | "jobs.retryMany" | "jobs.schedules.list" | "jobs.schedules.pause" | "jobs.schedules.resume" | "jobs.schedules.runNow" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets"
 
 /** No role vocabulary in the schema — any string is accepted. */
 export type RoleName = string

@@ -47,6 +47,30 @@ Each of these has a reasonable alternative. The spec is written for the first on
 11. **`jobs status` fails only for stored names the build does not know that still wait or run.** Ended jobs of a
     removed handler are history and no reason to stop a rollout (FR-018).
 
+## Decided while building pull request 1
+
+- **Audit without a required trail** ([ADR-0239](../docs/decisions/0239-a-handler-can-be-audited-without-requiring-a-trail.md)).
+  Plain `[Auditable]` would refuse every host with jobs and no trail. The changing operations declare
+  `[Auditable(RequiresTrail = false)]`; the record names the job or schedule, the outcome, and for a change by filter
+  the filter and the counts.
+- **Newest first is by id.** A job's id is a version 7 UUID, so its order is the order of enqueueing, to the
+  millisecond, and the primary key serves a list without a state.
+- **One new index, `(state, id)`**, on `elarion_jobs` (stream version 4) and `elarion_catalog_jobs` (catalog version
+  2). It serves "the failed jobs, newest first", which would otherwise walk past every succeeded job of the retention
+  period. It is not partial, so a statement that binds the state can use it on both databases. It costs one more index
+  entry per row version on the claim path; **not measured on PostgreSQL yet**, the load mode has to show it. No index
+  serves a name, a queue, a key or a time range alone: they narrow what the state or the primary key gives.
+- **A change by filter visits only the states it can act on** (retry: failed, interrupted, cancelled; cancel: waiting,
+  running), answers `next` and takes `after`, so jobs it could not change do not make a script loop, and runs without
+  a surrounding transaction, so each job commits on its own.
+- **The list reuses `JobInfo`** and the keyset page request; its answer is a type of its own with the shape of a
+  page, because the module's JSON metadata cannot describe a generic type. A page holds 20 jobs by default and 100 at
+  most.
+- **Lengths are checked in the handlers**, not by DataAnnotations: the validation decorator would be a second
+  capability the module requires of every host.
+- **The module's tenant rule is the one of `IJobs`:** the list and the changes by filter open the store and add the
+  caller's label through the same two helpers `SqlJobs` uses.
+
 ## What it builds on
 
 - The store's indexes of waiting, running and ended jobs (plan 0068). Listing must page by key over them (SC-005);

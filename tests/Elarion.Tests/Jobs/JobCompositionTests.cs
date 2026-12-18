@@ -10,6 +10,7 @@ using Elarion.Migrations;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Xunit;
@@ -123,6 +124,69 @@ public sealed class JobCompositionTests {
         message.Should().ContainAny("is the job 'demo.record'", "is the job 'stacks.deploy'");
     }
 
+    // The sentence a host without the job store gets for the module Jobs (spec 0075, FR-001, FR-004).
+    private const string WithoutTheStore =
+        "Module Jobs operates the job store, which Elarion.Jobs registers only on a SQL database, and no IJobs is "
+        + "registered: name a SQL database with UsePostgreSql or UseSqlite, or switch the module off by naming it in "
+        + "[assembly: SwitchableModules(\"Jobs\")] and setting Modules:Jobs:Enabled to false.";
+
+    [Fact]
+    public void Spec0075_FR001_AHostThatComposesTheModuleJobs_WithoutASqlDatabase_RefusesToStart_NamingTheWaysOut() {
+        // Development: the refusal comes before the container validates the module's handlers.
+        var builder = Builder(Environments.Development);
+        Compose(builder, static elarion => elarion.UseInMemory(), static elarion => {
+            ComposeJobsModule(elarion);
+            JobsPackageDefaults.Register(elarion);
+        });
+
+        var act = () => builder.Build();
+
+        var message = act.Should().Throw<InvalidOperationException>().Which.Message;
+        message.Should().StartWith("The host cannot start:").And.Contain(WithoutTheStore);
+        message.Split(Environment.NewLine).Count(static line => line.Contains("job store", StringComparison.Ordinal))
+            .Should().Be(1, "one sentence for the module, not one per operation");
+    }
+
+    [Fact]
+    public void Spec0075_FR004_AHostWithTheModuleJobsSwitchedOff_StartsWithoutASqlDatabase() {
+        var builder = Builder(Environments.Development);
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Modules:Jobs:Enabled"] = "false" });
+        Compose(builder, static elarion => elarion.UseInMemory(), static elarion => {
+            ComposeJobsModule(elarion);
+            JobsPackageDefaults.Register(elarion);
+        });
+
+        using var app = builder.Build();
+
+        app.Services.GetService<Elarion.Abstractions.IHandler<Elarion.Jobs.Operations.ListJobs,
+            Elarion.Abstractions.Result<Elarion.Jobs.Operations.JobPage>>>().Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Spec0075_FR001_AHostWithASqlDatabase_ComposesTheModuleJobs_AndItsProviderValidatesInDevelopment() {
+        var path = Path.Combine(Path.GetTempPath(), $"elarion_jobs_{Guid.CreateVersion7():N}.db");
+        var builder = Builder(Environments.Development);
+        builder.Services.AddElarionMigrations(options => options.ApplyOnStartup = false);
+        Compose(builder, elarion => elarion.UseSqlite($"Data Source={path}"), static elarion => {
+            ComposeJobsModule(elarion);
+            JobsPackageDefaults.Register(elarion);
+        });
+
+        // ValidateOnBuild and ValidateScopes: every operation's handler and its dependencies resolve.
+        using var app = builder.Build();
+
+        await using var scope = app.Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<Elarion.Abstractions.IHandler<Elarion.Jobs.Operations.RetryJobs,
+            Elarion.Abstractions.Result<Elarion.Jobs.Operations.RetriedJobs>>>().Should().NotBeNull();
+    }
+
+    // The module Jobs as a host's generated composition composes it: gated by its switch, which the host names.
+    private static void ComposeJobsModule(Elarion.Abstractions.Hosting.IElarionBuilder elarion) {
+        Elarion.Modules.ModuleSwitches.EnsureStartable(elarion.Configuration, [new Elarion.Modules.ModuleSwitch { Name = "Jobs", IsSwitchable = true }]);
+        if (Elarion.Modules.ModuleSwitches.IsEnabled(elarion.Configuration, "Jobs"))
+            Elarion.Jobs.Operations.JobsModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services);
+    }
+
     [Fact]
     public async Task Spec0068_FR046_ReferencingThePackage_InAHostWithASqlDatabase_IsEnoughToEnqueueAndRunAGeneratedJob() {
         var path = Path.Combine(Path.GetTempPath(), $"elarion_jobs_{Guid.CreateVersion7():N}.db");
@@ -180,8 +244,8 @@ public sealed class JobCompositionTests {
         }
     }
 
-    private static HostApplicationBuilder Builder() {
-        return Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Production });
+    private static HostApplicationBuilder Builder(string environment = "Production") {
+        return Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = environment });
     }
 
     private static void Compose(IHostApplicationBuilder builder, Action<Elarion.Abstractions.Hosting.IElarionBuilder> configure,

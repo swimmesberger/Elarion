@@ -802,6 +802,7 @@ See [Coordination](/docs/capabilities/coordination#a-command-that-names-what-exc
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `Enabled` | `bool` (init) | `true` | Set `false` to opt a handler out under `[ElarionAuditDefaults]`. |
+| `RequiresTrail` | `bool` (init) | `true` | Set `false` for a handler that is audited where the host keeps a trail and runs unrecorded where it keeps none; no host is refused at start for it. For the operations of a module that a package ships. |
 | `Resource` | `string?` (init) | the operation's resource | Fallback resource **type** only (the record's `ResourceType`) — used when the handler does not call `IAuditScope.SetResource`. Without it the type is the operation's resource, the prefix of its name up to the last dot (`invoices.create` → `invoices`). It never sets the resource *id*: `IAuditScope.SetResourceId(id)` adds the id under this type, `SetResource(type, id)` supplies both and its type wins. |
 
 See [Audit trail](/docs/concepts/auditing).

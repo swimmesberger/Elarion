@@ -270,3 +270,37 @@ internal sealed class JobOnceMigration : ICodeMigration {
         return context.ExecuteSqlAsync(sql, cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 4 of the job stream (spec 0075): <c>ix_elarion_jobs_state</c>, the jobs by state and id, for the Jobs module's
+/// list and its changes by filter.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The list answers the jobs of a filter newest first, by id, a page at a time (<c>WHERE state = @state … ORDER BY id
+/// DESC LIMIT @n</c>, the next page <c>AND id &lt; @last</c>), and a change by filter reads the ids of the jobs it may
+/// change the same way, with the states it takes (<c>state IN (…)</c>). The primary key serves a list without a state,
+/// where every row is a candidate; with a state it would walk past every job of the other states, the ended jobs of the
+/// retention period above all, before the first failed one. This index starts at the state's newest job instead.
+/// </para>
+/// <para>
+/// No index serves the name, the queue, the key or a time range alone: those narrow the rows the state or the primary key
+/// gives. The index is not partial, so a statement that binds the state as a parameter can use it on both databases.
+/// </para>
+/// </remarks>
+internal sealed class JobStateIndexMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "4";
+
+    /// <inheritdoc />
+    public string Description => "Index the jobs by state";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        // The same text on PostgreSQL and SQLite; the provider is still checked, as every step of the stream checks it.
+        _ = StoreDatabase.PostgreSqlOrSqlite(context.Connection, JobsMigrations.StoreName);
+        return context.ExecuteSqlAsync(
+            "CREATE INDEX IF NOT EXISTS ix_elarion_jobs_state ON elarion_jobs (state, id);", cancellationToken);
+    }
+}

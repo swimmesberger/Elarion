@@ -181,3 +181,25 @@ internal sealed class JobsCatalogTablesMigration : ICodeMigration {
         return context.ExecuteSqlAsync(sql, cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 2 of the catalog's job stream (spec 0075): <c>ix_elarion_catalog_jobs_state</c>, the jobs of the application's
+/// own store by state and id, as version 4 of the job stream adds it in every other store
+/// (<see cref="JobStateIndexMigration"/> says why).
+/// </summary>
+internal sealed class JobsCatalogStateIndexMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Index the jobs of the application's own store by state";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        _ = StoreDatabase.PostgreSqlOrSqlite(context.Connection, JobsMigrations.StoreName);
+        return context.ExecuteSqlAsync(
+            "CREATE INDEX IF NOT EXISTS ix_elarion_catalog_jobs_state ON elarion_catalog_jobs (state, id);",
+            cancellationToken);
+    }
+}

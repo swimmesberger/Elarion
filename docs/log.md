@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+* **Creation**: [ADR-0239](decisions/0239-a-handler-can-be-audited-without-requiring-a-trail.md) (proposed) lets a handler be audited without requiring a trail, for the operations of the Jobs module a package ships; the number leaves room for 0233 to 0238, which `main` took
 * **Update**: [Durable work](durable-work.md) links [spec 0076](../specs/0076-workflows.md), which specifies workflows: steps that are handlers, recorded once and replayed, signals and delays, undo, stalled runs and `workflows check`, the build checks and operating runs
 * **Update**: [Durable work](durable-work.md) links [spec 0075](../specs/0075-operating-jobs.md), which specifies operating jobs: the Jobs module's operations, a queue's pause, `jobs status`, progress and state of long jobs, following and the page
 * **Update**: the scheduler's pages are replaced. [Work that runs later](concepts/background-work.mdx) says when to use a durable job, a schedule, a node timer, after-commit work or an integration event, and [Schedules and node timers](capabilities/schedules-and-timers.mdx) takes the place of the folder `capabilities/scheduling`, because `[ScheduledJob]` and the in-memory scheduler are removed (spec 0069, FR-032 to FR-036). [Durable work](durable-work.md) and [the SQL tier](sql-tier.md) no longer name the scheduler's pages and claims.

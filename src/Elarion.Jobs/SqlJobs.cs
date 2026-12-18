@@ -326,15 +326,15 @@ internal sealed class SqlJobs(
              """);
     }
 
-    // The store a call that reads or changes jobs works on: the scope's; in a scope without a label, where the host keeps
-    // stores apart, the application's own (spec 0070, FR-006).
     private JobStoreCall OpenForCaller() {
-        return JobStores.Open(services, session, database, JobStores.ReadsOwnStore(services));
+        return JobStores.OpenForCaller(services, session, database);
     }
 
-    // The job with the id, if the caller sees it (FR-051): a job of another label, or of none, does not exist for a
-    // caller with a label (ADR-0224). One statement either way.
-    private static async Task<JobRow?> FindAsync(JobStoreCall store, Guid id, string? tenant, CancellationToken ct) {
+    /// <summary>
+    /// The job with the id, if the caller sees it (FR-051): a job of another label, or of none, does not exist for a
+    /// caller with a label (ADR-0224). One statement either way. The Jobs module reads a job through it too (spec 0075).
+    /// </summary>
+    internal static async Task<JobRow?> FindAsync(JobStoreCall store, Guid id, string? tenant, CancellationToken ct) {
         if (tenant is null) return await store.Tables.FindAsync(store.Session, id, ct).ConfigureAwait(false);
 
         return await store.Session.QueryFirstOrDefaultAsync<JobRow>(

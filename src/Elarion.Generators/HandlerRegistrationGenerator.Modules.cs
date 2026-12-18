@@ -43,6 +43,11 @@ public sealed partial class HandlerRegistrationGenerator {
         if (handler.Job is not null) yield return "Jobs";
     }
 
+    // Whether the handler works without the capability's provider: only an audit that does not require a trail.
+    private static bool IsOptionalUse(HandlerInfo handler, string capability) {
+        return capability == "Auditing" && handler.Audit is { RequiresTrail: false };
+    }
+
     private static Dictionary<ModuleScanner.Module, List<HandlerInfo>> GroupHandlersByModule(
         EquatableArray<HandlerInfo> handlers,
         EquatableArray<ModuleScanner.Module> modules) {
@@ -101,13 +106,16 @@ public sealed partial class HandlerRegistrationGenerator {
 
         // The capabilities the module's handlers use (ADR-0152): the composition entry calls the default of every
         // referenced package one of them needs, and its start check names the handler whose capability has no provider.
+        // An optional use (an [Auditable(RequiresTrail = false)] handler) says so, and refuses no host.
         foreach (var handler in handlers.OrderBy(x => x.HandlerName, StringComparer.Ordinal))
         foreach (var capability in CapabilitiesOf(handler))
             sb.AppendLine(
                 "        services.AddSingleton(new global::Elarion.Abstractions.Hosting.ElarionCapabilityUse { "
                 + $"Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.{capability}, "
                 + $"Module = {SymbolDisplay.FormatLiteral(module.Name, true)}, "
-                + $"Handler = {SymbolDisplay.FormatLiteral(handler.HandlerName, true)} }});");
+                + $"Handler = {SymbolDisplay.FormatLiteral(handler.HandlerName, true)}"
+                + (IsOptionalUse(handler, capability) ? ", IsOptional = true" : "")
+                + " });");
 
         sb.AppendLine("        return services;");
         sb.AppendLine("    }");

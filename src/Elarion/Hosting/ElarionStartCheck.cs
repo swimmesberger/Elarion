@@ -49,17 +49,18 @@ internal sealed class ElarionStartCheck(
             if (group.Key == ElarionCapability.Transactions && database is null)
                 continue;
 
+            if (group.Key == ElarionCapability.Jobs) {
+                JobStoreGaps(services, group.ToList(), gaps);
+                continue;
+            }
+
             var first = group.First();
             var more = group.Sum(static r => r.Handlers.Count) - 1;
             // A protected column's use names the type that injects the protector, a handler or a service.
             var kind = group.Key == ElarionCapability.ProtectedColumns ? "Type" : "Handler";
-            // A job is named by its job name as well, which is what its store and its operators know it by.
-            var describe = group.Key == ElarionCapability.Jobs && JobNameOf(services, first.Module, first.Handlers[0]) is { } job
-                ? $"is the job '{job}'"
-                : ElarionComposition.Describe(group.Key);
             gaps.Add(
                 $"{kind} {first.Handlers[0]} of module {first.Module}{(more > 0 ? $" (and {more} more)" : string.Empty)} "
-                + $"{describe}, and no {first.Service.Name} is registered: {first.Remedy}.");
+                + $"{ElarionComposition.Describe(group.Key)}, and no {first.Service.Name} is registered: {first.Remedy}.");
         }
 
         foreach (var port in requirements.Where(r => r is { Kind: ElarionHostRequirementKind.RequiredPort, IsProvided: false }
@@ -84,6 +85,39 @@ internal sealed class ElarionStartCheck(
         gaps.AddRange(JobCatalog.Conflicts(jobs));
 
         return gaps;
+    }
+
+    // The module of Elarion.Jobs whose operations read and change the job store (spec 0075).
+    private const string JobsModule = "Jobs";
+
+    // The job store's users without it (ADR-0221). The jobs in one sentence, as for any capability, naming the first by
+    // its job name as well, which is what its store and its operators know it by. The operations of the module Jobs in
+    // a sentence of their own, which names the module and its two ways out, since switching it off is one.
+    private static void JobStoreGaps(IServiceCollection services, List<ElarionHostRequirement> requirements, List<string> gaps) {
+        var provider = requirements[0];
+        var uses = requirements
+            .SelectMany(requirement => requirement.Handlers
+                .Select(handler => (requirement.Module, Handler: handler, Job: JobNameOf(services, requirement.Module, handler))))
+            .ToList();
+        var others = uses.Where(static use => !IsOperation(use)).ToList();
+        if (others.Count > 0) {
+            var (module, handler, job) = others[0];
+            var describe = job is null ? ElarionComposition.Describe(ElarionCapability.Jobs) : $"is the job '{job}'";
+            gaps.Add(
+                $"Handler {handler} of module {module}{(others.Count > 1 ? $" (and {others.Count - 1} more)" : string.Empty)} "
+                + $"{describe}, and no {provider.Service.Name} is registered: {provider.Remedy}.");
+        }
+
+        if (uses.Any(IsOperation))
+            gaps.Add(
+                $"Module {JobsModule} operates the job store, which Elarion.Jobs registers only on a SQL database, and no "
+                + $"{provider.Service.Name} is registered: name a SQL database with UsePostgreSql or UseSqlite, or switch the "
+                + $"module off by naming it in [assembly: SwitchableModules(\"{JobsModule}\")] and setting "
+                + $"Modules:{JobsModule}:Enabled to false.");
+
+        static bool IsOperation((string Module, string Handler, string? Job) use) {
+            return use.Job is null && string.Equals(use.Module, JobsModule, StringComparison.Ordinal);
+        }
     }
 
     private static string? JobNameOf(IServiceCollection services, string module, string handler) {

@@ -471,6 +471,14 @@ public sealed record OtherScheduledJob(string Tag) : ITestJob {
     }
 }
 
+/// <summary>The command of a third schedule's job, for the operations that list schedules (spec 0075).</summary>
+public sealed record ThirdScheduledJob(string Tag) : ITestJob {
+    public const string Third = "third-scheduled";
+
+    public ThirdScheduledJob() : this(Third) {
+    }
+}
+
 /// <summary>A job of the whole application (spec 0070): <c>[AcrossTenants]</c> on a <c>[NoTransaction]</c> handler.</summary>
 public sealed record AcrossJob(string Tag) : ITestJob;
 
@@ -516,6 +524,7 @@ public sealed record AcrossScheduledJob(string Tag) : ITestJob {
 [JsonSerializable(typeof(NumberedJob))]
 [JsonSerializable(typeof(ScheduledJob))]
 [JsonSerializable(typeof(OtherScheduledJob))]
+[JsonSerializable(typeof(ThirdScheduledJob))]
 [JsonSerializable(typeof(AcrossJob))]
 [JsonSerializable(typeof(AcrossKeyedJob))]
 [JsonSerializable(typeof(AcrossKeepJob))]

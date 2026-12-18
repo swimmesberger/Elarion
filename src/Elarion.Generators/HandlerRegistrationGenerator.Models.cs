@@ -134,9 +134,11 @@ public sealed partial class HandlerRegistrationGenerator {
     // Audit attachment (ADR-0045): Action is the compile-resolved wire name ("{module}.{operation}" — an
     // explicit [Handler("…")] name verbatim, else inferred exactly like the RPC map so audit records and the
     // schema agree); Module is the owning module's name (null when unscoped).
+    // RequiresTrail is false for [Auditable(RequiresTrail = false)]: its capability use is recorded as optional.
     internal sealed record AuditInfo(
         string Action,
-        string? Module
+        string? Module,
+        bool RequiresTrail = true
     );
 
     // Owner is the Consumer-scope owner discriminator (the consuming handler's identity) baked into the generated
