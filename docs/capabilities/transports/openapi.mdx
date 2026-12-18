@@ -199,40 +199,51 @@ to run a flow adds it with a document transformer of its own.
 
 ## Export the document at build time
 
-For a committed contract (the REST analog of `rpc-schema.json`), reuse Microsoft's build-time exporter —
-Elarion does not ship its own for OpenAPI:
+For a committed contract, or for a client generator in the build, Elarion's
+[build-time export](/docs/capabilities/transports/schema-generation#build-time-export) writes every OpenAPI document of
+the host: the default document and the document of each [HTTP API](#a-document-per-http-api). It writes them in the
+same start of the host as `rpc-schema.json`, in which no hosted service runs
+([ADR-0236](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0236-one-build-time-export-writes-the-schema-and-the-openapi-documents.md)):
 
 ```xml
 <ItemGroup>
-  <!-- Version tracks your target framework -->
-  <PackageReference Include="Microsoft.Extensions.ApiDescription.Server" Version="11.0.*" />
+  <PackageReference Include="Elarion.AspNetCore.SchemaGeneration" Version="0.5.2" PrivateAssets="all" />
 </ItemGroup>
 
 <PropertyGroup>
-  <OpenApiGenerateDocuments>true</OpenApiGenerateDocuments>
-  <OpenApiDocumentsDirectory>$(MSBuildProjectDirectory)</OpenApiDocumentsDirectory>
+  <ElarionGenerateSchema>true</ElarionGenerateSchema>
+  <!-- Optional: where the documents go; the default is obj/ -->
+  <ElarionDocumentsOutputDirectory>$(MSBuildProjectDirectory)/contracts/</ElarionDocumentsOutputDirectory>
 </PropertyGroup>
 ```
 
-`dotnet build` then emits `{ProjectName}.json` next to the project. Like Elarion's
-[schema tool](/docs/capabilities/transports/schema-generation), this boots the host with an inert server to read
-runtime metadata.
+`dotnet build` then writes each document at the path it is served at, below that folder: `openapi/v1.json`, and
+`openapi/public-v1.json` for an HTTP API named `public-v1`. A document is the one `/openapi/{name}.json` serves, without
+the `servers` a request adds. The OpenAPI package hands its documents to the export, so the export references no OpenAPI
+package itself.
 
 <Callout type="warn">
-The build-time launch runs your program up to `app.Run()`. If the host does side-effecting startup work —
-e.g. `db.Database.MigrateAsync()` — move it into a hosted service, guard it, or export at runtime from a running
-instance via `MapOpenApi()` instead.
+Microsoft's exporter (`Microsoft.Extensions.ApiDescription.Server` with `OpenApiGenerateDocuments`) starts the host a
+second time, and **runs every hosted service**: Elarion's start check, migration plan, outbox and scheduler, and your
+own. A build that uses it connects to the database and migrates it. With Elarion's export on, the build warns
+(`ELARIONRPCGEN001`) while `OpenApiGenerateDocuments` is still set. If you keep Microsoft's exporter, leave the hosted
+services out under it, before `builder.Build()`:
+
+```csharp
+using Elarion.Hosting;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+// … every registration of the host …
+
+if (BuildTimeExport.IsRunning)
+    builder.Services.RemoveAll<IHostedService>();   // nothing of the host may run while a build exports it
+
+var app = builder.Build();
+```
+
+`BuildTimeExport.IsRunning` (`Elarion.Hosting`) is true under either exporter, so the same check guards startup work
+between `builder.Build()` and `app.Run()`.
 </Callout>
-
-The two build-time exporters are intentionally parallel — both launch the host and dump a contract file. They
-differ only in surface:
-
-| Concern | `rpc-schema.json` (`Elarion.AspNetCore.SchemaGeneration`) | OpenAPI (`Microsoft.Extensions.ApiDescription.Server`) |
-| --- | --- | --- |
-| Enable | `ElarionGenerateSchema=true` | `OpenApiGenerateDocuments=true` |
-| Output directory | `ElarionSchemaOutputDirectory` (default `obj/`) | `OpenApiDocumentsDirectory` (default project dir) |
-| File name | `rpc-schema.json` | `{ProjectName}.json` |
-| Mechanism | inert host launch + document cache | inert host launch + document cache |
 
 ## Generate a typed client
 

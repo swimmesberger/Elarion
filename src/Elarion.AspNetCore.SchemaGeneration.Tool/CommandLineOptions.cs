@@ -11,7 +11,8 @@ internal sealed record CommandLineOptions(
     bool ShowHelp,
     string? Module = null,
     IReadOnlyList<string>? UiPackages = null,
-    IReadOnlyList<string>? CheckedUiPackages = null) {
+    IReadOnlyList<string>? CheckedUiPackages = null,
+    string? DocumentsPath = null) {
     /// <summary>The UI package folders whose module schemas are written in the same run (ADR-0214).</summary>
     public IReadOnlyList<string> UiPackages { get; } = UiPackages ?? [];
 
@@ -42,6 +43,9 @@ internal sealed record CommandLineOptions(
                                                              A UI package folder copied from a module's package; the
                                                              tool fails when its rpc-schema.json differs from its
                                                              module's schema, apart from the prefix. Repeatable.
+                                     --documents <folder>    The folder the host's documents are written below, each
+                                                             at its own path (an OpenAPI document at
+                                                             openapi/<name>.json). Defaults to the folder of --output.
                                      --help                  Show help.
 
                                    Any arguments after -- are passed to the application entry point.
@@ -57,6 +61,7 @@ internal sealed record CommandLineOptions(
         string? module = null;
         var uiPackages = new List<string>();
         var checkedUiPackages = new List<string>();
+        string? documentsPath = null;
         var applicationArguments = Array.Empty<string>();
 
         for (var i = 0; i < args.Length; i++) {
@@ -106,6 +111,9 @@ internal sealed record CommandLineOptions(
                 case "--check-ui-package":
                     checkedUiPackages.Add(value);
                     break;
+                case "--documents":
+                    documentsPath = value;
+                    break;
                 default:
                     throw new CommandLineException($"Unknown option '{arg}'.");
             }
@@ -128,7 +136,8 @@ internal sealed record CommandLineOptions(
             false,
             module,
             uiPackages,
-            checkedUiPackages);
+            checkedUiPackages,
+            documentsPath);
     }
 
     private static string ReadValue(string[] args, ref int index, string option) {

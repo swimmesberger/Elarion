@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-18
+
+* **Creation**: [ADR-0236](decisions/0236-one-build-time-export-writes-the-schema-and-the-openapi-documents.md) (accepted) and [spec 0080](../specs/0080-one-build-time-export.md): one build-time export writes the schema and the OpenAPI documents, and one switch guards startup work under either exporter
+
 ## 2026-12-17
 
 * **Decision**: accepted [ADR-0235](decisions/0235-the-openapi-document-carries-each-operation-s-declared-errors.md), [ADR-0238](decisions/0238-the-openapi-document-says-how-each-operation-authenticates.md) and [ADR-0233](decisions/0233-an-http-api-is-a-named-set-of-endpoints-the-host-maps.md), and approved specs [0079](../specs/0079-declared-errors-in-openapi.md), [0075](../specs/0075-authentication-in-openapi.md) and [0076](../specs/0076-http-apis.md); the [glossary](../GLOSSARY.md) entry HTTP API no longer says proposed

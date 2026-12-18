@@ -15,9 +15,10 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// advertises the <c>Idempotency-Key</c> contract for <c>[Idempotent]</c> handlers.
 /// </summary>
 /// <remarks>
-/// Call <c>app.MapOpenApi()</c> (from <c>Microsoft.AspNetCore.OpenApi</c>) to serve the generated document, or add
-/// <c>Microsoft.Extensions.ApiDescription.Server</c> and set <c>&lt;OpenApiGenerateDocuments&gt;true&lt;/…&gt;</c>
-/// to emit it at build time — the REST analog of the JSON-RPC <c>rpc-schema.json</c> export.
+/// Call <c>app.MapOpenApi()</c> (from <c>Microsoft.AspNetCore.OpenApi</c>) to serve the generated document. Each
+/// document is also a document of the build-time export (ADR-0236): with <c>Elarion.AspNetCore.SchemaGeneration</c>
+/// and <c>&lt;ElarionGenerateSchema&gt;true&lt;/…&gt;</c>, the build writes it to <c>openapi/{name}.json</c> in the
+/// same start of the host as <c>rpc-schema.json</c>.
 /// </remarks>
 public static class ElarionOpenApiServiceCollectionExtensions {
     /// <summary>Adds the default Elarion OpenAPI document (unnamed, served at <c>/openapi/v1.json</c>).</summary>
@@ -76,6 +77,8 @@ public static class ElarionOpenApiServiceCollectionExtensions {
             options.AddSchemaTransformer<ElarionUploadedFileSchemaTransformer>();
             configureOptions?.Invoke(options);
         });
+        // The build-time export writes the document with the schema, from the same inert start of the host.
+        OpenApiBuildTimeDocument.Register(services, documentName);
 
         return services;
     }

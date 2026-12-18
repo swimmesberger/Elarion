@@ -1204,6 +1204,20 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: one build-time export writes the schema and the OpenAPI documents** (`Elarion.AspNetCore.SchemaGeneration`,
+  `Elarion.AspNetCore.OpenApi`, `Elarion.AspNetCore`, `Elarion`, `Elarion.Schema`, ADR-0236, spec 0080). A build wrote
+  `rpc-schema.json` with Elarion's export, which starts the host without its hosted services, and the OpenAPI document
+  with Microsoft's, which starts it again and runs every hosted service, the migration plan included. Startup work was
+  guarded by `OperationSchemaGeneration.IsRunning`, which recognized Elarion's export only. Now `ElarionGenerateSchema`
+  writes each OpenAPI document as well, the default document and one per HTTP API, at `openapi/{name}.json` below the
+  new `ElarionDocumentsOutputDirectory` (default `obj/`), from the same inert start of the host. The OpenAPI package
+  hands its documents to the export through `IBuildTimeDocument` (`Elarion.AspNetCore`), so the export references no
+  OpenAPI package. `BuildTimeExport.IsRunning` (`Elarion.Hosting`, package `Elarion`) replaces
+  `OperationSchemaGeneration` and is true under Elarion's export and under Microsoft's (`GetDocument.Insider`); its
+  environment variable is `ELARION_BUILD_EXPORT`. A project with both exporters on gets the warning `ELARIONRPCGEN001`.
+  What to do: replace `OperationSchemaGeneration.IsRunning` with `BuildTimeExport.IsRunning`; to export OpenAPI with
+  Elarion, remove `OpenApiGenerateDocuments` and `Microsoft.Extensions.ApiDescription.Server`, set
+  `ElarionGenerateSchema`, and read the documents from `openapi/{name}.json` instead of `{ProjectName}.json`.
 - **The OpenAPI document carries each operation's declared errors** (`Elarion.AspNetCore`, `Elarion.AspNetCore.OpenApi`,
   `Elarion.Generators`, ADR-0235, spec 0079). A route of the operation wire or of a generated `[HttpEndpoint]` lists the
   problem statuses its handler's error contract maps to, plus `400` and `500`, instead of the same seven on every route,

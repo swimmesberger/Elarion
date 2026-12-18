@@ -241,10 +241,17 @@ port, the lifetime waits for nothing, and no hosted service runs except the web 
 pipeline. It then resolves the registered `HandlerDispatcher`, reads the prefix from the routes of the operations'
 endpoints, and writes the schema with the application's canonical serializer options.
 
+The same start writes the host's other documents
+([ADR-0236](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0236-one-build-time-export-writes-the-schema-and-the-openapi-documents.md)):
+with [`Elarion.AspNetCore.OpenApi`](/docs/capabilities/transports/openapi#export-the-document-at-build-time), each
+OpenAPI document at `openapi/{name}.json` below `ElarionDocumentsOutputDirectory`. A build starts the application once,
+whatever it exports. Nothing is written unless the schema and every document were produced; a failure names the
+document.
+
 **Application code between `builder.Build()` and `app.Run()` runs** during generation, because the mapping calls
 that decide the prefix live there. Work that needs infrastructure (a database, a broker, a remote API) belongs in a
 hosted service, which the export does not start, or behind
-[`OperationSchemaGeneration.IsRunning`](#guarding-startup-work).
+[`BuildTimeExport.IsRunning`](#guarding-startup-work).
 
 ## One module's schema
 
@@ -356,6 +363,7 @@ The `elarion-module` template's schema test does this and writes the result to `
 | `ElarionSchemaOutputPath` | `$(BaseIntermediateOutputPath)rpc-schema.json` | Exact schema file path. |
 | `ElarionSchemaOutputDirectory` | `$(BaseIntermediateOutputPath)` | Used with `ElarionSchemaFileName` when no explicit path is set. |
 | `ElarionSchemaFileName` | `rpc-schema.json` | File name used with the output directory. |
+| `ElarionDocumentsOutputDirectory` | `$(BaseIntermediateOutputPath)` | The folder the host's other documents are written below, each at its own path: an OpenAPI document at `openapi/{name}.json`. |
 | `ElarionSchemaEnvironment` | `Development` | Value for `DOTNET_ENVIRONMENT` / `ASPNETCORE_ENVIRONMENT` while loading the app. |
 | `ElarionSchemaApplicationArguments` | empty | Arguments passed to the app entry point after `--`. |
 | `ElarionSchemaGenerationOptions` | empty | Extra tool arguments, for example `--module Invoicing` ([one module's schema](#one-modules-schema)). |
@@ -385,13 +393,15 @@ Because the application runs during the build until its host starts, the code be
 builder.Services.AddHostedService<DatabaseSchemaCreation>();   // runs when the host really starts
 ```
 
-Where that does not fit, guard it. `OperationSchemaGeneration.IsRunning` checks the Elarion marker environment variable
-and the schema generation tool's entry assembly name:
+Where that does not fit, guard it. `BuildTimeExport.IsRunning` (`Elarion.Hosting`, in the package `Elarion` every
+host references) is true while a build-time export runs the application: Elarion's, recognized by its environment
+variable `ELARION_BUILD_EXPORT` and its entry assembly, and Microsoft's OpenAPI exporter, whose entry assembly is
+`GetDocument.Insider`:
 
 ```csharp
 var app = builder.Build();
 
-if (!OperationSchemaGeneration.IsRunning) {
+if (!BuildTimeExport.IsRunning) {
     await app.Services.GetRequiredService<IStartupTask>().RunAsync();
 }
 ```

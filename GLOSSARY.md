@@ -327,6 +327,13 @@ The assembly metadata a generator emits so a generator in a referencing assembly
 assembly declares, without scanning its symbols.
 _Avoid_: registry, catalog (which names a runtime list), index
 
+**Build-time export**:
+The build step of `Elarion.AspNetCore.SchemaGeneration` that runs the application until its host has started, inert
+(no hosted service runs but the web host's own), and writes the host's contracts from it: the schema, each UI
+package's schema and each OpenAPI document. `BuildTimeExport.IsRunning` tells startup code that it runs under a
+build-time export, Elarion's or Microsoft's (ADR-0236).
+_Avoid_: schema generation (the old name), document generation, design-time host
+
 **Schema**:
 `rpc-schema.json`, exported from the handlers by `OperationSchemaExporter` (`Elarion.Schema`); the single input of the
 generated TypeScript client, which `@swimmesberger/elarion-client-generator` writes. It names the operation wire's
