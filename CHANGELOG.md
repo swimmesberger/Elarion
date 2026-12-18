@@ -109,6 +109,15 @@ minor releases may include breaking changes.
   `ITenantLoop` works inside it. There, an enqueue of such a job inside a tenant's open unit of work throws, and
   `IJobs` and `ISchedules` answer in a tenant for that tenant's jobs and in no tenant for the jobs across tenants.
   See [Jobs across tenants](https://elarion.wimmesberger.dev/docs/capabilities/jobs#jobs-across-tenants).
+- **Jobs across tenants: hand a command out to every tenant, once** (`Elarion.Sql.Tenancy`, `Elarion.Generators`,
+  ADR-0224, spec 0070). `ITenantJobs.EnqueueInEachAsync(command)` in a job across tenants enqueues the command as an
+  ordinary job in every active tenant, each with its own transaction and retries. A hand-out that runs again, in a
+  later attempt, after a crash or after `RetryAsync`, gives a tenant no second job while its store keeps the first. A
+  tenant that fails does not stop the others; the call then throws a `TenantJobsException` that names it, and the next
+  attempt completes it. The call throws outside a job across tenants, and a command with a member declared as
+  `IEnumerable<T>`, `ICollection<T>` or `IReadOnlyCollection<T>` is refused: declare a list or a set. The build warns
+  when a `[Job]` class loops over the tenants with `ITenantLoop` (`ELTEN003`). See
+  [Handing work out to every tenant](https://elarion.wimmesberger.dev/docs/capabilities/jobs#handing-work-out-to-every-tenant).
 - **A sealed audit trail: a change to the audit table shows** (`Elarion.Auditing.PostgreSql`, `Elarion.Abstractions`,
   ADR-0229, spec 0072). `AddElarionAuditSealing(seals => seals.SignWith(keyId, key))` starts a worker that gathers the
   records written since the last seal into an audit seal, every minute by default: the count and a SHA-256 digest of

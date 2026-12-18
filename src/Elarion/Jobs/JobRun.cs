@@ -29,6 +29,13 @@ internal sealed class JobRun : IJobContext {
     public DateTimeOffset? PlannedFor { get; private set; }
 
     /// <summary>
+    /// The type of the command the scope's job runs, by which the <see cref="JobCatalog"/> names its job;
+    /// <see langword="null"/> outside a job. For the framework's own code that must know which job runs, such as the
+    /// hand-out of tenancy, which runs only in a job of the application's own store (spec 0070, FR-013).
+    /// </summary>
+    public Type? CommandType => _command?.GetType();
+
+    /// <summary>
     /// Whether the completion stage marked the job done in the handler's transaction in the last run of that
     /// transaction. The worker reads it with the handler's outcome: a success without it was never marked done.
     /// </summary>

@@ -218,3 +218,4 @@
  ELJOB011   | Elarion.Generators                 | Error    | [NodeTimer] cannot be used
  ELJOB012   | Elarion.Generators                 | Error    | A key does not name one waiting job
  ELTEN002   | Elarion.Generators                 | Error    | [AcrossTenants] cannot be used
+ ELTEN003   | Elarion.Generators                 | Warning  | A job loops over the tenants

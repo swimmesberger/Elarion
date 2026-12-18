@@ -190,6 +190,9 @@ public sealed class PurgeExpiredSessions(ITenantLoop tenants, ILogger<PurgeExpir
 A [durable job](/docs/capabilities/jobs) lives in the store of the tenant that enqueued it and runs inside that
 tenant. One that is work of the whole application declares `[AcrossTenants]`: it is kept in the catalog and runs once,
 in no tenant, where the loop works ([Jobs across tenants](/docs/capabilities/jobs#jobs-across-tenants)).
+When such a job has work that changes every tenant's data, it hands a command out with `ITenantJobs.EnqueueInEachAsync`
+instead of looping: each tenant gets a job of its own, once, also when the job starts again after a crash
+([Handing work out to every tenant](/docs/capabilities/jobs#handing-work-out-to-every-tenant)).
 
 What an administrative view shows about every tenant, write into the catalog as it happens; a view that asks every
 store on every request does not scale past a handful.

@@ -761,6 +761,12 @@ _Avoid_: onboarding (the application's whole flow), tenant creation, setup
 with one result per tenant; how a job works across tenant stores, since there is no SQL across them (ADR-0160).
 _Avoid_: tenant iterator, fan-out, cross-tenant query
 
+**Hand-out**:
+`ITenantJobs.EnqueueInEachAsync`: a job across tenants enqueues one command as an ordinary job in every active tenant,
+once per tenant however often the call runs again (ADR-0224). The loop across tenants runs work in each tenant
+directly and repeats it after a crash.
+_Avoid_: fan-out, broadcast, tenant dispatch
+
 **Loop across stores**:
 `IStoreLoop.ForEachStoreAsync`: how a framework background worker (the outbox's delivery, a purge, a sweep) reaches the
 store its data lives in. A host with one database has none, and the worker runs once; under a store per tenant the work

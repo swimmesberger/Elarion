@@ -315,6 +315,48 @@ worker refuses to start, and an enqueue of a job across tenants throws, both nam
 On an [instance per tenant](/docs/capabilities/tenant-stores#an-instance-per-tenant) every scope is inside the one
 tenant, so a job across tenants runs once per instance, inside that tenant.
 
+### Handing work out to every tenant
+
+A job across tenants that has work for every tenant does not do that work itself. It hands a command out with
+`ITenantJobs`, and each active tenant gets an ordinary job of its own, in its store, with its transaction and its own
+retries:
+
+```csharp
+[Job("prices.recalculateAll")]
+[AcrossTenants]
+[NoTransaction]
+public sealed class RecalculateAll(ITenantJobs tenants) : IHandler<RecalculateAll.Command> {
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        await tenants.EnqueueInEachAsync(new RecalculateTenant.Command(command.PriceListId), cancellationToken: ct);
+        return Result.Success();
+    }
+}
+
+[Job("prices.recalculateTenant")]                         // once in each tenant, in its transaction
+public sealed class RecalculateTenant(ISqlSession sql) : IHandler<RecalculateTenant.Command> { … }
+```
+
+- **Each tenant gets the command once.** The call can run again, in a later attempt, after a crash or after
+  `RetryAsync`: a tenant that already got the command from this job gets no second one while its store keeps the
+  first, whatever state that one is in. You write no check whether a tenant was already done. A different command is
+  a hand-out of its own, and so is the next run of a scheduled job.
+- **A tenant that fails does not stop the others.** The call goes on, then throws a `TenantJobsException` that names
+  the tenants without a job. Let the job fail with it: the next attempt gives only those tenants theirs.
+- **Only in a job across tenants.** Anywhere else the call throws and says why: without a job that starts again, a
+  crash would leave some tenants without their work. A host with one database has no `ITenantJobs`, as it has no
+  `ITenantLoop`.
+- **The command must compare equal in every attempt.** It is compared as the job store writes it. A dictionary and a
+  set do not depend on the order they were filled in, and a list's order is part of the command. A member declared as
+  `IEnumerable<T>`, `ICollection<T>` or `IReadOnlyCollection<T>` is refused, because it could hold either: declare a
+  list or a set. A command that holds the current time is a new one in every attempt, so take the time from the
+  command of the job that hands out.
+- **Options.** `TenantJobsOptions` sets how many tenants are enqueued at a time (four) and when the tenants' jobs are
+  due (`DueAt` or `Delay`).
+
+A job that loops over the tenants with `ITenantLoop` and changes their data repeats the work of the tenants it had
+done when it dies in the loop. The build warns about such a loop in a `[Job]` class (`ELTEN003`). The loop is still
+right for a job that only reads or builds one result over all tenants; suppress the warning there with a reason.
+
 ## One job per key
 
 `[JobKey]` names what a job works on. No two running jobs share a key, on any node and across every job that names

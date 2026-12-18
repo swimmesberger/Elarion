@@ -341,6 +341,7 @@ Data-level authorization list-filter generation for `[ResourceFilter<TEntity>]`.
 | ELRES005 | Error | `Elarion.EntityFrameworkCore` | A `[ResourceFilter]` `Shared` rule omits `ResourceTypeName`, which the grants `EXISTS` subquery requires. | Set `ResourceTypeName` on the `[ResourceFilter]` `Shared` rule. |
 | ELTEN001 | Error | `Elarion.EntityFrameworkCore` | A context is annotated with `[GenerateElarionTenantScoping]` but not `[GenerateDbSets]`, so the model-configuration seam that applies the tenant filter is not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionTenantScoping]`. |
 | ELTEN002 | Error | `Elarion` | `[AcrossTenants]` cannot be used: the handler has no `[Job]`, the handler runs in a transaction (a job across tenants has none to run in, because it runs beside the data of every tenant), or the class is no handler. | Add `[Job("name")]` and `[NoTransaction]` to the handler, or remove `[AcrossTenants]`. |
+| ELTEN003 | Warning | `Elarion` | A class with `[Job]` loops over the tenants with `ITenantLoop.ForEachTenantAsync`. When the job dies in the loop, its next attempt starts again from the first tenant and repeats the work of the tenants it had done. A loop in a service the handler calls is not seen. | Hand the work out with `ITenantJobs.EnqueueInEachAsync`, which gives each tenant a job of its own once. In a job that only reads, or builds one result over all tenants, suppress the warning with a reason. |
 
 ## ELCACHE — Handler caching
 

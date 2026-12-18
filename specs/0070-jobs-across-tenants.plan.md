@@ -95,6 +95,32 @@ FR-051, is the third. Workflows and durable objects compile the same file.
 `ELTEN003` is an analyzer on the call of `ITenantLoop.ForEachTenantAsync` in a class with `[Job]`. A loop in a service
 the handler calls is not seen.
 
+
+**Decided while building the hand-out.**
+
+- **How the call knows its job.** `ITenantJobs` is scoped and asks the scope's job context for the running command's
+  type, and the job catalog whether that job is one of the application's own store. The core got one internal member
+  for it; no job contract changed. Rejected: asking whether the scope is on the catalog, which is wrong on an instance
+  per tenant, and a mark set by the worker, which is more machinery.
+- **The once-key** is `elarion.handout:{id of the job}:{SHA-256 of the command}`. The command is serialized as the
+  job store writes it and written again with every object's members in ordinal order and every declared set's elements
+  sorted. The metadata of the canonical options says which collection is a set; nothing scans by reflection.
+- **A collection that could be a list or a set is refused** (`IEnumerable<T>`, `ICollection<T>`,
+  `IReadOnlyCollection<T>`), naming the member. A second hand-out without a word is worse than a refusal. Not seen: a
+  set behind a member of type `object`, behind a polymorphic base type, or in a class that implements `ISet<T>` itself.
+- **A changed command type between attempts** (a deployment that adds a member) gives another hash, so a job that
+  started before the deployment and runs again after it hands out again.
+- **The failure** is `TenantJobsException` with the tenants that failed and those that got their job. Its message
+  names each failed tenant with the reason, because the job store keeps the message as the attempt's error. Rejected:
+  an `AggregateException`, whose message says nothing, and `TenantStoreUnavailableException`, which is one tenant's.
+- **Shape.** One call with an options bag: tenants at a time, `DueAt`, `Delay`. It answers each tenant's job and
+  whether this call or an earlier one enqueued it. A tenant that is not active gets none, and one whose store is
+  behind the plan fails and is retried.
+- **Where it is offered.** Beside `ITenantLoop`: under a store per tenant and on an instance per tenant, not on a host
+  with one database.
+- **`ELTEN003`** also sees a call in a class nested in the `[Job]` class, and does nothing in a compilation without
+  the tenancy package.
+
 ## Tests
 
 - `Sql/Tenancy/JobAcrossTenantsTests` on PostgreSQL and SQLite: once for ten tenants and two workers, a crash, a
@@ -115,3 +141,7 @@ second record or text of their own. That choice comes first, together with the s
 After the store was built, still open: the statements of a tenant's store were compared by reading the code, not by a
 capture, because no capture of them existed before the change. The cost of the claim on the catalog's store is not
 measured. No NativeAOT publish was run.
+
+After the hand-out was built, still open: the crash in the tests is a cancelled hand-out followed by the job's retry,
+not a dead process, and the failing tenant is injected, not a store that cannot be reached. A full hand-out on an
+instance per tenant was not run, only its registration.

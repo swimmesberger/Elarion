@@ -574,6 +574,88 @@ public sealed class JobGeneratorTests {
         result.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("ELJOB003");
     }
 
+    private const string Loop =
+        "await tenants.ForEachTenantAsync((services, token) => Task.CompletedTask, cancellationToken: ct);";
+
+    [Theory]
+    // The loop in the handler's method, and in a local function of it.
+    [InlineData("[Job(\"prices.recalculateAll\"), " + AcrossTenants + ", NoTransaction]", Loop)]
+    [InlineData("[Job(\"prices.recalculateAll\"), " + AcrossTenants + ", NoTransaction]",
+        "await Local(); async Task Local() { " + Loop + " }")]
+    // A job of a tenant whose loop the run-time check refuses only when a schedule starts it.
+    [InlineData("[Job(\"prices.recalculateAll\")]", Loop)]
+    public async Task Spec0070_FR014_AJobThatLoopsOverTheTenants_IsWarnedAtTheCall_NamingTheHandOut(string attributes,
+        string body) {
+        var diagnostics = await AnalyzeLoopAsync(LoopingHandler(attributes, body));
+
+        var diagnostic = diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELTEN003");
+        diagnostic.Severity.Should().Be(DiagnosticSeverity.Warning);
+        diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Should()
+            .Contain("'LoopingHandler'").And.Contain("ITenantJobs.EnqueueInEachAsync")
+            .And.Contain("only reads").And.Contain("one result over all tenants");
+        diagnostic.Location.SourceTree!.ToString()
+            .Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length)
+            .Should().StartWith("tenants.ForEachTenantAsync(");
+    }
+
+    [Theory]
+    // A handler that is no job, and a job without the loop.
+    [InlineData("", Loop)]
+    [InlineData("[Job(\"prices.recalculateAll\"), " + AcrossTenants + ", NoTransaction]",
+        "await jobs.EnqueueInEachAsync(new Deploy(), cancellationToken: ct);")]
+    // A job that only reads, which keeps the loop and says why.
+    [InlineData("[Job(\"reports.usage\"), " + AcrossTenants + ", NoTransaction]",
+        "#pragma warning disable ELTEN003 // reads only, and writes one report\n" + Loop
+        + "\n#pragma warning restore ELTEN003")]
+    public async Task Spec0070_FR014_AHandlerWithoutJob_AJobWithoutTheLoop_AndASuppressedLoop_AreNotWarned(
+        string attributes, string body) {
+        var diagnostics = await AnalyzeLoopAsync(LoopingHandler(attributes, body));
+
+        diagnostics.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Spec0070_FR014_ALoopInAServiceTheJobCalls_IsNotSeen() {
+        var source = LoopingHandler("[Job(\"prices.recalculateAll\"), " + AcrossTenants + ", NoTransaction]",
+                         "await new Looper(tenants).RunAsync(ct);")
+                     + """
+
+                       namespace Sample.App {
+                           public sealed class Looper(Elarion.Sql.Tenancy.ITenantLoop tenants) {
+                               public async Task RunAsync(CancellationToken ct) {
+                                   await tenants.ForEachTenantAsync((services, token) => Task.CompletedTask, cancellationToken: ct);
+                               }
+                           }
+                       }
+
+                       """;
+
+        (await AnalyzeLoopAsync(source)).Should().BeEmpty();
+    }
+
+    // A handler that injects the loop across tenants and the hand-out, with `body` in its HandleAsync.
+    private static string LoopingHandler(string attributes, string body) {
+        return Preamble + $$"""
+                                {{attributes}}
+                                public sealed class LoopingHandler(Elarion.Sql.Tenancy.ITenantLoop tenants, Elarion.Sql.Tenancy.ITenantJobs jobs) : IHandler<Deploy, Result<int>> {
+                                    public async ValueTask<Result<int>> HandleAsync(Deploy request, CancellationToken ct) {
+                                        {{body}}
+                                        return Result<int>.Success(1);
+                                    }
+                                }
+                            }
+
+                            """;
+    }
+
+    private static async Task<ImmutableArray<Diagnostic>> AnalyzeLoopAsync(string source) {
+        var ct = TestContext.Current.CancellationToken;
+        var compilation = Compile(source);
+        compilation.GetDiagnostics(ct).Where(static d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        return await compilation.WithAnalyzers([new TenantLoopInJobAnalyzer()]).GetAnalyzerDiagnosticsAsync(ct);
+    }
+
     [Fact]
     public void IrrelevantEdit_ReusesHandlerOutputs() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
