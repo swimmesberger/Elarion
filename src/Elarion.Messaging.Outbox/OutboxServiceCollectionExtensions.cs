@@ -66,6 +66,7 @@ public static class OutboxServiceCollectionExtensions {
         StoreDatabase.AddStream(services, OutboxMigrations.Stream);
         services.AddCodeMigration<OutboxTableMigration>();
         services.AddCodeMigration<OutboxTenantMigration>();
+        services.AddCodeMigration<OutboxDueIndexMigration>();
 
         // Publisher-only nodes may opt out of claiming while retaining publish-time target metadata.
         if (options.RunDeliveryWorker) services.AddHostedService<OutboxDeliveryService>();

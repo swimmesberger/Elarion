@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AwesomeAssertions;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Pipeline;
@@ -6,6 +7,7 @@ using Elarion.Messaging.Outbox;
 using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Xunit;
 
 namespace Elarion.Tests.Messaging;
@@ -293,6 +295,73 @@ public sealed class OutboxStoreIntegrationTests(PostgreSqlOutboxStoreFixture fix
 
         claimed.Select(message => message.Id).Should().Equal(
             appended.OrderBy(message => message.OccurredOnUtc).Take(3).Select(message => message.Id));
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task Claim_OverALargeBacklog_ScansTheDueIndexInQueueOrder_WithoutSorting(StoreHost kind) {
+        // A host of its own: a backlog large enough that, without an index in queue order, the planner reads and sorts
+        // every pending row; a quarter of them are bound to one of three roles.
+        await using var host = await fixture.CreateHostAsync(kind);
+        await using (var connection = new NpgsqlConnection(host.ConnectionString)) {
+            await connection.OpenAsync(Ct);
+            await using var seed = new NpgsqlCommand(
+                """
+                INSERT INTO elarion_outbox_messages
+                    (id, message_id, occurred_on_utc, event_type, payload, correlation_id, target_role, attempts)
+                SELECT gen_random_uuid(), gen_random_uuid(), now() - make_interval(secs => i), 'Test.Event', '{}',
+                       gen_random_uuid(), CASE WHEN i % 4 = 0 THEN 'role-' || (i % 3) END, 0
+                FROM generate_series(1, 20000) AS i;
+                ANALYZE elarion_outbox_messages;
+                """,
+                connection);
+            await seed.ExecuteNonQueryAsync(Ct);
+        }
+
+        // The plans of the statements the store sends, as auto_explain reports them to the client: the claim is
+        // explained through the real code path, with the parameters it binds, rather than a copy of its text.
+        await using var scope = host.CreateScope();
+        var session = (await scope.Session.GetConnectionAsync(Ct)).Should().BeOfType<NpgsqlConnection>().Subject;
+        var plans = new List<string>();
+        session.Notice += (_, args) => plans.Add(args.Notice.MessageText);
+        await using (var explain = new NpgsqlCommand(
+                         """
+                         LOAD 'auto_explain';
+                         SET auto_explain.log_min_duration = 0;
+                         SET auto_explain.log_format = json;
+                         SET auto_explain.log_level = notice;
+                         """,
+                         session)) {
+            await explain.ExecuteNonQueryAsync(Ct);
+        }
+
+        var store = scope.Get<IOutboxStore>();
+        // Both forms of the role filter: no role held, and a held role beside the unbound rows.
+        string[][] roleForms = [[], ["role-1"]];
+        foreach (var heldRoles in roleForms) {
+            plans.Clear();
+            (await store.ClaimPendingAsync(Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(2), 10, heldRoles, Ct))
+                .Should().HaveCount(10);
+
+            var nodes = PlanNodes(plans.Should().ContainSingle(plan => plan.Contains("SKIP LOCKED")).Subject).ToList();
+            var form = heldRoles.Length == 0 ? "the claim without a held role" : "the claim with held roles";
+            nodes.Should().NotContain(node => node.NodeType.Contains("Sort"), form);
+            nodes.Should().Contain(
+                node => node.NodeType == "Index Scan" && node.IndexName == "ix_elarion_outbox_messages_due", form);
+        }
+    }
+
+    // Every node of an auto_explain JSON plan ("duration: … plan:" and the document), depth first.
+    private static IEnumerable<(string NodeType, string? IndexName)> PlanNodes(string notice) {
+        using var document = JsonDocument.Parse(notice[notice.IndexOf('{')..]);
+        var pending = new Stack<JsonElement>([document.RootElement.GetProperty("Plan").Clone()]);
+        while (pending.TryPop(out var node)) {
+            yield return (node.GetProperty("Node Type").GetString()!,
+                node.TryGetProperty("Index Name", out var index) ? index.GetString() : null);
+            if (node.TryGetProperty("Plans", out var children))
+                foreach (var child in children.EnumerateArray()) pending.Push(child);
+        }
     }
 
     [Theory]

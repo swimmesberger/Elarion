@@ -1813,6 +1813,15 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **The outbox no longer sorts its whole backlog for every claim** (`Elarion.Messaging.Outbox`). The claim takes the
+  oldest pending groups in the order of `occurred_on_utc, id`, but the only index for pending rows started with
+  `target_role`, so PostgreSQL read every pending row and sorted them for each batch of 100: 0.1 ms with 100 rows
+  pending, 2 ms with 10,000, 81 ms with 100,000 and 164 ms with 800,000, measured on PostgreSQL 18. With a small backlog
+  nothing showed; after an outage of the consumers every claim paid for the whole backlog. Version 3 of the migration
+  stream `Elarion.Outbox` adds `ix_elarion_outbox_messages_due` on `(occurred_on_utc, id)` for pending rows and drops
+  `ix_elarion_outbox_messages_claim`, which nothing else used. A claim is now an index scan that stops after its batch,
+  0.1 ms with 100,000 rows pending. The step runs with the next migration. It builds the index over the pending rows only, and publishing waits while it
+  does: a moment with a normal backlog, longer when the step meets a large one.
 - **The in-memory integration bus delivers on a host without EF Core** (`Elarion.Messaging.InMemory`, ADR-0223). Only
   the EF Core interceptors ever flushed its buffer. A unit of work that committed on the SQL session without an EF Core
   context, or on `UseInMemory()`, therefore dropped every event it published, with the warning "no transaction committed

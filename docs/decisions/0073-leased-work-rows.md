@@ -197,3 +197,9 @@ Lease renewal stays manual; nothing heartbeats a claim automatically.
 > breaking all of them. `ILogger.LogFinalizeOutcome` states the "claim lost" warning (lease expired and taken over, or
 > the row deleted meanwhile) and the `Ineligible` information line once. An EF InMemory test seam stays declined, as
 > above.
+
+> **Note (2026-12-17):** the outbox no longer references this package. Since
+> [ADR-0145](0145-framework-stores-are-written-once-against-the-sql-session.md) it is written on the SQL session and
+> claims with one statement of its own (`FOR UPDATE SKIP LOCKED` inside an `UPDATE … RETURNING`), keeping the rules
+> of this record: a lease token, an expiry, and every finalize guarded by the token. The status line and "What
+> shipped" above describe the state of 2026-10-10. The primitive stays for an application's own queue tables.

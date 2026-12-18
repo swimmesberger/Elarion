@@ -49,6 +49,11 @@
           "kind": "code",
           "version": "2",
           "name": "OutboxTenantMigration"
+        },
+        {
+          "kind": "code",
+          "version": "3",
+          "name": "OutboxDueIndexMigration"
         }
       ]
     },

@@ -23,9 +23,10 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
     : IClassFixture<PostgreSqlMigrationsFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    // Versions: the outbox's version 2 adds the publisher's tenant column.
+    // Versions: the outbox's version 2 adds the publisher's tenant column, its version 3 the index the claim reads in
+    // queue order.
     private static readonly (string Stream, string History, string Table, string Versions)[] Stores = [
-        ("Elarion.Outbox", "elarion_outbox_schema_history", "elarion_outbox_messages", "1,2"),
+        ("Elarion.Outbox", "elarion_outbox_schema_history", "elarion_outbox_messages", "1,2,3"),
         ("Elarion.Idempotency", "elarion_idempotency_schema_history", "elarion_idempotency_keys", "1"),
         ("Elarion.Scheduling", "elarion_scheduler_schema_history", "elarion_scheduler_claims", "1")
     ];
@@ -70,6 +71,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
         applied.Select(result => (result.Step.Stream, result.Step.Version, result.Outcome)).Should().BeEquivalentTo([
             ("Elarion.Outbox", "1", MigrationOutcome.Applied),
             ("Elarion.Outbox", "2", MigrationOutcome.Applied),
+            ("Elarion.Outbox", "3", MigrationOutcome.Applied),
             ("Elarion.Idempotency", "1", MigrationOutcome.Applied),
             ("Elarion.Scheduling", "1", MigrationOutcome.Applied)
         ]);
@@ -137,17 +139,21 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
         await using var host = BuildHost(connectionString);
         var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
-        applied.Should().HaveCount(4);
+        applied.Should().HaveCount(5);
         foreach (var (_, history, table, versions) in Stores) {
             (await ScalarAsync<long>(connectionString, $"SELECT count(*) FROM {table}")).Should().Be(1, table);
             (await ScalarAsync<string>(connectionString, $"SELECT string_agg(version, ',' ORDER BY version) FROM {history}"))
                 .Should().Be(versions, history);
         }
 
-        // The missing index was added beside the table it took over.
-        (await ScalarAsync<long>(connectionString,
-                "SELECT count(*) FROM pg_indexes WHERE indexname = 'ix_elarion_outbox_messages_claim'"))
-            .Should().Be(1);
+        // The missing claim index was added beside the table it took over: today the due index of version 3, while the
+        // claim index version 1 created is gone again, and the purge index the table came with is kept.
+        (await ScalarAsync<string>(connectionString,
+                """
+                SELECT string_agg(indexname, ',' ORDER BY indexname) FROM pg_indexes
+                WHERE tablename = 'elarion_outbox_messages' AND indexname LIKE 'ix\_%'
+                """))
+            .Should().Be("ix_elarion_outbox_messages_due,ix_elarion_outbox_messages_purge");
 
         // The stores work on the rows they took over.
         await using var scope = host.CreateAsyncScope();

@@ -18,7 +18,10 @@ namespace Elarion.Messaging.Outbox;
 /// <para>
 /// Eligibility: not processed, under <see cref="OutboxOptions.MaxDeliveryAttempts"/>, the target role held (or no
 /// target), and the lease free (never stamped, expired, or a retry backoff that has elapsed). Queue order is
-/// <see cref="OutboxMessage.OccurredOnUtc"/>, then the id.
+/// <see cref="OutboxMessage.OccurredOnUtc"/>, then the id: the order of <c>ix_elarion_outbox_messages_due</c>, the
+/// partial index over the pending rows, so a claim reads them in order and stops after its batch instead of sorting
+/// the backlog. The role is a filter on that scan, not a column of the index: one claim takes the unbound rows and
+/// those of every held role.
 /// </para>
 /// </remarks>
 internal sealed class OutboxStore(ISqlSession session, OutboxOptions options, TimeProvider timeProvider) : IOutboxStore {
