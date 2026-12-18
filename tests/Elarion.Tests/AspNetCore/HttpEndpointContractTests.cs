@@ -105,7 +105,8 @@ public sealed class HttpEndpointContractTests {
         """;
 
     private static readonly Lazy<Func<Action<WebApplicationBuilder>, WebApplication>> Host =
-        new(static () => CompiledWebApplication.Compile("HttpEndpointContract", Source));
+        new(static () => CompiledWebApplication.Compile(
+            "HttpEndpointContract", Source, """elarion.UseInMemory().UseMcp(mcp => mcp.Module("Banking"))"""));
 
     private static WebApplication Build() {
         return Host.Value(static builder => builder.WebHost.UseTestServer());

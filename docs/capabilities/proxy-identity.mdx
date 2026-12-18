@@ -50,6 +50,10 @@ claims — registration is first-wins, so call it before `builder.AddElarion(…
 come first; an application that
 signs in a principal of its own builds it under these names ([replacing the principal](#replacing-the-principal)).
 
+The proxy, fixed and development schemes are described as nothing a client sends, so the
+[OpenAPI document](/docs/capabilities/transports/openapi#authentication-in-the-document) lists no security scheme for
+them: the proxy presents the credential, not a client of the document.
+
 At startup it logs once what the instance accepts (issuer, key source, header, cookie, e-mail trust) and warns when
 audience validation is off or the Development stand-in is active.
 

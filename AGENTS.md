@@ -141,7 +141,9 @@ instead of weakening a guarantee silently. What SQLite does support must be corr
   `ValidationAttribute` subclass and an ADR (ADR-0128: `[DecimalRange]`, `[MaxDecimalPlaces]`). Business rules belong in handlers/domain services, not a
   pre-handler validator.
 - `Elarion.AspNetCore.OpenApi` is the only package that references `Microsoft.AspNetCore.OpenApi`; do not
-  leak OpenAPI into the base HTTP transport or introduce an Elarion OpenAPI MSBuild/client-generator package.
+  leak OpenAPI into the base HTTP transport or the build-time export, and do not introduce an OpenAPI-specific
+  MSBuild package or an OpenAPI client generator. The build-time export writes the OpenAPI documents through
+  `IBuildTimeDocument`, which the OpenAPI package fills (ADR-0236).
   Identity's web-free model stays in `Elarion.EntityFrameworkCore.Identity`; the ASP.NET package owns only
   host wiring.
 - EF packages own EF mapping, EF generation, and EF-specific runtime behavior. Provider-neutral contracts

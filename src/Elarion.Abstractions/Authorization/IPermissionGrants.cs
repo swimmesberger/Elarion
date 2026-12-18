@@ -38,14 +38,31 @@ public interface IPermissionGrants {
     /// <param name="permission">The permission.</param>
     /// <returns>The roles; empty when no role is granted it.</returns>
     IReadOnlyList<string> RolesGranted(string permission);
+
+    /// <summary>
+    /// Whether the permission set <paramref name="permissionSet"/> (<c>{module}:{name}</c>) contains
+    /// <paramref name="permission"/>, as the running module declares the set. A <see cref="PermissionCeiling"/> that
+    /// names a set reads it.
+    /// </summary>
+    /// <remarks>
+    /// A default interface member so existing implementers keep compiling; the default knows no set and answers
+    /// <see langword="false"/>, so a ceiling that names a set admits less, never more.
+    /// </remarks>
+    /// <param name="permissionSet">The set id.</param>
+    /// <param name="permission">The permission.</param>
+    /// <returns><see langword="true"/> when the set contains the permission.</returns>
+    bool SetContains(string permissionSet, string permission) {
+        return false;
+    }
 }
 
 /// <summary>Grants that give nothing, and the one composition of grants and permission claims.</summary>
 public static class PermissionGrantsExtensions {
     /// <summary>
     /// Whether <paramref name="user"/> holds <paramref name="permission"/>: an authenticated caller to whom the grants
-    /// give it, or who carries a permission claim naming it. An anonymous caller holds nothing. The default permission
-    /// checker and the default current user answer exactly this.
+    /// give it, or who carries a permission claim naming it, and whose <see cref="PermissionCeiling"/>, if it carries
+    /// one, admits it. An anonymous caller holds nothing. The default permission checker and the default current user
+    /// answer exactly this.
     /// </summary>
     /// <param name="grants">The host's grants.</param>
     /// <param name="user">The caller.</param>
@@ -56,7 +73,8 @@ public static class PermissionGrantsExtensions {
         ArgumentNullException.ThrowIfNull(user);
         ArgumentNullException.ThrowIfNull(permission);
         return user.IsAuthenticated
-               && (grants.IsGranted(permission, user.IsInRole) || user.HasClaim(grants.PermissionClaimType, permission));
+               && (grants.IsGranted(permission, user.IsInRole) || user.HasClaim(grants.PermissionClaimType, permission))
+               && PermissionCeiling.Admits(user, grants, permission);
     }
 }
 

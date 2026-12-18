@@ -88,6 +88,8 @@ public static class SqlPagingExtensions {
 
         return new OffsetPage<T> {
             Items = items,
+            Page = page,
+            Size = size,
             Total = (int)Math.Min(total, int.MaxValue),
             HasPrevious = page > 1,
             HasNext = offset + items.Count < total

@@ -2,13 +2,16 @@ using System.Diagnostics;
 using System.Text;
 using AwesomeAssertions;
 using Xunit;
-using Elarion.Schema;
 
 namespace Elarion.Tests.AspNetCore;
 
 public sealed class OperationSchemaGenerationToolTests {
-    [Fact]
-    public async Task IsRunning_DetectsSchemaGenerationToolEntryAssemblyName() {
+    // Spec 0080 FR-008: one switch for Elarion's export and Microsoft's, told apart from an ordinary run.
+    [Theory]
+    [InlineData("dotnet-elarion-getrpcschema", "True")]
+    [InlineData("GetDocument.Insider", "True")]
+    [InlineData("EntryNameProbe", "False")]
+    public async Task Spec0080_FR008_BuildTimeExportIsRunning_UnderEitherExporter(string entryAssembly, string expected) {
         var root = FindRepositoryRoot();
         var projectDirectory = Path.Combine(Path.GetTempPath(), $"elarion-schema-entry-{Guid.NewGuid():N}");
         Directory.CreateDirectory(projectDirectory);
@@ -17,20 +20,20 @@ public sealed class OperationSchemaGenerationToolTests {
                         <Project Sdk="Microsoft.NET.Sdk">
                           <PropertyGroup>
                             <OutputType>Exe</OutputType>
-                            <AssemblyName>dotnet-elarion-getrpcschema</AssemblyName>
+                            <AssemblyName>{{entryAssembly}}</AssemblyName>
                             <TargetFramework>{{CurrentTargetFramework}}</TargetFramework>
                             <Nullable>enable</Nullable>
                             <ImplicitUsings>enable</ImplicitUsings>
                           </PropertyGroup>
                           <ItemGroup>
-                            <ProjectReference Include="{{Path.Combine(root, "src", "Elarion.Schema", "Elarion.Schema.csproj")}}" />
+                            <ProjectReference Include="{{Path.Combine(root, "src", "Elarion", "Elarion.csproj")}}" />
                           </ItemGroup>
                         </Project>
                         """;
         var program = """
-                      using Elarion.Schema;
+                      using Elarion.Hosting;
 
-                      Console.WriteLine(OperationSchemaGeneration.IsRunning);
+                      Console.WriteLine(BuildTimeExport.IsRunning);
                       """;
 
         await File.WriteAllTextAsync(
@@ -47,7 +50,7 @@ public sealed class OperationSchemaGenerationToolTests {
         var result = await RunDotnetAsync(projectDirectory, "run", "--configuration", TestConfiguration, "--nologo");
 
         result.ExitCode.Should().Be(0, result.ToString());
-        result.StandardOutput.Trim().Should().Be("True");
+        result.StandardOutput.Trim().Should().Be(expected);
     }
 
     [Fact]
@@ -77,6 +80,66 @@ public sealed class OperationSchemaGenerationToolTests {
         // ADR-0219: the HTTP endpoints that are not operations, at the route the application serves them at.
         schema.Should().Contain("\"sample.download\"").And.Contain("\"route\": \"/files/{id}\"");
         result.StandardOutput.Should().Contain("(2 operations, 1 HTTP endpoints)");
+        // Spec 0080 FR-011: a host without the OpenAPI package has no document to write.
+        Directory.Exists(Path.Combine(projectDirectory, "openapi")).Should().BeFalse();
+        result.StandardOutput.Should().NotContain("Elarion document written");
+    }
+
+    // Spec 0080 FR-001, FR-003, FR-004, FR-005: the OpenAPI documents come from the same start as the schema, in which
+    // the fixture's hosted service, which fails when it starts, never runs.
+    [Fact]
+    public async Task Spec0080_Tool_WritesTheHostsOpenApiDocumentsFromTheSameStart() {
+        var root = FindRepositoryRoot();
+        var projectDirectory = await CreateFixtureApplicationAsync(root, null, items: OpenApiReference(root),
+            services: OpenApiServices, routes: OpenApiRoutes);
+        var build = await RunDotnetAsync(projectDirectory, "build", "--configuration", TestConfiguration, "--nologo");
+        build.ExitCode.Should().Be(0, build.ToString());
+
+        var documents = Path.Combine(projectDirectory, "contracts");
+        var fileList = Path.Combine(projectDirectory, "files.txt");
+        var result = await RunDotnetAsync(projectDirectory, GetToolPath(root),
+            "--assembly", Path.Combine(projectDirectory, "bin", TestConfiguration, CurrentTargetFramework, "FixtureApp.dll"),
+            "--output", Path.Combine(projectDirectory, "rpc-schema.json"),
+            "--documents", documents,
+            "--file-list", fileList);
+
+        result.ExitCode.Should().Be(0, result.ToString());
+        var v1 = Path.Combine(documents, "openapi", "v1.json");
+        var api = Path.Combine(documents, "openapi", "public-v1.json");
+        PathsOf(v1).Should().Contain("/status").And.Contain("/files/{id}").And.NotContain("/api/v1/notes");
+        PathsOf(api).Should().Equal("/api/v1/notes");
+        File.ReadAllLines(fileList).Should().Equal(Path.Combine(projectDirectory, "rpc-schema.json"), v1, api);
+        result.StandardOutput.Should().Contain($"Elarion document written to {v1}");
+    }
+
+    // Spec 0080 FR-006: a document that cannot be produced fails the export, named, and nothing is written.
+    [Fact]
+    public async Task Spec0080_FR006_Tool_FailsForADocumentThatCannotBeProducedAndWritesNothing() {
+        var root = FindRepositoryRoot();
+        var projectDirectory = await CreateFixtureApplicationAsync(root, null, items: OpenApiReference(root),
+            services: """
+                      builder.Services.AddElarionOpenApi(static options => options.AddDocumentTransformer(
+                          static (_, _, _) => throw new InvalidOperationException("the document is broken")));
+                      """);
+        var build = await RunDotnetAsync(projectDirectory, "build", "--configuration", TestConfiguration, "--nologo");
+        build.ExitCode.Should().Be(0, build.ToString());
+
+        var result = await RunDotnetAsync(projectDirectory, GetToolPath(root),
+            "--assembly", Path.Combine(projectDirectory, "bin", TestConfiguration, CurrentTargetFramework, "FixtureApp.dll"),
+            "--output", Path.Combine(projectDirectory, "rpc-schema.json"));
+
+        result.ExitCode.Should().Be(1, result.ToString());
+        result.StandardError.Should().Contain("Document 'openapi/v1.json': the document is broken");
+        File.Exists(Path.Combine(projectDirectory, "rpc-schema.json")).Should().BeFalse();
+        Directory.Exists(Path.Combine(projectDirectory, "openapi")).Should().BeFalse();
+    }
+
+    // Spec 0080 FR-007: the export brings no OpenAPI package into the application it loads.
+    [Fact]
+    public void Spec0080_FR007_TheToolReferencesNoOpenApiPackage() {
+        var deps = Path.ChangeExtension(GetToolPath(FindRepositoryRoot()), ".deps.json");
+
+        File.ReadAllText(deps).Should().NotContain("Microsoft.AspNetCore.OpenApi").And.NotContain("Microsoft.OpenApi");
     }
 
     // ADR-0162: one module's operations, for that module's client.
@@ -355,6 +418,27 @@ public sealed class OperationSchemaGenerationToolTests {
         File.ReadAllText(Path.Combine(projectDirectory, "rpc-schema.json")).Should().Contain("\"sample.ping\"");
     }
 
+    // Spec 0080 FR-003, FR-010: the documents go below ElarionDocumentsOutputDirectory, and Microsoft's exporter turned on
+    // beside Elarion's is a warning that names it.
+    [Fact]
+    public async Task Spec0080_BuildTarget_WritesTheDocumentsWhereTheHostSays_AndWarnsOfASecondExporter() {
+        var root = FindRepositoryRoot();
+        var package = await PackSchemaGenerationPackageAsync(root);
+        var projectDirectory = await CreateFixtureApplicationAsync(root, package, items: OpenApiReference(root),
+            properties: """
+                        <ElarionDocumentsOutputDirectory>$(MSBuildProjectDirectory)/contracts/</ElarionDocumentsOutputDirectory>
+                        <OpenApiGenerateDocuments>true</OpenApiGenerateDocuments>
+                        """,
+            services: OpenApiServices, routes: OpenApiRoutes);
+
+        var result = await RunDotnetAsync(projectDirectory, "build", "--configuration", TestConfiguration, "--nologo");
+
+        result.ExitCode.Should().Be(0, result.ToString());
+        PathsOf(Path.Combine(projectDirectory, "contracts", "openapi", "v1.json")).Should().Contain("/status");
+        File.Exists(Path.Combine(projectDirectory, "contracts", "openapi", "public-v1.json")).Should().BeTrue();
+        result.StandardOutput.Should().Contain("warning ELARIONRPCGEN001").And.Contain("Remove OpenApiGenerateDocuments");
+    }
+
     // FR-003: an item names a UI package by its package.json or by its folder.
     [Fact]
     public async Task BuildTarget_WritesUiPackageSchemasDuringBuild() {
@@ -607,7 +691,9 @@ public sealed class OperationSchemaGenerationToolTests {
         PackedPackage? package,
         string? items = null,
         string? properties = null,
-        string? imports = null) {
+        string? imports = null,
+        string? services = null,
+        string? routes = null) {
         var projectDirectory = Path.Combine(Path.GetTempPath(), $"elarion-schema-fixture-{Guid.NewGuid():N}");
         Directory.CreateDirectory(projectDirectory);
 
@@ -663,8 +749,10 @@ public sealed class OperationSchemaGenerationToolTests {
                       builder.Services.AddElarionOperations();
                       // Work that needs infrastructure belongs in a hosted service: the export starts none.
                       builder.Services.AddHostedService<NeedsInfrastructure>();
+                      // SERVICES
 
                       var app = builder.Build();
+                      // ROUTES
 
                       // Code between Build and Run runs under the export: the prefix it maps is what the schema says.
                       app.MapElarionOperations("/api");
@@ -688,10 +776,33 @@ public sealed class OperationSchemaGenerationToolTests {
                       }
                       """;
 
+        program = program.Replace("// SERVICES", services ?? "", StringComparison.Ordinal)
+            .Replace("// ROUTES", routes ?? "", StringComparison.Ordinal);
         await File.WriteAllTextAsync(Path.Combine(projectDirectory, "FixtureApp.csproj"), project, Encoding.UTF8);
         await File.WriteAllTextAsync(Path.Combine(projectDirectory, "Program.cs"), program, Encoding.UTF8);
 
         return projectDirectory;
+    }
+
+    // The default document and an HTTP API's, as the package's defaults add them (ADR-0233).
+    private const string OpenApiServices = """
+                                           builder.Services.AddElarionOpenApi();
+                                           builder.Services.AddElarionOpenApi("public-v1",
+                                               static options => options.ShouldInclude = static d => d.GroupName == "public-v1");
+                                           """;
+
+    private const string OpenApiRoutes = """
+                                         app.MapGet("/status", () => Results.NoContent());
+                                         app.MapGet("/api/v1/notes", () => Results.NoContent()).WithGroupName("public-v1");
+                                         """;
+
+    private static string OpenApiReference(string root) {
+        return $"""<ProjectReference Include="{Path.Combine(root, "src", "Elarion.AspNetCore.OpenApi", "Elarion.AspNetCore.OpenApi.csproj")}" />""";
+    }
+
+    private static IReadOnlyList<string> PathsOf(string documentPath) {
+        using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(documentPath));
+        return document.RootElement.GetProperty("paths").EnumerateObject().Select(static path => path.Name).ToList();
     }
 
     private static string GetToolPath(string root) {

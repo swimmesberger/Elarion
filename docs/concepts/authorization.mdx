@@ -14,8 +14,9 @@ the same attributes.
 
 - **Authentication** — *who you are.* The host's ASP.NET middleware validates a cookie, JWT, or OIDC
   token and produces a `ClaimsPrincipal`. This is the host's job; Elarion does not issue credentials, with two
-  exceptions for devices and apps that cannot sign in through a browser: [device keys](/docs/capabilities/devices)
-  and [app passwords](/docs/capabilities/app-passwords) for calendar apps and feeds.
+  exceptions for devices, apps and scripts that cannot sign in through a browser: [device keys](/docs/capabilities/devices)
+  and [app passwords](/docs/capabilities/app-passwords) for calendar apps, feeds and
+  [API tokens](/docs/capabilities/app-passwords#api-tokens).
 - **Authorization** — *what you may do.* Elarion's job, per handler.
 
 The request flow:
@@ -162,6 +163,24 @@ its own refuses every call it does not serve anonymously, unless its callers car
 start that names the line to add; `GrantFromClaims()` says the claims are intended and silences it. An application
 whose [catalog](#permission-catalog) holds no permission, because every operation is `[AllowAnonymous]` or names a role,
 a claim, a policy or `[RequireAuthenticated]` instead, has nothing to grant and gets no warning.
+
+## Permission ceiling
+
+A principal can carry a **permission ceiling**: claims of the type `elarion:permission-ceiling`
+(`PermissionCeiling.ClaimType`) that name permissions and permission sets. A caller with a ceiling holds a permission
+only when its user holds it, by the grants or a permission claim, **and** a ceiling claim names it or a set that
+contains it. An [API token](/docs/capabilities/app-passwords#api-tokens) sets one from its scope; a scheme of the host's
+own may set one too, for example from an OAuth token's scopes.
+
+The ceiling cuts every place that decides a permission: the gate, `[VisibleWith]` members, the client snapshot,
+`IPermissionChecker` in handler code, and the SQL tier's permission gates through `ICurrentUser.HoldsPermission`.
+`AddElarionAuthorization` wraps the registered checker, so a [checker of the host's own](#one-place-for-administrators-hold-everything)
+that grants more still grants nothing the ceiling does not name.
+
+A caller with a ceiling also passes only an operation that requires a permission. An operation guarded only by
+`[RequireAuthenticated]`, a role, a claim, a policy or a resource answers it `403`, because none of these can be cut to
+the ceiling. `[AllowAnonymous]` operations stay open, and a call the application makes on its own is checked as
+always.
 
 ## On whose behalf the application acts
 

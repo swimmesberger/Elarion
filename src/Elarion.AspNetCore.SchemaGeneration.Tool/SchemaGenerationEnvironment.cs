@@ -1,4 +1,4 @@
-using Elarion.Schema;
+using Elarion.Hosting;
 
 namespace Elarion.AspNetCore.SchemaGeneration.Tool;
 
@@ -12,20 +12,16 @@ internal sealed class SchemaGenerationEnvironment : IDisposable {
         _previousValues = previousValues;
     }
 
-    public static SchemaGenerationEnvironment Apply(string environmentName, string outputPath) {
+    public static SchemaGenerationEnvironment Apply(string environmentName) {
         var previousValues = new Dictionary<string, string?> {
             [DotnetEnvironmentVariable] = Environment.GetEnvironmentVariable(DotnetEnvironmentVariable),
             [AspNetCoreEnvironmentVariable] = Environment.GetEnvironmentVariable(AspNetCoreEnvironmentVariable),
-            [OperationSchemaGeneration.IsRunningEnvironmentVariable] =
-                Environment.GetEnvironmentVariable(OperationSchemaGeneration.IsRunningEnvironmentVariable),
-            [OperationSchemaGeneration.OutputPathEnvironmentVariable] =
-                Environment.GetEnvironmentVariable(OperationSchemaGeneration.OutputPathEnvironmentVariable)
+            [BuildTimeExport.EnvironmentVariable] = Environment.GetEnvironmentVariable(BuildTimeExport.EnvironmentVariable)
         };
 
         Environment.SetEnvironmentVariable(DotnetEnvironmentVariable, environmentName);
         Environment.SetEnvironmentVariable(AspNetCoreEnvironmentVariable, environmentName);
-        Environment.SetEnvironmentVariable(OperationSchemaGeneration.IsRunningEnvironmentVariable, "true");
-        Environment.SetEnvironmentVariable(OperationSchemaGeneration.OutputPathEnvironmentVariable, outputPath);
+        Environment.SetEnvironmentVariable(BuildTimeExport.EnvironmentVariable, "true");
 
         return new SchemaGenerationEnvironment(previousValues);
     }

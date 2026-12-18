@@ -10,7 +10,8 @@ namespace Microsoft.Extensions.Hosting;
 public static class OpenApiElarionBuilderExtensions {
     /// <summary>
     /// Configures the OpenAPI document of the host's <c>[HttpEndpoint]</c> operations. The document exists whenever the
-    /// package is referenced; this names it and adds the host's own configuration.
+    /// package is referenced; this names it and adds the host's own configuration, which also applies to the document of
+    /// each HTTP API (<see cref="OpenApiOptions.DocumentName"/> tells them apart).
     /// </summary>
     /// <param name="elarion">The composition.</param>
     /// <param name="configure">Extra configuration, applied after Elarion's transformers.</param>

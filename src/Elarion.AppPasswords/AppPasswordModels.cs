@@ -19,6 +19,21 @@ public sealed record AppPasswordInfo {
 
     /// <summary>When it was last used, to within <see cref="AppPasswordOptions.LastUseInterval"/>; null when never.</summary>
     public DateTimeOffset? LastUsedAt { get; init; }
+
+    /// <summary>
+    /// When it stops working; null when it works until it is revoked. An expired password stays listed until its user
+    /// revokes it or creates another app password.
+    /// </summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
+}
+
+/// <summary>The optional settings of a new app password, given to <see cref="IAppPasswords.CreateAsync(string, string, AppPasswordScope, AppPasswordCreateOptions, CancellationToken)"/>.</summary>
+public sealed record AppPasswordCreateOptions {
+    /// <summary>
+    /// When the password stops working, after now; null (the default) for a password that works until it is revoked.
+    /// Verification refuses it from then on, whatever its scope (spec 0081).
+    /// </summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
 }
 
 /// <summary>
@@ -52,6 +67,9 @@ public sealed record AppPasswordMatch {
 
     /// <summary>The credential's scope; the value of the <see cref="AppPasswordClaimTypes.Scope"/> claim.</summary>
     public required AppPasswordScope Scope { get; init; }
+
+    /// <summary>When the credential stops working; null when it does not expire. An event can warn a client with it.</summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
 }
 
 /// <summary>An app password as an <see cref="IAppPasswordStore"/> keeps it: its listing data and the hash of its secret.</summary>
@@ -77,10 +95,14 @@ public sealed record AppPasswordRecord {
     /// <summary>When it was last used; null when never.</summary>
     public DateTimeOffset? LastUsedAt { get; init; }
 
+    /// <summary>When it stops working; null when it does not expire.</summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
+
     /// <summary>The record without its hash.</summary>
     public AppPasswordInfo ToInfo() {
         return new AppPasswordInfo {
             Id = Id, UserId = UserId, Name = Name, Scope = Scope, CreatedAt = CreatedAt, LastUsedAt = LastUsedAt,
+            ExpiresAt = ExpiresAt,
         };
     }
 }

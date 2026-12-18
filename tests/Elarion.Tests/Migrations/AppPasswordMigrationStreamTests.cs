@@ -42,20 +42,22 @@ public sealed class PostgreSqlAppPasswordMigrationStreamTests(PostgreSqlMigratio
     }
 
     [Fact]
-    public async Task FreshDatabase_CreatesTheTable_AndRecordsVersion1InItsOwnHistory() {
+    public async Task FreshDatabase_CreatesTheTable_AndRecordsItsVersionsInItsOwnHistory() {
         var connectionString = await CreateDatabaseAsync();
         await using var host = BuildHost(connectionString);
 
         var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
         applied.Select(result => (result.Step.Stream, result.Step.Version, result.Outcome))
-            .Should().Equal(("Elarion.AppPasswords", "1", MigrationOutcome.Applied));
+            .Should().Equal(
+                ("Elarion.AppPasswords", "1", MigrationOutcome.Applied),
+                ("Elarion.AppPasswords", "2", MigrationOutcome.Applied));
         (await ScalarAsync<long>(connectionString,
                 "SELECT count(*) FROM information_schema.tables WHERE table_name = 'elarion_app_passwords'"))
             .Should().Be(1);
         (await ScalarAsync<string>(connectionString,
-                "SELECT string_agg(version, ',') FROM elarion_app_passwords_schema_history"))
-            .Should().Be("1");
+                "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_app_passwords_schema_history"))
+            .Should().Be("1,2");
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_schema_history")).Should().Be(0);
     }
 
@@ -92,7 +94,8 @@ public sealed class PostgreSqlAppPasswordMigrationStreamTests(PostgreSqlMigratio
         }
 
         await using var host = BuildHost(connectionString);
-        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().ContainSingle();
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Select(static result => result.Step.Version)
+            .Should().Equal("1", "2");
 
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_app_passwords")).Should().Be(1);
         // No second copy of an index the EF Core model created.
@@ -103,6 +106,11 @@ public sealed class PostgreSqlAppPasswordMigrationStreamTests(PostgreSqlMigratio
         var found = await host.GetRequiredService<IAppPasswordStore>().FindByHashAsync("legacy-hash", Ct);
         found.Should().NotBeNull();
         found!.UserId.Should().Be("legacy-user");
+        found.ExpiresAt.Should().BeNull("version 2 (spec 0081) gives an existing password no expiry");
+        (await ScalarAsync<int>(connectionString,
+                "SELECT character_maximum_length FROM information_schema.columns "
+                + "WHERE table_name = 'elarion_app_passwords' AND column_name = 'scope'"))
+            .Should().Be(2000);
     }
 }
 

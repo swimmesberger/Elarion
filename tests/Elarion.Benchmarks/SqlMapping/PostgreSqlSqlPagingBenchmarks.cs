@@ -86,7 +86,8 @@ public class PostgreSqlSqlPagingBenchmarks {
         var items = await _db.QueryAsync<BenchPageRow>(
             $"{BenchPageRow.Select} ORDER BY created_at DESC, id DESC LIMIT {Size} OFFSET {offset}");
         return new OffsetPage<BenchPageRow> {
-            Items = items, Total = (int)total, HasNext = offset + items.Count < total, HasPrevious = offset > 0
+            Items = items, Page = PageNumber, Size = Size, Total = (int)total, HasNext = offset + items.Count < total,
+            HasPrevious = offset > 0
         };
     }
 

@@ -287,11 +287,24 @@ JSON body and `QUERY` beside it for a query, answering with an HTTP status and p
 `MapElarionOperations`, at `/rpc` by default; `HandlerTransports.Rpc` names it.
 _Avoid_: JSON-RPC endpoint (removed; JSON-RPC is MCP's format), RPC endpoint, `/rpc` (which is only its default prefix)
 
+**Tool selection**:
+The operations a host offers a model as tools, on MCP or to one agent: those of the modules, client tags and names it
+chooses, minus the ones it excludes, among the operations whose transports allow the surface (ADR-0234). The transport
+flag says that an operation may be a tool, the selection that it is. Without one an agent gets no tool, and a host that
+serves MCP fails its start.
+_Avoid_: tool filter, allow list, exposure (which the transport flag decides)
+
 **HTTP-only endpoint**:
 An `[HttpEndpoint]` handler that the operation wire does not serve, typically because it answers a file. It has the name
 it would have as an operation, for its permission and its generated client function, and is called at its own route only
 (ADR-0219).
 _Avoid_: REST operation, non-RPC handler, raw endpoint
+
+**HTTP API**:
+A named set of `[HttpEndpoint]` routes, declared by their handlers or their module with `[HttpApi("name")]`, that the host
+maps under a prefix of its own with `MapElarionHttpApi`, with its own conventions and its own OpenAPI document
+(ADR-0233).
+_Avoid_: API surface, surface (a read surface is another thing), endpoint group (a module's route group)
 
 **Host tier**:
 One of the two persistence stacks a host chooses between: the EF tier, or the EF-free NativeAOT SQL tier. The
@@ -320,6 +333,13 @@ _Avoid_: startup code, registration helper, composition root (for the generated 
 The assembly metadata a generator emits so a generator in a referencing assembly can discover what the
 assembly declares, without scanning its symbols.
 _Avoid_: registry, catalog (which names a runtime list), index
+
+**Build-time export**:
+The build step of `Elarion.AspNetCore.SchemaGeneration` that runs the application until its host has started, inert
+(no hosted service runs but the web host's own), and writes the host's contracts from it: the schema, each UI
+package's schema and each OpenAPI document. `BuildTimeExport.IsRunning` tells startup code that it runs under a
+build-time export, Elarion's or Microsoft's (ADR-0236).
+_Avoid_: schema generation (the old name), document generation, design-time host
 
 **Schema**:
 `rpc-schema.json`, exported from the handlers by `OperationSchemaExporter` (`Elarion.Schema`); the single input of the
@@ -371,6 +391,12 @@ The host's statement of who holds permissions, given to `UseAuthorization` (`Gra
 grants with the caller's permission claims. A grant names permissions and permission sets, and the SQL tier's
 permission gates decide by it too (ADR-0217).
 _Avoid_: role mapping, permission seed (seeding writes claims to a store)
+
+**Permission ceiling**:
+The permissions and permission sets a principal names in `elarion:permission-ceiling` claims, beyond which it holds
+nothing: a caller with a ceiling holds a permission only when its user holds it and the ceiling names it, and passes
+only operations that require a permission. An API token sets one (ADR-0237).
+_Avoid_: scope (the app password's), token permissions, permission filter, restriction
 
 **Permission set**:
 A described bundle of one module's permissions that together let a caller do one task with the module ("Book time",
@@ -981,8 +1007,14 @@ _Avoid_: dynamic address book, virtual address book, unpublished address book
 **App password**:
 A credential Elarion issues to a person for one device or client: a random secret returned once, stored as a hash,
 revocable on its own, and accepted only by the routes of its scope (a calendar app over HTTP Basic, or one feed).
-It never signs in to the application itself.
+Only one with the `api` scope, an API token, signs in to the application's operations (ADR-0237).
 _Avoid_: API key, token (for the Basic credential), device password
+
+**API token**:
+An app password with the `api` scope, which names the permissions and permission sets it may use and may expire. A
+script sends it as a Bearer credential and runs the application's operations as the token's user, under a permission
+ceiling of the names in its scope (ADR-0237).
+_Avoid_: API key, personal access token (PAT), service token, bearer password
 
 **Feed token**:
 An app password scoped to one published calendar and carried in the path of its ICS feed URL, for calendar apps that

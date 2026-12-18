@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Elarion;
+using Elarion.Abstractions.Authorization;
 using Elarion.AspNetCore;
 using Elarion.AspNetCore.Identity;
 using Elarion.AspNetCore.ProxyIdentity;
@@ -95,15 +96,20 @@ public static class ProxyIdentityServiceCollectionExtensions {
             }
         });
 
+        // No client of the application's documents presents these credentials: a trusted proxy does, or nobody (the fixed
+        // and the development identity). The OpenAPI document leaves them out without a warning (ADR-0238).
         if (options.Fixed.Enabled) {
+            services.AddSingleton(AuthenticationSchemeDescription.NotSentByClients(ProxyIdentityDefaults.FixedScheme));
             return services.AddAuthentication(ProxyIdentityDefaults.FixedScheme)
                 .AddScheme<AuthenticationSchemeOptions, FixedIdentityHandler>(ProxyIdentityDefaults.FixedScheme, null);
         }
         if (!options.Enabled) {
+            services.AddSingleton(AuthenticationSchemeDescription.NotSentByClients(ProxyIdentityDefaults.DevelopmentScheme));
             return services.AddAuthentication(ProxyIdentityDefaults.DevelopmentScheme)
                 .AddScheme<AuthenticationSchemeOptions, DevelopmentIdentityHandler>(ProxyIdentityDefaults.DevelopmentScheme, null);
         }
 
+        services.AddSingleton(AuthenticationSchemeDescription.NotSentByClients(ProxyIdentityDefaults.AuthenticationScheme));
         services.AddHttpClient(ProxyIdentityDefaults.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(10));
         var builder = services.AddAuthentication(ProxyIdentityDefaults.AuthenticationScheme)
             .AddJwtBearer(ProxyIdentityDefaults.AuthenticationScheme, jwt => ConfigureJwtBearer(jwt, options));

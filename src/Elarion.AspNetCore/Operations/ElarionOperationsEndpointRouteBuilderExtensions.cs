@@ -85,8 +85,17 @@ public static class ElarionOperationsEndpointRouteBuilderExtensions {
                 endpoint.AnswersWithBody
                     ? new ProducesResponseTypeMetadata(StatusCodes.Status200OK, route.ResponseType,
                         [.. OperationEndpoint.ContentTypes])
-                    : new ProducesResponseTypeMetadata(StatusCodes.Status204NoContent, typeof(void)))
-            .ProducesElarionErrors();
+                    : new ProducesResponseTypeMetadata(StatusCodes.Status204NoContent, typeof(void)));
+        // The statuses the operation's error contract maps to, and the contract for the OpenAPI document (ADR-0235); a
+        // route mapped by hand without a contract advertises every status a handler failure can produce.
+        if (route.Errors is { } errors)
+            builder.ProducesElarionErrors(errors);
+        else
+            builder.ProducesElarionErrors();
+        // The handler's declared requirement, which the OpenAPI document turns into the operation's security requirement
+        // (ADR-0238); inert, since the handler pipeline enforces it.
+        if (route.Client is { } client)
+            builder.WithMetadata(client);
         if (route.MaxRequestBytes is { } maxBytes)
             builder.LimitElarionRequestBody(maxBytes);
         if (route.Idempotent)

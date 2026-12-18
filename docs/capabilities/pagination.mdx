@@ -19,6 +19,8 @@ public sealed record Page<T> {                    // keyset: ToKeysetPageAsync
 
 public sealed record OffsetPage<T> {              // offset: ToOffsetPageAsync
     public required IReadOnlyList<T> Items { get; init; }
+    public required int Page { get; init; }      // the page number the items are from
+    public required int Size { get; init; }      // the page size they were read with
     public required int Total { get; init; }
     public bool HasNext { get; init; }
     public bool HasPrevious { get; init; }
@@ -27,9 +29,10 @@ public sealed record OffsetPage<T> {              // offset: ToOffsetPageAsync
 
 The cursors follow the Relay convention: `StartCursor`/`EndCursor` are opaque tokens for the first
 and last items. Offset paging always counts and never has cursors, so its envelope says exactly that: `Total` is
-required and the generated TypeScript type is `{ items, total: number, hasNext, hasPrevious }`. `Page<T>.Empty` and
-`OffsetPage<T>.Empty` (with `Total = 0`) are ready-made empty pages, and `offsetPage.ToPage()` converts an offset page
-for an endpoint whose contract stays `Page<T>`.
+required, and so are the `Page` and `Size` the server read the items with, so the generated TypeScript type is
+`{ items, page: number, size: number, total: number, hasNext, hasPrevious }`. `Page<T>.Empty` is a ready-made empty
+keyset page, and `offsetPage.ToPage()` converts an offset page for an endpoint whose contract stays `Page<T>`; that
+envelope has no page number or size.
 
 Keyset (seek) pagination is the default for feeds and large lists; offset pagination is available
 where a UI needs page numbers and a total count.
@@ -314,35 +317,30 @@ return await page.MapAsync(async (rows, token) => {
 An offset endpoint returns `OffsetPage<T>`, so the client gets exactly what it can use:
 
 - `total` is **always present** (`ToOffsetPageAsync` counts the filtered query every call), and the generated type
-  says so (`total: number`), so page numbers are computable: `totalPages = Math.ceil(total / size)` — where `size` is
-  the **effective** page size, not necessarily the one you sent.
+  says so (`total: number`).
+- `page` and `size` are the page number and page size the server **used**, so page numbers are computable without
+  knowing the handler's limits: `totalPages = Math.ceil(total / size)`.
 - There are no cursors to ignore.
 - `hasNext` / `hasPrevious` are filled on both strategies, so a plain prev/next control needs nothing
   else.
 
-The effective size matters because the server clamps `Size` to the handler's `maxSize` (default `100`,
+The used size can differ from the one you sent: the server clamps `Size` to the handler's `maxSize` (default `100`,
 as described under [keyset pagination](#keyset-pagination) — the same clamp applies to both strategies),
-and substitutes `20` for anything below `1`, itself capped at `maxSize` (so a handler with
-`maxSize: 10` substitutes `10`). `OffsetPage<T>` does not echo the size back, so divide by the size the server
-would actually have used, or the last page number is wrong whenever a client over-asks:
+and substitutes `20` for anything below `1`, itself capped at `maxSize` (so a handler with `maxSize: 10` substitutes
+`10`). A page number below `1` reads, and reports, page `1`. Divide by the size the page reports, never by the one you
+asked for:
 
 ```ts
-// Mirror the handler's maxSize; the server clamps and the envelope never reports what it used.
-const MAX_SIZE = 100
-const requested = 20
-const size = Math.min(requested < 1 ? 20 : requested, MAX_SIZE)
+const page = await rpc.clients.list({ page: 1, size: 500, sort: '-createdAt' })
 
-const page = await rpc.clients.list({ page: 1, size, sort: '-createdAt' })
-
-// Offset endpoint: `total` is always a number.
-const totalPages = Math.ceil(page.total / size)
+// The server read at most `page.size` rows (100 here, the handler's maxSize), and says so.
+const totalPages = Math.max(1, Math.ceil(page.total / page.size))
 
 renderRows(page.items)
-renderPager({ totalPages, canPrev: page.hasPrevious, canNext: page.hasNext })
+renderPager({ page: page.page, totalPages, canPrev: page.hasPrevious, canNext: page.hasNext })
 ```
 
-The simplest way to stay honest is to never send a size above the handler's `maxSize` in the first
-place — then requested and effective size are the same number.
+The list helpers of `@swimmesberger/elarion-ui-headless` count pages the same way.
 
 The two envelopes share `items`, `hasNext` and `hasPrevious`, so one list component can render either; each adds only
 what its strategy fills. A component that takes both reads `total` where it is a number and the cursors where they are

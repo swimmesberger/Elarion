@@ -37,6 +37,13 @@ internal sealed class AppPasswordAuthenticationHandler(
         return Task.FromResult<object>(new AppPasswordAuthenticationEvents());
     }
 
+    /// <summary>Whether <paramref name="request"/> carries a credential this scheme reads: a feed token or HTTP Basic.</summary>
+    internal static bool HasCredential(HttpRequest request, AppPasswordAuthenticationOptions options) {
+        if (options.FeedTokenReader?.Invoke(request) is not null) return true;
+        string? authorization = request.Headers.Authorization;
+        return authorization is not null && authorization.StartsWith(BasicPrefix, StringComparison.OrdinalIgnoreCase);
+    }
+
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync() {
         AppPasswordCredentialKind kind;
         string? userName = null;
@@ -74,7 +81,7 @@ internal sealed class AppPasswordAuthenticationHandler(
         var principal = await Events.CreatePrincipal(principalContext).ConfigureAwait(false);
         if (principal is null) return AuthenticateResult.Fail("The app password's user may not sign in.");
 
-        principal = AddAppPasswordClaims(principal, match);
+        principal = AppPasswordPrincipals.WithClaims(principal, match, Scheme.Name, ClaimsIssuer);
         await Events.Authenticated(
                 new AppPasswordAuthenticatedContext(Context, Scheme, Options, kind, userName, match, principal))
             .ConfigureAwait(false);
@@ -126,22 +133,5 @@ internal sealed class AppPasswordAuthenticationHandler(
             // The buffer held the secret; clear it before it returns to the shared pool.
             ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         }
-    }
-
-    private ClaimsPrincipal AddAppPasswordClaims(ClaimsPrincipal principal, AppPasswordMatch match) {
-        // The principal comes from the application; an identity it left unauthenticated would sign nobody in, so the
-        // scheme authenticates a copy of it under its own name.
-        if (principal.Identity is not ClaimsIdentity { IsAuthenticated: true } identity) {
-            var source = principal.Identity as ClaimsIdentity;
-            identity = new ClaimsIdentity(
-                source?.Claims ?? [], Scheme.Name,
-                source?.NameClaimType ?? ClaimsIdentity.DefaultNameClaimType,
-                source?.RoleClaimType ?? ClaimsIdentity.DefaultRoleClaimType);
-            principal = new ClaimsPrincipal(identity);
-        }
-
-        identity.AddClaim(new Claim(AppPasswordClaimTypes.Id, match.Id, ClaimValueTypes.String, ClaimsIssuer));
-        identity.AddClaim(new Claim(AppPasswordClaimTypes.Scope, match.Scope.Value, ClaimValueTypes.String, ClaimsIssuer));
-        return principal;
     }
 }

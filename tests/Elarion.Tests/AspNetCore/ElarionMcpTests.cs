@@ -45,7 +45,7 @@ public sealed class ElarionMcpTests {
     [Fact]
     public void BuildTools_ProjectsMetadata() {
         var tools = ElarionMcpServiceExtensions.BuildTools(
-            BuildMetadata(), Options, new ElarionMcpOptions { ServerName = "Test" });
+            BuildMetadata(), Options, new ElarionMcpOptions { ServerName = "Test" }.Operations("clients.create"));
 
         tools.Should().ContainSingle();
         var tool = tools[0].ProtocolTool;
@@ -66,7 +66,7 @@ public sealed class ElarionMcpTests {
         ]);
 
         var tools = ElarionMcpServiceExtensions.BuildTools(
-            metadata, Options, new ElarionMcpOptions { ServerName = "Test" });
+            metadata, Options, new ElarionMcpOptions { ServerName = "Test" }.Operations("clients.create", "admin.purge"));
 
         tools.Select(t => t.ProtocolTool.Name)
             .Should().BeEquivalentTo(["clients_create", "admin_purge"]); // dots → underscores
@@ -85,7 +85,8 @@ public sealed class ElarionMcpTests {
             }
         ]);
 
-        var tools = ElarionMcpServiceExtensions.BuildTools(metadata, Options, new ElarionMcpOptions { ServerName = "Test" });
+        var tools = ElarionMcpServiceExtensions.BuildTools(
+            metadata, Options, new ElarionMcpOptions { ServerName = "Test" }.Operations("clients.create", "clients.explain"));
 
         tools.Select(t => t.ProtocolTool.Name).Should().Equal("clients_create");
     }
@@ -99,7 +100,7 @@ public sealed class ElarionMcpTests {
         ]);
 
         var act = () => ElarionMcpServiceExtensions.BuildTools(
-            metadata, Options, new ElarionMcpOptions { ServerName = "Test" });
+            metadata, Options, new ElarionMcpOptions { ServerName = "Test" }.Operations("a.b", "a_b"));
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*a_b*");
     }
@@ -167,7 +168,7 @@ public sealed class ElarionMcpTests {
         var services = new ServiceCollection();
 
         services.AddSingleton(new HandlerDispatcher().Map<CreateClientCommand, CreateClientResponse>("clients.create").Freeze());
-        var builder = services.AddElarionMcp(BuildMetadata(), o => o.ServerName = "MyApp");
+        var builder = services.AddElarionMcp(BuildMetadata(), o => o.Operations("clients.create").ServerName = "MyApp");
 
         builder.Should().NotBeNull();
         using var provider = services.BuildServiceProvider();
@@ -181,8 +182,36 @@ public sealed class ElarionMcpTests {
 
     [Fact]
     public void AddElarionMcp_Throws_WhenServerNameMissing() {
-        var act = () => new ServiceCollection().AddElarionMcp(BuildMetadata(), _ => { });
+        var act = () => new ServiceCollection().AddElarionMcp(BuildMetadata(), o => o.Operations("clients.create"));
 
-        act.Should().Throw<InvalidOperationException>();
+        act.Should().Throw<InvalidOperationException>().WithMessage("*ServerName*");
+    }
+
+    [Fact]
+    public void Spec0077_FR006_AddElarionMcp_RefusesASelectionThatChoosesNothing() {
+        var act = () => new ServiceCollection().AddElarionMcp(BuildMetadata(), o => o.ServerName = "MyApp");
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*chooses none*UseMcp*");
+    }
+
+    [Fact]
+    public void Spec0077_FR001_BuildTools_ListsTheChosenOperationsOnly() {
+        var metadata = new RpcMcpMetadataSource([
+            new RpcMcpMethodMetadata {
+                MethodName = "invoices.list", RequestType = typeof(PurgeCommand), Module = "Billing"
+            },
+            new RpcMcpMethodMetadata {
+                MethodName = "invoices.purge", RequestType = typeof(PurgeCommand), Module = "Billing"
+            },
+            new RpcMcpMethodMetadata { MethodName = "notes.list", RequestType = typeof(PurgeCommand), Module = "Notes" },
+            new RpcMcpMethodMetadata {
+                MethodName = "reports.weekly", RequestType = typeof(PurgeCommand), Module = "Reports", Tags = ["assistant"]
+            }
+        ]);
+
+        var tools = ElarionMcpServiceExtensions.BuildTools(metadata, Options,
+            new ElarionMcpOptions { ServerName = "Test" }.Module("Billing").Tag("assistant").Except("invoices.purge"));
+
+        tools.Select(t => t.ProtocolTool.Name).Should().Equal("invoices_list", "reports_weekly");
     }
 }

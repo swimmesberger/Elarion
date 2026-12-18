@@ -9,6 +9,51 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **HTTP APIs: a named set of `[HttpEndpoint]` routes the host maps under a prefix of its own** (`Elarion.Abstractions`,
+  `Elarion.AspNetCore`, `Elarion.AspNetCore.OpenApi`, `Elarion.Generators`, ADR-0233, spec 0076). `[HttpApi("public")]`
+  on a module class or a handler puts its routes into the HTTP API `public`; `app.MapElarionHttpApi("public",
+  "/api/v1")` maps them and returns the group for the API's policy, rate limit or CORS, and `MapElarion` no longer maps
+  them. A module's `ConfigureEndpointGroup` hook applies inside the API's group, and the handler pipeline's
+  authorization still runs behind it. A declared HTTP API the host does not map fails the start, as does mapping a name
+  no handler declares. With `Elarion.AspNetCore.OpenApi`, each HTTP API has its own document at `/openapi/{name}.json`
+  and the default document leaves its routes out; a name equal to the default document's fails the start. The exported
+  schema writes the mapped route, so the generated client calls the prefixed URL. New diagnostics `ELHTTP012` (invalid
+  name) and `ELHTTP013` (`[HttpApi]` on a class without routes); `ELHTTP002` now reports a duplicate route within one
+  HTTP API. A host without `[HttpApi]` maps and documents its routes as before.
+- **The OpenAPI document says how each operation authenticates** (`Elarion.AspNetCore.OpenApi`, `Elarion.Abstractions`,
+  `Elarion.AspNetCore`, `Elarion.Generators`, `Elarion.AppPasswords.AspNetCore`, `Elarion.AspNetCore.ProxyIdentity`,
+  ADR-0238, spec 0075). Each operation gets the security requirement that decides it: `[]` on a route that allows
+  anonymous callers, one alternative per authentication scheme on a route that carries authorization metadata or whose
+  handler requires a caller, none otherwise. The schemes are the ones the route's policy names, or the default
+  authenticate scheme, and `components.securitySchemes` lists each one an operation uses: the cookie handler as an API
+  key in its cookie, the bearer-token handler as HTTP bearer, the JWT bearer handler as HTTP bearer with format `JWT`,
+  app passwords as HTTP Basic; the proxy identity schemes are left out, since no client sends their credential. A host
+  describes any other scheme with the new `AuthenticationSchemeDescription`, registered as a singleton; an undescribed
+  scheme is left out with a warning that names it. Requirements list no scopes. A host that added security with a
+  document transformer of its own may now see it twice; remove its transformer, or keep it and describe its schemes.
+  Rebuild an assembly with `[HttpEndpoint]` handlers: its routes now carry their handler's requirement.
+- **API tokens: an app password a script sends as a Bearer token, cut to the permissions it names**
+  (`Elarion.AppPasswords`, `Elarion.AppPasswords.AspNetCore`, `Elarion.AppPasswords.PostgreSql`, ADR-0237, spec 0081).
+  `AppPasswordScope.Api(…)` names permissions and permission sets; creating one checks the names against the
+  permission catalog and fails with `app_password.unknown_permission` for a name no enabled module declares.
+  `AddElarionApiTokenAuthentication` adds the scheme `ElarionApiToken`, which reads `Authorization: Bearer`, accepts
+  only the `api` scope, answers `401` with `WWW-Authenticate: Bearer`, and with `ForwardWithoutCredentialTo` hands
+  every request without a Bearer token to the browser's scheme. The caller holds a permission only when its user holds
+  it and the token names it, and reaches only operations that require a permission. The app-password scheme never
+  accepts an API token, and an API token never reaches the DAV routes. The OpenAPI document lists the scheme as HTTP
+  bearer.
+- **Every app password may expire** (`Elarion.AppPasswords`, spec 0081). `CreateAsync(userId, name, scope,
+  new AppPasswordCreateOptions { ExpiresAt = … })`; verification refuses an expired password whatever its scope, the
+  listing, the match and the record carry `ExpiresAt`, and creating a password removes the user's expired ones first,
+  so they do not count toward `MaxPerUser`. The PostgreSQL store's migration stream gains version 2: the column
+  `expires_at`, and `scope` widened to 2000 characters for API scopes. Existing passwords get no expiry.
+- **A permission ceiling any authentication scheme can set** (`Elarion.Abstractions`, `Elarion`, ADR-0237). A principal
+  with `elarion:permission-ceiling` claims (`PermissionCeiling.ClaimType`) holds a permission only when its user holds
+  it and a claim names it or a permission set that contains it: in the gate, `[VisibleWith]`, the client snapshot,
+  `IPermissionChecker` and `ICurrentUser.HoldsPermission`. `AddElarionAuthorization` registers the checker cut to the
+  ceiling over the host's own or the default, so a host checker that grants more is cut too, and a caller with a
+  ceiling is refused by an operation that requires no permission. `IPermissionGrants.SetContains` expands a set; its
+  default knows no set, so another implementation admits less, never more.
 - **A sealed audit trail: a change to the audit table shows** (`Elarion.Auditing.PostgreSql`, `Elarion.Abstractions`,
   ADR-0229, spec 0072). `AddElarionAuditSealing(seals => seals.SignWith(keyId, key))` starts a worker that gathers the
   records written since the last seal into an audit seal, every minute by default: the count and a SHA-256 digest of
@@ -1181,6 +1226,50 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: one build-time export writes the schema and the OpenAPI documents** (`Elarion.AspNetCore.SchemaGeneration`,
+  `Elarion.AspNetCore.OpenApi`, `Elarion.AspNetCore`, `Elarion`, `Elarion.Schema`, ADR-0236, spec 0080). A build wrote
+  `rpc-schema.json` with Elarion's export, which starts the host without its hosted services, and the OpenAPI document
+  with Microsoft's, which starts it again and runs every hosted service, the migration plan included. Startup work was
+  guarded by `OperationSchemaGeneration.IsRunning`, which recognized Elarion's export only. Now `ElarionGenerateSchema`
+  writes each OpenAPI document as well, the default document and one per HTTP API, at `openapi/{name}.json` below the
+  new `ElarionDocumentsOutputDirectory` (default `obj/`), from the same inert start of the host. The OpenAPI package
+  hands its documents to the export through `IBuildTimeDocument` (`Elarion.AspNetCore`), so the export references no
+  OpenAPI package. `BuildTimeExport.IsRunning` (`Elarion.Hosting`, package `Elarion`) replaces
+  `OperationSchemaGeneration` and is true under Elarion's export and under Microsoft's (`GetDocument.Insider`); its
+  environment variable is `ELARION_BUILD_EXPORT`. A project with both exporters on gets the warning `ELARIONRPCGEN001`.
+  What to do: replace `OperationSchemaGeneration.IsRunning` with `BuildTimeExport.IsRunning`; to export OpenAPI with
+  Elarion, remove `OpenApiGenerateDocuments` and `Microsoft.Extensions.ApiDescription.Server`, set
+  `ElarionGenerateSchema`, and read the documents from `openapi/{name}.json` instead of `{ProjectName}.json`.
+- **The OpenAPI document carries each operation's declared errors** (`Elarion.AspNetCore`, `Elarion.AspNetCore.OpenApi`,
+  `Elarion.Generators`, ADR-0235, spec 0079). A route of the operation wire or of a generated `[HttpEndpoint]` lists the
+  problem statuses its handler's error contract maps to, plus `400` and `500`, instead of the same seven on every route,
+  and each status is described by its codes: a `const` `code` with its typed `data`, a `oneOf` when several codes share
+  the status, and `x-elarion-decision` on a decision. A client generated from the document branches on `error.code`
+  and reads `error.data` without a cast or a payload schema of its own. A route mapped by hand keeps
+  `ProducesElarionErrors()` and its fixed list; `ProducesElarionErrors(errors)` and `ElarionErrorContractMetadata` are
+  new. A client generated from the document no longer sees statuses a route cannot answer, such as `404` on a query
+  that declares no `NotFound`. Rebuild an assembly with `[HttpEndpoint]` handlers to get the contract on its routes; one
+  built before keeps the fixed list.
+- **BREAKING: MCP serves the operations the host chooses** (`Elarion.AspNetCore.Mcp`, `Elarion.JsonRpc`,
+  `Elarion.Agents`, `Elarion.Generators`, ADR-0234, spec 0077). A host that referenced `Elarion.AspNetCore.Mcp` served
+  every operation whose `Transports` include MCP, which is every operation by default, so a new module or a new version
+  of a packaged module added tools without a line changing in the host. The MCP server now lists and runs only the
+  operations the host chooses with the tool selection agents have: `UseMcp(mcp => mcp.Module("Billing").Tag("assistant")
+  .Operations("clients.search").Except("invoices.purge"))`. An operation not chosen is neither listed nor callable.
+  `HandlerTransports.Mcp` keeps its value and says only that an operation may be a tool; the default of `Transports`
+  stays `All`. A host that serves MCP without a selection fails its start with a message that names `UseMcp`, and so
+  does a selection, of MCP or of an agent, that names a module, client tag or operation the composition does not
+  declare (a module switched off by configuration counts as declared) or chooses by name an operation whose transports
+  exclude its surface. `AgentToolSelection` is now `ToolSelection` in `Elarion.JsonRpc.Mcp`, and the tool metadata
+  carries each operation's module and client tag keys. What to do: add `mcp.Module("…")` to `UseMcp` for each module
+  whose operations the host served on MCP, or `AddElarionMcp(…, o => o.Module("…"))` in a host composed by hand.
+- **BREAKING (for a class that implements `IAppPasswords`): `IAppPasswords` has a `CreateAsync` overload with
+  `AppPasswordCreateOptions`** (`Elarion.AppPasswords`, spec 0081). The overload without options now forwards to it as
+  a default interface member, so callers are unchanged. What to do: a class of the application's own that implements
+  `IAppPasswords`, a test double for example, implements the new overload instead of the old one. A custom
+  `IAppPasswordStore` should remove the user's passwords that expired at or before the record's `CreatedAt` in
+  `TryAddAsync`; one that does not counts them toward the cap, which refuses sooner, never later. The registered
+  `IPermissionChecker` is now the ceiling checker over `ClaimsPermissionChecker`, which stays resolvable as itself.
 - **BREAKING: secret settings refuse a key ring that is not persisted, or rests in the clear outside the file system**
   (`Elarion.Settings.DataProtection`, ADR-0230). Outside Development, a host that protects its settings with
   `AddElarionSettingsDataProtection` no longer starts when its Data Protection key ring has no repository, or has one
@@ -1191,6 +1280,14 @@ minor releases may include breaking changes.
   before the encryptor was set stay in the clear: make a new key, protect the secrets again with
   `ISettingReprotector`, and remove the old keys. There is no switch; a host with an `ISettingValueProtector` of its
   own is not checked.
+- **BREAKING: an offset page reports the page and the page size it was read with** (`Elarion.Abstractions`,
+  `Elarion.EntityFrameworkCore`, `Elarion.Sql`, `@swimmesberger/elarion-ui-headless`, spec 0078). `OffsetPage<T>` has
+  two more required members, `Page` and `Size`: the page number and the page size the server used, after clamping a
+  size to the handler's maximum and replacing a size or page below 1. A client counts pages as `ceil(total / size)`
+  from the answer instead of mirroring the handler's maximum; the generated client types both as `number`, and the
+  headless list counts its pages by them. `ToOffsetPageAsync` and `QueryOffsetPageAsync` fill them; code that builds an
+  `OffsetPage<T>` itself sets both. `OffsetPage<T>.Empty` is gone, since it could not know a size: build the empty
+  page with the request's page and size, or let the paging call answer it.
 - **BREAKING: an in-memory integration event published outside a transaction is delivered at once**
   (`Elarion.Messaging.InMemory`, ADR-0223). This is what the outbox does when it writes its row at once. Until now such an event waited for the next
   autocommitted `SaveChanges` of an EF Core context and was dropped if the save failed or never came. Publish inside a

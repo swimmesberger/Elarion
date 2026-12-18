@@ -48,10 +48,12 @@ public interface ICurrentUser {
     /// <remarks>
     /// A default interface method so existing implementers keep compiling. The default reads the permission claim of
     /// the default claim type only, so an implementer that does not know the host's grants holds less, never more; the
-    /// claims-based <c>ClaimsPrincipalCurrentUser</c> answers from the grants too.
+    /// claims-based <c>ClaimsPrincipalCurrentUser</c> answers from the grants too. Both apply the
+    /// <see cref="Authorization.PermissionCeiling"/>; without the grants, a set in the ceiling admits nothing.
     /// </remarks>
     bool HoldsPermission(string permission) {
         return IsAuthenticated
-               && HasClaim(Authorization.AuthorizationOptions.DefaultPermissionClaimType, permission);
+               && HasClaim(Authorization.AuthorizationOptions.DefaultPermissionClaimType, permission)
+               && Authorization.PermissionCeiling.Admits(this, null, permission);
     }
 }

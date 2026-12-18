@@ -111,6 +111,8 @@ public static class QueryablePagingExtensions {
 
         return new OffsetPage<TDto> {
             Items = items,
+            Page = page,
+            Size = size,
             Total = total,
             HasPrevious = page > 1,
             HasNext = (long)skip + items.Count < total

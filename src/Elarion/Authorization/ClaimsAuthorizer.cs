@@ -2,6 +2,7 @@ using System.Globalization;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
+using Elarion.Pipeline;
 using Microsoft.Extensions.Logging;
 
 namespace Elarion.Authorization;
@@ -32,7 +33,11 @@ namespace Elarion.Authorization;
 /// The permission decision every <c>[RequirePermission]</c> and <c>[RequirePermissionFor]</c> is evaluated through, shared with handler code and
 /// <c>[VisibleWith]</c> members so the three cannot disagree. Optional: without it the authorizer answers from the
 /// <see cref="AuthorizationOptions.PermissionClaimType"/> claims itself, exactly as <see cref="ClaimsPermissionChecker"/>
-/// does.
+/// does. Either way the caller's <see cref="PermissionCeiling"/> cuts it.
+/// </param>
+/// <param name="grants">
+/// The host's grants, sets expanded, which a permission ceiling that names a set reads. Optional: without them the
+/// options answer, which expand no set.
 /// </param>
 public sealed class ClaimsAuthorizer(
     ICurrentUser user,
@@ -41,9 +46,12 @@ public sealed class ClaimsAuthorizer(
     AuthorizationOptions options,
     ILogger<ClaimsAuthorizer> logger,
     IEnumerable<IGlobalAuthorizationRule>? globalRules = null,
-    IPermissionChecker? permissions = null
+    IPermissionChecker? permissions = null,
+    IPermissionGrants? grants = null
 ) : IAuthorizer {
-    private readonly IPermissionChecker _permissions = permissions ?? new ClaimsPermissionChecker(user, options);
+    // Cut to the caller's permission ceiling whichever checker was given (ADR-0237); the registered one already is.
+    private readonly IPermissionChecker _permissions = CeilingPermissionChecker.Over(
+        permissions ?? new ClaimsPermissionChecker(user, grants ?? options), user, grants ?? options);
 
     /// <inheritdoc />
     public async ValueTask<AppError?> AuthorizeAsync(
@@ -75,6 +83,14 @@ public sealed class ClaimsAuthorizer(
         }
 
         if (CheckDeclared(requirements) is { } declared) return declared;
+
+        // A caller cut to a permission ceiling passes only an operation a permission admits (ADR-0237): an operation
+        // guarded by authentication, a role, a claim, a policy or a resource alone cannot be cut to the ceiling. A call
+        // the application makes is its own decision, as for every requirement. The gate leaves this to here, because it
+        // does not see the member permissions.
+        if (requirements.Permissions.Count == 0 && requirements.MemberPermissions.Count == 0
+                                                 && !ApplicationCall.IsActive && PermissionCeiling.Applies(user))
+            return Forbidden("permission ceiling", requirements.HandlerType?.Name ?? "operation");
 
         // Member-scoped permissions read the request, so they are not part of the payload-independent gate.
         foreach (var memberPermission in requirements.MemberPermissions)

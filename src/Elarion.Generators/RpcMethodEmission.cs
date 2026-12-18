@@ -477,12 +477,13 @@ internal static class RpcMethodEmission {
     }
 
     /// <summary>
-    /// The client contract of an <c>[HttpEndpoint]</c> handler that is not on the operation wire (ADR-0219), or
-    /// <see langword="null"/> for one that is: a model with no transport, so nothing registers it, that carries the name
-    /// the handler has as an operation, its errors and its client metadata. Its declarations are verified like an
-    /// operation's, because the schema exports them too.
+    /// The contract of an <c>[HttpEndpoint]</c> handler: a model that nothing registers, carrying the name the handler has
+    /// as an operation, its errors and its client metadata. Its route documents the errors (ADR-0235), and for a handler
+    /// the operation wire does not serve it is also the client contract (ADR-0219). <see cref="Model.OnRpc"/> says whether
+    /// the operation wire serves the handler; the operation pass verifies such a handler's declarations, otherwise they
+    /// are verified here, because the schema exports them too.
     /// </summary>
-    public static Model? CreateEndpointContract(
+    public static Model CreateEndpointContract(
         INamedTypeSymbol type,
         Compilation compilation,
         INamedTypeSymbol requestType,
@@ -490,12 +491,11 @@ internal static class RpcMethodEmission {
         SymbolDisplayFormat fmt,
         Action<DiagnosticInfo>? report) {
         var isOperation = false;
+        var onRpc = false;
         foreach (var attribute in type.GetAttributes())
             if (attribute.AttributeClass?.ToDisplayString() == HandlerAttributeMetadataName) {
-                if (ReadTransports(attribute).OnRpc)
-                    return null;
-
                 isOperation = true;
+                onRpc |= ReadTransports(attribute).OnRpc;
             }
 
         // The manifest's operation pass already reports the declarations of a handler that is an operation elsewhere.
@@ -514,7 +514,7 @@ internal static class RpcMethodEmission {
             requestType.ToDisplayString(fmt),
             responseInner.ToDisplayString(fmt),
             null,
-            false,
+            onRpc,
             false,
             false,
             null,

@@ -177,7 +177,8 @@ function InvoicesTable() {
 }
 ```
 
-- **Paging.** `paging: "offset"` (the default) sends `page` and `size` and reads the `OffsetPage` envelope;
+- **Paging.** `paging: "offset"` (the default) sends `page` and `size` and reads the `OffsetPage` envelope, counting
+  its pages by the `size` the page reports;
   `"keyset"` sends `after`/`before` and reads the cursors of `Page`; `"none"` takes the whole result as one page,
   with `rows: (result) => result.invoices` when the rows are not in `items`. A page size stays within the
   method's `size` limits.

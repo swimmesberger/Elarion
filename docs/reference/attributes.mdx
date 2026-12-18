@@ -196,7 +196,7 @@ The operation name is **optional**: `[Handler]` alone is valid. When omitted, th
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | `string?` (ctor) → `Name` | optional | The operation name, e.g. `"clients.create"`. When omitted, inferred by convention as `{module}.{operation}`. |
-| `Transports` | `HandlerTransports` (init, `[Flags]`) | `All` (`Rpc \| Mcp \| Connection`) | Which dispatcher transports expose the handler. |
+| `Transports` | `HandlerTransports` (init, `[Flags]`) | `All` (`Rpc \| Mcp \| Connection \| Agent`) | Which dispatcher transports may expose the handler. MCP and agents serve an operation only when the host's or the agent's tool selection chooses it ([Choosing the tools](/docs/capabilities/transports/mcp#choosing-the-tools)). |
 | `Scope` | `ServiceScope` (init) | `Scoped` | The handler's registration lifetime — the same vocabulary and semantics as `[Service(Scope = …)]`. `Singleton` removes scope participation from dispatch (the low-allocation choice, ADR-0066) and is compile-time verified: every constructor dependency must be provably singleton (`ELSG011`/`ELSG012`) and the pipeline must not attach scope-dependent features (`ELSG013`). |
 
 **`HandlerTransports`:** `Rpc` (= 1, the [operation wire](/docs/capabilities/transports/operations); a query is served under `QUERY` as well as `POST`), `Mcp` (= 2), `Connection` (= 4, bidirectional connection dispatch), `All` (= `Rpc \| Mcp \| Connection`).
@@ -326,6 +326,21 @@ See [MCP](/docs/capabilities/transports/mcp).
 | `MaxBytes` | `long` | required | The largest accepted body in bytes. Anything but a positive number is `ELHTTP010`. |
 
 See [The largest request body](/docs/capabilities/transports/http-endpoints#the-largest-request-body).
+
+### `[HttpApi]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** class (an `[AppModule]` class or an `[HttpEndpoint]` handler)
+- **Triggers:** puts the handler's `[HttpEndpoint]` routes, or those of every handler of the module, into the HTTP API of
+  that name: `app.MapElarionHttpApi(name, prefix)` maps them and `app.MapElarion()` does not, and
+  `Elarion.AspNetCore.OpenApi` describes them in a document of their own (ADR-0233). On a handler it wins over its
+  module's. At most one per class, not inherited. A name with another character than a letter, a digit, `-`, `_` or
+  `.` is `ELHTTP012`; on another class it is `ELHTTP013`.
+
+| Constructor | Parameters | Effect |
+| --- | --- | --- |
+| `HttpApiAttribute(string name)` | `name` (required) | Puts the routes into the HTTP API `name`. |
+
+See [HTTP APIs](/docs/capabilities/transports/http-endpoints#http-apis).
 
 ### `[HttpEndpoint]`
 

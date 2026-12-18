@@ -7,8 +7,11 @@
 var builder = WebApplication.CreateSlimBuilder(args);
 
 // The composition entry (ADR-0152). No database: UseInMemory() registers the in-memory stand-ins of the framework stores.
-// It composes both modules: their handlers, their stores, and their JSON metadata, the shared class once.
-builder.AddElarion(elarion => elarion.UseInMemory());
+// It composes both modules: their handlers, their stores, and their JSON metadata, the shared class once. The operations
+// of both are MCP tools at /mcp, because the host chooses them (ADR-0234).
+builder.AddElarion(elarion => elarion
+    .UseInMemory()
+    .UseMcp(mcp => mcp.Module("Pages").Module("Comments")));
 
 var app = builder.Build();
 

@@ -8,7 +8,10 @@ namespace Elarion.AppPasswords;
 public interface IAppPasswordStore {
     /// <summary>
     /// Adds <paramref name="record"/> unless its user already holds <paramref name="maxPerUser"/> app passwords. The
-    /// check and the insert are one atomic step, so concurrent creations on several nodes cannot pass the cap.
+    /// check and the insert are one atomic step, so concurrent creations on several nodes cannot pass the cap. The user's
+    /// app passwords that expired at or before the record's <see cref="AppPasswordRecord.CreatedAt"/> are removed first,
+    /// in the same step, so they do not count (spec 0081, FR-005); a store that keeps them counts them, which refuses
+    /// sooner, never later.
     /// </summary>
     /// <returns><see langword="true"/> when added; <see langword="false"/> when the cap was reached.</returns>
     ValueTask<bool> TryAddAsync(AppPasswordRecord record, int maxPerUser, CancellationToken cancellationToken = default);
