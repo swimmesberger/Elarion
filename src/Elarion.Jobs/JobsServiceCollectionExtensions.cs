@@ -1,8 +1,10 @@
 using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Substitution;
 using Elarion.Jobs;
 using Elarion.Jobs.Migrations;
+using Elarion.Jobs.Migrations.Catalog;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
 using Microsoft.Extensions.Configuration;
@@ -70,6 +72,16 @@ public static class JobsServiceCollectionExtensions {
             services.AddCodeMigration<JobsTableMigration>();
             services.AddCodeMigration<JobSchedulesMigration>();
             services.AddCodeMigration<JobOnceMigration>();
+        }
+
+        // Spec 0070, FR-009: a host that keeps a store per tenant (its loop across stores is registered by now, as the
+        // composition registers tenancy first) keeps the jobs of the whole application in the catalog, with tables of
+        // their own. A host with one database registers nothing more.
+        if (services.Any(static d => d.ServiceType == typeof(IStoreLoop))
+            && services.All(static d => d.ServiceType != typeof(JobsOwnStoreTables))) {
+            services.AddSingleton<JobsOwnStoreTables>();
+            StoreDatabase.AddStream(services, JobsCatalogMigrations.Stream);
+            services.AddCodeMigration<JobsCatalogTablesMigration>();
         }
 
         // Read once: whether this node runs jobs is decided when the host starts.

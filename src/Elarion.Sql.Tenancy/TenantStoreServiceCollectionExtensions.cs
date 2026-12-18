@@ -95,6 +95,7 @@ public static class TenantStoreServiceCollectionExtensions {
                 sp.GetRequiredService<TenantDirectory>(),
                 sp.GetRequiredService<TenantDataSources>(),
                 sp.GetRequiredService<TenantPlan>(),
+                sp.GetRequiredService<ISqlCatalogDatabase>(),
                 sp.GetService<ISqlSessionRoles>()));
             services.AddElarionSqlCatalogDatabase(sp => sp.GetRequiredService<DbDataSource>());
             // The framework's background workers run their work in every tenant store this node serves (ADR-0164). An

@@ -646,7 +646,7 @@ public abstract class ScheduleStoreTests(IJobStoreFixture fixture) : JobStoreTes
 
     private static async Task<ScheduleRead> RowAsync(JobTestHost host, string name = Name) {
         await using var scope = host.CreateScope();
-        var rows = await ScheduleRows.ReadAllAsync(scope.Session, Ct);
+        var rows = await ScheduleRows.ReadAllAsync(scope.Session, JobTables.Default, Ct);
         return rows[name];
     }
 

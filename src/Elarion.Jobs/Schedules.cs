@@ -191,17 +191,26 @@ internal sealed record ScheduleDecision(
 
 /// <summary>The statements on <c>elarion_job_schedules</c>, written once for PostgreSQL and SQLite.</summary>
 internal static class ScheduleRows {
-    private static readonly SqlStatement Select = SqlStatement.Verbatim(
-        """
-        SELECT s.name, s.handled_until, s.last_job_id, s.paused_on_utc, s.pause_note, s.renamed_to,
-               j.state AS last_state, j.job_key AS last_job_key, j.failures AS last_failures
-        FROM elarion_job_schedules s LEFT JOIN elarion_jobs j ON j.id = s.last_job_id
-        """);
+    private static readonly SqlStatement SelectDefault = SelectOf(JobTables.Default);
+    private static readonly SqlStatement SelectOwn = SelectOf(JobTables.Own);
+
+    private static SqlStatement SelectOf(JobTables tables) {
+        return new SqlStatement(
+            $"""
+             SELECT s.name, s.handled_until, s.last_job_id, s.paused_on_utc, s.pause_note, s.renamed_to,
+                    j.state AS last_state, j.job_key AS last_job_key, j.failures AS last_failures
+             FROM {tables.Schedules} s LEFT JOIN {tables.Jobs} j ON j.id = s.last_job_id
+             """);
+    }
+
+    private static SqlStatement Select(JobTables tables) {
+        return tables.IsDefault ? SelectDefault : SelectOwn;
+    }
 
     /// <summary>Every row, outside a write transaction: the read of a poll in which a time may be due.</summary>
     public static async Task<Dictionary<string, ScheduleRead>> ReadAllAsync(ISqlStatementSession session,
-        CancellationToken ct) {
-        var rows = await session.QueryAsync<ScheduleRead>($"{Select}", ct).ConfigureAwait(false);
+        JobTables tables, CancellationToken ct) {
+        var rows = await session.QueryAsync<ScheduleRead>($"{Select(tables)}", ct).ConfigureAwait(false);
         return rows.ToDictionary(static row => row.Name, StringComparer.Ordinal);
     }
 
@@ -217,20 +226,20 @@ internal static class ScheduleRows {
     /// claim's lock timeout) and one that is, is seen.
     /// </summary>
     public static async Task<Dictionary<string, ScheduleRead>> ReadForAsync(ISqlStatementSession session,
-        StoreProvider provider, IReadOnlyCollection<string> names, bool lockRows, CancellationToken ct) {
+        StoreProvider provider, JobTables tables, IReadOnlyCollection<string> names, bool lockRows, CancellationToken ct) {
         var forUpdate = lockRows && provider == StoreProvider.PostgreSql
             ? SqlStatement.Verbatim(" FOR UPDATE OF s")
             : SqlStatement.Empty;
         var rows = await session.QueryAsync<ScheduleRead>(
                 $"""
                  WITH RECURSIVE chain (name, hops) AS (
-                     SELECT f.name, 0 FROM elarion_job_schedules f WHERE f.name IN {names}
+                     SELECT f.name, 0 FROM {tables.Schedules} f WHERE f.name IN {names}
                      UNION ALL
                      SELECT f.renamed_to, c.hops + 1
-                     FROM chain c JOIN elarion_job_schedules f ON f.name = c.name
+                     FROM chain c JOIN {tables.Schedules} f ON f.name = c.name
                      WHERE f.renamed_to IS NOT NULL AND c.hops < {ForwardingHops}
                  )
-                 {Select}
+                 {Select(tables)}
                  WHERE s.name IN (SELECT name FROM chain){forUpdate}
                  """,
                 ct)
@@ -239,14 +248,15 @@ internal static class ScheduleRows {
     }
 
     /// <summary>Makes the change <paramref name="decision"/> needs; <see langword="false"/> when another writer got there first.</summary>
-    public static async Task<bool> ChangeAsync(ISqlStatementSession session, ScheduleDecision decision, CancellationToken ct) {
+    public static async Task<bool> ChangeAsync(ISqlStatementSession session, JobTables tables, ScheduleDecision decision,
+        CancellationToken ct) {
         var row = decision.Row;
         switch (decision.Change) {
             case ScheduleRowChange.Insert:
             case ScheduleRowChange.Rename:
                 var inserted = await session.ExecuteAsync(
                         $"""
-                         INSERT INTO elarion_job_schedules (name, handled_until, last_job_id, paused_on_utc, pause_note,
+                         INSERT INTO {tables.Schedules} (name, handled_until, last_job_id, paused_on_utc, pause_note,
                                                             renamed_to)
                          VALUES ({row.Name}, {row.HandledUntil}, {row.LastJobId}, {row.PausedOnUtc}, {row.PauseNote}, NULL)
                          ON CONFLICT (name) DO NOTHING
@@ -259,13 +269,13 @@ internal static class ScheduleRows {
                 // deployment that is rolled back keeps its schedule (FR-038).
                 if (decision.Change == ScheduleRowChange.Rename)
                     await session.ExecuteAsync(
-                            $"UPDATE elarion_job_schedules SET renamed_to = {row.Name} WHERE name = {decision.Former}", ct)
+                            $"UPDATE {tables.Schedules} SET renamed_to = {row.Name} WHERE name = {decision.Former}", ct)
                         .ConfigureAwait(false);
                 return true;
             case ScheduleRowChange.Reset:
                 return await session.ExecuteAsync(
                            $"""
-                            UPDATE elarion_job_schedules
+                            UPDATE {tables.Schedules}
                             SET handled_until = {row.HandledUntil}, last_job_id = NULL, paused_on_utc = NULL,
                                 pause_note = NULL, renamed_to = NULL
                             WHERE name = {row.Name} AND renamed_to = {decision.Former}
@@ -278,12 +288,12 @@ internal static class ScheduleRows {
     }
 
     /// <summary>Sets the time up to which the row's times are handled, and the job it enqueued when it did.</summary>
-    public static Task<int> HandledAsync(ISqlStatementSession session, string name, DateTimeOffset now, Guid? lastJobId,
-        CancellationToken ct) {
+    public static Task<int> HandledAsync(ISqlStatementSession session, JobTables tables, string name, DateTimeOffset now,
+        Guid? lastJobId, CancellationToken ct) {
         return lastJobId is { } id
             ? session.ExecuteAsync(
-                $"UPDATE elarion_job_schedules SET handled_until = {now}, last_job_id = {id} WHERE name = {name}", ct)
-            : session.ExecuteAsync($"UPDATE elarion_job_schedules SET handled_until = {now} WHERE name = {name}", ct);
+                $"UPDATE {tables.Schedules} SET handled_until = {now}, last_job_id = {id} WHERE name = {name}", ct)
+            : session.ExecuteAsync($"UPDATE {tables.Schedules} SET handled_until = {now} WHERE name = {name}", ct);
     }
 }
 
@@ -376,7 +386,8 @@ internal static class ScheduleStep {
 
     /// <summary>Handles the times of <paramref name="schedules"/> that are due by <paramref name="now"/>.</summary>
     public static async Task<ScheduleStepResult> RunAsync(
-        ISqlTransaction tx, StoreProvider provider, string storeKey, IReadOnlyList<ResolvedJobSchedule> schedules,
+        ISqlTransaction tx, StoreProvider provider, JobTables tables, string storeKey,
+        IReadOnlyList<ResolvedJobSchedule> schedules,
         Func<string, bool> knows, JsonSerializerOptions json, DateTimeOffset now, JobStoreWorker.MoveWaits? waits,
         CancellationToken ct) {
         var result = new ScheduleStepResult();
@@ -389,10 +400,11 @@ internal static class ScheduleStep {
 
             try {
                 IReadOnlyCollection<string> names = [schedule.Job.Name, .. schedule.Job.Aliases];
-                var rows = await ScheduleRows.ReadForAsync(tx, provider, names, lockRows: true, ct).ConfigureAwait(false);
+                var rows = await ScheduleRows.ReadForAsync(tx, provider, tables, names, lockRows: true, ct)
+                    .ConfigureAwait(false);
                 var decision = ScheduleDecision.Decide(schedule, rows, knows, now);
                 if (decision.Writes) {
-                    var written = await ApplyAsync(tx, decision, tenant, json, now, ct).ConfigureAwait(false);
+                    var written = await ApplyAsync(tx, tables, decision, tenant, json, now, ct).ConfigureAwait(false);
                     if (written is { } row) {
                         result.Rows.Add(row);
                         if (decision.Change == ScheduleRowChange.Rename) result.Rows.Add(rows[decision.Former!] with {
@@ -435,25 +447,25 @@ internal static class ScheduleStep {
     }
 
     // The row as written, or null when another writer changed it first: the next claim decides again.
-    private static async Task<ScheduleRead?> ApplyAsync(ISqlTransaction tx, ScheduleDecision decision, string? tenant,
-        JsonSerializerOptions json, DateTimeOffset now, CancellationToken ct) {
-        if (!await ScheduleRows.ChangeAsync(tx, decision, ct).ConfigureAwait(false)) return null;
+    private static async Task<ScheduleRead?> ApplyAsync(ISqlTransaction tx, JobTables tables, ScheduleDecision decision,
+        string? tenant, JsonSerializerOptions json, DateTimeOffset now, CancellationToken ct) {
+        if (!await ScheduleRows.ChangeAsync(tx, tables, decision, ct).ConfigureAwait(false)) return null;
 
         var row = decision.Row;
         switch (decision.Action) {
             case ScheduleAction.Move:
-                await ScheduleRows.HandledAsync(tx, row.Name, now, null, ct).ConfigureAwait(false);
+                await ScheduleRows.HandledAsync(tx, tables, row.Name, now, null, ct).ConfigureAwait(false);
                 return row with { HandledUntil = now };
             case ScheduleAction.Cover:
                 var covered = await tx.ExecuteAsync(
                         $"""
-                         UPDATE {JobRow.Table} SET planned_for = {decision.PlannedFor}
+                         UPDATE {tables.Jobs} SET planned_for = {decision.PlannedFor}
                          WHERE id = {row.LastJobId} AND state = {JobStates.Waiting}
                          """,
                         ct)
                     .ConfigureAwait(false);
                 if (covered == 1) {
-                    await ScheduleRows.HandledAsync(tx, row.Name, now, null, ct).ConfigureAwait(false);
+                    await ScheduleRows.HandledAsync(tx, tables, row.Name, now, null, ct).ConfigureAwait(false);
                     return row with { HandledUntil = now };
                 }
 
@@ -462,7 +474,7 @@ internal static class ScheduleStep {
             case ScheduleAction.Overtake:
                 await tx.ExecuteAsync(
                         $"""
-                         UPDATE {JobRow.Table}
+                         UPDATE {tables.Jobs}
                          SET state = {JobStates.Failed}, ended_on_utc = {now}, error = {Overtaken}
                          WHERE id = {row.LastJobId} AND state = {JobStates.Waiting}
                          """,
@@ -478,17 +490,18 @@ internal static class ScheduleStep {
         var job = decision.Schedule.Job;
         var command = decision.Schedule.Schedule.CreateCommand();
         var jobRow = SqlJobs.NewRow(job, command, json, now, now, null, tenant, decision.PlannedFor, row.Name);
-        var enqueued = await SqlJobs.EnqueueInTransactionAsync(tx, jobRow, job, command, json, ct).ConfigureAwait(false);
+        var enqueued = await SqlJobs.EnqueueInTransactionAsync(tx, tables, jobRow, job, command, json, ct)
+            .ConfigureAwait(false);
         // A rule kept, replaced or merged into a waiting job: that job now is the schedule's run.
         if (enqueued.Outcome != EnqueueOutcome.Created)
             await tx.ExecuteAsync(
                     $"""
-                     UPDATE {JobRow.Table} SET planned_for = {decision.PlannedFor}, schedule_name = {row.Name}
+                     UPDATE {tables.Jobs} SET planned_for = {decision.PlannedFor}, schedule_name = {row.Name}
                      WHERE id = {enqueued.Id}
                      """,
                     ct)
                 .ConfigureAwait(false);
-        await ScheduleRows.HandledAsync(tx, row.Name, now, enqueued.Id, ct).ConfigureAwait(false);
+        await ScheduleRows.HandledAsync(tx, tables, row.Name, now, enqueued.Id, ct).ConfigureAwait(false);
         return row with {
             HandledUntil = now, LastJobId = enqueued.Id, LastState = JobStates.Waiting, LastJobKey = jobRow.JobKey,
             LastFailures = 0
@@ -532,10 +545,16 @@ internal sealed class EmptyVariables : IVariableSource {
 /// store the scope is in, by the job's current or former name.
 /// </summary>
 /// <remarks>
+/// <para>
+/// Where the host keeps stores apart, a scope with a label answers for the schedules of the jobs kept in its store, and a
+/// scope without one for those of the application's own store (spec 0070, FR-006), in a scope on that store.
+/// </para>
+/// <para>
 /// A change runs in the caller's transaction, or in one of its own, and reads the schedule's rows locked, as the claim's
 /// step does, so a pause and a claim that handles the same time follow each other. A row a schedule never had is created
 /// first, as the step would create it. A pause leaves a job that already waits alone: it runs; cancel it with
 /// <see cref="IJobs.CancelAsync"/>.
+/// </para>
 /// </remarks>
 internal sealed class SqlSchedules(
     ISqlSession session,
@@ -549,9 +568,11 @@ internal sealed class SqlSchedules(
 
     /// <inheritdoc />
     public async ValueTask<IReadOnlyList<ScheduleInfo>> ListAsync(CancellationToken ct = default) {
-        var rows = await ScheduleRows.ReadAllAsync(session, ct).ConfigureAwait(false);
+        await using var store = Open();
+        var rows = await ScheduleRows.ReadAllAsync(store.Session, store.Tables, ct).ConfigureAwait(false);
         var now = time.GetUtcNow();
-        return [.. catalog.All.Where(static job => job.Schedule is not null).OrderBy(static job => job.Name, StringComparer.Ordinal)
+        return [.. catalog.All.Where(job => job.Schedule is not null && Belongs(job))
+            .OrderBy(static job => job.Name, StringComparer.Ordinal)
             .Select(job => Info(job, rows, now))];
     }
 
@@ -559,8 +580,10 @@ internal sealed class SqlSchedules(
     public async ValueTask<ScheduleInfo?> GetAsync(string name, CancellationToken ct = default) {
         if (Scheduled(name) is not { } job) return null;
 
-        var provider = await JobStatements.ProviderOfAsync(session, ct).ConfigureAwait(false);
-        var rows = await ScheduleRows.ReadForAsync(session, provider, Names(job), lockRows: false, ct).ConfigureAwait(false);
+        await using var store = Open();
+        var provider = await JobStatements.ProviderOfAsync(store.Session, ct).ConfigureAwait(false);
+        var rows = await ScheduleRows.ReadForAsync(store.Session, provider, store.Tables, Names(job), lockRows: false, ct)
+            .ConfigureAwait(false);
         return Info(job, rows, time.GetUtcNow());
     }
 
@@ -569,9 +592,10 @@ internal sealed class SqlSchedules(
         if (Scheduled(name) is not { } job) return false;
 
         var now = time.GetUtcNow();
-        await ChangeAsync(job, (on, row) => on.ExecuteAsync(
+        await using var store = Open();
+        await ChangeAsync(store, job, (on, row) => on.ExecuteAsync(
             $"""
-             UPDATE elarion_job_schedules SET paused_on_utc = {now}, pause_note = {note}
+             UPDATE {store.Tables.Schedules} SET paused_on_utc = {now}, pause_note = {note}
              WHERE name = {row.Name} AND renamed_to IS NULL
              """,
             ct), ct).ConfigureAwait(false);
@@ -584,9 +608,10 @@ internal sealed class SqlSchedules(
 
         var now = time.GetUtcNow();
         // The times that passed while it was paused are handled: a resume runs the next time, not one of the past (FR-019).
-        await ChangeAsync(job, (on, row) => on.ExecuteAsync(
+        await using var store = Open();
+        await ChangeAsync(store, job, (on, row) => on.ExecuteAsync(
             $"""
-             UPDATE elarion_job_schedules
+             UPDATE {store.Tables.Schedules}
              SET paused_on_utc = NULL, pause_note = NULL, handled_until = {(row.HandledUntil > now ? row.HandledUntil : now)}
              WHERE name = {row.Name} AND renamed_to IS NULL
              """,
@@ -600,31 +625,43 @@ internal sealed class SqlSchedules(
 
         var now = time.GetUtcNow();
         EnqueuedJob? enqueued = null;
-        await ChangeAsync(job, async (on, row) => {
+        await using var store = Open();
+        await ChangeAsync(store, job, async (on, row) => {
             var command = job.Schedule!.CreateCommand();
-            var jobRow = SqlJobs.NewRow(job, command, json.Options, now, now, EnqueuedBy(), StoreTenant(), null, row.Name);
-            enqueued = await SqlJobs.EnqueueInTransactionAsync(on, jobRow, job, command, json.Options, ct)
+            var jobRow = SqlJobs.NewRow(job, command, json.Options, now, now, EnqueuedBy(),
+                job.OwnStore ? null : StoreTenant(), null, row.Name);
+            enqueued = await SqlJobs.EnqueueInTransactionAsync(on, store.Tables, jobRow, job, command, json.Options, ct)
                 .ConfigureAwait(false);
             if (enqueued.Outcome != EnqueueOutcome.Created)
                 await on.ExecuteAsync(
-                        $"UPDATE {JobRow.Table} SET schedule_name = {row.Name} WHERE id = {enqueued.Id}", ct)
+                        $"UPDATE {store.Tables.Jobs} SET schedule_name = {row.Name} WHERE id = {enqueued.Id}", ct)
                     .ConfigureAwait(false);
             // The run is the schedule's last: a time that comes due while it waits is covered by it (FR-014).
             return await on.ExecuteAsync(
                     $"""
-                     UPDATE elarion_job_schedules SET last_job_id = {enqueued.Id}
+                     UPDATE {store.Tables.Schedules} SET last_job_id = {enqueued.Id}
                      WHERE name = {row.Name} AND renamed_to IS NULL
                      """,
                     ct)
                 .ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
-        SqlJobs.EnqueuedAfterCommit(session, services, job.Queue, now);
+        SqlJobs.EnqueuedAfterCommit(store.Session, store.Services, store.Key, job.Queue, now);
         return enqueued;
     }
 
+    // A schedule of a job kept in another store does not exist for this scope (spec 0070, FR-006).
     private JobDescriptor? Scheduled(string name) {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        return catalog.TryGetByName(name, out var job) && job.Schedule is not null ? job : null;
+        return catalog.TryGetByName(name, out var job) && job.Schedule is not null && Belongs(job) ? job : null;
+    }
+
+    private bool Belongs(JobDescriptor job) {
+        return JobStores.BelongsIn(job, JobStores.ReadsOwnStore(services), services.GetService(typeof(IStoreLoop)) is not null);
+    }
+
+    // The store the scope's calls work on: its own, or the application's own in a scope without a label.
+    private JobStoreCall Open() {
+        return JobStores.Open(services, session, database, JobStores.ReadsOwnStore(services));
     }
 
     private static IReadOnlyCollection<string> Names(JobDescriptor job) {
@@ -671,24 +708,25 @@ internal sealed class SqlSchedules(
 
     // Reads the schedule's rows locked, makes the change its row needs, and writes; a writer that got there first sends it
     // round again.
-    private async Task ChangeAsync(JobDescriptor job, Func<ISqlStatementSession, ScheduleRead, Task<int>> write,
-        CancellationToken ct) {
+    private async Task ChangeAsync(JobStoreCall store, JobDescriptor job,
+        Func<ISqlStatementSession, ScheduleRead, Task<int>> write, CancellationToken ct) {
         var resolved = ResolvedJobSchedule.Resolve(job, Variables);
-        var provider = await JobStatements.ProviderOfAsync(session, ct).ConfigureAwait(false);
-        if (session.CurrentTransaction is not null) {
-            await RoundsAsync(session).ConfigureAwait(false);
+        var provider = await JobStatements.ProviderOfAsync(store.Session, ct).ConfigureAwait(false);
+        if (store.Session.CurrentTransaction is not null) {
+            await RoundsAsync(store.Session).ConfigureAwait(false);
             return;
         }
 
-        await using var transaction = await database.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await store.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
         await RoundsAsync(transaction).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
 
         async Task RoundsAsync(ISqlStatementSession on) {
             for (var round = 0; round < Rounds; round++) {
-                var rows = await ScheduleRows.ReadForAsync(on, provider, Names(job), lockRows: true, ct).ConfigureAwait(false);
+                var rows = await ScheduleRows.ReadForAsync(on, provider, store.Tables, Names(job), lockRows: true, ct)
+                    .ConfigureAwait(false);
                 var decision = ScheduleDecision.Decide(resolved, rows, Knows, time.GetUtcNow());
-                if (!await ScheduleRows.ChangeAsync(on, decision, ct).ConfigureAwait(false)) continue;
+                if (!await ScheduleRows.ChangeAsync(on, store.Tables, decision, ct).ConfigureAwait(false)) continue;
 
                 if (await write(on, decision.Row).ConfigureAwait(false) > 0) return;
             }

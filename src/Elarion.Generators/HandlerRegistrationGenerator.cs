@@ -153,6 +153,13 @@ public sealed partial class HandlerRegistrationGenerator : IIncrementalGenerator
                 static (node, _) => node is TypeDeclarationSyntax,
                 static (ctx, _) => CheckScheduleSite(ctx))
             .WithTrackingName("ScheduleSites"));
+        // [AcrossTenants] on a class that is no handler (ELTEN002); on a handler the discovery reads it.
+        ReportJobSites(context, context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                AcrossTenantsAttributeMetadataName,
+                static (node, _) => node is TypeDeclarationSyntax,
+                static (ctx, _) => CheckAcrossTenantsSite(ctx))
+            .WithTrackingName("AcrossTenantsSites"));
 
         context.RegisterSourceOutput(
             handlerProvider.WithTrackingName("IdempotentOperationCheck"),

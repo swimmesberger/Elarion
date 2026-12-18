@@ -54,6 +54,14 @@ public sealed record JobDescriptor {
     public bool RunsInTransaction { get; init; }
 
     /// <summary>
+    /// Whether the job belongs to the application's own store and runs without a context: it is stored without a label
+    /// and runs in none, whoever enqueued it. Where the host keeps stores apart, it is kept in the application's own store
+    /// with its schedule, and an enqueue of it in another store's open transaction is refused. Set by the build from an
+    /// attribute beside <see cref="JobAttribute"/>; <see langword="false"/> for every other job.
+    /// </summary>
+    public bool OwnStore { get; init; }
+
+    /// <summary>
     /// The key of a command (<c>scope:value</c>, or the scope alone for a constant key), from its
     /// <see cref="JobKeyAttribute"/>; <see langword="null"/> when the job declares none.
     /// </summary>

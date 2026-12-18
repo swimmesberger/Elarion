@@ -106,9 +106,10 @@ builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 builder.Services.AddElarionMigrations();
 ```
 
-The two tables, `elarion_jobs` and `elarion_job_workers`, are a migration stream of their own (`Elarion.Jobs`), which
+The job store's tables, `elarion_jobs` and those beside it, are a migration stream of their own (`Elarion.Jobs`), which
 the host's [migration plan](/docs/capabilities/migrations) applies. Jobs work with and without Entity Framework Core,
-and under a [store per tenant](/docs/capabilities/tenant-stores).
+and under a [store per tenant](/docs/capabilities/tenant-stores), where every tenant's store has the tables and the
+tenant catalog has a set of its own for [jobs across tenants](#jobs-across-tenants).
 
 A host that composes a job without `Elarion.Jobs`, or without a SQL database, refuses to start and names the job.
 
@@ -265,6 +266,54 @@ public sealed class Capture(IJobContext job, IPaymentProvider provider) : IHandl
   `[NoTransaction]`. The worker logs a warning when a job holds the command transaction for longer than 30 seconds.
   On SQLite a transactional job blocks every other write until it ends.
 </Callout>
+
+## Jobs across tenants
+
+A job belongs to the [tenant](/docs/capabilities/multi-tenancy) it was enqueued in and runs inside it. Work of the
+whole application, such as a report over all tenants, says so with `[AcrossTenants]`:
+
+```csharp
+[Job("reports.usage")]
+[AcrossTenants]
+[NoTransaction]
+[Schedule(Cron = "0 3 * * *")]
+public sealed class UsageReport(ISqlSession sql) : IHandler<UsageReport.Command> { … }
+```
+
+- **It runs once and in no tenant**, whatever tenant enqueued it. A scheduled one runs once per occurrence for the
+  whole application.
+- **It has no transaction.** The handler declares `[NoTransaction]`, so the job runs
+  [at least once](#how-a-job-runs). `[AcrossTenants]` on a handler without `[Job]`, or on one that runs in a
+  transaction, is the build error `ELTEN002`.
+
+On a host with one database nothing else changes: the job is stored without a tenant, in the same tables. Under a
+[store per tenant](/docs/capabilities/tenant-stores) it differs from every other job in where it lives:
+
+| | A job | A job across tenants |
+| --- | --- | --- |
+| Kept in | the store of the tenant that enqueued it | the tenant catalog |
+| Its schedule runs | once in each tenant's store | once |
+| A suspended tenant | stops that tenant's jobs | changes nothing |
+| The handler's SQL session | the tenant's store | the tenant catalog |
+
+- **A tenant's data.** The session of such a job stays on the catalog, also when the code enters a tenant with
+  `ITenantContext.Scope`. It reaches a tenant's data through
+  [`ITenantLoop`](/docs/capabilities/tenant-stores#6-work-across-tenants), which works inside it.
+- **Enqueueing.** The catalog is another database than a tenant's store, so the job cannot commit with a tenant's
+  unit of work. An enqueue inside one throws and names the job; enqueue it from a `[NoTransaction]` handler or after
+  the commit. Outside a unit of work the enqueue commits by itself.
+- **Reading and control follow the caller.** `IJobs` and `ISchedules` answer, in a tenant, for that tenant's jobs and
+  schedules, and in no tenant for the jobs across tenants. A tenant's request that reads or cancels a job across
+  tenants by its id finds nothing.
+- **Keys and limits.** A [key](#one-job-per-key) excludes only jobs kept in the same store. The limits of a node count
+  the runs of every store.
+
+The catalog's tables are the migration stream `Elarion.Jobs.Catalog`, which the migration plan applies with the
+others. A host that calls `AddElarionJobs` itself calls it after the tenant stores are registered; otherwise the
+worker refuses to start, and an enqueue of a job across tenants throws, both naming the order.
+
+On an [instance per tenant](/docs/capabilities/tenant-stores#an-instance-per-tenant) every scope is inside the one
+tenant, so a job across tenants runs once per instance, inside that tenant.
 
 ## One job per key
 
@@ -475,7 +524,8 @@ Cancelling and retrying inside a unit of work take effect when it commits.
 
 **Tenants.** A job belongs to the tenant it was enqueued in. Called in a tenant, the three calls find only that
 tenant's jobs: a job of another tenant, or of none, answers as an id that does not exist (`null`, `NotFound`), also
-when all tenants share one database. Called in no tenant or in the system scope, they find every job of the store.
+when all tenants share one database. Called in no tenant or in the system scope, they find every job of the store;
+under a store per tenant that store is the tenant catalog, which keeps the [jobs across tenants](#jobs-across-tenants).
 
 Ended jobs are deleted after a retention period: seven days for succeeded, cancelled and superseded jobs, ninety days
 for failed and interrupted ones.

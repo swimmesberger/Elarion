@@ -22,8 +22,11 @@ internal sealed class JobTestSupport(IServiceProvider services) : IJobTestSuppor
         var descriptor = scope.GetRequiredService<JobCatalog>().For(commandType);
         var json = scope.GetRequiredService<IElarionJsonSerialization>().Options;
         IReadOnlyCollection<string> names = [descriptor.Name, .. descriptor.Aliases];
-        var rows = await scope.GetRequiredService<ISqlSession>().QueryAsync<JobRow>(
-                $"SELECT {JobStatements.Columns} FROM {JobRow.Table} WHERE name IN {names} ORDER BY enqueued_on_utc, id",
+        // The scope's store, as IJobs reads: where the host keeps stores apart, one in no tenant reads the application's own.
+        await using var store = JobStores.Open(scope, scope.GetRequiredService<ISqlSession>(),
+            scope.GetRequiredService<ISqlDatabase>(), JobStores.ReadsOwnStore(scope));
+        var rows = await store.Session.QueryAsync<JobRow>(
+                $"SELECT {JobStatements.Columns} FROM {store.Tables.Jobs} WHERE name IN {names} ORDER BY enqueued_on_utc, id",
                 ct)
             .ConfigureAwait(false);
         var listings = new List<JobListing>(rows.Count);
@@ -78,6 +81,7 @@ internal sealed class JobTestSupport(IServiceProvider services) : IJobTestSuppor
             services.GetService<ILogger<JobWorker>>() ?? NullLogger<JobWorker>.Instance,
             services.GetServices<ResiliencePolicyMetadataRegistration>(),
             services.GetService<IStoreLoop>(),
-            services.GetService<IVariableSource>());
+            services.GetService<IVariableSource>(),
+            ownStoreTables: services.GetService<JobsOwnStoreTables>());
     }
 }

@@ -100,6 +100,15 @@ minor releases may include breaking changes.
   turns it off. A node that runs jobs holds one more connection of the host's pool, to listen. A lost hint costs a
   polling interval and no job. SQLite keeps polling. The seam is `ISqlHints` in `Elarion.Sql`. See
   [Waking other nodes](https://elarion.wimmesberger.dev/docs/capabilities/jobs#waking-other-nodes).
+- **Jobs across tenants: work of the whole application runs once, in no tenant** (`Elarion.Abstractions`,
+  `Elarion.Jobs`, `Elarion.Sql.Tenancy`, `Elarion.Generators`, ADR-0224, spec 0070). `[AcrossTenants]` beside `[Job]`
+  on a `[NoTransaction]` handler makes the job run once and in no tenant, whatever tenant enqueued it; anything else
+  is the build error `ELTEN002`. On a host with one database the job is stored without a tenant. Under a store per
+  tenant the job and its schedule are kept in the tenant catalog (migration stream `Elarion.Jobs.Catalog`, applied by
+  the migration plan), so it runs once for the application and does not depend on the state of any tenant, and
+  `ITenantLoop` works inside it. There, an enqueue of such a job inside a tenant's open unit of work throws, and
+  `IJobs` and `ISchedules` answer in a tenant for that tenant's jobs and in no tenant for the jobs across tenants.
+  See [Jobs across tenants](https://elarion.wimmesberger.dev/docs/capabilities/jobs#jobs-across-tenants).
 - **A sealed audit trail: a change to the audit table shows** (`Elarion.Auditing.PostgreSql`, `Elarion.Abstractions`,
   ADR-0229, spec 0072). `AddElarionAuditSealing(seals => seals.SignWith(keyId, key))` starts a worker that gathers the
   records written since the last seal into an audit seal, every minute by default: the count and a SHA-256 digest of

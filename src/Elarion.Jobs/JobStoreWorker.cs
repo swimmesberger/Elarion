@@ -26,7 +26,8 @@ namespace Elarion.Jobs;
 /// than the lease keeps a healthy worker from renewing, and one step would take its live jobs.
 /// </para>
 /// </remarks>
-internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, StoreProvider provider) {
+internal sealed class JobStoreWorker(
+    string key, IServiceScopeFactory scopes, StoreProvider provider, JobTables? tables = null) {
     private long _lastRenewed = Stopwatch.GetTimestamp();
     private volatile bool _renewalFailed;
     private DateTimeOffset _lastUnknownCheck = DateTimeOffset.MinValue;
@@ -39,6 +40,9 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
     public IServiceScopeFactory Scopes { get; } = scopes;
 
     public StoreProvider Provider { get; } = provider;
+
+    /// <summary>The store's tables: the application's own store has names of its own (spec 0070).</summary>
+    public JobTables Tables { get; } = tables ?? JobTables.Default;
 
     /// <summary>The worker's id in this store; a new one after the worker was given up.</summary>
     public Guid WorkerId { get; private set; }
@@ -91,7 +95,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
     public async Task<Dictionary<string, ScheduleRead>> ReadSchedulesAsync(CancellationToken ct) {
         Interlocked.Increment(ref _scheduleReads);
         await using var scope = Scopes.CreateAsyncScope();
-        var rows = await Jobs.ScheduleRows.ReadAllAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), ct)
+        var rows = await Jobs.ScheduleRows.ReadAllAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), Tables, ct)
             .ConfigureAwait(false);
         ScheduleRows = rows;
         return rows;
@@ -149,7 +153,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         var node = $"{Environment.MachineName}/{Environment.ProcessId}";
         await session.ExecuteAsync(
                 $"""
-                 INSERT INTO elarion_job_workers (id, node, started_on_utc, lease_until, suspected_on)
+                 INSERT INTO {Tables.Workers} (id, node, started_on_utc, lease_until, suspected_on)
                  VALUES ({id}, {node}, {DateTimeOffset.UtcNow}, {JobStatements.LeaseClock(Provider, timings.LeaseDuration)}, NULL)
                  """,
                 ct)
@@ -203,7 +207,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
             var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
             var renewed = await session.ExecuteAsync(
                     $"""
-                     UPDATE elarion_job_workers
+                     UPDATE {Tables.Workers}
                      SET lease_until = {JobStatements.LeaseClock(Provider, timings.LeaseDuration)}, suspected_on = NULL
                      WHERE id = {workerId}
                      """,
@@ -254,23 +258,23 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
                 $"""
                  SELECT
                    (SELECT count(*) FROM (
-                       SELECT 1 FROM {JobRow.Table} j
+                       SELECT 1 FROM {Tables.Jobs} j
                        WHERE j.state = {JobStates.Waiting} AND j.queue IN {queues} AND j.due_on_utc <= {now}
                          AND j.name IN {known} AND {queuesWithRoom.Count > 0}
                          AND (j.job_key IS NULL OR NOT EXISTS (
-                             SELECT 1 FROM {JobRow.Table} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
+                             SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
                        LIMIT 1) due)
                  + (SELECT count(*) FROM (
-                       SELECT 1 FROM elarion_job_workers
+                       SELECT 1 FROM {Tables.Workers}
                        WHERE lease_until < {clock} OR suspected_on IS NOT NULL
                        LIMIT 1) expired)
                  + (SELECT count(*) FROM (
-                       SELECT 1 FROM {JobRow.Table} o
+                       SELECT 1 FROM {Tables.Jobs} o
                        WHERE o.state = {JobStates.Running} AND o.name IN {known}
-                         AND NOT EXISTS (SELECT 1 FROM elarion_job_workers w WHERE w.id = o.worker_id)
+                         AND NOT EXISTS (SELECT 1 FROM {Tables.Workers} w WHERE w.id = o.worker_id)
                        LIMIT 1) lost)
                  + (SELECT count(*) FROM (
-                       SELECT 1 FROM {JobRow.Table} m
+                       SELECT 1 FROM {Tables.Jobs} m
                        WHERE m.worker_id = {workerId} AND m.state = {JobStates.Running} AND m.id NOT IN {runs}
                        LIMIT 1) unowned)
                  """,
@@ -286,11 +290,11 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
             .ConfigureAwait(false);
     }
 
-    private static async Task<List<Guid>> CancelRequestsAsync(ISqlStatementSession session, Guid workerId,
+    private async Task<List<Guid>> CancelRequestsAsync(ISqlStatementSession session, Guid workerId,
         CancellationToken ct) {
         return await session.QueryValuesAsync<Guid>(
                 $"""
-                 SELECT id FROM {JobRow.Table}
+                 SELECT id FROM {Tables.Jobs}
                  WHERE worker_id = {workerId} AND state = {JobStates.Running} AND cancel_requested = {true}
                  """,
                 ct)
@@ -345,14 +349,14 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         var database = scope.ServiceProvider.GetRequiredService<ISqlDatabase>();
         await using var tx = await database.BeginTransactionAsync(ct).ConfigureAwait(false);
         if (Provider == StoreProvider.PostgreSql)
-            await tx.ExecuteAsync($"SELECT pg_advisory_xact_lock(hashtextextended({JobStatements.ClaimLockText}, 0))", ct)
+            await tx.ExecuteAsync($"SELECT pg_advisory_xact_lock(hashtextextended({Tables.ClaimLock}, 0))", ct)
                 .ConfigureAwait(false);
 
         // The claim holds the lock, so its own worker is alive: it renews here too, which on SQLite is the renewal that
         // got past a long transaction first.
         var renewed = await tx.ExecuteAsync(
                 $"""
-                 UPDATE elarion_job_workers
+                 UPDATE {Tables.Workers}
                  SET lease_until = {JobStatements.LeaseClock(Provider, timings.LeaseDuration)}, suspected_on = NULL
                  WHERE id = {workerId}
                  """,
@@ -368,7 +372,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         var now = time.GetUtcNow();
         var unowned = await tx.QueryAsync<JobRow>(
                 $"""
-                 SELECT {JobStatements.Columns} FROM {JobRow.Table}
+                 SELECT {JobStatements.Columns} FROM {Tables.Jobs}
                  WHERE worker_id = {workerId} AND state = {JobStates.Running}
                  """,
                 ct)
@@ -385,7 +389,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
             .ConfigureAwait(false);
         // Before the due jobs are looked for, so a job a schedule enqueues starts in this claim.
         var scheduled = schedules is { Schedules.Count: > 0 }
-            ? await ScheduleStep.RunAsync(tx, Provider, Key, schedules.Schedules, schedules.Knows, json, now, waits, ct)
+            ? await ScheduleStep.RunAsync(tx, Provider, Tables, Key, schedules.Schedules, schedules.Knows, json, now, waits, ct)
                 .ConfigureAwait(false)
             : null;
 
@@ -396,7 +400,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
 
             if (acrossNodes(queue) is { } limit) {
                 var running = await tx.QueryValueAsync<long>(
-                        $"SELECT count(*) FROM {JobRow.Table} WHERE state = {JobStates.Running} AND queue = {queue}", ct)
+                        $"SELECT count(*) FROM {Tables.Jobs} WHERE state = {JobStates.Running} AND queue = {queue}", ct)
                     .ConfigureAwait(false);
                 room = (int)Math.Min(room, limit - running);
                 if (room <= 0) continue;
@@ -434,11 +438,11 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         var limit = Math.Min(room * 4, 400);
         var candidates = await tx.QueryAsync<JobCandidate>(
                 $"""
-                 SELECT j.id, j.job_key FROM {JobRow.Table} j
+                 SELECT j.id, j.job_key FROM {Tables.Jobs} j
                  WHERE j.state = {JobStates.Waiting} AND j.queue = {queue} AND j.due_on_utc <= {now}
                    AND j.name IN {known}
                    AND (j.job_key IS NULL OR NOT EXISTS (
-                       SELECT 1 FROM {JobRow.Table} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
+                       SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
                  ORDER BY j.due_on_utc, j.id
                  LIMIT {limit}{JobStatements.ForUpdate(Provider, skipLocked: true)}
                  """,
@@ -458,7 +462,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
 
         var started = await tx.QueryAsync<JobRow>(
                 $"""
-                 UPDATE {JobRow.Table}
+                 UPDATE {Tables.Jobs}
                  SET state = {JobStates.Running}, worker_id = {workerId}, attempt = attempt + 1, started_on_utc = {now},
                      cancel_requested = {false}
                  WHERE id IN {ids} AND state = {JobStates.Waiting}
@@ -482,7 +486,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         MoveWaits? waits, CancellationToken ct) {
         await tx.ExecuteAsync(
                 $"""
-                 DELETE FROM elarion_job_workers
+                 DELETE FROM {Tables.Workers}
                  WHERE id <> {workerId} AND suspected_on IS NOT NULL
                    AND suspected_on <= {JobStatements.LeaseClock(Provider, -timings.SuspectWait)}
                    AND lease_until < {JobStatements.LeaseClock(Provider, TimeSpan.Zero)}
@@ -491,7 +495,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
             .ConfigureAwait(false);
         await tx.ExecuteAsync(
                 $"""
-                 UPDATE elarion_job_workers SET suspected_on = {JobStatements.LeaseClock(Provider, TimeSpan.Zero)}
+                 UPDATE {Tables.Workers} SET suspected_on = {JobStatements.LeaseClock(Provider, TimeSpan.Zero)}
                  WHERE id <> {workerId} AND suspected_on IS NULL
                    AND lease_until < {JobStatements.LeaseClock(Provider, TimeSpan.Zero)}
                  """,
@@ -500,9 +504,9 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
 
         var lost = await tx.QueryAsync<JobRow>(
                 $"""
-                 SELECT {JobStatements.Columns} FROM {JobRow.Table} j
+                 SELECT {JobStatements.Columns} FROM {Tables.Jobs} j
                  WHERE j.state = {JobStates.Running} AND j.name IN {known}
-                   AND NOT EXISTS (SELECT 1 FROM elarion_job_workers w WHERE w.id = j.worker_id)
+                   AND NOT EXISTS (SELECT 1 FROM {Tables.Workers} w WHERE w.id = j.worker_id)
                  """,
                 ct)
             .ConfigureAwait(false);
@@ -531,7 +535,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
                 catalog.TryGetByName(job.Name, out var descriptor);
                 var next = JobOutcomes.Next(job.CancelRequested ? RunEnd.Cancelled : RunEnd.Lost, null, job.Failures,
                     job.Losses, JobRetryPolicy.Default, descriptor?.OnInterrupted ?? OnInterrupted.Retry, now, random);
-                state = await JobRules.EndAsync(tx, Provider, job, job.WorkerId ?? Guid.Empty, next, descriptor, json, now,
+                state = await JobRules.EndAsync(tx, Provider, Tables, job, job.WorkerId ?? Guid.Empty, next, descriptor, json, now,
                         ct)
                     .ConfigureAwait(false);
             }
@@ -646,7 +650,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         var overdue = now - timings.Overdue;
         return await session.QueryValuesAsync<string>(
                 $"""
-                 SELECT DISTINCT name FROM {JobRow.Table}
+                 SELECT DISTINCT name FROM {Tables.Jobs}
                  WHERE state = {JobStates.Waiting} AND due_on_utc < {overdue} AND name NOT IN {known}
                  ORDER BY name
                  LIMIT 20
@@ -666,10 +670,10 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
         var next = await session.QueryAsync<JobQueueName>(
                 $"""
-                 SELECT j.queue, j.name FROM {JobRow.Table} j
+                 SELECT j.queue, j.name FROM {Tables.Jobs} j
                  WHERE j.state = {JobStates.Waiting} AND j.due_on_utc <= {now} AND j.name IN {known}
                    AND (j.job_key IS NULL OR NOT EXISTS (
-                       SELECT 1 FROM {JobRow.Table} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
+                       SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
                  ORDER BY j.due_on_utc, j.id
                  LIMIT 1
                  """,
@@ -686,7 +690,7 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         await using var scope = Scopes.CreateAsyncScope();
         var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
         return await session.QueryAsync<JobNameCount>(
-                $"SELECT name, count(*) AS waiting FROM {JobRow.Table} WHERE state = {JobStates.Waiting} GROUP BY name",
+                $"SELECT name, count(*) AS waiting FROM {Tables.Jobs} WHERE state = {JobStates.Waiting} GROUP BY name",
                 ct)
             .ConfigureAwait(false);
     }
@@ -699,9 +703,9 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
         await session.ExecuteAsync(
                 $"""
-                 DELETE FROM elarion_job_workers
+                 DELETE FROM {Tables.Workers}
                  WHERE id = {WorkerId} AND NOT EXISTS (
-                     SELECT 1 FROM {JobRow.Table} WHERE worker_id = {WorkerId} AND state = {JobStates.Running})
+                     SELECT 1 FROM {Tables.Jobs} WHERE worker_id = {WorkerId} AND state = {JobStates.Running})
                  """,
                 ct)
             .ConfigureAwait(false);
@@ -727,8 +731,8 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
         while (true) {
             var deleted = await session.ExecuteAsync(
                     $"""
-                     DELETE FROM {JobRow.Table} WHERE id IN (
-                         SELECT id FROM {JobRow.Table}
+                     DELETE FROM {Tables.Jobs} WHERE id IN (
+                         SELECT id FROM {Tables.Jobs}
                          WHERE ended_on_utc IS NOT NULL
                            AND ((state IN {shortLived} AND ended_on_utc < {shortBefore}
                                  AND NOT (state = {JobStates.Succeeded} AND schedule_name IS NOT NULL))
@@ -744,10 +748,10 @@ internal sealed class JobStoreWorker(string key, IServiceScopeFactory scopes, St
 
         purged += await session.ExecuteAsync(
                 $"""
-                 DELETE FROM {JobRow.Table} WHERE id IN (
+                 DELETE FROM {Tables.Jobs} WHERE id IN (
                      SELECT id FROM (
                          SELECT id, row_number() OVER (PARTITION BY schedule_name ORDER BY ended_on_utc DESC, id DESC) AS n
-                         FROM {JobRow.Table}
+                         FROM {Tables.Jobs}
                          WHERE schedule_name IS NOT NULL AND state = {JobStates.Succeeded}) runs
                      WHERE n > {ScheduleRunsKept})
                  """,

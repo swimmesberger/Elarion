@@ -471,6 +471,26 @@ public sealed record OtherScheduledJob(string Tag) : ITestJob {
     }
 }
 
+/// <summary>A job of the whole application (spec 0070): <c>[AcrossTenants]</c> on a <c>[NoTransaction]</c> handler.</summary>
+public sealed record AcrossJob(string Tag) : ITestJob;
+
+/// <summary>A job of the whole application with a key.</summary>
+public sealed record AcrossKeyedJob(string Tag, string Key) : ITestJob;
+
+/// <summary>A job of the whole application under <c>Keep</c>, with a key.</summary>
+public sealed record AcrossKeepJob(string Tag, string Key) : ITestJob;
+
+/// <summary>A job of the whole application that retries quickly.</summary>
+public sealed record AcrossRetryJob(string Tag) : ITestJob;
+
+/// <summary>The command of a schedule's job of the whole application.</summary>
+public sealed record AcrossScheduledJob(string Tag) : ITestJob {
+    public const string Scheduled = "across-scheduled";
+
+    public AcrossScheduledJob() : this(Scheduled) {
+    }
+}
+
 [JsonSerializable(typeof(PlainJob))]
 [JsonSerializable(typeof(ReadCommittedJob))]
 [JsonSerializable(typeof(RepeatableReadJob))]
@@ -496,6 +516,11 @@ public sealed record OtherScheduledJob(string Tag) : ITestJob {
 [JsonSerializable(typeof(NumberedJob))]
 [JsonSerializable(typeof(ScheduledJob))]
 [JsonSerializable(typeof(OtherScheduledJob))]
+[JsonSerializable(typeof(AcrossJob))]
+[JsonSerializable(typeof(AcrossKeyedJob))]
+[JsonSerializable(typeof(AcrossKeepJob))]
+[JsonSerializable(typeof(AcrossRetryJob))]
+[JsonSerializable(typeof(AcrossScheduledJob))]
 internal sealed partial class TestJobsJsonContext : JsonSerializerContext;
 
 /// <summary>
@@ -571,6 +596,23 @@ internal static class TestJobs {
             KeyScope = "numbered",
             KeyValueType = typeof(long)
         }, isolation: deferred);
+    }
+
+    /// <summary>
+    /// The jobs of the whole application (spec 0070), registered as the generator registers a handler with
+    /// <c>[AcrossTenants]</c>: <c>OwnStore</c> set, without a transaction.
+    /// </summary>
+    public static void AddAcross(IServiceCollection services) {
+        Add<AcrossJob>(services, "test.across", static d => d with { OwnStore = true }, transactional: false);
+        Add<AcrossKeyedJob>(services, "test.across-keyed",
+            static d => d with { OwnStore = true, Key = static c => "item:" + ((AcrossKeyedJob)c).Key },
+            transactional: false);
+        Add<AcrossKeepJob>(services, "test.across-keep", static d => d with {
+            OwnStore = true, WhenWaiting = WhenWaiting.Keep, Key = static c => "keep:" + ((AcrossKeepJob)c).Key,
+            KeyScope = "keep", KeyValueType = typeof(string)
+        }, transactional: false);
+        Add<AcrossRetryJob>(services, "test.across-retry",
+            static d => d with { OwnStore = true, RetryPolicy = JobStoreRegistration.QuickRetry }, transactional: false);
     }
 
     public static void Add<TCommand>(

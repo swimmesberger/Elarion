@@ -514,6 +514,66 @@ public sealed class JobGeneratorTests {
         diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Should().Contain(reason);
     }
 
+    private const string AcrossTenants = "Elarion.Abstractions.MultiTenancy.AcrossTenants";
+
+    [Fact]
+    public void Spec0070_FR001_AJobAcrossTenants_MarksItsDescriptor_AsOneOfTheApplicationsOwnStore() {
+        var handler = Generated(Run(Handler($"[Job(\"prices.recalculate\"), {AcrossTenants}, NoTransaction]")));
+
+        handler.Should().Contain("OwnStore = true,").And.Contain("RunsInTransaction = false,");
+    }
+
+    [Fact]
+    public void Spec0070_FR001_AJobWithoutAcrossTenants_LeavesTheFlagAlone() {
+        Generated(Run(Handler("[Job(\"stacks.deploy\"), NoTransaction]"))).Should().NotContain("OwnStore");
+    }
+
+    [Fact]
+    public void Spec0070_FR003_AScheduledJobAcrossTenants_IsNotReported() {
+        var handler = Generated(Run(Handler(
+            $"[Job(\"prices.recalculate\"), {AcrossTenants}, NoTransaction, Schedule(Cron = \"0 3 * * *\")]")));
+
+        handler.Should().Contain("OwnStore = true,").And.Contain("Schedule = new");
+    }
+
+    [Fact]
+    public void Spec0070_FR004_AcrossTenantsOnAJobThatRunsInATransaction_IsReported_SayingItHasNone() {
+        var result = Run(Handler($"[Job(\"prices.recalculate\"), {AcrossTenants}]"), expectErrors: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELTEN002");
+        diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
+        diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Should()
+            .Contain("no transaction to run in").And.Contain("[NoTransaction]").And.Contain("ITenantLoop")
+            .And.NotContain("enter each tenant");
+        Generated(result).Should().NotContain("__JobDescriptor");
+    }
+
+    [Fact]
+    public void Spec0070_FR004_AcrossTenantsOnAHandlerWithoutJob_IsReported() {
+        var result = Run(Handler($"[{AcrossTenants}, NoTransaction]"), expectErrors: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELTEN002");
+        diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Should().Contain("no [Job]");
+    }
+
+    [Theory]
+    [InlineData("public sealed class NotAHandler { }")]
+    [InlineData("public abstract class BaseHandler : IHandler<Deploy, Result<int>> { public abstract ValueTask<Result<int>> HandleAsync(Deploy request, CancellationToken ct); }")]
+    public void Spec0070_FR004_AcrossTenantsOnAClassThatIsNoHandler_IsReported(string declaration) {
+        var result = Run(Preamble + $"    [{AcrossTenants}]\n    {declaration}\n}}\n", expectErrors: true);
+
+        result.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("ELTEN002");
+    }
+
+    [Fact]
+    public void Spec0070_FR004_AcrossTenantsOnAJobOfAQuery_IsSaidByTheJobsDiagnostic() {
+        var result = Run(Handler($"[Job(\"x\"), {AcrossTenants}, NoTransaction]", "Read"), expectErrors: true);
+
+        result.Diagnostics.Should().ContainSingle().Which.Id.Should().Be("ELJOB003");
+    }
+
     [Fact]
     public void IrrelevantEdit_ReusesHandlerOutputs() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(

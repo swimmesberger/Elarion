@@ -106,14 +106,14 @@ internal static class JobStatements {
     /// former ones (<see cref="NamesOf"/>), so a job that waits under the name it had before a rename is found too.
     /// </summary>
     public static async Task<JobRow?> SingleWaitingAsync(
-        ISqlStatementSession session, StoreProvider provider, string? tenantId, IReadOnlyCollection<string> names,
-        string? key, Guid? except, CancellationToken ct) {
+        ISqlStatementSession session, StoreProvider provider, JobTables tables, string? tenantId,
+        IReadOnlyCollection<string> names, string? key, Guid? except, CancellationToken ct) {
         var tenantText = tenantId ?? "";
         var keyText = key ?? "";
         var other = except is { } id ? new SqlStatement($" AND id <> {id}") : SqlStatement.Empty;
         return await session.QueryFirstOrDefaultAsync<JobRow>(
                 $"""
-                 SELECT {Columns} FROM {JobRow.Table}
+                 SELECT {Columns} FROM {tables.Jobs}
                  WHERE coalesce(tenant_id, '') = {tenantText} AND name IN {names} AND coalesce(job_key, '') = {keyText}
                    AND state = {JobStates.Waiting} AND single_waiting = {true}{other}{ForUpdate(provider)}
                  """,
@@ -148,13 +148,13 @@ internal static class JobStatements {
     /// attempt (the fence): no row means another worker took the job over, and nothing changes.
     /// </summary>
     public static async Task<bool> EndAsync(
-        ISqlStatementSession session, JobRow job, Guid workerId, JobNext next, string waitsAs, DateTimeOffset now,
-        CancellationToken ct) {
+        ISqlStatementSession session, JobTables tables, JobRow job, Guid workerId, JobNext next, string waitsAs,
+        DateTimeOffset now, CancellationToken ct) {
         var error = next.Error is { } e ? JobErrorText.Write(e) : job.Error;
         var updated = next.Waits
             ? await session.ExecuteAsync(
                     $"""
-                     UPDATE {JobRow.Table}
+                     UPDATE {tables.Jobs}
                      SET state = {JobStates.Waiting}, due_on_utc = {next.DueAt!.Value}, failures = {next.Failures},
                          losses = {next.Losses}, error = {error}, worker_id = NULL, cancel_requested = {false},
                          name = {waitsAs}
@@ -165,7 +165,7 @@ internal static class JobStatements {
                 .ConfigureAwait(false)
             : await session.ExecuteAsync(
                     $"""
-                     UPDATE {JobRow.Table}
+                     UPDATE {tables.Jobs}
                      SET state = {next.State}, failures = {next.Failures}, losses = {next.Losses}, error = {error},
                          ended_on_utc = {now}
                      WHERE id = {job.Id} AND worker_id = {workerId} AND attempt = {job.Attempt}
@@ -178,10 +178,11 @@ internal static class JobStatements {
 
     /// <summary>Marks a running job succeeded, guarded by the fence.</summary>
     public static async Task<bool> SucceedAsync(
-        ISqlStatementSession session, Guid id, Guid workerId, int attempt, DateTimeOffset now, CancellationToken ct) {
+        ISqlStatementSession session, JobTables tables, Guid id, Guid workerId, int attempt, DateTimeOffset now,
+        CancellationToken ct) {
         return await session.ExecuteAsync(
                    $"""
-                    UPDATE {JobRow.Table} SET state = {JobStates.Succeeded}, ended_on_utc = {now}
+                    UPDATE {tables.Jobs} SET state = {JobStates.Succeeded}, ended_on_utc = {now}
                     WHERE id = {id} AND worker_id = {workerId} AND attempt = {attempt} AND state = {JobStates.Running}
                     """,
                    ct)
@@ -214,6 +215,7 @@ internal static class JobRules {
     public static async Task<string?> EndAsync(
         ISqlStatementSession session,
         StoreProvider provider,
+        JobTables tables,
         JobRow job,
         Guid workerId,
         JobNext next,
@@ -222,13 +224,13 @@ internal static class JobRules {
         DateTimeOffset now,
         CancellationToken ct) {
         if (!next.Waits || !job.SingleWaiting)
-            return await WriteAsync(session, job, workerId, next, job.Name, now, ct).ConfigureAwait(false);
+            return await WriteAsync(session, tables, job, workerId, next, job.Name, now, ct).ConfigureAwait(false);
 
         var names = JobStatements.NamesOf(descriptor, job.Name);
         var current = descriptor?.Name ?? job.Name;
         for (var round = 0; round < 3; round++) {
-            var newer = await JobStatements.SingleWaitingAsync(session, provider, job.TenantId, names, job.JobKey, job.Id,
-                    ct)
+            var newer = await JobStatements.SingleWaitingAsync(session, provider, tables, job.TenantId, names, job.JobKey,
+                    job.Id, ct)
                 .ConfigureAwait(false);
             if (newer is not null) {
                 string? command = null;
@@ -236,7 +238,7 @@ internal static class JobRules {
                     var (merged, error) = TryMerge(descriptor, merge, job, newer, json);
                     if (error is not null) {
                         // FR-033: a job that cannot be merged ends alone; the newer one and every other job go on.
-                        return await WriteAsync(session, job, workerId, new JobNext {
+                        return await WriteAsync(session, tables, job, workerId, new JobNext {
                                 State = JobStates.Failed, Failures = Math.Max(next.Failures, job.Failures + 1),
                                 Losses = next.Losses, Error = error
                             }, job.Name, now, ct)
@@ -247,13 +249,14 @@ internal static class JobRules {
                 }
 
                 // The fenced end first: a run that was taken over must not change the newer job either (FR-034).
-                if (await WriteAsync(session, job, workerId, next with { State = JobStates.Superseded }, job.Name, now, ct)
+                if (await WriteAsync(session, tables, job, workerId, next with { State = JobStates.Superseded }, job.Name,
+                            now, ct)
                         .ConfigureAwait(false) is null)
                     return null;
 
                 if (command is not null)
                     await session.ExecuteAsync(
-                            $"UPDATE {JobRow.Table} SET command = {command} WHERE id = {newer.Id} AND state = {JobStates.Waiting}",
+                            $"UPDATE {tables.Jobs} SET command = {command} WHERE id = {newer.Id} AND state = {JobStates.Waiting}",
                             ct)
                         .ConfigureAwait(false);
 
@@ -262,20 +265,21 @@ internal static class JobRules {
 
             string? written = null;
             if (await JobStatements.TryUniqueAsync(session,
-                    async token => written = await WriteAsync(session, job, workerId, next, current, now, token)
+                    async token => written = await WriteAsync(session, tables, job, workerId, next, current, now, token)
                         .ConfigureAwait(false),
                     ct).ConfigureAwait(false))
                 return written;
         }
 
-        return await WriteAsync(session, job, workerId, next with { State = JobStates.Superseded }, job.Name, now, ct)
+        return await WriteAsync(session, tables, job, workerId, next with { State = JobStates.Superseded }, job.Name, now,
+                ct)
             .ConfigureAwait(false);
     }
 
     private static async Task<string?> WriteAsync(
-        ISqlStatementSession session, JobRow job, Guid workerId, JobNext next, string waitsAs, DateTimeOffset now,
-        CancellationToken ct) {
-        return await JobStatements.EndAsync(session, job, workerId, next, waitsAs, now, ct).ConfigureAwait(false)
+        ISqlStatementSession session, JobTables tables, JobRow job, Guid workerId, JobNext next, string waitsAs,
+        DateTimeOffset now, CancellationToken ct) {
+        return await JobStatements.EndAsync(session, tables, job, workerId, next, waitsAs, now, ct).ConfigureAwait(false)
             ? next.State
             : null;
     }

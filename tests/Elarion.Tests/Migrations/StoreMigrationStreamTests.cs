@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Idempotency;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Idempotency.PostgreSql;
 using Elarion.Messaging.Outbox;
@@ -7,6 +8,9 @@ using Elarion.Migrations;
 using Elarion.Scheduling.PostgreSql;
 using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Sqlite;
+using Elarion.Sql.Tenancy;
+using Elarion.Tests.Jobs;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
@@ -85,6 +89,92 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
 
         // The application's own history records none of the store steps.
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_schema_history")).Should().Be(0);
+    }
+
+    // The job store's two streams (spec 0070, FR-009): under a store per tenant the jobs of the whole application are kept
+    // in the catalog, with tables of their own, so the database commands can run both sets of steps on one database.
+    private static readonly string[] JobTables = ["elarion_jobs", "elarion_job_workers", "elarion_job_schedules", "elarion_job_once"];
+
+    private static readonly string[] CatalogJobTables = [
+        "elarion_catalog_jobs", "elarion_catalog_job_workers", "elarion_catalog_job_schedules", "elarion_catalog_job_once"
+    ];
+
+    [Fact]
+    public async Task Spec0070_FR009_OnOneDatabase_BothJobStreamsRun_EachWithTablesOfItsOwn() {
+        var connectionString = await CreateDatabaseAsync();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSqlTenantStores(connectionString);
+        services.AddElarionMigrations(options => options.ApplyOnStartup = false);
+        services.AddElarionJobs(configure: static options => options.RunWorker = false);
+        // As the database commands build a throwaway database: the whole plan on one database.
+        OneDatabaseRegistration.ApplyAll(services);
+        await using var host = services.BuildServiceProvider();
+
+        var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        applied.Where(static result => result.Step.Stream?.StartsWith("Elarion.Jobs", StringComparison.Ordinal) == true)
+            .Select(static result => (result.Step.Stream, result.Step.Version, result.Outcome))
+            .Should().BeEquivalentTo([
+                ("Elarion.Jobs", "1", MigrationOutcome.Applied),
+                ("Elarion.Jobs", "2", MigrationOutcome.Applied),
+                ("Elarion.Jobs", "3", MigrationOutcome.Applied),
+                ("Elarion.Jobs.Catalog", "1", MigrationOutcome.Applied)
+            ]);
+        foreach (var table in JobTables.Concat(CatalogJobTables))
+            (await ScalarAsync<long>(connectionString,
+                    $"SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '{table}'"))
+                .Should().Be(1, table);
+        (await ScalarAsync<string>(connectionString,
+                "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_catalog_jobs_schema_history"))
+            .Should().Be("1");
+    }
+
+    [Fact]
+    public async Task Spec0070_FR009_UnderAStorePerTenant_TheCatalogGetsTheJobTablesOfTheApplicationsOwnStore() {
+        var catalog = await CreateDatabaseAsync();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<ITenantResolver, NoTenantResolver>();
+        services.AddElarionPostgreSqlTenantStores(catalog);
+        services.AddElarionMigrations(options => options.ApplyOnStartup = false);
+        services.AddElarionJobs(configure: static options => options.RunWorker = false);
+        await using var host = services.BuildServiceProvider();
+
+        await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        var tenant = await host.GetRequiredService<ITenantStores>().ProvisionAsync("acme", cancellationToken: Ct);
+        var store = new NpgsqlConnectionStringBuilder(catalog) { Database = tenant.Location }.ConnectionString;
+
+        foreach (var table in CatalogJobTables) {
+            (await TableCountAsync(catalog, table)).Should().Be(1, table);
+            (await TableCountAsync(store, table)).Should().Be(0, table);
+        }
+
+        foreach (var table in JobTables) {
+            (await TableCountAsync(catalog, table)).Should().Be(0, table);
+            (await TableCountAsync(store, table)).Should().Be(1, table);
+        }
+    }
+
+    [Fact]
+    public async Task Spec0070_FR009_AHostWithOneDatabase_RegistersNoStreamOfTheApplicationsOwnJobStore() {
+        var connectionString = await CreateDatabaseAsync();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(connectionString);
+        services.AddElarionMigrations(options => options.ApplyOnStartup = false);
+        services.AddElarionJobs(configure: static options => options.RunWorker = false);
+        await using var host = services.BuildServiceProvider();
+
+        host.GetServices<MigrationStream>().Select(static stream => stream.Name).Should().Contain("Elarion.Jobs")
+            .And.NotContain("Elarion.Jobs.Catalog");
+        await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        (await TableCountAsync(connectionString, "elarion_catalog_jobs")).Should().Be(0);
+    }
+
+    private static Task<long> TableCountAsync(string connectionString, string table) {
+        return ScalarAsync<long>(connectionString,
+            $"SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '{table}'");
     }
 
     [Fact]
@@ -188,6 +278,41 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
         { "idempotency", "The Elarion idempotency store" },
         { "scheduling", "The Elarion scheduler claims store" }
     };
+
+    [Fact]
+    public async Task Spec0070_FR009_OnOneDatabase_BothJobStreamsRun_EachWithTablesOfItsOwn() {
+        var catalog = fixture.CreateConnectionString();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionSqliteTenantStores(catalog,
+            Path.Combine(Path.GetTempPath(), "elarion_job_streams_" + Guid.CreateVersion7().ToString("N")));
+        services.AddElarionMigrations(options => options.ApplyOnStartup = false);
+        services.AddElarionJobs(configure: static options => options.RunWorker = false);
+        OneDatabaseRegistration.ApplyAll(services);
+        await using var host = services.BuildServiceProvider();
+
+        var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        applied.Where(static result => result.Step.Stream?.StartsWith("Elarion.Jobs", StringComparison.Ordinal) == true)
+            .Select(static result => (result.Step.Stream, result.Step.Version))
+            .Should().BeEquivalentTo([
+                ("Elarion.Jobs", "1"), ("Elarion.Jobs", "2"), ("Elarion.Jobs", "3"), ("Elarion.Jobs.Catalog", "1")
+            ]);
+        await using var connection = new SqliteConnection(catalog);
+        await connection.OpenAsync(Ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger') AND name LIKE 'elarion_%' OR name LIKE 'tr_elarion_%'";
+        var names = new List<string>();
+        await using (var reader = await command.ExecuteReaderAsync(Ct))
+            while (await reader.ReadAsync(Ct))
+                names.Add(reader.GetString(0));
+
+        names.Should().Contain([
+            "elarion_jobs", "elarion_job_workers", "elarion_job_schedules", "elarion_job_once",
+            "elarion_catalog_jobs", "elarion_catalog_job_workers", "elarion_catalog_job_schedules",
+            "elarion_catalog_job_once", "tr_elarion_jobs_delete_once", "tr_elarion_catalog_jobs_delete_once"
+        ]);
+    }
 
     [Theory]
     [MemberData(nameof(StoreRegistrations))]

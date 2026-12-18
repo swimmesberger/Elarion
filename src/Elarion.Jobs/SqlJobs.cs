@@ -5,6 +5,7 @@ using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
+using Elarion.AmbientTenant;
 using Elarion.Pipeline;
 using Elarion.Sql;
 using Elarion.Sql.Stores;
@@ -49,6 +50,11 @@ namespace Elarion.Jobs;
 /// <c>RetryAsync</c> add it to their condition, so a job of another tenant is neither read nor written. A call without a
 /// label, in no tenant or in the system scope, adds nothing.
 /// </para>
+/// <para>
+/// A job of the application's own store (<see cref="JobDescriptor.OwnStore"/>, spec 0070) is stored without a label. Where
+/// the host keeps stores apart it is written to that store, and the calls that read and change jobs work there in a scope
+/// without a label (<see cref="JobStores"/>); on one database nothing else changes, and no call sends a statement more.
+/// </para>
 /// </remarks>
 internal sealed class SqlJobs(
     ISqlSession session,
@@ -86,62 +92,66 @@ internal sealed class SqlJobs(
         var due = options.DueAt?.ToUniversalTime() ?? now + (options.Delay ?? TimeSpan.Zero);
         var row = NewRow(descriptor, command, json.Options, now, due,
             services.GetService(typeof(ICurrentUser)) is ICurrentUser { IsAuthenticated: true } user ? user.UserId : null,
-            // The run enters the tenant of the enqueue; one of the system scope or of no tenant names none (ADR-0190).
-            CallerTenant());
+            // The run enters the tenant of the enqueue; one of the system scope or of no tenant names none (ADR-0190), and
+            // a job of the application's own store none either, whoever enqueued it (spec 0070, FR-001).
+            descriptor.OwnStore ? null : TenantLabel.Read(services));
 
+        await using var store = JobStores.Open(services, session, database, descriptor.OwnStore, descriptor);
         if (options.OnceKey is { } onceKey) {
-            var once = await EnqueueOnceAsync(row, descriptor, command, onceKey, ct).ConfigureAwait(false);
-            if (once.Outcome != EnqueueOutcome.AlreadyEnqueued) EnqueuedAfterCommit(row.Queue, row.DueOnUtc);
+            var once = await EnqueueOnceAsync(store, row, descriptor, command, onceKey, ct).ConfigureAwait(false);
+            if (once.Outcome != EnqueueOutcome.AlreadyEnqueued) EnqueuedAfterCommit(store, row.Queue, row.DueOnUtc);
             return once;
         }
 
         var enqueued = descriptor.WhenWaiting switch {
-            WhenWaiting.Keep or WhenWaiting.Replace => await UpsertAsync(row, descriptor, ct).ConfigureAwait(false),
-            WhenWaiting.Merge => await MergeAsync(row, descriptor, command, ct).ConfigureAwait(false),
-            _ => await InsertAsync(row, ct).ConfigureAwait(false)
+            WhenWaiting.Keep or WhenWaiting.Replace => await UpsertAsync(store, row, descriptor, ct).ConfigureAwait(false),
+            WhenWaiting.Merge => await MergeAsync(store, row, descriptor, command, ct).ConfigureAwait(false),
+            _ => await InsertAsync(store, row, ct).ConfigureAwait(false)
         };
-        EnqueuedAfterCommit(row.Queue, row.DueOnUtc);
+        EnqueuedAfterCommit(store, row.Queue, row.DueOnUtc);
         return enqueued;
     }
 
     /// <inheritdoc />
     public async ValueTask<JobInfo?> GetAsync(Guid id, CancellationToken ct = default) {
-        var row = await FindAsync(id, CallerTenant(), ct).ConfigureAwait(false);
+        await using var store = OpenForCaller();
+        var row = await FindAsync(store, id, TenantLabel.Read(services), ct).ConfigureAwait(false);
         return row?.ToInfo();
     }
 
     /// <inheritdoc />
     public async ValueTask<JobCancelOutcome> CancelAsync(Guid id, CancellationToken ct = default) {
         var now = time.GetUtcNow();
-        var tenant = CallerTenant();
-        var ofCaller = OfTenant(tenant);
-        var cancelled = await session.ExecuteAsync(
+        var tenant = TenantLabel.Read(services);
+        var ofCaller = TenantLabel.Matches(tenant);
+        await using var store = OpenForCaller();
+        var cancelled = await store.Session.ExecuteAsync(
                 $"""
-                 UPDATE {JobRow.Table} SET state = {JobStates.Cancelled}, ended_on_utc = {now}
+                 UPDATE {store.Tables.Jobs} SET state = {JobStates.Cancelled}, ended_on_utc = {now}
                  WHERE id = {id} AND state = {JobStates.Waiting}{ofCaller}
                  """,
                 ct)
             .ConfigureAwait(false);
         if (cancelled == 1) {
-            if (JobTelemetry.Ended.Enabled) await CountCancelledAsync(id, ct).ConfigureAwait(false);
+            if (JobTelemetry.Ended.Enabled) await CountCancelledAsync(store, id, ct).ConfigureAwait(false);
             return JobCancelOutcome.Cancelled;
         }
 
         // The cancel request is the one write to the row of a running job besides its end. A transactional job under
         // repeatable read or serializable then fails to finish and runs again, or stops for the request (ADR-0147).
-        var requested = await session.ExecuteAsync(
+        var requested = await store.Session.ExecuteAsync(
                 $"""
-                 UPDATE {JobRow.Table} SET cancel_requested = {true}
+                 UPDATE {store.Tables.Jobs} SET cancel_requested = {true}
                  WHERE id = {id} AND state = {JobStates.Running}{ofCaller}
                  """,
                 ct)
             .ConfigureAwait(false);
         if (requested == 1) {
-            WakeAfterCommit();
+            WakeAfterCommit(store.Session, store.Services, wakeUp);
             return JobCancelOutcome.StopRequested;
         }
 
-        return await FindAsync(id, tenant, ct).ConfigureAwait(false) is null
+        return await FindAsync(store, id, tenant, ct).ConfigureAwait(false) is null
             ? JobCancelOutcome.NotFound
             : JobCancelOutcome.AlreadyEnded;
     }
@@ -150,16 +160,18 @@ internal sealed class SqlJobs(
     public async ValueTask<JobRetryOutcome> RetryAsync(Guid id, CancellationToken ct = default) {
         // A job of another tenant is not found, so nothing else of it is read; its tenant never changes, so the write
         // below needs no condition of its own.
-        var row = await FindAsync(id, CallerTenant(), ct).ConfigureAwait(false);
+        await using var store = OpenForCaller();
+        var on = store.Session;
+        var row = await FindAsync(store, id, TenantLabel.Read(services), ct).ConfigureAwait(false);
         if (row is null) return JobRetryOutcome.NotFound;
 
         if (row.State is not (JobStates.Failed or JobStates.Interrupted or JobStates.Cancelled))
             return JobRetryOutcome.NotRetryable;
 
-        var provider = await JobStatements.ProviderOfAsync(session, ct).ConfigureAwait(false);
+        var provider = await JobStatements.ProviderOfAsync(on, ct).ConfigureAwait(false);
         catalog.TryGetByName(row.Name, out var descriptor);
         if (row.SingleWaiting
-            && await JobStatements.SingleWaitingAsync(session, provider, row.TenantId,
+            && await JobStatements.SingleWaitingAsync(on, provider, store.Tables, row.TenantId,
                     JobStatements.NamesOf(descriptor, row.Name), row.JobKey, row.Id, ct)
                 .ConfigureAwait(false) is not null)
             return JobRetryOutcome.NewerWaits;
@@ -169,9 +181,9 @@ internal sealed class SqlJobs(
         // Under its current name, as a job that waits again after a run (JobRules.EndAsync says why).
         var waitsAs = row.SingleWaiting && descriptor is not null ? descriptor.Name : row.Name;
         // A newer job that an enqueue inserted since the check is the unique index's to say.
-        var written = await JobStatements.TryUniqueAsync(session, async token => updated = await session.ExecuteAsync(
+        var written = await JobStatements.TryUniqueAsync(on, async token => updated = await on.ExecuteAsync(
                 $"""
-                 UPDATE {JobRow.Table}
+                 UPDATE {store.Tables.Jobs}
                  SET state = {JobStates.Waiting}, due_on_utc = {now}, failures = 0, losses = 0, error = NULL,
                      ended_on_utc = NULL, cancel_requested = {false}, worker_id = NULL, name = {waitsAs}
                  WHERE id = {id} AND state = {row.State}
@@ -183,7 +195,7 @@ internal sealed class SqlJobs(
         if (updated == 0) return JobRetryOutcome.NotRetryable;
 
         // Due now, as a new job: the same wake-up.
-        EnqueuedAfterCommit(row.Queue, now);
+        EnqueuedAfterCommit(store, row.Queue, now);
         return JobRetryOutcome.Waiting;
     }
 
@@ -255,10 +267,11 @@ internal sealed class SqlJobs(
     // skips locked rows, never skips the job because a page reads it.
     private async ValueTask<JobInfo?> FindWaitingAsync((JobDescriptor Descriptor, string Key) waiting,
         CancellationToken ct) {
-        var row = await session.QueryFirstOrDefaultAsync<JobRow>(
+        await using var store = OpenForCaller();
+        var row = await store.Session.QueryFirstOrDefaultAsync<JobRow>(
                 $"""
-                 SELECT {JobStatements.Columns} FROM {JobRow.Table}
-                 WHERE {WaitingOf(waiting.Descriptor, waiting.Key, CallerTenant())}
+                 SELECT {JobStatements.Columns} FROM {store.Tables.Jobs}
+                 WHERE {WaitingOf(waiting.Descriptor, waiting.Key, TenantLabel.Read(services))}
                  ORDER BY due_on_utc, id
                  LIMIT 1
                  """,
@@ -272,27 +285,28 @@ internal sealed class SqlJobs(
     // rename, one per stored name.
     private async ValueTask<CancelWaitingOutcome> CancelWaitingAsync((JobDescriptor Descriptor, string Key) waiting,
         CancellationToken ct) {
-        var tenant = CallerTenant();
+        var tenant = TenantLabel.Read(services);
         var now = time.GetUtcNow();
-        var cancelled = await session.ExecuteAsync(
+        await using var store = OpenForCaller();
+        var cancelled = await store.Session.ExecuteAsync(
                 $"""
-                 UPDATE {JobRow.Table} SET state = {JobStates.Cancelled}, ended_on_utc = {now}
+                 UPDATE {store.Tables.Jobs} SET state = {JobStates.Cancelled}, ended_on_utc = {now}
                  WHERE {WaitingOf(waiting.Descriptor, waiting.Key, tenant)}
                  """,
                 ct)
             .ConfigureAwait(false);
         if (cancelled > 0) {
             if (JobTelemetry.Ended.Enabled)
-                CountCancelled(waiting.Descriptor.Name, waiting.Descriptor.Queue, cancelled);
+                CountCancelled(store, waiting.Descriptor.Name, waiting.Descriptor.Queue, cancelled);
             return CancelWaitingOutcome.Cancelled;
         }
 
         var names = JobStatements.NamesOf(waiting.Descriptor, waiting.Descriptor.Name);
         // Over the unique index of running keys.
-        var running = await session.QueryValueAsync<bool>(
+        var running = await store.Session.QueryValueAsync<bool>(
                 $"""
                  SELECT EXISTS (
-                     SELECT 1 FROM {JobRow.Table}
+                     SELECT 1 FROM {store.Tables.Jobs}
                      WHERE job_key = {waiting.Key} AND state = 'running' AND coalesce(tenant_id, '') = {tenant ?? ""}
                        AND name IN {names})
                  """,
@@ -312,27 +326,19 @@ internal sealed class SqlJobs(
              """);
     }
 
-    // The caller's label (ADR-0224, FR-051): the tenant the scope is in, which an enqueue writes on the job and which
-    // limits what a call finds; none in the system scope, in no tenant, or without tenancy.
-    private string? CallerTenant() {
-        return services.GetService(typeof(ITenantContext)) is ITenantContext { IsSystemScope: false } tenant
-            ? tenant.TenantId
-            : null;
-    }
-
-    // The condition that limits a statement to the jobs of the caller's label: none without one, which sees every job of
-    // the store.
-    private static SqlStatement OfTenant(string? tenant) {
-        return tenant is null ? SqlStatement.Empty : new SqlStatement($" AND tenant_id = {tenant}");
+    // The store a call that reads or changes jobs works on: the scope's; in a scope without a label, where the host keeps
+    // stores apart, the application's own (spec 0070, FR-006).
+    private JobStoreCall OpenForCaller() {
+        return JobStores.Open(services, session, database, JobStores.ReadsOwnStore(services));
     }
 
     // The job with the id, if the caller sees it (FR-051): a job of another label, or of none, does not exist for a
-    // caller with a label. One statement either way.
-    private async Task<JobRow?> FindAsync(Guid id, string? tenant, CancellationToken ct) {
-        if (tenant is null) return await session.FindAsync(JobRow.ByKey(id), ct).ConfigureAwait(false);
+    // caller with a label (ADR-0224). One statement either way.
+    private static async Task<JobRow?> FindAsync(JobStoreCall store, Guid id, string? tenant, CancellationToken ct) {
+        if (tenant is null) return await store.Tables.FindAsync(store.Session, id, ct).ConfigureAwait(false);
 
-        return await session.QueryFirstOrDefaultAsync<JobRow>(
-                $"SELECT {JobStatements.Columns} FROM {JobRow.Table} WHERE id = {id} AND tenant_id = {tenant}", ct)
+        return await store.Session.QueryFirstOrDefaultAsync<JobRow>(
+                $"SELECT {JobStatements.Columns} FROM {store.Tables.Jobs} WHERE id = {id}{TenantLabel.Matches(tenant)}", ct)
             .ConfigureAwait(false);
     }
 
@@ -368,49 +374,53 @@ internal sealed class SqlJobs(
     /// Enqueues <paramref name="row"/> by its job's <c>WhenWaiting</c> rule on <paramref name="on"/>, an open
     /// transaction: the enqueue of a schedule, inside the claim (spec 0069), through the code of every enqueue.
     /// </summary>
-    internal static async Task<EnqueuedJob> EnqueueInTransactionAsync(ISqlStatementSession on, JobRow row,
-        JobDescriptor descriptor, object command, System.Text.Json.JsonSerializerOptions json, CancellationToken ct) {
+    internal static async Task<EnqueuedJob> EnqueueInTransactionAsync(ISqlStatementSession on, JobTables tables,
+        JobRow row, JobDescriptor descriptor, object command, System.Text.Json.JsonSerializerOptions json,
+        CancellationToken ct) {
         switch (descriptor.WhenWaiting) {
             case WhenWaiting.Keep or WhenWaiting.Replace:
-                return await UpsertAsync(on, row, descriptor, ct).ConfigureAwait(false);
+                return await UpsertAsync(on, tables, row, descriptor, ct).ConfigureAwait(false);
             case WhenWaiting.Merge:
-                return await MergeAsync(on, row, descriptor, command, json, ct).ConfigureAwait(false);
+                return await MergeAsync(on, tables, row, descriptor, command, json, ct).ConfigureAwait(false);
             default:
-                await on.InsertAsync(row, ct).ConfigureAwait(false);
+                await tables.InsertAsync(on, row, ct).ConfigureAwait(false);
                 return new EnqueuedJob { Id = row.Id, Outcome = EnqueueOutcome.Created };
         }
     }
 
     // Spec 0073, FR-001 to FR-004: the key's rows and the job commit together, in the caller's unit of work or in a
     // transaction of its own, because the key's reference to the job is checked at the commit.
-    private async Task<EnqueuedJob> EnqueueOnceAsync(JobRow row, JobDescriptor descriptor, object command, string onceKey,
-        CancellationToken ct) {
-        if (session.CurrentTransaction is not null)
-            return await EnqueueOnceAsync(session, row, descriptor, command, onceKey, json.Options, ct).ConfigureAwait(false);
+    private async Task<EnqueuedJob> EnqueueOnceAsync(JobStoreCall store, JobRow row, JobDescriptor descriptor,
+        object command, string onceKey, CancellationToken ct) {
+        if (store.Session.CurrentTransaction is not null)
+            return await EnqueueOnceAsync(store.Session, store.Tables, row, descriptor, command, onceKey, json.Options, ct)
+                .ConfigureAwait(false);
 
-        await using var transaction = await database.BeginTransactionAsync(ct).ConfigureAwait(false);
-        var answer = await EnqueueOnceAsync(transaction, row, descriptor, command, onceKey, json.Options, ct)
+        await using var transaction = await store.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var answer = await EnqueueOnceAsync(transaction, store.Tables, row, descriptor, command, onceKey, json.Options, ct)
             .ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
         return answer;
     }
 
-    private static async Task<EnqueuedJob> EnqueueOnceAsync(ISqlStatementSession on, JobRow row, JobDescriptor descriptor,
-        object command, string onceKey, System.Text.Json.JsonSerializerOptions json, CancellationToken ct) {
+    private static async Task<EnqueuedJob> EnqueueOnceAsync(ISqlStatementSession on, JobTables tables, JobRow row,
+        JobDescriptor descriptor, object command, string onceKey, System.Text.Json.JsonSerializerOptions json,
+        CancellationToken ct) {
         var tenant = row.TenantId ?? "";
         // In one order on every node, so two enqueues of a renamed job wait for each other at the first name, never in a
         // circle; an old node writes only the former name, and the two meet on it.
         string[] names = [descriptor.Name, .. descriptor.Aliases];
         Array.Sort(names, StringComparer.Ordinal);
-        if (await ClaimOnceKeyAsync(on, tenant, names, onceKey, row.Id, ct).ConfigureAwait(false) is { } first)
+        if (await ClaimOnceKeyAsync(on, tables.Once, tenant, names, onceKey, row.Id, ct).ConfigureAwait(false) is { } first)
             return new EnqueuedJob { Id = first, Outcome = EnqueueOutcome.AlreadyEnqueued };
 
-        var enqueued = await EnqueueInTransactionAsync(on, row, descriptor, command, json, ct).ConfigureAwait(false);
+        var enqueued = await EnqueueInTransactionAsync(on, tables, row, descriptor, command, json, ct)
+            .ConfigureAwait(false);
         // Kept for, replaced or merged into a job that waited: the keys point to that job, not to the row never written.
         if (enqueued.Id != row.Id)
             await on.ExecuteAsync(
                     $"""
-                     UPDATE {OnceTable} SET job_id = {enqueued.Id}
+                     UPDATE {tables.Once} SET job_id = {enqueued.Id}
                      WHERE tenant_id = {tenant} AND name IN {names} AND once_key = {onceKey} AND job_id = {row.Id}
                      """,
                     ct)
@@ -422,8 +432,8 @@ internal sealed class SqlJobs(
     // Writes the key's rows for the new job, and answers null when they were all new, or the id of the job an earlier
     // enqueue of the key took. A concurrent enqueue of the key waits at the primary key for the first one's commit, and
     // takes the key when the first rolls back.
-    private static async Task<Guid?> ClaimOnceKeyAsync(ISqlStatementSession on, string tenant, string[] names,
-        string onceKey, Guid newId, CancellationToken ct) {
+    private static async Task<Guid?> ClaimOnceKeyAsync(ISqlStatementSession on, SqlStatement onceTable, string tenant,
+        string[] names, string onceKey, Guid newId, CancellationToken ct) {
         var rows = SqlStatement.Empty;
         for (var index = 0; index < names.Length; index++)
             rows += new SqlStatement(
@@ -438,14 +448,14 @@ internal sealed class SqlJobs(
             var answer = await on.QueryValueAsync<Guid>(
                     $"""
                      WITH inserted AS (
-                         INSERT INTO {OnceTable} (tenant_id, name, once_key, job_id) VALUES {rows}
+                         INSERT INTO {onceTable} (tenant_id, name, once_key, job_id) VALUES {rows}
                          ON CONFLICT DO NOTHING
                          RETURNING 1),
                      counted AS (SELECT count(*) AS n FROM inserted)
                      SELECT CASE
                          WHEN (SELECT n FROM counted) = {names.Length} THEN {newId}
                          WHEN (SELECT n FROM counted) = 0 THEN coalesce(
-                             (SELECT job_id FROM {OnceTable}
+                             (SELECT job_id FROM {onceTable}
                               WHERE tenant_id = {tenant} AND name IN {names} AND once_key = {onceKey}
                               LIMIT 1), {Guid.Empty})
                          ELSE {Guid.Empty} END
@@ -460,7 +470,7 @@ internal sealed class SqlJobs(
         else {
             // SQLite has no INSERT in a WITH; it has one writer at a time, so nobody commits the key in between.
             var inserted = await on.ExecuteAsync(
-                    $"INSERT INTO {OnceTable} (tenant_id, name, once_key, job_id) VALUES {rows} ON CONFLICT DO NOTHING", ct)
+                    $"INSERT INTO {onceTable} (tenant_id, name, once_key, job_id) VALUES {rows} ON CONFLICT DO NOTHING", ct)
                 .ConfigureAwait(false);
             if (inserted == names.Length) return null;
 
@@ -470,7 +480,7 @@ internal sealed class SqlJobs(
 
         first ??= await on.QueryValueOrDefaultAsync<Guid?>(
                 $"""
-                 SELECT job_id FROM {OnceTable}
+                 SELECT job_id FROM {onceTable}
                  WHERE tenant_id = {tenant} AND name IN {names} AND once_key = {onceKey} AND job_id <> {newId}
                  LIMIT 1
                  """,
@@ -486,7 +496,7 @@ internal sealed class SqlJobs(
         if (names.Length > 1 && someInserted)
             await on.ExecuteAsync(
                     $"""
-                     UPDATE {OnceTable} SET job_id = {first.Value}
+                     UPDATE {onceTable} SET job_id = {first.Value}
                      WHERE tenant_id = {tenant} AND name IN {names} AND once_key = {onceKey} AND job_id = {newId}
                      """,
                     ct)
@@ -495,48 +505,43 @@ internal sealed class SqlJobs(
         return first;
     }
 
-    private static readonly SqlStatement OnceTable = SqlStatement.Verbatim("elarion_job_once");
     private static readonly SqlStatement Comma = SqlStatement.Verbatim(", ");
 
-    private async Task<EnqueuedJob> InsertAsync(JobRow row, CancellationToken ct) {
-        await session.InsertAsync(row, ct).ConfigureAwait(false);
+    private static async Task<EnqueuedJob> InsertAsync(JobStoreCall store, JobRow row, CancellationToken ct) {
+        await store.Tables.InsertAsync(store.Session, row, ct).ConfigureAwait(false);
         return new EnqueuedJob { Id = row.Id, Outcome = EnqueueOutcome.Created };
     }
 
     // One statement on the unique index of waiting rows: whoever inserts first creates, the other keeps or replaces. A
     // renamed job first looks for a job that waits under a former name.
-    private async Task<EnqueuedJob> UpsertAsync(JobRow row, JobDescriptor descriptor, CancellationToken ct) {
-        if (session.CurrentTransaction is not null
-            || await JobStatements.ProviderOfAsync(session, ct).ConfigureAwait(false) != StoreProvider.Sqlite)
-            return await UpsertAsync(session, row, descriptor, ct).ConfigureAwait(false);
+    private static async Task<EnqueuedJob> UpsertAsync(JobStoreCall store, JobRow row, JobDescriptor descriptor,
+        CancellationToken ct) {
+        if (store.Session.CurrentTransaction is not null
+            || await JobStatements.ProviderOfAsync(store.Session, ct).ConfigureAwait(false) != StoreProvider.Sqlite)
+            return await UpsertAsync(store.Session, store.Tables, row, descriptor, ct).ConfigureAwait(false);
 
         // Microsoft.Data.Sqlite waits for a busy database while it begins a transaction, but not while it reads the rows
         // of a statement that returns some: outside a unit of work the upsert runs in a write transaction of its own.
-        await using var transaction = await database.BeginTransactionAsync(ct).ConfigureAwait(false);
-        var answer = await UpsertAsync(transaction, row, descriptor, ct).ConfigureAwait(false);
+        await using var transaction = await store.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var answer = await UpsertAsync(transaction, store.Tables, row, descriptor, ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
         return answer;
     }
 
-    private static async Task<EnqueuedJob> UpsertAsync(ISqlStatementSession on, JobRow row, JobDescriptor descriptor,
-        CancellationToken ct) {
+    private static async Task<EnqueuedJob> UpsertAsync(ISqlStatementSession on, JobTables tables, JobRow row,
+        JobDescriptor descriptor, CancellationToken ct) {
         var rule = descriptor.WhenWaiting;
         if (descriptor.Aliases.Count > 0
-            && await UpdateUnderFormerNameAsync(on, row, rule, descriptor.Aliases, ct).ConfigureAwait(false) is { } former)
+            && await UpdateUnderFormerNameAsync(on, tables, row, rule, descriptor.Aliases, ct).ConfigureAwait(false) is
+                { } former)
             return new EnqueuedJob {
                 Id = former, Outcome = rule == WhenWaiting.Keep ? EnqueueOutcome.Kept : EnqueueOutcome.Replaced
             };
 
-        var update = rule == WhenWaiting.Keep
-            ? SqlStatement.Verbatim(
-                "due_on_utc = CASE WHEN excluded.due_on_utc < elarion_jobs.due_on_utc THEN excluded.due_on_utc "
-                + "ELSE elarion_jobs.due_on_utc END")
-            : SqlStatement.Verbatim(
-                "command = excluded.command, due_on_utc = excluded.due_on_utc, failures = 0, losses = 0, error = NULL, "
-                + "trace_parent = excluded.trace_parent, enqueued_by = excluded.enqueued_by");
+        var update = rule == WhenWaiting.Keep ? tables.IsDefault ? KeepDefault : KeepOwn : ReplaceWaiting;
         var id = await on.QueryValueAsync<Guid>(
                 $"""
-                 {Insert(row)}
+                 {tables.Insert(row)}
                  {JobStatements.SingleWaitingConflict}
                  DO UPDATE SET {update}
                  RETURNING id
@@ -551,13 +556,26 @@ internal sealed class SqlJobs(
         };
     }
 
+    // The update of a job that waits, by the rule Keep: an upsert names the table of the row that stands in the way.
+    private static readonly SqlStatement KeepDefault = SqlStatement.Verbatim(
+        "due_on_utc = CASE WHEN excluded.due_on_utc < elarion_jobs.due_on_utc THEN excluded.due_on_utc "
+        + "ELSE elarion_jobs.due_on_utc END");
+
+    private static readonly SqlStatement KeepOwn = SqlStatement.Verbatim(
+        "due_on_utc = CASE WHEN excluded.due_on_utc < elarion_catalog_jobs.due_on_utc THEN excluded.due_on_utc "
+        + "ELSE elarion_catalog_jobs.due_on_utc END");
+
+    private static readonly SqlStatement ReplaceWaiting = SqlStatement.Verbatim(
+        "command = excluded.command, due_on_utc = excluded.due_on_utc, failures = 0, losses = 0, error = NULL, "
+        + "trace_parent = excluded.trace_parent, enqueued_by = excluded.enqueued_by");
+
     // FR-014 across a rename: keeps or replaces a job that waits under one of the former names, and answers its id; null
     // when none waits. One statement: the row lock decides between enqueues of nodes that know the new name, which all
     // find the row here. The row keeps the name it is stored under, so a node of the former version, which does not know
     // the new name and leaves its jobs alone (FR-020), still runs it. A job that starts to wait takes the current name
     // instead (JobRules.EndAsync says why).
-    private static async Task<Guid?> UpdateUnderFormerNameAsync(ISqlStatementSession on, JobRow row, WhenWaiting rule,
-        IReadOnlyList<string> aliases, CancellationToken ct) {
+    private static async Task<Guid?> UpdateUnderFormerNameAsync(ISqlStatementSession on, JobTables tables, JobRow row,
+        WhenWaiting rule, IReadOnlyList<string> aliases, CancellationToken ct) {
         var tenantText = row.TenantId ?? "";
         var keyText = row.JobKey ?? "";
         var update = rule == WhenWaiting.Keep
@@ -570,9 +588,9 @@ internal sealed class SqlJobs(
                  """);
         return await on.QueryValueOrDefaultAsync<Guid?>(
                 $"""
-                 UPDATE {JobRow.Table} SET {update}
+                 UPDATE {tables.Jobs} SET {update}
                  WHERE id = (
-                     SELECT id FROM {JobRow.Table}
+                     SELECT id FROM {tables.Jobs}
                      WHERE coalesce(tenant_id, '') = {tenantText} AND name IN {aliases}
                        AND coalesce(job_key, '') = {keyText} AND state = {JobStates.Waiting} AND single_waiting = {true}
                      LIMIT 1)
@@ -583,32 +601,35 @@ internal sealed class SqlJobs(
             .ConfigureAwait(false);
     }
 
-    private async Task<EnqueuedJob> MergeAsync(JobRow row, JobDescriptor descriptor, object command,
+    private async Task<EnqueuedJob> MergeAsync(JobStoreCall store, JobRow row, JobDescriptor descriptor, object command,
         CancellationToken ct) {
-        if (session.CurrentTransaction is not null)
-            return await MergeAsync(session, row, descriptor, command, json.Options, ct).ConfigureAwait(false);
+        if (store.Session.CurrentTransaction is not null)
+            return await MergeAsync(store.Session, store.Tables, row, descriptor, command, json.Options, ct)
+                .ConfigureAwait(false);
 
         // The read, the merge and the write commit together, or two merges outside a unit of work could lose one.
-        await using var transaction = await database.BeginTransactionAsync(ct).ConfigureAwait(false);
-        var merged = await MergeAsync(transaction, row, descriptor, command, json.Options, ct).ConfigureAwait(false);
+        await using var transaction = await store.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var merged = await MergeAsync(transaction, store.Tables, row, descriptor, command, json.Options, ct)
+            .ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
         return merged;
     }
 
-    private static async Task<EnqueuedJob> MergeAsync(ISqlStatementSession on, JobRow row, JobDescriptor descriptor,
-        object command, System.Text.Json.JsonSerializerOptions json, CancellationToken ct) {
+    private static async Task<EnqueuedJob> MergeAsync(ISqlStatementSession on, JobTables tables, JobRow row,
+        JobDescriptor descriptor, object command, System.Text.Json.JsonSerializerOptions json, CancellationToken ct) {
         var provider = await JobStatements.ProviderOfAsync(on, ct).ConfigureAwait(false);
         // A job that waits under a former name is merged into and keeps that name (UpdateUnderFormerNameAsync says why).
         var names = JobStatements.NamesOf(descriptor, row.Name);
         for (var round = 0; round < MergeRounds; round++) {
-            var waiting = await JobStatements.SingleWaitingAsync(on, provider, row.TenantId, names, row.JobKey, null, ct)
+            var waiting = await JobStatements.SingleWaitingAsync(on, provider, tables, row.TenantId, names, row.JobKey, null,
+                    ct)
                 .ConfigureAwait(false);
             if (waiting is not null) {
                 var merged = descriptor.Merge!(descriptor.Deserialize(waiting.Command, json), command);
                 var text = descriptor.Serialize(merged, json);
                 var updated = await on.ExecuteAsync(
                         $"""
-                         UPDATE {JobRow.Table}
+                         UPDATE {tables.Jobs}
                          SET command = {text}, due_on_utc = {row.DueOnUtc}, failures = 0, losses = 0, error = NULL,
                              trace_parent = {row.TraceParent}, enqueued_by = {row.EnqueuedBy}
                          WHERE id = {waiting.Id} AND state = {JobStates.Waiting}
@@ -623,7 +644,7 @@ internal sealed class SqlJobs(
             // Another enqueue may insert first; then its row is the waiting one, and the next round merges into it.
             var inserted = await on.QueryValueOrDefaultAsync<Guid?>(
                     $"""
-                     {Insert(row)}
+                     {tables.Insert(row)}
                      {JobStatements.SingleWaitingConflict} DO NOTHING
                      RETURNING id
                      """,
@@ -636,31 +657,19 @@ internal sealed class SqlJobs(
             $"The job '{row.Name}' could not be merged into its waiting job: concurrent enqueues kept changing it.");
     }
 
-    private static SqlStatement Insert(JobRow row) {
-        return new SqlStatement(
-            $"""
-             INSERT INTO {JobRow.Table} (id, name, job_key, queue, command, state, single_waiting, due_on_utc, attempt,
-                 failures, losses, worker_id, cancel_requested, enqueued_on_utc, started_on_utc, ended_on_utc, error,
-                 trace_parent, enqueued_by, tenant_id, planned_for, schedule_name)
-             VALUES ({row.Id}, {row.Name}, {row.JobKey}, {row.Queue}, {row.Command}, {row.State}, {row.SingleWaiting},
-                 {row.DueOnUtc}, 0, 0, 0, NULL, {false}, {row.EnqueuedOnUtc}, NULL, NULL, NULL, {row.TraceParent},
-                 {row.EnqueuedBy}, {row.TenantId}, {row.PlannedFor}, {row.ScheduleName})
-             """);
-    }
-
     // FR-048 for a cancel by key: counted under the job's current name and queue, after the commit as CountCancelledAsync.
-    private void CountCancelled(string name, string queue, int count) {
+    private static void CountCancelled(JobStoreCall store, string name, string queue, int count) {
         void Record() {
             for (var index = 0; index < count; index++)
                 JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false);
         }
 
-        if (session.CurrentTransaction is null) {
+        if (store.Session.CurrentTransaction is null) {
             Record();
             return;
         }
 
-        if (services.GetService(typeof(IAfterCommit)) is AfterCommitWork afterCommit && afterCommit.OwnFrame() is not null)
+        if (store.Services.GetService(typeof(IAfterCommit)) is AfterCommitWork afterCommit && afterCommit.OwnFrame() is not null)
             afterCommit.Enqueue(_ => {
                 Record();
                 return ValueTask.CompletedTask;
@@ -669,30 +678,27 @@ internal sealed class SqlJobs(
 
     // FR-048: the end of a waiting job is counted once it committed: after the caller's commit, at once without a
     // transaction, and not at all in a transaction whose commit the store cannot follow, such as a test scope's.
-    private async Task CountCancelledAsync(Guid id, CancellationToken ct) {
-        if (await session.FindAsync(JobRow.ByKey(id), ct).ConfigureAwait(false) is not { } row) return;
+    private async Task CountCancelledAsync(JobStoreCall store, Guid id, CancellationToken ct) {
+        if (await store.Tables.FindAsync(store.Session, id, ct).ConfigureAwait(false) is not { } row) return;
 
         var name = JobTelemetry.NameOf(catalog, row.Name);
         var queue = row.Queue;
-        if (session.CurrentTransaction is null) {
+        if (store.Session.CurrentTransaction is null) {
             JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false);
             return;
         }
 
-        if (services.GetService(typeof(IAfterCommit)) is AfterCommitWork afterCommit && afterCommit.OwnFrame() is not null)
+        if (store.Services.GetService(typeof(IAfterCommit)) is AfterCommitWork afterCommit && afterCommit.OwnFrame() is not null)
             afterCommit.Enqueue(_ => {
                 JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false);
                 return ValueTask.CompletedTask;
             });
     }
 
-    // After the commit when a handler's unit of work holds the write, at once otherwise: a worker that is woken before
-    // the commit would not see the job.
-    private void WakeAfterCommit() {
-        WakeAfterCommit(session, services, wakeUp);
-    }
-
-    /// <summary>Wakes this node's worker once the caller's transaction committed, or now outside one.</summary>
+    /// <summary>
+    /// Wakes this node's worker once the caller's transaction committed, or now outside one: a worker that is woken before
+    /// the commit would not see the job.
+    /// </summary>
     internal static void WakeAfterCommit(ISqlSession session, IServiceProvider services, JobWakeUp wakeUp) {
         if (session.CurrentTransaction is not null
             && services.GetService(typeof(IAfterCommit)) is AfterCommitWork afterCommit
@@ -710,23 +716,29 @@ internal sealed class SqlJobs(
     // Spec 0073, FR-010: an enqueue that took effect wakes this node's worker once it committed, and, when that worker
     // cannot start the job, the workers of other nodes. Nothing is sent before the commit, nor after a rollback, nor in the
     // caller's transaction.
-    private void EnqueuedAfterCommit(string queue, DateTimeOffset due) {
-        EnqueuedAfterCommit(session, services, queue, due);
+    private static void EnqueuedAfterCommit(JobStoreCall store, string queue, DateTimeOffset due) {
+        EnqueuedAfterCommit(store.Session, store.Services, store.Key, queue, due);
+    }
+
+    /// <summary>
+    /// The key of the store of the scope of <paramref name="services"/> as the worker keys it: the tenant of the store
+    /// under a store per tenant, empty on one database.
+    /// </summary>
+    internal static string StoreKeyOf(IServiceProvider services) {
+        return services.GetService(typeof(IStoreLoop)) is not null
+               && services.GetService(typeof(ITenantContext)) is ITenantContext { TenantId: { } tenant }
+            ? tenant
+            : JobStores.OwnKey;
     }
 
     /// <summary>
     /// After the caller's transaction committed, or now outside one: wakes this node's worker for a job of
-    /// <paramref name="queue"/> that waits until <paramref name="due"/>, and the workers of other nodes when this one
-    /// cannot start it (<see cref="JobHints"/>).
+    /// <paramref name="queue"/> that waits until <paramref name="due"/> in the store of <paramref name="store"/>, and the
+    /// workers of other nodes when this one cannot start it (<see cref="JobHints"/>).
     /// </summary>
-    internal static void EnqueuedAfterCommit(ISqlSession session, IServiceProvider services, string queue,
+    internal static void EnqueuedAfterCommit(ISqlSession session, IServiceProvider services, string store, string queue,
         DateTimeOffset due) {
         var hints = (JobHints)services.GetService(typeof(JobHints))!;
-        // The store as the worker keys it: the tenant of the store under a store per tenant, empty on one database.
-        var store = services.GetService(typeof(IStoreLoop)) is not null
-                    && services.GetService(typeof(ITenantContext)) is ITenantContext { TenantId: { } tenant }
-            ? tenant
-            : "";
         if (session.CurrentTransaction is not null
             && services.GetService(typeof(ISqlSessionEnlistment)) is ISqlSessionEnlistment enlistment) {
             ((JobsCommitted)services.GetService(typeof(JobsCommitted))!).Add(enlistment, store, queue, due);

@@ -438,6 +438,16 @@ See [One job per key](/docs/capabilities/jobs#one-job-per-key).
 - Only on a `[Job]` handler (`ELJOB008`) whose command can be created without a value (`ELJOB010`); a value that cannot
   be used is `ELJOB009`.
 
+### `[AcrossTenants]`
+
+- **Package:** `Elarion.Abstractions` (MultiTenancy) · **Applies to:** class (single, not inherited)
+- **Triggers:** makes the job of this handler work of the whole application: it runs once and in no tenant, whatever
+  tenant enqueued it. Under a store per tenant the job and its schedule are kept in the tenant catalog, and the
+  handler's SQL session is the catalog; a tenant's data is reached through `ITenantLoop`. No parameters.
+- Only beside `[Job]`, on a handler that declares `[NoTransaction]`; anything else is `ELTEN002`.
+- Under a store per tenant an enqueue of such a job inside a tenant's open unit of work throws.
+- See [Jobs across tenants](/docs/capabilities/jobs#jobs-across-tenants).
+
 ## Scheduling
 
 ### `[NodeTimer]`

@@ -52,6 +52,37 @@ FR-051, is the third. Workflows and durable objects compile the same file.
   `ISchedules`.
 - The refusal of FR-005 asks whether the scope's session has an open transaction.
 
+## Decided while building the store
+
+- **Table names.** One internal object per set of tables (`JobTables`): every hand-written statement takes the names
+  from it, and the default set sends the text it sent before. Insert and find by id use the generated statements of
+  the record on the default set and hand-written text on the catalog's. Rejected: a second record for
+  `elarion_catalog_jobs`, which is a second mapper of the same row to keep in step, and a schema of its own for the
+  catalog's tables, which SQLite does not have.
+- **The second question** is one property, `IStoreLoop.OwnStore`, a scope factory whose scopes are on the application's
+  own store and in no tenant. The tenancy package answers it with scopes whose database is the catalog. Rejected: a
+  method that runs work in the own store, which is more surface for the same capability, and making the session of
+  every scope without a tenant the catalog, which would end the refusal of such a scope for all other code.
+- **A catalog scope stays on the catalog** when its code enters a tenant. The enqueue of a job across tenants from a
+  request opens such a scope, and the request's tenant can be visible in it, so the scope cannot refuse a tenant.
+- **The stream is decided at registration.** `AddElarionJobs` registers `Elarion.Jobs.Catalog` when a loop across
+  stores is registered by then. The generated composition registers the stores first. A host that adds the jobs first
+  gets no tables; with a job across tenants its worker refuses to start and an enqueue of such a job throws, both
+  naming the order. Rejected: deciding at run time, which cannot register a migration step. A host with a store per
+  tenant and no job across tenants has the tables and does not poll them.
+- **The catalog's store has a claim lock of its own**, so its claims never wait for those of a tenant's store on the
+  same database (the throwaway database of `db snapshot`, an instance per tenant).
+- **A tenant's job enqueued in no tenant** under a store per tenant now throws from `IJobs` and names the job. Before,
+  the session refused it with `TenantStoreUnavailableException`.
+- **FR-008's refusal** stays where spec 0069 put it: `ITenantLoop` refuses in a scheduled job that runs in a tenant's
+  store, and that message names `[AcrossTenants]`. A job a tenant enqueued may still use the loop.
+- **The wake-up.** The catalog's store has the empty key, which no tenant id is, so its hint is `/{queue}` and a woken
+  worker looks into that store only.
+- **The outbox uses the shared label** too. Its delivery now skips entering the tenant when the consumer's scope is
+  already inside it, as the jobs do.
+- **An instance per tenant** registers no loop across stores: a job across tenants is stored without a label and runs
+  in the instance's one tenant, since every scope there is inside it.
+
 ## Handing out (FR-011 to FR-013)
 
 - `ITenantJobs` and its implementation live in `Elarion.Sql.Tenancy` beside `ITenantLoop`. It goes through the tenants
@@ -80,3 +111,7 @@ Nothing of this has been tried in code. Read there, not run: a hand-written stat
 The generated statements of a record (`InsertAsync`, `Select`) name one table, so the enqueue and the reads need a
 second record or text of their own. That choice comes first, together with the shape of the second question to
 `IStoreLoop`, which is a public contract.
+
+After the store was built, still open: the statements of a tenant's store were compared by reading the code, not by a
+capture, because no capture of them existed before the change. The cost of the claim on the catalog's store is not
+measured. No NativeAOT publish was run.

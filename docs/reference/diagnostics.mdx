@@ -340,6 +340,7 @@ Data-level authorization list-filter generation for `[ResourceFilter<TEntity>]`.
 | ELRES004 | Error | `Elarion.EntityFrameworkCore` | A `[ResourceFilter]` declares no rules, so no authorization predicate can be generated. | Add at least one rule (`OwnerProperty`/`TenantProperty`/`Shared`) to the `[ResourceFilter]`. |
 | ELRES005 | Error | `Elarion.EntityFrameworkCore` | A `[ResourceFilter]` `Shared` rule omits `ResourceTypeName`, which the grants `EXISTS` subquery requires. | Set `ResourceTypeName` on the `[ResourceFilter]` `Shared` rule. |
 | ELTEN001 | Error | `Elarion.EntityFrameworkCore` | A context is annotated with `[GenerateElarionTenantScoping]` but not `[GenerateDbSets]`, so the model-configuration seam that applies the tenant filter is not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionTenantScoping]`. |
+| ELTEN002 | Error | `Elarion` | `[AcrossTenants]` cannot be used: the handler has no `[Job]`, the handler runs in a transaction (a job across tenants has none to run in, because it runs beside the data of every tenant), or the class is no handler. | Add `[Job("name")]` and `[NoTransaction]` to the handler, or remove `[AcrossTenants]`. |
 
 ## ELCACHE — Handler caching
 

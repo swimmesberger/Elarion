@@ -114,7 +114,7 @@ The framework's own stores say where they live:
 
 | In the catalog | In each tenant's store |
 |---|---|
-| scheduler claims, role leases, app passwords, device identity, the Web Push VAPID key pair, actor snapshots, the tenant catalog | outbox, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads |
+| scheduler claims, role leases, app passwords, device identity, the Web Push VAPID key pair, actor snapshots, jobs across tenants and their schedules, the tenant catalog | jobs and their schedules, outbox, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads |
 
 Actor snapshots are the catalog's because an actor has no tenant: one activation per key serves the callers of every
 tenant. A tenant's export and erasure leave them; an actor whose state is one tenant's carries the tenant in its key, and
@@ -187,6 +187,10 @@ public sealed class PurgeExpiredSessions(ITenantLoop tenants, ILogger<PurgeExpir
 }
 ```
 
+A [durable job](/docs/capabilities/jobs) lives in the store of the tenant that enqueued it and runs inside that
+tenant. One that is work of the whole application declares `[AcrossTenants]`: it is kept in the catalog and runs once,
+in no tenant, where the loop works ([Jobs across tenants](/docs/capabilities/jobs#jobs-across-tenants)).
+
 What an administrative view shows about every tenant, write into the catalog as it happens; a view that asks every
 store on every request does not scale past a handful.
 
@@ -198,6 +202,7 @@ its work through the **loop across stores** (`IStoreLoop`): once in every tenant
 
 | Worker | What it does in each tenant store |
 |---|---|
+| Jobs | claims and runs the tenant's jobs, each in a scope inside the tenant, enqueues the jobs of its schedules and purges the ended ones; the same once more on the catalog, for the [jobs across tenants](/docs/capabilities/jobs#jobs-across-tenants) |
 | Outbox delivery | claims and delivers the tenant's messages, each in a scope inside the tenant, so a consumer writes to the store the event was published in; once per `PurgeInterval` it purges the delivered ones |
 | Idempotency keys | purges the expired keys |
 | Audit trail | deletes the records past `AuditRetentionOptions.RetainFor`; with [sealing](/docs/concepts/auditing#sealing-the-trail), seals each tenant's records in a chain of that store |

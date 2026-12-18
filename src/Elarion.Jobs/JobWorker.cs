@@ -7,6 +7,7 @@ using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Resilience;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Substitution;
+using Elarion.AmbientTenant;
 using Elarion.Sql;
 using Elarion.Sql.Stores;
 using Elarion.StoreLoop;
@@ -34,6 +35,10 @@ namespace Elarion.Jobs;
 /// <para>
 /// Under a store per tenant the worker goes through every store the node serves (ADR-0164), with a worker row and a lease
 /// in each; a run enters the tenant of its store, and on a host with one database the tenant the job was enqueued in.
+/// The application's own store, which the loop across stores supplies and which keeps the jobs of the whole application
+/// (spec 0070), is one store more, polled, swept and purged as the others, with the jobs kept there only; a job of a
+/// tenant's store is never claimed there, nor one of the own store in a tenant's. The limit per node counts the runs of
+/// every store.
 /// </para>
 /// </remarks>
 internal sealed class JobWorker : BackgroundService {
@@ -50,6 +55,11 @@ internal sealed class JobWorker : BackgroundService {
     private readonly JobScheduleSet _schedules;
     private readonly HashSet<string> _knownSet;
     private readonly Func<string, bool> _knows;
+    // The jobs of the stores a loop across stores reaches, or of the one database; and those of the application's own
+    // store where the host keeps stores apart and has such jobs (spec 0070), null otherwise.
+    private readonly JobStoreKind _main;
+    private readonly JobStoreKind? _own;
+    private readonly bool _ownTables;
 
     private readonly ConcurrentDictionary<string, JobStoreWorker> _stores = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Guid, JobRunState> _runs = new();
@@ -84,7 +94,8 @@ internal sealed class JobWorker : BackgroundService {
         IEnumerable<ResiliencePolicyMetadataRegistration> policies,
         IStoreLoop? storeLoop = null,
         IVariableSource? variables = null,
-        ISqlHints? hints = null) {
+        ISqlHints? hints = null,
+        JobsOwnStoreTables? ownStoreTables = null) {
         _scopes = scopes;
         _catalog = catalog;
         _options = options;
@@ -104,6 +115,10 @@ internal sealed class JobWorker : BackgroundService {
             .ToArray();
         _knownSet = new HashSet<string>(_known, StringComparer.Ordinal);
         _knows = _knownSet.Contains;
+        _main = new JobStoreKind(catalog.All, storeLoop is null ? null : false);
+        var own = new JobStoreKind(catalog.All, true);
+        _own = storeLoop is null || own.IsEmpty ? null : own;
+        _ownTables = ownStoreTables is not null;
         // The schedules resolve their placeholders through the source [ScheduledJob] resolves through; a host without
         // one reads the values as written, and a placeholder then takes its default.
         _schedules = new JobScheduleSet(catalog, variables ?? EmptyVariables.Instance, logger);
@@ -192,6 +207,7 @@ internal sealed class JobWorker : BackgroundService {
 
         // Spec 0069, FR-005: a schedule whose configured value the build would have rejected stops the start.
         _schedules.Validate();
+        RefuseWithoutOwnTables();
         return base.StartAsync(cancellationToken);
     }
 
@@ -205,7 +221,11 @@ internal sealed class JobWorker : BackgroundService {
         if (!_schedules.Any) return [];
 
         _schedules.Validate();
+        RefuseWithoutOwnTables();
         var store = await StoreAsync(scopes, ct).ConfigureAwait(false);
+        var kind = KindOf(store);
+        if (kind.IsEmpty) return [];
+
         // The test support moves the clock between calls: what it reads now is the store as it is.
         store.ScheduleRows = null;
         var now = _time.GetUtcNow();
@@ -213,7 +233,7 @@ internal sealed class JobWorker : BackgroundService {
 
         await store.RegisterAsync(_timings, ct).ConfigureAwait(false);
         try {
-            var result = await store.ClaimAsync(_known, [], _catalog, [], 0, static _ => null, _time,
+            var result = await store.ClaimAsync(kind.Known, [], _catalog, [], 0, static _ => null, _time,
                     Random.Shared.NextDouble, _json.Options, _timings, due, ct)
                 .ConfigureAwait(false);
             if (result.Schedules is { Errors: [var (name, error), ..] })
@@ -230,6 +250,16 @@ internal sealed class JobWorker : BackgroundService {
                 _logger.LogWarning(ex, "The schedule step could not remove its worker row; its lease expires instead.");
             }
         }
+    }
+
+    // Spec 0070, FR-009: the tables of the application's own store come with the migration stream AddElarionJobs
+    // registers when the host keeps a store per tenant; a host that registered the jobs before the stores has none.
+    private void RefuseWithoutOwnTables() {
+        if (_own is null || _ownTables) return;
+
+        throw new InvalidOperationException(JobStores.OwnTablesMissing(
+            $"The job worker cannot start: the jobs {string.Join(", ", _own.Jobs.Select(static job => $"'{job.Name}'"))} "
+            + "belong to the application's own store."));
     }
 
     /// <summary>
@@ -294,8 +324,7 @@ internal sealed class JobWorker : BackgroundService {
             if (now - lastPurge >= _timings.PurgeInterval) {
                 lastPurge = now;
                 try {
-                    await EveryStore.RunAsync(_storeLoop, _scopes, _purge, _logger, "The job purge", token)
-                        .ConfigureAwait(false);
+                    await EveryKindAsync(_purge, "The job purge", token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) {
                     break;
@@ -344,7 +373,7 @@ internal sealed class JobWorker : BackgroundService {
             }
 
         if (stores is null || known is null) {
-            await EveryStore.RunAsync(_storeLoop, _scopes, _poll, _logger, "The job claim", ct).ConfigureAwait(false);
+            await EveryKindAsync(_poll, "The job claim", ct).ConfigureAwait(false);
             return;
         }
 
@@ -355,10 +384,41 @@ internal sealed class JobWorker : BackgroundService {
             catch (Exception ex) when (_storeLoop is not null && !ct.IsCancellationRequested
                                                                && !JobStatements.IsSqliteBusy(ex)) {
                 // As the loop across stores reports a store's failure: the others go on.
-                _logger.LogError(ex, "{Work} failed in the store of tenant {TenantId}.", "The job claim", store.Key);
+                LogStoreFailure(ex, "The job claim", store.Key);
             }
         }
     }
+
+    // The work in every store: through the loop across stores, or once on one database; and in the application's own
+    // store where the host keeps one with jobs (spec 0070). A kind of store without jobs is not looked into.
+    private async Task EveryKindAsync(Func<IServiceScopeFactory, CancellationToken, Task> work, string what,
+        CancellationToken ct) {
+        if (!_main.IsEmpty) await EveryStore.RunAsync(_storeLoop, _scopes, work, _logger, what, ct).ConfigureAwait(false);
+
+        if (_own is null) return;
+
+        try {
+            await work(_storeLoop!.OwnStore, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && !JobStatements.IsSqliteBusy(ex)) {
+            // As the loop across stores reports a store's failure: the others went on.
+            LogStoreFailure(ex, what, JobStores.OwnKey);
+        }
+    }
+
+    private void LogStoreFailure(Exception ex, string what, string key) {
+        if (key.Length == 0)
+            _logger.LogError(ex, "{Work} failed in the application's own store.", what);
+        else
+            _logger.LogError(ex, "{Work} failed in the store of tenant {TenantId}.", what, key);
+    }
+
+    // The kind of a store: the application's own where the host keeps stores apart and the store is not a tenant's.
+    private JobStoreKind KindOf(JobStoreWorker store) {
+        return _storeLoop is not null && store.Key.Length == 0 ? _own ?? Empty : _main;
+    }
+
+    private static readonly JobStoreKind Empty = new([], true);
 
     /// <summary>
     /// Starts no further job, waits for the running ones up to <see cref="JobsOptions.ShutdownGrace"/>, then cancels their
@@ -417,11 +477,14 @@ internal sealed class JobWorker : BackgroundService {
         if (_catalog.All.Count == 0) return reports;
 
         var store = await StoreAsync(scopes, ct).ConfigureAwait(false);
+        var kind = KindOf(store);
+        if (kind.IsEmpty) return reports;
+
         await store.RegisterAsync(_timings, ct).ConfigureAwait(false);
         try {
             var empty = 0;
             while (true) {
-                var next = await store.NextDueAsync(_known, _time.GetUtcNow(), ct).ConfigureAwait(false);
+                var next = await store.NextDueAsync(kind.Known, _time.GetUtcNow(), ct).ConfigureAwait(false);
                 if (next is not { } due) return reports;
 
                 if (reports.Count >= maxRuns) {
@@ -434,7 +497,7 @@ internal sealed class JobWorker : BackgroundService {
                 }
 
                 // No schedule step: the drain runs what is due, and only the test's move of the clock starts schedules.
-                var result = await store.ClaimAsync(_known, [], _catalog, [(due.Queue, 1)], 1, static _ => null, _time,
+                var result = await store.ClaimAsync(kind.Known, [], _catalog, [(due.Queue, 1)], 1, static _ => null, _time,
                         Random.Shared.NextDouble, _json.Options, _timings, null, ct)
                     .ConfigureAwait(false);
                 if (!result.Registered)
@@ -475,7 +538,8 @@ internal sealed class JobWorker : BackgroundService {
 
     private static async Task<JobAttemptReport> ReportAsync(JobRunState run, CancellationToken ct) {
         await using var scope = run.Store.Scopes.CreateAsyncScope();
-        var row = await scope.ServiceProvider.GetRequiredService<ISqlSession>().FindAsync(JobRow.ByKey(run.Job.Id), ct)
+        var row = await run.Store.Tables
+            .FindAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), run.Job.Id, ct)
             .ConfigureAwait(false);
         return new JobAttemptReport {
             Job = (row ?? run.Job).ToInfo(), Command = run.Command, Attempt = run.Job.Attempt, Error = run.Error
@@ -491,28 +555,43 @@ internal sealed class JobWorker : BackgroundService {
         base.Dispose();
     }
 
+    // The store of a scope factory: the tenant's under a store per tenant; the application's own for one in no tenant
+    // there, whose scopes then are the own store's whatever the caller passed (the test support passes the host's).
     private async Task<JobStoreWorker> StoreAsync(IServiceScopeFactory scopes, CancellationToken ct) {
-        await using var scope = scopes.CreateAsyncScope();
-        var key = _storeLoop is null ? "" : scope.ServiceProvider.GetService<ITenantContext>()?.TenantId ?? "";
+        string key;
+        await using (var scope = scopes.CreateAsyncScope())
+            key = _storeLoop is null ? "" : scope.ServiceProvider.GetService<ITenantContext>()?.TenantId ?? "";
         if (_stores.TryGetValue(key, out var existing)) return existing;
 
-        var provider = await JobStatements.ProviderOfAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), ct)
+        var tables = JobTables.Default;
+        if (_storeLoop is not null && key.Length == 0) {
+            scopes = _storeLoop.OwnStore;
+            tables = JobTables.Own;
+        }
+
+        await using var on = scopes.CreateAsyncScope();
+        var provider = await JobStatements.ProviderOfAsync(on.ServiceProvider.GetRequiredService<ISqlSession>(), ct)
             .ConfigureAwait(false);
-        return _stores.GetOrAdd(key, new JobStoreWorker(key, scopes, provider));
+        return _stores.GetOrAdd(key, new JobStoreWorker(key, scopes, provider, tables));
     }
 
     private async Task PollAsync(IServiceScopeFactory scopes, CancellationToken ct) {
         var store = await StoreAsync(scopes, ct).ConfigureAwait(false);
+        var kind = KindOf(store);
+        if (kind.IsEmpty) return;
+
         if (!store.IsRegistered) await store.RegisterAsync(_timings, ct).ConfigureAwait(false);
 
         var options = _options.CurrentValue;
+        // Every store's runs: the limits are the node's (spec 0070).
         var running = _runs.Values.ToList();
         var total = Math.Max(0, options.MaxConcurrentJobs - running.Count);
         var offset = Interlocked.Increment(ref _queueOffset);
-        var rooms = new List<(string Queue, int Room)>(_queues.Length);
-        for (var index = 0; index < _queues.Length; index++) {
+        var queues = kind.Queues;
+        var rooms = new List<(string Queue, int Room)>(queues.Length);
+        for (var index = 0; index < queues.Length; index++) {
             // A different queue first in every poll, so no queue waits behind another's room.
-            var queue = _queues[(index + offset) % _queues.Length];
+            var queue = queues[(index + offset) % queues.Length];
             var perNode = options.Queues.TryGetValue(queue, out var limits) && limits.PerNode is { } limit
                 ? limit
                 : int.MaxValue;
@@ -534,15 +613,15 @@ internal sealed class JobWorker : BackgroundService {
         var schedules = await DueSchedulesAsync(store, now, ct).ConfigureAwait(false);
         if (schedules is null
             && !store.RenewalDue(_timings)
-            && !await store.HasWorkAsync(_known, queuesWithRoom, owned, now, ct).ConfigureAwait(false)) {
+            && !await store.HasWorkAsync(kind.Known, queuesWithRoom, owned, now, ct).ConfigureAwait(false)) {
             if (running.Any(run => ReferenceEquals(run.Store, store)))
                 StopForRequests(await store.ReadCancelRequestsAsync(ct).ConfigureAwait(false));
-            await WarnUnknownAsync(store, now, ct).ConfigureAwait(false);
+            await WarnUnknownAsync(store, kind, now, ct).ConfigureAwait(false);
             return;
         }
 
         var result = await store.ClaimAsync(
-                _known, owned, _catalog, rooms, total,
+                kind.Known, owned, _catalog, rooms, total,
                 queue => options.Queues.TryGetValue(queue, out var limits) ? limits.AcrossNodes : null,
                 _time, Random.Shared.NextDouble, _json.Options, _timings, schedules, ct)
             .ConfigureAwait(false);
@@ -577,7 +656,7 @@ internal sealed class JobWorker : BackgroundService {
         StopForRequests(result.CancelRequests);
         foreach (var job in result.Claimed) Start(store, job);
 
-        await WarnUnknownAsync(store, now, ct).ConfigureAwait(false);
+        await WarnUnknownAsync(store, kind, now, ct).ConfigureAwait(false);
     }
 
     // The schedules whose time is due, decided on this node's copy of the rows and, when one is, on the rows as they are
@@ -589,6 +668,13 @@ internal sealed class JobWorker : BackgroundService {
 
         var current = _schedules.Current();
         if (current.Count == 0) return null;
+
+        // The schedules of the jobs kept in this kind of store (spec 0070); on one database every one.
+        var kind = KindOf(store);
+        if (_storeLoop is not null) {
+            current = [.. current.Where(schedule => kind.Holds(schedule.Job))];
+            if (current.Count == 0) return null;
+        }
 
         var fresh = store.ScheduleRows is null;
         var rows = store.ScheduleRows ?? await store.ReadSchedulesAsync(ct).ConfigureAwait(false);
@@ -621,9 +707,11 @@ internal sealed class JobWorker : BackgroundService {
             _logger.LogDebug("The job worker enqueued {Count} run(s) of schedules.", result.Enqueued.Count);
     }
 
-    private async Task WarnUnknownAsync(JobStoreWorker store, DateTimeOffset now, CancellationToken ct) {
+    // A job kept in a store it does not belong in (one of the application's own store in a tenant's, or the reverse) is
+    // named here too: no claim of that store takes it.
+    private async Task WarnUnknownAsync(JobStoreWorker store, JobStoreKind kind, DateTimeOffset now, CancellationToken ct) {
         if (store.UnknownCheckDue(now, _timings)) {
-            var unknown = await store.UnknownOverdueAsync(_known, now, _timings, ct).ConfigureAwait(false);
+            var unknown = await store.UnknownOverdueAsync(kind.Known, now, _timings, ct).ConfigureAwait(false);
             if (unknown.Count > 0)
                 _logger.LogWarning(
                     "Jobs of names this application does not know are overdue and wait untouched: {Names}. Deploy the "
@@ -644,8 +732,7 @@ internal sealed class JobWorker : BackgroundService {
     // current one, and a name this application does not know is left out.
     private async Task RefreshWaitingAsync(CancellationToken ct) {
         _waiting.Clear();
-        await EveryStore.RunAsync(_storeLoop, _scopes, _countWaiting, _logger, "The count of waiting jobs", ct)
-            .ConfigureAwait(false);
+        await EveryKindAsync(_countWaiting, "The count of waiting jobs", ct).ConfigureAwait(false);
         var byName = _catalog.All.ToDictionary(static job => job.Name, static _ => 0L, StringComparer.Ordinal);
         foreach (var (name, count) in _waiting)
             if (_catalog.TryGetByName(name, out var descriptor))
@@ -785,7 +872,7 @@ internal sealed class JobWorker : BackgroundService {
         bool completedInTransaction;
         var scope = run.Store.Scopes.CreateAsyncScope();
         await using (scope.ConfigureAwait(false)) {
-            using var tenant = EnterTenant(scope.ServiceProvider, job.TenantId);
+            using var tenant = TenantLabel.Enter(scope.ServiceProvider, job.TenantId);
             object command;
             try {
                 command = descriptor.Deserialize(job.Command, _json.Options);
@@ -802,10 +889,10 @@ internal sealed class JobWorker : BackgroundService {
             run.Command = command;
             var jobRun = scope.ServiceProvider.GetRequiredService<JobRun>();
             jobRun.Begin(command, job.Id, job.Attempt, new SqlJobCompletion(
-                scope.ServiceProvider.GetRequiredService<ISqlSession>(), job.Id, run.WorkerId, job.Attempt, _time),
-                job.PlannedFor);
+                scope.ServiceProvider.GetRequiredService<ISqlSession>(), run.Store.Tables, job.Id, run.WorkerId,
+                job.Attempt, _time), job.PlannedFor);
             // A schedule's job in a tenant's store runs once per tenant already: the loop across tenants refuses inside it
-            // (spec 0069, FR-023).
+            // (spec 0069, FR-023). The application's own store has the key of no tenant: a job there is not marked.
             using var scheduled = job.ScheduleName is not null && run.Store.Key.Length > 0
                 ? ScheduleRunInTenant.Enter(descriptor.Name)
                 : null;
@@ -877,8 +964,8 @@ internal sealed class JobWorker : BackgroundService {
                 await using var tx = await database.BeginTransactionAsync(CancellationToken.None).ConfigureAwait(false);
                 if (_crashed) return null;
 
-                var written = await JobRules.EndAsync(tx, run.Store.Provider, run.Job, run.WorkerId, next, run.Descriptor,
-                    _json.Options, _time.GetUtcNow(), CancellationToken.None).ConfigureAwait(false);
+                var written = await JobRules.EndAsync(tx, run.Store.Provider, run.Store.Tables, run.Job, run.WorkerId, next,
+                    run.Descriptor, _json.Options, _time.GetUtcNow(), CancellationToken.None).ConfigureAwait(false);
                 if (_crashed) return null;
 
                 await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
@@ -920,13 +1007,6 @@ internal sealed class JobWorker : BackgroundService {
             "The job {JobId} ({JobName}) has held its command transaction for more than {Seconds} seconds. On SQLite it "
             + "blocks every other write meanwhile; long work belongs in a [NoTransaction] handler.",
             run.Job.Id, run.Job.Name, _timings.LongTransaction.TotalSeconds);
-    }
-
-    private static IDisposable? EnterTenant(IServiceProvider services, string? tenantId) {
-        if (tenantId is null || services.GetService<ITenantContext>() is not { } tenant || tenant.TenantId == tenantId)
-            return null;
-
-        return tenant.Scope(tenantId);
     }
 }
 

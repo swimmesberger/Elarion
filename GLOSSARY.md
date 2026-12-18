@@ -765,8 +765,15 @@ _Avoid_: tenant iterator, fan-out, cross-tenant query
 `IStoreLoop.ForEachStoreAsync`: how a framework background worker (the outbox's delivery, a purge, a sweep) reaches the
 store its data lives in. A host with one database has none, and the worker runs once; under a store per tenant the work
 runs in every tenant store the node serves, a few at a time, given a scope factory whose scopes are inside the tenant,
-with one result per tenant (ADR-0164). An application's job uses the loop across tenants instead.
+with one result per tenant (ADR-0164). An application's job uses the loop across tenants instead. Its second question,
+`IStoreLoop.OwnStore`, answers the application's own store.
 _Avoid_: store iterator, tenant fan-out, per-tenant worker
+
+**Application's own store**:
+The store that belongs to no tenant, as a framework worker sees it: the one database of a host with one, the tenant
+catalog under a store per tenant (`IStoreLoop.OwnStore`). The jobs across tenants are kept there (ADR-0224). The job
+store uses this name because it does not know what a tenant or a catalog is.
+_Avoid_: global store, system store, host store
 
 **Audit seal**:
 An entry in the chain that makes a change to the durable audit trail show (ADR-0229): it covers the audit records
