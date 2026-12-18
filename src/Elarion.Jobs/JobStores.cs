@@ -101,7 +101,7 @@ internal static class JobStores {
     /// <summary>
     /// The store a call that reads or changes jobs works on: the scope's; in a scope without a label, where the host keeps
     /// stores apart, the application's own (spec 0070, FR-006). <see cref="SqlJobs"/> and the Jobs module's reads open it
-    /// alike, so the operations see the jobs <see cref="IJobs"/> sees (spec 0075, FR-012).
+    /// alike, so the operations see the jobs <see cref="IJobs"/> sees (spec 0082, FR-012).
     /// </summary>
     public static JobStoreCall OpenForCaller(IServiceProvider services, ISqlSession session, ISqlDatabase database) {
         return Open(services, session, database, ReadsOwnStore(services));

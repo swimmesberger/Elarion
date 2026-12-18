@@ -471,7 +471,7 @@ public sealed record OtherScheduledJob(string Tag) : ITestJob {
     }
 }
 
-/// <summary>The command of a third schedule's job, for the operations that list schedules (spec 0075).</summary>
+/// <summary>The command of a third schedule's job, for the operations that list schedules (spec 0082).</summary>
 public sealed record ThirdScheduledJob(string Tag) : ITestJob {
     public const string Third = "third-scheduled";
 

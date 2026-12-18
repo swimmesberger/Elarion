@@ -87,7 +87,7 @@ internal sealed class ElarionStartCheck(
         return gaps;
     }
 
-    // The module of Elarion.Jobs whose operations read and change the job store (spec 0075).
+    // The module of Elarion.Jobs whose operations read and change the job store (spec 0082).
     private const string JobsModule = "Jobs";
 
     // The job store's users without it (ADR-0221). The jobs in one sentence, as for any capability, naming the first by

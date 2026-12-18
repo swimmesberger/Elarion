@@ -1,11 +1,11 @@
 ---
 type: Specification
-title: "Spec 0075: operating jobs"
+title: "Spec 0082: operating jobs"
 description: "What an operator, a script and a page need to run durable jobs in production: operations to list, retry and cancel jobs, one at a time or by a filter, to pause a queue and to operate schedules; a command that checks the stored jobs before a deployment; progress and stored state for long jobs; and a page built on those operations."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-18T12:00:00Z }
 status: stable
 ---
-# Spec 0075: operating jobs
+# Spec 0082: operating jobs
 
 ## Intent
 
@@ -236,4 +236,4 @@ The payment provider announces an hour of maintenance.
   the permission of its name.
 - [ADR-0112](../docs/decisions/0112-elarion-ships-ui-components.md): Elarion ships UI components that bind framework
   contracts.
-- The choices this spec makes are in [the plan](0075-operating-jobs.plan.md), under "Decided, and open to change".
+- The choices this spec makes are in [the plan](0082-operating-jobs.plan.md), under "Decided, and open to change".

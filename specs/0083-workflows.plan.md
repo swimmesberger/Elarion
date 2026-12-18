@@ -1,11 +1,11 @@
 ---
 type: Plan
-title: "Plan 0076: workflows"
-description: "How spec 0076 is built: a run is a job row plus two tables for recorded steps and signals in a package of its own, the method is replayed against the record at every advance, and the work is cut into stacked pull requests; with the choices the spec makes and what has to be tried first."
+title: "Plan 0083: workflows"
+description: "How spec 0083 is built: a run is a job row plus two tables for recorded steps and signals in a package of its own, the method is replayed against the record at every advance, and the work is cut into stacked pull requests; with the choices the spec makes and what has to be tried first."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-18T15:00:00Z }
 status: stable
 ---
-# Plan 0076: workflows
+# Plan 0083: workflows
 
 It names the choices the spec rests on, what has to be tried before the design is trusted, and
 the order of the work.

@@ -13,7 +13,7 @@ status: draft
   capability use is a requirement of the host
 - Related: [ADR-0045](0045-handler-action-audit-trail.md) (the audit trail),
   [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md) (durable jobs),
-  [spec 0075](../../specs/0075-operating-jobs.md) (operating jobs, FR-006)
+  [spec 0082](../../specs/0082-operating-jobs.md) (operating jobs, FR-006)
 
 ## Context
 
@@ -22,7 +22,7 @@ status: draft
 trail, and names the handler. That is right for an application's own handler: its author wrote `[Auditable]` because
 the record is required, and a host that silently drops it would be a defect.
 
-The Jobs module ([spec 0075](../../specs/0075-operating-jobs.md)) ships in `Elarion.Jobs` and is composed by every host
+The Jobs module ([spec 0082](../../specs/0082-operating-jobs.md)) ships in `Elarion.Jobs` and is composed by every host
 that references the package. Its operations that change something, such as `jobs.retryMany`, must be recorded in the
 audit trail *of a host that has one* (FR-006). With plain `[Auditable]`, every host that runs jobs and keeps no trail
 would refuse to start. A module that a package ships cannot know whether its host keeps a trail, and it must not force

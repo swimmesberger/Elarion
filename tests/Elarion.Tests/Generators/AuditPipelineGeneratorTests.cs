@@ -182,7 +182,7 @@ public sealed class AuditPipelineGeneratorTests {
     [InlineData("[Elarion.Abstractions.Auditing.Auditable(RequiresTrail = false)]", true)]
     [InlineData("[Elarion.Abstractions.Auditing.Auditable]", false)]
     public void AnAuditableHandlerThatRequiresNoTrail_IsAnOptionalUse_StillAudited(string auditable, bool optional) {
-        // Spec 0075, FR-006: a package's operations are audited on a host with a trail, and a host without one starts.
+        // Spec 0082, FR-006: a package's operations are audited on a host with a trail, and a host without one starts.
         var source = CreateSource("", auditable, ": Elarion.Abstractions.ICommand");
 
         var handler = Generate(source);

@@ -9,7 +9,7 @@ using Elarion.Abstractions.Modules;
 namespace Elarion.Jobs.Operations;
 
 /// <summary>
-/// The Jobs module (spec 0075): the operations an operator, a script, a page and an agent's MCP client call to look at
+/// The Jobs module (spec 0082): the operations an operator, a script, a page and an agent's MCP client call to look at
 /// and operate the application's durable jobs and schedules. A host that references <c>Elarion.Jobs</c> and names a SQL
 /// database composes it; each operation requires the permission of its own name, which no role holds until the host
 /// grants it, alone or through the sets <c>jobs:read</c> and <c>jobs:operate</c>

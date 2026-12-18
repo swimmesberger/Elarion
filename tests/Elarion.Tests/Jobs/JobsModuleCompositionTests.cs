@@ -8,7 +8,7 @@ using JobSets = Elarion.Jobs.ElarionPermissionSets.Jobs;
 namespace Elarion.Tests.Jobs;
 
 /// <summary>
-/// The module Jobs as its package ships it (spec 0075, FR-002, FR-003): its operations, each with a permission of its own
+/// The module Jobs as its package ships it (spec 0082, FR-002, FR-003): its operations, each with a permission of its own
 /// named after it, and the permission sets read and operate, as the generated registration contributes them to the
 /// host's permission catalog.
 /// </summary>
@@ -21,7 +21,7 @@ public sealed class JobsModuleCompositionTests {
     ];
 
     [Fact]
-    public void Spec0075_FR002_FR003_TheModule_DeclaresAPermissionPerOperation_AndTheSetsReadAndOperate() {
+    public void Spec0082_FR002_FR003_TheModule_DeclaresAPermissionPerOperation_AndTheSetsReadAndOperate() {
         var services = new ServiceCollection();
         JobsModuleElarionModuleServices.ConfigureDefaultServices(services);
         services.AddElarionAuthorization();
@@ -38,7 +38,7 @@ public sealed class JobsModuleCompositionTests {
     }
 
     [Fact]
-    public void Spec0075_FR002_NoRoleHoldsAPermissionOfTheModule_UntilTheHostGrantsIt() {
+    public void Spec0082_FR002_NoRoleHoldsAPermissionOfTheModule_UntilTheHostGrantsIt() {
         var services = new ServiceCollection();
         JobsModuleElarionModuleServices.ConfigureDefaultServices(services);
         services.AddElarionAuthorization(static grants => grants.Grant("operator", JobSets.Read));

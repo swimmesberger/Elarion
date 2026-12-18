@@ -61,7 +61,7 @@ public static class JobsServiceCollectionExtensions {
         services.TryAddScoped<JobsCommitted>();
         services.TryAddScoped<IJobs, SqlJobs>();
         services.TryAddScoped<ISchedules, SqlSchedules>();
-        // The Jobs module's reads beyond IJobs (spec 0075), and the audit scope its changes write into: inactive, and
+        // The Jobs module's reads beyond IJobs (spec 0082), and the audit scope its changes write into: inactive, and
         // written to in vain, in a host without an audit trail.
         services.TryAddScoped<JobBrowser>();
         services.AddElarionAuditing();

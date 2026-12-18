@@ -72,7 +72,7 @@ internal static class CompiledWebApplication {
         var ct = TestContext.Current.CancellationToken;
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         // Without Elarion.Jobs: the host names no SQL database, and a host that referenced the package would compose its
-        // module Jobs, which refuses to start without the job store (spec 0075).
+        // module Jobs, which refuses to start without the job store (spec 0082).
         var platform = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator)
             .Distinct(StringComparer.Ordinal)

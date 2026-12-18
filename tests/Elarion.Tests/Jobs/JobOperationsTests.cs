@@ -20,7 +20,7 @@ using JobSets = Elarion.Jobs.ElarionPermissionSets.Jobs;
 namespace Elarion.Tests.Jobs;
 
 /// <summary>
-/// The operations of the module Jobs (spec 0075, FR-001 to FR-012 and FR-016), on the real stores: each test composes the
+/// The operations of the module Jobs (spec 0082, FR-001 to FR-012 and FR-016), on the real stores: each test composes the
 /// module as the generated registration does, with the host's grants, a caller of a role and a recording audit trail,
 /// and calls the operations through their pipelines, so the permission and the audit record are those of a host.
 /// </summary>
@@ -38,7 +38,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     // An operator runs the failed jobs of an outage again (P1)
 
     [Fact]
-    public async Task Spec0075_FR007_TheFailedJobsOfAnHour_AreListedNewestFirst_APageAtATime_WithoutDuplicates() {
+    public async Task Spec0082_FR007_TheFailedJobsOfAnHour_AreListedNewestFirst_APageAtATime_WithoutDuplicates() {
         var host = await OperatorHostAsync();
         var outage = await StoreAsync(host, 40, Plain, "failed", Outage, ended: Outage.AddMinutes(1));
         await StoreAsync(host, 5, Plain, "failed", Outage.AddDays(-1), ended: Outage.AddDays(-1).AddMinutes(1));
@@ -64,7 +64,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
-    public async Task Spec0075_FR007_OnTheWire_AStateIsReadAndWrittenByItsName_AndTheToolSchemaListsTheNames() {
+    public async Task Spec0082_FR007_OnTheWire_AStateIsReadAndWrittenByItsName_AndTheToolSchemaListsTheNames() {
         var host = await OperatorHostAsync();
         var failed = await StoreAsync(host, 2, Plain, "failed", Outage, ended: Outage.AddMinutes(1));
         await StoreAsync(host, 2, Plain, "succeeded", Outage, ended: Outage.AddMinutes(1));
@@ -87,7 +87,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
-    public async Task Spec0075_FR007_TheListFilters_ByQueueKeyAndEnqueueTime_AndAnUnknownCursorIsAValidationError() {
+    public async Task Spec0082_FR007_TheListFilters_ByQueueKeyAndEnqueueTime_AndAnUnknownCursorIsAValidationError() {
         var host = await OperatorHostAsync();
         var keyed = await StoreAsync(host, 3, Plain, "waiting", Outage, ended: null, key: "item:7", queue: "mail");
         await StoreAsync(host, 2, Plain, "waiting", Outage, ended: null, key: "item:8", queue: "mail");
@@ -107,7 +107,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
-    public async Task Spec0075_FR010_RetryMany_RetriesTheFortyOfTheHour_NotTheFiveOfYesterday_AndCountsTheOutcomes() {
+    public async Task Spec0082_FR010_RetryMany_RetriesTheFortyOfTheHour_NotTheFiveOfYesterday_AndCountsTheOutcomes() {
         var host = await OperatorHostAsync();
         var outage = await StoreAsync(host, 40, Plain, "failed", Outage, ended: Outage.AddMinutes(1));
         var yesterday = await StoreAsync(host, 5, Plain, "failed", Outage.AddDays(-1), ended: Outage.AddDays(-1).AddMinutes(1));
@@ -125,7 +125,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
-    public async Task Spec0075_FR010_AJobANewerJobOfItsKeyReplaced_StaysAsItIs_AndIsCountedUnderItsReason() {
+    public async Task Spec0082_FR010_AJobANewerJobOfItsKeyReplaced_StaysAsItIs_AndIsCountedUnderItsReason() {
         var host = await OperatorHostAsync();
         var failed = await StoreAsync(host, 3, Replace, "failed", Outage, ended: Outage.AddMinutes(1), key: "replace:a",
             singleWaiting: true);
@@ -146,7 +146,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
-    public async Task Spec0075_FR011_AChangeByFilter_ChangesAtMostItsLimit_SaysThatMoreMatch_AndGoesOnAfterIt() {
+    public async Task Spec0082_FR011_AChangeByFilter_ChangesAtMostItsLimit_SaysThatMoreMatch_AndGoesOnAfterIt() {
         var host = await OperatorHostAsync();
         var all = await StoreAsync(host, JobsModule.MaxJobsPerChange + 1, Plain, "failed", Outage, ended: Outage.AddHours(1));
         var filter = new JobFilter { Name = Plain, State = JobState.Failed };
@@ -167,7 +167,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
-    public async Task Spec0075_FR010_AnEmptyFilter_IsRefused_AndNoJobChanges() {
+    public async Task Spec0082_FR010_AnEmptyFilter_IsRefused_AndNoJobChanges() {
         var host = await OperatorHostAsync();
         var ids = await StoreAsync(host, 2, Plain, "failed", Outage, ended: Outage.AddMinutes(1));
         var waiting = await StoreAsync(host, 1, Plain, "waiting", Outage, ended: null);
@@ -187,7 +187,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
-    public async Task Spec0075_FR002_AUserWithoutThePermission_IsRefused_AndNoJobChanges() {
+    public async Task Spec0082_FR002_AUserWithoutThePermission_IsRefused_AndNoJobChanges() {
         var host = await OperatorHostAsync();
         var ids = await StoreAsync(host, 3, Plain, "failed", Outage, ended: Outage.AddMinutes(1));
 
@@ -206,7 +206,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
-    public async Task Spec0075_FR012_InATenant_TheOperationsSeeAndChangeOnlyThatTenantsJobs_AndInNoTenantEveryJob() {
+    public async Task Spec0082_FR012_InATenant_TheOperationsSeeAndChangeOnlyThatTenantsJobs_AndInNoTenantEveryJob() {
         var host = await OperatorHostAsync(tenants: true);
         var mine = await EnqueueInAsync(host, "acme", new PlainJob(Tag()));
         var theirs = await EnqueueInAsync(host, "globex", new PlainJob(Tag()));
@@ -229,7 +229,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     // An operator looks at one job and stops or restarts it (P1)
 
     [Fact]
-    public async Task Spec0075_FR008_Get_AnswersWhatTheListShows_AndTheStoredCommand() {
+    public async Task Spec0082_FR008_Get_AnswersWhatTheListShows_AndTheStoredCommand() {
         var host = await OperatorHostAsync();
         var tag = Tag();
         var job = await host.EnqueueAsync(new PlainJob(tag));
@@ -250,7 +250,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
-    public async Task Spec0075_FR009_CancelingARunningJob_AnswersStopRequested_AndItEndsAsCancelledWhenItsHandlerStops() {
+    public async Task Spec0082_FR009_CancelingARunningJob_AnswersStopRequested_AndItEndsAsCancelledWhenItsHandlerStops() {
         var host = await OperatorHostAsync(running: true);
         var tag = Tag();
         Script.On(tag, async call => {
@@ -267,7 +267,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
-    public async Task Spec0075_FR009_RetryingAFailedJob_MakesItWaitAgain_DueNow() {
+    public async Task Spec0082_FR009_RetryingAFailedJob_MakesItWaitAgain_DueNow() {
         var host = await OperatorHostAsync();
         var ids = await StoreAsync(host, 1, Plain, "failed", Outage, ended: Outage.AddMinutes(1));
         var before = DateTimeOffset.UtcNow.AddSeconds(-1);
@@ -284,7 +284,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
-    public async Task Spec0075_FR010_CancelMany_CancelsTheWaitingJobsOfAQueue_AndCountsTheOutcomes() {
+    public async Task Spec0082_FR010_CancelMany_CancelsTheWaitingJobsOfAQueue_AndCountsTheOutcomes() {
         var host = await OperatorHostAsync();
         var mail = await StoreAsync(host, 3, Plain, "waiting", Outage, ended: null, queue: "mail");
         var other = await StoreAsync(host, 2, Plain, "waiting", Outage, ended: null);
@@ -300,7 +300,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
-    public async Task Spec0075_FR006_WithAnAuditTrail_RetryAndCancel_AreRecordedWithTheCallerTheOperationAndTheJobOrFilter() {
+    public async Task Spec0082_FR006_WithAnAuditTrail_RetryAndCancel_AreRecordedWithTheCallerTheOperationAndTheJobOrFilter() {
         var host = await OperatorHostAsync();
         var failed = await StoreAsync(host, 1, Plain, "failed", Outage, ended: Outage.AddMinutes(1));
         var waiting = await StoreAsync(host, 1, Plain, "waiting", Outage, ended: null);
@@ -332,7 +332,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     // An operator pauses and runs schedules (P1)
 
     [Fact]
-    public async Task Spec0075_FR016_TheScheduleList_HoldsEachScheduleWithItsDefinitionNextTimeLastJobAndPause() {
+    public async Task Spec0082_FR016_TheScheduleList_HoldsEachScheduleWithItsDefinitionNextTimeLastJobAndPause() {
         var (host, _) = await ScheduledHostAsync();
         await StepAsync(host);
 
@@ -345,7 +345,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
-    public async Task Spec0075_FR016_APausedSchedule_StartsNoRunUntilItIsResumed_AndTheListShowsTheNote() {
+    public async Task Spec0082_FR016_APausedSchedule_StartsNoRunUntilItIsResumed_AndTheListShowsTheNote() {
         var (host, clock) = await ScheduledHostAsync();
         await StepAsync(host);
         await DrainAsync(host);
@@ -373,7 +373,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
-    public async Task Spec0075_FR016_RunNow_EnqueuesTheJob_AndLeavesTheScheduleUnchanged() {
+    public async Task Spec0082_FR016_RunNow_EnqueuesTheJob_AndLeavesTheScheduleUnchanged() {
         var (host, _) = await ScheduledHostAsync();
         await StepAsync(host);
         await DrainAsync(host);
@@ -394,7 +394,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     // The module as one unit (FR-004)
 
     [Fact]
-    public async Task Spec0075_FR004_AHostWithoutTheModule_RunsItsJobsAsBefore_AndAnswersNoOperation() {
+    public async Task Spec0082_FR004_AHostWithoutTheModule_RunsItsJobsAsBefore_AndAnswersNoOperation() {
         var host = await RunningHostAsync();
         var tag = Tag();
 

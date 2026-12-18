@@ -219,7 +219,7 @@ public sealed record EnqueuedJob {
     public required EnqueueOutcome Outcome { get; init; }
 }
 
-/// <summary>What an enqueue did, by the <see cref="WhenWaiting"/> rule of the job. Written to JSON by its member name (spec 0075).</summary>
+/// <summary>What an enqueue did, by the <see cref="WhenWaiting"/> rule of the job. Written to JSON by its member name (spec 0082).</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<EnqueueOutcome>))]
 public enum EnqueueOutcome {
     /// <summary>A new job waits.</summary>
@@ -241,7 +241,7 @@ public enum EnqueueOutcome {
     AlreadyEnqueued
 }
 
-/// <summary>Where a job stands. Written to JSON by its member name (spec 0075).</summary>
+/// <summary>Where a job stands. Written to JSON by its member name (spec 0082).</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<JobState>))]
 public enum JobState {
     /// <summary>Not started yet, or waiting for its next attempt after a failure or an interrupted run.</summary>
@@ -314,7 +314,7 @@ public sealed record JobInfo {
     public AppError? LastError { get; init; }
 }
 
-/// <summary>What <see cref="IJobs.CancelAsync"/> did. Written to JSON by its member name (spec 0075).</summary>
+/// <summary>What <see cref="IJobs.CancelAsync"/> did. Written to JSON by its member name (spec 0082).</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<JobCancelOutcome>))]
 public enum JobCancelOutcome {
     /// <summary>The job waited, and now never runs.</summary>
@@ -330,7 +330,7 @@ public enum JobCancelOutcome {
     NotFound
 }
 
-/// <summary>What <see cref="IJobs.CancelWaitingAsync{TCommand}(string, CancellationToken)"/> did. Written to JSON by its member name (spec 0075).</summary>
+/// <summary>What <see cref="IJobs.CancelWaitingAsync{TCommand}(string, CancellationToken)"/> did. Written to JSON by its member name (spec 0082).</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<CancelWaitingOutcome>))]
 public enum CancelWaitingOutcome {
     /// <summary>The job waited under the key, and now never runs.</summary>
@@ -343,7 +343,7 @@ public enum CancelWaitingOutcome {
     NotFound
 }
 
-/// <summary>What <see cref="IJobs.RetryAsync"/> did. Written to JSON by its member name (spec 0075).</summary>
+/// <summary>What <see cref="IJobs.RetryAsync"/> did. Written to JSON by its member name (spec 0082).</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<JobRetryOutcome>))]
 public enum JobRetryOutcome {
     /// <summary>The job waits again, due now, with a fresh number of attempts.</summary>

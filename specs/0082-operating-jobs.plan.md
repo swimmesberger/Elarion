@@ -1,11 +1,11 @@
 ---
 type: Plan
-title: "Plan 0075: operating jobs"
-description: "How spec 0075 is built: a module of operations inside Elarion.Jobs over the store's existing indexes, a pause row per queue that the claim reads, two columns for progress and state, a client event after the commit, a host command, and the module's UI package; with the choices the spec makes and the order of the pull requests."
+title: "Plan 0082: operating jobs"
+description: "How spec 0082 is built: a module of operations inside Elarion.Jobs over the store's existing indexes, a pause row per queue that the claim reads, two columns for progress and state, a client event after the commit, a host command, and the module's UI package; with the choices the spec makes and the order of the pull requests."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-18T12:00:00Z }
 status: stable
 ---
-# Plan 0075: operating jobs
+# Plan 0082: operating jobs
 
 The plan names the choices the spec rests on and the order of the work. The data layout and the statements are added
 with each pull request.

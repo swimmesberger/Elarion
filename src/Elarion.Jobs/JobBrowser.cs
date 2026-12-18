@@ -8,7 +8,7 @@ using Elarion.Sql;
 namespace Elarion.Jobs;
 
 /// <summary>
-/// The reads the Jobs module's operations make beyond <see cref="IJobs"/> (spec 0075): a page of the jobs that match a
+/// The reads the Jobs module's operations make beyond <see cref="IJobs"/> (spec 0082): a page of the jobs that match a
 /// filter, newest first; one job with its stored command; and the ids a change by filter goes through. Each sees what
 /// <see cref="IJobs"/> sees for the caller (FR-012): the store <see cref="JobStores.OpenForCaller"/> opens, limited to
 /// the caller's label with the condition <see cref="SqlJobs"/> adds (<see cref="TenantLabel.Matches"/>).

@@ -1,10 +1,14 @@
 # Update log
 
+## 2026-12-19
+
+* **Update**: new numbers after `main` took specs 0075 to 0081: operating jobs is [spec 0082](../specs/0082-operating-jobs.md) and workflows [spec 0083](../specs/0083-workflows.md), with every reference in the pages, the code and the tests
+
 ## 2026-12-18
 
 * **Creation**: [ADR-0239](decisions/0239-a-handler-can-be-audited-without-requiring-a-trail.md) (proposed) lets a handler be audited without requiring a trail, for the operations of the Jobs module a package ships; the number leaves room for 0233 to 0238, which `main` took
-* **Update**: [Durable work](durable-work.md) links [spec 0076](../specs/0076-workflows.md), which specifies workflows: steps that are handlers, recorded once and replayed, signals and delays, undo, stalled runs and `workflows check`, the build checks and operating runs
-* **Update**: [Durable work](durable-work.md) links [spec 0075](../specs/0075-operating-jobs.md), which specifies operating jobs: the Jobs module's operations, a queue's pause, `jobs status`, progress and state of long jobs, following and the page
+* **Update**: [Durable work](durable-work.md) links [spec 0083](../specs/0083-workflows.md), which specifies workflows: steps that are handlers, recorded once and replayed, signals and delays, undo, stalled runs and `workflows check`, the build checks and operating runs
+* **Update**: [Durable work](durable-work.md) links [spec 0082](../specs/0082-operating-jobs.md), which specifies operating jobs: the Jobs module's operations, a queue's pause, `jobs status`, progress and state of long jobs, following and the page
 * **Update**: the scheduler's pages are replaced. [Work that runs later](concepts/background-work.mdx) says when to use a durable job, a schedule, a node timer, after-commit work or an integration event, and [Schedules and node timers](capabilities/schedules-and-timers.mdx) takes the place of the folder `capabilities/scheduling`, because `[ScheduledJob]` and the in-memory scheduler are removed (spec 0069, FR-032 to FR-036). [Durable work](durable-work.md) and [the SQL tier](sql-tier.md) no longer name the scheduler's pages and claims.
 * **Update**: [ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md), still proposed, now rests on the load measured with the real workers: five jobs per claim, a claim of 2.7 ms, and a ceiling of 1,800 to 1,950 starts per second for one database. Point 10 asks for a cheaper claim before acceptance, the replay's rows for the job store are withdrawn, and the open questions name three ways to make the claim cheaper
 * **Update**: [ADR-0237](decisions/0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md) and [spec 0081](../specs/0081-api-tokens.md) describe the API token scheme in the OpenAPI document of [ADR-0238](decisions/0238-the-openapi-document-says-how-each-operation-authenticates.md), now that both are on one branch (FR-013)

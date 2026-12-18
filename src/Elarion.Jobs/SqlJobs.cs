@@ -332,7 +332,7 @@ internal sealed class SqlJobs(
 
     /// <summary>
     /// The job with the id, if the caller sees it (FR-051): a job of another label, or of none, does not exist for a
-    /// caller with a label (ADR-0224). One statement either way. The Jobs module reads a job through it too (spec 0075).
+    /// caller with a label (ADR-0224). One statement either way. The Jobs module reads a job through it too (spec 0082).
     /// </summary>
     internal static async Task<JobRow?> FindAsync(JobStoreCall store, Guid id, string? tenant, CancellationToken ct) {
         if (tenant is null) return await store.Tables.FindAsync(store.Session, id, ct).ConfigureAwait(false);

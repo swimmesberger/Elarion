@@ -119,7 +119,7 @@ minor releases may include breaking changes.
   when a `[Job]` class loops over the tenants with `ITenantLoop` (`ELTEN003`). See
   [Handing work out to every tenant](https://elarion.wimmesberger.dev/docs/capabilities/jobs#handing-work-out-to-every-tenant).
 - **The Jobs module: list, retry and cancel jobs and operate schedules without writing a handler** (`Elarion.Jobs`,
-  `Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, ADR-0239, spec 0075). A host that references `Elarion.Jobs`
+  `Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, ADR-0239, spec 0082). A host that references `Elarion.Jobs`
   composes the module `Jobs`, whose operations a page, a script and an agent call alike: `jobs.list` (a filter of
   name, queue, state, key and time ranges; newest first; a page by cursor), `jobs.get` (with the stored command),
   `jobs.retry`, `jobs.cancel`, `jobs.retryMany` and `jobs.cancelMany` (the list's filter, up to 1,000 jobs a call,

@@ -1,11 +1,11 @@
 ---
 type: Specification
-title: "Spec 0076: workflows"
+title: "Spec 0083: workflows"
 description: "A workflow is a class whose one method sends handlers as named steps, waits for signals and for time, and takes its steps back when it fails; a run survives crashes and deployments because each step's answer is recorded once, and a command says before a deployment which open runs the new code no longer fits."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-18T15:00:00Z }
 status: stable
 ---
-# Spec 0076: workflows
+# Spec 0083: workflows
 
 ## Intent
 
@@ -121,7 +121,7 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 
 ### An operator looks at a run and repairs it (P2)
 
-- **Given** a host that composes the Jobs module ([spec 0075](0075-operating-jobs.md)), **when** an operator lists
+- **Given** a host that composes the Jobs module ([spec 0082](0082-operating-jobs.md)), **when** an operator lists
   the runs of a workflow, **then** each has its key, state, start, and what it waits for until when.
 - **Given** a run, **when** an operator gets it, **then** the answer holds its steps in order, each with its name,
   state, times and error, and reading it runs no workflow code.
@@ -287,7 +287,7 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 - A workflow across tenants (`[AcrossTenants]`), and schedules created while the application runs.
 - Queries against a running workflow's variables: what a run has done is in its steps.
 - Changing a recorded answer by hand, and migrating open runs to a rewritten flow; a rewritten flow gets a new name.
-- A page for runs; it follows the page of [spec 0075](0075-operating-jobs.md).
+- A page for runs; it follows the page of [spec 0082](0082-operating-jobs.md).
 - Links in a mail that send a signal by being opened.
 - Encrypting recorded answers.
 
@@ -297,4 +297,4 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 - [ADR-0221](../docs/decisions/0221-a-durable-job-is-a-command-that-runs-later.md): a run is a job.
 - An ADR for workflows is written with the first pull request: replay with handler-only steps, the stalled run, and
   the stored position as the fallback when the analyzers prove not dependable.
-- The choices this spec makes are in [the plan](0076-workflows.plan.md).
+- The choices this spec makes are in [the plan](0083-workflows.plan.md).

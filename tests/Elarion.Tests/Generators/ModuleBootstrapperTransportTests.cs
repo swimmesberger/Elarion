@@ -1515,8 +1515,8 @@ public sealed class ModuleBootstrapperTransportTests {
     }
 
     [Fact]
-    public void Spec0075_FR001_Bootstrapper_ComposesThePackagedJobsModule_OnTheWireConnectionsAndMcp() {
-        // Spec 0075, FR-001: referencing Elarion.Jobs composes its module; its operations are on the wire, on
+    public void Spec0082_FR001_Bootstrapper_ComposesThePackagedJobsModule_OnTheWireConnectionsAndMcp() {
+        // Spec 0082, FR-001: referencing Elarion.Jobs composes its module; its operations are on the wire, on
         // connections and MCP tools, never agent tools (plan, choice 3).
         var jobs = SharedMetadataReferences.FromFile(typeof(Elarion.Jobs.Operations.JobsModule).Assembly.Location);
 

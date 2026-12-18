@@ -272,7 +272,7 @@ internal sealed class JobOnceMigration : ICodeMigration {
 }
 
 /// <summary>
-/// Version 4 of the job stream (spec 0075): <c>ix_elarion_jobs_state</c>, the jobs by state and id, for the Jobs module's
+/// Version 4 of the job stream (spec 0082): <c>ix_elarion_jobs_state</c>, the jobs by state and id, for the Jobs module's
 /// list and its changes by filter.
 /// </summary>
 /// <remarks>

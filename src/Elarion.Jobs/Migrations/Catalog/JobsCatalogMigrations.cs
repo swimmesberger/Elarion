@@ -183,7 +183,7 @@ internal sealed class JobsCatalogTablesMigration : ICodeMigration {
 }
 
 /// <summary>
-/// Version 2 of the catalog's job stream (spec 0075): <c>ix_elarion_catalog_jobs_state</c>, the jobs of the application's
+/// Version 2 of the catalog's job stream (spec 0082): <c>ix_elarion_catalog_jobs_state</c>, the jobs of the application's
 /// own store by state and id, as version 4 of the job stream adds it in every other store
 /// (<see cref="JobStateIndexMigration"/> says why).
 /// </summary>

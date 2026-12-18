@@ -124,14 +124,14 @@ public sealed class JobCompositionTests {
         message.Should().ContainAny("is the job 'demo.record'", "is the job 'stacks.deploy'");
     }
 
-    // The sentence a host without the job store gets for the module Jobs (spec 0075, FR-001, FR-004).
+    // The sentence a host without the job store gets for the module Jobs (spec 0082, FR-001, FR-004).
     private const string WithoutTheStore =
         "Module Jobs operates the job store, which Elarion.Jobs registers only on a SQL database, and no IJobs is "
         + "registered: name a SQL database with UsePostgreSql or UseSqlite, or switch the module off by naming it in "
         + "[assembly: SwitchableModules(\"Jobs\")] and setting Modules:Jobs:Enabled to false.";
 
     [Fact]
-    public void Spec0075_FR001_AHostThatComposesTheModuleJobs_WithoutASqlDatabase_RefusesToStart_NamingTheWaysOut() {
+    public void Spec0082_FR001_AHostThatComposesTheModuleJobs_WithoutASqlDatabase_RefusesToStart_NamingTheWaysOut() {
         // Development: the refusal comes before the container validates the module's handlers.
         var builder = Builder(Environments.Development);
         Compose(builder, static elarion => elarion.UseInMemory(), static elarion => {
@@ -148,7 +148,7 @@ public sealed class JobCompositionTests {
     }
 
     [Fact]
-    public void Spec0075_FR004_AHostWithTheModuleJobsSwitchedOff_StartsWithoutASqlDatabase() {
+    public void Spec0082_FR004_AHostWithTheModuleJobsSwitchedOff_StartsWithoutASqlDatabase() {
         var builder = Builder(Environments.Development);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Modules:Jobs:Enabled"] = "false" });
         Compose(builder, static elarion => elarion.UseInMemory(), static elarion => {
@@ -163,7 +163,7 @@ public sealed class JobCompositionTests {
     }
 
     [Fact]
-    public async Task Spec0075_FR001_AHostWithASqlDatabase_ComposesTheModuleJobs_AndItsProviderValidatesInDevelopment() {
+    public async Task Spec0082_FR001_AHostWithASqlDatabase_ComposesTheModuleJobs_AndItsProviderValidatesInDevelopment() {
         var path = Path.Combine(Path.GetTempPath(), $"elarion_jobs_{Guid.CreateVersion7():N}.db");
         var builder = Builder(Environments.Development);
         builder.Services.AddElarionMigrations(options => options.ApplyOnStartup = false);
