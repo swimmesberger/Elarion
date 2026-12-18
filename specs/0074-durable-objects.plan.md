@@ -3,7 +3,7 @@ type: Plan
 title: "Plan 0074: durable objects"
 description: "How spec 0074 is built: a generated interface whose methods queue per key in memory, lock and load one row, run the method in a unit of work or a savepoint and save what changed, and an alarm stored in that row with a job that only wakes it."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-17T20:00:00Z }
-status: draft
+status: stable
 ---
 # Plan 0074: durable objects
 

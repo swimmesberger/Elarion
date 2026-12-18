@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0074: durable objects"
 description: "[DurableObject] on a class makes it a thing with a key, typed methods, a state and one alarm: each call that may change it is a database transaction under its lock, on any node, commits with the caller's command when there is one, and keeps nothing in memory between calls."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-17T20:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0074: durable objects
 
