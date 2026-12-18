@@ -404,7 +404,8 @@ commits the rest.*
 3. **Once and the waiting job of a key** ([spec 0073](../specs/0073-durable-primitives.md), FR-001 to FR-009), the wake-up
    of other nodes (FR-010 to FR-013), then
    **jobs across tenants** ([spec 0070](../specs/0070-jobs-across-tenants.md)), then the removal of `[ScheduledJob]`.
-4. **Operate**: the module with its filters, the command line, progress and cursor (3.5), then the page.
+4. **Operate** ([spec 0075](../specs/0075-operating-jobs.md)): the module with its filters, the command line, progress
+   and cursor (3.5), then the page.
 5. **Workflows**: steps with their undo, delays, typed signals, schedules on workflows, the analyzers, the replaying
    test host and `workflows check`. They get a spec of their own first.
 6. **Durable objects** (3.7). They need only slice 1 and the first part of slice 3, so they can also come

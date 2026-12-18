@@ -1,0 +1,87 @@
+---
+type: Plan
+title: "Plan 0075: operating jobs"
+description: "How spec 0075 is built: a module of operations inside Elarion.Jobs over the store's existing indexes, a pause row per queue that the claim reads, two columns for progress and state, a client event after the commit, a host command, and the module's UI package; with the choices the spec makes and the order of the pull requests."
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-18T12:00:00Z }
+status: stable
+---
+# Plan 0075: operating jobs
+
+The plan names the choices the spec rests on and the order of the work. The data layout and the statements are added
+with each pull request.
+
+## Decided, and open to change
+
+Each of these has a reasonable alternative. The spec is written for the first one named.
+
+1. **The module is part of `Elarion.Jobs`, not a package of its own.** A package exists for a dependency or a
+   different referencer ([Consolidation](../docs/consolidation.md), section 3), and the operations have neither. The
+   Agents module does the same. *Instead:* `Elarion.Jobs.Operations`, which a host adds to get the operations. It
+   would keep the operations out of the schema and the client of a host that does not want them; the switch of
+   FR-004 does that too.
+2. **The module is composed by default and gated by permissions.** Nobody holds a permission until the host grants
+   it (FR-002). A host that calls `GrantAll(role)` grants these too, as it grants every permission. *Instead:* off
+   until the host opts in. That is safer for a host that grants everything to one role, and costs a call for every
+   other host.
+3. **The operations are on the operation wire and on MCP.** The design page wants one API for a page, a script and an
+   agent. The Agents module keeps its operations off MCP, for a reason that does not hold here: those are a user's
+   own sessions. *Instead:* the wire only, and a host adds MCP per operation.
+4. **`jobs.get` answers the stored command, `jobs.list` does not.** An operator who decides whether to retry a job
+   needs to see what it would do. A command can hold personal data, so it is behind the permission of `jobs.get` and
+   never in a list or a client event (FR-007, FR-029). *Instead:* a permission of its own for the command.
+5. **Changes to many jobs take the list's filter, never a list of ids, and stop at a limit.** After an outage the
+   operator names a kind and a time, not a thousand ids. The proposal for the limit is 1,000 jobs a call; the answer
+   says whether more match, and the caller calls again (FR-011).
+6. **A queue's pause is stored, and the claim reads it.** It holds across restarts and for every node (FR-014). The
+   limits of a queue stay configuration; an operation that changes a limit is not part of this spec.
+7. **A job has one state value, and a retry by an operator keeps it.** The job then goes on where it stopped
+   (FR-023). A caller that wants a fresh start enqueues a new job. *Instead:* a retry clears it. That would make
+   "run it again" start an hour of work from the beginning.
+8. **Progress is written at most once in two seconds.** A loop that reports every row must not write every row
+   (FR-022). The last report before the job ends is always written.
+9. **The limit for a state value is 64 KB.** It is a cursor, not a result (FR-026).
+10. **The page ships as the module's UI package inside the NuGet package**, as a packaged module's does
+    ([ADR-0215](../docs/decisions/0215-a-packaged-module-carries-its-ui-package-in-its-nuget-package.md)), built from
+    `@swimmesberger/elarion-ui`. *Instead:* components inside `@swimmesberger/elarion-ui`. That would put a client of
+    one module's operations into the package every application loads.
+11. **`jobs status` fails only for stored names the build does not know that still wait or run.** Ended jobs of a
+    removed handler are history and no reason to stop a rollout (FR-018).
+
+## What it builds on
+
+- The store's indexes of waiting, running and ended jobs (plan 0068). Listing must page by key over them (SC-005);
+  whether the filter by name and time needs an index of its own is measured, not assumed.
+- `IJobs` and `ISchedules` for the single-job and schedule operations (FR-009, FR-016), so the tenant rules of spec
+  0068 hold without a second implementation (FR-012).
+- Client events with their PostgreSQL broadcast for following (FR-028). The event is sent after the commit, as the
+  wake-up of spec 0073 is, and may be lost; the page reads the job again when it reconnects.
+- `IElarionCommand` for `jobs status`, as the migration commands and `composition` use it.
+- Module tooling: the module switch, permission sets, the UI package in the NuGet package, the route factory.
+
+## The claim must not get slower
+
+The claim is the store's ceiling (plan 0068, the load measurement). A queue's pause adds a read to it. The pauses are
+read with what the claim already reads, or kept per node and refreshed by the worker's poll, so that a claim sends no
+further round trip when no queue is paused. The load mode measures before and after.
+
+## Order: stacked pull requests
+
+1. **Operations for jobs and schedules**: the module, the permissions and sets, `jobs.list`, `jobs.get`,
+   `jobs.retry`, `jobs.cancel`, the two changes by filter, the four schedule operations, the audit records, the
+   published page. FR-001 to FR-012, FR-016, FR-035.
+2. **Queues**: list, pause, resume. FR-013 to FR-015.
+3. **`jobs status`**. FR-017 to FR-021.
+4. **Progress and state**. FR-022 to FR-027.
+5. **Following**: the client event. FR-028, FR-029.
+6. **The page**. FR-030 to FR-034.
+
+Pull requests 2 to 5 are independent of each other and need only the first. The page needs all of them.
+
+## Not decided yet
+
+- Whether `jobs.list` answers a total count. A count over a large table is slow, and the page needs it only before a
+  change to many jobs (FR-032), where the changing operation's own filter can count up to its limit.
+- How a state value is serialized without reflection. A job's command already has generated metadata; the state type
+  needs the same, and the build should say so when it is missing.
+- Whether the module's name `Jobs` collides with a module of an application. `ELMOD019` reports two modules with one
+  operation name; a second module named `Jobs` needs its own answer.
