@@ -1,4 +1,5 @@
 using Elarion.Abstractions.Agents;
+using Elarion.JsonRpc.Mcp;
 
 namespace Elarion.Agents;
 
@@ -13,8 +14,12 @@ public sealed record AgentDefinition {
     /// <summary>The agent's instructions, after the base prompt.</summary>
     public string Instructions { get; init; } = "";
 
-    /// <summary>The operations the agent may call; an empty selection gives it none.</summary>
-    public AgentToolSelection Tools { get; init; } = AgentToolSelection.None;
+    /// <summary>
+    /// The operations the agent may call, among those whose transports include <c>HandlerTransports.Agent</c> (ADR-0207,
+    /// ADR-0234); an empty selection gives it none, and one that names what the composition does not declare fails the
+    /// start.
+    /// </summary>
+    public ToolSelection Tools { get; init; } = ToolSelection.None;
 
     /// <summary>The tools of remote MCP servers the agent may call: server name to tool names.</summary>
     public IReadOnlyDictionary<string, IReadOnlyList<string>> McpTools { get; init; } =
@@ -59,31 +64,6 @@ public sealed record AgentDefinition {
         return readOnlyHint is true ||
                (ReadOnlyMcpTools.TryGetValue(server, out var tools) && (tools.Count == 0 || tools.Contains("*") || tools.Contains(tool)));
     }
-}
-
-/// <summary>
-/// Which operations an agent gets (ADR-0207 decision 1): operations of whole modules, operations with a client tag, and
-/// single operations, minus the ones excluded. Only operations whose transports include
-/// <see cref="Elarion.Abstractions.HandlerTransports.Agent"/> are ever chosen.
-/// </summary>
-public sealed record AgentToolSelection {
-    /// <summary>A selection that chooses nothing.</summary>
-    public static AgentToolSelection None { get; } = new();
-
-    /// <summary>The modules whose operations are chosen.</summary>
-    public IReadOnlyList<string> Modules { get; init; } = [];
-
-    /// <summary>The client tags (<c>[ClientTag]</c> keys) whose operations are chosen.</summary>
-    public IReadOnlyList<string> Tags { get; init; } = [];
-
-    /// <summary>The operations chosen by name.</summary>
-    public IReadOnlyList<string> Operations { get; init; } = [];
-
-    /// <summary>The operations left out, whatever chose them.</summary>
-    public IReadOnlyList<string> Excluded { get; init; } = [];
-
-    /// <summary>Whether the selection chooses nothing.</summary>
-    public bool IsEmpty => Modules.Count == 0 && Tags.Count == 0 && Operations.Count == 0;
 }
 
 /// <summary>Builds an <see cref="AgentDefinition"/>.</summary>
@@ -230,7 +210,7 @@ public sealed class AgentDefinitionBuilder {
         return new AgentDefinition {
             Name = _name,
             Instructions = _instructions,
-            Tools = new AgentToolSelection {
+            Tools = new ToolSelection {
                 Modules = _modules.ToArray(), Tags = _tags.ToArray(), Operations = _operations.ToArray(),
                 Excluded = _excluded.ToArray()
             },

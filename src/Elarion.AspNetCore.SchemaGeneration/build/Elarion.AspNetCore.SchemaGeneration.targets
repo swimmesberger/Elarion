@@ -10,6 +10,8 @@
     <ElarionGenerateSchemaOnBuild Condition="'$(ElarionGenerateSchemaOnBuild)' == ''">$(ElarionGenerateSchema)</ElarionGenerateSchemaOnBuild>
     <ElarionSchemaOutputPath Condition="'$(ElarionSchemaOutputPath)' == ''">$(ElarionSchemaOutputDirectory)$(ElarionSchemaFileName)</ElarionSchemaOutputPath>
     <_ElarionSchemaOutputPath>$([System.IO.Path]::GetFullPath('$(ElarionSchemaOutputPath)'))</_ElarionSchemaOutputPath>
+    <!-- Without its trailing separator: on Windows "obj\" would escape the closing quote of the argument. -->
+    <_ElarionDocumentsOutputDirectory>$([System.IO.Path]::TrimEndingDirectorySeparator($([System.IO.Path]::GetFullPath('$(ElarionDocumentsOutputDirectory)'))))</_ElarionDocumentsOutputDirectory>
     <_ElarionSchemaCache>$(BaseIntermediateOutputPath)$(MSBuildProjectName).ElarionSchemaFiles.cache</_ElarionSchemaCache>
     <_ElarionSchemaToolPath>$([System.IO.Path]::GetFullPath('$(ElarionSchemaToolPath)'))</_ElarionSchemaToolPath>
     <_ElarionSchemaApplicationArguments Condition="'$(ElarionSchemaApplicationArguments)' != ''">-- $(ElarionSchemaApplicationArguments)</_ElarionSchemaApplicationArguments>
@@ -54,8 +56,16 @@
     </PropertyGroup>
   </Target>
 
+  <!-- Microsoft's exporter would write the OpenAPI document a second time, from a start of the host that runs every
+       hosted service; Elarion's export already writes it (ADR-0236). -->
+  <Target Name="_ElarionWarnTwoExporters"
+          Condition="'$(ElarionGenerateSchema)' == 'true' AND '$(OpenApiGenerateDocuments)' == 'true'">
+    <Warning Code="ELARIONRPCGEN001"
+             Text="Both build-time exporters are on. Elarion's export (ElarionGenerateSchema) writes the OpenAPI documents to $(ElarionDocumentsOutputDirectory)openapi/ from a host that runs no hosted service; Microsoft's (OpenApiGenerateDocuments) starts the host again and runs every hosted service. Remove OpenApiGenerateDocuments."/>
+  </Target>
+
   <Target Name="GenerateElarionSchema"
-          DependsOnTargets="_ElarionResolveUiPackages"
+          DependsOnTargets="_ElarionWarnTwoExporters;_ElarionResolveUiPackages"
           Inputs="$(TargetPath);@(_ElarionUiPackageFolder->'%(Manifest)');@(_ElarionCheckedUiPackageFolder->'%(Schema)');$(_ElarionUiPackagesCopiedStamp)"
           Outputs="$(_ElarionSchemaOutputPath);@(_ElarionUiPackageFolder->'%(Schema)')">
     <Error Condition="'$(ElarionGenerateSchema)' != 'true'"
@@ -70,7 +80,7 @@
     <PropertyGroup>
       <_ElarionSchemaUiPackageArguments Condition="'@(_ElarionUiPackageFolder)' != ''">@(_ElarionUiPackageFolder->'--ui-package &quot;%(Identity)&quot;', ' ')</_ElarionSchemaUiPackageArguments>
       <_ElarionSchemaUiPackageArguments Condition="'@(_ElarionCheckedUiPackageFolder)' != ''">$(_ElarionSchemaUiPackageArguments) @(_ElarionCheckedUiPackageFolder->'--check-ui-package &quot;%(Identity)&quot;', ' ')</_ElarionSchemaUiPackageArguments>
-      <_ElarionSchemaCommand>dotnet "$(_ElarionSchemaToolPath)" --assembly "$(TargetPath)" --output "$(_ElarionSchemaOutputPath)" --file-list "$(_ElarionSchemaCache)" --project "$(MSBuildProjectName)" --framework "$(TargetFrameworkMoniker)" --environment "$(ElarionSchemaEnvironment)" $(_ElarionSchemaUiPackageArguments) $(ElarionSchemaGenerationOptions)$(_ElarionSchemaApplicationArguments)</_ElarionSchemaCommand>
+      <_ElarionSchemaCommand>dotnet "$(_ElarionSchemaToolPath)" --assembly "$(TargetPath)" --output "$(_ElarionSchemaOutputPath)" --documents "$(_ElarionDocumentsOutputDirectory)" --file-list "$(_ElarionSchemaCache)" --project "$(MSBuildProjectName)" --framework "$(TargetFrameworkMoniker)" --environment "$(ElarionSchemaEnvironment)" $(_ElarionSchemaUiPackageArguments) $(ElarionSchemaGenerationOptions)$(_ElarionSchemaApplicationArguments)</_ElarionSchemaCommand>
     </PropertyGroup>
 
     <Message Importance="high" Text="%0AGenerateElarionSchema:"/>

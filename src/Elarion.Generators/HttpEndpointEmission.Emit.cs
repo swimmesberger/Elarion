@@ -70,7 +70,15 @@ internal static partial class HttpEndpointEmission {
         else
             chain.Add(
                 $".WithMetadata(new {ProducesMetadataFqn}(200, typeof({entry.ResponseTypeFqn}), new[] {{ \"application/json\" }}))");
-        chain.Add(".ProducesElarionErrors()");
+        // The statuses the handler's error contract maps to, and the contract for the OpenAPI document (ADR-0235). A
+        // model from a manifest written before every endpoint carried its contract keeps the fixed list.
+        chain.Add(entry.ClientContract is { } errorContract
+            ? $".ProducesElarionErrors({RpcMethodEmission.ErrorsExpression(errorContract)})"
+            : ".ProducesElarionErrors()");
+        // The handler's declared requirement, which the OpenAPI document turns into the operation's security
+        // requirement (ADR-0238); inert, since the handler pipeline enforces it.
+        if (entry.ClientContract is { } requirementContract)
+            chain.Add($".WithMetadata({RpcMethodEmission.ClientExpression(requirementContract.Client, moduleTag)})");
         if (entry.MaxRequestBytes is { } maxRequestBytes)
             chain.Add(FormattableString.Invariant(
                 $".LimitElarionRequestBody({maxRequestBytes}L)"));
@@ -80,8 +88,9 @@ internal static partial class HttpEndpointEmission {
             chain.Add($".WithMetadata({FileMarkerFqn})");
         if (entry.IsIdempotent)
             chain.Add($".WithMetadata({IdempotentMarkerFqn})");
-        if (entry.ClientContract is not null)
-            chain.Add($".WithMetadata({ContractExpression(entry, entry.ClientContract, moduleTag)})");
+        // The client calls a handler the operation wire serves as an operation; only another one needs the contract.
+        if (entry.ClientContract is { OnRpc: false } clientContract)
+            chain.Add($".WithMetadata({ContractExpression(entry, clientContract, moduleTag)})");
         if (entry.DisableAntiforgery)
             chain.Add(".DisableAntiforgery()");
         // ApiExplorer parameter descriptions come exclusively from IParameterBindingMetadata; each entry points

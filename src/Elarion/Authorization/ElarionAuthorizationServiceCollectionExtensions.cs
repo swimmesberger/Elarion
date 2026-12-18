@@ -87,6 +87,8 @@ public static class ElarionAuthorizationServiceCollectionExtensions {
         // ask it, so a host that replaces it (registered before this call) changes all three together.
         services.TryAddScoped<ClaimsPermissionChecker>();
         services.TryAddScoped<IPermissionChecker>(static sp => sp.GetRequiredService<ClaimsPermissionChecker>());
+        // Whichever checker that is, the host's or the default, a caller's permission ceiling cuts it (ADR-0237).
+        CeilingPermissionChecker.Register(services);
         // Fail-closed default for a resource type without its own check; AddElarionPostgreSqlResourceGrants replaces it
         // with the grants-backed authorizer. Both route to a per-type check (AddElarionResourceFilterCheck) first.
         services.TryAddScoped<IResourceAuthorizer, DenyResourceAuthorizer>();

@@ -95,10 +95,13 @@ builder.Services.AddElarionMigrations(
 // transaction of a request and is the unit of work behind every command's transaction stage. Because the modules use
 // them and their packages are referenced, this call also registers the outbox, the job store with its worker, the audit
 // trail, the idempotency store, the resilience runtime with the generated policies, the handler cache, the validator, the operation
-// wire and MCP.
+// wire and MCP. MCP serves the operations of the modules the host names as tools.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("billing"))
-    .UseMcp(mcp => mcp.ServerName = "Billing")
+    .UseMcp(mcp => {
+        mcp.ServerName = "Billing";
+        mcp.Module("Clients").Module("Invoicing");
+    })
     // Transport-neutral current user, filled from the authenticated principal's claims.
     .UseCurrentUser(user => user.UserIdClaimType = "sub")
     // Handler authorization: every handler requires a signed-in caller holding the permission named like its
@@ -173,7 +176,7 @@ a different projection. None of the Billing handlers opt in so far; making one R
 
 ```csharp
 [HttpEndpoint("clients/{id}")]   // verb inferred from the IQuery marker → GET /clients/{id}
-[Handler("clients.get")]         // …and still an operation and an MCP tool — one handler, every transport
+[Handler("clients.get")]         // …and still an operation, and an MCP tool of a host that chooses Clients
 public sealed class GetClient(ISqlSession db, ICurrentUser user)
     : IHandler<GetClient.Query, Result<GetClient.Response>> { /* … */ }
 ```
@@ -247,7 +250,7 @@ A success returns `200` with `{ "id": "…", "number": "C-000001" }`; a duplicat
 details body whose `code` is `clients.email_taken` and whose `data` is `{ "email": "…" }`, mapped from the declared
 error `ClientEmailTaken`. See
 [Operation wire](/docs/capabilities/transports/operations#answers-and-error-codes) for every answer. The MCP server is live at `/mcp` for any MCP client, exposing
-`clients.create`, `invoices.create`, and the rest as tools.
+`clients.create`, `invoices.create`, and the rest of the two chosen modules as tools.
 
 <Callout type="info">
   For local runs without a real issuer, stamp a development principal in the `admin` role before

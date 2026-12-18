@@ -148,6 +148,12 @@ describe("paging", () => {
     expect(page.hasNext).toBe(true)
   })
 
+  it("counts pages by the size the server reports, not the size asked for", () => {
+    const state = {...initialListState(offset), size: 50}
+    const page = readPage(offset, state, {items: [], page: 1, size: 20, total: 41, hasNext: true, hasPrevious: false})
+    expect(page.pageCount).toBe(3)
+  })
+
   it("goes forward and back by page number", () => {
     const state = initialListState(offset)
     const page = readPage(offset, state, {items: [], total: 41, hasNext: true, hasPrevious: false})

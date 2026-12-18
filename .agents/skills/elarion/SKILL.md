@@ -60,7 +60,7 @@ already uses EF Core injects its context instead, and both commit in the same tr
 ```csharp
 namespace MyApp.Application.Modules.Clients.Handlers;
 
-[Handler("clients.get")]            // operation (QUERY|POST /rpc/clients.get) + MCP tool; requires the permission "clients.get"
+[Handler("clients.get")]            // operation (QUERY|POST /rpc/clients.get), an MCP tool if the host chooses it; requires the permission "clients.get"
 [HttpEndpoint("clients/{id}")]      // REST opt-in: GET inferred from IQuery, ICommand → POST
 public sealed class GetClient(ISqlSession db)
     : IHandler<GetClient.Query, Result<GetClient.Response, ClientNotFound>> {   // its own error is in its type
@@ -151,7 +151,9 @@ app.MapElarion().RequireAuthorization();            // every Elarion route: [Htt
 Do not add `AddElarionValidation`, `AddElarionHandlerCaching`, `AddElarionResilience`, `AddElarionOutbox`, the
 PostgreSQL idempotency/auditing/actor-snapshot stores, operation-wire or MCP registrations: referencing the package is
 the registration, and a composed module that uses a capability whose package is missing refuses the host at start
-with one line per gap (`The host cannot start:` …). Options with a first-registration-wins shape (the outbox, the
+with one line per gap (`The host cannot start:` …). The one choice MCP needs is which operations are tools:
+`UseMcp(mcp => mcp.Module("Clients").Except("clients.purge"))`, without which a host that references the MCP package
+fails its start; a module added later is a tool only when the host names it (ADR-0234). Options with a first-registration-wins shape (the outbox, the
 idempotency purge, audit retention) are set by calling that method *before* `AddElarion`. `MapElarion()` returns
 the route group, so `.RequireAuthorization()` on it guards every Elarion route at once; routes of
 `[AllowAnonymous]` handlers carry `.AllowAnonymous()` and stay open — no path-prefix exception lists.

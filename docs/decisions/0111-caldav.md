@@ -9,6 +9,8 @@ status: stable
 
 - Status: Accepted
 - Date: 2026-11-26
+- Amended by: [ADR-0237](0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md) (an app password with
+  the `api` scope signs in to the application's operations as a Bearer API token, and every app password may expire)
 - Related: [ADR-0109](0109-icalendar-model-reader-and-writer.md) (the iCalendar model, reader, writer and recurrence
   engine this builds on; `Elarion.Calendars`), [ADR-0110](0110-vcard-contacts.md) (vCard; CardDAV later reuses the
   WebDAV core decided here), [ADR-0108](0108-spreadsheet-records.md) (the design language of file-format packages),

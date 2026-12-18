@@ -31,7 +31,8 @@ internal static class AppModuleDiscovery {
                 HasStaticMethod(type, "ConfigureEndpointGroup", 1),
                 ReadSchema(attr),
                 ReadDatabase(attr),
-                ReadDatabaseParts(type));
+                ReadDatabaseParts(type),
+                HttpEndpointEmission.ReadHttpApi(type));
         }
 
         return null;

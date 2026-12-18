@@ -30,4 +30,7 @@ internal sealed partial record AppPasswordRow {
 
     /// <summary>When the password last authenticated, written at most once per throttle interval.</summary>
     public DateTimeOffset? LastUsedAt { get; init; }
+
+    /// <summary>When the password stops working; null when it does not expire (version 2 of the stream).</summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
 }

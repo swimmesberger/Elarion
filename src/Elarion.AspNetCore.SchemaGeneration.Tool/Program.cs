@@ -1,5 +1,6 @@
 using System.Text;
 using Elarion.Abstractions.Dispatch;
+using Elarion.AspNetCore;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -48,11 +49,13 @@ internal static class Program {
             throw new InvalidOperationException($"Schema output path '{outputPath}' does not include a directory.");
 
         Directory.CreateDirectory(outputDirectory);
+        var documentsDirectory = options.DocumentsPath is null ? outputDirectory : Path.GetFullPath(options.DocumentsPath);
 
-        using var environment = SchemaGenerationEnvironment.Apply(options.EnvironmentName, outputPath);
+        using var environment = SchemaGenerationEnvironment.Apply(options.EnvironmentName);
         using var loader = new ApplicationHostLoader(assemblyPath);
         var written = new List<(string Path, string Json, int Count, int EndpointCount)>(1 + uiPackages.Count);
-        await loader.RunAsync(options.ApplicationArguments, host => {
+        var documents = new List<(string Path, byte[] Content)>();
+        await loader.RunAsync(options.ApplicationArguments, async host => {
             var services = host.Services;
             var httpEndpoints = services.GetService<EndpointDataSource>() is { } mapped ? HttpEndpointContracts.Read(mapped) : [];
             // The vocabulary and the handler types are the host's (OperationSchemaExporter reads them from its
@@ -78,24 +81,63 @@ internal static class Program {
             foreach (var package in checkedUiPackages)
                 UiPackageSchemaCheck.Check(package, ModuleSchema(services, prefix, httpEndpoints, package));
 
-            return Task.CompletedTask;
+            // The documents the host registers, OpenAPI's among them, come from the same inert start (ADR-0236); the
+            // export knows no document format.
+            foreach (var document in services.GetServices<IBuildTimeDocument>()) {
+                var path = DocumentPath(documentsDirectory, document.Path);
+                if (documents.Any(written => string.Equals(written.Path, path, StringComparison.Ordinal)))
+                    throw new InvalidOperationException($"Two documents of the host are written to '{document.Path}'.");
+
+                documents.Add((path, await WriteDocumentAsync(services, document)));
+            }
         });
 
         foreach (var (path, json, _, _) in written)
             await File.WriteAllTextAsync(path, json, new UTF8Encoding(false));
+        foreach (var (path, content) in documents) {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllBytesAsync(path, content);
+        }
 
         if (fileListPath is not null) {
             var fileListDirectory = Path.GetDirectoryName(fileListPath);
             if (!string.IsNullOrWhiteSpace(fileListDirectory)) Directory.CreateDirectory(fileListDirectory);
 
-            await File.WriteAllLinesAsync(fileListPath, written.Select(static file => file.Path), Encoding.UTF8);
+            await File.WriteAllLinesAsync(fileListPath,
+                written.Select(static file => file.Path).Concat(documents.Select(static document => document.Path)), Encoding.UTF8);
         }
 
         foreach (var (path, _, count, endpointCount) in written)
             Console.WriteLine($"Elarion operation schema written to {path} ({count} operations"
                               + (endpointCount > 0 ? $", {endpointCount} HTTP endpoints)" : ")"));
+        foreach (var (path, _) in documents)
+            Console.WriteLine($"Elarion document written to {path}");
         foreach (var package in checkedUiPackages)
             Console.WriteLine($"Elarion UI package {package.Folder} matches module {package.Module}");
+    }
+
+    // A document's path is relative and stays below the documents directory, whichever package named it.
+    private static string DocumentPath(string documentsDirectory, string path) {
+        var full = Path.GetFullPath(Path.Combine(documentsDirectory, path));
+        if (Path.IsPathRooted(path) || !full.StartsWith(Path.TrimEndingDirectorySeparator(documentsDirectory) + Path.DirectorySeparatorChar,
+                StringComparison.Ordinal))
+            throw new InvalidOperationException($"Document '{path}': the path must be relative and stay below the documents folder.");
+
+        return full;
+    }
+
+    // Held in memory: nothing is written unless the schema and every document were produced.
+    private static async Task<byte[]> WriteDocumentAsync(IServiceProvider services, IBuildTimeDocument document) {
+        using var content = new MemoryStream();
+        try {
+            // The export runs to its end: the process has no cancellation of its own, and stopping halfway writes nothing.
+            await document.WriteAsync(services, content, CancellationToken.None);
+        }
+        catch (Exception ex) {
+            throw new InvalidOperationException($"Document '{document.Path}': {ex.Message}", ex);
+        }
+
+        return content.ToArray();
     }
 
     private static string ModuleSchema(IServiceProvider services, string? prefix,

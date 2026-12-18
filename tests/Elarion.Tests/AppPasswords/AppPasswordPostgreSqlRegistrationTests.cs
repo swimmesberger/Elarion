@@ -22,7 +22,7 @@ public sealed class AppPasswordPostgreSqlRegistrationTests {
     }
 
     [Fact]
-    public void Registration_RegistersItsMigrationStreamAndTableStep_Once() {
+    public void Registration_RegistersItsMigrationStreamAndSteps_Once() {
         var services = new ServiceCollection();
 
         services.AddElarionPostgreSqlAppPasswords();
@@ -33,8 +33,8 @@ public sealed class AppPasswordPostgreSqlRegistrationTests {
         stream.Name.Should().Be("Elarion.AppPasswords");
         stream.Schema.Should().BeNull();
         stream.HistoryTableName.Should().Be("elarion_app_passwords_schema_history");
-        provider.GetServices<ICodeMigration>().Should().ContainSingle()
-            .Which.Should().BeOfType<AppPasswordsTableMigration>()
-            .Which.Version.Should().Be("1");
+        provider.GetServices<ICodeMigration>().Select(static step => (step.GetType(), step.Version)).Should().Equal(
+            (typeof(AppPasswordsTableMigration), "1"),
+            (typeof(AppPasswordsExpiryMigration), "2"));
     }
 }

@@ -241,7 +241,8 @@ export interface PageView<Row> {
 
 /**
  * Reads a result as a page: an `OffsetPage<T>` or a `Page<T>` (`items`, `total`, `hasNext`, …), or for a method
- * that does not page, the rows `select` picks (or the result itself when it is an array).
+ * that does not page, the rows `select` picks (or the result itself when it is an array). An offset list counts its
+ * pages by the `size` the page reports, the size the server used.
  */
 export function readPage<Row>(
   config: ListConfig,
@@ -269,11 +270,14 @@ function pageOf<Row>(
   envelope: Readonly<Record<string, unknown>> | undefined
 ): PageView<Row> {
   const total = typeof envelope?.total === "number" ? envelope.total : undefined
+  // An offset page says the size the server read it with, which may be smaller than the one asked for; count pages by
+  // it. A result that does not say keeps the size of the request.
+  const size = typeof envelope?.size === "number" && envelope.size > 0 ? envelope.size : state.size
   const paged = config.paging !== "none"
   return {
     rows,
     total: total ?? (paged ? undefined : rows.length),
-    pageCount: config.paging === "offset" && total !== undefined ? Math.max(1, Math.ceil(total / state.size)) : undefined,
+    pageCount: config.paging === "offset" && total !== undefined ? Math.max(1, Math.ceil(total / size)) : undefined,
     hasNext: paged && envelope?.hasNext === true,
     hasPrevious: paged && (envelope?.hasPrevious === true || (config.paging === "offset" && state.page > 1)),
     startCursor: typeof envelope?.startCursor === "string" ? envelope.startCursor : undefined,

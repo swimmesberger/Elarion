@@ -54,3 +54,27 @@ internal sealed class AppPasswordsTableMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 2 of the app-password stream (spec 0081): the expiry column, and a scope column wide enough for an API scope
+/// that names many permissions. Existing passwords keep working: they get no expiry.
+/// </summary>
+internal sealed class AppPasswordsExpiryMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Add the app password expiry and widen the scope";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion app-password store");
+        return context.ExecuteSqlAsync(
+            """
+            ALTER TABLE elarion_app_passwords ADD COLUMN IF NOT EXISTS expires_at timestamp with time zone;
+            ALTER TABLE elarion_app_passwords ALTER COLUMN scope TYPE character varying(2000);
+            """,
+            cancellationToken);
+    }
+}

@@ -71,14 +71,14 @@ public sealed class AgentToolCatalog {
             (Catalog: this, Agent: agent));
     }
 
-    private IReadOnlyList<AgentTool> Build(AgentToolSelection selection) {
+    private IReadOnlyList<AgentTool> Build(ToolSelection selection) {
         if (selection.IsEmpty)
             return [];
 
         var tools = new List<AgentTool>();
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var route in _dispatcher.RoutesFor(HandlerTransports.Agent).OrderBy(static r => r.Name, StringComparer.Ordinal)) {
-            if (!Chooses(selection, route))
+            if (!selection.Chooses(route.Name, route.Client?.Module, route.Client?.Tags?.Keys))
                 continue;
 
             var metadata = _metadata?.Get(route.Name);
@@ -104,14 +104,4 @@ public sealed class AgentToolCatalog {
         return tools;
     }
 
-    private static bool Chooses(AgentToolSelection selection, HandlerRoute route) {
-        if (selection.Excluded.Contains(route.Name, StringComparer.Ordinal))
-            return false;
-        if (selection.Operations.Contains(route.Name, StringComparer.Ordinal))
-            return true;
-        if (route.Client?.Module is { } module && selection.Modules.Contains(module, StringComparer.Ordinal))
-            return true;
-
-        return route.Client?.Tags is { Count: > 0 } tags && selection.Tags.Any(tags.ContainsKey);
-    }
 }

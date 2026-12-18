@@ -10,6 +10,24 @@ public static class AppPasswordErrorCodes {
 
     /// <summary>No app password with that id belongs to the user; a not-found, also for another user's id.</summary>
     public const string NotFound = "app_password.not_found";
+
+    /// <summary>
+    /// An API scope names a permission or permission set no enabled module declares; a validation error whose data is an
+    /// <see cref="AppPasswordUnknownPermissionData"/>. Nothing is stored.
+    /// </summary>
+    public const string UnknownPermission = "app_password.unknown_permission";
+
+    /// <summary>The expiry is not after now; a validation error. Nothing is stored.</summary>
+    public const string InvalidExpiry = "app_password.invalid_expiry";
+}
+
+/// <summary>
+/// The payload of <see cref="AppPasswordErrorCodes.UnknownPermission"/>: the names of the API scope that the permission
+/// catalog does not know, in the order the scope gave them.
+/// </summary>
+public sealed record AppPasswordUnknownPermissionData {
+    /// <summary>The unknown permissions and permission sets.</summary>
+    public required IReadOnlyList<string> Names { get; init; }
 }
 
 /// <summary>

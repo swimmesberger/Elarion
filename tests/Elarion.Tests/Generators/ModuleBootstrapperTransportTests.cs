@@ -279,9 +279,9 @@ public sealed class ModuleBootstrapperTransportTests {
             .RunGenerators(compilation, ct).GetRunResult().GeneratedTrees
             .Select(tree => tree.GetText(ct).ToString())
             .Single(static text => text.Contains("Elarion.Manifest.HttpEndpoint.v2"));
-        // The last field is the contract (none here, "-1:"); a manifest of an earlier version ends before it.
+        // The last field is the contract; a manifest of an earlier version ends before it.
         var old = string.Join('\n', manifest.Split('\n').Select(static line =>
-            line.Contains("Elarion.Manifest.HttpEndpoint.v2") ? line.Replace("-1:\")", "\")") : line));
+            line.Contains("Elarion.Manifest.HttpEndpoint.v2") ? WithoutLastField(line) : line));
         old.Should().NotBe(manifest);
         using var image = new MemoryStream();
         compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(old, parseOptions, cancellationToken: ct))
@@ -290,6 +290,242 @@ public sealed class ModuleBootstrapperTransportTests {
         var generated = RunGenerator([MetadataReference.CreateFromImage(image.ToArray())], out _);
 
         generated.Should().Contain(".MapGet(\"invoices\",");
+    }
+
+    // Spec 0079 (ADR-0235): every generated route attaches its handler's error contract, so OpenAPI lists the statuses it
+    // maps to; a handler the operation wire serves declares the same codes on its REST route as on the operation, and its
+    // route carries no client contract, since the client calls the operation.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Spec0079_FR008_ARouteOfAnOperation_DeclaresTheOperationsErrors(bool referenced) {
+
+        var generated = GenerateSeats(referenced);
+        const string contract = "global::Elarion.Abstractions.ErrorContract";
+        // The operation's registration states its contract; the REST route states the same one.
+        const string registration = "(\"seats.book\", global::Elarion.Abstractions.HandlerTransports.All, errors: ";
+        var registered = generated[(generated.IndexOf(registration, StringComparison.Ordinal) + registration.Length)..];
+        var errors = registered[..registered.IndexOf(", client: ", StringComparison.Ordinal)];
+        errors.Should().Contain(
+            $"new {contract} {{ Code = \"seat.taken\", Kind = global::Elarion.Abstractions.ErrorKind.Conflict, "
+            + "DataType = typeof(global::Sample.Seats.SeatTaken) }");
+        errors.Should().Contain($"new {contract} {{ Code = \"seat.unknown\", Kind = global::Elarion.Abstractions.ErrorKind.NotFound }}");
+
+        generated.Should().Contain($".ProducesElarionErrors({errors})");
+        generated.Should().NotContain("HttpEndpointContract { Name = \"seats.book\"");
+        // A handler that declares nothing still documents the statuses every route can answer, and no fixed list.
+        generated.Should().Contain($".ProducesElarionErrors(global::System.Array.Empty<{contract}>())");
+        generated.Should().NotContain(".ProducesElarionErrors()");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Spec0075_ARouteCarriesItsHandlersRequirement(bool referenced) {
+        var generated = GenerateSeats(referenced);
+
+        // The operation's registration states the handler's requirement; its REST route carries the same one.
+        var client = Argument(generated, "(\"seats.book\", global::Elarion.Abstractions.HandlerTransports.All, ", "client: ");
+        client.Should().Contain("RequiresAuthentication = true");
+        generated.Should().Contain($".WithMetadata({client})");
+        // An HTTP-only endpoint carries its handler's requirement too.
+        generated.Should().Contain(
+            ".WithMetadata(new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { Module = \"Seats\", AllowAnonymous = true })");
+    }
+
+    private const string HttpApiSource =
+        """
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Elarion.Abstractions;
+        using Elarion.Abstractions.Modules;
+        using Microsoft.AspNetCore.Builder;
+        using Microsoft.AspNetCore.Routing;
+
+        namespace Sample.Billing {
+            [AppModule("Billing")]
+            [HttpApi("public")]
+            public static class BillingModule {
+                public static IEndpointRouteBuilder ConfigureEndpointGroup(IEndpointRouteBuilder root) => root.MapGroup("/billing");
+            }
+
+            public sealed record Response(int Count);
+
+            [HttpEndpoint("invoices/{id}")]
+            public sealed class GetInvoice : IHandler<GetInvoice.Query, Result<Response>> {
+                public sealed record Query(int Id) : IQuery;
+                public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+            }
+
+            [HttpEndpoint("invoices")]
+            [HttpApi("partner")]
+            public sealed class ListInvoices : IHandler<ListInvoices.Query, Result<Response>> {
+                public sealed record Query : IQuery;
+                public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+            }
+
+            [HttpEndpoint("invoices/import")]
+            [HttpApi("partner")]
+            [RequestLimits(MaxBytes = 1024)]
+            public sealed class ImportInvoices : IHandler<ImportInvoices.Command, Result<Response>> {
+                public sealed record Command(string Csv) : ICommand;
+                public ValueTask<Result<Response>> HandleAsync(Command request, CancellationToken ct) => default;
+            }
+        }
+
+        namespace Sample.Shipping {
+            [AppModule("Shipping")]
+            public static class ShippingModule { }
+
+            public sealed record Response(int Count);
+
+            // The route template of ListInvoices, in no HTTP API: no duplicate, since the two are mapped apart.
+            [HttpEndpoint("invoices")]
+            public sealed class ListShipments : IHandler<ListShipments.Query, Result<Response>> {
+                public sealed record Query : IQuery;
+                public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+            }
+
+            [HttpEndpoint("parcels")]
+            [HttpApi("public")]
+            public sealed class ListParcels : IHandler<ListParcels.Query, Result<Response>> {
+                public sealed record Query : IQuery;
+                public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+            }
+        }
+        """;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Spec0076_TheRoutesOfAnHttpApi_AreMappedByTheHostAndNotByMapElarion(bool referenced) {
+        var generated = referenced
+            ? RunGenerator([CompileToImage(HttpApiSource, "Sample.Contracts")], out var compilation)
+            : RunGenerator(HttpApiSource, [], out compilation);
+        compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+
+        // FR-006: MapElarion maps the routes of no HTTP API only; Billing's routes are all in one.
+        var mapElarion = Method(generated, "RouteGroupBuilder MapElarionEndpoints(");
+        mapElarion.Should().Contain("MapShippingHttp(__elarionEndpoints);");
+        mapElarion.Should().NotContain("Billing");
+        generated.Should().NotContain("MapBillingHttp(");
+
+        // FR-001, FR-002: the module's HTTP API, and the handler's own over it.
+        var billing = Method(generated, "internal static void MapBillingHttpApi(");
+        billing.Should().Contain("if (api == \"partner\")").And.Contain("if (api == \"public\")");
+        billing[billing.IndexOf("\"partner\"", StringComparison.Ordinal)..billing.IndexOf("\"public\"", StringComparison.Ordinal)]
+            .Should().Contain("\"invoices\"").And.Contain("\"invoices/import\"").And.Contain(".LimitElarionRequestBody(1024L)");
+        billing[billing.IndexOf("\"public\"", StringComparison.Ordinal)..].Should().Contain("\"invoices/{id}\"");
+
+        // FR-007: the module's group hook receives the HTTP API's group, inside the module.
+        var mapApi = Method(generated, "internal static void MapElarionHttpApi(");
+        mapApi.Should().Contain("if (api == \"partner\" || api == \"public\")")
+            .And.Contain("var BillingEndpoints = global::Sample.Billing.BillingModule.ConfigureEndpointGroup(endpoints);")
+            .And.Contain("MapBillingHttpApi(BillingEndpoints, api);")
+            .And.Contain("MapShippingHttpApi(endpoints, api);");
+
+        generated.Should().Contain(
+            "new global::Elarion.AspNetCore.ElarionHttpApiMap(new string[] { \"partner\", \"public\" }, MapElarionHttpApi)");
+    }
+
+    [Fact]
+    public void Spec0076_OneRouteTemplateInTwoHttpApis_IsNoDuplicate() {
+        RunGeneratorDiagnostics(HttpApiSource).Should().NotContain(static diagnostic => diagnostic.Id == "ELHTTP002");
+    }
+
+    [Fact]
+    public void Spec0076_FR014_AHostWithoutAnHttpApi_RegistersNoMap() {
+        var generated = RunGenerator(out _);
+
+        generated.Should().NotContain("ElarionHttpApiMap").And.NotContain("HttpApi(");
+    }
+
+    // The text of the generated method whose signature contains `signature`, up to its closing brace.
+    private static string Method(string generated, string signature) {
+        var start = generated.IndexOf(signature, StringComparison.Ordinal);
+        start.Should().BeGreaterThanOrEqualTo(0, $"the bootstrapper declares {signature}");
+        return generated[start..generated.IndexOf("\n    }\n", start, StringComparison.Ordinal)];
+    }
+
+    private const string SeatsSource =
+        """
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Elarion.Abstractions;
+        using Elarion.Abstractions.Authorization;
+        using Elarion.Abstractions.Modules;
+
+        namespace Sample.Seats {
+            [AppModule("Seats")]
+            public static class SeatsModule { }
+
+            public sealed record Response(int Count);
+            public sealed record SeatTaken(string By);
+
+            [HttpEndpoint("seats")]
+            [Handler("seats.book")]
+            [ProducesError("seat.taken", ErrorKind.Conflict, typeof(SeatTaken))]
+            [ProducesError("seat.unknown", ErrorKind.NotFound)]
+            public sealed class BookSeat : IHandler<BookSeat.Command, Result<Response>> {
+                public sealed record Command(string Seat) : ICommand;
+                public ValueTask<Result<Response>> HandleAsync(Command request, CancellationToken ct) => default;
+            }
+
+            [HttpEndpoint("seats/count")]
+            [AllowAnonymous]
+            public sealed class CountSeats : IHandler<CountSeats.Query, Result<Response>> {
+                public sealed record Query : IQuery;
+                public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+            }
+        }
+        """;
+
+    private static string GenerateSeats(bool referenced) {
+        return referenced
+            ? RunGenerator([CompileToImage(SeatsSource, "Sample.Contracts")], out _)
+            : RunGenerator(SeatsSource, [], out _);
+    }
+
+    // The argument named `name` of the call that follows `call` in the generated source: up to the comma or the
+    // parenthesis that ends it at its own depth.
+    private static string Argument(string generated, string call, string name) {
+        var rest = generated[(generated.IndexOf(call, StringComparison.Ordinal) + call.Length)..];
+        rest = rest[(rest.IndexOf(name, StringComparison.Ordinal) + name.Length)..];
+        var depth = 0;
+        for (var index = 0; index < rest.Length; index++) {
+            switch (rest[index]) {
+                case '(' or '{' or '[':
+                    depth++;
+                    break;
+                case ')' or '}' or ']' when depth == 0:
+                    return rest[..index];
+                case ')' or '}' or ']':
+                    depth--;
+                    break;
+                case ',' when depth == 0:
+                    return rest[..index];
+            }
+        }
+
+        return rest;
+    }
+
+    // A manifest line whose encoded value ends before its last length-prefixed field, as a generator before that field
+    // wrote it. The value holds type names and codes only, so its literal has no escapes to account for.
+    private static string WithoutLastField(string line) {
+        var start = line.LastIndexOf(", \"", StringComparison.Ordinal) + 3;
+        var end = line.LastIndexOf('"');
+        var value = line[start..end];
+        var index = 0;
+        var lastField = 0;
+        while (index < value.Length) {
+            lastField = index;
+            var colon = value.IndexOf(':', index);
+            index = colon + 1 + Math.Max(int.Parse(value[index..colon], CultureInfo.InvariantCulture), 0);
+        }
+
+        return line[..start] + value[..lastField] + line[end..];
     }
 
     [Fact]
@@ -720,6 +956,55 @@ public sealed class ModuleBootstrapperTransportTests {
         Entry(mcpMetadata, "invoices.get").Should().Contain($"Transports = {ns}.Mcp | {ns}.Agent,");
         Entry(mcpMetadata, "invoices.void").Should().NotContain("Transports =", "an MCP-only entry keeps the default");
         Entry(mcpMetadata, "invoices.summarize").Should().NotContain("Transports =");
+    }
+
+    [Fact]
+    public void Spec0077_TheToolTableNamesModuleAndTags_AndTheDeclarationsListEveryOperation() {
+        const string modulesSource =
+            """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+            using Elarion.Abstractions.Modules;
+
+            namespace Sample.Notes {
+                [AppModule("Notes")]
+                public static class NotesModule { }
+
+                public sealed record Response(bool Ok);
+
+                [Handler("notes.list")]
+                [ClientTag("assistant", "true")]
+                public sealed class ListNotes : IHandler<ListNotes.Query, Result<Response>> {
+                    public sealed record Query : IQuery;
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) =>
+                        ValueTask.FromResult<Result<Response>>(new Response(true));
+                }
+
+                [Handler("notes.export", Transports = HandlerTransports.Rpc)]
+                public sealed class ExportNotes : IHandler<ExportNotes.Query, Result<Response>> {
+                    public sealed record Query : IQuery;
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) =>
+                        ValueTask.FromResult<Result<Response>>(new Response(true));
+                }
+            }
+            """;
+        const string ns = "global::Elarion.Abstractions.HandlerTransports";
+
+        var generated = RunGenerator(modulesSource, out _);
+
+        // A tool selection chooses from the table by module and tag (ADR-0234) …
+        var table = Slice(generated, "RpcMcpMethodMetadata[] GetNotesMcpMetadata()");
+        Entry(table, "notes.list").Should().Contain("Module = \"Notes\",").And.Contain("Tags = new string[] { \"assistant\" },");
+        table.Should().NotContain("notes.export");
+
+        // … and is checked against every module and operation, on a tool surface or not.
+        Slice(generated, "ToolDeclarations GetToolDeclarations()").Should()
+            .Contain("\"Notes\",")
+            .And.Contain($"new global::Elarion.JsonRpc.Mcp.DeclaredOperation {{ Name = \"notes.export\", Module = \"Notes\", Transports = {ns}.Rpc }},")
+            .And.Contain(
+                $"new global::Elarion.JsonRpc.Mcp.DeclaredOperation {{ Name = \"notes.list\", Module = \"Notes\", Transports = {ns}.All, Tags = new string[] {{ \"assistant\" }} }},");
+        generated.Should().Contain("new global::Elarion.JsonRpc.Mcp.RpcMcpMetadataSource(methods, GetToolDeclarations());");
     }
 
     private static string Entry(string table, string method) {

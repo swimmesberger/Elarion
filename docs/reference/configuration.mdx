@@ -330,8 +330,9 @@ host starts.
 | `AppPasswords:MaxPerUser` | `10` |
 | `AppPasswords:LastUseInterval` | `00:15:00` |
 
-The scheme's options (`AppPasswordAuthenticationOptions`: `Realm`, `FeedTokenReader`, `Events`) are set in code, not
-configuration. See [App passwords](/docs/capabilities/app-passwords).
+The schemes' options (`AppPasswordAuthenticationOptions`: `Realm`, `FeedTokenReader`, `ForwardWithoutCredentialTo`,
+`Events`) are set in code, not configuration, and so is an app password's expiry (`AppPasswordCreateOptions.ExpiresAt`).
+See [App passwords](/docs/capabilities/app-passwords).
 
 ## Proxy identity
 

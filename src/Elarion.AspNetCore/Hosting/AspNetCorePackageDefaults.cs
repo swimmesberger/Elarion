@@ -35,5 +35,13 @@ public sealed class AspNetCorePackageDefaults : IElarionPackageDefaults {
             provider.GetService<IServer>() is not null && provider.GetService<ElarionEndpointMap>() is { IsMapped: false }
                 ? "The host serves HTTP, and maps none of its operations: call app.MapElarion() after app.UseElarion()."
                 : null);
+        // Each declared HTTP API is the host's to map (ADR-0233): one left out would serve none of its routes.
+        elarion.CheckAtStart(static provider =>
+            provider.GetService<IServer>() is not null && provider.GetService<ElarionHttpApiMap>() is { Unmapped: [_, ..] unmapped }
+                ? "The host serves HTTP, and maps no route of the HTTP API "
+                  + string.Join(", ", unmapped.Select(static name => $"'{name}'"))
+                  + ", which its handlers declare with [HttpApi]: call app.MapElarionHttpApi(\"" + unmapped[0]
+                  + "\", \"/prefix\") for each, after app.UseElarion()."
+                : null);
     }
 }

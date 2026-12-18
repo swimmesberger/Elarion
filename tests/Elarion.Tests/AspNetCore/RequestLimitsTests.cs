@@ -108,7 +108,8 @@ public sealed class RequestLimitsTests {
     private const int ServerLimit = 200_000;
 
     private static readonly Lazy<Func<Action<WebApplicationBuilder>, WebApplication>> Host =
-        new(static () => CompiledWebApplication.Compile("RequestLimits", Source));
+        new(static () => CompiledWebApplication.Compile(
+            "RequestLimits", Source, """elarion.UseInMemory().UseMcp(mcp => mcp.Module("Imports"))"""));
 
     private static async Task<(WebApplication App, HttpClient Client)> StartAsync() {
         var app = Host.Value(static builder => {

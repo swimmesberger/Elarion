@@ -62,7 +62,10 @@ A host that defines agents and has no agent runtime, no model endpoint `BaseUrl`
 
 An agent chooses its operations by module (`Module("Billing")`), by tag (`Tag("reports")`) or by name
 (`Operations("invoices.get", "invoices.list")`), and leaves some out with `Except(…)`. An agent that chooses none
-gets none. Each operation is a tool named after it (`invoices.get` becomes `invoices_get`), described by its summary
+gets none. The [MCP server](/docs/capabilities/transports/mcp#choosing-the-tools) chooses its tools with the same
+selection. A selection that names a module, a client tag or an operation the composition does not declare fails the
+start, as does one that chooses by name an operation whose transports leave agents out; a module switched off by
+configuration still counts as declared. Each operation is a tool named after it (`invoices.get` becomes `invoices_get`), described by its summary
 and the JSON schema of its request.
 
 `HandlerTransports.Agent` is a transport like the others and part of `All`. A handler no agent may ever call opts
@@ -73,7 +76,7 @@ out, as it opts out of MCP:
 ```
 
 An assembly built before agents existed offers agents nothing. The MCP server leaves out an operation only agents
-may call (`Transports = HandlerTransports.Agent`).
+may call (`Transports = HandlerTransports.Agent`), whatever its selection says.
 
 The tool calls of one turn run as the user who sent it: two users sharing one runtime each get their own calls'
 rights. A call that waited for the user, an approved command or a decided operation, runs with the principal of the

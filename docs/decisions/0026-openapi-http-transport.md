@@ -116,3 +116,6 @@ would have adjusted the Elarion-owned tooling to match it, not the other way aro
   work or export at runtime via `MapOpenApi()`.
   (Amended by [ADR-0219](0219-the-first-party-client-covers-http-only-endpoints.md): Elarion's TypeScript generator
   writes a client for an application's own `[HttpEndpoint]` handlers; this holds for third parties and other languages.)
+  (Amended by [ADR-0236](0236-one-build-time-export-writes-the-schema-and-the-openapi-documents.md): the two exporters
+  were not aligned, since Microsoft's runs every hosted service; Elarion's build-time export writes the OpenAPI
+  documents from its own inert start.)

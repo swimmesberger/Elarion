@@ -122,9 +122,34 @@ public sealed class QueryablePagingExtensionsTests {
             new OffsetPageRequest { Page = 1, Size = 3 }, Project, DefaultSort, cancellationToken: Token);
 
         page.Items.Select(i => i.Name).Should().Equal("item0", "item1", "item2");
+        page.Page.Should().Be(1);
+        page.Size.Should().Be(3);
         page.Total.Should().Be(10);
         page.HasPrevious.Should().BeFalse();
         page.HasNext.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ToOffsetPageAsync_SizeAboveMax_ReportsTheClampedSize() {
+        var data = Items(10).AsAsyncQueryable();
+
+        var page = await data.ToOffsetPageAsync(
+            new OffsetPageRequest { Page = 2, Size = 1000 }, Project, DefaultSort, maxSize: 4, cancellationToken: Token);
+
+        page.Items.Select(i => i.Name).Should().Equal("item4", "item5", "item6", "item7");
+        page.Page.Should().Be(2);
+        page.Size.Should().Be(4);
+    }
+
+    [Fact]
+    public async Task ToOffsetPageAsync_SizeBelowOne_ReportsTheFallbackSize() {
+        var data = Items(25).AsAsyncQueryable();
+
+        var page = await data.ToOffsetPageAsync(
+            new OffsetPageRequest { Page = 1, Size = 0 }, Project, DefaultSort, cancellationToken: Token);
+
+        page.Items.Should().HaveCount(PageSize.Fallback);
+        page.Size.Should().Be(PageSize.Fallback);
     }
 
     [Fact]
@@ -174,6 +199,7 @@ public sealed class QueryablePagingExtensionsTests {
             new OffsetPageRequest { Page = int.MinValue, Size = 3 }, Project, DefaultSort, cancellationToken: Token);
 
         page.Items.Select(i => i.Name).Should().Equal("item0", "item1", "item2");
+        page.Page.Should().Be(1);
         page.HasPrevious.Should().BeFalse();
         page.HasNext.Should().BeTrue();
     }

@@ -7,6 +7,8 @@
     <ElarionSchemaEnvironment Condition="'$(ElarionSchemaEnvironment)' == ''">Development</ElarionSchemaEnvironment>
     <ElarionSchemaOutputDirectory Condition="'$(ElarionSchemaOutputDirectory)' == ''">$(BaseIntermediateOutputPath)</ElarionSchemaOutputDirectory>
     <ElarionSchemaFileName Condition="'$(ElarionSchemaFileName)' == ''">rpc-schema.json</ElarionSchemaFileName>
+    <!-- The host's other documents, each at its own path below it: an OpenAPI document at openapi/{name}.json (ADR-0236). -->
+    <ElarionDocumentsOutputDirectory Condition="'$(ElarionDocumentsOutputDirectory)' == ''">$(BaseIntermediateOutputPath)</ElarionDocumentsOutputDirectory>
     <ElarionSchemaOutputPath Condition="'$(ElarionSchemaOutputPath)' == ''"/>
     <!-- The default tool path depends on the application's TargetFramework, which is not known yet while package
          props are imported; build/*.targets resolves it from this directory. -->

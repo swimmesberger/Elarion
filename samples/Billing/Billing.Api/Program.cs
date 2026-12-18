@@ -27,10 +27,15 @@ builder.Services.AddElarionMigrations(
 // for the invoice email and the morning's overdue run, the audit trail of the [Auditable] handlers (CreateClient, CreateInvoice), the dunning actor's
 // state snapshots, the handler cache with its PostgreSQL
 // second level, the resilience runtime and the generated policies, the validator, and every module's and
-// assembly's services. MCP and OpenAPI are served because their packages are referenced.
+// assembly's services. MCP and OpenAPI are served because their packages are referenced. MCP serves the operations the
+// host chooses (ADR-0234): the clients and invoices an assistant works with, and not the packaged TimeTracking module,
+// whose operations become tools only if this host names it.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("billing"))
-    .UseMcp(mcp => mcp.ServerName = "Billing")
+    .UseMcp(mcp => {
+        mcp.ServerName = "Billing";
+        mcp.Module("Clients").Module("Invoicing");
+    })
     .UseOpenApi()
     // Who may call (ADR-0141): every handler requires a signed-in caller holding the permission named like its
     // operation (clients.create, invoices.list, …) unless it declares otherwise — the same check on the operation wire,

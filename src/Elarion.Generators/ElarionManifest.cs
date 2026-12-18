@@ -119,7 +119,8 @@ internal static class ElarionManifest {
         bool HasConfigureEndpointGroup,
         string? Schema = null,
         string? Database = null,
-        EquatableArray<DatabasePart> DatabaseParts = default
+        EquatableArray<DatabasePart> DatabaseParts = default,
+        string? HttpApi = null
     );
 
     // A module's part for one database ([ModuleDatabasePart], ADR-0209): the ElarionDatabaseKind member and the part's
@@ -311,6 +312,13 @@ internal static class ElarionManifest {
             EncodeBool(module.HasConfigureEndpointGroup),
             module.Schema
         ];
+        // A module that declares an HTTP API (ADR-0233) writes every field, the empty ones as null.
+        if (module.HttpApi is not null)
+            return ElarionManifestCodec.EncodeFields([
+                .. fields, module.Database,
+                module.DatabaseParts.IsEmpty ? null : EncodeDatabaseParts(module.DatabaseParts), module.HttpApi
+            ]);
+
         // A module that names no database and declares no part for one keeps the eight fields it had before.
         if (!module.DatabaseParts.IsEmpty)
             return ElarionManifestCodec.EncodeFields([.. fields, module.Database, EncodeDatabaseParts(module.DatabaseParts)]);
@@ -385,6 +393,11 @@ internal static class ElarionManifest {
             model.CustomizeEndpointTypeFqn,
             EncodeBool(model.IsAllowAnonymous),
             model.ClientContract is null ? null : EncodeRpcMethod(model.ClientContract));
+        // The request limit, then the HTTP API (ADR-0233): each appended only when set, or when a later field is.
+        if (model.HttpApi is { } httpApi)
+            return fields
+                   + (model.MaxRequestBytes is { } limit ? EncodeLong(limit) : ElarionManifestCodec.EncodeFields((string?)null))
+                   + ElarionManifestCodec.EncodeFields(httpApi);
         return model.MaxRequestBytes is { } maxRequestBytes ? fields + EncodeLong(maxRequestBytes) : fields;
     }
 
@@ -584,7 +597,7 @@ internal static class ElarionManifest {
 
     public static bool TryDecodeModule(string value, out Module? module) {
         module = null;
-        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (7 or 8 or 9 or 10))
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (7 or 8 or 9 or 10 or 11))
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null)
             return false;
@@ -595,7 +608,7 @@ internal static class ElarionManifest {
             return false;
 
         var databaseParts = EquatableArray<DatabasePart>.Empty;
-        if (fields.Count > 9 && !TryDecodeDatabaseParts(fields[9], out databaseParts))
+        if (fields.Count > 9 && fields[9] is not null && !TryDecodeDatabaseParts(fields[9], out databaseParts))
             return false;
 
         module = new Module(
@@ -608,7 +621,8 @@ internal static class ElarionManifest {
             hasConfigureEndpointGroup,
             fields.Count > 7 ? fields[7] : null,
             fields.Count > 8 ? fields[8] : null,
-            databaseParts);
+            databaseParts,
+            fields.Count > 10 ? fields[10] : null);
         return true;
     }
 
@@ -655,8 +669,9 @@ internal static class ElarionManifest {
         // compilation could not have declared one) instead of dropping its endpoints. 13 fields = built before the
         // anonymous flag existed; its routes carry no IAllowAnonymous, as they did then. 14 fields = built before the
         // client contract existed (ADR-0219); its endpoints are mapped but not in the schema. 16 fields = the handler
-        // declares a request limit (ADR-0220).
-        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (12 or 13 or 14 or 15 or 16))
+        // declares a request limit (ADR-0220). 17 fields = the handler declares an HTTP API (ADR-0233), and the request
+        // limit may be null.
+        if (!ElarionManifestCodec.TryDecodeFields(value, out var fields) || fields.Count is not (12 or 13 or 14 or 15 or 16 or 17))
             return false;
         if (fields[0] is null || fields[1] is null || fields[2] is null || fields[3] is null ||
             fields[4] is null || fields[5] is null || fields[11] is null)
@@ -679,7 +694,7 @@ internal static class ElarionManifest {
             return false;
 
         long? maxRequestBytes = null;
-        if (fields.Count == 16 && !TryDecodeLong(fields[15], out maxRequestBytes))
+        if (fields.Count >= 16 && (fields.Count == 16 || fields[15] is not null) && !TryDecodeLong(fields[15], out maxRequestBytes))
             return false;
 
         model = new HttpEndpointEmission.Model(
@@ -698,7 +713,8 @@ internal static class ElarionManifest {
             fields.Count >= 13 ? fields[12] : null,
             isAllowAnonymous,
             clientContract,
-            maxRequestBytes);
+            maxRequestBytes,
+            fields.Count == 17 ? fields[16] : null);
         return true;
     }
 

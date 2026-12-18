@@ -51,6 +51,8 @@
  ELHTTP009  | Elarion.Http                       | Warning  | Two HTTP endpoints have one client name
  ELHTTP010  | Elarion.Http                       | Error    | [RequestLimits] names no limit
  ELHTTP011  | Elarion.Http                       | Warning  | [RequestLimits] is not enforced
+ ELHTTP012  | Elarion.Http                       | Error    | Invalid HTTP API name
+ ELHTTP013  | Elarion.Http                       | Warning  | [HttpApi] on a class without routes
  ELMOD001   | Elarion.Modules                    | Warning  | Multiple app modules share a namespace
  ELMOD002   | Elarion.Modules                    | Warning  | Cross-module reference to a module-internal type
  ELMOD003   | Elarion.Modules                    | Warning  | Referenced assembly advertises an unsupported Elarion manifest schema version

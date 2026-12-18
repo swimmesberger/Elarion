@@ -15,6 +15,8 @@ public sealed class InMemoryAppPasswordStore : IAppPasswordStore {
         lock (_gate) {
             if (_records.Exists(existing => string.Equals(existing.Hash, record.Hash, StringComparison.Ordinal)))
                 throw new InvalidOperationException("An app password with this hash already exists.");
+            _records.RemoveAll(existing => string.Equals(existing.UserId, record.UserId, StringComparison.Ordinal)
+                                           && existing.ExpiresAt <= record.CreatedAt);
             if (_records.Count(existing => string.Equals(existing.UserId, record.UserId, StringComparison.Ordinal))
                 >= maxPerUser)
                 return ValueTask.FromResult(false);

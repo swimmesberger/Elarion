@@ -1,3 +1,5 @@
+using Elarion.Abstractions;
+using Elarion.JsonRpc.Mcp;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Agents;
@@ -17,6 +19,14 @@ internal static class AgentsStartCheck {
         foreach (var server in agent.McpTools.Keys)
             if (!options.McpServers.TryGetValue(server, out var mcp) || mcp.Url is null)
                 return $"Agent '{agent.Name}' names the remote MCP server '{server}', which has no URL.";
+
+        // A selection names what the composition declares (ADR-0234). A host composed by hand registers no tool table
+        // and has nothing to check against.
+        if (services.GetService<IRpcMcpMetadataSource>()?.Declarations is not { } declarations)
+            return null;
+        foreach (var agent in options.Agents.Values)
+            if (agent.Tools.Check(declarations, HandlerTransports.Agent, $"The tool selection of agent '{agent.Name}'") is { } refusal)
+                return refusal;
         return null;
     }
 }

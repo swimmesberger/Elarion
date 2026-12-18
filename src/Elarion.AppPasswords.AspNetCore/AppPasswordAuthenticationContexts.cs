@@ -28,7 +28,7 @@ public abstract class AppPasswordContext : BaseContext<AppPasswordAuthentication
     /// <summary>How the client presented its credential.</summary>
     public AppPasswordCredentialKind CredentialKind { get; }
 
-    /// <summary>The user name the client sent over HTTP Basic; <see langword="null"/> for a feed token.</summary>
+    /// <summary>The user name the client sent over HTTP Basic; <see langword="null"/> for a feed token or an API token.</summary>
     public string? UserName { get; }
 
     /// <summary>The request's cancellation token (<see cref="HttpContext.RequestAborted"/>).</summary>
@@ -49,15 +49,19 @@ public sealed class AppPasswordCredentialContext : AppPasswordContext {
         Secret = secret;
     }
 
-    /// <summary>The secret the client sent: the Basic password or the feed token. Never log it.</summary>
+    /// <summary>The secret the client sent: the Basic password, the feed token or the Bearer token. Never log it.</summary>
     public string Secret { get; }
 
     /// <summary>
     /// The scope kind the scheme accepts for this request: <see cref="AppPasswordScopeKind.Dav"/> over HTTP Basic,
-    /// <see cref="AppPasswordScopeKind.CalendarFeed"/> for a feed token. A match of another kind is refused.
+    /// <see cref="AppPasswordScopeKind.CalendarFeed"/> for a feed token, <see cref="AppPasswordScopeKind.Api"/> for a
+    /// Bearer token. A match of another kind is refused.
     /// </summary>
-    public AppPasswordScopeKind RequiredKind =>
-        CredentialKind == AppPasswordCredentialKind.Feed ? AppPasswordScopeKind.CalendarFeed : AppPasswordScopeKind.Dav;
+    public AppPasswordScopeKind RequiredKind => CredentialKind switch {
+        AppPasswordCredentialKind.Feed => AppPasswordScopeKind.CalendarFeed,
+        AppPasswordCredentialKind.Bearer => AppPasswordScopeKind.Api,
+        _ => AppPasswordScopeKind.Dav,
+    };
 }
 
 /// <summary>The context of <see cref="AppPasswordAuthenticationEvents.OnValidateUserName"/>.</summary>

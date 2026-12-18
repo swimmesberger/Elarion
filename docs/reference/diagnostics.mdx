@@ -72,6 +72,8 @@ Minimal-API endpoint emission for `[HttpEndpoint]` handlers. See
 | ELHTTP009 | Warning | Two `[HttpEndpoint]` handlers that are not operations have one client name (`{module}.{handler}`), so the generated client cannot name both and the schema export refuses them if their requests differ. Both routes are still served. | Rename one of the classes, or set its name with `[Handler("name", Transports = …)]` without `HandlerTransports.Rpc`. |
 | ELHTTP010 | Error | `[RequestLimits]` has no `MaxBytes`, or one that is not positive, so it limits nothing. | Set `MaxBytes` to a number of bytes. |
 | ELHTTP011 | Warning | `[RequestLimits]` is on a handler that has neither an `[HttpEndpoint]` that reads a request body nor a `[Handler]` on the operation wire. MCP and connections do not apply it. | Remove it, or put the handler on a transport that reads a request body. |
+| ELHTTP012 | Error | An [`[HttpApi]`](/docs/capabilities/transports/http-endpoints#http-apis) name has a character other than a letter, a digit, `-`, `_` or `.`; it names an OpenAPI document and its URL. | Rename the HTTP API. |
+| ELHTTP013 | Warning | `[HttpApi]` is on a class that is neither an `[AppModule]` nor an `[HttpEndpoint]` handler, so it puts no route into an HTTP API. | Move it to the module class or the handler. |
 
 ## ELMCP — MCP customization
 

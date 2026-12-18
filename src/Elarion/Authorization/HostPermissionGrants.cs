@@ -9,6 +9,7 @@ namespace Elarion.Authorization;
 /// </summary>
 internal sealed class HostPermissionGrants : IPermissionGrants {
     private readonly Dictionary<string, HashSet<string>> _roleGrants = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<string>> _sets = new(StringComparer.Ordinal);
     private readonly string[] _rolesHoldingEverything;
     private readonly HashSet<string> _authenticatedGrants;
     private readonly bool _authenticatedHoldsEverything;
@@ -22,7 +23,8 @@ internal sealed class HostPermissionGrants : IPermissionGrants {
 
         var sets = new Dictionary<string, PermissionSetEntry>(StringComparer.Ordinal);
         foreach (var set in catalog.PermissionSets)
-            sets.TryAdd(set.Id, set);
+            if (sets.TryAdd(set.Id, set))
+                _sets[set.Id] = new HashSet<string>(set.Permissions, StringComparer.Ordinal);
         var unknown = new SortedSet<string>(StringComparer.Ordinal);
 
         foreach (var (role, granted) in options.RoleGrants)
@@ -62,6 +64,13 @@ internal sealed class HostPermissionGrants : IPermissionGrants {
     public bool IsGrantedToAuthenticated(string permission) {
         ArgumentNullException.ThrowIfNull(permission);
         return _authenticatedHoldsEverything || _authenticatedGrants.Contains(permission);
+    }
+
+    /// <inheritdoc />
+    public bool SetContains(string permissionSet, string permission) {
+        ArgumentNullException.ThrowIfNull(permissionSet);
+        ArgumentNullException.ThrowIfNull(permission);
+        return _sets.TryGetValue(permissionSet, out var permissions) && permissions.Contains(permission);
     }
 
     /// <inheritdoc />

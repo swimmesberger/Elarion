@@ -15,6 +15,7 @@ internal static partial class HttpEndpointEmission {
     private const string DescriptionAttributeMetadataName = "System.ComponentModel.DescriptionAttribute";
     private const string IdempotentAttributeFqn = "Elarion.Abstractions.Idempotency.IdempotentAttribute";
     private const string AllowAnonymousAttributeFqn = "Elarion.Abstractions.Authorization.AllowAnonymousAttribute";
+    private const string HttpApiAttributeFqn = "Elarion.Abstractions.HttpApiAttribute";
     private const string AsParametersAttributeFqn = "Microsoft.AspNetCore.Http.AsParametersAttribute";
     private const string BindingMetadataNamespace = "Microsoft.AspNetCore.Http.Metadata";
     private const string HttpNamespace = "Microsoft.AspNetCore.Http";
@@ -101,12 +102,16 @@ internal static partial class HttpEndpointEmission {
         // authorization convention (a FallbackPolicy, a group's RequireAuthorization) leaves it open, exactly as
         // the handler pipeline does.
         bool IsAllowAnonymous = false,
-        // What the generated client needs to call a handler that is not on the operation wire (ADR-0219), read by the
-        // code that reads an operation: its inferred name, its errors and its client metadata. Null for a handler whose
-        // [Handler] puts it on the wire, where the client calls it already, and for a manifest written before this.
+        // The handler's contract, read by the code that reads an operation: its name, its errors and its client
+        // metadata. Its errors document the route (ADR-0235); for a handler the operation wire does not serve (OnRpc
+        // false) it is also what the generated client needs to call the route (ADR-0219). Null for a manifest written
+        // before the contract existed, and, for a handler on the operation wire, before ADR-0235.
         RpcMethodEmission.Model? ClientContract = null,
         // [RequestLimits] on the handler (ADR-0220). Null without one, and where the request has no body to limit.
-        long? MaxRequestBytes = null
+        long? MaxRequestBytes = null,
+        // The HTTP API the route belongs to (ADR-0233): the handler's [HttpApi] as discovered, the handler's or else its
+        // module's once the composition resolved it. Null for a route of no HTTP API, which MapElarion maps.
+        string? HttpApi = null
     ) {
         /// <summary>
         /// Whether the response is the binary file payload (<c>Result&lt;ElarionFile&gt;</c>), mapped through the
@@ -189,7 +194,8 @@ internal static partial class HttpEndpointEmission {
     public static void ReportDuplicateRoutes(IEnumerable<Model> entries, List<DiagnosticInfo> diagnostics) {
         var seen = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var entry in entries) {
-            var key = $"{entry.Verb} {entry.Route}";
+            // A route template repeats across HTTP APIs, each mapped under a prefix of its own (ADR-0233).
+            var key = $"{entry.HttpApi} {entry.Verb} {entry.Route}";
             if (seen.TryGetValue(key, out var existing))
                 diagnostics.Add(DiagnosticInfo.Create(
                     DuplicateRoute, (Location?)null, entry.Verb.ToUpperInvariant(), entry.Route, existing,
@@ -282,8 +288,20 @@ internal static partial class HttpEndpointEmission {
             DetectCustomizeEndpointHook(type, fmt, report),
             IsAllowAnonymousHandler(type),
             RpcMethodEmission.CreateEndpointContract(type, compilation, requestType, responseInner, fmt, report),
-            maxRequestBytes);
+            maxRequestBytes,
+            ReadHttpApi(type));
         return true;
+    }
+
+    /// <summary>The name of the <c>[HttpApi]</c> on <paramref name="type"/> itself, or <see langword="null"/>.</summary>
+    public static string? ReadHttpApi(INamedTypeSymbol type) {
+        foreach (var attribute in type.GetAttributes())
+            if (attribute.AttributeClass?.ToDisplayString() == HttpApiAttributeFqn
+                && attribute.ConstructorArguments.Length == 1
+                && attribute.ConstructorArguments[0].Value is string name)
+                return name;
+
+        return null;
     }
 
     private static bool ReadsBody(bool useAsParameters, EquatableArray<BindingMember> members) {

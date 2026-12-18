@@ -80,6 +80,11 @@ public sealed class SessionHandler(
     // grants beyond them: the host's grants (ADR-0141), or whatever a replacement checker decides.
     private string[] HeldPermissions(string permissionClaimType) {
         var claims = currentUser.GetClaimValues(permissionClaimType);
+        // Under a permission ceiling (ADR-0237) a claim the ceiling does not admit is not held, so the claims pass the
+        // decision the gate makes too.
+        if (PermissionCeiling.Applies(currentUser))
+            claims = [.. claims.Where(claim => permissionChecker?.Holds(claim)
+                                               ?? PermissionCeiling.Admits(currentUser, null, claim))];
         if (permissionChecker is null || permissionCatalog is null || !currentUser.IsAuthenticated) return [.. claims];
 
         var held = new List<string>(claims);

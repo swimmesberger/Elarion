@@ -38,6 +38,7 @@ public static class AppPasswordPostgreSqlServiceCollectionExtensions {
 
         StoreDatabase.AddStream(services, AppPasswordMigrations.Stream);
         services.AddCodeMigration<AppPasswordsTableMigration>();
+        services.AddCodeMigration<AppPasswordsExpiryMigration>();
         return services;
     }
 }

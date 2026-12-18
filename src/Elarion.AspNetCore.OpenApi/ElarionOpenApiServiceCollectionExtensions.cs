@@ -15,9 +15,10 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// advertises the <c>Idempotency-Key</c> contract for <c>[Idempotent]</c> handlers.
 /// </summary>
 /// <remarks>
-/// Call <c>app.MapOpenApi()</c> (from <c>Microsoft.AspNetCore.OpenApi</c>) to serve the generated document, or add
-/// <c>Microsoft.Extensions.ApiDescription.Server</c> and set <c>&lt;OpenApiGenerateDocuments&gt;true&lt;/…&gt;</c>
-/// to emit it at build time — the REST analog of the JSON-RPC <c>rpc-schema.json</c> export.
+/// Call <c>app.MapOpenApi()</c> (from <c>Microsoft.AspNetCore.OpenApi</c>) to serve the generated document. Each
+/// document is also a document of the build-time export (ADR-0236): with <c>Elarion.AspNetCore.SchemaGeneration</c>
+/// and <c>&lt;ElarionGenerateSchema&gt;true&lt;/…&gt;</c>, the build writes it to <c>openapi/{name}.json</c> in the
+/// same start of the host as <c>rpc-schema.json</c>.
 /// </remarks>
 public static class ElarionOpenApiServiceCollectionExtensions {
     /// <summary>Adds the default Elarion OpenAPI document (unnamed, served at <c>/openapi/v1.json</c>).</summary>
@@ -53,6 +54,12 @@ public static class ElarionOpenApiServiceCollectionExtensions {
             // File downloads are per-operation too: the generator's marker turns the 200 response into an
             // explicit binary payload (type: string, format: binary) client generators understand.
             options.AddOperationTransformer<ElarionFileResponseOperationTransformer>();
+            // Error contract per operation (ADR-0235): each problem response is narrowed to the codes the handler
+            // declares for its status, each with its payload, from the contract the route carries.
+            options.AddOperationTransformer<ElarionErrorResponsesOperationTransformer>();
+            // Security (ADR-0238): each operation's requirement from its handler and its route's authorization, and
+            // the schemes it names, described by their registered descriptions or by their handlers.
+            options.AddOperationTransformer<ElarionSecurityOperationTransformer>();
             // [EmailAddress] parity: Microsoft's DataAnnotations mapping stops short of email, but the JSON-RPC
             // schema exporter emits format:"email" — keep the two documents in agreement (ADR-0027).
             options.AddSchemaTransformer<ElarionEmailFormatSchemaTransformer>();
@@ -70,6 +77,8 @@ public static class ElarionOpenApiServiceCollectionExtensions {
             options.AddSchemaTransformer<ElarionUploadedFileSchemaTransformer>();
             configureOptions?.Invoke(options);
         });
+        // The build-time export writes the document with the schema, from the same inert start of the host.
+        OpenApiBuildTimeDocument.Register(services, documentName);
 
         return services;
     }
