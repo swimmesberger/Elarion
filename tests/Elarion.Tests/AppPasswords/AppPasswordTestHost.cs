@@ -22,7 +22,7 @@ namespace Elarion.Tests.AppPasswords;
 /// <summary>
 /// A Kestrel host on a free loopback port with the app-password scheme beside a stand-in browser scheme (the default),
 /// a DAV-like endpoint that names only the app-password scheme, a feed endpoint, and an <c>/rpc</c> endpoint on the
-/// default scheme.
+/// default scheme; with API tokens, also the API token scheme and an <c>/api</c> endpoint that names only it.
 /// </summary>
 internal sealed class AppPasswordTestHost(WebApplication app, HttpClient client) : IAsyncDisposable {
     public const string BrowserScheme = "Browser";
@@ -41,17 +41,23 @@ internal sealed class AppPasswordTestHost(WebApplication app, HttpClient client)
     public static async Task<AppPasswordTestHost> StartAsync(
         Action<IServiceCollection>? services = null,
         Action<AppPasswordAuthenticationOptions>? configureScheme = null,
-        bool defaultPrincipals = true) {
+        bool defaultPrincipals = true,
+        Action<AppPasswordAuthenticationOptions>? configureApiTokens = null) {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
         services?.Invoke(builder.Services);
         builder.Services.AddAuthorization();
-        builder.Services.AddAuthentication(BrowserScheme)
+        var authentication = builder.Services.AddAuthentication(BrowserScheme)
             .AddScheme<AuthenticationSchemeOptions, BrowserHandler>(BrowserScheme, null)
             .AddElarionAppPasswordAuthentication(options => {
                 if (defaultPrincipals) options.Events.OnCreatePrincipal = CreatePrincipalUnlessDeactivated;
                 configureScheme?.Invoke(options);
+            });
+        if (configureApiTokens is not null)
+            authentication.AddElarionApiTokenAuthentication(options => {
+                if (defaultPrincipals) options.Events.OnCreatePrincipal = CreatePrincipalUnlessDeactivated;
+                configureApiTokens(options);
             });
 
         var app = builder.Build();
@@ -65,6 +71,14 @@ internal sealed class AppPasswordTestHost(WebApplication app, HttpClient client)
         app.MapGet("/dav/feeds/{token}.ics", (HttpContext context) => Results.Text(Describe(context.User)))
             .RequireAuthorization(davOnly);
         app.MapGet("/rpc", (HttpContext context) => Results.Text(Describe(context.User))).RequireAuthorization();
+        if (configureApiTokens is not null)
+            app.MapGet("/api/whoami", (HttpContext context) => Results.Text(
+                    Describe(context.User) + "|" + string.Join(",",
+                        context.User.FindAll(Elarion.Abstractions.Authorization.PermissionCeiling.ClaimType)
+                            .Select(static claim => claim.Value))))
+                .RequireAuthorization(new AuthorizeAttribute {
+                    AuthenticationSchemes = ApiTokenAuthenticationDefaults.AuthenticationScheme
+                });
         try {
             await app.StartAsync(TestContext.Current.CancellationToken);
         }
@@ -85,11 +99,20 @@ internal sealed class AppPasswordTestHost(WebApplication app, HttpClient client)
     }
 
     /// <summary>Creates an app password through the host's <see cref="IAppPasswords"/>.</summary>
-    public async Task<AppPasswordIssued> CreateAsync(string userId, AppPasswordScope scope, string name = "iPhone") {
+    public async Task<AppPasswordIssued> CreateAsync(string userId, AppPasswordScope scope, string name = "iPhone",
+        AppPasswordCreateOptions? options = null) {
         await using var serviceScope = Services.CreateAsyncScope();
         var issued = await serviceScope.ServiceProvider.GetRequiredService<IAppPasswords>()
-            .CreateAsync(userId, name, scope, TestContext.Current.CancellationToken);
+            .CreateAsync(userId, name, scope, options ?? new AppPasswordCreateOptions(),
+                TestContext.Current.CancellationToken);
         return issued.Value;
+    }
+
+    /// <summary>Sends a GET with <c>Authorization: Bearer</c>, or with none when <paramref name="token"/> is null.</summary>
+    public Task<HttpResponseMessage> GetWithBearerAsync(string path, string? token) {
+        var request = new HttpRequestMessage(HttpMethod.Get, path);
+        if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return Client.SendAsync(request, TestContext.Current.CancellationToken);
     }
 
     public Task<HttpResponseMessage> GetAsync(string path, string? user = null, string? password = null,

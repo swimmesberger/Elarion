@@ -3,7 +3,10 @@ using Microsoft.AspNetCore.Http;
 
 namespace Elarion.AppPasswords.AspNetCore;
 
-/// <summary>The options of the app-password authentication scheme.</summary>
+/// <summary>
+/// The options of the app-password authentication scheme, and of the API token scheme, which reads a Bearer token
+/// instead and ignores <see cref="FeedTokenReader"/> (ADR-0237).
+/// </summary>
 public sealed class AppPasswordAuthenticationOptions : AuthenticationSchemeOptions {
     /// <summary>Creates the options with the default events and the default feed-token reader.</summary>
     public AppPasswordAuthenticationOptions() {
@@ -31,6 +34,21 @@ public sealed class AppPasswordAuthenticationOptions : AuthenticationSchemeOptio
     /// </summary>
     public Func<HttpRequest, string?>? FeedTokenReader { get; set; } =
         AppPasswordFeedPaths.CreateReader(AppPasswordFeedPaths.DefaultPrefix);
+
+    /// <summary>
+    /// The scheme that gets every request carrying no credential this scheme reads, or <see langword="null"/> (the
+    /// default) to answer such a request itself. For the API token scheme, the browser's scheme: a request with a Bearer
+    /// token is the token's, any other request is signed in, challenged and forbidden by the browser's scheme, so both
+    /// serve the same routes. For the app-password scheme, a request without HTTP Basic or a feed token.
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// builder.Services.AddAuthentication(ApiTokenAuthenticationDefaults.AuthenticationScheme)
+    ///     .AddCookie()
+    ///     .AddElarionApiTokenAuthentication(o =&gt; o.ForwardWithoutCredentialTo = CookieAuthenticationDefaults.AuthenticationScheme);
+    /// </code>
+    /// </example>
+    public string? ForwardWithoutCredentialTo { get; set; }
 
     /// <inheritdoc />
     public override void Validate() {

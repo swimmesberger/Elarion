@@ -11,8 +11,9 @@ namespace Elarion.AppPasswords.PostgreSql;
 /// happens before any unit of work begins.
 /// </summary>
 /// <remarks>
-/// The per-user cap holds across nodes: the count and the insert run in one transaction under a transaction-scoped
-/// advisory lock on the user, so two concurrent creations for one user cannot both pass the cap. The last-use write is
+/// The per-user cap holds across nodes: the removal of the user's expired passwords, the count and the insert run in one
+/// transaction under a transaction-scoped advisory lock on the user, so two concurrent creations for one user cannot both
+/// pass the cap. The last-use write is
 /// conditional on the stored value being older than the throttle interval, so a node with a stale read writes nothing.
 /// </remarks>
 internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFactory) : IAppPasswordStore {
@@ -34,6 +35,13 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
                 cancellationToken)
             .ConfigureAwait(false);
 
+        // Expired passwords make room (spec 0081, FR-005): removed here, where the user creates the next one, so the
+        // table needs no job and keeps an expired password listed until then.
+        await transaction.ExecuteAsync(
+                $"DELETE FROM {AppPasswordRow.Table} WHERE user_id = {record.UserId} AND expires_at <= {record.CreatedAt}",
+                cancellationToken)
+            .ConfigureAwait(false);
+
         var held = await transaction.QueryValueAsync<long>(
                 $"SELECT count(*) FROM {AppPasswordRow.Table} WHERE user_id = {record.UserId}", cancellationToken)
             .ConfigureAwait(false);
@@ -46,7 +54,8 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
                 Scope = record.Scope.Value,
                 Hash = record.Hash,
                 CreatedAt = record.CreatedAt,
-                LastUsedAt = record.LastUsedAt
+                LastUsedAt = record.LastUsedAt,
+                ExpiresAt = record.ExpiresAt
             }, cancellationToken)
             .ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -116,7 +125,8 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
             Scope = scope,
             Hash = row.Hash,
             CreatedAt = row.CreatedAt,
-            LastUsedAt = row.LastUsedAt
+            LastUsedAt = row.LastUsedAt,
+            ExpiresAt = row.ExpiresAt
         };
     }
 }

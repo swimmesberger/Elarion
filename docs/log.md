@@ -2,6 +2,9 @@
 
 ## 2026-12-18
 
+* **Update**: [ADR-0111](decisions/0111-caldav.md) is marked amended by [ADR-0237](decisions/0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md); the [plan of spec 0081](../specs/0081-api-tokens.plan.md) now says what was built: `SetContains`, the store seam unchanged, a `CreateAsync` overload, one options type for both schemes
+* **Update**: accepted [ADR-0237](decisions/0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md) and approved [spec 0081](../specs/0081-api-tokens.md); the [glossary](../GLOSSARY.md) entries no longer say proposed
+* **Creation**: [ADR-0237](decisions/0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md), proposed, which amends [ADR-0111](decisions/0111-caldav.md): an API token is an app password with the `api` scope, cut to the permissions it names by a permission ceiling, with an expiry and a Bearer scheme of its own, after feedback asked for personal access tokens and the app passwords lacked the expiry, the Bearer credential and a scope for the operations; [spec 0081](../specs/0081-api-tokens.md) and its plan are drafts, and the [glossary](../GLOSSARY.md) adds API token and permission ceiling
 * **Creation**: [ADR-0236](decisions/0236-one-build-time-export-writes-the-schema-and-the-openapi-documents.md) (accepted) and [spec 0080](../specs/0080-one-build-time-export.md): one build-time export writes the schema and the OpenAPI documents, and one switch guards startup work under either exporter
 
 ## 2026-12-17

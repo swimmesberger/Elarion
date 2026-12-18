@@ -98,9 +98,12 @@ public sealed class PermissionCheckerTests {
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
 
+        // The registered checker is the default cut to the caller's permission ceiling (ADR-0237); the default stays
+        // resolvable as itself, for a host checker that takes it as its inner check.
         var checker = scope.ServiceProvider.GetRequiredService<IPermissionChecker>();
-        checker.Should().BeOfType<ClaimsPermissionChecker>();
+        checker.Should().BeOfType<CeilingPermissionChecker>();
         checker.Holds("banking.read").Should().BeTrue();
+        scope.ServiceProvider.GetRequiredService<ClaimsPermissionChecker>().Holds("banking.read").Should().BeTrue();
     }
 
     [Fact]

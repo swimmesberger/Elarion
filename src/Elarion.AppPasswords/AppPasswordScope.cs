@@ -12,22 +12,33 @@ public enum AppPasswordScopeKind {
 
     /// <summary><c>calendar-feed:{source}.{key}</c>: a feed token, the read-only ICS feed of one published calendar.</summary>
     CalendarFeed = 2,
+
+    /// <summary>
+    /// <c>api:{names}</c>: an API token, sent as a Bearer credential to the application's operations and cut to the
+    /// permissions and permission sets it names (ADR-0237).
+    /// </summary>
+    Api = 3,
 }
 
 /// <summary>
-/// The scope of an app password: <see cref="Dav"/> for a calendar app's account, or
-/// <see cref="CalendarFeed(string, string)"/> for a feed token bound to one published calendar. The scope is stored as
-/// its <see cref="Value"/>, which is also the value of the <see cref="AppPasswordClaimTypes.Scope"/> claim.
+/// The scope of an app password: <see cref="Dav"/> for a calendar app's account,
+/// <see cref="CalendarFeed(string, string)"/> for a feed token bound to one published calendar, or
+/// <see cref="Api(IEnumerable{string})"/> for an API token cut to the permissions it names. The scope is stored as its
+/// <see cref="Value"/>, which is also the value of the <see cref="AppPasswordClaimTypes.Scope"/> claim.
 /// </summary>
 /// <remarks>
 /// A feed scope addresses a calendar by its calendar source name and calendar key, each 1 to 64 characters of ASCII
-/// letters, digits, <c>-</c> and <c>_</c> (spec 0006, FR-013), as <c>calendar-feed:{source}.{key}</c>. Two scopes are
-/// equal when their values are equal, ordinally.
+/// letters, digits, <c>-</c> and <c>_</c> (spec 0006, FR-013), as <c>calendar-feed:{source}.{key}</c>. An API scope
+/// names permissions (<c>invoices.read</c>) and permission sets (<c>timeTracking:bookTime</c>), comma-separated, as
+/// <c>api:invoices.read,timeTracking:bookTime</c> (spec 0081). Two scopes are equal when their values are equal,
+/// ordinally.
 /// </remarks>
 /// <example>
 /// <code>
 /// await appPasswords.CreateAsync(userId, "iPhone", AppPasswordScope.Dav, ct);
 /// await appPasswords.CreateAsync(userId, "Outlook", AppPasswordScope.CalendarFeed("shifts", "u-42"), ct);
+/// await appPasswords.CreateAsync(userId, "Nightly export", AppPasswordScope.Api("invoices.read"),
+///     new AppPasswordCreateOptions { ExpiresAt = now.AddDays(90) }, ct);
 /// </code>
 /// </example>
 public sealed class AppPasswordScope : IEquatable<AppPasswordScope> {
@@ -37,17 +48,22 @@ public sealed class AppPasswordScope : IEquatable<AppPasswordScope> {
     /// <summary>The prefix of a feed scope's value: <c>calendar-feed:</c>.</summary>
     public const string CalendarFeedPrefix = "calendar-feed:";
 
-    /// <summary>The longest scope value accepted: 200 characters.</summary>
-    public const int MaxLength = 200;
+    /// <summary>The prefix of an API scope's value: <c>api:</c>.</summary>
+    public const string ApiPrefix = "api:";
+
+    /// <summary>The longest scope value accepted: 2000 characters, room for an API scope that names many permissions.</summary>
+    public const int MaxLength = 2000;
 
     /// <summary>The longest calendar source name or calendar key of a feed scope: 64 characters.</summary>
     public const int MaxSegmentLength = 64;
 
-    private AppPasswordScope(string value, AppPasswordScopeKind kind, string? source, string? key) {
+    private AppPasswordScope(string value, AppPasswordScopeKind kind, string? source, string? key,
+        IReadOnlyList<string>? permissions = null) {
         Value = value;
         Kind = kind;
         CalendarSource = source;
         CalendarKey = key;
+        Permissions = permissions ?? [];
     }
 
     /// <summary>The scope of a calendar app's account, sent over HTTP Basic.</summary>
@@ -58,6 +74,42 @@ public sealed class AppPasswordScope : IEquatable<AppPasswordScope> {
 
     /// <summary>Which kind of scope this is.</summary>
     public AppPasswordScopeKind Kind { get; }
+
+    /// <summary>
+    /// The permissions and permission sets an API scope names, in the order given; empty for every other kind. They
+    /// become the token's permission ceiling (ADR-0237).
+    /// </summary>
+    public IReadOnlyList<string> Permissions { get; }
+
+    /// <summary>
+    /// The scope of an API token: the permissions (<c>invoices.read</c>) and permission sets (<c>timeTracking:bookTime</c>)
+    /// it may use, at least one, duplicates dropped. Its caller holds a permission only when its user holds it and the
+    /// scope names it (ADR-0237). Creating the token checks the names against the permission catalog.
+    /// </summary>
+    /// <param name="permissions">The names; pass the generated <c>ElarionPermissions</c> and <c>ElarionPermissionSets</c> constants.</param>
+    /// <exception cref="ArgumentException">
+    /// No name, a name that is empty or holds a comma, whitespace or more than one colon, or a value longer than
+    /// <see cref="MaxLength"/>.
+    /// </exception>
+    public static AppPasswordScope Api(params IEnumerable<string> permissions) {
+        ArgumentNullException.ThrowIfNull(permissions);
+        var names = new List<string>();
+        foreach (var permission in permissions) {
+            if (!IsPermissionName(permission))
+                throw new ArgumentException(
+                    $"'{permission}' is not a permission or permission set name.", nameof(permissions));
+            if (!names.Contains(permission, StringComparer.Ordinal)) names.Add(permission);
+        }
+
+        if (names.Count == 0)
+            throw new ArgumentException("An API scope names at least one permission or permission set.",
+                nameof(permissions));
+        var value = ApiPrefix + string.Join(',', names);
+        if (value.Length > MaxLength)
+            throw new ArgumentException($"An app password scope must be at most {MaxLength} characters.",
+                nameof(permissions));
+        return new AppPasswordScope(value, AppPasswordScopeKind.Api, null, null, names);
+    }
 
     /// <summary>The calendar source name of a feed scope; <see langword="null"/> for any other kind.</summary>
     public string? CalendarSource { get; }
@@ -82,7 +134,8 @@ public sealed class AppPasswordScope : IEquatable<AppPasswordScope> {
     }
 
     /// <summary>
-    /// Reads a stored or claimed scope value. <c>dav</c> and well-formed feed scopes get their kind; any other value of
+    /// Reads a stored or claimed scope value. <c>dav</c>, well-formed feed scopes and well-formed API scopes get their
+    /// kind; any other value of
     /// lowercase letters, digits and <c>-</c>, optionally followed by <c>:</c> and printable ASCII, is kept as
     /// <see cref="AppPasswordScopeKind.Other"/>, so a row written by a later version still reads.
     /// </summary>
@@ -111,6 +164,16 @@ public sealed class AppPasswordScope : IEquatable<AppPasswordScope> {
             var key = rest[(dot + 1)..].ToString();
             if (!IsSegment(source) || !IsSegment(key)) return false;
             scope = new AppPasswordScope(value, AppPasswordScopeKind.CalendarFeed, source, key);
+            return true;
+        }
+
+        if (value.StartsWith(ApiPrefix, StringComparison.Ordinal)) {
+            var names = value[ApiPrefix.Length..].Split(',');
+            foreach (var permission in names)
+                if (!IsPermissionName(permission))
+                    return false;
+            if (names.Distinct(StringComparer.Ordinal).Count() != names.Length) return false;
+            scope = new AppPasswordScope(value, AppPasswordScopeKind.Api, null, null, names);
             return true;
         }
 
@@ -156,6 +219,23 @@ public sealed class AppPasswordScope : IEquatable<AppPasswordScope> {
     /// <summary>Whether two scopes have different values.</summary>
     public static bool operator !=(AppPasswordScope? left, AppPasswordScope? right) {
         return !(left == right);
+    }
+
+    // A permission (resource.verb) or a permission set (module:name): ASCII letters, digits, '.', '-' and '_', with at
+    // most one colon inside, which marks a set. No comma or whitespace, which would break the stored list.
+    private static bool IsPermissionName(string? name) {
+        if (string.IsNullOrEmpty(name) || name[0] == ':' || name[^1] == ':') return false;
+        var colons = 0;
+        foreach (var c in name) {
+            if (c == ':') {
+                colons++;
+                continue;
+            }
+
+            if (!char.IsAsciiLetterOrDigit(c) && c is not ('.' or '-' or '_')) return false;
+        }
+
+        return colons <= 1;
     }
 
     private static bool IsSegment(ReadOnlySpan<char> segment) {

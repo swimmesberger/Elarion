@@ -53,7 +53,10 @@ public static class AppPasswordAuthenticationExtensions {
         ArgumentException.ThrowIfNullOrWhiteSpace(authenticationScheme);
         builder.Services.TryAddEnumerable(ServiceDescriptor
             .Singleton<IValidateOptions<AppPasswordAuthenticationOptions>, AppPasswordAuthenticationOptionsValidator>());
-        builder.Services.AddOptions<AppPasswordAuthenticationOptions>(authenticationScheme).ValidateOnStart();
+        builder.Services.AddOptions<AppPasswordAuthenticationOptions>(authenticationScheme)
+            .PostConfigure(options => ForwardWithoutCredential(options,
+                request => AppPasswordAuthenticationHandler.HasCredential(request, options)))
+            .ValidateOnStart();
         // How a client sends it, for the OpenAPI document (ADR-0238). The feed token the scheme also reads comes from the
         // path, which OpenAPI cannot describe as a credential.
         builder.Services.AddSingleton(AuthenticationSchemeDescription.Basic(authenticationScheme) with {
@@ -61,6 +64,67 @@ public static class AppPasswordAuthenticationExtensions {
         });
         return builder.AddScheme<AppPasswordAuthenticationOptions, AppPasswordAuthenticationHandler>(
             authenticationScheme, AppPasswordAuthenticationDefaults.DisplayName, configure);
+    }
+
+    /// <summary>
+    /// Adds the API token scheme under <see cref="ApiTokenAuthenticationDefaults.AuthenticationScheme"/> (ADR-0237): an
+    /// app password of scope <c>api</c>, sent as <c>Authorization: Bearer</c>, signs its user in to the application's
+    /// operations under a permission ceiling of the names in its scope. Name it on the routes scripts call, or make it
+    /// the default and forward every request without a Bearer token to the browser's scheme with
+    /// <see cref="AppPasswordAuthenticationOptions.ForwardWithoutCredentialTo"/>. It never accepts a calendar app's
+    /// password or a feed token, and the app-password scheme never accepts an API token.
+    /// </summary>
+    /// <remarks>
+    /// It shares the options, the events and the principal factory with the app-password scheme: one
+    /// <see cref="AddElarionIdentityAppPasswordPrincipals{TUser}"/> serves both. A missing token is answered <c>401</c>
+    /// with <c>WWW-Authenticate: Bearer realm="…"</c>, a refused one adds <c>error="invalid_token"</c>.
+    /// </remarks>
+    /// <param name="builder">The authentication builder.</param>
+    /// <param name="configure">Configures the options and the events.</param>
+    /// <example>
+    /// <code>
+    /// builder.Services.AddElarionPostgreSqlAppPasswords(
+    ///     builder.Configuration.GetSection(AppPasswordOptions.SectionName));
+    /// builder.Services.AddElarionIdentityAppPasswordPrincipals&lt;AppUser&gt;();
+    /// builder.Services.AddAuthentication(ApiTokenAuthenticationDefaults.AuthenticationScheme)
+    ///     .AddCookie()
+    ///     .AddElarionApiTokenAuthentication(o =&gt;
+    ///         o.ForwardWithoutCredentialTo = CookieAuthenticationDefaults.AuthenticationScheme);
+    /// </code>
+    /// </example>
+    public static AuthenticationBuilder AddElarionApiTokenAuthentication(
+        this AuthenticationBuilder builder,
+        Action<AppPasswordAuthenticationOptions>? configure = null) {
+        return builder.AddElarionApiTokenAuthentication(ApiTokenAuthenticationDefaults.AuthenticationScheme, configure);
+    }
+
+    /// <summary>Adds the API token scheme under <paramref name="authenticationScheme"/>.</summary>
+    /// <param name="builder">The authentication builder.</param>
+    /// <param name="authenticationScheme">The scheme name.</param>
+    /// <param name="configure">Configures the options and the events.</param>
+    public static AuthenticationBuilder AddElarionApiTokenAuthentication(
+        this AuthenticationBuilder builder,
+        string authenticationScheme,
+        Action<AppPasswordAuthenticationOptions>? configure = null) {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(authenticationScheme);
+        builder.Services.TryAddEnumerable(ServiceDescriptor
+            .Singleton<IValidateOptions<AppPasswordAuthenticationOptions>, AppPasswordAuthenticationOptionsValidator>());
+        // Registered before the host's configure, so the host's realm wins.
+        builder.Services.AddOptions<AppPasswordAuthenticationOptions>(authenticationScheme)
+            .Configure(options => options.Realm = ApiTokenAuthenticationDefaults.Realm)
+            .PostConfigure(options => ForwardWithoutCredential(options, ApiTokenAuthenticationHandler.HasCredential))
+            .ValidateOnStart();
+        return builder.AddScheme<AppPasswordAuthenticationOptions, ApiTokenAuthenticationHandler>(
+            authenticationScheme, ApiTokenAuthenticationDefaults.DisplayName, configure);
+    }
+
+    // ForwardWithoutCredentialTo, through ASP.NET's own forwarding, so authenticate, challenge and forbid of a request
+    // without the scheme's credential all go to the named scheme. A selector the host set itself is kept.
+    private static void ForwardWithoutCredential(AppPasswordAuthenticationOptions options,
+        Func<Microsoft.AspNetCore.Http.HttpRequest, bool> hasCredential) {
+        if (options.ForwardWithoutCredentialTo is not { } target || options.ForwardDefaultSelector is not null) return;
+        options.ForwardDefaultSelector = context => hasCredential(context.Request) ? null : target;
     }
 
     /// <summary>

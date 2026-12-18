@@ -392,6 +392,12 @@ grants with the caller's permission claims. A grant names permissions and permis
 permission gates decide by it too (ADR-0217).
 _Avoid_: role mapping, permission seed (seeding writes claims to a store)
 
+**Permission ceiling**:
+The permissions and permission sets a principal names in `elarion:permission-ceiling` claims, beyond which it holds
+nothing: a caller with a ceiling holds a permission only when its user holds it and the ceiling names it, and passes
+only operations that require a permission. An API token sets one (ADR-0237).
+_Avoid_: scope (the app password's), token permissions, permission filter, restriction
+
 **Permission set**:
 A described bundle of one module's permissions that together let a caller do one task with the module ("Book time",
 `timeTracking:bookTime`). The module's author declares it with `[PermissionSet]`, and its contents follow the module's
@@ -1001,8 +1007,14 @@ _Avoid_: dynamic address book, virtual address book, unpublished address book
 **App password**:
 A credential Elarion issues to a person for one device or client: a random secret returned once, stored as a hash,
 revocable on its own, and accepted only by the routes of its scope (a calendar app over HTTP Basic, or one feed).
-It never signs in to the application itself.
+Only one with the `api` scope, an API token, signs in to the application's operations (ADR-0237).
 _Avoid_: API key, token (for the Basic credential), device password
+
+**API token**:
+An app password with the `api` scope, which names the permissions and permission sets it may use and may expire. A
+script sends it as a Bearer credential and runs the application's operations as the token's user, under a permission
+ceiling of the names in its scope (ADR-0237).
+_Avoid_: API key, personal access token (PAT), service token, bearer password
 
 **Feed token**:
 An app password scoped to one published calendar and carried in the path of its ICS feed URL, for calendar apps that

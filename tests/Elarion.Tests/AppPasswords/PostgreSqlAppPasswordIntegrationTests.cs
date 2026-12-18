@@ -84,7 +84,7 @@ public sealed class PostgreSqlAppPasswordIntegrationTests(PostgreSqlAppPasswordF
             "SELECT character_maximum_length FROM information_schema.columns "
             + "WHERE table_name = 'elarion_app_passwords' AND column_name = 'user_id'");
 
-        columns.Should().Be("created_at,hash,id,last_used_at,name,scope,user_id");
+        columns.Should().Be("created_at,expires_at,hash,id,last_used_at,name,scope,user_id");
         uniqueIndexes.Should().Contain("(hash)");
         // Bounded like ASP.NET Core Identity's keys, so an Identity user id always fits.
         userIdLength.Should().Be(AppPasswordOptions.MaxUserIdLength).And.Be(256);
@@ -138,6 +138,57 @@ public sealed class PostgreSqlAppPasswordIntegrationTests(PostgreSqlAppPasswordF
         var store = host.Services.GetRequiredService<IAppPasswordStore>();
         await store.TouchAsync(issued.Password.Id, time.GetUtcNow().AddMinutes(1), time.GetUtcNow().AddMinutes(-15), Ct);
         (await appPasswords.ListAsync(userId, Ct))[0].LastUsedAt.Should().Be(time.GetUtcNow());
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task Spec0081_FR005_ExpiredPasswordsMakeRoom_AndAnApiTokenExpires(StoreHost kind) {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 9, 0, 0, TimeSpan.Zero));
+        var shared = await fixture.GetHostAsync(kind);
+        await using var host = fixture.CreatePeer(shared, services => {
+            services.AddSingleton<TimeProvider>(time);
+            services.AddSingleton<Elarion.Abstractions.Authorization.IPermissionCatalog>(ApiTokenTests.Catalog());
+            CapAt(2)(services);
+        });
+        await using var scope = host.CreateScope();
+        var appPasswords = scope.Get<IAppPasswords>();
+        var userId = NewUserId();
+        var expiresAt = time.GetUtcNow().AddHours(1);
+        await appPasswords.CreateAsync(userId, "Lasting", AppPasswordScope.Dav, Ct);
+        var token = (await appPasswords.CreateAsync(userId, "Script", AppPasswordScope.Api("ledger.read", "ledger:keep"),
+            new AppPasswordCreateOptions { ExpiresAt = expiresAt }, Ct)).Value;
+
+        var match = await appPasswords.VerifyAsync(token.Secret, AppPasswordScopeKind.Api, Ct);
+        match!.Scope.Permissions.Should().Equal("ledger.read", "ledger:keep");
+        match.ExpiresAt.Should().Be(expiresAt);
+        (await appPasswords.ListAsync(userId, Ct))[1].ExpiresAt.Should().Be(expiresAt);
+        (await appPasswords.CreateAsync(userId, "Third", AppPasswordScope.Dav, Ct)).Error.Code
+            .Should().Be(AppPasswordErrorCodes.LimitReached);
+
+        time.Advance(TimeSpan.FromHours(1));
+        (await appPasswords.VerifyAsync(token.Secret, AppPasswordScopeKind.Api, Ct)).Should().BeNull();
+        (await appPasswords.CreateAsync(userId, "Third", AppPasswordScope.Dav, Ct)).IsSuccess.Should().BeTrue();
+        (await appPasswords.ListAsync(userId, Ct)).Select(static password => password.Name)
+            .Should().Equal("Lasting", "Third");
+    }
+
+    [Fact]
+    public async Task Spec0081_FR001_TheTable_HoldsAnApiScopeOfTheFullLength() {
+        var shared = await fixture.GetHostAsync(StoreHost.Sql);
+        await using var scope = shared.CreateScope();
+        var store = scope.Get<IAppPasswordStore>();
+        var names = Enumerable.Range(0, 280).Select(static i => $"m{i:000}.r").ToArray();
+        var apiScope = AppPasswordScope.Api(names);
+        apiScope.Value.Length.Should().BeGreaterThan(1900);
+        var record = new AppPasswordRecord {
+            Id = Guid.CreateVersion7(), UserId = NewUserId(), Name = "Wide", Scope = apiScope,
+            Hash = Guid.CreateVersion7().ToString("N"), CreatedAt = DateTimeOffset.UtcNow
+        };
+
+        (await store.TryAddAsync(record, 10, Ct)).Should().BeTrue();
+
+        (await store.FindByHashAsync(record.Hash, Ct))!.Scope.Should().Be(apiScope);
     }
 
     [Theory]

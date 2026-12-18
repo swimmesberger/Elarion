@@ -32,6 +32,27 @@ minor releases may include breaking changes.
   scheme is left out with a warning that names it. Requirements list no scopes. A host that added security with a
   document transformer of its own may now see it twice; remove its transformer, or keep it and describe its schemes.
   Rebuild an assembly with `[HttpEndpoint]` handlers: its routes now carry their handler's requirement.
+- **API tokens: an app password a script sends as a Bearer token, cut to the permissions it names**
+  (`Elarion.AppPasswords`, `Elarion.AppPasswords.AspNetCore`, `Elarion.AppPasswords.PostgreSql`, ADR-0237, spec 0081).
+  `AppPasswordScope.Api(…)` names permissions and permission sets; creating one checks the names against the
+  permission catalog and fails with `app_password.unknown_permission` for a name no enabled module declares.
+  `AddElarionApiTokenAuthentication` adds the scheme `ElarionApiToken`, which reads `Authorization: Bearer`, accepts
+  only the `api` scope, answers `401` with `WWW-Authenticate: Bearer`, and with `ForwardWithoutCredentialTo` hands
+  every request without a Bearer token to the browser's scheme. The caller holds a permission only when its user holds
+  it and the token names it, and reaches only operations that require a permission. The app-password scheme never
+  accepts an API token, and an API token never reaches the DAV routes.
+- **Every app password may expire** (`Elarion.AppPasswords`, spec 0081). `CreateAsync(userId, name, scope,
+  new AppPasswordCreateOptions { ExpiresAt = … })`; verification refuses an expired password whatever its scope, the
+  listing, the match and the record carry `ExpiresAt`, and creating a password removes the user's expired ones first,
+  so they do not count toward `MaxPerUser`. The PostgreSQL store's migration stream gains version 2: the column
+  `expires_at`, and `scope` widened to 2000 characters for API scopes. Existing passwords get no expiry.
+- **A permission ceiling any authentication scheme can set** (`Elarion.Abstractions`, `Elarion`, ADR-0237). A principal
+  with `elarion:permission-ceiling` claims (`PermissionCeiling.ClaimType`) holds a permission only when its user holds
+  it and a claim names it or a permission set that contains it: in the gate, `[VisibleWith]`, the client snapshot,
+  `IPermissionChecker` and `ICurrentUser.HoldsPermission`. `AddElarionAuthorization` registers the checker cut to the
+  ceiling over the host's own or the default, so a host checker that grants more is cut too, and a caller with a
+  ceiling is refused by an operation that requires no permission. `IPermissionGrants.SetContains` expands a set; its
+  default knows no set, so another implementation admits less, never more.
 - **A sealed audit trail: a change to the audit table shows** (`Elarion.Auditing.PostgreSql`, `Elarion.Abstractions`,
   ADR-0229, spec 0072). `AddElarionAuditSealing(seals => seals.SignWith(keyId, key))` starts a worker that gathers the
   records written since the last seal into an audit seal, every minute by default: the count and a SHA-256 digest of
@@ -1241,6 +1262,13 @@ minor releases may include breaking changes.
   exclude its surface. `AgentToolSelection` is now `ToolSelection` in `Elarion.JsonRpc.Mcp`, and the tool metadata
   carries each operation's module and client tag keys. What to do: add `mcp.Module("…")` to `UseMcp` for each module
   whose operations the host served on MCP, or `AddElarionMcp(…, o => o.Module("…"))` in a host composed by hand.
+- **BREAKING (for a class that implements `IAppPasswords`): `IAppPasswords` has a `CreateAsync` overload with
+  `AppPasswordCreateOptions`** (`Elarion.AppPasswords`, spec 0081). The overload without options now forwards to it as
+  a default interface member, so callers are unchanged. What to do: a class of the application's own that implements
+  `IAppPasswords`, a test double for example, implements the new overload instead of the old one. A custom
+  `IAppPasswordStore` should remove the user's passwords that expired at or before the record's `CreatedAt` in
+  `TryAddAsync`; one that does not counts them toward the cap, which refuses sooner, never later. The registered
+  `IPermissionChecker` is now the ceiling checker over `ClaimsPermissionChecker`, which stays resolvable as itself.
 - **BREAKING: secret settings refuse a key ring that is not persisted, or rests in the clear outside the file system**
   (`Elarion.Settings.DataProtection`, ADR-0230). Outside Development, a host that protects its settings with
   `AddElarionSettingsDataProtection` no longer starts when its Data Protection key ring has no repository, or has one

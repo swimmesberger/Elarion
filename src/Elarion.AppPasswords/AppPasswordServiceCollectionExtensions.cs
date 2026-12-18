@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Authorization;
 using Elarion.AppPasswords;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -49,7 +50,8 @@ public static class AppPasswordServiceCollectionExtensions {
                 + "(Elarion.AppPasswords.PostgreSql), AddElarionInMemoryAppPasswordStore() for tests, or "
                 + "register an IAppPasswordStore of your own."),
             provider.GetRequiredService<IOptions<AppPasswordOptions>>(),
-            provider.GetRequiredService<TimeProvider>()));
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetService<IPermissionCatalog>()));
         return services;
     }
 

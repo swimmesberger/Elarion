@@ -19,4 +19,21 @@ public enum AppPasswordCredentialKind {
 
     /// <summary>A feed token in the path of a feed URL, the way subscribed calendars send it.</summary>
     Feed = 1,
+
+    /// <summary>
+    /// <c>Authorization: Bearer</c>, the way a script sends an API token to the application's operations (ADR-0237).
+    /// </summary>
+    Bearer = 2,
+}
+
+/// <summary>The defaults of the API token authentication scheme (ADR-0237).</summary>
+public static class ApiTokenAuthenticationDefaults {
+    /// <summary>The default scheme name: <c>ElarionApiToken</c>.</summary>
+    public const string AuthenticationScheme = "ElarionApiToken";
+
+    /// <summary>The default display name: <c>API token</c>.</summary>
+    public const string DisplayName = "API token";
+
+    /// <summary>The default realm of the Bearer challenge: <c>API</c>.</summary>
+    public const string Realm = "API";
 }
