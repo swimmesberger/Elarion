@@ -407,7 +407,7 @@ commits the rest.*
 4. **Operate** ([spec 0075](../specs/0075-operating-jobs.md)): the module with its filters, the command line, progress
    and cursor (3.5), then the page.
 5. **Workflows**: steps with their undo, delays, typed signals, schedules on workflows, the analyzers, the replaying
-   test host and `workflows check`. They get a spec of their own first.
+   test host and `workflows check` ([spec 0076](../specs/0076-workflows.md)).
 6. **Durable objects** (3.7). They need only slice 1 and the first part of slice 3, so they can also come
    before workflows.
 7. **Then, on demand**: parallel steps over a list; waiting for the first of several signals; schedules that users

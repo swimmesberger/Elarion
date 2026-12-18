@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+* **Update**: [Durable work](durable-work.md) links [spec 0076](../specs/0076-workflows.md), which specifies workflows: steps that are handlers, recorded once and replayed, signals and delays, undo, stalled runs and `workflows check`, the build checks and operating runs
 * **Update**: [Durable work](durable-work.md) links [spec 0075](../specs/0075-operating-jobs.md), which specifies operating jobs: the Jobs module's operations, a queue's pause, `jobs status`, progress and state of long jobs, following and the page
 * **Update**: the scheduler's pages are replaced. [Work that runs later](concepts/background-work.mdx) says when to use a durable job, a schedule, a node timer, after-commit work or an integration event, and [Schedules and node timers](capabilities/schedules-and-timers.mdx) takes the place of the folder `capabilities/scheduling`, because `[ScheduledJob]` and the in-memory scheduler are removed (spec 0069, FR-032 to FR-036). [Durable work](durable-work.md) and [the SQL tier](sql-tier.md) no longer name the scheduler's pages and claims.
 * **Update**: [ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md), still proposed, now rests on the load measured with the real workers: five jobs per claim, a claim of 2.7 ms, and a ceiling of 1,800 to 1,950 starts per second for one database. Point 10 asks for a cheaper claim before acceptance, the replay's rows for the job store are withdrawn, and the open questions name three ways to make the claim cheaper

@@ -1,0 +1,73 @@
+---
+type: Plan
+title: "Plan 0076: workflows"
+description: "How spec 0076 is built: a run is a job row plus two tables for recorded steps and signals in a package of its own, the method is replayed against the record at every advance, and the work is cut into stacked pull requests; with the choices the spec makes and what has to be tried first."
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-18T15:00:00Z }
+status: stable
+---
+# Plan 0076: workflows
+
+It names the choices the spec rests on, what has to be tried before the design is trusted, and
+the order of the work.
+
+## Decided, and open to change
+
+1. **Replay, not a stored position.** The method runs again from its start at every advance and gets recorded answers
+   for the steps it has done ([Durable work](../docs/durable-work.md), "Why replay"). The fallback, when the analyzers
+   of FR-035 to FR-037 prove not dependable, is a stored position over the same tables. The ADR of the first pull
+   request records both.
+2. **A run is a job row.** Claim, lease, retry, cancel, tenant and retention are the job's. A waiting run is a job
+   that is not due, or due at its timeout. No second table of timers.
+3. **A package of its own, `Elarion.Workflows`,** with a migration stream of its own for the two tables, so a host
+   without workflows has no empty tables (FR-002). It references `Elarion.Jobs`.
+4. **SQLite is supported** because the job store is and the two tables need nothing PostgreSQL-only (FR-003). If a
+   pull request finds otherwise, SQLite is refused by name instead of weakening PostgreSQL.
+5. **One open run per workflow and key; a start answers the open run** (FR-006). No policies for the two cases.
+6. **A wait has no default timeout** and answers nothing when it passes (FR-018).
+7. **An exception from the method is a bug, not a business failure:** the advance is retried and no undo runs
+   (FR-029). A failure the method wants to act on is a failed result of a step.
+8. **Operating runs is part of the Jobs module's operations** when both packages are referenced (FR-042), not a second
+   module with its own permission sets. *Instead:* a module `Workflows`. It would give a host two sets to grant for one
+   operator.
+9. **`workflows.runs.signal` exists as an operation** for an operator. An application's own approval is still its own
+   command with its own permission, which sends the signal.
+10. **The limits are proposals:** 1 MB an answer, 1,000 steps a run with a warning at 500 (FR-015, FR-016).
+11. **A schedule on a workflow uses the schedule's name as the run's key** (FR-047), so a run that is still open keeps
+    the next one from starting, as a schedule's job does.
+
+## To try before the first pull request is trusted
+
+The design page lists these as open. Each is a test that stays.
+
+- **A run that suspends is never continued.** The spike collected 2,000 abandoned runs from memory on .NET 11, with
+  and without runtime async, but their `finally` blocks did not run. That is why FR-037 forbids a step inside
+  `using` and `finally`. The same test runs under NativeAOT.
+- **Replaying every open run before a deployment** (FR-033) is designed and not tried. It needs the workflow method to
+  be callable without a host's services, which the rule "a workflow class takes no dependencies" gives.
+- **The cost of an advance.** The claim is the job store's ceiling (plan 0068). A run of three steps is at least three
+  advances; the load mode measures a workflow of short steps against the same steps as chained jobs.
+
+## Order: stacked pull requests
+
+1. **Run, steps and replay**: `[Workflow]`, `IWorkflow<TInput>`, `IWorkflows.StartAsync`, `StepAsync` for handlers
+   that run at once, the record, the states, the generator, the ADR, the glossary terms without "(proposed)".
+   FR-001 to FR-011, FR-013 to FR-016, FR-023, FR-024, FR-029.
+2. **Steps that run as jobs.** FR-012.
+3. **Waiting**: signals, delays, timeouts. FR-017 to FR-022.
+4. **Undo and cancel.** FR-025 to FR-028.
+5. **Stalled runs and `workflows check`.** FR-030 to FR-034.
+6. **The analyzers.** FR-035 to FR-039. They come this late only in the stack's order; the first pull request already
+   refuses a constructor with parameters, and no release happens before this one.
+7. **The test host.** FR-040, FR-041. Its replay check is used by the tests of pull requests 1 to 5 as soon as it
+   exists, so in practice it is written alongside the first.
+8. **Operating, following, schedules, telemetry, the published page and the guide.** FR-042 to FR-049.
+
+Pull requests 2 to 5 need only the first.
+
+## Not decided yet
+
+- Whether the input and the signals' values may hold personal data, and what a run's retention then is. A run's key
+  must not hold any (design page).
+- How a step's request and answer get JSON metadata without reflection when the handler is in another module.
+- Whether `retryFrom` may name an undo step.
+- What an operator sees of a recorded answer: the whole value, as `jobs.get` shows the command, or only its size.
