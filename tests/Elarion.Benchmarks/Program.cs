@@ -29,8 +29,15 @@ using BenchmarkDotNet.Running;
 //
 // End-to-end web throughput (not BenchmarkDotNet): three arms on Kestrel under concurrent load; see Web/WebLoadRunner.cs.
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- web-load
+//
+// Load of the job store and the outbox with their real workers (not BenchmarkDotNet): a backlog drained by 1, 3 and 10
+// nodes on one PostgreSQL, and the delay from enqueue to start; see Jobs/JobsLoadRunner.cs.
+//   dotnet run --project tests/Elarion.Benchmarks -c Release -- jobs-load
 if (args is ["web-load", .. var loadArgs])
     return await Elarion.Benchmarks.Web.WebLoadRunner.RunAsync(loadArgs);
+
+if (args is ["jobs-load", .. var jobsLoadArgs])
+    return await Elarion.Benchmarks.Jobs.JobsLoadRunner.RunAsync(jobsLoadArgs);
 
 IConfig config = DefaultConfig.Instance;
 if (Environment.GetEnvironmentVariable("ELARION_BENCH_DOTTRACE") is "1" or "true")
