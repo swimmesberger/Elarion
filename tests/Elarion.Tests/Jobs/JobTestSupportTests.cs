@@ -67,7 +67,9 @@ public abstract class JobTestSupportScenarios {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private readonly JobScript _script = new() { Default = static _ => Task.FromResult(Result.Success()) };
-    private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
+    // PostgreSQL keeps microseconds, and a clock on Linux counts in ticks of 100 ns: a due time read back from the store
+    // is compared with this clock, so the clock starts at a time the store keeps whole.
+    private readonly FakeTimeProvider _clock = new(WholeMicroseconds(DateTimeOffset.UtcNow));
 
     protected abstract TestDatabaseServer Server { get; }
 
@@ -300,6 +302,10 @@ public abstract class JobTestSupportScenarios {
         await host.InitializeAsync();
         Assert.SkipWhen(host.UnavailableReason is not null, host.UnavailableReason ?? "");
         return host;
+    }
+
+    private static DateTimeOffset WholeMicroseconds(DateTimeOffset time) {
+        return new DateTimeOffset(time.Ticks - time.Ticks % TimeSpan.TicksPerMicrosecond, time.Offset);
     }
 
     private static string Tag() {
