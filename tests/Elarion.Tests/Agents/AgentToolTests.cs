@@ -1,6 +1,7 @@
 using System.Text.Json;
 using AwesomeAssertions;
 using Elarion.Agents;
+using Elarion.JsonRpc.Mcp;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -9,7 +10,7 @@ namespace Elarion.Tests.Agents;
 /// <summary>Spec 0058, "Call the application's operations as the signed-in user": the catalogue and the invoker.</summary>
 public sealed class AgentToolTests {
     private static readonly AgentDefinition Assistant = new() {
-        Name = "assistant", Tools = new AgentToolSelection { Modules = ["Notes"] }
+        Name = "assistant", Tools = new ToolSelection { Modules = ["Notes"] }
     };
 
     private static JsonElement Json(string json) {
@@ -46,10 +47,10 @@ public sealed class AgentToolTests {
         var catalog = host.Services.GetRequiredService<AgentToolCatalog>();
 
         catalog.For(new AgentDefinition {
-            Name = "named", Tools = new AgentToolSelection { Operations = ["notes.list", "notes.purge"] }
+            Name = "named", Tools = new ToolSelection { Operations = ["notes.list", "notes.purge"] }
         }).Select(static t => t.Operation).Should().Equal("notes.list");
         catalog.For(new AgentDefinition {
-            Name = "except", Tools = new AgentToolSelection { Modules = ["Notes"], Excluded = ["notes.create", "notes.import"] }
+            Name = "except", Tools = new ToolSelection { Modules = ["Notes"], Excluded = ["notes.create", "notes.import"] }
         }).Select(static t => t.Operation).Should().Equal("notes.archive", "notes.list");
     }
 
@@ -151,5 +152,25 @@ public sealed class AgentToolTests {
 
         scope.BuildRecord(Elarion.Abstractions.Auditing.AuditOutcome.Succeeded, null).Details
             .Should().Contain("agent.session_id", "from-handler").And.Contain("reason", "x");
+    }
+
+    [Fact]
+    public void Spec0077_FR007_AnAgentsSelectionThatNamesAModuleNotComposed_FailsTheStart() {
+        var options = new AgentsOptions();
+        options.ModelEndpoint.BaseUrl = new Uri("http://127.0.0.1:9/");
+        new AgentsBuilder(options).Agent("helper", static agent => agent.Module("Note"));
+        using var services = new ServiceCollection()
+            .AddSingleton(options)
+            .AddSingleton<IAgentRuntime>(new ScriptedRuntime())
+            .AddSingleton<IRpcMcpMetadataSource>(new RpcMcpMetadataSource([
+                new RpcMcpMethodMetadata {
+                    MethodName = "notes.list", RequestType = typeof(ListNotes), Module = "Notes",
+                    Transports = Elarion.Abstractions.HandlerTransports.Agent
+                }
+            ]))
+            .BuildServiceProvider();
+
+        AgentsStartCheck.Check(services).Should()
+            .Be("The tool selection of agent 'helper' names the module 'Note', which the application does not compose.");
     }
 }

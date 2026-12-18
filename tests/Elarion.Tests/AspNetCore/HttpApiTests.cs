@@ -109,14 +109,14 @@ public sealed class HttpApiTests {
         """;
 
     private static readonly Lazy<Func<Action<WebApplicationBuilder>, WebApplication>> Mapped =
-        new(static () => CompiledWebApplication.Compile("HttpApi", Source, Pipeline));
+        new(static () => CompiledWebApplication.Compile("HttpApi", Source, pipeline: Pipeline));
 
     private static readonly Lazy<Func<Action<WebApplicationBuilder>, WebApplication>> Unmapped =
-        new(static () => CompiledWebApplication.Compile("HttpApiUnmapped", Source, "app.UseElarion(); app.MapElarion();"));
+        new(static () => CompiledWebApplication.Compile("HttpApiUnmapped", Source, pipeline: "app.UseElarion(); app.MapElarion();"));
 
     private static readonly Lazy<Func<Action<WebApplicationBuilder>, WebApplication>> Misspelled =
         new(static () => CompiledWebApplication.Compile("HttpApiMisspelled", Source,
-            """app.UseElarion(); app.MapElarionHttpApi("pubic", "/api/v1"); app.MapElarionHttpApi("public", "/api/v1"); app.MapElarion();"""));
+            pipeline: """app.UseElarion(); app.MapElarionHttpApi("pubic", "/api/v1"); app.MapElarionHttpApi("public", "/api/v1"); app.MapElarion();"""));
 
     [Fact]
     public async Task Spec0076_AModulePublishesItsRoutesUnderAPrefixWithAPolicy() {

@@ -1228,6 +1228,19 @@ minor releases may include breaking changes.
   new. A client generated from the document no longer sees statuses a route cannot answer, such as `404` on a query
   that declares no `NotFound`. Rebuild an assembly with `[HttpEndpoint]` handlers to get the contract on its routes; one
   built before keeps the fixed list.
+- **BREAKING: MCP serves the operations the host chooses** (`Elarion.AspNetCore.Mcp`, `Elarion.JsonRpc`,
+  `Elarion.Agents`, `Elarion.Generators`, ADR-0234, spec 0077). A host that referenced `Elarion.AspNetCore.Mcp` served
+  every operation whose `Transports` include MCP, which is every operation by default, so a new module or a new version
+  of a packaged module added tools without a line changing in the host. The MCP server now lists and runs only the
+  operations the host chooses with the tool selection agents have: `UseMcp(mcp => mcp.Module("Billing").Tag("assistant")
+  .Operations("clients.search").Except("invoices.purge"))`. An operation not chosen is neither listed nor callable.
+  `HandlerTransports.Mcp` keeps its value and says only that an operation may be a tool; the default of `Transports`
+  stays `All`. A host that serves MCP without a selection fails its start with a message that names `UseMcp`, and so
+  does a selection, of MCP or of an agent, that names a module, client tag or operation the composition does not
+  declare (a module switched off by configuration counts as declared) or chooses by name an operation whose transports
+  exclude its surface. `AgentToolSelection` is now `ToolSelection` in `Elarion.JsonRpc.Mcp`, and the tool metadata
+  carries each operation's module and client tag keys. What to do: add `mcp.Module("…")` to `UseMcp` for each module
+  whose operations the host served on MCP, or `AddElarionMcp(…, o => o.Module("…"))` in a host composed by hand.
 - **BREAKING: secret settings refuse a key ring that is not persisted, or rests in the clear outside the file system**
   (`Elarion.Settings.DataProtection`, ADR-0230). Outside Development, a host that protects its settings with
   `AddElarionSettingsDataProtection` no longer starts when its Data Protection key ring has no repository, or has one

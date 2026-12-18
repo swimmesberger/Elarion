@@ -958,6 +958,55 @@ public sealed class ModuleBootstrapperTransportTests {
         Entry(mcpMetadata, "invoices.summarize").Should().NotContain("Transports =");
     }
 
+    [Fact]
+    public void Spec0077_TheToolTableNamesModuleAndTags_AndTheDeclarationsListEveryOperation() {
+        const string modulesSource =
+            """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+            using Elarion.Abstractions.Modules;
+
+            namespace Sample.Notes {
+                [AppModule("Notes")]
+                public static class NotesModule { }
+
+                public sealed record Response(bool Ok);
+
+                [Handler("notes.list")]
+                [ClientTag("assistant", "true")]
+                public sealed class ListNotes : IHandler<ListNotes.Query, Result<Response>> {
+                    public sealed record Query : IQuery;
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) =>
+                        ValueTask.FromResult<Result<Response>>(new Response(true));
+                }
+
+                [Handler("notes.export", Transports = HandlerTransports.Rpc)]
+                public sealed class ExportNotes : IHandler<ExportNotes.Query, Result<Response>> {
+                    public sealed record Query : IQuery;
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) =>
+                        ValueTask.FromResult<Result<Response>>(new Response(true));
+                }
+            }
+            """;
+        const string ns = "global::Elarion.Abstractions.HandlerTransports";
+
+        var generated = RunGenerator(modulesSource, out _);
+
+        // A tool selection chooses from the table by module and tag (ADR-0234) …
+        var table = Slice(generated, "RpcMcpMethodMetadata[] GetNotesMcpMetadata()");
+        Entry(table, "notes.list").Should().Contain("Module = \"Notes\",").And.Contain("Tags = new string[] { \"assistant\" },");
+        table.Should().NotContain("notes.export");
+
+        // … and is checked against every module and operation, on a tool surface or not.
+        Slice(generated, "ToolDeclarations GetToolDeclarations()").Should()
+            .Contain("\"Notes\",")
+            .And.Contain($"new global::Elarion.JsonRpc.Mcp.DeclaredOperation {{ Name = \"notes.export\", Module = \"Notes\", Transports = {ns}.Rpc }},")
+            .And.Contain(
+                $"new global::Elarion.JsonRpc.Mcp.DeclaredOperation {{ Name = \"notes.list\", Module = \"Notes\", Transports = {ns}.All, Tags = new string[] {{ \"assistant\" }} }},");
+        generated.Should().Contain("new global::Elarion.JsonRpc.Mcp.RpcMcpMetadataSource(methods, GetToolDeclarations());");
+    }
+
     private static string Entry(string table, string method) {
         const string entry = "new global::Elarion.JsonRpc.Mcp.RpcMcpMethodMetadata";
         var at = table.IndexOf($"MethodName = \"{method}\"", StringComparison.Ordinal);

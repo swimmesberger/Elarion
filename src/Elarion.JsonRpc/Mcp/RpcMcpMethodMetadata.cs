@@ -37,6 +37,12 @@ public sealed record RpcMcpMethodMetadata {
     /// agent's catalogue only those that include agents.
     /// </summary>
     public HandlerTransports Transports { get; init; } = HandlerTransports.Mcp;
+
+    /// <summary>The module the operation belongs to, or <see langword="null"/> for an operation under no module.</summary>
+    public string? Module { get; init; }
+
+    /// <summary>The operation's client tag keys (<c>[ClientTag]</c>), which a <see cref="ToolSelection"/> may choose by.</summary>
+    public IReadOnlyList<string> Tags { get; init; } = [];
 }
 
 /// <summary>A description for a single request property, keyed by its .NET property name.</summary>
@@ -57,4 +63,10 @@ public interface IRpcMcpMetadataSource {
 
     /// <summary>Returns metadata for the given JSON-RPC method name, or <see langword="null"/> when not present.</summary>
     RpcMcpMethodMetadata? Get(string methodName);
+
+    /// <summary>
+    /// What the composition declares, switched off by configuration or not, which a <see cref="ToolSelection"/> is
+    /// checked against (ADR-0234).
+    /// </summary>
+    ToolDeclarations Declarations { get; }
 }

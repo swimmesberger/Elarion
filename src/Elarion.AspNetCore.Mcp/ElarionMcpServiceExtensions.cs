@@ -18,8 +18,9 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <remarks>
 /// MCP is an adapter over the shared <see cref="HandlerDispatcher"/> (the named bus): its
 /// <see cref="McpDispatcher"/> serves only the operations whose <c>[Handler(Transports = ...)]</c> includes
-/// <c>Mcp</c>. This lets a handler be MCP-only (dispatchable here but absent from the operation wire and its
-/// schema) or on the operation wire only, while a "both" handler is reachable from either surface — all from one registry.
+/// <c>Mcp</c>, and of those only the ones the host's tool selection chooses (ADR-0234). This lets a handler be MCP-only
+/// (dispatchable here but absent from the operation wire and its schema) or on the operation wire only, while a "both"
+/// handler is reachable from either surface — all from one registry.
 /// <c>MapElarionOperations</c> is never required. The endpoint is mapped by
 /// <see cref="Microsoft.AspNetCore.Builder.ElarionMcpEndpointRouteBuilderExtensions.MapElarionMcp"/>.
 /// </remarks>
@@ -32,8 +33,12 @@ public static class ElarionMcpServiceExtensions {
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="metadata">The generated MCP metadata table.</param>
-    /// <param name="configure">Configures the server identity and behavior. <see cref="ElarionMcpOptions.ServerName"/> is required.</param>
+    /// <param name="configure">
+    /// Configures the server identity and behavior. <see cref="ElarionMcpOptions.ServerName"/> and a tool selection
+    /// (<see cref="ElarionMcpOptions.Tools"/>) are required.
+    /// </param>
     /// <returns>The underlying <see cref="IMcpServerBuilder"/> for further composition (e.g. auth filters).</returns>
+    /// <exception cref="InvalidOperationException">The server name is missing, or the tool selection chooses nothing.</exception>
     public static IMcpServerBuilder AddElarionMcp(
         this IServiceCollection services,
         IRpcMcpMetadataSource metadata,
@@ -53,6 +58,8 @@ public static class ElarionMcpServiceExtensions {
         if (string.IsNullOrWhiteSpace(options.ServerName))
             throw new InvalidOperationException(
                 $"{nameof(ElarionMcpOptions)}.{nameof(ElarionMcpOptions.ServerName)} must be set.");
+        if (options.Tools.IsEmpty)
+            throw new InvalidOperationException(NoSelection);
 
         services.AddElarionJson();
         services.AddSingleton(options);
@@ -71,7 +78,7 @@ public static class ElarionMcpServiceExtensions {
         // contributor (modules, the JSON-RPC envelope context) — which are only fully composed once the container
         // is built. Duplicate tool names are still detected eagerly here.
         var toolNamesSeen = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var method in McpMethods(metadata)) {
+        foreach (var method in McpMethods(metadata, options.Tools)) {
             var toolName = method.ToolName is { Length: > 0 } overridden
                 ? overridden
                 : options.ToolNameTransform(method.MethodName);
@@ -90,9 +97,19 @@ public static class ElarionMcpServiceExtensions {
         return builder;
     }
 
-    // The generated table describes agent tools too (ADR-0207); the server lists only the entries on MCP.
+    /// <summary>The start's message for a host that serves MCP and chooses no tool (ADR-0234).</summary>
+    internal const string NoSelection =
+        "The MCP server serves the operations the host chooses, and this host chooses none: name them with " +
+        "UseMcp(mcp => mcp.Module(\"…\")), .Tag(\"…\") or .Operations(\"…\"), or do not reference Elarion.AspNetCore.Mcp.";
+
+    // The generated table describes agent tools too (ADR-0207); the server lists only the entries that may be on MCP.
     internal static IEnumerable<RpcMcpMethodMetadata> McpMethods(IRpcMcpMetadataSource metadata) {
         return metadata.All.Where(static method => method.Transports.HasFlag(HandlerTransports.Mcp));
+    }
+
+    // Of those, the server serves the ones the host's tool selection chooses (ADR-0234).
+    internal static IEnumerable<RpcMcpMethodMetadata> McpMethods(IRpcMcpMetadataSource metadata, ToolSelection selection) {
+        return McpMethods(metadata).Where(method => selection.Chooses(method.MethodName, method.Module, method.Tags));
     }
 
     /// <summary>Builds a single MCP tool (name + input schema) for one operation.</summary>
@@ -123,7 +140,7 @@ public static class ElarionMcpServiceExtensions {
         var tools = new List<McpServerTool>();
         var toolNamesSeen = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        foreach (var method in McpMethods(metadata)) {
+        foreach (var method in McpMethods(metadata, options.Tools)) {
             var toolName = method.ToolName is { Length: > 0 } overridden
                 ? overridden
                 : options.ToolNameTransform(method.MethodName);

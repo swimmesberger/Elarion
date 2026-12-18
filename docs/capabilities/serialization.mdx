@@ -254,7 +254,7 @@ So a typical host composes nothing by hand:
 // references.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(connectionString)
-    .UseMcp(o => o.ServerName = "MyApp"));
+    .UseMcp(mcp => mcp.Module("Clients")));
 ```
 
 ### Customizing the options

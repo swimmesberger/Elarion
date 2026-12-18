@@ -23,9 +23,11 @@ internal static class McpMetadataEmission {
 
     /// <summary>
     /// Emits <c>RpcMcpMethodMetadata</c> object-initializer elements (each with a trailing comma) for the
-    /// MCP-surfaced entries, indented by <paramref name="indent"/>.
+    /// MCP-surfaced entries, indented by <paramref name="indent"/>. Each names its module and client tag keys, which a
+    /// tool selection chooses by (ADR-0234).
     /// </summary>
-    public static void AppendElements(StringBuilder sb, IEnumerable<RpcMethodEmission.Model> entries, string indent) {
+    public static void AppendElements(
+        StringBuilder sb, IEnumerable<RpcMethodEmission.Model> entries, string indent, string? module) {
         foreach (var entry in entries) {
             if (!Describes(entry))
                 continue;
@@ -41,6 +43,10 @@ internal static class McpMetadataEmission {
                 sb.AppendLine(
                     $"{indent}    Transports = global::Elarion.Abstractions.HandlerTransports.Mcp | global::Elarion.Abstractions.HandlerTransports.Agent,");
             sb.AppendLine($"{indent}    RequestType = typeof({entry.RequestTypeFqn}),");
+            if (module is not null)
+                sb.AppendLine($"{indent}    Module = {Literal(module)},");
+            if (TagKeys(entry) is { Length: > 0 } tags)
+                sb.AppendLine($"{indent}    Tags = new string[] {{ {tags} }},");
             if (entry.ToolName is not null)
                 sb.AppendLine($"{indent}    ToolName = {Literal(entry.ToolName)},");
             if (entry.Description is not null)
@@ -57,6 +63,29 @@ internal static class McpMetadataEmission {
 
             sb.AppendLine($"{indent}}},");
         }
+    }
+
+    /// <summary>
+    /// Emits one <c>DeclaredOperation</c> object-initializer element (with a trailing comma) for every entry, on a tool
+    /// surface or not, so a tool selection is checked against everything the composition declares (ADR-0234).
+    /// </summary>
+    public static void AppendDeclarations(
+        StringBuilder sb, IEnumerable<RpcMethodEmission.Model> entries, string indent, string? module) {
+        foreach (var entry in entries) {
+            sb.Append($"{indent}new {Ns}.DeclaredOperation {{ Name = {Literal(entry.MethodName)}");
+            if (module is not null)
+                sb.Append($", Module = {Literal(module)}");
+            sb.Append($", Transports = {RpcMethodEmission.TransportsExpression(entry)}");
+            if (TagKeys(entry) is { Length: > 0 } tags)
+                sb.Append($", Tags = new string[] {{ {tags} }}");
+            sb.AppendLine(" },");
+        }
+    }
+
+    private static string TagKeys(RpcMethodEmission.Model entry) {
+        return entry.Client is { Tags.IsEmpty: false } client
+            ? string.Join(", ", client.Tags.Select(static tag => Literal(tag.Key)))
+            : string.Empty;
     }
 
     private static bool Describes(RpcMethodEmission.Model entry) {

@@ -83,7 +83,7 @@ A host written before the composition entry called `builder.Services.AddElarion(
 | `UseDbContextProvider((options, connection) => …)` | `Elarion.EntityFrameworkCore.UnitOfWork` | The EF Core provider of every context registered without one: `UseDbContext<T>()` and the packaged modules' `AddElarionDbContext<T>()` ([The host's provider](/docs/capabilities/entity-framework#the-hosts-provider)). Name the database first; a host that composes such a context without it does not start. |
 | `UseCurrentUser(user => …)` | `Elarion` | How the current user is read from the caller's claims. |
 | `UseAuthorization(grants => …)` | `Elarion` | Who holds which permission ([Authorization](/docs/concepts/authorization)). Without it the host grants nothing and, when an operation requires a permission, warns at start. |
-| `UseMcp(mcp => …)` | `Elarion.AspNetCore.Mcp` | The MCP server's options; its name defaults to the application's. |
+| `UseMcp(mcp => …)` | `Elarion.AspNetCore.Mcp` | The operations the MCP server serves as tools (`mcp.Module("Billing")`; a host that serves MCP without them fails its start) and the server's options; its name defaults to the application's. |
 | `UseOpenApi(configure, documentName)` | `Elarion.AspNetCore.OpenApi` | The OpenAPI document's name and configuration. |
 
 A host names one database. A second, different one throws, because two answers to one question are a mistake.

@@ -22,6 +22,8 @@ internal static class CompiledWebApplication {
         using Microsoft.Extensions.DependencyInjection;
         using Microsoft.Extensions.Hosting;
 
+        PREAMBLE
+
         namespace Compiled.Host {
             public static class Host {
                 public static void Main() { }
@@ -31,7 +33,7 @@ internal static class CompiledWebApplication {
                     builder.Services.AddRouting();
                     builder.Services.AddLogging();
                     configure(builder);
-                    builder.AddElarion(elarion => elarion.UseInMemory());
+                    builder.AddElarion(elarion => COMPOSITION);
                     var app = builder.Build();
                     PIPELINE
                     return app;
@@ -40,19 +42,27 @@ internal static class CompiledWebApplication {
         }
         """;
 
+    /// <summary>The host's composition unless a test gives its own: the in-memory stores.</summary>
+    public const string DefaultComposition = "elarion.UseInMemory()";
+
     /// <summary>The request pipeline of the host unless a test gives its own: the routes under <c>/api</c>.</summary>
     public const string DefaultPipeline = """app.UseElarion(); app.MapGroup("/api").MapElarion();""";
 
     /// <summary>Compiles <paramref name="moduleSource"/> and the host that composes it, and returns the host's builder.</summary>
-    /// <param name="name">A name unique to the calling test class and pipeline: the assemblies stay loaded.</param>
+    /// <param name="name">A name unique to the calling test class and host: the assemblies stay loaded.</param>
     /// <param name="moduleSource">The module assembly's source.</param>
+    /// <param name="composition">The expression on <c>elarion</c> the host passes to <c>AddElarion</c>.</param>
+    /// <param name="preamble">The host's assembly attributes, for example <c>[assembly: SwitchableModules("Reports")]</c>.</param>
     /// <param name="pipeline">The host's statements after <c>builder.Build()</c>, on <c>app</c>.</param>
     public static Func<Action<WebApplicationBuilder>, WebApplication> Compile(
-        string name, string moduleSource, string pipeline = DefaultPipeline) {
+        string name, string moduleSource, string composition = DefaultComposition, string preamble = "",
+        string pipeline = DefaultPipeline) {
         var (_, image) = CompileAssembly(name + ".Modules", moduleSource, OutputKind.DynamicallyLinkedLibrary, []);
-        var (host, _) = CompileAssembly(
-            name + ".Host", HostSource.Replace("PIPELINE", pipeline, StringComparison.Ordinal), OutputKind.ConsoleApplication,
-            [image]);
+        var hostSource = HostSource
+            .Replace("PREAMBLE", preamble, StringComparison.Ordinal)
+            .Replace("COMPOSITION", composition, StringComparison.Ordinal)
+            .Replace("PIPELINE", pipeline, StringComparison.Ordinal);
+        var (host, _) = CompileAssembly(name + ".Host", hostSource, OutputKind.ConsoleApplication, [image]);
         var build = host.GetType("Compiled.Host.Host")!.GetMethod("Build")!;
         return build.CreateDelegate<Func<Action<WebApplicationBuilder>, WebApplication>>();
     }

@@ -32,6 +32,18 @@ public sealed class ElarionMcpEndToEndTests {
 
     private sealed record EchoResponse(string Greeting);
 
+    private sealed record PurgeCommand;
+
+    // Counts the runs of an operation the host leaves out of its tool selection, which must stay at zero.
+    private static int _purges;
+
+    private sealed class PurgeHandler : IHandler<PurgeCommand, Result<EchoResponse>> {
+        public ValueTask<Result<EchoResponse>> HandleAsync(PurgeCommand request, CancellationToken ct) {
+            Interlocked.Increment(ref _purges);
+            return ValueTask.FromResult<Result<EchoResponse>>(new EchoResponse("purged"));
+        }
+    }
+
     private sealed class EchoHandler : IHandler<EchoCommand, Result<EchoResponse>> {
         public ValueTask<Result<EchoResponse>> HandleAsync(EchoCommand request, CancellationToken ct) {
             return request.Name == "boom"
@@ -93,10 +105,15 @@ public sealed class ElarionMcpEndToEndTests {
                 NullLoggerFactory.Instance,
                 ct);
 
+            // admin.purge may be on MCP, but the host does not choose it (spec 0077, FR-001).
             var tools = await client.ListToolsAsync(cancellationToken: ct);
             var echo = tools.Should().ContainSingle().Subject;
             echo.Name.Should().Be("echo");
             echo.Description.Should().Be("Echoes a greeting.");
+
+            var unknown = () => client.CallToolAsync("admin_purge", cancellationToken: ct).AsTask();
+            await unknown.Should().ThrowAsync<Exception>();
+            Volatile.Read(ref _purges).Should().Be(0);
 
             var success = await client.CallToolAsync(
                 "echo", new Dictionary<string, object?> { ["name"] = "World" }, cancellationToken: ct);
@@ -119,21 +136,26 @@ public sealed class ElarionMcpEndToEndTests {
         builder.Logging.ClearProviders();
 
         builder.Services.AddScoped<IHandler<EchoCommand, Result<EchoResponse>>, EchoHandler>();
+        builder.Services.AddScoped<IHandler<PurgeCommand, Result<EchoResponse>>, PurgeHandler>();
         // The plain test DTOs are not in a source-gen context, so opt the canonical serializer into reflection.
         builder.Services.ConfigureElarionJson(o => o.EnableReflectionFallback = true);
 
         // Both transports adapt ONE dispatcher — the bus is a single shared singleton, which the composition entry
         // builds once in an application; a hand-composed host registers it itself.
-        builder.Services.AddSingleton(new HandlerDispatcher().Map<EchoCommand, EchoResponse>("echo").Freeze());
+        builder.Services.AddSingleton(new HandlerDispatcher()
+            .Map<EchoCommand, EchoResponse>("echo")
+            .Map<PurgeCommand, EchoResponse>("admin.purge")
+            .Freeze());
         builder.Services.AddElarionMcp(
             new RpcMcpMetadataSource([
                 new RpcMcpMethodMetadata {
                     MethodName = "echo",
                     RequestType = typeof(EchoCommand),
                     Description = "Echoes a greeting."
-                }
+                },
+                new RpcMcpMethodMetadata { MethodName = "admin.purge", RequestType = typeof(PurgeCommand) }
             ]),
-            o => o.ServerName = "Test");
+            o => o.Operations("echo").ServerName = "Test");
 
         var app = builder.Build();
         app.MapElarionMcp(); // /mcp only — MapElarionOperations() is intentionally NOT called

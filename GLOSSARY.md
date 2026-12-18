@@ -287,6 +287,13 @@ JSON body and `QUERY` beside it for a query, answering with an HTTP status and p
 `MapElarionOperations`, at `/rpc` by default; `HandlerTransports.Rpc` names it.
 _Avoid_: JSON-RPC endpoint (removed; JSON-RPC is MCP's format), RPC endpoint, `/rpc` (which is only its default prefix)
 
+**Tool selection**:
+The operations a host offers a model as tools, on MCP or to one agent: those of the modules, client tags and names it
+chooses, minus the ones it excludes, among the operations whose transports allow the surface (ADR-0234). The transport
+flag says that an operation may be a tool, the selection that it is. Without one an agent gets no tool, and a host that
+serves MCP fails its start.
+_Avoid_: tool filter, allow list, exposure (which the transport flag decides)
+
 **HTTP-only endpoint**:
 An `[HttpEndpoint]` handler that the operation wire does not serve, typically because it answers a file. It has the name
 it would have as an operation, for its permission and its generated client function, and is called at its own route only
