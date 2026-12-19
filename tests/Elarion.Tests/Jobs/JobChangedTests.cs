@@ -230,6 +230,10 @@ public abstract class JobChangedTests(IJobStoreFixture fixture) : JobStoreTestBa
             for (var i = 0; i < 20; i++) jobs.Add((await host.EnqueueAsync(new PlainJob(Tag()))).Id);
 
             foreach (var id in jobs) await host.WaitForStateAsync(id, JobState.Succeeded);
+
+            // The jobs may all end inside the first window, before its send begins: wait for the send, then see that it
+            // is the only one, held in the publisher while every job has already ended.
+            await Wait.UntilAsync(() => publisher.Calls > 0);
             publisher.Calls.Should().Be(1, "the one send waits in the publisher, and nothing else waits for it");
         }
         finally {
