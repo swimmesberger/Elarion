@@ -2,6 +2,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
+using Elarion.Abstractions.Workflows;
 using Elarion.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -103,6 +104,11 @@ public sealed class ElarionTestJobs {
     /// handler's failure does not throw: it is an attempt with an <see cref="TestJobRun.Error"/>, and its job waits for a
     /// retry or ended as failed by its retry rules. Due is by the host's <see cref="TimeProvider"/>: a test that moves
     /// that clock makes a delayed job or a retry due, and a retry ten seconds away is not due before.
+    /// <para>
+    /// A workflow run is a job: each run is an advance of it (spec 0083, FR-040). After each advance the run's method is
+    /// replayed from its start against the run's record, and a method that asks for steps that differ from the record
+    /// fails the test: the call throws, naming the step (FR-041).
+    /// </para>
     /// </summary>
     /// <param name="cancellationToken">
     /// Cancels the claims, and the token of a running handler: its job then waits again and has used up no attempt, or
@@ -112,7 +118,8 @@ public sealed class ElarionTestJobs {
     /// <returns>Every attempt the call made, in order.</returns>
     /// <exception cref="InvalidOperationException">
     /// The host composes no job store; or it runs its own job worker; or <see cref="DefaultMaxRuns"/> runs were made and
-    /// a job is still due, such as one that enqueues itself again whenever it runs. The message names the job.
+    /// a job is still due, such as one that enqueues itself again whenever it runs. The message names the job. Or a
+    /// workflow's method asked for steps that differ from its run's record; the message names the step.
     /// </exception>
     public Task<IReadOnlyList<TestJobRun>> RunDueAsync(CancellationToken cancellationToken = default) {
         return RunDueAsync(DefaultMaxRuns, cancellationToken);
@@ -129,6 +136,11 @@ public sealed class ElarionTestJobs {
         // The runs commit: the next test scope starts from a reset.
         _fixture.MarkCommitted();
         var reports = await support.RunDueAsync(Scopes(services), maxRuns, cancellationToken);
+        // Spec 0083, FR-041: a method that does not replay its record fails the test, not only its run.
+        if (reports.FirstOrDefault(static report => report.Error?.Code == WorkflowErrors.ReplayDiffers) is { } differs)
+            throw new InvalidOperationException(
+                $"The workflow run {differs.Job.Id} ('{differs.Job.Name}') does not replay: {differs.Error!.Message}");
+
         return [.. reports.Select(static report => new TestJobRun {
             Job = report.Job, Command = report.Command, Attempt = report.Attempt, Error = report.Error
         })];

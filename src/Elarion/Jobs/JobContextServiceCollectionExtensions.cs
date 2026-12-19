@@ -19,7 +19,10 @@ public static class JobContextServiceCollectionExtensions {
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddScoped<JobRun>();
         services.TryAddScoped<IJobContext>(static sp => sp.GetRequiredService<JobRun>());
-        services.TryAddSingleton(static sp => new JobCatalog(sp.GetServices<JobDescriptor>()));
+        // The jobs of the modules, and the jobs another package makes of its own declarations: the run of a workflow is a
+        // job (spec 0083).
+        services.TryAddSingleton(static sp => new JobCatalog(sp.GetServices<JobDescriptor>()
+            .Concat(sp.GetServices<IJobDescriptorSource>().SelectMany(static source => source.Descriptors))));
         return services;
     }
 }

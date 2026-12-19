@@ -52,6 +52,7 @@
     <Project Path="src/Elarion.Migrations/Elarion.Migrations.csproj"/>
     <Project Path="src/Elarion.Migrations.EntityFrameworkCore/Elarion.Migrations.EntityFrameworkCore.csproj"/>
     <Project Path="src/Elarion.Jobs/Elarion.Jobs.csproj"/>
+    <Project Path="src/Elarion.Workflows/Elarion.Workflows.csproj"/>
     <Project Path="src/Elarion.Messaging.Outbox/Elarion.Messaging.Outbox.csproj"/>
     <Project Path="src/Elarion.Paging/Elarion.Paging.csproj"/>
     <Project Path="src/Elarion.Resilience/Elarion.Resilience.csproj"/>

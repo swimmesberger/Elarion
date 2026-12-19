@@ -1,0 +1,233 @@
+using System.Security.Cryptography;
+using System.Text;
+using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Workflows;
+using Elarion.Jobs;
+using Elarion.Sql;
+
+namespace Elarion.Workflows;
+
+/// <summary>A run as <c>elarion_workflow_runs</c> keeps it beside its job (spec 0083).</summary>
+[SqlRecord("elarion_workflow_runs")]
+internal sealed partial record WorkflowRunRow {
+    /// <summary>The run's id, the id of its job.</summary>
+    [SqlKey]
+    public required Guid Id { get; init; }
+
+    /// <summary>The tenant the run was started in; <c>''</c> for none, so it can be part of the unique index.</summary>
+    public required string TenantId { get; init; }
+
+    /// <summary>The workflow's name when the run started: its current name, or a former one after a rename.</summary>
+    public required string Workflow { get; init; }
+
+    /// <summary>The key the run was started with.</summary>
+    public required string RunKey { get; init; }
+
+    /// <summary>Whether the run is the newest of its workflow, tenant and key: at most one is (FR-006).</summary>
+    public required bool Latest { get; init; }
+
+    /// <summary>When the run was started, which <see cref="IWorkflowRun.StartedAt"/> answers in every advance.</summary>
+    public required DateTimeOffset StartedOnUtc { get; init; }
+}
+
+/// <summary>A recorded step as <c>elarion_workflow_steps</c> keeps it (spec 0083, FR-009).</summary>
+[SqlRecord("elarion_workflow_steps")]
+internal sealed partial record WorkflowStepRow {
+    /// <summary>The run the step belongs to.</summary>
+    public required Guid RunId { get; init; }
+
+    /// <summary>The step's place in the run, from 1: the order the steps ran in.</summary>
+    public required int Position { get; init; }
+
+    /// <summary>The step's name, unique in the run.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>The step's id, the same in every attempt (<see cref="StepIds"/>).</summary>
+    public required Guid StepId { get; init; }
+
+    /// <summary><see cref="WorkflowStepStates.Succeeded"/> or <see cref="WorkflowStepStates.Failed"/>.</summary>
+    public required string State { get; init; }
+
+    /// <summary>The JSON of the handler's success value; <see langword="null"/> for a failed step or a <c>Unit</c>.</summary>
+    public string? Answer { get; init; }
+
+    /// <summary>The error of a failed step, as the job store writes an error.</summary>
+    public string? Error { get; init; }
+
+    /// <summary>When the record was written.</summary>
+    public required DateTimeOffset EndedOnUtc { get; init; }
+
+    /// <summary>The columns, for a <c>SELECT</c>.</summary>
+    public static readonly SqlStatement Columns = SqlStatement.Verbatim(WorkflowStepRowSqlMapper.Columns.All);
+
+    /// <summary>The step as <see cref="IWorkflows"/> reads it.</summary>
+    public WorkflowStepInfo ToInfo() {
+        return new WorkflowStepInfo {
+            Name = Name,
+            Position = Position,
+            State = State == WorkflowStepStates.Succeeded ? WorkflowStepState.Succeeded : WorkflowStepState.Failed,
+            StepId = StepId,
+            EndedAt = EndedOnUtc,
+            Answer = Answer,
+            Error = JobErrorText.Read(Error)
+        };
+    }
+}
+
+/// <summary>A run joined with its job: what <see cref="IWorkflows"/> answers about it.</summary>
+[SqlRecord("elarion_workflow_runs")]
+internal sealed partial record WorkflowRunView {
+    [SqlKey]
+    public required Guid Id { get; init; }
+
+    public required string Workflow { get; init; }
+
+    public required string RunKey { get; init; }
+
+    public required DateTimeOffset StartedOnUtc { get; init; }
+
+    /// <summary>The job's state.</summary>
+    public required string State { get; init; }
+
+    /// <summary>The job's attempts: the advances a worker started.</summary>
+    public required int Attempt { get; init; }
+
+    /// <summary>The job's last error.</summary>
+    public string? Error { get; init; }
+
+    /// <summary>When the job ended.</summary>
+    public DateTimeOffset? EndedOnUtc { get; init; }
+
+    /// <summary>The columns of a select from the runs (<c>r</c>) joined with their jobs (<c>j</c>).</summary>
+    public static readonly SqlStatement JoinedColumns = SqlStatement.Verbatim(
+        "r.id, r.workflow, r.run_key, r.started_on_utc, j.state, j.attempt, j.error, j.ended_on_utc");
+
+    /// <summary>The run with its steps.</summary>
+    public WorkflowRunInfo ToInfo(IReadOnlyList<WorkflowStepInfo> steps) {
+        return new WorkflowRunInfo {
+            Id = Id,
+            Workflow = Workflow,
+            Key = RunKey,
+            State = WorkflowStates.Of(State),
+            Error = JobErrorText.Read(Error),
+            Advances = Attempt,
+            StartedAt = StartedOnUtc,
+            EndedAt = EndedOnUtc,
+            Steps = steps
+        };
+    }
+}
+
+/// <summary>The latest run of a key and the state of its job, which a start reads.</summary>
+[SqlRecord("elarion_workflow_runs")]
+internal sealed partial record WorkflowLatestRun {
+    [SqlKey]
+    public required Guid Id { get; init; }
+
+    /// <summary>The job's state; <see langword="null"/> when the job is gone.</summary>
+    public string? State { get; init; }
+}
+
+/// <summary>The states of a recorded step.</summary>
+internal static class WorkflowStepStates {
+    public const string Succeeded = "succeeded";
+    public const string Failed = "failed";
+}
+
+/// <summary>A run's state, read from its job's (spec 0083, FR-024).</summary>
+internal static class WorkflowStates {
+    /// <summary>Whether a run whose job is in <paramref name="jobState"/> is open: it waits for an advance or runs one.</summary>
+    public static bool IsOpen(string? jobState) {
+        return jobState is JobStates.Waiting or JobStates.Running;
+    }
+
+    /// <summary>The run's state for its job's.</summary>
+    public static WorkflowRunState Of(string jobState) {
+        return jobState switch {
+            JobStates.Waiting or JobStates.Running => WorkflowRunState.Running,
+            JobStates.Succeeded => WorkflowRunState.Succeeded,
+            JobStates.Cancelled => WorkflowRunState.Cancelled,
+            // Failed, interrupted, superseded: the run ended without its method's success.
+            _ => WorkflowRunState.Failed
+        };
+    }
+}
+
+/// <summary>
+/// The id of a step (spec 0083, FR-011): the same in every attempt of the step, and so a key the step's handler can hand
+/// to another system to make its effect happen once. A version 8 UUID of the SHA-256 of the run's id and the step's
+/// name, which every node computes alike.
+/// </summary>
+internal static class StepIds {
+    public static Guid Of(Guid runId, string name) {
+        var nameBytes = Encoding.UTF8.GetBytes(name);
+        var input = new byte[16 + nameBytes.Length];
+        runId.TryWriteBytes(input, bigEndian: true, out _);
+        nameBytes.CopyTo(input, 16);
+        Span<byte> hash = stackalloc byte[32];
+        SHA256.HashData(input, hash);
+        var bytes = hash[..16];
+        // RFC 9562: version 8 (custom), variant 10xx.
+        bytes[6] = (byte)((bytes[6] & 0x0F) | 0x80);
+        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
+        return new Guid(bytes, bigEndian: true);
+    }
+}
+
+/// <summary>The jobs of the composed workflows (spec 0083): one per workflow, under its name, which advances its runs.</summary>
+internal sealed class WorkflowCatalog : IJobDescriptorSource {
+    private readonly Dictionary<Type, (WorkflowDescriptor Workflow, JobDescriptor Job)> _byType = [];
+    private readonly Dictionary<string, WorkflowDescriptor> _byName = new(StringComparer.Ordinal);
+
+    public WorkflowCatalog(IEnumerable<WorkflowDescriptor> workflows) {
+        ArgumentNullException.ThrowIfNull(workflows);
+        var jobs = new List<JobDescriptor>();
+        foreach (var workflow in workflows.Distinct()) {
+            if (_byType.ContainsKey(workflow.WorkflowType)) continue;
+
+            var job = JobOf(workflow);
+            _byType[workflow.WorkflowType] = (workflow, job);
+            jobs.Add(job);
+            foreach (var name in workflow.Aliases.Prepend(workflow.Name))
+                _byName.TryAdd(name, workflow);
+        }
+
+        Descriptors = jobs;
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<JobDescriptor> Descriptors { get; }
+
+    /// <summary>The workflow of a class and its job.</summary>
+    /// <exception cref="InvalidOperationException">No composed workflow is <paramref name="workflowType"/>.</exception>
+    public (WorkflowDescriptor Workflow, JobDescriptor Job) For(Type workflowType) {
+        return _byType.TryGetValue(workflowType, out var found)
+            ? found
+            : throw new InvalidOperationException(
+                $"The class '{workflowType.FullName}' is no composed workflow: add [Workflow(\"name\")] to it, implement "
+                + "IWorkflow<TInput>, and compose its module and switch it on.");
+    }
+
+    /// <summary>The workflow of a stored name, current or former.</summary>
+    public bool TryGetByName(string name, out WorkflowDescriptor workflow) {
+        return _byName.TryGetValue(name, out workflow!);
+    }
+
+    // A run is a job (spec 0083, FR-002): claimed, leased, retried by the jobs' default policy, kept and purged as any
+    // job. The class stands in for the command type, which no enqueue can name, since IJobs takes commands only. No key:
+    // the unique index of running keys is global, and the run's own key lives in its row.
+    private static JobDescriptor JobOf(WorkflowDescriptor workflow) {
+        return new JobDescriptor {
+            Name = workflow.Name,
+            Aliases = workflow.Aliases,
+            Module = workflow.Module,
+            HandlerType = workflow.WorkflowType,
+            CommandType = workflow.WorkflowType,
+            RunsInTransaction = false,
+            Serialize = workflow.SerializeInput,
+            Deserialize = workflow.DeserializeInput,
+            DispatchAsync = (services, input, ct) =>
+                ((WorkflowAdvance)services.GetService(typeof(WorkflowAdvance))!).RunAsync(workflow, input, ct)
+        };
+    }
+}

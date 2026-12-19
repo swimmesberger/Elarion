@@ -47,7 +47,13 @@ public enum ElarionCapability {
     /// A handler is a job (<c>[Job]</c>, ADR-0221): the job store and its worker, which <c>Elarion.Jobs</c> registers on a
     /// SQL database.
     /// </summary>
-    Jobs = 10
+    Jobs = 10,
+
+    /// <summary>
+    /// A class is a workflow (<c>[Workflow]</c>, spec 0083): <c>IWorkflows</c>, which <c>Elarion.Workflows</c> registers on
+    /// a SQL database, on the job store. The use names the workflow's class in <see cref="ElarionCapabilityUse.Handler"/>.
+    /// </summary>
+    Workflows = 11
 }
 
 /// <summary>

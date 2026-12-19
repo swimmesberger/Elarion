@@ -218,3 +218,6 @@
 ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a queue its job does not declare
  ELTEN002   | Elarion.Generators                 | Error    | [AcrossTenants] cannot be used
  ELTEN003   | Elarion.Generators                 | Warning  | A job loops over the tenants
+ ELWF001    | Elarion.Generators                 | Error    | Invalid workflow
+ ELWF002    | Elarion.Generators                 | Error    | Two workflows share a name
+ ELWF003    | Elarion.Generators                 | Error    | A workflow takes no constructor parameters

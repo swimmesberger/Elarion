@@ -94,6 +94,6 @@ internal sealed class JobTestSupport(IServiceProvider services) : IJobTestSuppor
             services.GetServices<IConcurrencyFailureClassifier>(),
             services.GetService<IStoreLoop>(),
             services.GetService<IVariableSource>(),
-            ownStoreTables: services.GetService<JobsOwnStoreTables>());
+            ownStoreTables: services.GetService<JobsOwnStoreTables>()) { IsTestDrain = true };
     }
 }

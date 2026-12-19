@@ -64,10 +64,35 @@ The design page lists these as open. Each is a test that stays.
 
 Pull requests 2 to 5 need only the first.
 
+## Decided while building pull request 1
+
+The decisions that are hard to reverse are in
+[ADR-0241](../docs/decisions/0241-a-workflow-run-is-a-job-that-replays-its-recorded-steps.md): replay over a job row,
+two tables, an advance that goes on through its steps, a hold on the job row per step, derived step ids, a partial
+unique index for one open run per key, suspension by abandoning the method. Besides:
+
+- **`StartAsync<TWorkflow, TInput>`** takes two type arguments; C# cannot infer the input from the workflow.
+- **A step of a command without a value** answers `Result<Unit>`, and its record stores null.
+- **JSON metadata** (the open question below, now settled): a step's request is never stored, and its answer type is
+  a root of its handler's module, resolved through the host's composed options; a workflow's input becomes a root of
+  its module.
+- **A start finds an open run stored under a former name,** since aliases are part of the lookup (FR-004).
+- **A run's state is its job's:** waiting and running are `Running`, succeeded `Succeeded`, cancelled `Cancelled`,
+  every other ended state `Failed`. `Advances` is the job's attempt.
+- **Inside a step,** `IJobContext.JobId` is the step id, `ReportAsync` does nothing, and `SaveAsync`/`LoadAsync` throw:
+  a run's state is its record.
+- **A replay that differs** retries the advance until stalled runs exist (pull request 5); on a test drain it fails the
+  run with `workflow.replay_differs` and the test host throws.
+- **The run key** is 1 to 256 characters, a step name 1 to 128.
+- **Under a store per tenant** a run lives in its tenant's store; `StartAsync`, `GetAsync` and `FindAsync` in no
+  tenant or the system scope are refused by name, as the job store refuses a tenant's job there. *Instead:* workflow
+  tables in the tenant catalog as well, which would need a workflow job claimed in both kinds of store.
+- **The trial "a run that suspends is never continued"** stays as two tests, with and without runtime async: the
+  abandoned method is collected. NativeAOT did not run; the test project cannot publish it.
+
 ## Not decided yet
 
 - Whether the input and the signals' values may hold personal data, and what a run's retention then is. A run's key
   must not hold any (design page).
-- How a step's request and answer get JSON metadata without reflection when the handler is in another module.
 - Whether `retryFrom` may name an undo step.
 - What an operator sees of a recorded answer: the whole value, as `jobs.get` shows the command, or only its size.

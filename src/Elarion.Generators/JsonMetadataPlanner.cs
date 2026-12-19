@@ -54,6 +54,8 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _settingDefinition1;
     private readonly INamedTypeSymbol? _handlerAttribute;
     private readonly INamedTypeSymbol? _jobAttribute;
+    private readonly INamedTypeSymbol? _workflowAttribute;
+    private readonly INamedTypeSymbol? _workflow1;
     private readonly INamedTypeSymbol? _converter;
     private readonly bool _hasUnsafeAccessor;
     private readonly Dictionary<ITypeSymbol, TypeShape> _shapes = new(SymbolEqualityComparer.Default);
@@ -78,6 +80,8 @@ internal sealed class JsonMetadataPlanner {
         _settingDefinition1 = compilation.GetTypeByMetadataName("Elarion.Abstractions.Settings.SettingDefinition`1");
         _handlerAttribute = compilation.GetTypeByMetadataName("Elarion.Abstractions.HandlerAttribute");
         _jobAttribute = compilation.GetTypeByMetadataName(HandlerRegistrationGenerator.JobAttributeMetadataName);
+        _workflowAttribute = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.WorkflowAttributeMetadataName);
+        _workflow1 = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.WorkflowInterfaceMetadataName);
         _converter = compilation.GetTypeByMetadataName("System.Text.Json.Serialization.JsonConverter");
         _hasUnsafeAccessor =
             compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.UnsafeAccessorAttribute") is not null;
@@ -123,6 +127,13 @@ internal sealed class JsonMetadataPlanner {
                     yield return new Root(contract.TypeArguments[1], "item", type, onTransport);
                 }
             }
+
+            // A workflow's input is stored as JSON with its run (spec 0083), so it is checked like a job's command. The
+            // answers of its steps are the responses of their handlers, roots of the handlers' own modules.
+            if (_workflowAttribute is not null && _workflow1 is not null && HasAttribute(type, _workflowAttribute))
+                foreach (var contract in type.AllInterfaces)
+                    if (Is(contract.OriginalDefinition, _workflow1))
+                        yield return new Root(contract.TypeArguments[0], "workflow input", type, true);
 
             foreach (var constructor in type.InstanceConstructors)
                 foreach (var parameter in constructor.Parameters)

@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Durable workflows for Elarion (spec 0083): a class marked [Workflow] sends handlers as named steps, each answer is recorded once, and a run goes on after a crash or a deployment by replaying its method against the record. A run is a job of Elarion.Jobs, claimed, retried and kept as any job, on PostgreSQL and SQLite; its tables are a migration stream of their own.</Description>
+    <PackageTags>elarion;workflows;durable;saga;replay;postgresql;sqlite;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <!-- The job context, the catalog's seam and the unit-of-work helpers a step's transaction shares live in core. -->
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+    <!-- A run is a job (spec 0083): the job store claims, leases and retries its advance, and keeps its row. -->
+    <ProjectReference Include="..\Elarion.Jobs\Elarion.Jobs.csproj"/>
+    <!-- The run and step tables are written on the SQL session (ADR-0145), with generated [SqlRecord] mappers. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <!-- Its tables are a step of the host's migration plan, in a stream of its own (ADR-0143). -->
+    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
+  </ItemGroup>
+
+  <!-- The row mappers are generated into this assembly; nothing of the generator ships with the package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+    <InternalsVisibleTo Include="Elarion.Benchmarks"/>
+  </ItemGroup>
+
+</Project>

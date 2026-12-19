@@ -480,6 +480,17 @@ Preview-decorator attachment for handlers whose request implements `IPreviewable
 | ELUPL001 | Error | An `[UploadLimits]` on a handler request member is not enforced: the member holds no `UploadedFile` (nor a collection of them), `MaxBytes` is negative, a content type is blank, a file extension is not a dot followed by a name without white space or path separators (`"xlsx"`, `"."`, `".x ls"`), it declares no limit, or the member's getter is not accessible to the generated pipeline. | Declare it on an `UploadedFile`, `UploadedFile?` or collection member with `MaxBytes > 0`, at least one content type or at least one extension such as `".xlsx"`. See [Declaring the limits on the member](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member). |
 | ELUPL002 | Error | An `[UploadLimits]` is on a member of a type that is not the request type of a handler in the assembly (a nested DTO, a method parameter), where no pipeline applies it. | Declare the limits on a member of the handler's request type itself. |
 
+## ELWF — Workflows
+
+The declaration of a workflow (`Elarion.Workflows`, spec 0083). The build checks that keep a replay deterministic follow
+with a later part of the feature.
+
+| Id | Severity | Meaning | Fix |
+| --- | --- | --- | --- |
+| ELWF001 | Error | A `[Workflow]` cannot be used: its name or a former name (`Aliases`) is empty, not a constant or too long, or the class does not implement `IWorkflow<TInput>` once, is abstract or generic, or is outside every `[AppModule]`. The message names the reason. | Fix what the message names. |
+| ELWF002 | Error | Two workflows share a name or a former name, so a stored run of that name would go on with either. | Rename one, and list a former name in the `Aliases` of one workflow only. |
+| ELWF003 | Error | A workflow class has a constructor that takes parameters. A workflow takes no dependencies, so it does I/O only through its steps, which is what lets a replay give the same answers. | Send what it needs as steps (`run.StepAsync`) and take its values from the input. |
+
 ## ELCEV — Client events
 
 Generated client-event topic registration for `IClientEvent` contracts. See

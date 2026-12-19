@@ -26,6 +26,8 @@
     <!-- fixture.Jobs (spec 0068, FR-049) reaches the job store through IJobTestSupport, without a reference to it. -->
     <InternalsVisibleTo Include="Elarion.Testing.Sql"/>
     <InternalsVisibleTo Include="Elarion.Tests"/>
+    <!-- A workflow run's step enters the job context and owns its unit of work through core's shared helpers (spec 0083). -->
+    <InternalsVisibleTo Include="Elarion.Workflows"/>
   </ItemGroup>
 
   <!-- Bundle the Elarion source generator's analyzer into this runtime package. Elarion is its single

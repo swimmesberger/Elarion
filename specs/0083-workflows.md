@@ -32,12 +32,13 @@ public sealed class SafeDeploy : IWorkflow<SafeDeploy.Input> {
         var approval = await run.WaitAsync(Approval, timeout: TimeSpan.FromDays(3));
         if (approval is not { Granted: true }) return AppError.BusinessRule("The deployment was not approved.");
 
-        return await run.StepAsync("deploy", new DeployStack.Command { StackId = input.StackId, Version = input.Version },
+        var deploy = await run.StepAsync("deploy", new DeployStack.Command { StackId = input.StackId, Version = input.Version },
             undo: _ => new RestoreStack.Command { Archive = backup.Value.Archive });
+        return deploy.IsSuccess ? Result.Success() : deploy.Error;
     }
 }
 
-await workflows.StartAsync<SafeDeploy>(new(stackId, "2.4"), key: $"stack:{stackId}", ct);
+await workflows.StartAsync<SafeDeploy, SafeDeploy.Input>(new(stackId, "2.4"), key: $"stack:{stackId}", ct);
 await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approval(true), ct);
 ```
 
@@ -155,7 +156,7 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 
 ### Starting
 
-- **FR-005**: `IWorkflows.StartAsync<TWorkflow>(input, key)` MUST store the run in the caller's unit of work when
+- **FR-005**: `IWorkflows.StartAsync<TWorkflow, TInput>(input, key)` MUST store the run in the caller's unit of work when
   there is one, so that the run exists exactly when the caller's data does.
 - **FR-006**: A start whose workflow and key have an open run MUST add no run and answer *already running* with that
   run; otherwise it MUST answer *started*. This MUST hold for starts on several nodes at the same moment.

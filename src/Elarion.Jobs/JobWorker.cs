@@ -58,6 +58,12 @@ internal sealed class JobWorker : BackgroundService {
     private readonly IConcurrencyFailureClassifier[] _classifiers;
     private readonly JobScheduleSet _schedules;
     private readonly HashSet<string> _knownSet;
+
+    /// <summary>
+    /// Whether this worker is the test support's drain (spec 0068, FR-049): its runs tell a workflow run to replay its
+    /// method a second time after each advance and fail the test when the steps differ (spec 0083, FR-041).
+    /// </summary>
+    internal bool IsTestDrain { get; init; }
     private readonly Func<string, bool> _knows;
     // The jobs of the stores a loop across stores reaches, or of the one database; and those of the application's own
     // store where the host keeps stores apart and has such jobs (spec 0070), null otherwise.
@@ -973,6 +979,7 @@ internal sealed class JobWorker : BackgroundService {
         Exception? thrown = null;
         bool completedInTransaction;
         DateTimeOffset? completedAt;
+        var failsForGood = false;
         var scope = run.Store.Scopes.CreateAsyncScope();
         await using (scope.ConfigureAwait(false)) {
             using var tenant = TenantLabel.Enter(scope.ServiceProvider, job.TenantId);
@@ -996,6 +1003,9 @@ internal sealed class JobWorker : BackgroundService {
                 run.Store.Provider, run.Store.Tables, job.Id, descriptor.Name, run.WorkerId, job.Attempt, _time, _json,
                 _logger, run.Store.Changes, JobChange.Of(job, run.Store.Key));
             jobRun.Begin(command, job.Id, job.Attempt, store, job.PlannedFor, store);
+            // A workflow run records a step that keeps failing on the last attempt, and replays twice on a test's drain (spec 0083).
+            jobRun.IsLastAttempt = job.Failures + 1 >= policy.Attempts;
+            jobRun.IsTestDrain = IsTestDrain;
             // A schedule's job in a tenant's store runs once per tenant already: the loop across tenants refuses inside it
             // (spec 0069, FR-023). The application's own store has the key of no tenant: a job there is not marked.
             using var scheduled = job.ScheduleName is not null && run.Store.Key.Length > 0
@@ -1025,6 +1035,7 @@ internal sealed class JobWorker : BackgroundService {
 
             completedInTransaction = jobRun.CompletedInTransaction;
             completedAt = store.CompletedAt;
+            failsForGood = jobRun.FailsForGood;
         }
 
         if (_crashed) return null;
@@ -1062,6 +1073,9 @@ internal sealed class JobWorker : BackgroundService {
 
         var next = JobOutcomes.Next(end, failure, job.Failures, job.Losses, policy, descriptor.OnInterrupted,
             _time.GetUtcNow(), Random.Shared.NextDouble);
+        // A workflow run whose method answered an error, or that broke a rule of workflows, ends now (spec 0083, FR-024).
+        if (end == RunEnd.Failed && failsForGood && error is not null && next.Waits)
+            next = new JobNext { State = JobStates.Failed, Failures = job.Failures + 1, Losses = job.Losses, Error = failure };
         return await WriteEndAsync(run, next, failedAttempt: end == RunEnd.Failed).ConfigureAwait(false);
     }
 

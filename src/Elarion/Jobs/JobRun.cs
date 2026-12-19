@@ -16,12 +16,40 @@ internal sealed class JobRun : IJobContext {
     private object? _command;
     private IJobCompletion? _completion;
     private IJobRunStore? _store;
+    private Guid? _jobId;
+    private Guid? _stepId;
 
     /// <inheritdoc />
     public bool IsJob => _command is not null;
 
     /// <inheritdoc />
-    public Guid? JobId { get; private set; }
+    /// <remarks>
+    /// Inside a step of a workflow run (spec 0083, FR-011) the step's id, which is the same in every attempt of the
+    /// step; <see cref="RunJobId"/> keeps the id of the run's own job.
+    /// </remarks>
+    public Guid? JobId => _stepId ?? _jobId;
+
+    /// <summary>The id of the job the worker started in this scope, also inside a step of a workflow run.</summary>
+    public Guid? RunJobId => _jobId;
+
+    /// <summary>
+    /// Whether the attempt is the job's last: a failure of it ends the job as failed rather than waiting for another
+    /// attempt. Set by the worker before it dispatches; a workflow run records a step that keeps failing on it (spec 0083).
+    /// </summary>
+    public bool IsLastAttempt { get; set; }
+
+    /// <summary>
+    /// Whether the error the dispatch answers ends the job for good, whatever its kind: set by a workflow run whose method
+    /// answered an error or broke a rule of workflows (spec 0083, FR-024), which trying again cannot change. The worker
+    /// then writes the job as failed without another attempt.
+    /// </summary>
+    public bool FailsForGood { get; set; }
+
+    /// <summary>
+    /// Whether the run is one of the test support's drain (spec 0068, FR-049), where a workflow run replays its method a
+    /// second time after each advance and fails the test when the steps differ (spec 0083, FR-041).
+    /// </summary>
+    public bool IsTestDrain { get; set; }
 
     /// <inheritdoc />
     public int Attempt { get; private set; }
@@ -65,9 +93,35 @@ internal sealed class JobRun : IJobContext {
         _command = command;
         _completion = completion;
         _store = store;
-        JobId = jobId;
+        _jobId = jobId;
         Attempt = attempt;
         PlannedFor = plannedFor;
+    }
+
+    /// <summary>
+    /// Makes <see cref="JobId"/> answer <paramref name="stepId"/> until the returned scope is disposed: a step of a
+    /// workflow run (spec 0083, FR-011), whose handler takes the step's id as its idempotency key. Reports, saves and loads
+    /// of state are refused inside a step, which has no row of its own.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The scope runs no job, or a step already.</exception>
+    public IDisposable EnterStep(Guid stepId) {
+        if (_command is null) throw new InvalidOperationException("This scope runs no job.");
+        if (_stepId is not null) throw new InvalidOperationException("A step of this run has not ended: steps run one after the other.");
+
+        _stepId = stepId;
+        return new StepScope(this);
+    }
+
+    /// <summary>
+    /// Holds the job's row in the open transaction while this attempt owns it, so what the transaction writes commits only
+    /// while the run is this attempt's: a workflow step's record (spec 0083, FR-010). Throws when another worker took the
+    /// job over.
+    /// </summary>
+    /// <exception cref="JobTakenOverException">The job no longer belongs to this attempt.</exception>
+    public async ValueTask HoldAsync(CancellationToken ct) {
+        var completion = _completion ?? throw new InvalidOperationException("This scope runs no job.");
+        if (!await completion.HoldAsync(ct).ConfigureAwait(false))
+            throw new JobTakenOverException(_jobId!.Value, Attempt);
     }
 
     /// <summary>Whether <paramref name="request"/> is the very command instance the worker dispatched in this scope.</summary>
@@ -88,7 +142,7 @@ internal sealed class JobRun : IJobContext {
     public async ValueTask CompleteAsync(CancellationToken ct) {
         var completion = _completion ?? throw new InvalidOperationException("This scope runs no job.");
         if (!await completion.CompleteAsync(ct).ConfigureAwait(false))
-            throw new JobTakenOverException(JobId!.Value, Attempt);
+            throw new JobTakenOverException(_jobId!.Value, Attempt);
 
         CompletedInTransaction = true;
     }
@@ -105,18 +159,36 @@ internal sealed class JobRun : IJobContext {
                 $"A job's progress text is at most {IJobContext.MaxProgressTextLength} characters, a status line such as "
                 + "\"page 4 of 10\"; this one has " + text.Length + ".");
 
+        // A step of a workflow run has no row whose progress it could tell.
+        if (_stepId is not null) return ValueTask.CompletedTask;
+
         return _store is { } store ? store.ReportAsync(percent, text, ct) : ValueTask.CompletedTask;
     }
 
     /// <inheritdoc />
     public ValueTask SaveAsync<T>(T state, CancellationToken ct = default) where T : class {
         ArgumentNullException.ThrowIfNull(state);
+        ThrowInStep();
         return _store is { } store ? store.SaveAsync(state, ct) : ValueTask.CompletedTask;
     }
 
     /// <inheritdoc />
     public ValueTask<T?> LoadAsync<T>(CancellationToken ct = default) where T : class {
+        ThrowInStep();
         return _store is { } store ? store.LoadAsync<T>(ct) : ValueTask.FromResult<T?>(null);
+    }
+
+    private void ThrowInStep() {
+        if (_stepId is not null)
+            throw new InvalidOperationException(
+                "A step of a workflow run has no saved state of its own: its record is its answer. Keep what a step must "
+                + "go on from in the application's tables, keyed by IJobContext.JobId, the step's id.");
+    }
+
+    private sealed class StepScope(JobRun run) : IDisposable {
+        public void Dispose() {
+            run._stepId = null;
+        }
     }
 }
 
@@ -145,4 +217,10 @@ internal interface IJobCompletion {
     /// worker took the job over.
     /// </summary>
     ValueTask<bool> CompleteAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Holds the job's row in the open transaction while this attempt owns it (a share lock on PostgreSQL, the one writer
+    /// on SQLite); <see langword="false"/> when no row of this id, worker and attempt is left.
+    /// </summary>
+    ValueTask<bool> HoldAsync(CancellationToken ct);
 }

@@ -24,7 +24,8 @@ public sealed class ElarionCapabilityTests {
                 // 7 was the in-memory scheduler's (spec 0069).
                 [ElarionCapability.Rpc] = 8,
                 [ElarionCapability.ProtectedColumns] = 9,
-                [ElarionCapability.Jobs] = 10
+                [ElarionCapability.Jobs] = 10,
+                [ElarionCapability.Workflows] = 11
             });
     }
 }

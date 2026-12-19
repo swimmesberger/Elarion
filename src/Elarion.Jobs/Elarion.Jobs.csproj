@@ -68,6 +68,9 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
     <InternalsVisibleTo Include="Elarion.Benchmarks"/>
+    <!-- A workflow run is a job (spec 0083): the workflow store writes its job row and fences its steps through the job
+         store's own code. -->
+    <InternalsVisibleTo Include="Elarion.Workflows"/>
   </ItemGroup>
 
 </Project>

@@ -1,5 +1,6 @@
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Workflows;
 using Elarion.Jobs;
 using Elarion.Modules;
 using Microsoft.Extensions.DependencyInjection;
@@ -56,8 +57,12 @@ internal sealed class ElarionStartCheck(
 
             var first = group.First();
             var more = group.Sum(static r => r.Handlers.Count) - 1;
-            // A protected column's use names the type that injects the protector, a handler or a service.
-            var kind = group.Key == ElarionCapability.ProtectedColumns ? "Type" : "Handler";
+            // A protected column's use names the type that injects the protector, a handler or a service; a workflow's its class.
+            var kind = group.Key switch {
+                ElarionCapability.ProtectedColumns => "Type",
+                ElarionCapability.Workflows => "Class",
+                _ => "Handler"
+            };
             gaps.Add(
                 $"{kind} {first.Handlers[0]} of module {first.Module}{(more > 0 ? $" (and {more} more)" : string.Empty)} "
                 + $"{ElarionComposition.Describe(group.Key)}, and no {first.Service.Name} is registered: {first.Remedy}.");
@@ -83,8 +88,44 @@ internal sealed class ElarionStartCheck(
             .Distinct()
             .ToList();
         gaps.AddRange(JobCatalog.Conflicts(jobs));
+        // A workflow's runs are jobs stored under its name (spec 0083): a name it shares with a job or another workflow
+        // would advance a stored run with either.
+        var workflows = services
+            .Where(static descriptor => !descriptor.IsKeyedService)
+            .Select(static descriptor => descriptor.ImplementationInstance)
+            .OfType<WorkflowDescriptor>()
+            .Distinct()
+            .ToList();
+        gaps.AddRange(WorkflowConflicts(jobs, workflows));
 
         return gaps;
+    }
+
+    private static List<string> WorkflowConflicts(List<JobDescriptor> jobs, List<WorkflowDescriptor> workflows) {
+        var conflicts = new List<string>();
+        if (workflows.Count == 0) return conflicts;
+
+        var taken = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var job in jobs)
+            foreach (var name in job.Aliases.Prepend(job.Name))
+                taken.TryAdd(name, $"job '{job.Name}' ({job.HandlerType.Name} of module {job.Module})");
+
+        foreach (var workflow in workflows) {
+            var describe = $"workflow '{workflow.Name}' ({workflow.WorkflowType.Name} of module {workflow.Module})";
+            foreach (var name in workflow.Aliases.Prepend(workflow.Name).Distinct(StringComparer.Ordinal)) {
+                if (taken.TryGetValue(name, out var other)) {
+                    conflicts.Add(
+                        $"The {describe} and the {other} share the name '{name}': a workflow's runs are jobs stored under "
+                        + "its name, so a stored one would run with either. Rename one, and list a former name in the "
+                        + "Aliases of one of them only.");
+                    continue;
+                }
+
+                taken[name] = describe;
+            }
+        }
+
+        return conflicts;
     }
 
     // The module of Elarion.Jobs whose operations read and change the job store (spec 0082).

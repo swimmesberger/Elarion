@@ -5,6 +5,7 @@ using Elarion.Abstractions.Features;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Workflows;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Protection;
 using Elarion.Abstractions.Resilience;
@@ -190,6 +191,9 @@ public static class ElarionComposition {
             // Elarion.Jobs registers its store only on a SQL database (ADR-0221): without either, a job is refused.
             ElarionCapability.Jobs => (typeof(IJobs),
                 "reference Elarion.Jobs, and name a SQL database with UsePostgreSql or UseSqlite"),
+            // Elarion.Workflows registers IWorkflows only on a SQL database, on the job store (spec 0083, FR-002).
+            ElarionCapability.Workflows => (typeof(IWorkflows),
+                "reference Elarion.Workflows, and name a SQL database with UsePostgreSql or UseSqlite"),
             _ => null
         };
     }
@@ -205,6 +209,7 @@ public static class ElarionComposition {
             ElarionCapability.Transactions => "runs in a transaction",
             ElarionCapability.ProtectedColumns => "protects columns",
             ElarionCapability.Jobs => "is a job",
+            ElarionCapability.Workflows => "is a workflow",
             _ => "uses " + capability
         };
     }

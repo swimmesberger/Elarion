@@ -677,12 +677,12 @@ its worker died three times. It is not failed, and it
 has nothing to do with an agent's interrupt.
 _Avoid_: stale job, orphan, zombie
 
-**Workflow** (proposed):
+**Workflow**:
 A class whose one method calls handlers as named steps, sleeps and waits for signals, and goes on after a crash from
 the steps already recorded. One execution of it is a **workflow run**.
 _Avoid_: saga, orchestration, process manager, pipeline
 
-**Workflow step** (proposed):
+**Workflow step**:
 One command or query a workflow run sends under a name; its result is recorded once and returned on every replay.
 _Avoid_: activity, stage
 

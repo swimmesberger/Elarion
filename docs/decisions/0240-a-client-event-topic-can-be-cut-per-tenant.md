@@ -7,7 +7,7 @@ status: stable
 ---
 # ADR-0240: A client event topic can be cut per tenant
 
-- Status: Accepted (2026-12-19; not built yet)
+- Status: Accepted (2026-12-19)
 - Date: 2026-12-19
 - Amends: [ADR-0043](0043-client-events.md), where it lists the audiences of a publish
 - Related: [ADR-0075](0075-ambient-tenant-scoping.md) (the tenant of a scope),

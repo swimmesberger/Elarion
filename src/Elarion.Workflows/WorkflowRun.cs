@@ -1,0 +1,459 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Elarion.Abstractions;
+using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Results;
+using Elarion.Abstractions.Workflows;
+using Elarion.Jobs;
+using Elarion.Pipeline;
+using Elarion.Sql;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Elarion.Workflows;
+
+/// <summary>Whether a <see cref="WorkflowRun"/> sends steps or only checks the method against the record.</summary>
+internal enum WorkflowRunMode {
+    /// <summary>An advance: recorded steps answer their record, the first new one runs.</summary>
+    Live,
+
+    /// <summary>The test host's check (FR-041): every step answers its record, in order, and none runs.</summary>
+    Check
+}
+
+/// <summary>
+/// The <see cref="IWorkflowRun"/> of one call of a workflow's method (spec 0083): it finds a step's record by its name,
+/// runs a new step through its handler's whole pipeline and records its answer, and suspends the run when the advance must
+/// end before the method does.
+/// </summary>
+internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mode) : IWorkflowRun {
+    private readonly HashSet<string> _asked = new(StringComparer.Ordinal);
+    private readonly TaskCompletionSource _suspended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _answered;
+    private bool _busy;
+
+    /// <inheritdoc />
+    public Guid RunId => context.Run.Id;
+
+    /// <inheritdoc />
+    public string Key => context.Run.RunKey;
+
+    /// <inheritdoc />
+    public DateTimeOffset StartedAt => context.Run.StartedOnUtc;
+
+    /// <summary>How the call ended early, or <see langword="null"/> while it runs or when the method returned.</summary>
+    public WorkflowRunEnd? Suspension { get; private set; }
+
+    /// <summary>Completes when a step suspended the run.</summary>
+    public Task Suspended => _suspended.Task;
+
+    /// <summary>How many steps the method asked for.</summary>
+    public int Asked => _asked.Count;
+
+    /// <inheritdoc />
+    public async ValueTask<Result<TResponse>> StepAsync<TRequest, TResponse>(string name, TRequest request)
+        where TRequest : notnull {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(request);
+        if (name.Length is 0 or > IWorkflowRun.MaxStepNameLength)
+            throw new ArgumentException(
+                $"A step's name is stable across deployments and unique in the run, from 1 to "
+                + $"{IWorkflowRun.MaxStepNameLength} characters; this one has {name.Length}.", nameof(name));
+
+        // After a suspension nothing more runs: the method is left where it stands.
+        if (Suspension is not null) return await Never<TResponse>().ConfigureAwait(false);
+
+        if (_busy)
+            throw new InvalidOperationException(
+                $"The step '{name}' was asked for while another step of the run had not ended: a run sends one step at a "
+                + "time, so await each step before the next.");
+
+        _busy = true;
+        StepAnswer<TResponse> answer;
+        try {
+            answer = await StepCoreAsync<TRequest, TResponse>(name, request).ConfigureAwait(false);
+        }
+        finally {
+            _busy = false;
+        }
+
+        if (answer.End is not { } end) return answer.Result;
+
+        Suspension = end;
+        _suspended.TrySetResult();
+        return await Never<TResponse>().ConfigureAwait(false);
+    }
+
+    // A task nothing ever completes, and nothing but the suspended method awaits.
+    private static Task<Result<TResponse>> Never<TResponse>() {
+        return new TaskCompletionSource<Result<TResponse>>().Task;
+    }
+
+    private async ValueTask<StepAnswer<TResponse>> StepCoreAsync<TRequest, TResponse>(string name, TRequest request)
+        where TRequest : notnull {
+        // FR-014: a step is found by its name, so a name asked for twice would answer the first step's record.
+        if (!_asked.Add(name))
+            return WorkflowRunEnd.Fail(AppError.Internal(
+                $"The workflow '{context.Workflow.Name}' asked for the step '{name}' a second time in the run "
+                + $"{RunId}. A step is found by its name, so each name is asked for once per run: give each step, and "
+                + "each step of a loop, a name of its own (\"charge-{item.Id}\").", WorkflowErrors.StepRepeated));
+
+        if (mode == WorkflowRunMode.Check) {
+            var index = _asked.Count - 1;
+            if (index >= context.Records.Count) return WorkflowRunEnd.Stop;
+
+            var recorded = context.Records[index];
+            if (!string.Equals(recorded.Name, name, StringComparison.Ordinal))
+                return WorkflowRunEnd.Differs(WorkflowRunErrors.ReplayDiffers(context, index + 1, name, recorded.Name));
+
+            return Answer<TResponse>(recorded, out var checkedAnswer) is { } unreadable
+                ? WorkflowRunEnd.Differs(unreadable)
+                : checkedAnswer;
+        }
+
+        if (context.TryGetRecord(name, out var record)) {
+            _answered++;
+            if (Answer<TResponse>(record, out var replayed) is not { } unreadable) return replayed;
+
+            // FR-031 stalls such a run in a later version; until then it is tried again, and a test fails at once.
+            return context.Job.IsTestDrain ? WorkflowRunEnd.Fail(unreadable) : WorkflowRunEnd.Retry(unreadable);
+        }
+
+        // FR-030: a new step while a recorded one was not asked for runs nowhere: the method no longer fits its record.
+        if (_answered < context.Records.Count) {
+            var missing = context.Records.First(r => !_asked.Contains(r.Name));
+            return WorkflowRunEnd.Differs(WorkflowRunErrors.ReplayDiffers(context, _asked.Count, name, missing.Name));
+        }
+
+        var position = context.Records.Count + 1;
+        if (position > IWorkflowRun.MaxSteps)
+            return WorkflowRunEnd.Fail(AppError.Internal(
+                $"The workflow '{context.Workflow.Name}' asked for the step '{name}', number {position} of the run {RunId}, "
+                + $"over the limit of {IWorkflowRun.MaxSteps} steps a run has. Split the work: start a workflow per part, "
+                + "or let a step that is a job work through a list.", WorkflowErrors.TooManySteps));
+
+        if (position == IWorkflowRun.StepWarning)
+            context.Logger.LogWarning(
+                "The workflow run {RunId} ({Workflow}) runs its step number {Position}, '{Step}': a run has at most {Max} "
+                + "steps, and its replay reads every record at every advance.", RunId, context.Workflow.Name, position,
+                name, IWorkflowRun.MaxSteps);
+
+        try {
+            return await RunNewAsync<TRequest, TResponse>(name, request, position).ConfigureAwait(false);
+        }
+        catch (Exception ex) {
+            // A record that could not be written, a run taken over, a shutdown: the advance ends, never the method.
+            return WorkflowRunEnd.Thrown(ex);
+        }
+    }
+
+    // A recorded answer as the method gets it: the success value read from its JSON, or the recorded failure.
+    private AppError? Answer<TResponse>(WorkflowStepRow record, out StepAnswer<TResponse> answer) {
+        answer = default;
+        if (record.State == WorkflowStepStates.Failed) {
+            answer = Result<TResponse>.Failure(JobErrorText.Read(record.Error)
+                                               ?? AppError.Internal($"The step '{record.Name}' failed."));
+            return null;
+        }
+
+        if (typeof(TResponse) == typeof(Unit) || record.Answer is null) {
+            answer = Result<TResponse>.Success(default!);
+            return null;
+        }
+
+        try {
+            answer = Result<TResponse>.Success(JsonSerializer.Deserialize(record.Answer, context.Json.GetTypeInfo<TResponse>())!);
+            return null;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or NotSupportedException) {
+            return AppError.Internal(
+                $"The recorded answer of the step '{record.Name}' of the run {RunId} cannot be read as "
+                + $"'{typeof(TResponse).FullName}': {ex.Message}", WorkflowErrors.AnswerUnreadable);
+        }
+    }
+
+    private async ValueTask<StepAnswer<TResponse>> RunNewAsync<TRequest, TResponse>(string name, TRequest request,
+        int position) where TRequest : notnull {
+        var stepId = StepIds.Of(RunId, name);
+        var metadata = context.Services.GetKeyedService<HandlerMetadata>(typeof(TRequest));
+        // FR-010: a command whose handler runs in the command transaction records its answer in that transaction.
+        var transactional = request is ICommand && metadata?.GetAttribute<NoTransactionAttribute>() is null;
+        return transactional
+            ? await RunInTransactionAsync<TRequest, TResponse>(name, request, position, stepId, metadata).ConfigureAwait(false)
+            : await RunAtLeastOnceAsync<TRequest, TResponse>(name, request, position, stepId).ConfigureAwait(false);
+    }
+
+    // FR-010: the run's unit of work owns the transaction the handler's own transaction stage joins, so the step's data and
+    // its record commit together, while the run's job is held by this attempt. A serialization failure or a deadlock runs
+    // the step again as the handler's own stage would (the shared helpers of Elarion.Pipeline).
+    private async ValueTask<StepAnswer<TResponse>> RunInTransactionAsync<TRequest, TResponse>(string name, TRequest request,
+        int position, Guid stepId, HandlerMetadata? metadata) where TRequest : notnull {
+        var unitOfWork = context.UnitOfWork;
+        var options = context.TransactionOptions;
+        var declaration = WorkflowTransactions.DeclarationOf(metadata);
+        var unitOfWorkOptions = new UnitOfWorkOptions {
+            IsolationLevel = declaration.IsolationLevel, LockTimeout = declaration.LockTimeout ?? options.LockTimeout
+        };
+        var runs = UnitOfWorkRuns.Runs(declaration, options);
+        var handler = metadata ?? new HandlerMetadata(typeof(TRequest), typeof(TRequest), typeof(Result<TResponse>));
+        var classifiers = context.Classifiers;
+        var translators = context.Translators;
+        var afterCommit = context.AfterCommit;
+        var ct = context.Token;
+        for (var run = 1;; run++) {
+            var mark = AfterCommitWork.Mark();
+            var owns = false;
+            ConcurrencyFailureKind aborted = default;
+            StepAnswer<TResponse>? done = null;
+            AppError? failed = null;
+            Exception? thrown = null;
+            // The handler's after-commit work runs once the step's record committed, not when its own stage returns.
+            AfterCommitWork.Frame? frame = null;
+            var previous = afterCommit?.Open(out frame);
+            try {
+                await using var scope = await unitOfWork.BeginAsync(unitOfWorkOptions, ct).ConfigureAwait(false);
+                owns = scope.OwnsTransaction;
+                await context.Job.HoldAsync(ct).ConfigureAwait(false);
+                Result<TResponse> result;
+                using (context.Job.EnterStep(stepId))
+                    result = await context.Sender.SendAsync<TRequest, TResponse>(request, ct).ConfigureAwait(false);
+
+                if (result.IsSuccess) {
+                    if (Serialize(name, result.Value, out var answer) is { } refusal) {
+                        await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                        done = WorkflowRunEnd.Fail(refusal);
+                    } else {
+                        var record = Record(name, position, stepId, WorkflowStepStates.Succeeded, answer, null);
+                        await InsertAsync(record, ct).ConfigureAwait(false);
+                        await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                        Remember(record);
+                        done = result;
+                    }
+                } else {
+                    await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                    failed = result.Error;
+                }
+            }
+            catch (JobTakenOverException ex) {
+                done = WorkflowRunEnd.Thrown(ex);
+            }
+            catch (OperationCanceledException ex) {
+                done = WorkflowRunEnd.Thrown(ex);
+            }
+            catch (Exception ex) when (UnitOfWorkRuns.RunAgain(ex, owns, run, runs, classifiers, ct, out aborted)) { }
+            catch (Exception ex) when (UnitOfWorkFailureAnswers.TryAnswer<Result<TResponse>>(
+                                           ex, handler, translators, classifiers, owns, out var translated)) {
+                UnitOfWorkFailureAnswers.Report(translated, context.Services.GetService<ILoggerFactory>());
+                failed = translated.Failure.Error;
+            }
+            catch (Exception ex) {
+                thrown = ex;
+            }
+            finally {
+                if (afterCommit is not null) AfterCommitWork.Restore(previous);
+            }
+
+            var work = frame?.Take();
+            if (done is { } finished) {
+                if (finished.End is null && work is not null) await RunAfterCommitAsync(name, work).ConfigureAwait(false);
+                return finished;
+            }
+
+            if (failed is not null) return await FailedAsync<TResponse>(name, position, stepId, failed).ConfigureAwait(false);
+            if (thrown is not null) return await ThrownAsync<TResponse>(name, position, stepId, thrown).ConfigureAwait(false);
+
+            await UnitOfWorkRuns.PrepareAsync(unitOfWork, handler, aborted, run, mark, options, ct).ConfigureAwait(false);
+        }
+    }
+
+    // FR-011: a query, or a command whose handler declares [NoTransaction], runs before its record is written, so a crash
+    // in between runs it again, with the same step id, which its handler reads as IJobContext.JobId.
+    private async ValueTask<StepAnswer<TResponse>> RunAtLeastOnceAsync<TRequest, TResponse>(string name, TRequest request,
+        int position, Guid stepId) where TRequest : notnull {
+        Result<TResponse> result;
+        try {
+            using (context.Job.EnterStep(stepId))
+                result = await context.Sender.SendAsync<TRequest, TResponse>(request, context.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is JobTakenOverException or OperationCanceledException) {
+            return WorkflowRunEnd.Thrown(ex);
+        }
+        catch (Exception ex) {
+            return await ThrownAsync<TResponse>(name, position, stepId, ex).ConfigureAwait(false);
+        }
+
+        if (!result.IsSuccess) return await FailedAsync<TResponse>(name, position, stepId, result.Error).ConfigureAwait(false);
+
+        if (Serialize(name, result.Value, out var answer) is { } refusal) return WorkflowRunEnd.Fail(refusal);
+
+        await WriteAsync(Record(name, position, stepId, WorkflowStepStates.Succeeded, answer, null)).ConfigureAwait(false);
+        return result;
+    }
+
+    // FR-013: a failure for good is recorded and answered; one that trying again may change waits for the next attempt
+    // of the advance, until the last, whose failure is recorded too.
+    private async ValueTask<StepAnswer<TResponse>> FailedAsync<TResponse>(string name, int position, Guid stepId,
+        AppError error) {
+        if (JobOutcomes.IsRetryable(error) && !context.Job.IsLastAttempt)
+            return WorkflowRunEnd.Retry(AppError.Create(error.Kind, $"The step '{name}' failed: {error.Message}", error.Code));
+
+        await WriteAsync(Record(name, position, stepId, WorkflowStepStates.Failed, null, JobErrorText.Write(error)))
+            .ConfigureAwait(false);
+        return Result<TResponse>.Failure(error);
+    }
+
+    // An exception of the handler is tried again by the advance's retries (FR-029); on the last attempt it is recorded as
+    // an internal error and answered, never thrown into the method.
+    private async ValueTask<StepAnswer<TResponse>> ThrownAsync<TResponse>(string name, int position, Guid stepId,
+        Exception exception) {
+        if (!context.Job.IsLastAttempt) return WorkflowRunEnd.Thrown(exception);
+
+        context.Logger.LogError(exception, "The step '{Step}' of the workflow run {RunId} ({Workflow}) threw on the last "
+                                           + "attempt; its failure is recorded.", name, RunId, context.Workflow.Name);
+        var error = JobErrorText.OfException(exception);
+        await WriteAsync(Record(name, position, stepId, WorkflowStepStates.Failed, null, JobErrorText.Write(error)))
+            .ConfigureAwait(false);
+        return Result<TResponse>.Failure(error);
+    }
+
+    // The answer as its record keeps it, or the refusal: JSON metadata the host has not got, or over 1 MB (FR-015).
+    private AppError? Serialize<TResponse>(string name, TResponse value, out string? answer) {
+        answer = null;
+        if (typeof(TResponse) == typeof(Unit)) return null;
+
+        byte[] bytes;
+        try {
+            bytes = JsonSerializer.SerializeToUtf8Bytes(value, context.Json.GetTypeInfo<TResponse>());
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or JsonException) {
+            return AppError.Internal(
+                $"The answer of the step '{name}' cannot be recorded as '{typeof(TResponse).FullName}': {ex.Message}",
+                WorkflowErrors.AnswerUnreadable);
+        }
+
+        if (bytes.Length > IWorkflowRun.MaxAnswerBytes)
+            return AppError.Internal(
+                $"The answer of the step '{name}' is {bytes.Length.ToString("N0", CultureInfo.InvariantCulture)} bytes as "
+                + $"JSON, over the limit of {IWorkflowRun.MaxAnswerBytes.ToString("N0", CultureInfo.InvariantCulture)} "
+                + "bytes (1 MB) a recorded answer has; nothing of the step was recorded. Put a large result into blob "
+                + "storage, and let the step answer its reference.", WorkflowErrors.AnswerTooLarge);
+
+        answer = Encoding.UTF8.GetString(bytes);
+        return null;
+    }
+
+    private WorkflowStepRow Record(string name, int position, Guid stepId, string state, string? answer, string? error) {
+        return new WorkflowStepRow {
+            RunId = RunId,
+            Position = position,
+            Name = name,
+            StepId = stepId,
+            State = state,
+            Answer = answer,
+            Error = error,
+            EndedOnUtc = context.Services.GetService<TimeProvider>()?.GetUtcNow() ?? DateTimeOffset.UtcNow
+        };
+    }
+
+    // A record of its own: in a transaction that holds the run's job, so a run taken over records nothing.
+    private async ValueTask WriteAsync(WorkflowStepRow record) {
+        var ct = context.Token;
+        await using (var scope = await context.UnitOfWork.BeginAsync(default, ct).ConfigureAwait(false)) {
+            await context.Job.HoldAsync(ct).ConfigureAwait(false);
+            await InsertAsync(record, ct).ConfigureAwait(false);
+            await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+        Remember(record);
+    }
+
+    private Task<int> InsertAsync(WorkflowStepRow record, CancellationToken ct) {
+        return context.Session.ExecuteAsync(
+            $"""
+             INSERT INTO elarion_workflow_steps (run_id, position, name, step_id, state, answer, error, ended_on_utc)
+             VALUES ({record.RunId}, {record.Position}, {record.Name}, {record.StepId}, {record.State}, {record.Answer},
+                     {record.Error}, {record.EndedOnUtc})
+             """,
+            ct);
+    }
+
+    private void Remember(WorkflowStepRow record) {
+        context.Add(record);
+        _answered++;
+    }
+
+    private async ValueTask RunAfterCommitAsync(string name, List<Func<CancellationToken, ValueTask>> work) {
+        foreach (var item in work)
+            try {
+                await item(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) {
+                context.Logger.LogError(ex, "After-commit work of the step '{Step}' of the workflow run {RunId} failed; "
+                                            + "the step's answer is unchanged.", name, RunId);
+            }
+    }
+}
+
+/// <summary>What a step answers: the handler's result for the method, or how the advance ends instead.</summary>
+internal readonly struct StepAnswer<TResponse> {
+    private StepAnswer(Result<TResponse> result, WorkflowRunEnd? end) {
+        Result = result;
+        End = end;
+    }
+
+    public Result<TResponse> Result { get; }
+
+    public WorkflowRunEnd? End { get; }
+
+    public static implicit operator StepAnswer<TResponse>(Result<TResponse> result) => new(result, null);
+
+    public static implicit operator StepAnswer<TResponse>(WorkflowRunEnd end) => new(default, end);
+}
+
+/// <summary>The errors of a run that no longer fits its record.</summary>
+internal static class WorkflowRunErrors {
+    /// <summary>The method asked for <paramref name="asked"/> where the record has <paramref name="recorded"/>.</summary>
+    public static AppError ReplayDiffers(WorkflowRunContext context, int position, string? asked, string recorded) {
+        var what = asked is null
+            ? $"returned before the step '{recorded}', number {position} of the record"
+            : $"asked for the step '{asked}' as number {position}, where the record has '{recorded}'";
+        return AppError.Internal(
+            $"The workflow '{context.Workflow.Name}' does not replay its run {context.Run.Id}: its method {what}. A "
+            + "method must ask for the same steps in the same order when it gets the same answers: read no clock, make no "
+            + "Guid, use no Random and await nothing but its run, and keep the steps of a running run when deploying.",
+            WorkflowErrors.ReplayDiffers);
+    }
+}
+
+/// <summary>A step's handler's own transaction declaration, which the run's unit of work takes over (FR-010).</summary>
+internal static class WorkflowTransactions {
+    /// <summary>
+    /// The isolation level, lock timeout and retries <c>[Transaction]</c> declares on the handler: the run's unit of work
+    /// owns the transaction the handler's stage joins, which refuses a level that differs from the owner's.
+    /// </summary>
+    public static TransactionDeclaration DeclarationOf(HandlerMetadata? handler) {
+        if (handler?.GetAttribute<TransactionAttribute>() is not { } declared) return default;
+
+        return new TransactionDeclaration(
+            declared.IsolationLevel,
+            declared.LockTimeout is { } text ? ParseLockTimeout(text) : null,
+            declared.Retries >= 0 ? declared.Retries : null);
+    }
+
+    // "0", or a whole number with ms, s or min, as the build reads it; the build refuses anything else.
+    private static TimeSpan? ParseLockTimeout(string text) {
+        if (text == "0") return TimeSpan.Zero;
+
+        var (unit, factor) = text.EndsWith("ms", StringComparison.Ordinal) ? ("ms", 1L)
+            : text.EndsWith("min", StringComparison.Ordinal) ? ("min", 60_000L)
+            : text.EndsWith('s') ? ("s", 1_000L)
+            : (null, 0L);
+        if (unit is null
+            || !long.TryParse(text.AsSpan(0, text.Length - unit.Length), NumberStyles.None, CultureInfo.InvariantCulture,
+                out var number))
+            return null;
+
+        return TimeSpan.FromMilliseconds(number * factor);
+    }
+}

@@ -94,6 +94,21 @@ internal sealed class SqlJobRun : IJobCompletion, IJobRunStore, IDisposable {
     }
 
     /// <summary>Ends the run's reporting, and answers the report the end of the attempt writes.</summary>
+    /// <inheritdoc />
+    public async ValueTask<bool> HoldAsync(CancellationToken ct) {
+        // A share lock on PostgreSQL: a takeover, which updates the row, waits until the transaction ended, and finds the
+        // attempt changed only after what it wrote committed. SQLite has one writer, which the transaction is by its write.
+        var hold = _provider == StoreProvider.PostgreSql ? SqlStatement.Verbatim(" FOR SHARE") : SqlStatement.Empty;
+        var held = await _session.QueryValueOrDefaultAsync<int?>(
+                $"""
+                 SELECT 1 FROM {_tables.Jobs}
+                 WHERE id = {_jobId} AND worker_id = {_workerId} AND attempt = {_attempt} AND state = {JobStates.Running}{hold}
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        return held is not null;
+    }
+
     public JobProgressValue? CloseProgress() {
         return _progress.Close();
     }

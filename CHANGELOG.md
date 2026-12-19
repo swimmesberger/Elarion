@@ -9,6 +9,15 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Workflows: a process of several commands as one method** (`Elarion.Workflows`, `Elarion.Abstractions`,
+  `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0241, spec 0083, first part). `[Workflow("stacks.safeDeploy")]` on
+  a class that implements `IWorkflow<TInput>` declares a workflow; its `RunAsync` sends handlers as named steps with
+  `run.StepAsync(name, request)`, and each step's answer is recorded once, so a run goes on after a crash from what it
+  has done. `IWorkflows.StartAsync<TWorkflow, TInput>(input, key)` starts a run in the caller's unit of work, and a
+  second start with the same key answers the open run. A run is a durable job, with its retries, tenant and
+  retention; a transactional step commits its record with its writes. `host.Jobs.RunDueAsync()` advances runs in a
+  test and fails it when the method no longer replays its record. Build errors `ELWF001` to `ELWF003`. Waiting,
+  undo, stalled runs, the remaining build checks, operating and the published page follow.
 - **Client events per tenant** (`Elarion.Abstractions`, `Elarion.ClientEvents`, `Elarion.ClientEvents.PostgreSql`,
   `Elarion.Generators`, ADR-0240, spec 0085). `[PerTenant]` on an `IClientEvent` contract (or `PerTenant()` on the
   topic options) cuts its topic per tenant: a subscriber receives what was published for its tenant
