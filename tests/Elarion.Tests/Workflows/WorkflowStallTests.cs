@@ -89,7 +89,9 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
 
         run.StallReason.Should().Contain("'backup'").And.Contain("cannot be read");
         run.Error.Should().BeNull();
-        (await v1.GetAsync(start.RunId)).DueAt.Should().Be(JobStatements.NotDue);
+        // The stall is written behind the hold; the worker's end of the advance writes the wait a moment later.
+        (await WaitForJobAsync(v1, start.RunId, static job => job.State == JobState.Waiting && job.DueAt == JobStatements.NotDue))
+            .DueAt.Should().Be(JobStatements.NotDue);
         Steps.CallsOf(tag + "-undo").Should().BeEmpty();
     }
 
@@ -338,6 +340,8 @@ public abstract class WorkflowStallTests(IJobStoreFixture fixture) : JobStoreTes
         // The run's next advance, on the node of the new build; a signal or a retry would make it due as well.
         await DueNowAsync(v1, start.RunId);
         await WaitForRunAsync(v2, start.RunId, static r => r.State == WorkflowRunState.Stalled);
+        // The stall is written behind the hold; the worker's end of the advance writes the wait a moment later.
+        await WaitForJobAsync(v2, start.RunId, static job => job.State == JobState.Waiting && job.DueAt == JobStatements.NotDue);
         return (v1, v2, start.RunId);
     }
 

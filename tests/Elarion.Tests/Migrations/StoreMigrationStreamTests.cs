@@ -133,7 +133,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
                 .Should().Be(1, table);
         (await ScalarAsync<string>(connectionString,
                 "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_catalog_jobs_schema_history"))
-            .Should().Be("1,2,3,4");
+            .Should().Be("1,2,3,4,5");
         // Spec 0082: the progress and the saved state of a job, on the jobs of both kinds of store.
         foreach (var table in new[] { "elarion_jobs", "elarion_catalog_jobs" })
             (await ScalarAsync<long>(connectionString,
