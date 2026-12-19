@@ -2,6 +2,7 @@
 
 ## 2026-12-19
 
+* **Update**: [the design of durable work](durable-work.md) links spec 0084, the queue chosen at enqueue and a priority among queues, beside the operating slice; the spec is approved
 * **Update**: [Durable work](durable-work.md), section 8, gets a closing slice: examples that show when to use a job, a schedule, a node timer, a workflow and a durable object, as one story in the Billing sample, with the guide linking to the sample's code
 * **Decision**: accepted [ADR-0231](decisions/0231-a-durable-object-is-a-class-whose-calls-are-transactions.md) (durable objects, not built yet), [ADR-0239](decisions/0239-a-handler-can-be-audited-without-requiring-a-trail.md) (audit without a required trail) and, as the direction, [ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md): its point 10 still says what building it needs, a cheaper claim and the comparison like for like
 * **Update**: new numbers after `main` took specs 0075 to 0081: operating jobs is [spec 0082](../specs/0082-operating-jobs.md) and workflows [spec 0083](../specs/0083-workflows.md), with every reference in the pages, the code and the tests
