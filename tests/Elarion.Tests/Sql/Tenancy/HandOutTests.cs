@@ -342,6 +342,38 @@ public abstract class HandOutTests : IAsyncDisposable {
     }
 
     [Fact]
+    public async Task Spec0084_FR005_AHandOut_PutsEveryTenantsJobIntoTheQueueItNames_AndRefusesOneTheJobDoesNotDeclare() {
+        var host = await HostAsync("t0", "t1");
+        var tag = Tag();
+        IReadOnlyList<TenantJob>? handedOut = null;
+        Exception? refused = null;
+        Script.On(tag, async call => {
+            var tenants = TenantJobsOf(call);
+            try {
+                await tenants.EnqueueInEachAsync(new TierJob(Tag()), new TenantJobsOptions { Queue = "ocr-premuim" },
+                    call.Token);
+            }
+            catch (ArgumentException ex) {
+                refused = ex;
+            }
+
+            handedOut = await tenants.EnqueueInEachAsync(new TierJob(Tag()),
+                new TenantJobsOptions { Queue = TierJob.Premium }, call.Token);
+            return Result.Success();
+        });
+
+        var job = await EnqueueAsync(host, null, new AcrossJob(tag));
+        await RunOwnAsync(host, job.Id, JobState.Succeeded);
+
+        refused!.Message.Should().Contain("'test.tier'").And.Contain("'ocr-premuim'").And.Contain("'ocr', 'ocr-premium'");
+        foreach (var tenant in new[] { "t0", "t1" }) {
+            (await TenantCountAsync(host, tenant, "test.tier")).Should().Be(1, "the refused hand-out gave no tenant a job");
+            (await InfoAsync(host, tenant, handedOut!.Single(t => t.TenantId == tenant).Job.Id))!.Queue
+                .Should().Be(TierJob.Premium);
+        }
+    }
+
+    [Fact]
     public async Task Spec0070_FR013_OutsideAJob_TheHandOutThrows_SayingWhy() {
         var host = await HostAsync("t0");
 
@@ -526,6 +558,7 @@ public abstract class HandOutTests : IAsyncDisposable {
             services.AddLogging();
             JobStoreRegistration.Add(services, StoreHost.Sql, Script);
             TestJobs.AddAcross(services);
+            TestJobs.AddTiers(services);
             HandOutJobs.Add(services);
             // The hand-out compares commands by the canonical options' metadata, as the generated descriptors have it.
             services.ConfigureElarionJson(static options => {

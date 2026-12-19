@@ -86,6 +86,7 @@ database. The worker reads the section again at every claim, so a changed limit 
 | `Elarion:Jobs:ShutdownGrace` | `00:00:10` | How long a shutdown waits for the running jobs before it cancels their tokens. |
 | `Elarion:Jobs:Queues:{name}:PerNode` | none | How many jobs of the queue one node runs at once. `0` keeps the node out of the queue. |
 | `Elarion:Jobs:Queues:{name}:AcrossNodes` | none | How many jobs of the queue run at once across all nodes. |
+| `Elarion:Jobs:Queues:{name}:Priority` | `0` | The queue's [priority](/docs/capabilities/jobs#a-priority-among-queues), a whole number that may be negative: a node offers its free places to the highest first. Read at every claim. |
 
 Time spans are written as `TimeSpan` text and must be positive; counts are positive integers. A value that cannot be
 read stops the host and names the key. To set the options in code, call `AddElarionJobs(configuration, options => …)`

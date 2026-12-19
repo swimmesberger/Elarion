@@ -117,8 +117,7 @@ internal sealed class JobWorker : BackgroundService {
         _countWaiting = Repeated(CountWaitingAsync, "The count of waiting jobs", () => _waitingMissed = true);
         _known = catalog.All.SelectMany(static job => job.Aliases.Prepend(job.Name)).Distinct(StringComparer.Ordinal)
             .ToArray();
-        _queues = catalog.All.Select(static job => job.Queue).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
-            .ToArray();
+        _queues = DeclaredQueues.All(catalog.All);
         _knownSet = new HashSet<string>(_known, StringComparer.Ordinal);
         _knows = _knownSet.Contains;
         _main = new JobStoreKind(catalog.All, storeLoop is null ? null : false);
@@ -195,6 +194,14 @@ internal sealed class JobWorker : BackgroundService {
         _wakeUp.SignalStore(store);
     }
 
+    /// <summary>
+    /// One poll of every store, as the loop makes it, on a worker whose loop does not run: for the tests that look at what
+    /// one claim starts and how many statements it sends (spec 0084). The jobs it claims run as in the loop.
+    /// </summary>
+    internal Task PollOnceAsync(CancellationToken ct) {
+        return PollStoresAsync(null, ct);
+    }
+
     /// <summary>The node listens for hints from now on: the worker looks into every store once.</summary>
     internal void BeganListening() {
         Interlocked.Increment(ref _listenings);
@@ -214,7 +221,24 @@ internal sealed class JobWorker : BackgroundService {
         // Spec 0069, FR-005: a schedule whose configured value the build would have rejected stops the start.
         _schedules.Validate();
         RefuseWithoutOwnTables();
+        WarnUndeclaredPriorities();
         return base.StartAsync(cancellationToken);
+    }
+
+    // Spec 0084: a priority of a queue no job of the build declares orders nothing, which a misspelt name in the
+    // configuration would leave unnoticed. A limit of such a queue is left alone, as before priorities.
+    private void WarnUndeclaredPriorities() {
+        var undeclared = _options.CurrentValue.Queues
+            .Where(queue => queue.Value.Priority != 0 && Array.BinarySearch(_queues, queue.Key, StringComparer.Ordinal) < 0)
+            .Select(static queue => $"'{queue.Key}'")
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        if (undeclared.Count == 0) return;
+
+        _logger.LogWarning(
+            "The configuration gives the queues {Queues} a priority (Elarion:Jobs:Queues:{{name}}:Priority), but no job of "
+            + "this application declares them, so it orders nothing. The declared queues are {Declared}.",
+            string.Join(", ", undeclared), string.Join(", ", _queues.Select(static queue => $"'{queue}'")));
     }
 
     /// <summary>
@@ -618,11 +642,11 @@ internal sealed class JobWorker : BackgroundService {
         var running = _runs.Values.ToList();
         var total = Math.Max(0, options.MaxConcurrentJobs - running.Count);
         var offset = Interlocked.Increment(ref _queueOffset);
-        var queues = kind.Queues;
+        // Spec 0084: the queues in the order of their priorities, read at every claim as the limits are; the claim offers
+        // each the places the queues before it did not take, so a queue below gets only what those above left.
+        var queues = Ordered(kind.Queues, options.Queues, offset);
         var rooms = new List<(string Queue, int Room)>(queues.Length);
-        for (var index = 0; index < queues.Length; index++) {
-            // A different queue first in every poll, so no queue waits behind another's room.
-            var queue = queues[(index + offset) % queues.Length];
+        foreach (var queue in queues) {
             var perNode = options.Queues.TryGetValue(queue, out var limits) && limits.PerNode is { } limit
                 ? limit
                 : int.MaxValue;
@@ -688,6 +712,46 @@ internal sealed class JobWorker : BackgroundService {
         foreach (var job in result.Claimed) Start(store, job);
 
         await WarnUnknownAsync(store, kind, now, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The order in which a poll offers its places to <paramref name="queues"/> (spec 0084, FR-010 to FR-012, FR-015): by
+    /// priority, highest first; inside each priority a different queue first in every poll, rotated by
+    /// <paramref name="offset"/>, so no queue waits behind another of its priority. Where no queue has a priority other
+    /// than 0 that is the rotation over all queues, as before priorities.
+    /// </summary>
+    /// <param name="queues">The queues of the store, in ordinal order.</param>
+    /// <param name="options">The configured queues, by name.</param>
+    /// <param name="offset">The poll's number.</param>
+    internal static string[] Ordered(string[] queues, IReadOnlyDictionary<string, JobQueueOptions> options, int offset) {
+        var ordered = new string[queues.Length];
+        if (queues.Length == 0) return ordered;
+
+        var priorities = new int[queues.Length];
+        var distinct = false;
+        for (var index = 0; index < queues.Length; index++) {
+            priorities[index] = options.TryGetValue(queues[index], out var queue) ? queue.Priority : 0;
+            distinct |= priorities[index] != priorities[0];
+        }
+
+        if (!distinct) {
+            Rotate(queues, ordered, 0, offset);
+            return ordered;
+        }
+
+        var next = 0;
+        foreach (var priority in priorities.Distinct().OrderDescending()) {
+            var group = queues.Where((_, index) => priorities[index] == priority).ToArray();
+            Rotate(group, ordered, next, offset);
+            next += group.Length;
+        }
+
+        return ordered;
+
+        static void Rotate(string[] group, string[] into, int at, int offset) {
+            for (var index = 0; index < group.Length; index++)
+                into[at + index] = group[(int)((uint)(index + offset) % (uint)group.Length)];
+        }
     }
 
     // The schedules whose time is due, decided on this node's copy of the rows and, when one is, on the rows as they are

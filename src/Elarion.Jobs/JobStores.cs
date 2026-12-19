@@ -170,8 +170,7 @@ internal sealed class JobStoreKind {
         _own = own;
         Jobs = [.. jobs.Where(Holds)];
         Known = Jobs.SelectMany(static job => job.Aliases.Prepend(job.Name)).Distinct(StringComparer.Ordinal).ToArray();
-        Queues = Jobs.Select(static job => job.Queue).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
-            .ToArray();
+        Queues = DeclaredQueues.All(Jobs);
         Tables = own == true ? JobTables.Own : JobTables.Default;
     }
 
@@ -181,7 +180,7 @@ internal sealed class JobStoreKind {
     /// <summary>Their names and former names.</summary>
     public string[] Known { get; }
 
-    /// <summary>Their queues, in order.</summary>
+    /// <summary>Every queue they declare (spec 0084, FR-008), in ordinal order.</summary>
     public string[] Queues { get; }
 
     /// <summary>The store's tables.</summary>

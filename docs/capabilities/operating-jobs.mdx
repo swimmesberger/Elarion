@@ -134,6 +134,7 @@ that is paused:
 | `waiting`, `running` | The jobs that wait in it, due or not, and the jobs that run now on any node. |
 | `oldestOverdueAt` | The due time of the oldest waiting job whose due time has passed; empty when none is due. It says how long the queue's work has waited for a place. |
 | `perNode`, `acrossNodes` | The [limits](/docs/capabilities/jobs#queues-and-limits) as the answering node is configured; empty for none. |
+| `priority` | The queue's [priority](/docs/capabilities/jobs#a-priority-among-queues) as the answering node is configured; `0` for none. |
 | `pausedAt`, `pauseNote` | Since when the queue is paused and why; empty when it is not paused. |
 
 A queue's limits stay configuration. No operation changes them.

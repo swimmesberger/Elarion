@@ -10,7 +10,7 @@ namespace Elarion.Jobs;
 
 /// <summary>
 /// The queues of the store the caller works on (spec 0082, FR-013 to FR-015): each with its waiting and running jobs, its
-/// oldest overdue job, its limits and its pause; and the pause and the resume of a queue. The store is the one
+/// oldest overdue job, its limits, its priority and its pause; and the pause and the resume of a queue. The store is the one
 /// <see cref="IJobs"/> works on for the caller (<see cref="JobStores.OpenForCaller"/>).
 /// </summary>
 /// <remarks>
@@ -47,7 +47,7 @@ internal sealed class JobQueues(
     public bool CrossesTenants => JobStores.CrossesTenants(services);
 
     /// <summary>
-    /// Every queue a job of the build kept in the caller's store names, a waiting or running job of the store is in, or a
+    /// Every queue a job of the build kept in the caller's store declares, a waiting or running job of the store is in, or a
     /// pause of the store names, by name; with <paramref name="only"/> that queue alone, known or not.
     /// </summary>
     public async Task<IReadOnlyList<QueueInfo>> ListAsync(string? only, CancellationToken ct) {
@@ -67,6 +67,7 @@ internal sealed class JobQueues(
                 OldestOverdueAt = queue.Count.OldestOverdue,
                 PerNode = limit?.PerNode,
                 AcrossNodes = limit?.AcrossNodes,
+                Priority = limit?.Priority ?? 0,
                 PausedAt = queue.Pause?.PausedOnUtc,
                 PauseNote = queue.Pause?.PauseNote
             });
@@ -77,7 +78,7 @@ internal sealed class JobQueues(
 
     /// <summary>
     /// The queues of <paramref name="store"/> by name, each with its counts and its pause: every queue a job of the build
-    /// kept in that kind of store names, a counted job is in, or a pause names; with <paramref name="only"/> that queue
+    /// kept in that kind of store declares (spec 0084, FR-008), a counted job is in, or a pause names; with <paramref name="only"/> that queue
     /// alone. The list of the queue operations and <c>jobs status</c> read them alike (spec 0082, FR-013, FR-017).
     /// </summary>
     /// <param name="store">The store.</param>
@@ -123,7 +124,7 @@ internal sealed class JobQueues(
             var apart = services.GetService(typeof(IStoreLoop)) is not null;
             foreach (var job in catalog.All)
                 if (JobStores.BelongsIn(job, ownStore, apart))
-                    names.Add(job.Queue);
+                    names.UnionWith(DeclaredQueues.Of(job));
             foreach (var count in counts) names.Add(count.Queue);
             foreach (var pause in pauses) names.Add(pause.Queue);
         }
@@ -223,4 +224,38 @@ internal sealed partial record QueuePause {
     public required DateTimeOffset PausedOnUtc { get; init; }
 
     public string? PauseNote { get; init; }
+}
+
+/// <summary>
+/// The queues a job declares (spec 0084): its <see cref="JobDescriptor.Queue"/> and its
+/// <see cref="JobDescriptor.OtherQueues"/>. A node serves every queue a job of its build declares.
+/// </summary>
+internal static class DeclaredQueues {
+    /// <summary>The queues <paramref name="job"/> may wait in, its default first.</summary>
+    public static IEnumerable<string> Of(JobDescriptor job) {
+        return job.OtherQueues.Count == 0 ? [job.Queue] : job.OtherQueues.Prepend(job.Queue);
+    }
+
+    /// <summary>Every queue the jobs of <paramref name="jobs"/> declare, once each, in ordinal order.</summary>
+    public static string[] All(IEnumerable<JobDescriptor> jobs) {
+        return jobs.SelectMany(Of).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+    }
+
+    /// <summary>
+    /// The queue an enqueue of <paramref name="job"/> writes: <paramref name="chosen"/> when the job declares it, the job's
+    /// default without one (FR-002, FR-003).
+    /// </summary>
+    /// <exception cref="ArgumentException">The job does not declare <paramref name="chosen"/>.</exception>
+    public static string Choose(JobDescriptor job, string? chosen, string parameter) {
+        if (chosen is null || string.Equals(chosen, job.Queue, StringComparison.Ordinal)) return job.Queue;
+
+        foreach (var other in job.OtherQueues)
+            if (string.Equals(chosen, other, StringComparison.Ordinal))
+                return other;
+
+        throw new ArgumentException(
+            $"The job '{job.Name}' cannot wait in the queue '{chosen}': it declares the queues "
+            + $"{string.Join(", ", Of(job).Select(static queue => $"'{queue}'"))}. Name one of them in JobOptions.Queue, or "
+            + "list the queue in the OtherQueues of its [Job].", parameter);
+    }
 }

@@ -38,6 +38,33 @@ the durable work, after `jobs status` of [plan 0082](0082-operating-jobs.plan.md
    command: the newer request wins under the first two, the waiting job under the third.
 8. **No operation changes a priority.** It stays configuration, as the limits do (plan 0082, choice 6).
 
+## Decided while building
+
+- **An undeclared queue throws `ArgumentException`,** as the other refusals of options do, before the store opens and
+  before a once-key row is written. *Rejected:* an exception type of its own.
+- **The build reports a constant undeclared queue** (`ELJOB013`, FR-004) in the analyzer that already looks at every
+  enqueue. It judges only an inline `new JobOptions { Queue = <constant> }`; options held in a variable and a queue
+  computed at run time are left to the enqueue's own refusal.
+- **A priority is any whole number,** negative ones included, so a queue can be put below those that set none.
+- **How "the queue above had no work" is known:** the claim walks the queues in the node's order and offers each the
+  places the ones before did not claim. No statement asks first.
+- **A hint wakes a poll of the whole store,** as before, which walks the queues in their order. A hint for a low queue
+  therefore cannot start its job ahead of a higher queue's due work.
+- **The worker warns at start about a priority for a queue no job declares.** A limit for such a queue stays silent,
+  as before.
+- **`jobs status` shows no priority.** The command may run with another configuration than the nodes, and it shows no
+  limits either. `jobs.queues.list` answers the priority of the node that answers.
+- **A hand-out to every tenant names its queue in `TenantJobsOptions.Queue`,** checked before any tenant gets a job.
+  The queue is not part of the hand-out's once-key.
+- **A schedule's job waits in the job's own queue.**
+
+Known edges, both older than this change:
+
+- The claim reads a bounded number of candidates per queue and starts one job per key. A higher queue whose due jobs
+  all share one key claims fewer jobs than it has room for, and a lower queue gets places in that poll.
+- FR-015 holds as a bound: one read per queue with room, one update when jobs were found, one count for a queue with
+  a limit across nodes. In a single poll the order can make the count of statements differ by one either way.
+
 ## What changes
 
 | Part | Where |
@@ -65,7 +92,6 @@ No table, column, index or migration: `elarion_jobs.queue` exists.
 - **A store per tenant.** A priority holds inside each store. The order in which a node visits the tenants' stores is
   the store loop's and knows no tier, so a premium tenant with a store of its own gains nothing from this change. If an
   application needs that, the store loop needs an order, which is a change to tenancy and a spec of its own.
-- **Whether `jobs status` shows the priority.** It reuses the queue list, so it likely costs a column.
 - **A job whose queue was renamed in the attribute.** Its stored jobs keep the old queue, which no job of the build
   declares then, so they never start. This is older than this change; `OtherQueues` gives the way out (keep the old
   name there until the queue is empty), and `jobs status` should name such jobs.

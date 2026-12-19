@@ -157,6 +157,28 @@ public sealed class JobWakeUpTests(PostgreSqlJobStoreFixture fixture)
     }
 
     [Fact]
+    public async Task Spec0084_FR008_AJobOfAQueueOnlyOtherQueuesDeclares_OnANodeWithoutAPlaceForIt_WakesAnotherNode() {
+        var web = await HostAsync(configure: static services => {
+            TestJobs.AddTiers(services);
+            services.Configure<JobsOptions>(static o => o.Queues[TierJob.Premium] = new JobQueueOptions { PerNode = 0 });
+        });
+        await web.StartWorkerAsync();
+        var other = await RunningPeerAsync(web, static services => {
+            TestJobs.AddTiers(services);
+            SlowPolling(services);
+        });
+        await ListeningAsync(other);
+        await using var wire = await WireAsync(web);
+
+        var job = await web.EnqueueAsync(new TierJob(Tag()), new JobOptions { Queue = TierJob.Premium });
+        await other.WaitForStateAsync(job.Id, JobState.Succeeded, Soon);
+
+        Sent(web).Should().Be(1);
+        other.Worker.HintsTaken.Should().BeGreaterThanOrEqualTo(1);
+        (await wire.NextAsync()).Should().Be((JobHints.Channel, "/" + TierJob.Premium));
+    }
+
+    [Fact]
     public async Task Spec0073_FR011_AHintThatIsLost_BecauseTheListenerIsCutOff_CostsAPollingInterval() {
         var web = await HostAsync();
         // A worker that polls every second and, once cut off, stays deaf for a minute.

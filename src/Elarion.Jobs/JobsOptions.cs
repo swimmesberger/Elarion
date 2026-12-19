@@ -76,6 +76,7 @@ public sealed class JobsOptions {
             var limits = Queues.TryGetValue(queue.Key, out var existing) ? existing : new JobQueueOptions();
             limits.PerNode = ReadOptionalInt(queue, nameof(JobQueueOptions.PerNode)) ?? limits.PerNode;
             limits.AcrossNodes = ReadOptionalInt(queue, nameof(JobQueueOptions.AcrossNodes)) ?? limits.AcrossNodes;
+            limits.Priority = ReadPriority(queue) ?? limits.Priority;
             Queues[queue.Key] = limits;
         }
     }
@@ -102,6 +103,18 @@ public sealed class JobsOptions {
             : throw new InvalidOperationException($"The configuration value '{key}' of '{SectionName}' must be a positive integer.");
     }
 
+    // Spec 0084, FR-009: any whole number, a negative one puts a queue below those that set none.
+    private static int? ReadPriority(IConfigurationSection queue) {
+        var value = queue[nameof(JobQueueOptions.Priority)];
+        if (string.IsNullOrWhiteSpace(value)) return null;
+
+        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : throw new InvalidOperationException(
+                $"The configuration value '{SectionName}:{nameof(Queues)}:{queue.Key}:{nameof(JobQueueOptions.Priority)}' "
+                + "must be a whole number.");
+    }
+
     private static TimeSpan ReadSpan(IConfiguration section, string key, TimeSpan fallback) {
         var value = section[key];
         if (string.IsNullOrWhiteSpace(value)) return fallback;
@@ -113,13 +126,43 @@ public sealed class JobsOptions {
     }
 }
 
-/// <summary>The limits of one queue.</summary>
+/// <summary>The limits and the priority of one queue.</summary>
+/// <example>
+/// <code>
+/// "Queues": {
+///   "ocr-premium": { "Priority": 10, "PerNode": 3 },
+///   "ocr": {}
+/// }
+/// </code>
+/// </example>
 public sealed class JobQueueOptions {
     /// <summary>How many of the queue's jobs one node runs at once; <see langword="null"/> for no limit of its own.</summary>
     public int? PerNode { get; set; }
 
     /// <summary>How many of the queue's jobs run at once across all nodes; <see langword="null"/> for no limit.</summary>
     public int? AcrossNodes { get; set; }
+
+    /// <summary>
+    /// The queue's priority among the queues of the node (spec 0084): a whole number, 0 unless set; a higher one is served
+    /// first. The worker reads it at every claim, as it reads the limits, so a change applies without a restart.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A node offers its free places to its queues in the order of their priorities, highest first, and a queue gets a
+    /// place only when every queue above it has no due job the node may start: none waits, they are paused, or their
+    /// limits stop them. Queues of one priority take turns, as all queues do on a host that sets none. A running job is
+    /// never stopped or delayed for a job of a higher queue, and inside a queue the jobs start in the order of their due
+    /// times.
+    /// </para>
+    /// <para>
+    /// The order is strict: under a steady load in a higher queue a lower one waits for as long as that load lasts, and
+    /// <c>jobs.queues.list</c> shows how long by its oldest overdue job. To keep a share for the lower queue, give the
+    /// higher one a <see cref="PerNode"/> limit below the node's places (<see cref="JobsOptions.MaxConcurrentJobs"/>): the
+    /// places it may not take go to the queues below. A priority holds per node and, under a store per tenant, inside each
+    /// store; the order in which a node visits the stores is not changed by it.
+    /// </para>
+    /// </remarks>
+    public int Priority { get; set; }
 }
 
 /// <summary>The reload token of the configuration section, so the options monitor reads a changed limit.</summary>

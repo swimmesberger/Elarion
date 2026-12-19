@@ -487,6 +487,20 @@ public sealed record ThirdScheduledJob(string Tag) : ITestJob {
     }
 }
 
+/// <summary>
+/// A job of two tiers (spec 0084): it waits in <c>ocr</c> unless its enqueue names <c>ocr-premium</c>; registered by
+/// <see cref="TestJobs.AddTiers"/> only, so the queue lists of the other suites stay as they are.
+/// </summary>
+public sealed record TierJob(string Tag) : ITestJob {
+    public const string Queue = "ocr";
+    public const string Premium = "ocr-premium";
+}
+
+/// <summary>A job of a third queue beside the tiers, of the same priority as one of them in the tests of the order.</summary>
+public sealed record BatchJob(string Tag) : ITestJob {
+    public const string Queue = "batch";
+}
+
 /// <summary>A job of the whole application (spec 0070): <c>[AcrossTenants]</c> on a <c>[NoTransaction]</c> handler.</summary>
 public sealed record AcrossJob(string Tag) : ITestJob;
 
@@ -534,6 +548,8 @@ public sealed record AcrossScheduledJob(string Tag) : ITestJob {
 [JsonSerializable(typeof(ScheduledJob))]
 [JsonSerializable(typeof(OtherScheduledJob))]
 [JsonSerializable(typeof(ThirdScheduledJob))]
+[JsonSerializable(typeof(TierJob))]
+[JsonSerializable(typeof(BatchJob))]
 [JsonSerializable(typeof(AcrossJob))]
 [JsonSerializable(typeof(AcrossKeyedJob))]
 [JsonSerializable(typeof(AcrossKeepJob))]
@@ -629,6 +645,20 @@ internal static class TestJobs {
             KeyScope = "numbered",
             KeyValueType = typeof(long)
         }, isolation: deferred);
+    }
+
+    /// <summary>
+    /// The jobs of the tiers (spec 0084): <see cref="TierJob"/>, which declares <c>ocr</c> and <c>ocr-premium</c>, and
+    /// <see cref="BatchJob"/> in <c>batch</c>. Neither runs in a transaction, so a run held at a gate sends no statement,
+    /// and both retry quickly.
+    /// </summary>
+    public static void AddTiers(IServiceCollection services) {
+        Add<TierJob>(services, "test.tier", static d => d with {
+            Queue = TierJob.Queue, OtherQueues = [TierJob.Premium], RetryPolicy = JobStoreRegistration.QuickRetry
+        }, transactional: false);
+        Add<BatchJob>(services, "test.batch", static d => d with {
+            Queue = BatchJob.Queue, RetryPolicy = JobStoreRegistration.QuickRetry
+        }, transactional: false);
     }
 
     /// <summary>

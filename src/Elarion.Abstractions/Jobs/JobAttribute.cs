@@ -65,6 +65,36 @@ public sealed class JobAttribute : Attribute {
     public string Queue { get; init; } = DefaultQueue;
 
     /// <summary>
+    /// Further queues a job of this handler may wait in, beside <see cref="Queue"/>: an enqueue names one of them in
+    /// <see cref="JobOptions.Queue"/>, and one that names none waits in <see cref="Queue"/>. Every node of the build serves
+    /// these queues like any other, with their limits, their pause and their priority, so one job type and one handler
+    /// serve work of several tiers, such as a paying customer's ahead of a free one's.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A queue's priority (<c>Elarion:Jobs:Queues:{name}:Priority</c>) puts it ahead of the queues below: a node offers
+    /// its free places to the higher queue first, and a queue below gets a place only when the queues above have no due
+    /// job they may start. Under a steady load in the higher queue the lower one waits for as long as that load lasts. A
+    /// <c>PerNode</c> limit on the higher queue below the node's places keeps the remaining places for the queues below.
+    /// </para>
+    /// <para>
+    /// Every name follows the rules of <see cref="Queue"/> (<c>ELJOB001</c>). An enqueue that names a queue the job does
+    /// not declare is refused before anything is stored, and the build reports one whose queue is a constant
+    /// (<c>ELJOB013</c>). Keep a queue listed for as long as jobs of it can wait: a stored job whose queue no job of the
+    /// build declares never starts.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// [Job("documents.ocr", Queue = "ocr", OtherQueues = ["ocr-premium"])]
+    /// public sealed class OcrDocument(…) : IHandler&lt;OcrDocument.Command, Result&lt;Unit&gt;&gt; { … }
+    ///
+    /// await jobs.EnqueueAsync(command, new JobOptions { Queue = customer.IsPremium ? "ocr-premium" : "ocr" }, ct);
+    /// </code>
+    /// </example>
+    public string[] OtherQueues { get; init; } = [];
+
+    /// <summary>
     /// The name of a <c>[ResiliencePolicy]</c> whose attempts, delays and timeout the job's retries follow. Without one a
     /// job gets ten attempts, ten seconds apart at first, doubling up to an hour, randomized.
     /// </summary>

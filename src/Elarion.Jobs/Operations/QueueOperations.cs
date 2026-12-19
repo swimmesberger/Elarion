@@ -11,13 +11,15 @@ public sealed record ListQueues : IQuery;
 
 /// <summary>The queues of the store, by name.</summary>
 public sealed record QueueList {
-    /// <summary>Each queue with its waiting and running jobs, its oldest overdue job, its limits and its pause.</summary>
+    /// <summary>Each queue with its waiting and running jobs, its oldest overdue job, its limits, its priority and its pause.</summary>
     public required IReadOnlyList<QueueInfo> Queues { get; init; }
 }
 
 /// <summary>One queue as <c>jobs.queues.list</c> answers it.</summary>
 public sealed record QueueInfo {
-    /// <summary>The queue's name, as a job names it (<see cref="JobAttribute.Queue"/>).</summary>
+    /// <summary>
+    /// The queue's name, as a job declares it (<see cref="JobAttribute.Queue"/>, <see cref="JobAttribute.OtherQueues"/>).
+    /// </summary>
     public required string Name { get; init; }
 
     /// <summary>The jobs that wait in the queue, due or not: the caller's, in a tenant.</summary>
@@ -44,6 +46,12 @@ public sealed record QueueInfo {
     /// </summary>
     public int? AcrossNodes { get; init; }
 
+    /// <summary>
+    /// The queue's priority, as the answering node is configured (<c>Elarion:Jobs:Queues:{name}:Priority</c>, spec 0084):
+    /// a node serves a queue of a higher priority first, and the queues below get the places that remain. 0 unless set.
+    /// </summary>
+    public int Priority { get; init; }
+
     /// <summary>When an operator paused the queue; <see langword="null"/> when it is not paused.</summary>
     public DateTimeOffset? PausedAt { get; init; }
 
@@ -54,10 +62,10 @@ public sealed record QueueInfo {
 /// <summary>
 /// Lists the queues of the store the caller works on: every queue a job of the application names, a stored job waits or
 /// runs in, or a pause names, by name, each with its waiting and running jobs, the due time of its oldest overdue job, its
-/// limits and its pause. In a tenant the counts are that tenant's jobs; a pause is the store's.
+/// limits, its priority and its pause. In a tenant the counts are that tenant's jobs; a pause is the store's.
 /// </summary>
 [Handler(JobsModule.ListQueues, Transports = JobsModule.Transports)]
-[Description("Lists the job queues with their waiting and running jobs, the due time of the oldest overdue job, their limits and their pause.")]
+[Description("Lists the job queues with their waiting and running jobs, the due time of the oldest overdue job, their limits, their priority and their pause.")]
 internal sealed class ListQueuesHandler(JobQueues queues) : IHandler<ListQueues, Result<QueueList>> {
     /// <inheritdoc />
     public async ValueTask<Result<QueueList>> HandleAsync(ListQueues query, CancellationToken ct) {

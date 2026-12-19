@@ -80,6 +80,7 @@ The name is a stored contract, because the store keeps it with every job. To ren
 | `Name` | required | The stable name: segments of letters, digits, `_` and `-`, each starting with a letter, separated by dots; at most 128 characters. |
 | `Aliases` | none | The names the job had before. A job stored under one of them runs with this handler. |
 | `Queue` | `"default"` | The queue the job waits in. See [Queues and limits](#queues-and-limits). |
+| `OtherQueues` | none | Further queues a job of this handler may wait in, when the enqueue names one. See [Choosing the queue at enqueue](#choosing-the-queue-at-enqueue). |
 | `Retry` | none | The name of a [`[ResiliencePolicy]`](/docs/capabilities/resilience) whose attempts, delays and timeout the retries follow. See [Failures and retries](#failures-and-retries). |
 | `WhenWaiting` | `Add` | What an enqueue does when a job of the same name and key already waits. See [One waiting job](#one-waiting-job). |
 | `OnInterrupted` | `Retry` | What happens to a run that a dead process or a shutdown cut off. See [Crashes and shutdown](#crashes-and-shutdown). |
@@ -281,8 +282,8 @@ public sealed class RecalculateTenant(ISqlSession sql) : IHandler<RecalculateTen
   `IEnumerable<T>`, `ICollection<T>` or `IReadOnlyCollection<T>` is refused, because it could hold either: declare a
   list or a set. A command that holds the current time is a new one in every attempt, so take the time from the
   command of the job that hands out.
-- **Options.** `TenantJobsOptions` sets how many tenants are enqueued at a time (four) and when the tenants' jobs are
-  due (`DueAt` or `Delay`).
+- **Options.** `TenantJobsOptions` sets how many tenants are enqueued at a time (four), when the tenants' jobs are
+  due (`DueAt` or `Delay`) and the queue they wait in (`Queue`, one of the queues the job declares).
 
 A job that loops over the tenants with `ITenantLoop` and changes their data repeats the work of the tenants it had
 done when it dies in the loop. The build warns about such a loop in a `[Job]` class (`ELTEN003`). The loop is still
@@ -410,6 +411,87 @@ is resumed, while enqueues are still accepted.
 
 A node that should only enqueue sets `Elarion:Jobs:RunWorker` to `false`. It still enqueues, follows, cancels and
 retries jobs.
+
+### Choosing the queue at enqueue
+
+An application reads scanned documents with OCR for customers of two tiers, and the documents of the premium tier
+must not wait behind those of the others. One job type serves both. The job declares the queues its jobs may wait in,
+and the enqueue names one:
+
+```csharp
+[Job("documents.ocr", Queue = "ocr", OtherQueues = ["ocr-premium"]), NoTransaction]
+public sealed class ReadDocument(/* … */) : IHandler<ReadDocument.Command> {
+    public sealed record Command(Guid DocumentId);
+    // …
+}
+```
+
+```csharp
+await jobs.EnqueueAsync(
+    new ReadDocument.Command(documentId),
+    new JobOptions { Queue = customer.IsPremium ? "ocr-premium" : null },   // null: the job's own queue, "ocr"
+    ct);
+```
+
+- **Only a declared queue.** An enqueue that names another queue throws an `ArgumentException` before anything is
+  stored; the message names the job, the queue and the queues the job declares. Where the queue is a constant in the
+  call, the build reports it (`ELJOB013`). A worker knows its queues from the jobs of its build, so a job in a queue
+  that nobody declares would never start.
+- **A declared queue is a queue like any other:** it has limits, an operator can pause it, and
+  [`jobs.queues.list`](/docs/capabilities/operating-jobs#pausing-a-queue) answers it.
+- **The job keeps its queue** through a retry, a takeover after a crash and a retry by an operator.
+- **A waiting job of the same key** takes the queue of the new enqueue under `WhenWaiting.Replace` and `Merge`, and
+  keeps its own under `Keep`. See [One waiting job](#one-waiting-job).
+- **A schedule's job** waits in the job's own queue. A [hand-out to every tenant](#handing-work-out-to-every-tenant)
+  names the queue in `TenantJobsOptions.Queue`.
+
+### A priority among queues
+
+Without a priority the queues of a node take turns. A priority puts one before another:
+
+```json
+{
+  "Elarion": {
+    "Jobs": {
+      "MaxConcurrentJobs": 8,
+      "Queues": {
+        "ocr-premium": { "Priority": 10, "PerNode": 6 },
+        "ocr": {}
+      }
+    }
+  }
+}
+```
+
+A node offers its free places to the queue of the highest priority first. A queue below gets the places that the
+queues above did not take, because they had no due work, were paused or had reached their limit. With the settings
+above:
+
+| What waits | Who runs |
+| --- | --- |
+| Premium documents only | Up to 6 at once; 2 places stay free for other queues |
+| Other documents only | All 8 places |
+| Both, more than fit | 6 premium and 2 others |
+
+- **The priority** is a whole number, `0` when none is set; a negative one puts a queue below those that set none.
+  Queues of the same priority take turns, as all queues do without priorities.
+- **The limit is the share of the others.** `PerNode` on the higher queue is what keeps places for the queues below.
+- **No job is stopped.** A running job of a lower queue finishes; the next free place goes to the higher queue.
+- **Inside a queue** the jobs start in the order of their due times, whatever their customer.
+- **It is configuration, read at every claim,** like the limits: a changed priority applies without a restart. The
+  worker warns at start about a priority for a queue that no job declares, which is usually a misspelt name.
+- **It costs the claim nothing:** the worker asks its queues in another order and sends no further statement.
+
+<Callout type="warn">
+  A queue below another can wait for as long as the one above has due work. With no `PerNode` limit on the higher
+  queue and a steady stream of its jobs, the lower queue starts nothing. Give the higher queue a limit below
+  `MaxConcurrentJobs`, or accept that the lower tier only runs when the higher one is idle.
+</Callout>
+
+There is no priority per job and no fair share between tenants: a job goes ahead by the queue it waits in. Under a
+[store per tenant](/docs/capabilities/multi-tenancy) a priority orders the queues inside each tenant's store, not the
+tenants among themselves. An application that needs weighted shares between many tenants needs a dedicated job
+engine.
 
 ### Waking other nodes
 

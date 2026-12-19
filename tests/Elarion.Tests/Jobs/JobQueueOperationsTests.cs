@@ -119,6 +119,50 @@ public abstract class JobQueueOperationsTests(IJobStoreFixture fixture) : JobSto
     }
 
     [Fact]
+    public async Task Spec0084_FR016_FR008_TheList_AnswersEachQueuesPriority_AndAQueueOnlyOtherQueuesDeclares() {
+        var host = await OperatorHostAsync(configure: static services => {
+            TestJobs.AddTiers(services);
+            services.Configure<JobsOptions>(static options => {
+                options.Queues[TierJob.Premium] = new JobQueueOptions { Priority = 10, PerNode = 3 };
+                options.Queues[BatchJob.Queue] = new JobQueueOptions { Priority = -2 };
+            });
+        });
+        await host.EnqueueAsync(new TierJob(Tag()), new JobOptions { Queue = TierJob.Premium });
+
+        var list = await OkAsync(await CallAsync<ListQueues, QueueList>(host, new ListQueues()));
+
+        var queues = list.Queues.ToDictionary(static queue => queue.Name);
+        queues.Keys.Should().Contain([TierJob.Queue, TierJob.Premium, BatchJob.Queue]);
+        queues[TierJob.Premium].Should().BeEquivalentTo(new QueueInfo {
+            Name = TierJob.Premium, Waiting = 1, Running = 0, OldestOverdueAt = queues[TierJob.Premium].OldestOverdueAt,
+            PerNode = 3, Priority = 10
+        });
+        queues[TierJob.Queue].Priority.Should().Be(0, "a queue without a priority of its own has 0");
+        queues[BatchJob.Queue].Priority.Should().Be(-2);
+    }
+
+    [Fact]
+    public async Task Spec0084_FR008_APausedTier_HoldsItsJobs_AndTheOtherTierGoesOn_AndTheOtherWayRound() {
+        var host = await OperatorHostAsync(running: true, configure: static services => {
+            TestJobs.AddTiers(services);
+            services.Configure<JobsOptions>(static options =>
+                options.Queues[TierJob.Premium] = new JobQueueOptions { Priority = 10 });
+        });
+
+        foreach (var (paused, going) in new[] { (TierJob.Premium, TierJob.Queue), (TierJob.Queue, TierJob.Premium) }) {
+            await OkAsync(await CallAsync<PauseQueue, QueueInfo>(host, new PauseQueue { Name = paused }));
+            var held = await host.EnqueueAsync(new TierJob(Tag()), new JobOptions { Queue = paused });
+            var goes = await host.EnqueueAsync(new TierJob(Tag()), new JobOptions { Queue = going });
+
+            await host.WaitForStateAsync(goes.Id, JobState.Succeeded);
+            await PollsAsync(host);
+            (await host.GetAsync(held.Id)).State.Should().Be(JobState.Waiting, Diagnostics());
+            await OkAsync(await CallAsync<ResumeQueue, QueueInfo>(host, new ResumeQueue { Name = paused }));
+            await host.WaitForStateAsync(held.Id, JobState.Succeeded);
+        }
+    }
+
+    [Fact]
     public async Task Spec0082_FR013_TheList_HoldsEachQueue_WithItsWaitingAndRunningJobs_ItsOldestOverdueJob_ItsLimitsAndItsPause() {
         var host = await OperatorHostAsync(configure: static services => services.Configure<JobsOptions>(static options =>
             options.Queues[Reports] = new JobQueueOptions { PerNode = 2, AcrossNodes = 3 }));

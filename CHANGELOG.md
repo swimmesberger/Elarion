@@ -142,6 +142,16 @@ minor releases may include breaking changes.
   member names** (`"state": "Failed"`), also in an application's own answers that carry them; a number is still read.
   See
   [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs).
+- **One job type for several tiers: the queue chosen at enqueue, and a priority among queues**
+  (`Elarion.Abstractions`, `Elarion.Jobs`, `Elarion.Sql.Tenancy`, `Elarion.Generators`, spec 0084).
+  `[Job(…, OtherQueues = ["ocr-premium"])]` declares further queues a job may wait in, and
+  `JobOptions.Queue` names one at the enqueue (`TenantJobsOptions.Queue` for a hand-out to every tenant). A queue the
+  job does not declare is refused before anything is stored, and by the build where it is a constant (`ELJOB013`).
+  `Elarion:Jobs:Queues:{name}:Priority` orders the queues of a node: the highest is offered the free places first, a
+  queue below gets what is left, and a `PerNode` limit on the higher queue keeps a share for the others. A queue below
+  can wait for as long as the one above has due work. A host that sets no priority behaves as before, and a claim
+  sends no further statement. `jobs.queues.list` answers each queue's priority. No migration. See
+  [A priority among queues](https://elarion.wimmesberger.dev/docs/capabilities/jobs#a-priority-among-queues).
 - **Long jobs report their progress and go on where they stopped** (`Elarion.Abstractions`, `Elarion.Jobs`,
   spec 0082). `IJobContext.ReportAsync(percent, text)` stores how far a running job is; every node answers it in
   `JobInfo.Progress`, and so do `jobs.get` and `jobs.list`. It writes at most once in two seconds however often it is

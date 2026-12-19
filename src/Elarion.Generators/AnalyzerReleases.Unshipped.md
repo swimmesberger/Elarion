@@ -214,5 +214,6 @@
  ELJOB010   | Elarion.Generators                 | Error    | A schedule's command cannot be created
  ELJOB011   | Elarion.Generators                 | Error    | [NodeTimer] cannot be used
  ELJOB012   | Elarion.Generators                 | Error    | A key does not name one waiting job
+ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a queue its job does not declare
  ELTEN002   | Elarion.Generators                 | Error    | [AcrossTenants] cannot be used
  ELTEN003   | Elarion.Generators                 | Warning  | A job loops over the tenants

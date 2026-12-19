@@ -54,7 +54,7 @@ public interface ITenantJobs {
     /// the call then throws and names it, and the next attempt of the job adds only what is missing.
     /// </summary>
     /// <param name="command">The command its <c>[Job]</c> handler runs in each tenant.</param>
-    /// <param name="options">How many tenants at a time, and when the tenants' jobs are due.</param>
+    /// <param name="options">How many tenants at a time, when the tenants' jobs are due, and the queue they wait in.</param>
     /// <param name="cancellationToken">Cancels the hand-out: no further tenant starts, and the call throws.</param>
     /// <typeparam name="TCommand">
     /// The command type, whose handler declares <see cref="JobAttribute"/> and is a job of a tenant, not one across
@@ -70,7 +70,10 @@ public interface ITenantJobs {
     /// The call runs outside a job across tenants; the command's job is itself one across tenants, or no composed handler
     /// with <c>[Job]</c> takes it; or the command holds a collection that is neither a list nor a set.
     /// </exception>
-    /// <exception cref="ArgumentException"><paramref name="options"/> name both a due time and a delay.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="options"/> name both a due time and a delay, or a queue the job does not declare; no tenant gets a
+    /// job.
+    /// </exception>
     Task<IReadOnlyList<TenantJob>> EnqueueInEachAsync<TCommand>(TCommand command, TenantJobsOptions? options = null,
         CancellationToken cancellationToken = default) where TCommand : class, ICommand;
 }
@@ -85,6 +88,13 @@ public sealed record TenantJobsOptions {
 
     /// <summary>How long from each tenant's enqueue, on the application's clock, before its job may start.</summary>
     public TimeSpan? Delay { get; init; }
+
+    /// <summary>
+    /// The queue each tenant's job waits in, one its job declares (<see cref="JobOptions.Queue"/>, spec 0084);
+    /// <see langword="null"/>, the default, is the job's <see cref="JobAttribute.Queue"/>. It is no part of the hand-out's
+    /// once-key: a tenant that got the command from an earlier attempt keeps its job where it is.
+    /// </summary>
+    public string? Queue { get; init; }
 }
 
 /// <summary>The job one tenant got from <see cref="ITenantJobs.EnqueueInEachAsync{TCommand}"/>.</summary>

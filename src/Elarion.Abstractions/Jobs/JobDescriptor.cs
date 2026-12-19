@@ -34,8 +34,14 @@ public sealed record JobDescriptor {
     /// <summary>The command the job runs; a class that implements <see cref="ICommand"/>.</summary>
     public required Type CommandType { get; init; }
 
-    /// <summary>The queue the job waits in.</summary>
+    /// <summary>The queue the job waits in when its enqueue names none.</summary>
     public string Queue { get; init; } = JobAttribute.DefaultQueue;
+
+    /// <summary>
+    /// The further queues a job may wait in (<see cref="JobAttribute.OtherQueues"/>), without <see cref="Queue"/>: an
+    /// enqueue may name one of them, and every node of the build serves them.
+    /// </summary>
+    public IReadOnlyList<string> OtherQueues { get; init; } = [];
 
     /// <summary>The name of the <c>[ResiliencePolicy]</c> its retries follow; <see langword="null"/> for the jobs' default.</summary>
     public string? RetryPolicy { get; init; }

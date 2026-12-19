@@ -1390,6 +1390,9 @@
                     "null"
                   ]
                 },
+                "priority": {
+                  "type": "integer"
+                },
                 "pausedAt": {
                   "type": [
                     "string",
@@ -1407,7 +1410,8 @@
               "required": [
                 "name",
                 "waiting",
-                "running"
+                "running",
+                "priority"
               ]
             }
           }
@@ -1484,6 +1488,9 @@
               "null"
             ]
           },
+          "priority": {
+            "type": "integer"
+          },
           "pausedAt": {
             "type": [
               "string",
@@ -1501,7 +1508,8 @@
         "required": [
           "name",
           "waiting",
-          "running"
+          "running",
+          "priority"
         ]
       },
       "module": "Jobs",
@@ -1570,6 +1578,9 @@
               "null"
             ]
           },
+          "priority": {
+            "type": "integer"
+          },
           "pausedAt": {
             "type": [
               "string",
@@ -1587,7 +1598,8 @@
         "required": [
           "name",
           "waiting",
-          "running"
+          "running",
+          "priority"
         ]
       },
       "module": "Jobs",

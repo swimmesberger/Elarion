@@ -55,11 +55,14 @@ public interface IJobs {
 
     /// <summary>Enqueues <paramref name="command"/> as a job due when <paramref name="options"/> say.</summary>
     /// <param name="command">The command its <c>[Job]</c> handler runs; stored as JSON until the job is deleted.</param>
-    /// <param name="options">The due time or the delay; not both.</param>
+    /// <param name="options">The due time or the delay, not both; the once-key; the queue.</param>
     /// <param name="ct">Cancels the enqueue.</param>
     /// <typeparam name="TCommand">The command type, whose handler declares <see cref="JobAttribute"/>.</typeparam>
     /// <returns>The job's id, and whether it was created or a waiting one was kept, replaced or merged.</returns>
-    /// <exception cref="ArgumentException"><paramref name="options"/> name both a due time and a delay.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="options"/> name both a due time and a delay, an empty once-key, or a queue the job does not declare
+    /// (<see cref="JobOptions.Queue"/>); nothing is stored.
+    /// </exception>
     /// <exception cref="InvalidOperationException">No composed handler with <c>[Job]</c> takes <typeparamref name="TCommand"/>.</exception>
     ValueTask<EnqueuedJob> EnqueueAsync<TCommand>(TCommand command, JobOptions options, CancellationToken ct = default)
         where TCommand : class, ICommand;
@@ -207,6 +210,29 @@ public sealed record JobOptions {
     /// </code>
     /// </example>
     public string? OnceKey { get; init; }
+
+    /// <summary>
+    /// The queue the job waits in: the <see cref="JobAttribute.Queue"/> of its job or one of its
+    /// <see cref="JobAttribute.OtherQueues"/>. <see langword="null"/>, the default, is the job's <see cref="JobAttribute.Queue"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The job keeps the queue through a retry, a takeover after a crash and a retry by an operator. When a job of the same
+    /// key waits, <see cref="WhenWaiting.Replace"/> and <see cref="WhenWaiting.Merge"/> move it to this queue, and
+    /// <see cref="WhenWaiting.Keep"/> leaves it in its own; an enqueue that <see cref="OnceKey"/> answers changes nothing.
+    /// </para>
+    /// <para>
+    /// The queue decides when the job starts beside other work: a node serves a queue of a higher priority first
+    /// (<c>Elarion:Jobs:Queues:{name}:Priority</c>), and a queue below waits for as long as the queues above have due work
+    /// they may start. A <c>PerNode</c> limit on the higher queue keeps the remaining places for the queues below.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// await jobs.EnqueueAsync(new OcrDocument.Command { DocumentId = id }, new JobOptions { Queue = "ocr-premium" }, ct);
+    /// </code>
+    /// </example>
+    public string? Queue { get; init; }
 }
 
 /// <summary>What an enqueue did: the job's id, and whether it created the job or changed one that waited.</summary>

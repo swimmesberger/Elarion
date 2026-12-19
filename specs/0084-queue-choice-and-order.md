@@ -95,7 +95,8 @@ premium tier is busy.
   `Queue` of its `[Job]`.
 - **FR-003**: An enqueue that names a queue its job does not declare MUST be refused before anything is stored, with a
   message that names the job and the queues it declares.
-- **FR-004**: The build SHOULD report an enqueue whose queue is a constant that the job does not declare.
+- **FR-004**: The build MUST report an enqueue whose options name, as a constant where they are created, a queue
+  that the job does not declare.
 - **FR-005**: Every call that enqueues with `JobOptions` MUST accept the queue; a schedule's job and a job enqueued
   without options MUST wait in the `Queue` of its `[Job]`.
 - **FR-006**: A job MUST keep its queue through a retry, a takeover after a crash and a retry by an operator.
@@ -115,8 +116,8 @@ premium tier is busy.
 - **FR-012**: Queues of the same priority MUST take turns, so that none waits behind another, as before this change.
 - **FR-013**: A job that runs MUST NOT be stopped or delayed for a job of a higher priority.
 - **FR-014**: Inside a queue the jobs MUST start in the order of their due times, as before this change.
-- **FR-015**: A host that sets no priority MUST behave as before this change, and a claim MUST send no more statements
-  than before.
+- **FR-015**: A host that sets no priority MUST behave as before this change, and a priority MUST NOT add a statement
+  to what a claim sends per queue.
 - **FR-016**: `jobs.queues.list` MUST answer each queue's priority as the answering node is configured.
 
 ### Documentation

@@ -29,6 +29,7 @@ public sealed partial class HandlerRegistrationGenerator {
         string Name,
         EquatableArray<string> Aliases,
         string Queue,
+        EquatableArray<string> OtherQueues,
         string? Retry,
         int WhenWaitingValue,
         int OnInterruptedValue,
@@ -158,6 +159,7 @@ public sealed partial class HandlerRegistrationGenerator {
 
         var aliases = new List<string>();
         var queue = "default";
+        var otherQueues = new List<string>();
         string? retry = null;
         var whenWaiting = 0;
         var onInterrupted = 0;
@@ -179,6 +181,20 @@ public sealed partial class HandlerRegistrationGenerator {
                 case "Queue":
                     queue = named.Value.Value as string ?? "";
                     valid &= CheckJobName(queue, "queue", handlerFqn, location, diagnostics);
+                    break;
+                // Spec 0084, FR-001: the further queues an enqueue may name, with the rules of a queue.
+                case "OtherQueues" when named.Value.Kind == TypedConstantKind.Array:
+                    foreach (var other in named.Value.Values) {
+                        var value = other.Value as string;
+                        if (CheckJobName(value, "queue", handlerFqn, location, diagnostics)) {
+                            if (!otherQueues.Contains(value!))
+                                otherQueues.Add(value!);
+                        }
+                        else {
+                            valid = false;
+                        }
+                    }
+
                     break;
                 case "Retry" when named.Value.Value is string policy && policy.Trim().Length > 0:
                     retry = policy;
@@ -243,8 +259,10 @@ public sealed partial class HandlerRegistrationGenerator {
         if (!valid)
             return null;
 
+        // The default queue is declared already; named again among the others it is no further queue.
+        otherQueues.Remove(queue);
         return new JobInfo(
-            name!, aliases.ToImmutableArray(), queue, retry, whenWaiting, onInterrupted, keyExpression, keyScope,
+            name!, aliases.ToImmutableArray(), queue, otherQueues.ToImmutableArray(), retry, whenWaiting, onInterrupted, keyExpression, keyScope,
             keyValueType, merges,
             hasTransaction, acrossTenants is not null, scheduled, LocationInfo.From(location));
     }
@@ -526,6 +544,8 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine($"        HandlerType = typeof({handler.HandlerFqn}),");
         sb.AppendLine($"        CommandType = typeof({command}),");
         sb.AppendLine($"        Queue = {FormatStringLiteral(job.Queue)},");
+        if (job.OtherQueues.Count > 0)
+            sb.AppendLine($"        OtherQueues = {FormatStringArray(job.OtherQueues.AsImmutableArray)},");
         if (job.Retry is not null)
             sb.AppendLine($"        RetryPolicy = {FormatStringLiteral(job.Retry)},");
         sb.AppendLine($"        WhenWaiting = ({jobs}.WhenWaiting){job.WhenWaitingValue},");

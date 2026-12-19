@@ -88,13 +88,15 @@ internal sealed class SqlJobs(
                 nameof(options));
 
         var descriptor = catalog.For(typeof(TCommand));
+        // Spec 0084, FR-003: before anything is stored, also the key of a once-key.
+        var queue = DeclaredQueues.Choose(descriptor, options.Queue, nameof(options));
         var now = time.GetUtcNow();
         var due = options.DueAt?.ToUniversalTime() ?? now + (options.Delay ?? TimeSpan.Zero);
         var row = NewRow(descriptor, command, json.Options, now, due,
             services.GetService(typeof(ICurrentUser)) is ICurrentUser { IsAuthenticated: true } user ? user.UserId : null,
             // The run enters the tenant of the enqueue; one of the system scope or of no tenant names none (ADR-0190), and
             // a job of the application's own store none either, whoever enqueued it (spec 0070, FR-001).
-            descriptor.OwnStore ? null : TenantLabel.Read(services));
+            descriptor.OwnStore ? null : TenantLabel.Read(services), queue: queue);
 
         await using var store = JobStores.Open(services, session, database, descriptor.OwnStore, descriptor);
         if (options.OnceKey is { } onceKey) {
@@ -288,16 +290,17 @@ internal sealed class SqlJobs(
         var tenant = TenantLabel.Read(services);
         var now = time.GetUtcNow();
         await using var store = OpenForCaller();
-        var cancelled = await store.Session.ExecuteAsync(
+        // The queue of each: a job waits in any queue its job declares (spec 0084).
+        var cancelled = await store.Session.QueryValuesAsync<string>(
                 $"""
                  UPDATE {store.Tables.Jobs} SET state = {JobStates.Cancelled}, ended_on_utc = {now}
                  WHERE {WaitingOf(waiting.Descriptor, waiting.Key, tenant)}
+                 RETURNING queue
                  """,
                 ct)
             .ConfigureAwait(false);
-        if (cancelled > 0) {
-            if (JobTelemetry.Ended.Enabled)
-                CountCancelled(store, waiting.Descriptor.Name, waiting.Descriptor.Queue, cancelled);
+        if (cancelled.Count > 0) {
+            if (JobTelemetry.Ended.Enabled) CountCancelled(store, waiting.Descriptor.Name, cancelled);
             return CancelWaitingOutcome.Cancelled;
         }
 
@@ -343,16 +346,17 @@ internal sealed class SqlJobs(
     }
 
     /// <summary>
-    /// The row of a new job of <paramref name="descriptor"/>: what every enqueue writes, by a caller or by a schedule.
+    /// The row of a new job of <paramref name="descriptor"/>: what every enqueue writes, by a caller or by a schedule. A
+    /// schedule's job waits in the job's queue; a caller's in <paramref name="queue"/>, which the job declares (spec 0084).
     /// </summary>
     internal static JobRow NewRow(JobDescriptor descriptor, object command, System.Text.Json.JsonSerializerOptions json,
         DateTimeOffset now, DateTimeOffset due, string? enqueuedBy, string? tenantId, DateTimeOffset? plannedFor = null,
-        string? scheduleName = null) {
+        string? scheduleName = null, string? queue = null) {
         return new JobRow {
             Id = Guid.CreateVersion7(),
             Name = descriptor.Name,
             JobKey = descriptor.Key?.Invoke(command),
-            Queue = descriptor.Queue,
+            Queue = queue ?? descriptor.Queue,
             Command = descriptor.Serialize(command, json),
             State = JobStates.Waiting,
             SingleWaiting = descriptor.WhenWaiting != WhenWaiting.Add,
@@ -565,9 +569,11 @@ internal sealed class SqlJobs(
         "due_on_utc = CASE WHEN excluded.due_on_utc < elarion_catalog_jobs.due_on_utc THEN excluded.due_on_utc "
         + "ELSE elarion_catalog_jobs.due_on_utc END");
 
-    // A new command clears what the job that waited saved and reported for the old one (spec 0082).
+    // A new command clears what the job that waited saved and reported for the old one (spec 0082), and takes the queue
+    // of the new enqueue (spec 0084, FR-007).
     private static readonly SqlStatement ReplaceWaiting = SqlStatement.Verbatim(
-        "command = excluded.command, due_on_utc = excluded.due_on_utc, failures = 0, losses = 0, error = NULL, "
+        "command = excluded.command, due_on_utc = excluded.due_on_utc, queue = excluded.queue, failures = 0, losses = 0, "
+        + "error = NULL, "
         + "trace_parent = excluded.trace_parent, enqueued_by = excluded.enqueued_by, saved_state = NULL, "
         + "progress_percent = NULL, progress_text = NULL, progress_on_utc = NULL");
 
@@ -585,8 +591,8 @@ internal sealed class SqlJobs(
                 $"due_on_utc = CASE WHEN {row.DueOnUtc} < due_on_utc THEN {row.DueOnUtc} ELSE due_on_utc END")
             : new SqlStatement(
                 $"""
-                 command = {row.Command}, due_on_utc = {row.DueOnUtc}, failures = 0, losses = 0, error = NULL,
-                 trace_parent = {row.TraceParent}, enqueued_by = {row.EnqueuedBy},
+                 command = {row.Command}, due_on_utc = {row.DueOnUtc}, queue = {row.Queue}, failures = 0, losses = 0,
+                 error = NULL, trace_parent = {row.TraceParent}, enqueued_by = {row.EnqueuedBy},
                  {JobStatements.ClearProgressAndState}
                  """);
         return await on.QueryValueOrDefaultAsync<Guid?>(
@@ -633,8 +639,8 @@ internal sealed class SqlJobs(
                 var updated = await on.ExecuteAsync(
                         $"""
                          UPDATE {tables.Jobs}
-                         SET command = {text}, due_on_utc = {row.DueOnUtc}, failures = 0, losses = 0, error = NULL,
-                             trace_parent = {row.TraceParent}, enqueued_by = {row.EnqueuedBy},
+                         SET command = {text}, due_on_utc = {row.DueOnUtc}, queue = {row.Queue}, failures = 0,
+                             losses = 0, error = NULL, trace_parent = {row.TraceParent}, enqueued_by = {row.EnqueuedBy},
                              {JobStatements.ClearProgressAndState}
                          WHERE id = {waiting.Id} AND state = {JobStates.Waiting}
                          """,
@@ -661,10 +667,11 @@ internal sealed class SqlJobs(
             $"The job '{row.Name}' could not be merged into its waiting job: concurrent enqueues kept changing it.");
     }
 
-    // FR-048 for a cancel by key: counted under the job's current name and queue, after the commit as CountCancelledAsync.
-    private static void CountCancelled(JobStoreCall store, string name, string queue, int count) {
+    // FR-048 for a cancel by key: counted under the job's current name and each job's queue, after the commit as
+    // CountCancelledAsync.
+    private static void CountCancelled(JobStoreCall store, string name, IReadOnlyList<string> queues) {
         void Record() {
-            for (var index = 0; index < count; index++)
+            foreach (var queue in queues)
                 JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false);
         }
 

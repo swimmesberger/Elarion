@@ -182,6 +182,41 @@ public sealed class JobGeneratorTests {
             .And.Contain("where T : global::Elarion.Abstractions.Jobs.IMergeableJob<T> => T.Merge(waiting, next);");
     }
 
+    [Fact]
+    public void Spec0084_FR001_OtherQueues_AreCarriedIntoTheDescriptor_WithoutTheDefaultQueueOrARepeat() {
+        var result = Run(Handler(
+            "[Job(\"documents.ocr\", OtherQueues = new[] { \"ocr-premium\", \"ocr\", \"ocr-premium\", \"ocr.bulk\" }, Queue = \"ocr\")]"));
+
+        result.Diagnostics.Should().BeEmpty();
+        Generated(result).Should()
+            .Contain("Queue = \"ocr\",")
+            .And.Contain("OtherQueues = new[] { \"ocr-premium\", \"ocr.bulk\" },");
+    }
+
+    [Theory]
+    [InlineData("[Job(\"documents.ocr\")]")]
+    [InlineData("[Job(\"documents.ocr\", OtherQueues = new string[0])]")]
+    [InlineData("[Job(\"documents.ocr\", OtherQueues = new[] { \"default\" })]")]
+    public void Spec0084_FR001_AJobWithoutOtherQueues_GetsTheDescriptorAsBefore(string attribute) {
+        var result = Run(Handler(attribute));
+
+        result.Diagnostics.Should().BeEmpty();
+        Generated(result).Should().NotContain("OtherQueues");
+    }
+
+    [Theory]
+    [InlineData("[Job(\"documents.ocr\", OtherQueues = new[] { \"\" })]")]
+    [InlineData("[Job(\"documents.ocr\", OtherQueues = new[] { \"ocr premium\" })]")]
+    [InlineData("[Job(\"documents.ocr\", OtherQueues = new[] { \"9ocr\" })]")]
+    public void Spec0084_FR001_AMalformedOtherQueue_IsReported_AsAMalformedQueue(string attribute) {
+        var result = Run(Handler(attribute), expectErrors: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELJOB001");
+        diagnostic.GetMessage().Should().Contain("declares the job queue");
+        Generated(result).Should().NotContain("__JobDescriptor");
+    }
+
     [Theory]
     [InlineData("[Job(\"\")]")]
     [InlineData("[Job(\"  \")]")]
@@ -337,6 +372,42 @@ public sealed class JobGeneratorTests {
     [InlineData("", "Generic(new Deploy())")]
     public async Task Spec0068_FR005_AnEnqueueTheBuildCannotFault_IsNotReported(string attributes, string call) {
         var diagnostics = await AnalyzeAsync(Handler(attributes) + Enqueuer(call));
+
+        diagnostics.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("[Job(\"documents.ocr\", Queue = \"ocr\", OtherQueues = new[] { \"ocr-premium\" })]", "\"ocr-premuim\"", "'ocr', 'ocr-premium'")]
+    [InlineData("[Job(\"documents.ocr\", Queue = \"ocr\")]", "\"ocr-premium\"", "'ocr'")]
+    [InlineData("[Job(\"documents.ocr\")]", "\"ocr\"", "'default'")]
+    [InlineData("[Job(\"documents.ocr\", OtherQueues = new[] { \"ocr\" })]", "Premium + \"x\"", "'default', 'ocr'")]
+    public async Task Spec0084_FR004_AnEnqueueIntoAConstantQueueTheJobDoesNotDeclare_IsReportedAtTheQueue(
+        string attributes, string queue, string declared) {
+        var call = $"jobs.EnqueueAsync(new Deploy(), new JobOptions {{ Delay = TimeSpan.FromDays(1), Queue = {queue} }}, ct)";
+
+        var diagnostics = await AnalyzeAsync(Handler(attributes) + Enqueuer(call));
+
+        var diagnostic = diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELJOB013");
+        diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
+        diagnostic.GetMessage().Should().Contain("Sample.App.Deploy").And.Contain("'documents.ocr'").And.Contain(declared);
+        diagnostic.Location.SourceTree!.ToString().Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length)
+            .Should().Be(queue);
+    }
+
+    [Theory]
+    // A declared queue, the default by name, and none.
+    [InlineData("jobs.EnqueueAsync(new Deploy(), new JobOptions { Queue = \"ocr-premium\" }, ct)")]
+    [InlineData("jobs.EnqueueAsync(new Deploy(), new JobOptions { Queue = Premium }, ct)")]
+    [InlineData("jobs.EnqueueAsync(new Deploy(), new() { Queue = \"ocr\" }, ct)")]
+    [InlineData("jobs.EnqueueAsync(new Deploy(), new JobOptions { Queue = null }, ct)")]
+    [InlineData("jobs.EnqueueAsync(new Deploy(), new JobOptions(), ct)")]
+    // A queue the build cannot read: left to the enqueue's refusal.
+    [InlineData("jobs.EnqueueAsync(new Deploy(), new JobOptions { Queue = Pick() }, ct)")]
+    [InlineData("jobs.EnqueueAsync(new Deploy(), Options, ct)")]
+    public async Task Spec0084_FR004_AnEnqueueIntoADeclaredQueue_OrOneTheBuildCannotRead_IsNotReported(string call) {
+        var diagnostics = await AnalyzeAsync(
+            Handler("[Job(\"documents.ocr\", Queue = \"ocr\", OtherQueues = new[] { \"ocr-premium\" })]") + Enqueuer(call));
 
         diagnostics.Should().BeEmpty();
     }
@@ -711,6 +782,12 @@ public sealed class JobGeneratorTests {
                          private ValueTask<EnqueuedJob> Generic<T>(T command) where T : class, ICommand => jobs.EnqueueAsync(command);
 
                          private ValueTask<JobInfo?> GenericFind<T>() where T : class, ICommand => jobs.FindWaitingAsync<T>("a");
+
+                         private const string Premium = "ocr-premium";
+
+                         private static readonly JobOptions Options = new() { Queue = "elsewhere" };
+
+                         private static string Pick() => "elsewhere";
                      }
                  }
 

@@ -55,10 +55,19 @@ internal sealed class TenantJobs(
                 + $"'{descriptor.Name}' is itself a job across tenants, which runs once for the whole application. Enqueue "
                 + "it with IJobs, or hand out a command whose job runs in a tenant.");
 
+        // Refused here, before any tenant, as each tenant's enqueue would refuse it (spec 0084, FR-003).
+        if (options.Queue is { } queue && queue != descriptor.Queue && !descriptor.OtherQueues.Contains(queue))
+            throw new ArgumentException(
+                $"The job '{descriptor.Name}' cannot wait in the queue '{queue}': it declares the queues "
+                + string.Join(", ", descriptor.OtherQueues.Prepend(descriptor.Queue).Select(static name => $"'{name}'"))
+                + ". Name one of them in TenantJobsOptions.Queue, or list the queue in the OtherQueues of its [Job].",
+                nameof(options));
+
         var jobOptions = new JobOptions {
             DueAt = options.DueAt,
             Delay = options.Delay,
-            OnceKey = TenantHandOutKey.Of(parent, descriptor, command, json!.Options)
+            OnceKey = TenantHandOutKey.Of(parent, descriptor, command, json!.Options),
+            Queue = options.Queue
         };
         var tenants = await catalog.ListAsync(TenantState.Active, cancellationToken).ConfigureAwait(false);
         var enqueued = new ConcurrentDictionary<string, EnqueuedJob>(StringComparer.Ordinal);
