@@ -245,3 +245,52 @@ internal sealed class WorkflowUndoMigration : ICodeMigration {
         return context.ExecuteSqlAsync(sql, cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 4 of the workflow stream (spec 0083, FR-030 to FR-032): a run that no longer fits its code stalls, with the
+/// reason and the build that stalled it on its row.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <c>stalled_on_utc</c> is null until an advance finds that the method no longer fits the run's record, then the time the
+/// run first stalled for <c>stall_reason</c>, the sentence that names the steps. <c>stall_build</c> is the identity of the
+/// build whose advance stalled it last. A worker that starts, and each purge, makes the stalled runs due whose
+/// <c>stall_build</c> is not its own, so each build replays a stalled run once and a build that stalled it leaves it
+/// alone. An advance that fits clears the three.
+/// </para>
+/// <para>
+/// The partial index <c>ix_elarion_workflow_runs_stalled</c> holds the stalled runs only, so the sweep reads none of the
+/// others.
+/// </para>
+/// </remarks>
+internal sealed class WorkflowStallMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "4";
+
+    /// <inheritdoc />
+    public string Description => "Add the stall of a run that no longer fits its code";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        var sql = StoreDatabase.PostgreSqlOrSqlite(context.Connection, WorkflowsMigrations.StoreName) switch {
+            StoreProvider.PostgreSql =>
+                """
+                ALTER TABLE elarion_workflow_runs ADD COLUMN IF NOT EXISTS stalled_on_utc timestamp with time zone;
+                ALTER TABLE elarion_workflow_runs ADD COLUMN IF NOT EXISTS stall_reason text;
+                ALTER TABLE elarion_workflow_runs ADD COLUMN IF NOT EXISTS stall_build character varying(64);
+                CREATE INDEX IF NOT EXISTS ix_elarion_workflow_runs_stalled
+                    ON elarion_workflow_runs (stall_build) WHERE stalled_on_utc IS NOT NULL;
+                """,
+            _ =>
+                """
+                ALTER TABLE "elarion_workflow_runs" ADD COLUMN "stalled_on_utc" TEXT NULL;
+                ALTER TABLE "elarion_workflow_runs" ADD COLUMN "stall_reason" TEXT NULL;
+                ALTER TABLE "elarion_workflow_runs" ADD COLUMN "stall_build" TEXT NULL;
+                CREATE INDEX IF NOT EXISTS ix_elarion_workflow_runs_stalled
+                    ON elarion_workflow_runs (stall_build) WHERE stalled_on_utc IS NOT NULL;
+                """
+        };
+        return context.ExecuteSqlAsync(sql, cancellationToken);
+    }
+}

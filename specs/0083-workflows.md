@@ -218,14 +218,17 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 ### Deploying
 
 - **FR-030**: A run whose method reaches a step that has no record while a recorded step has not been asked for MUST
-  become stalled, with the step names in its reason, and MUST NOT fail or run an undo.
+  become stalled, with the step names in its reason, and MUST NOT fail or run an undo. A stalled run MUST stay open,
+  as a state of its own beside the end states of FR-024.
 - **FR-031**: A recorded answer that the code can no longer read MUST stall the run.
 - **FR-032**: A stalled run MUST go on by itself when a node runs code that fits its record.
 - **FR-033**: `workflows check` MUST replay every open run of the database against the build, up to its last recorded
   step, list the runs that would stall with workflow, key and step, change nothing, send no step, and exit with 1 when
-  it lists one.
+  it lists one. It MUST also list, with their own cause, the runs that would fail because their input no longer
+  reads.
 - **FR-034**: `workflows check` MUST also name stored workflow names the build does not know, and take `--json` and,
-  under a store per tenant, `--tenant`, as `jobs status` does.
+  under a store per tenant, `--tenant` and `--all-tenants`, as `jobs status` does; workflows keep no catalog store,
+  so it takes no `--catalog`.
 
 ### What the build checks
 

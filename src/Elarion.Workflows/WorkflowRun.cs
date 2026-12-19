@@ -35,7 +35,14 @@ internal enum WorkflowRunMode {
 /// runs a new step through its handler's whole pipeline and records its answer, and suspends the run when the advance must
 /// end before the method does.
 /// </summary>
-internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mode) : IWorkflowRun {
+/// <param name="context">The run, its record and its services.</param>
+/// <param name="mode">Whether the call sends steps, checks the record in order, or takes a cancelled run's steps back.</param>
+/// <param name="dry">
+/// <c>workflows check</c> (FR-033): the call answers records as <paramref name="mode"/> does, and stops where it would send a
+/// step, write a record, take a signal or wait; it sends nothing and writes nothing. A method that no longer fits its
+/// record ends it as an advance would stall.
+/// </param>
+internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mode, bool dry = false) : IWorkflowRun {
     /// <summary>The first character of the records of waits, delays and undos, which a step's name cannot start with.</summary>
     public const char RecordMark = '@';
 
@@ -280,24 +287,28 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             var recorded = context.Records[_asked.Count - 1];
             if (recorded.State == WorkflowStepStates.Waiting) return WorkflowRunEnd.Stop;
 
-            return SignalValue<T>(recorded, out var value) is { } unreadable ? WorkflowRunEnd.Differs(unreadable) : value;
+            return SignalValue<T>(recorded, out var value) is { } unreadable
+                ? WorkflowRunErrors.Unreadable(unreadable, recorded)
+                : value;
         }
 
         try {
             if (context.TryGetRecord(name, out var record)) {
                 _answered++;
                 if (record.State == WorkflowStepStates.Waiting)
-                    // A cancelled run takes no signal: it stops where it waits, and takes its steps back (FR-028).
-                    return mode == WorkflowRunMode.Cancel
+                    // A cancelled run takes no signal: it stops where it waits, and takes its steps back (FR-028). A check
+                    // stops there too: what follows is not recorded yet.
+                    return mode == WorkflowRunMode.Cancel || dry
                         ? WorkflowRunEnd.Stop
                         : await TakeSignalAsync<T>(signal, name, record.Position, record.UntilOnUtc!.Value, record)
                             .ConfigureAwait(false);
 
-                return Replayed(SignalValue<T>(record, out var value), value);
+                return Replayed(SignalValue<T>(record, out var value), value, record);
             }
 
             if (mode == WorkflowRunMode.Cancel) return WorkflowRunEnd.Stop;
             if (RefuseNew(name, out var position) is { } refused) return refused;
+            if (dry) return WorkflowRunEnd.Stop;
 
             return await TakeSignalAsync<T>(signal, name, position, Deadline(Now(), timeout), waiting: null)
                 .ConfigureAwait(false);
@@ -362,7 +373,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             Remember(answered);
         else
             context.Replace(answered);
-        return Replayed(SignalValue<T>(answered, out var value), value);
+        return Replayed(SignalValue<T>(answered, out var value), value, answered);
     }
 
     // FR-021: a delay is a record of the run named by its place among the delays. Its deadline is recorded the first time
@@ -381,8 +392,8 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
                 _answered++;
                 if (record.State != WorkflowStepStates.Waiting) return true;
 
-                // A cancelled run waits no longer (FR-028).
-                if (mode == WorkflowRunMode.Cancel) return WorkflowRunEnd.Stop;
+                // A cancelled run waits no longer (FR-028); a check stops where the record waits.
+                if (mode == WorkflowRunMode.Cancel || dry) return WorkflowRunEnd.Stop;
 
                 var deadline = record.UntilOnUtc!.Value;
                 if (Now() < deadline) return WorkflowRunEnd.Wait(new JobWait(deadline));
@@ -404,6 +415,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
 
             if (mode == WorkflowRunMode.Cancel) return WorkflowRunEnd.Stop;
             if (RefuseNew(name, out var position) is { } refused) return refused;
+            if (dry) return WorkflowRunEnd.Stop;
 
             var now = Now();
             var at = until(now);
@@ -425,7 +437,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
         var recorded = context.Records[index];
         return string.Equals(recorded.Name, name, StringComparison.Ordinal)
             ? null
-            : WorkflowRunEnd.Differs(WorkflowRunErrors.ReplayDiffers(context, index + 1, name, recorded.Name));
+            : WorkflowRunErrors.Differs(context, index + 1, name, recorded.Name);
     }
 
     // Whether the check reached the end of what the method recorded: the end of the record, or, before the undos, the first
@@ -440,12 +452,17 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
         return true;
     }
 
-    // A recorded value as the method gets it, or how the advance ends when the value cannot be read: tried again until
-    // stalled runs exist (FR-031), failed at once in a test.
-    private RecordAnswer<T?> Replayed<T>(AppError? unreadable, T? value) where T : class {
+    // A recorded value as the method gets it, or how the advance ends when the value cannot be read: the run stalls
+    // (FR-031), and a test fails at once.
+    private RecordAnswer<T?> Replayed<T>(AppError? unreadable, T? value, WorkflowStepRow record) where T : class {
         if (unreadable is null) return value;
 
-        return context.Job.IsTestDrain ? WorkflowRunEnd.Fail(unreadable) : WorkflowRunEnd.Retry(unreadable);
+        return Unreadable(unreadable, record);
+    }
+
+    // A recorded answer the code can no longer read: the run stalls (FR-031); a test's drain fails it at once (FR-041).
+    private WorkflowRunEnd Unreadable(AppError unreadable, WorkflowStepRow record) {
+        return context.Job.IsTestDrain ? WorkflowRunEnd.Fail(unreadable) : WorkflowRunErrors.Unreadable(unreadable, record);
     }
 
     // A wait's recorded answer: the signal's value read from its JSON, or nothing for a wait that timed out.
@@ -490,20 +507,23 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
 
             var recorded = context.Records[index];
             if (!string.Equals(recorded.Name, name, StringComparison.Ordinal))
-                return WorkflowRunEnd.Differs(WorkflowRunErrors.ReplayDiffers(context, index + 1, name, recorded.Name));
+                return WorkflowRunErrors.Differs(context, index + 1, name, recorded.Name);
 
             // A step that waits for its job is the end of what the record answers.
             if (recorded.State == WorkflowStepStates.Waiting) return WorkflowRunEnd.Stop;
 
             return Answer<TResponse>(recorded, out var checkedAnswer) is { } unreadable
-                ? WorkflowRunEnd.Differs(unreadable)
+                ? WorkflowRunErrors.Unreadable(unreadable, recorded)
                 : checkedAnswer;
         }
 
         if (context.TryGetRecord(name, out var record)) {
             _answered++;
-            // FR-012: a step that runs as a job answers once the job ended, and waits for it until then.
+            // FR-012: a step that runs as a job answers once the job ended, and waits for it until then. A check stops at
+            // it: the job's answer is not recorded yet.
             if (record.State == WorkflowStepStates.Waiting) {
+                if (dry) return WorkflowRunEnd.Stop;
+
                 try {
                     return await AnswerFromJobAsync<TResponse>(record).ConfigureAwait(false);
                 }
@@ -514,13 +534,14 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
 
             if (Answer<TResponse>(record, out var replayed) is not { } unreadable) return replayed;
 
-            // FR-031 stalls such a run in a later version; until then it is tried again, and a test fails at once.
-            return context.Job.IsTestDrain ? WorkflowRunEnd.Fail(unreadable) : WorkflowRunEnd.Retry(unreadable);
+            return Unreadable(unreadable, record);
         }
 
         // A cancelled run sends no new step, only its undos (FR-028).
         if (mode == WorkflowRunMode.Cancel && !_undoing) return WorkflowRunEnd.Stop;
         if (RefuseNew(name, out var position) is { } refused) return refused;
+        // A check reached the end of the record: what follows would be sent, and is not.
+        if (dry) return WorkflowRunEnd.Stop;
 
         try {
             return await RunNewAsync<TRequest, TResponse>(name, request, position).ConfigureAwait(false);
@@ -538,7 +559,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
         position = context.Records.Count + 1;
         if (_answered < context.Records.Count) {
             var missing = context.Records.First(r => !_asked.Contains(r.Name));
-            return WorkflowRunEnd.Differs(WorkflowRunErrors.ReplayDiffers(context, _asked.Count, name, missing.Name));
+            return WorkflowRunErrors.Differs(context, _asked.Count, name, missing.Name);
         }
 
         if (position > IWorkflowRun.MaxSteps)
@@ -547,7 +568,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
                 + $"over the limit of {IWorkflowRun.MaxSteps} steps a run has. Split the work: start a workflow per part, "
                 + "or let a step that is a job work through a list.", WorkflowErrors.TooManySteps));
 
-        if (position == IWorkflowRun.StepWarning)
+        if (position == IWorkflowRun.StepWarning && !dry)
             context.Logger.LogWarning(
                 "The workflow run {RunId} ({Workflow}) runs its step number {Position}, '{Step}': a run has at most {Max} "
                 + "steps, and its replay reads every record at every advance.", RunId, context.Workflow.Name, position,
@@ -799,7 +820,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
         context.Replace(answered);
         if (Answer<TResponse>(answered, out var result) is not { } unreadable) return result;
 
-        return context.Job.IsTestDrain ? WorkflowRunEnd.Fail(unreadable) : WorkflowRunEnd.Retry(unreadable);
+        return Unreadable(unreadable, answered);
     }
 
     // The record of a step whose job ended: succeeded with the job's answer, or failed with what ended the job.
@@ -994,8 +1015,51 @@ internal readonly struct RecordAnswer<TValue> {
     public static implicit operator RecordAnswer<TValue>(WorkflowRunEnd end) => new(default!, end);
 }
 
+/// <summary>Why the code no longer fits a run's record (FR-030, FR-031).</summary>
+internal enum WorkflowMismatchCause {
+    /// <summary>The method asked for a step, a wait or a delay where the record has another, or returned before a record.</summary>
+    StepsDiffer,
+
+    /// <summary>A recorded answer, or a signal's value, cannot be read as the type the method asks for.</summary>
+    AnswerUnreadable
+}
+
+/// <summary>
+/// Where the code no longer fits a run's record: the record at <paramref name="Position"/>, what the method asked for there,
+/// and the sentence a stalled run keeps as its reason.
+/// </summary>
+/// <param name="Cause">Why it does not fit.</param>
+/// <param name="Position">The place, from 1: the number of the step the method asked for, or of the unreadable record.</param>
+/// <param name="Recorded">The record's name: the one not asked for, or the one that does not read.</param>
+/// <param name="Asked">What the method asked for there; <see langword="null"/> when it returned, or for an unreadable answer.</param>
+/// <param name="Reason">The sentence that names them.</param>
+internal sealed record WorkflowMismatch(
+    WorkflowMismatchCause Cause,
+    int Position,
+    string Recorded,
+    string? Asked,
+    string Reason);
+
 /// <summary>The errors of a run that no longer fits its record.</summary>
 internal static class WorkflowRunErrors {
+    /// <summary>
+    /// The end of a call whose method asked for <paramref name="asked"/> where the record has <paramref name="recorded"/>,
+    /// or returned before it.
+    /// </summary>
+    public static WorkflowRunEnd Differs(WorkflowRunContext context, int position, string? asked, string recorded) {
+        var reason = asked is null
+            ? $"The method returned before the record '{recorded}', number {position} of the record."
+            : $"The method asked for '{asked}' as number {position}, where the record has '{recorded}'.";
+        return WorkflowRunEnd.Differs(ReplayDiffers(context, position, asked, recorded),
+            new WorkflowMismatch(WorkflowMismatchCause.StepsDiffer, position, recorded, asked, reason));
+    }
+
+    /// <summary>The end of a call that met a recorded answer it cannot read (<see cref="WorkflowErrors.AnswerUnreadable"/>).</summary>
+    public static WorkflowRunEnd Unreadable(AppError unreadable, WorkflowStepRow record) {
+        return WorkflowRunEnd.Differs(unreadable,
+            new WorkflowMismatch(WorkflowMismatchCause.AnswerUnreadable, record.Position, record.Name, null, unreadable.Message));
+    }
+
     /// <summary>The method asked for <paramref name="asked"/> where the record has <paramref name="recorded"/>.</summary>
     public static AppError ReplayDiffers(WorkflowRunContext context, int position, string? asked, string recorded) {
         var what = asked is null

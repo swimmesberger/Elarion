@@ -252,6 +252,57 @@ public abstract class WorkflowTestHostScenarios {
         (await host.JobsIn("acme").RunDueAsync(Ct)).Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task Spec0083_FR034_UnderAStorePerTenant_TheCheckCoversEveryTenantsStore_AndTenantLimitsItToOne() {
+        await using var host = await StartAsync(new TenantWorkflowsHost(this));
+        var stalls = Tag();
+        var fits = Tag();
+        WorkflowScripts.On(stalls, static async (input, run) => {
+            await run.StepAsync("backup", new ReadStep(input.Tag, 1));
+            await run.StepAsync("deploy", new ReadStep(input.Tag, 2));
+            await run.WaitAsync(ScriptedWorkflow.Approval, TimeSpan.FromDays(3));
+            return Result.Success();
+        });
+        WorkflowScripts.On(fits, static async (_, run) => {
+            await run.WaitAsync(ScriptedWorkflow.Approval, TimeSpan.FromDays(3));
+            return Result.Success();
+        });
+        var acmeRun = await host.RunInScopeAsync("acme", (services, ct) => services.GetRequiredService<IWorkflows>()
+            .StartAsync<ScriptedWorkflow, ScriptInput>(new ScriptInput(stalls), "a", ct).AsTask(), cancellationToken: Ct);
+        await host.RunInScopeAsync("globex", (services, ct) => services.GetRequiredService<IWorkflows>()
+            .StartAsync<ScriptedWorkflow, ScriptInput>(new ScriptInput(fits), "b", ct).AsTask(), cancellationToken: Ct);
+        await host.JobsIn("acme").RunDueAsync(Ct);
+        await host.JobsIn("globex").RunDueAsync(Ct);
+        // The new build puts a step between the two acme's run has done.
+        WorkflowScripts.On(stalls, static async (input, run) => {
+            await run.StepAsync("backup", new ReadStep(input.Tag, 1));
+            await run.StepAsync("check", new ReadStep(input.Tag, 3));
+            await run.StepAsync("deploy", new ReadStep(input.Tag, 2));
+            await run.WaitAsync(ScriptedWorkflow.Approval, TimeSpan.FromDays(3));
+            return Result.Success();
+        });
+
+        var all = await WorkflowStallTests.CheckAsync(host.Registrations, "check");
+        var globex = await WorkflowStallTests.CheckAsync(host.Registrations, "check", "--tenant", "globex");
+        var acme = await WorkflowStallTests.CheckAsync(host.Registrations, "check", "--tenant", "acme", "--json");
+
+        all.ExitCode.Should().Be(1, all.Output);
+        var acmeSection = all.Output[all.Output.IndexOf("Tenant 'acme':", StringComparison.Ordinal)
+                                     ..all.Output.IndexOf("Tenant 'globex':", StringComparison.Ordinal)];
+        acmeSection.Should().MatchRegex($@"(?m)^test\.scripted\s+a\s+{acmeRun.RunId}\s+steps differ\s+2\s+deploy\s+check");
+        all.Output[all.Output.IndexOf("Tenant 'globex':", StringComparison.Ordinal)..]
+            .Should().Contain("Every open run fits this build (1 run replayed).");
+        globex.ExitCode.Should().Be(0, globex.Output);
+        globex.Output.Should().Contain("Tenant 'globex':").And.NotContain("Tenant 'acme'").And.NotContain(acmeRun.RunId.ToString());
+        acme.ExitCode.Should().Be(1, acme.Output);
+        using var document = System.Text.Json.JsonDocument.Parse(acme.Output);
+        var store = document.RootElement.GetProperty("stores").EnumerateArray().Should().ContainSingle().Subject;
+        store.GetProperty("kind").GetString().Should().Be("Tenant");
+        store.GetProperty("tenantId").GetString().Should().Be("acme");
+        store.GetProperty("runs")[0].GetProperty("runId").GetGuid().Should().Be(acmeRun.RunId);
+        _steps.CallsOf(stalls).Select(static c => c.Number).Should().Equal([1, 2], "the check sent no step");
+    }
+
     private static Task<WorkflowRunInfo?> GetInAsync(TenantStoreTestFixture host, string tenant, Guid runId) {
         return host.RunInScopeAsync(tenant, (services, ct) => services.GetRequiredService<IWorkflows>()
             .GetAsync(runId, ct).AsTask(), cancellationToken: Ct);
@@ -309,8 +360,11 @@ public abstract class WorkflowTestHostScenarios {
         : TenantStoreTestFixture(scenarios.Server, "acme", "globex") {
         private ServiceProvider? _provider;
 
+        /// <summary>The host's registrations, which a command builds its own provider from.</summary>
+        public IServiceCollection Registrations { get; private set; } = new ServiceCollection();
+
         protected override ValueTask<IServiceProvider> StartHostAsync(ElarionTestDatabase database, CancellationToken ct) {
-            var services = TenantHost.Register(s => {
+            var services = Registrations = TenantHost.Register(s => {
                 s.AddLogging();
                 scenarios.AddTenantStores(s, database);
                 JobStoreRegistration.Add(s, StoreHost.Sql, new JobScript(), runWorker: false);

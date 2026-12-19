@@ -260,7 +260,15 @@ public enum WorkflowRunState {
     Failed,
 
     /// <summary>Someone cancelled the run.</summary>
-    Cancelled
+    Cancelled,
+
+    /// <summary>
+    /// The run has not ended, and the code no longer fits its record (spec 0083, FR-030, FR-031): its method asked for a
+    /// step, a wait or a delay where the record has another, or a recorded answer no longer reads. It did not fail and ran
+    /// no undo; it waits, holding nothing, and goes on by itself when a node of another build replays it and the code fits
+    /// again (FR-032). <see cref="WorkflowRunInfo.StallReason"/> names the steps.
+    /// </summary>
+    Stalled
 }
 
 /// <summary>Where a step of a run stands. Written to JSON by its member name.</summary>
@@ -318,6 +326,18 @@ public sealed record WorkflowRunInfo {
 
     /// <summary>When the run ended; <see langword="null"/> while it runs.</summary>
     public DateTimeOffset? EndedAt { get; init; }
+
+    /// <summary>
+    /// Since when a <see cref="WorkflowRunState.Stalled"/> run has stalled for its <see cref="StallReason"/>;
+    /// <see langword="null"/> for a run in any other state.
+    /// </summary>
+    public DateTimeOffset? StalledAt { get; init; }
+
+    /// <summary>
+    /// Why a <see cref="WorkflowRunState.Stalled"/> run stalled, naming the step the method asked for and the record in its
+    /// place, or the record whose answer no longer reads; <see langword="null"/> for a run in any other state.
+    /// </summary>
+    public string? StallReason { get; init; }
 
     /// <summary>The steps the run recorded, in the order they ran.</summary>
     public required IReadOnlyList<WorkflowStepInfo> Steps { get; init; }

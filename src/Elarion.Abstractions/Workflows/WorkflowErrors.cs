@@ -14,11 +14,16 @@ public static class WorkflowErrors {
     /// <summary>
     /// A replay asked for a step that differs from what the run recorded: the method is not deterministic, or a deployment
     /// changed the steps of a running run. The error names the step asked for and the one recorded in its place. In a
-    /// test the drain throws on it (spec 0083, FR-041); in production the advance is tried again.
+    /// test the drain throws on it (spec 0083, FR-041); in production the run stalls instead (FR-030,
+    /// <see cref="WorkflowRunState.Stalled"/>), and no run ends with this error.
     /// </summary>
     public const string ReplayDiffers = "workflow.replay_differs";
 
-    /// <summary>A step's answer has no JSON metadata in the composed host, or its record cannot be read back. The error names the step and the type.</summary>
+    /// <summary>
+    /// A step's answer has no JSON metadata in the composed host, or its record cannot be read back. The error names the
+    /// step and the type. An answer that cannot be recorded fails the run; a recorded answer that no longer reads stalls it
+    /// in production (FR-031) and fails it on a test's drain.
+    /// </summary>
     public const string AnswerUnreadable = "workflow.answer_unreadable";
 
     /// <summary>

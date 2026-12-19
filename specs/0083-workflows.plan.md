@@ -81,8 +81,8 @@ unique index for one open run per key, suspension by abandoning the method. Besi
   every other ended state `Failed`. `Advances` is the job's attempt.
 - **Inside a step,** `IJobContext.JobId` is the step id, `ReportAsync` does nothing, and `SaveAsync`/`LoadAsync` throw:
   a run's state is its record.
-- **A replay that differs** retries the advance until stalled runs exist (pull request 5); on a test drain it fails the
-  run with `workflow.replay_differs` and the test host throws.
+- **A replay that differs** retried the advance until pull request 5 made it stall the run; on a test drain it fails
+  the run with `workflow.replay_differs` and the test host throws.
 - **The run key** is 1 to 256 characters, a step name 1 to 128.
 - **Under a store per tenant** a run lives in its tenant's store; `StartAsync`, `GetAsync` and `FindAsync` in no
   tenant or the system scope are refused by name, as the job store refuses a tenant's job there. *Instead:* workflow
@@ -159,6 +159,35 @@ unique index for one open run per key, suspension by abandoning the method. Besi
   now ends it at the next hold, not at the next lease renewal; the flags `undoing` and `undo_incomplete` are written
   without the hold, as the records decide the outcome. Columns `cancel_mode`, `undoing`, `undo_incomplete` on the run
   (migration 3 of `Elarion.Workflows`); the step name widens to 134 characters for the prefix.
+
+## Decided while building pull request 5
+
+- **Stalled is a state** (`WorkflowRunState.Stalled`, open), read from an open run job and `stalled_on_utc`, with
+  `StalledAt` and `StallReason` on the run. A replay that differs, a method that returns before its record ends, and
+  a recorded answer or signal that no longer reads stall the run behind the hold: the reason is written once, a
+  warning is logged once, and the run's job waits, not due, with no failure counted and no undo. A cancel, a signal
+  or a step job's end still wake it; a replay that stalls again for the same reason changes nothing and logs at
+  debug. ADR-0241 says a differing replay is retried; that held until this pull request.
+- **A build has an identity:** a hash over the module version ids of the assemblies the build's steps can touch: the
+  entry assembly, the workflows, every registered handler and its request and response types with their type
+  arguments, leaving out the runtime's own. A stalled run keeps the identity of the build that stalled it. A change
+  only in an assembly none of these types live in (a helper library a handler calls) is not a new build; a change to
+  any counted assembly is, even in an unrelated module, and costs each stalled run one replay. *Rejected:* an id per process (every restart retries, and nodes of one
+  build pass a run back and forth), a hash of the code emitted by the generator (misses a changed answer type), and a
+  blind periodic retry.
+- **A sweep makes stalled runs due again** on a node whose identity differs and that knows the workflow, at the
+  worker's start and then at every purge, through a new upkeep seam of the job worker. During a rolling deploy a node
+  of the old build stalls a woken run again with the same reason and stops; the next sweep of a new node tries again.
+  The cost is at most one replay per stalled run, per new node, per purge interval. An advance that fits clears the
+  stall.
+- **`workflows check`** replays every open run in a dry mode that turns every send, enqueue, record, signal and wait
+  into a stop and reads answers from the record alone; no handler runs and no unit of work opens. Open runs are read
+  in pages of 100, one run's record at a time. It lists runs whose steps differ, whose answers no longer read, whose
+  input no longer reads and whose method would fail, names stored workflow names the build does not know, and exits
+  with 1 when a run is listed, a run of an unknown name is open, or a store cannot be read; 2 on a usage error. A run
+  cancelled with undo is replayed with its undos; one cancelled without is skipped.
+- Columns `stalled_on_utc`, `stall_reason`, `stall_build` and a partial index on stalled runs (migration 4 of
+  `Elarion.Workflows`).
 
 ## Not decided yet
 

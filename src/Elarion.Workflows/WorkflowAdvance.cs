@@ -35,9 +35,17 @@ namespace Elarion.Workflows;
 /// exception of the method is thrown to the worker, which tries the advance again (FR-029).
 /// </para>
 /// <para>
+/// <b>Stalling (FR-030 to FR-032).</b> A method that asks for something new while a record was not asked for, or meets a
+/// recorded answer it cannot read, no longer fits its record: the run stalls. Its row keeps the reason and this node's
+/// build (<see cref="WorkflowBuild"/>), and its job waits, due at no time, without a failed attempt and without an undo.
+/// A node of another build makes it due when its worker starts (<see cref="WorkflowStallSweep"/>); an advance that fits
+/// clears the stall and goes on.
+/// </para>
+/// <para>
 /// <b>The test host's check (FR-041).</b> On a test's drain the method is called a second time after the advance, against
 /// the run's whole record, answered from the stored JSON alone: it must ask for exactly the recorded steps, in their order.
-/// A difference fails the run with <see cref="WorkflowErrors.ReplayDiffers"/>, which the drain throws.
+/// A difference fails the run with <see cref="WorkflowErrors.ReplayDiffers"/>, which the drain throws; on a drain a run
+/// that no longer fits fails instead of stalling.
 /// </para>
 /// </remarks>
 internal sealed class WorkflowAdvance(
@@ -110,9 +118,17 @@ internal sealed class WorkflowAdvance(
             }
 
             if (complete && checkEnd.Kind != WorkflowRunEndKind.Differs && check.Asked < context.Records.Count)
-                checkEnd = WorkflowRunEnd.Differs(WorkflowRunErrors.ReplayDiffers(context, check.Asked + 1,
-                    asked: null, recorded: context.Records[check.Asked].Name));
+                checkEnd = WorkflowRunErrors.Differs(context, check.Asked + 1, asked: null,
+                    recorded: context.Records[check.Asked].Name);
             if (checkEnd.Kind == WorkflowRunEndKind.Differs) end = checkEnd;
+        }
+
+        // FR-030, FR-031: a run that no longer fits its record stalls, outside a test, whose drain fails it (FR-041). An
+        // advance that fits clears an earlier stall; one that threw tells nothing about the fit.
+        if (end.Kind == WorkflowRunEndKind.Differs && !job.IsTestDrain) {
+            if (!await StallAsync(workflow, run, end.Mismatch!).ConfigureAwait(false)) end = WorkflowRunEnd.StopRequested;
+        } else if (run.StalledOnUtc is not null && end.Kind != WorkflowRunEndKind.Thrown) {
+            await ClearStallAsync(runId).ConfigureAwait(false);
         }
 
         // A request to stop (FR-028) seen by a hold of the run's job, or the advance's token cancelled by it, which a step
@@ -164,13 +180,8 @@ internal sealed class WorkflowAdvance(
                 job.WaitFor(new WorkflowWait(end.WaitsFor!, runId, run.CancelMode));
                 return null;
             case WorkflowRunEndKind.Differs:
-                // A run that no longer fits its code is tried again until a later version stalls it (FR-030); a test
-                // fails at once (FR-041).
-                if (!job.IsTestDrain) {
-                    _logger.LogWarning("The workflow run {RunId} ({Workflow}) does not fit its record: {Reason}", runId,
-                        workflow.Name, end.Error!.Message);
-                    return end.Error;
-                }
+                // Stalled above, and waits (FR-030); a test fails at once (FR-041).
+                if (!job.IsTestDrain) return null;
 
                 job.FailsForGood = true;
                 return end.Error;
@@ -182,7 +193,7 @@ internal sealed class WorkflowAdvance(
 
     // FR-026, FR-028: the undos run when the method returned an error, and in a cancelled run when the method returned or
     // reached what the run has not done.
-    private static bool Undoes(WorkflowRunMode mode, WorkflowRunEnd end) {
+    internal static bool Undoes(WorkflowRunMode mode, WorkflowRunEnd end) {
         return end.Kind switch {
             WorkflowRunEndKind.Completed => mode == WorkflowRunMode.Cancel || !end.Result.IsSuccess,
             WorkflowRunEndKind.Stop => mode == WorkflowRunMode.Cancel,
@@ -216,9 +227,69 @@ internal sealed class WorkflowAdvance(
         return services.GetService<TimeProvider>()?.GetUtcNow() ?? DateTimeOffset.UtcNow;
     }
 
+    // FR-030 to FR-032: the run stalls. It does not fail, runs no undo and holds nothing: its job waits, not due, until a
+    // node of another build makes it due (WorkflowStallSweep), a signal or its step's job wakes it, or it is cancelled. The
+    // row keeps the reason, the time it first stalled for it, and this build, behind the hold of the run's job, so a node
+    // that lost the run writes nothing. A stall for the reason the row has already is logged at debug only: a node of the
+    // build that stalled the run, woken again, adds no warning. Answers false when the run was asked to stop instead.
+    private async ValueTask<bool> StallAsync(WorkflowDescriptor workflow, WorkflowRunRow run, WorkflowMismatch mismatch) {
+        var build = services.GetRequiredService<WorkflowBuild>().Id;
+        var again = string.Equals(run.StallReason, mismatch.Reason, StringComparison.Ordinal);
+        var since = again && run.StalledOnUtc is { } stalled ? stalled : Now();
+        await using (var scope = await services.GetRequiredService<IUnitOfWork>().BeginAsync(default, CancellationToken.None)
+                         .ConfigureAwait(false)) {
+            if (await job.HoldAsync(CancellationToken.None).ConfigureAwait(false)) {
+                await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                return false;
+            }
+
+            await session.ExecuteAsync(
+                    $"""
+                     UPDATE elarion_workflow_runs SET stalled_on_utc = {since}, stall_reason = {mismatch.Reason},
+                         stall_build = {build}
+                     WHERE id = {run.Id}
+                     """,
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+            await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+        if (again)
+            _logger.LogDebug("The workflow run {RunId} ({Workflow}) is still stalled on build {Build}: {Reason}", run.Id,
+                workflow.Name, build, mismatch.Reason);
+        else
+            _logger.LogWarning(
+                "The workflow run {RunId} ({Workflow}) stalled: its code no longer fits its record. {Reason} It waits, did "
+                + "not fail and ran no undo, and goes on by itself when a node of a build that fits its record starts. Deploy "
+                + "a version whose steps fit, or keep the old steps and give the new flow a new workflow name.", run.Id,
+                workflow.Name, mismatch.Reason);
+
+        // Due at no time; a cancel the advance did not know makes it due at once (FR-028).
+        job.WaitFor(new WorkflowWait(new JobWait(JobStatements.NotDue), run.Id, run.CancelMode));
+        return true;
+    }
+
+    // FR-032: the run fits its record again; its stall is over. Behind the hold of the run's job, as the stall was written.
+    private async ValueTask ClearStallAsync(Guid runId) {
+        await using (var scope = await services.GetRequiredService<IUnitOfWork>().BeginAsync(default, CancellationToken.None)
+                         .ConfigureAwait(false)) {
+            await job.HoldAsync(CancellationToken.None).ConfigureAwait(false);
+            await session.ExecuteAsync(
+                    $"""
+                     UPDATE elarion_workflow_runs SET stalled_on_utc = NULL, stall_reason = NULL, stall_build = NULL
+                     WHERE id = {runId}
+                     """,
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+            await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+        _logger.LogInformation("The workflow run {RunId} fits its record again and goes on.", runId);
+    }
+
     // Calls the method until it returns or a step suspends the run. A suspended method awaits a task that never
     // completes and that nothing references: its state machine is left to the garbage collector.
-    private static async Task<WorkflowRunEnd> DriveAsync(WorkflowDescriptor workflow, object input, WorkflowRun run) {
+    internal static async Task<WorkflowRunEnd> DriveAsync(WorkflowDescriptor workflow, object input, WorkflowRun run) {
         ValueTask<Result> pending;
         try {
             pending = workflow.RunAsync(input, run);
@@ -326,7 +397,10 @@ internal enum WorkflowRunEndKind {
     /// <summary>The run broke a rule of workflows: it ends as failed.</summary>
     Fail,
 
-    /// <summary>The method asked for steps that differ from the record.</summary>
+    /// <summary>
+    /// The method asked for steps that differ from the record, or met a recorded answer it cannot read: the run stalls
+    /// (FR-030, FR-031), and a test's drain fails it (FR-041).
+    /// </summary>
     Differs,
 
     /// <summary>
@@ -356,6 +430,9 @@ internal sealed record WorkflowRunEnd(WorkflowRunEndKind Kind, Result Result, Ap
     /// <summary>What the run waits for, for <see cref="WorkflowRunEndKind.Wait"/>: its step's job, a signal or a time.</summary>
     public JobWait? WaitsFor { get; private init; }
 
+    /// <summary>Where the code no longer fits the record, for <see cref="WorkflowRunEndKind.Differs"/>.</summary>
+    public WorkflowMismatch? Mismatch { get; private init; }
+
     public static WorkflowRunEnd Completed(Result result) => new(WorkflowRunEndKind.Completed, result, null, null);
 
     public static WorkflowRunEnd Wait(JobWait wait) => new(WorkflowRunEndKind.Wait, default, null, null) { WaitsFor = wait };
@@ -367,7 +444,8 @@ internal sealed record WorkflowRunEnd(WorkflowRunEndKind Kind, Result Result, Ap
 
     public static WorkflowRunEnd Fail(AppError error) => new(WorkflowRunEndKind.Fail, default, error, null);
 
-    public static WorkflowRunEnd Differs(AppError error) => new(WorkflowRunEndKind.Differs, default, error, null);
+    public static WorkflowRunEnd Differs(AppError error, WorkflowMismatch mismatch) =>
+        new(WorkflowRunEndKind.Differs, default, error, null) { Mismatch = mismatch };
 
     public static WorkflowRunEnd UndoFailed(AppError error) => new(WorkflowRunEndKind.UndoFailed, default, error, null);
 

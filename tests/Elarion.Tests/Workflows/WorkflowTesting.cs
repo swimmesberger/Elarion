@@ -12,6 +12,7 @@ using Elarion.Jobs;
 using Elarion.Pipeline;
 using Elarion.Sql;
 using Elarion.Tests.Jobs;
+using Elarion.Workflows;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -159,9 +160,13 @@ internal static class WorkflowTestRegistration {
     /// <summary>
     /// The workflow store, the step handlers and the test workflows. <paramref name="drain"/> leaves out the host's own
     /// job worker, so the test support's drain advances the runs, with the test host's replay check.
-    /// <paramref name="formerNode"/> knows the renamed workflow by its former name only.
+    /// <paramref name="formerNode"/> knows the renamed workflow by its former name only. <paramref name="version"/> makes
+    /// the node one build of the application (spec 0083, FR-032): its build identity is the version, and the scripted
+    /// workflow calls the method scripted for <c>{tag}@{version}</c>, so two nodes run two versions of one workflow.
     /// </summary>
-    public static void Add(IServiceCollection services, StepScript script, bool drain = true, bool formerNode = false) {
+    public static void Add(IServiceCollection services, StepScript script, bool drain = true, bool formerNode = false,
+        string? version = null) {
+        if (version is not null) services.AddSingleton(new WorkflowBuild(version));
         services.AddElarionWorkflows();
         if (drain) services.RemoveAll<JobWorker>();
         services.AddSingleton(script);
@@ -178,9 +183,14 @@ internal static class WorkflowTestRegistration {
             WhenWaiting = WhenWaiting.Keep, Key = static c => "keep-step:" + ((KeepJobStep)c).Tag
         });
 
-        services.AddSingleton(Describe<ScriptedWorkflow>(Scripted, []) with {
+        var scripted = Describe<ScriptedWorkflow>(Scripted, []) with {
             Signals = [ScriptedWorkflow.Approval, ScriptedWorkflow.Veto]
-        });
+        };
+        services.AddSingleton(version is null
+            ? scripted
+            : scripted with {
+                RunAsync = (input, run) => WorkflowScripts.RunAsync(new ScriptInput($"{((ScriptInput)input).Tag}@{version}"), run)
+            });
         services.AddSingleton(formerNode
             ? Describe<RenamedWorkflow>(RenamedFormer, [])
             : Describe<RenamedWorkflow>(Renamed, [RenamedFormer]));

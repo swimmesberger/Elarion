@@ -25,8 +25,11 @@ minor releases may include breaking changes.
   memory; a signal sent before the wait is kept. A step takes an `undo` that makes a command from its answer; a run
   that returns an error runs the undos last step first, each once, and says when one failed for good
   (`WorkflowRunInfo.UndoIncomplete`). `IWorkflows.CancelAsync(run or key, undo)` ends a waiting run at once, asks a
-  running one to stop, and answers what it did. Build errors `ELWF001` to `ELWF006`.
-  Stalled runs, the remaining build checks, operating and the published page follow.
+  running one to stop, and answers what it did. A run whose steps no longer fit the code becomes stalled
+  (`WorkflowRunState.Stalled`, with its reason) instead of failing, and goes on by itself when a node of a build that
+  fits starts; `workflows check` lists, before a deploy, the open runs that would stall and exits with 1. Build errors
+  `ELWF001` to `ELWF006`.
+  The remaining build checks, operating and the published page follow.
 - **Client events per tenant** (`Elarion.Abstractions`, `Elarion.ClientEvents`, `Elarion.ClientEvents.PostgreSql`,
   `Elarion.Generators`, ADR-0240, spec 0085). `[PerTenant]` on an `IClientEvent` contract (or `PerTenant()` on the
   topic options) cuts its topic per tenant: a subscriber receives what was published for its tenant

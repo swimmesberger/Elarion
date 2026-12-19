@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Workflows;
 using Elarion.Abstractions.Jobs;
 using Elarion.Jobs;
@@ -15,8 +16,8 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class WorkflowsServiceCollectionExtensions {
     /// <summary>
     /// Registers <see cref="IWorkflows"/> on the job store, which it registers too when the host has none, the job of
-    /// every composed <see cref="WorkflowDescriptor"/>, and the migration stream <c>Elarion.Workflows</c> with the run and
-    /// step tables. The package's default registration calls it on a host with a SQL database; an application calls it
+    /// every composed <see cref="WorkflowDescriptor"/>, the migration stream <c>Elarion.Workflows</c> with the run and
+    /// step tables, the sweep of stalled runs the job worker runs, and <c>workflows check</c> on the command line. The package's default registration calls it on a host with a SQL database; an application calls it
     /// only to register the store on a host it composes by hand.
     /// </summary>
     /// <param name="services">The service collection.</param>
@@ -38,6 +39,14 @@ public static class WorkflowsServiceCollectionExtensions {
             static sp => sp.GetRequiredService<WorkflowCatalog>()));
         services.TryAddScoped<IWorkflows, SqlWorkflows>();
         services.TryAddScoped<WorkflowAdvance>();
+        // Spec 0083, FR-032: the build a stalled run records, and the worker's sweep that makes the stalled runs due which
+        // this build has not replayed yet.
+        services.TryAddSingleton(static sp => WorkflowBuild.Of(sp));
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobStoreUpkeep, WorkflowStallSweep>());
+        // workflows check on the application's command line (FR-033, FR-034).
+        if (!services.Any(static d => d.ServiceType == typeof(IElarionCommand)
+                                      && ReferenceEquals(d.ImplementationInstance, WorkflowCommands.Instance)))
+            services.AddSingleton<IElarionCommand>(WorkflowCommands.Instance);
 
         StoreDatabase.AddStream(services, WorkflowsMigrations.Stream);
         if (services.All(static d => d.ServiceType != typeof(WorkflowsMigrationMarker))) {
@@ -45,6 +54,7 @@ public static class WorkflowsServiceCollectionExtensions {
             services.AddCodeMigration<WorkflowTablesMigration>();
             services.AddCodeMigration<WorkflowSignalsMigration>();
             services.AddCodeMigration<WorkflowUndoMigration>();
+            services.AddCodeMigration<WorkflowStallMigration>();
         }
 
         return services;

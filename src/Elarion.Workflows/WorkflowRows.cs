@@ -40,6 +40,15 @@ internal sealed partial record WorkflowRunRow {
 
     /// <summary>Whether an undo failed for good, or the run was cancelled without undo while it ran its undos (FR-027).</summary>
     public bool UndoIncomplete { get; init; }
+
+    /// <summary>Since when the run has stalled for <see cref="StallReason"/>; <see langword="null"/> while it fits (FR-030).</summary>
+    public DateTimeOffset? StalledOnUtc { get; init; }
+
+    /// <summary>Why the run stalled: the steps that no longer fit, or the record that no longer reads (FR-030, FR-031).</summary>
+    public string? StallReason { get; init; }
+
+    /// <summary>The identity of the build whose advance stalled the run last (<see cref="WorkflowBuild"/>, FR-032).</summary>
+    public string? StallBuild { get; init; }
 }
 
 /// <summary>How a run was cancelled (spec 0083, FR-028), as <c>elarion_workflow_runs.cancel_mode</c> keeps it.</summary>
@@ -137,22 +146,33 @@ internal sealed partial record WorkflowRunView {
     /// <summary>Whether an undo of the run did not complete (FR-024, FR-027).</summary>
     public bool UndoIncomplete { get; init; }
 
+    /// <summary>Since when the run has stalled (FR-030).</summary>
+    public DateTimeOffset? StalledOnUtc { get; init; }
+
+    /// <summary>Why the run stalled.</summary>
+    public string? StallReason { get; init; }
+
     /// <summary>The columns of a select from the runs (<c>r</c>) joined with their jobs (<c>j</c>).</summary>
     public static readonly SqlStatement JoinedColumns = SqlStatement.Verbatim(
-        "r.id, r.workflow, r.run_key, r.started_on_utc, j.state, j.attempt, j.error, j.ended_on_utc, r.undo_incomplete");
+        "r.id, r.workflow, r.run_key, r.started_on_utc, j.state, j.attempt, j.error, j.ended_on_utc, r.undo_incomplete, "
+        + "r.stalled_on_utc, r.stall_reason");
 
     /// <summary>The run with its steps.</summary>
     public WorkflowRunInfo ToInfo(IReadOnlyList<WorkflowStepInfo> steps) {
+        // A stall is a state of an open run; an ended run's last stall is no news.
+        var stalled = StalledOnUtc is not null && WorkflowStates.IsOpen(State);
         return new WorkflowRunInfo {
             Id = Id,
             Workflow = Workflow,
             Key = RunKey,
-            State = WorkflowStates.Of(State),
+            State = stalled ? WorkflowRunState.Stalled : WorkflowStates.Of(State),
             UndoIncomplete = UndoIncomplete,
             Error = JobErrorText.Read(Error),
             Advances = Attempt,
             StartedAt = StartedOnUtc,
             EndedAt = EndedOnUtc,
+            StalledAt = stalled ? StalledOnUtc : null,
+            StallReason = stalled ? StallReason : null,
             Steps = steps
         };
     }
@@ -331,6 +351,12 @@ internal sealed class WorkflowCatalog : IJobDescriptorSource {
 
         return _byType[workflow.WorkflowType];
     }
+
+    /// <summary>The composed workflows, one per class.</summary>
+    public IEnumerable<WorkflowDescriptor> Workflows => _byType.Values.Select(static pair => pair.Workflow);
+
+    /// <summary>Every name and former name of the composed workflows: the stored names the build knows.</summary>
+    public string[] KnownNames => [.. _byName.Keys.Order(StringComparer.Ordinal)];
 
     /// <summary>The workflow of a stored name, current or former.</summary>
     public bool TryGetByName(string name, out WorkflowDescriptor workflow) {

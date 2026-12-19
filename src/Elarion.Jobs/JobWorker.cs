@@ -57,6 +57,8 @@ internal sealed class JobWorker : BackgroundService {
     // Read when a statement failed, to tell SQLite's busy database from a failure (JobStatements.IsSqliteBusy).
     private readonly IConcurrencyFailureClassifier[] _classifiers;
     private readonly JobScheduleSet _schedules;
+    // The work of packages on the job store, done in each store with the purge (IJobStoreUpkeep).
+    private readonly IJobStoreUpkeep[] _upkeeps;
     private readonly HashSet<string> _knownSet;
 
     /// <summary>
@@ -108,8 +110,10 @@ internal sealed class JobWorker : BackgroundService {
         IVariableSource? variables = null,
         ISqlHints? hints = null,
         JobsOwnStoreTables? ownStoreTables = null,
-        JobChangeFeed? changes = null) {
+        JobChangeFeed? changes = null,
+        IEnumerable<IJobStoreUpkeep>? upkeeps = null) {
         _scopes = scopes;
+        _upkeeps = upkeeps is null ? [] : [.. upkeeps];
         _catalog = catalog;
         _options = options;
         _timings = timings;
@@ -830,6 +834,23 @@ internal sealed class JobWorker : BackgroundService {
         var purged = await store.PurgeAsync(_time.GetUtcNow(), options.SucceededRetention, options.FailedRetention, ct)
             .ConfigureAwait(false);
         if (purged > 0) _logger.LogInformation("The job purge deleted {Count} ended job(s).", purged);
+
+        // The work of the packages on the job store, in the same store: at the worker's start, and at every purge.
+        foreach (var upkeep in _upkeeps) {
+            try {
+                var scope = scopes.CreateAsyncScope();
+                int due;
+                await using (scope.ConfigureAwait(false))
+                    due = await upkeep.RunAsync(scope.ServiceProvider, ct).ConfigureAwait(false);
+                if (due > 0) _wakeUp.Signal();
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested && !JobStatements.IsSqliteBusy(ex, _classifiers)) {
+                if (store.Key.Length == 0)
+                    _logger.LogError(ex, "{Work} failed.", upkeep.What);
+                else
+                    _logger.LogError(ex, "{Work} failed in the store of tenant {TenantId}.", upkeep.What, store.Key);
+            }
+        }
     }
 
     // Every current name answers, with zero when none waits, so a series does not vanish; a former name counts under the
