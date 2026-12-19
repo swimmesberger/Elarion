@@ -224,3 +224,10 @@ ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a
  ELWF004    | Elarion.Generators                 | Error    | A signal is a static readonly field of its workflow
  ELWF005    | Elarion.Generators                 | Error    | A signal's name cannot be used
  ELWF006    | Elarion.Generators                 | Error    | Two signals of a workflow share a name
+ ELWF007    | Elarion.Generators                 | Error    | A workflow method reads a value a replay would not get again
+ ELWF008    | Elarion.Generators                 | Error    | A workflow method awaits something that is not its run
+ ELWF009    | Elarion.Generators                 | Error    | Two steps of a workflow share a name
+ ELWF010    | Elarion.Generators                 | Error    | A step with a constant name inside a loop
+ ELWF011    | Elarion.Generators                 | Error    | A step's name cannot be used
+ ELWF012    | Elarion.Generators                 | Error    | A step, wait or delay inside using, try … finally or lock
+ ELWF013    | Elarion.Generators                 | Error    | A step's request has no handler

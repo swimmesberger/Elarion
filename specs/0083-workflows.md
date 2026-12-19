@@ -234,10 +234,13 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 
 - **FR-035**: The build MUST report an error for a workflow method that reads a clock, makes a new `Guid`, uses
   `Random`, or awaits a task that does not come from its `IWorkflowRun`.
-- **FR-036**: The build MUST report an error for two steps of one constant name in a workflow, and for a step with a
-  constant name inside a loop.
-- **FR-037**: The build MUST report an error for a step, wait or delay inside `using`, `try … finally` or `lock`.
-- **FR-038**: The build MUST report an error for a step whose request has no handler in a referenced module.
+- **FR-036**: The build MUST report an error for two steps of one constant name in a workflow, also on branches that
+  exclude each other, and for a step with a constant name inside a loop.
+- **FR-037**: The build MUST report an error for a step, wait or delay inside `using`, the `try` or `catch` block of
+  a `try … finally`, or `lock`. A `try … catch` without `finally` MUST be allowed.
+- **FR-038**: The build MUST report an error for a step whose request is declared in the workflow's own project and
+  has no handler there. A request from a referenced assembly is not checked: a module's handlers live in its
+  implementation or parts, which the workflow's project does not reference.
 - **FR-039**: Each of these diagnostics MUST have an id of the series `ELWF` and a page entry in the diagnostics
   reference.
 

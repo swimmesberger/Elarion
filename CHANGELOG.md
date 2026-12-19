@@ -27,9 +27,11 @@ minor releases may include breaking changes.
   (`WorkflowRunInfo.UndoIncomplete`). `IWorkflows.CancelAsync(run or key, undo)` ends a waiting run at once, asks a
   running one to stop, and answers what it did. A run whose steps no longer fit the code becomes stalled
   (`WorkflowRunState.Stalled`, with its reason) instead of failing, and goes on by itself when a node of a build that
-  fits starts; `workflows check` lists, before a deploy, the open runs that would stall and exits with 1. Build errors
-  `ELWF001` to `ELWF006`.
-  The remaining build checks, operating and the published page follow.
+  fits starts; `workflows check` lists, before a deploy, the open runs that would stall and exits with 1. The build
+  refuses a workflow method that reads the clock, makes a new `Guid` or awaits something other than its run, repeats
+  a step's name or sends a constant one in a loop, waits inside `using`, `try … finally` or `lock`, or sends a request
+  of its own project that has no handler: build errors `ELWF001` to `ELWF013`.
+  Operating and the published page follow.
 - **Client events per tenant** (`Elarion.Abstractions`, `Elarion.ClientEvents`, `Elarion.ClientEvents.PostgreSql`,
   `Elarion.Generators`, ADR-0240, spec 0085). `[PerTenant]` on an `IClientEvent` contract (or `PerTenant()` on the
   topic options) cuts its topic per tenant: a subscriber receives what was published for its tenant

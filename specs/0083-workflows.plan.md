@@ -189,6 +189,26 @@ unique index for one open run per key, suspension by abandoning the method. Besi
 - Columns `stalled_on_utc`, `stall_reason`, `stall_build` and a partial index on stalled runs (migration 4 of
   `Elarion.Workflows`).
 
+## Decided while building pull request 6
+
+- **One analyzer, `WorkflowMethodAnalyzer`, ELWF007 to ELWF013.** It starts at each type that implements
+  `IWorkflow<TInput>`, reads its `RunAsync`, the lambdas and local functions in it, and every method of the same type
+  it reaches, and reports at the type's end; no walk of the whole compilation. Values a replay would not get again
+  (007) and awaits that do not come from the run (008) have separate ids, as have a constant name in a loop (010) and
+  a name the run refuses (011).
+- **What the checks let through, on purpose:** awaiting an extension method on `IWorkflowRun` (reusable step helpers;
+  its body is not looked into), a seeded `Random`, a `try … catch` without `finally` (a run that waits leaves its
+  method without an exception, and a handler's failure ends the advance without throwing into it), a call inside a
+  `finally` block itself, waits and delays in a loop (numbered by the run).
+- **What they cannot see,** where the test host's replay check stays the net: a clock or a new id behind a method of
+  another type or an extension's body, delegates and reflection, a field initializer of the workflow, the order of a
+  hash set, a blocking `.Result`, a helper with a constant step called twice, `using` in a switch section, recursion.
+- **FR-038 checks only requests declared in the workflow's project.** A module's handlers live in its implementation
+  or parts, which the workflow's project does not reference (ELMOD018 warns when it does), and the manifest lists only
+  handlers with a transport; walking a referenced assembly could confirm a handler, never miss one. No request is
+  judged while the project declares a generic handler. The repository's test project does not run the analyzer, so
+  the solution's build proves no false positive only for the samples; the four test workflows were read.
+
 ## Not decided yet
 
 - Whether the input and the signals' values may hold personal data, and what a run's retention then is. A run's key
