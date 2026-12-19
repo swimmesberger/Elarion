@@ -652,7 +652,12 @@ public abstract class HandOutTests : IAsyncDisposable {
         }
 
         public void OnCommand(System.Data.Common.DbCommand command) {
-            if (command.Connection?.ConnectionString is not { } text) return;
+            // Every test of the process is seen, those on the other database too, and a listener must never throw: a
+            // SQLite connection string read by the PostgreSQL builder fails a test that has nothing to do with this one.
+            var ours = postgreSql
+                ? command.Connection is Npgsql.NpgsqlConnection
+                : command.Connection is Microsoft.Data.Sqlite.SqliteConnection;
+            if (!ours || command.Connection?.ConnectionString is not { } text) return;
 
             var store = postgreSql
                 ? new Npgsql.NpgsqlConnectionStringBuilder(text).Database
