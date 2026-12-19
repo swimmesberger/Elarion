@@ -30,7 +30,13 @@ internal enum WorkflowRunMode {
 /// end before the method does.
 /// </summary>
 internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mode) : IWorkflowRun {
+    /// <summary>The first character of the records of waits and delays, which a step's name cannot start with.</summary>
+    public const char RecordMark = '@';
+
     private readonly HashSet<string> _asked = new(StringComparer.Ordinal);
+    // The waits for each signal and the delays the method asked for in this call: a wait's record is named by its place.
+    private readonly Dictionary<string, int> _waits = new(StringComparer.Ordinal);
+    private int _delays;
     private readonly TaskCompletionSource _suspended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _answered;
     private bool _busy;
@@ -63,15 +69,15 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
                 $"A step's name is stable across deployments and unique in the run, from 1 to "
                 + $"{IWorkflowRun.MaxStepNameLength} characters; this one has {name.Length}.", nameof(name));
 
+        if (name[0] == RecordMark)
+            throw new ArgumentException(
+                $"The step name '{name}' starts with '{RecordMark}', which marks the records of the run's waits and delays "
+                + "(\"@signal:approval#1\", \"@delay#1\"). Name the step without it.", nameof(name));
+
         // After a suspension nothing more runs: the method is left where it stands.
-        if (Suspension is not null) return await Never<TResponse>().ConfigureAwait(false);
+        if (Suspension is not null) return await Never<Result<TResponse>>().ConfigureAwait(false);
 
-        if (_busy)
-            throw new InvalidOperationException(
-                $"The step '{name}' was asked for while another step of the run had not ended: a run sends one step at a "
-                + "time, so await each step before the next.");
-
-        _busy = true;
+        Enter($"The step '{name}'");
         StepAnswer<TResponse> answer;
         try {
             answer = await StepCoreAsync<TRequest, TResponse>(name, request).ConfigureAwait(false);
@@ -82,14 +88,280 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
 
         if (answer.End is not { } end) return answer.Result;
 
+        return await SuspendAsync<Result<TResponse>>(end).ConfigureAwait(false);
+    }
+
+    // One step, wait or delay at a time: the method awaits each before it asks for the next.
+    private void Enter(string what) {
+        if (_busy)
+            throw new InvalidOperationException(
+                $"{what} was asked for while another step of the run had not ended: a run sends one step at a time, so "
+                + "await each step, wait and delay before the next.");
+
+        _busy = true;
+    }
+
+    // Ends the call where the method stands: the driver sees the suspension, and the method awaits a task forever.
+    private async Task<T> SuspendAsync<T>(WorkflowRunEnd end) {
         Suspension = end;
         _suspended.TrySetResult();
-        return await Never<TResponse>().ConfigureAwait(false);
+        return await Never<T>().ConfigureAwait(false);
     }
 
     // A task nothing ever completes, and nothing but the suspended method awaits.
-    private static Task<Result<TResponse>> Never<TResponse>() {
-        return new TaskCompletionSource<Result<TResponse>>().Task;
+    private static Task<T> Never<T>() {
+        return new TaskCompletionSource<T>().Task;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<T?> WaitAsync<T>(Signal<T> signal, TimeSpan timeout) where T : class {
+        ArgumentNullException.ThrowIfNull(signal);
+        if (timeout < TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(timeout), timeout,
+                $"The wait for the signal '{signal.Name}' needs a timeout of zero or more: a run that waits forever is a "
+                + "timeout beyond the year 9998, given on purpose.");
+
+        if (Suspension is not null) return await Never<T?>().ConfigureAwait(false);
+
+        Enter($"The wait for the signal '{signal.Name}'");
+        RecordAnswer<T?> answer;
+        try {
+            answer = await WaitCoreAsync(signal, timeout).ConfigureAwait(false);
+        }
+        finally {
+            _busy = false;
+        }
+
+        if (answer.End is not { } end) return answer.Value;
+
+        return await SuspendAsync<T?>(end).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public ValueTask DelayAsync(TimeSpan delay) {
+        if (delay < TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(delay), delay,
+                "A run's delay is zero or more; to go on at a time, use DelayUntilAsync.");
+
+        return RunDelayAsync(now => Deadline(now, delay));
+    }
+
+    /// <inheritdoc />
+    public ValueTask DelayUntilAsync(DateTimeOffset until) {
+        return RunDelayAsync(_ => until > JobStatements.NotDue ? JobStatements.NotDue : until);
+    }
+
+    private async ValueTask RunDelayAsync(Func<DateTimeOffset, DateTimeOffset> until) {
+        if (Suspension is not null) {
+            await Never<bool>().ConfigureAwait(false);
+            return;
+        }
+
+        Enter("A delay");
+        RecordAnswer<bool> answer;
+        try {
+            answer = await DelayCoreAsync(until).ConfigureAwait(false);
+        }
+        finally {
+            _busy = false;
+        }
+
+        if (answer.End is { } end) await SuspendAsync<bool>(end).ConfigureAwait(false);
+    }
+
+    // The time a span from now ends at, or the time no clock reaches when it ends later: the store's "never".
+    private static DateTimeOffset Deadline(DateTimeOffset now, TimeSpan span) {
+        return span >= JobStatements.NotDue - now ? JobStatements.NotDue : now + span;
+    }
+
+    // FR-018, FR-019: a wait is a record of the run named by its signal and its place among the waits for it. A recorded
+    // answer, or a recorded timeout, answers again; a wait that waits takes the oldest signal of its name, or ends the
+    // advance until its deadline, which was recorded when the method first reached it.
+    private async ValueTask<RecordAnswer<T?>> WaitCoreAsync<T>(Signal<T> signal, TimeSpan timeout) where T : class {
+        var count = _waits.GetValueOrDefault(signal.Name) + 1;
+        _waits[signal.Name] = count;
+        var name = $"{RecordMark}signal:{signal.Name}#{count}";
+        _asked.Add(name);
+
+        // FR-017: a signal is sent to the runs of the workflow that declares it; one it does not declare never arrives.
+        if (!context.Workflow.Signals.Contains(signal))
+            return WorkflowRunEnd.Fail(AppError.Internal(
+                $"The workflow '{context.Workflow.Name}' waited for the signal '{signal.Name}', which it does not declare: "
+                + "a signal is sent to the runs of the workflow that declares it, so this wait would never get one. Declare "
+                + $"the signal as a public static readonly field of '{context.Workflow.WorkflowType.Name}', and wait for "
+                + "that field.", WorkflowErrors.SignalUndeclared));
+
+        if (mode == WorkflowRunMode.Check) {
+            if (CheckRecord(name) is { } checkedEnd) return checkedEnd;
+
+            var recorded = context.Records[_asked.Count - 1];
+            if (recorded.State == WorkflowStepStates.Waiting) return WorkflowRunEnd.Stop;
+
+            return SignalValue<T>(recorded, out var value) is { } unreadable ? WorkflowRunEnd.Differs(unreadable) : value;
+        }
+
+        try {
+            if (context.TryGetRecord(name, out var record)) {
+                _answered++;
+                if (record.State == WorkflowStepStates.Waiting)
+                    return await TakeSignalAsync<T>(signal, name, record.Position, record.UntilOnUtc!.Value, record)
+                        .ConfigureAwait(false);
+
+                return Replayed(SignalValue<T>(record, out var value), value);
+            }
+
+            if (RefuseNew(name, out var position) is { } refused) return refused;
+
+            return await TakeSignalAsync<T>(signal, name, position, Deadline(Now(), timeout), waiting: null)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) {
+            // A record that could not be written, a run taken over, a shutdown: the advance ends, never the method.
+            return WorkflowRunEnd.Thrown(ex);
+        }
+    }
+
+    // The wait's answer, behind the hold of the run's job: the oldest signal of its name, taken and recorded in one
+    // transaction (FR-019); or, when none was sent, nothing once the deadline passed (FR-018); or the end of the advance,
+    // with the run waiting until the deadline and woken by the next signal (FR-020, FR-022). A new wait's record is written
+    // in every case, so a replay finds the deadline it began with.
+    private async ValueTask<RecordAnswer<T?>> TakeSignalAsync<T>(Signal<T> signal, string name, int position,
+        DateTimeOffset until, WorkflowStepRow? waiting) where T : class {
+        var ct = context.Token;
+        var session = context.Session;
+        var now = Now();
+        WorkflowStepRow answered;
+        await using (var scope = await context.UnitOfWork.BeginAsync(default, ct).ConfigureAwait(false)) {
+            await context.Job.HoldAsync(ct).ConfigureAwait(false);
+            var taken = await session.QueryFirstOrDefaultAsync<WorkflowSignalRow>(
+                    $"""
+                     SELECT id, value FROM elarion_workflow_signals
+                     WHERE run_id = {RunId} AND name = {signal.Name}
+                     ORDER BY id
+                     LIMIT 1
+                     """,
+                    ct)
+                .ConfigureAwait(false);
+            var stepId = StepIds.Of(RunId, name);
+            if (taken is not null) {
+                await session.ExecuteAsync($"DELETE FROM elarion_workflow_signals WHERE id = {taken.Id}", ct)
+                    .ConfigureAwait(false);
+                answered = Record(name, position, stepId, WorkflowStepStates.Succeeded, taken.Value, null, until);
+            } else if (now >= until) {
+                answered = Record(name, position, stepId, WorkflowStepStates.TimedOut, null, null, until);
+            } else {
+                if (waiting is null) {
+                    var record = Record(name, position, stepId, WorkflowStepStates.Waiting, null, null, until);
+                    await InsertAsync(record, ct).ConfigureAwait(false);
+                    await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                    Remember(record);
+                }
+
+                return WorkflowRunEnd.Wait(new SignalWait(until, RunId, signal.Name));
+            }
+
+            if (waiting is null)
+                await InsertAsync(answered, ct).ConfigureAwait(false);
+            else
+                await UpdateAsync(answered, ct).ConfigureAwait(false);
+            await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+        if (waiting is null)
+            Remember(answered);
+        else
+            context.Replace(answered);
+        return Replayed(SignalValue<T>(answered, out var value), value);
+    }
+
+    // FR-021: a delay is a record of the run named by its place among the delays. Its deadline is recorded the first time
+    // the method reaches it; a time that passed goes on at once, a later one ends the advance with the run due then.
+    private async ValueTask<RecordAnswer<bool>> DelayCoreAsync(Func<DateTimeOffset, DateTimeOffset> until) {
+        var name = $"{RecordMark}delay#{++_delays}";
+        _asked.Add(name);
+        if (mode == WorkflowRunMode.Check) {
+            if (CheckRecord(name) is { } checkedEnd) return checkedEnd;
+
+            return context.Records[_asked.Count - 1].State == WorkflowStepStates.Waiting ? WorkflowRunEnd.Stop : true;
+        }
+
+        try {
+            if (context.TryGetRecord(name, out var record)) {
+                _answered++;
+                if (record.State != WorkflowStepStates.Waiting) return true;
+
+                var deadline = record.UntilOnUtc!.Value;
+                if (Now() < deadline) return WorkflowRunEnd.Wait(new JobWait(deadline));
+
+                var ended = record with { State = WorkflowStepStates.Succeeded, EndedOnUtc = Now() };
+                await using (var scope = await context.UnitOfWork.BeginAsync(default, context.Token).ConfigureAwait(false)) {
+                    await context.Job.HoldAsync(context.Token).ConfigureAwait(false);
+                    await UpdateAsync(ended, context.Token).ConfigureAwait(false);
+                    await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+
+                context.Replace(ended);
+                return true;
+            }
+
+            if (RefuseNew(name, out var position) is { } refused) return refused;
+
+            var now = Now();
+            var at = until(now);
+            var passed = at <= now;
+            await WriteAsync(Record(name, position, StepIds.Of(RunId, name),
+                passed ? WorkflowStepStates.Succeeded : WorkflowStepStates.Waiting, null, null, at)).ConfigureAwait(false);
+            return passed ? true : WorkflowRunEnd.Wait(new JobWait(at));
+        }
+        catch (Exception ex) {
+            return WorkflowRunEnd.Thrown(ex);
+        }
+    }
+
+    // The test host's check of a wait or a delay (FR-041): the record at its place must have its name.
+    private WorkflowRunEnd? CheckRecord(string name) {
+        var index = _asked.Count - 1;
+        if (index >= context.Records.Count) return WorkflowRunEnd.Stop;
+
+        var recorded = context.Records[index];
+        return string.Equals(recorded.Name, name, StringComparison.Ordinal)
+            ? null
+            : WorkflowRunEnd.Differs(WorkflowRunErrors.ReplayDiffers(context, index + 1, name, recorded.Name));
+    }
+
+    // A recorded value as the method gets it, or how the advance ends when the value cannot be read: tried again until
+    // stalled runs exist (FR-031), failed at once in a test.
+    private RecordAnswer<T?> Replayed<T>(AppError? unreadable, T? value) where T : class {
+        if (unreadable is null) return value;
+
+        return context.Job.IsTestDrain ? WorkflowRunEnd.Fail(unreadable) : WorkflowRunEnd.Retry(unreadable);
+    }
+
+    // A wait's recorded answer: the signal's value read from its JSON, or nothing for a wait that timed out.
+    private AppError? SignalValue<T>(WorkflowStepRow record, out T? value) where T : class {
+        value = null;
+        if (record.State != WorkflowStepStates.Succeeded || record.Answer is null) return null;
+
+        try {
+            value = JsonSerializer.Deserialize(record.Answer, context.Json.GetTypeInfo<T>());
+            return null;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or NotSupportedException) {
+            return AppError.Internal(
+                $"The recorded value of '{record.Name}' of the run {RunId} cannot be read as '{typeof(T).FullName}': "
+                + ex.Message, WorkflowErrors.AnswerUnreadable);
+        }
+    }
+
+    // A waiting record's end in its place, guarded by its state, so it is recorded once.
+    private Task<int> UpdateAsync(WorkflowStepRow record, CancellationToken ct) {
+        return context.Session.ExecuteAsync(
+            $"""
+             UPDATE elarion_workflow_steps
+             SET state = {record.State}, answer = {record.Answer}, error = {record.Error}, ended_on_utc = {record.EndedOnUtc}
+             WHERE run_id = {RunId} AND name = {record.Name} AND state = {WorkflowStepStates.Waiting}
+             """,
+            ct);
     }
 
     private async ValueTask<StepAnswer<TResponse>> StepCoreAsync<TRequest, TResponse>(string name, TRequest request)
@@ -135,13 +407,27 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             return context.Job.IsTestDrain ? WorkflowRunEnd.Fail(unreadable) : WorkflowRunEnd.Retry(unreadable);
         }
 
-        // FR-030: a new step while a recorded one was not asked for runs nowhere: the method no longer fits its record.
+        if (RefuseNew(name, out var position) is { } refused) return refused;
+
+        try {
+            return await RunNewAsync<TRequest, TResponse>(name, request, position).ConfigureAwait(false);
+        }
+        catch (Exception ex) {
+            // A record that could not be written, a run taken over, a shutdown: the advance ends, never the method.
+            return WorkflowRunEnd.Thrown(ex);
+        }
+    }
+
+    // The place of a record the run has not got, or why there is none: a new record while a recorded one was not asked for
+    // means the method no longer fits its record (FR-030), and a run has at most MaxSteps records (FR-016), waits and
+    // delays included.
+    private WorkflowRunEnd? RefuseNew(string name, out int position) {
+        position = context.Records.Count + 1;
         if (_answered < context.Records.Count) {
             var missing = context.Records.First(r => !_asked.Contains(r.Name));
             return WorkflowRunEnd.Differs(WorkflowRunErrors.ReplayDiffers(context, _asked.Count, name, missing.Name));
         }
 
-        var position = context.Records.Count + 1;
         if (position > IWorkflowRun.MaxSteps)
             return WorkflowRunEnd.Fail(AppError.Internal(
                 $"The workflow '{context.Workflow.Name}' asked for the step '{name}', number {position} of the run {RunId}, "
@@ -154,13 +440,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
                 + "steps, and its replay reads every record at every advance.", RunId, context.Workflow.Name, position,
                 name, IWorkflowRun.MaxSteps);
 
-        try {
-            return await RunNewAsync<TRequest, TResponse>(name, request, position).ConfigureAwait(false);
-        }
-        catch (Exception ex) {
-            // A record that could not be written, a run taken over, a shutdown: the advance ends, never the method.
-            return WorkflowRunEnd.Thrown(ex);
-        }
+        return null;
     }
 
     // A recorded answer as the method gets it: the success value read from its JSON, or the recorded failure.
@@ -362,7 +642,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
         }
 
         Remember(waiting);
-        return WorkflowRunEnd.Wait(stepId);
+        return WorkflowRunEnd.Wait(new JobEndWait(stepId));
     }
 
     // FR-012: the answer of a step that waited for its job, once the job ended: its kept answer, or its error, recorded in
@@ -373,7 +653,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
         var job = await context.Session.QueryFirstOrDefaultAsync<WorkflowStepJob>(
                 $"SELECT id, name, state, error, answer FROM elarion_jobs WHERE id = {waiting.StepId}", ct)
             .ConfigureAwait(false);
-        if (job is { State: JobStates.Waiting or JobStates.Running }) return WorkflowRunEnd.Wait(waiting.StepId);
+        if (job is { State: JobStates.Waiting or JobStates.Running }) return WorkflowRunEnd.Wait(new JobEndWait(waiting.StepId));
 
         var answered = Ended(waiting, job);
         await using (var scope = await context.UnitOfWork.BeginAsync(default, ct).ConfigureAwait(false)) {
@@ -487,7 +767,8 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
         return null;
     }
 
-    private WorkflowStepRow Record(string name, int position, Guid stepId, string state, string? answer, string? error) {
+    private WorkflowStepRow Record(string name, int position, Guid stepId, string state, string? answer, string? error,
+        DateTimeOffset? until = null) {
         return new WorkflowStepRow {
             RunId = RunId,
             Position = position,
@@ -496,7 +777,8 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             State = state,
             Answer = answer,
             Error = error,
-            EndedOnUtc = Now()
+            EndedOnUtc = Now(),
+            UntilOnUtc = until
         };
     }
 
@@ -515,9 +797,10 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
     private Task<int> InsertAsync(WorkflowStepRow record, CancellationToken ct) {
         return context.Session.ExecuteAsync(
             $"""
-             INSERT INTO elarion_workflow_steps (run_id, position, name, step_id, state, answer, error, ended_on_utc)
+             INSERT INTO elarion_workflow_steps (run_id, position, name, step_id, state, answer, error, ended_on_utc,
+                 until_on_utc)
              VALUES ({record.RunId}, {record.Position}, {record.Name}, {record.StepId}, {record.State}, {record.Answer},
-                     {record.Error}, {record.EndedOnUtc})
+                     {record.Error}, {record.EndedOnUtc}, {record.UntilOnUtc})
              """,
             ct);
     }
@@ -553,6 +836,22 @@ internal readonly struct StepAnswer<TResponse> {
     public static implicit operator StepAnswer<TResponse>(Result<TResponse> result) => new(result, null);
 
     public static implicit operator StepAnswer<TResponse>(WorkflowRunEnd end) => new(default, end);
+}
+
+/// <summary>What a wait or a delay answers: the value for the method, or how the advance ends instead.</summary>
+internal readonly struct RecordAnswer<TValue> {
+    private RecordAnswer(TValue value, WorkflowRunEnd? end) {
+        Value = value;
+        End = end;
+    }
+
+    public TValue Value { get; }
+
+    public WorkflowRunEnd? End { get; }
+
+    public static implicit operator RecordAnswer<TValue>(TValue value) => new(value, null);
+
+    public static implicit operator RecordAnswer<TValue>(WorkflowRunEnd end) => new(default!, end);
 }
 
 /// <summary>The errors of a run that no longer fits its record.</summary>

@@ -130,3 +130,72 @@ internal sealed class WorkflowTablesMigration : ICodeMigration {
         return context.ExecuteSqlAsync(sql, cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 2 of the workflow stream (spec 0083, FR-018 to FR-021): the deadline of a wait or a delay on its record
+/// (<c>until_on_utc</c>), and <c>elarion_workflow_signals</c>, the signals a run keeps until a wait answers them.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A wait for a signal and a delay are records of the run, as steps are, named <c>@signal:{name}#{n}</c> and
+/// <c>@delay#{n}</c>. Their deadline is recorded the first time the method reaches them, so a replay waits for the same
+/// instant; it is null for a step.
+/// </para>
+/// <para>
+/// A signal row is kept until a wait takes it: the wait deletes the oldest row of its name in the transaction that records
+/// the value, behind the hold of the run's job. <c>id</c> is the order the signals were sent in (FR-019), an identity on
+/// PostgreSQL and the row id on SQLite, which gives a new row an id above every row that is kept; the index
+/// <c>ix_elarion_workflow_signals_run</c> finds the oldest of a name. The rows go with their run (a cascade on
+/// PostgreSQL, a trigger on SQLite), and so with the purge of its job.
+/// </para>
+/// </remarks>
+internal sealed class WorkflowSignalsMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Add the deadline of waits and delays, and the signals a run keeps";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        var sql = StoreDatabase.PostgreSqlOrSqlite(context.Connection, WorkflowsMigrations.StoreName) switch {
+            StoreProvider.PostgreSql =>
+                """
+                ALTER TABLE elarion_workflow_steps ADD COLUMN IF NOT EXISTS until_on_utc timestamp with time zone;
+                CREATE TABLE IF NOT EXISTS elarion_workflow_signals (
+                    id bigint GENERATED ALWAYS AS IDENTITY,
+                    run_id uuid NOT NULL,
+                    name character varying(100) NOT NULL,
+                    value text NOT NULL,
+                    sent_on_utc timestamp with time zone NOT NULL,
+                    CONSTRAINT pk_elarion_workflow_signals PRIMARY KEY (id),
+                    CONSTRAINT fk_elarion_workflow_signals_run FOREIGN KEY (run_id) REFERENCES elarion_workflow_runs (id)
+                        ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS ix_elarion_workflow_signals_run
+                    ON elarion_workflow_signals (run_id, name, id);
+                """,
+            _ =>
+                """
+                ALTER TABLE "elarion_workflow_steps" ADD COLUMN "until_on_utc" TEXT NULL;
+                CREATE TABLE IF NOT EXISTS "elarion_workflow_signals" (
+                    "id" INTEGER NOT NULL CONSTRAINT "pk_elarion_workflow_signals" PRIMARY KEY,
+                    "run_id" TEXT NOT NULL,
+                    "name" TEXT NOT NULL,
+                    "value" TEXT NOT NULL,
+                    "sent_on_utc" TEXT NOT NULL,
+                    CONSTRAINT "fk_elarion_workflow_signals_run" FOREIGN KEY ("run_id") REFERENCES "elarion_workflow_runs" ("id")
+                        ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS ix_elarion_workflow_signals_run
+                    ON elarion_workflow_signals (run_id, name, id);
+                CREATE TRIGGER IF NOT EXISTS tr_elarion_workflow_runs_delete_signals AFTER DELETE ON elarion_workflow_runs
+                BEGIN
+                    DELETE FROM elarion_workflow_signals WHERE run_id = old.id;
+                END;
+                """
+        };
+        return context.ExecuteSqlAsync(sql, cancellationToken);
+    }
+}

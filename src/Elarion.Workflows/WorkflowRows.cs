@@ -60,6 +60,12 @@ internal sealed partial record WorkflowStepRow {
     /// <summary>When the answer was recorded; for a waiting step, when it began to wait.</summary>
     public required DateTimeOffset EndedOnUtc { get; init; }
 
+    /// <summary>
+    /// The deadline of a wait for a signal or of a delay, recorded when the method first reached it (FR-018, FR-021);
+    /// <see langword="null"/> for a step.
+    /// </summary>
+    public DateTimeOffset? UntilOnUtc { get; init; }
+
     /// <summary>The columns, for a <c>SELECT</c>.</summary>
     public static readonly SqlStatement Columns = SqlStatement.Verbatim(WorkflowStepRowSqlMapper.Columns.All);
 
@@ -71,10 +77,12 @@ internal sealed partial record WorkflowStepRow {
             State = State switch {
                 WorkflowStepStates.Succeeded => WorkflowStepState.Succeeded,
                 WorkflowStepStates.Waiting => WorkflowStepState.Waiting,
+                WorkflowStepStates.TimedOut => WorkflowStepState.TimedOut,
                 _ => WorkflowStepState.Failed
             },
             StepId = StepId,
             EndedAt = EndedOnUtc,
+            Until = UntilOnUtc,
             Answer = Answer,
             Error = JobErrorText.Read(Error)
         };
@@ -135,13 +143,54 @@ internal sealed partial record WorkflowLatestRun {
     public string? State { get; init; }
 }
 
+/// <summary>A run a signal is sent to by its id, with the name it was stored under and its job's state.</summary>
+[SqlRecord("elarion_workflow_runs")]
+internal sealed partial record WorkflowSignalTarget {
+    [SqlKey]
+    public required Guid Id { get; init; }
+
+    /// <summary>The workflow's name the run was stored under.</summary>
+    public required string Workflow { get; init; }
+
+    /// <summary>The job's state; <see langword="null"/> when the job is gone.</summary>
+    public string? State { get; init; }
+}
+
+/// <summary>The job of a run a signal is sent to, read under its lock: its state, and its queue for the wake-up.</summary>
+[SqlRecord("elarion_jobs")]
+internal sealed partial record WorkflowRunJob {
+    [SqlKey]
+    public required Guid Id { get; init; }
+
+    public required string State { get; init; }
+
+    public required string Queue { get; init; }
+}
+
 /// <summary>The states of a recorded step.</summary>
 internal static class WorkflowStepStates {
     public const string Succeeded = "succeeded";
     public const string Failed = "failed";
 
-    /// <summary>A step that runs as a job which has not ended: its record waits for the job's answer (FR-012).</summary>
+    /// <summary>
+    /// A step that runs as a job which has not ended: its record waits for the job's answer (FR-012); or a wait for a
+    /// signal or a delay that has not ended (FR-018, FR-021).
+    /// </summary>
     public const string Waiting = "waiting";
+
+    /// <summary>A wait for a signal whose timeout passed first: it answered nothing (FR-018).</summary>
+    public const string TimedOut = "timed_out";
+}
+
+/// <summary>A signal a run keeps until a wait answers it, as <c>elarion_workflow_signals</c> holds it (FR-019).</summary>
+[SqlRecord("elarion_workflow_signals")]
+internal sealed partial record WorkflowSignalRow {
+    /// <summary>The order the signals were sent in.</summary>
+    [SqlKey]
+    public required long Id { get; init; }
+
+    /// <summary>The value's JSON.</summary>
+    public required string Value { get; init; }
 }
 
 /// <summary>The job a step runs as (FR-012), as the run's advance reads its end: its state, its error and its answer.</summary>
@@ -207,6 +256,8 @@ internal static class StepIds {
 internal sealed class WorkflowCatalog : IJobDescriptorSource {
     private readonly Dictionary<Type, (WorkflowDescriptor Workflow, JobDescriptor Job)> _byType = [];
     private readonly Dictionary<string, WorkflowDescriptor> _byName = new(StringComparer.Ordinal);
+    // A signal instance and the workflow that declares it; null for one that two workflows share, which neither may send.
+    private readonly Dictionary<Signal, WorkflowDescriptor?> _bySignal = new(ReferenceEqualityComparer.Instance);
 
     public WorkflowCatalog(IEnumerable<WorkflowDescriptor> workflows) {
         ArgumentNullException.ThrowIfNull(workflows);
@@ -219,6 +270,8 @@ internal sealed class WorkflowCatalog : IJobDescriptorSource {
             jobs.Add(job);
             foreach (var name in workflow.Aliases.Prepend(workflow.Name))
                 _byName.TryAdd(name, workflow);
+            foreach (var signal in workflow.Signals)
+                _bySignal[signal] = _bySignal.ContainsKey(signal) ? null : workflow;
         }
 
         Descriptors = jobs;
@@ -235,6 +288,23 @@ internal sealed class WorkflowCatalog : IJobDescriptorSource {
             : throw new InvalidOperationException(
                 $"The class '{workflowType.FullName}' is no composed workflow: add [Workflow(\"name\")] to it, implement "
                 + "IWorkflow<TInput>, and compose its module and switch it on.");
+    }
+
+    /// <summary>The workflow that declares <paramref name="signal"/> (FR-017), and its job.</summary>
+    /// <exception cref="InvalidOperationException">No composed workflow declares the signal, or two do.</exception>
+    public (WorkflowDescriptor Workflow, JobDescriptor Job) ForSignal(Signal signal) {
+        if (!_bySignal.TryGetValue(signal, out var workflow))
+            throw new InvalidOperationException(
+                $"The signal '{signal.Name}' is declared by no composed workflow: declare it as a public static readonly "
+                + "field of its workflow class (public static readonly Signal<Approval> Approval = new(\"approval\")), and "
+                + "send that field, so the signal goes to the runs of that workflow.");
+
+        if (workflow is null)
+            throw new InvalidOperationException(
+                $"The signal '{signal.Name}' is declared by two composed workflows, which share one instance: a signal goes "
+                + "to the runs of the one workflow that declares it. Give each workflow a signal of its own.");
+
+        return _byType[workflow.WorkflowType];
     }
 
     /// <summary>The workflow of a stored name, current or former.</summary>

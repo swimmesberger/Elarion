@@ -79,6 +79,77 @@ public interface IWorkflows {
     /// no tenant or in the system scope: workflows run only inside a tenant there.
     /// </exception>
     ValueTask<WorkflowRunInfo?> FindAsync<TWorkflow>(string key, CancellationToken ct = default) where TWorkflow : class;
+
+    /// <summary>
+    /// Sends <paramref name="value"/> as <paramref name="signal"/> to the open run of the signal's workflow with
+    /// <paramref name="key"/> (spec 0083, FR-020).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Inside a unit of work the signal is written in its transaction: the run gets it when the caller commits, and never
+    /// when the caller rolls back. Outside a unit of work it is stored when the call returns. A run that waits is made due
+    /// in the same transaction, so it goes on within the worker's start delay; a run that is advancing gets the signal at
+    /// its next wait, or is made due again by the end of that advance.
+    /// </para>
+    /// <para>
+    /// The run keeps the signal until a wait for it answers it, and signals of one name are answered in the order they
+    /// were sent (FR-019). A key without a run, or whose latest run has ended, keeps nothing: the answer says which.
+    /// </para>
+    /// </remarks>
+    /// <param name="signal">The signal, as its workflow declares it; the workflow is the one that declares it.</param>
+    /// <param name="key">The key the run was started with.</param>
+    /// <param name="value">The value, stored as JSON with the metadata of the workflow's module, at most 1 MB.</param>
+    /// <param name="ct">Cancels the send.</param>
+    /// <typeparam name="T">The signal's value type.</typeparam>
+    /// <returns>Whether the run got the signal, or why not.</returns>
+    /// <exception cref="ArgumentException">The value's JSON is larger than 1 MB.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// No composed workflow declares <paramref name="signal"/>; or the host keeps a store per tenant, and the call is in no
+    /// tenant or in the system scope: workflows run only inside a tenant there.
+    /// </exception>
+    /// <example>
+    /// <code>
+    /// await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approval(true), ct);
+    /// </code>
+    /// </example>
+    ValueTask<WorkflowSignalOutcome> SignalAsync<T>(Signal<T> signal, string key, T value, CancellationToken ct = default)
+        where T : class;
+
+    /// <summary>
+    /// Sends <paramref name="value"/> as <paramref name="signal"/> to the run <paramref name="runId"/>, as
+    /// <see cref="SignalAsync{T}(Signal{T}, string, T, CancellationToken)"/> does to the open run of a key.
+    /// </summary>
+    /// <param name="signal">The signal, as the run's workflow declares it.</param>
+    /// <param name="runId">The run's id.</param>
+    /// <param name="value">The value, stored as JSON with the metadata of the workflow's module, at most 1 MB.</param>
+    /// <param name="ct">Cancels the send.</param>
+    /// <typeparam name="T">The signal's value type.</typeparam>
+    /// <returns>
+    /// Whether the run got the signal, or why not: <see cref="WorkflowSignalOutcome.NoSuchRun"/> when the store keeps no
+    /// run of this id visible in the current tenant, <see cref="WorkflowSignalOutcome.Finished"/> when it has ended.
+    /// </returns>
+    /// <exception cref="ArgumentException">
+    /// The value's JSON is larger than 1 MB; or the run's workflow does not declare <paramref name="signal"/>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// No composed workflow declares <paramref name="signal"/>; or the host keeps a store per tenant, and the call is in no
+    /// tenant or in the system scope.
+    /// </exception>
+    ValueTask<WorkflowSignalOutcome> SignalAsync<T>(Signal<T> signal, Guid runId, T value, CancellationToken ct = default)
+        where T : class;
+}
+
+/// <summary>What a signal did (spec 0083, FR-020). Written to JSON by its member name.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<WorkflowSignalOutcome>))]
+public enum WorkflowSignalOutcome {
+    /// <summary>The open run keeps the signal until a wait for it answers it.</summary>
+    Accepted,
+
+    /// <summary>The store keeps no run of the workflow and key, or of the id; nothing was kept.</summary>
+    NoSuchRun,
+
+    /// <summary>The latest run of the key, or the run of the id, has ended; nothing was kept.</summary>
+    Finished
 }
 
 /// <summary>What a start did: the run's id, and whether it added the run or found an open one of the key.</summary>
@@ -130,9 +201,13 @@ public enum WorkflowStepState {
 
     /// <summary>
     /// The step runs as a job (its handler is a <c>[Job]</c>), which has not ended yet; the run waits for it, and its end
-    /// records the step's answer (spec 0083, FR-012).
+    /// records the step's answer (spec 0083, FR-012). A wait for a signal or a delay that has not ended waits too, until
+    /// <see cref="WorkflowStepInfo.Until"/> (FR-018, FR-021).
     /// </summary>
-    Waiting
+    Waiting,
+
+    /// <summary>A wait for a signal whose timeout passed before a signal arrived: it answered nothing (FR-018).</summary>
+    TimedOut
 }
 
 /// <summary>A workflow run as <see cref="IWorkflows"/> reads it.</summary>
@@ -194,7 +269,16 @@ public sealed record WorkflowStepInfo {
     /// <summary>When the step's answer was recorded; for a <see cref="WorkflowStepState.Waiting"/> step, when it began to wait.</summary>
     public required DateTimeOffset EndedAt { get; init; }
 
-    /// <summary>The recorded answer as JSON; <see langword="null"/> for a failed step.</summary>
+    /// <summary>
+    /// The deadline of a wait for a signal or of a delay, recorded when the method first reached it;
+    /// <see langword="null"/> for a step. The record's name tells the kind: <c>@signal:approval#1</c>, <c>@delay#1</c>.
+    /// </summary>
+    public DateTimeOffset? Until { get; init; }
+
+    /// <summary>
+    /// The recorded answer as JSON, the signal's value for a wait that got one; <see langword="null"/> for a failed step, a
+    /// wait that timed out and a delay.
+    /// </summary>
     public string? Answer { get; init; }
 
     /// <summary>The recorded error of a failed step; <see langword="null"/> for a success.</summary>

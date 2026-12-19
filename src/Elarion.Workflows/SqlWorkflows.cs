@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Workflows;
 using Elarion.Abstractions.Serialization;
@@ -156,6 +159,136 @@ internal sealed class SqlWorkflows(
                 ct)
             .ConfigureAwait(false);
         return run is null ? null : run.ToInfo(await StepsAsync(store.Session, run.Id, ct).ConfigureAwait(false));
+    }
+
+    /// <inheritdoc />
+    public ValueTask<WorkflowSignalOutcome> SignalAsync<T>(Signal<T> signal, string key, T value,
+        CancellationToken ct = default) where T : class {
+        ArgumentNullException.ThrowIfNull(signal);
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(value);
+        var (workflow, _) = catalog.ForSignal(signal);
+        RefuseOutsideTenant($"The signal '{signal.Name}' of the workflow '{workflow.Name}' cannot be sent");
+        var stored = Serialize(signal, value);
+        string[] names = [workflow.Name, .. workflow.Aliases];
+        var tenantId = TenantLabel.Read(services) ?? "";
+        // The latest run of the key, under every name of the workflow, as a start finds it.
+        return SendAsync(signal, stored, async (on, tables, token) => (await on.QueryAsync<WorkflowLatestRun>(
+                    $"""
+                     SELECT r.id, j.state FROM elarion_workflow_runs r LEFT JOIN {tables.Jobs} j ON j.id = r.id
+                     WHERE r.tenant_id = {tenantId} AND r.workflow IN {names} AND r.run_key = {key} AND r.latest
+                     """,
+                    token)
+                .ConfigureAwait(false))
+            .OrderByDescending(static run => WorkflowStates.IsOpen(run.State))
+            .FirstOrDefault(), ct);
+    }
+
+    /// <inheritdoc />
+    public ValueTask<WorkflowSignalOutcome> SignalAsync<T>(Signal<T> signal, Guid runId, T value,
+        CancellationToken ct = default) where T : class {
+        ArgumentNullException.ThrowIfNull(signal);
+        ArgumentNullException.ThrowIfNull(value);
+        var (workflow, _) = catalog.ForSignal(signal);
+        RefuseOutsideTenant($"The signal '{signal.Name}' cannot be sent to the run {runId}");
+        var stored = Serialize(signal, value);
+        var tenant = TenantLabel.Read(services);
+        return SendAsync(signal, stored, async (on, tables, token) => {
+            var run = await on.QueryFirstOrDefaultAsync<WorkflowSignalTarget>(
+                    $"""
+                     SELECT r.id, r.workflow, j.state FROM elarion_workflow_runs r LEFT JOIN {tables.Jobs} j ON j.id = r.id
+                     WHERE r.id = {runId}{OfTenant(tenant)}
+                     """,
+                    token)
+                .ConfigureAwait(false);
+            if (run is null) return null;
+
+            // A signal is the declaration of one workflow (FR-017): sent to a run of another, no wait would answer it.
+            if (!catalog.TryGetByName(run.Workflow, out var owner) || !ReferenceEquals(owner, workflow))
+                throw new ArgumentException(
+                    $"The signal '{signal.Name}' belongs to the workflow '{workflow.Name}', and the run {runId} is a run of "
+                    + $"'{run.Workflow}': send a signal that its own workflow declares.", nameof(signal));
+
+            return new WorkflowLatestRun { Id = run.Id, State = run.State };
+        }, ct);
+    }
+
+    // FR-020: the signal is written in the caller's transaction when there is one, after the run's job row was locked
+    // (an update lock on PostgreSQL, the one writer on SQLite), and a run that waits is made due in the same transaction.
+    // A run that is advancing gets the signal at its next wait; if its advance ends waiting first, that end locks the row
+    // after this transaction committed and finds the signal (SignalWait), so it is never lost in between. The update lock,
+    // not a share lock, puts two senders to one run in a row: each would otherwise wait for the other's share lock to
+    // make the run due, a deadlock; and the signals of a run get their order from the order the senders held the row.
+    private async ValueTask<WorkflowSignalOutcome> SendAsync(Signal signal, string stored,
+        Func<ISqlStatementSession, JobTables, CancellationToken, Task<WorkflowLatestRun?>> find, CancellationToken ct) {
+        await using var store = JobStores.Open(services, session, database, ownStore: false);
+        var now = time.GetUtcNow();
+        (WorkflowSignalOutcome Outcome, string? Queue) sent;
+        if (store.Session.CurrentTransaction is not null) {
+            sent = await SendInAsync(store.Session, store.Tables, signal, stored, find, now, ct).ConfigureAwait(false);
+        } else {
+            await using var transaction = await store.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+            sent = await SendInAsync(transaction, store.Tables, signal, stored, find, now, ct).ConfigureAwait(false);
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+        }
+
+        // The same wake-up as a job that became due, after the commit: the worker of this node looks at once.
+        if (sent.Queue is { } queue) SqlJobs.EnqueuedAfterCommit(store.Session, store.Services, store.Key, queue, now);
+        return sent.Outcome;
+    }
+
+    private static async Task<(WorkflowSignalOutcome Outcome, string? Queue)> SendInAsync(ISqlStatementSession on,
+        JobTables tables, Signal signal, string stored,
+        Func<ISqlStatementSession, JobTables, CancellationToken, Task<WorkflowLatestRun?>> find, DateTimeOffset now,
+        CancellationToken ct) {
+        var run = await find(on, tables, ct).ConfigureAwait(false);
+        if (run is null) return (WorkflowSignalOutcome.NoSuchRun, null);
+        if (!WorkflowStates.IsOpen(run.State)) return (WorkflowSignalOutcome.Finished, null);
+
+        var provider = await JobStatements.ProviderOfAsync(on, ct).ConfigureAwait(false);
+        var job = await on.QueryFirstOrDefaultAsync<WorkflowRunJob>(
+                $"SELECT id, state, queue FROM {tables.Jobs} WHERE id = {run.Id}{JobStatements.ForUpdate(provider)}", ct)
+            .ConfigureAwait(false);
+        // The run ended between the two reads: nothing is kept, as for a run that had ended before.
+        if (job is null || !WorkflowStates.IsOpen(job.State)) return (WorkflowSignalOutcome.Finished, null);
+
+        await on.ExecuteAsync(
+                $"""
+                 INSERT INTO elarion_workflow_signals (run_id, name, value, sent_on_utc)
+                 VALUES ({run.Id}, {signal.Name}, {stored}, {now})
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        var woken = await on.ExecuteAsync(
+                $"""
+                 UPDATE {tables.Jobs} SET due_on_utc = {now}
+                 WHERE id = {run.Id} AND state = {JobStates.Waiting} AND due_on_utc > {now}
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        return (WorkflowSignalOutcome.Accepted, woken > 0 ? job.Queue : null);
+    }
+
+    // The value as the store keeps it, with the metadata of the composed host, at most 1 MB like a recorded answer.
+    private string Serialize<T>(Signal<T> signal, T value) where T : class {
+        byte[] bytes;
+        try {
+            bytes = JsonSerializer.SerializeToUtf8Bytes(value, json.GetTypeInfo<T>());
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or JsonException) {
+            throw new InvalidOperationException(
+                $"The value of the signal '{signal.Name}' cannot be stored as '{typeof(T).FullName}': {ex.Message} A "
+                + "signal's value type needs JSON metadata in the composed host: declare it in the workflow's module.", ex);
+        }
+
+        if (bytes.Length > IWorkflowRun.MaxAnswerBytes)
+            throw new ArgumentException(
+                $"The value of the signal '{signal.Name}' is {bytes.Length.ToString("N0", CultureInfo.InvariantCulture)} "
+                + $"bytes as JSON, over the limit of {IWorkflowRun.MaxAnswerBytes.ToString("N0", CultureInfo.InvariantCulture)} "
+                + "bytes (1 MB) a recorded value has. Put a large value into blob storage, and send its reference.",
+                nameof(value));
+
+        return Encoding.UTF8.GetString(bytes);
     }
 
     // FR-007 under a store per tenant: the runs are in the tenants' stores only, so a call in no tenant or in the system

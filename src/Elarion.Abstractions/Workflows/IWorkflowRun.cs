@@ -70,7 +70,8 @@ public interface IWorkflowRun {
     /// </summary>
     /// <param name="name">
     /// The step's name, unique in the run and stable across deployments: a step is found by it. At most
-    /// <see cref="MaxStepNameLength"/> characters.
+    /// <see cref="MaxStepNameLength"/> characters, and not starting with <c>'@'</c>, which marks the records of waits and
+    /// delays.
     /// </param>
     /// <param name="request">The command or query; its handler is resolved from the advance's scope.</param>
     /// <typeparam name="TRequest">The request type.</typeparam>
@@ -79,7 +80,7 @@ public interface IWorkflowRun {
     /// module; <see cref="Results.Unit"/> for a handler that answers <see cref="Result"/>.
     /// </typeparam>
     /// <returns>The handler's result, or the recorded one.</returns>
-    /// <exception cref="ArgumentException"><paramref name="name"/> is empty or too long.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty, too long or starts with <c>'@'</c>.</exception>
     /// <exception cref="InvalidOperationException">Another step of the run has not ended: steps run one after the other.</exception>
     ValueTask<Result<TResponse>> StepAsync<TRequest, TResponse>(string name, TRequest request) where TRequest : notnull;
 
@@ -96,4 +97,62 @@ public interface IWorkflowRun {
         where TRequest : notnull, IRequest<TRequest, TResponse> {
         return StepAsync<TRequest, TResponse>(name, (TRequest)request);
     }
+
+    /// <summary>
+    /// Waits for <paramref name="signal"/> and answers its value, or <see langword="null"/> when
+    /// <paramref name="timeout"/> passed first (spec 0083, FR-018). The run does not fail by itself when the time passes:
+    /// the method decides what follows.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A signal sent to the run before it waits is kept, and the next wait for it answers the oldest one at once (FR-019).
+    /// Otherwise the advance ends where the method stands, and the run waits as a job that is not due before the timeout:
+    /// it holds no thread, no memory and no place in a queue's limit (FR-022). The signal makes it due, in the transaction
+    /// that sends it; the timeout makes it due at its time.
+    /// </para>
+    /// <para>
+    /// A wait is a record of the run, as a step is: its answer, or that it timed out, is recorded once, and the deadline
+    /// is recorded when the method first reaches it, on the application's clock, so a replay waits for the same instant. A
+    /// wait is found by its signal and its place among the waits for that signal: the record of the second wait for
+    /// <c>approval</c> is <c>@signal:approval#2</c>.
+    /// </para>
+    /// </remarks>
+    /// <param name="signal">The signal, declared as a <c>static readonly</c> field of this workflow.</param>
+    /// <param name="timeout">
+    /// How long the run waits, from the first time the method reaches the wait: required, there is no default.
+    /// <see cref="TimeSpan.Zero"/> answers a signal that was sent already, or nothing; a time beyond the year 9998 waits
+    /// for the signal alone.
+    /// </param>
+    /// <typeparam name="T">The signal's value type.</typeparam>
+    /// <returns>The signal's value, or <see langword="null"/> when the timeout passed.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="timeout"/> is negative.</exception>
+    /// <exception cref="InvalidOperationException">Another step of the run has not ended: steps run one after the other.</exception>
+    ValueTask<T?> WaitAsync<T>(Signal<T> signal, TimeSpan timeout) where T : class;
+
+    /// <summary>
+    /// Lets the run go on once <paramref name="delay"/> passed, from the first time the method reaches the delay (spec
+    /// 0083, FR-021). The deadline is recorded then, on the application's clock, so a replay, a restart of every node or
+    /// a deployment waits for the same instant.
+    /// </summary>
+    /// <remarks>
+    /// The advance ends where the method stands, and the run waits as a job that is due at the deadline, holding no
+    /// memory and no place in a queue's limit (FR-022). A delay of zero goes on at once. Delays are found by their place
+    /// among the delays of the run: <c>@delay#1</c>, <c>@delay#2</c>.
+    /// </remarks>
+    /// <param name="delay">How long the run waits; zero goes on at once.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="delay"/> is negative.</exception>
+    /// <exception cref="InvalidOperationException">Another step of the run has not ended: steps run one after the other.</exception>
+    ValueTask DelayAsync(TimeSpan delay);
+
+    /// <summary>
+    /// Lets the run go on at <paramref name="until"/> (spec 0083, FR-021); a time that has passed goes on at once. The
+    /// time is recorded the first time the method reaches the delay, and a replay waits for the recorded time.
+    /// </summary>
+    /// <remarks>
+    /// Compute the time from what a replay gets alike, the input, the answers of steps or <see cref="StartedAt"/>, never
+    /// from a clock: <c>run.DelayUntilAsync(run.StartedAt.Date.AddDays(1).AddHours(8))</c>.
+    /// </remarks>
+    /// <param name="until">When the run goes on.</param>
+    /// <exception cref="InvalidOperationException">Another step of the run has not ended: steps run one after the other.</exception>
+    ValueTask DelayUntilAsync(DateTimeOffset until);
 }

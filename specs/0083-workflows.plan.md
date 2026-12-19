@@ -113,6 +113,30 @@ unique index for one open run per key, suspension by abandoning the method. Besi
   its run read the answer (a run whose queue stayed paused past the job's retention) answers
   `workflow.step_job_missing`. `JobInfo` does not show `parent_id` yet; the operating pull request adds it.
 
+## Decided while building pull request 3
+
+- **A wait and a delay are records** in the step table, numbered in the same sequence as steps: `@signal:{name}#{n}`
+  for the n-th wait for a signal in a pass, `@delay#{n}` for a delay. A step's name cannot start with `@`. A wait
+  records `waiting` with the time it gives up (`until_on_utc`), `succeeded` with the value, or `timed_out`; a replay
+  waits for the recorded instant, never for `now + timeout` again.
+- **Signals are kept in a third table,** `elarion_workflow_signals`, first in, first out per run and name; a wait takes
+  the oldest and copies its value into its record. ADR-0241 speaks of two tables; signals made it three. A signal of a
+  name the run never waits for stays until the run is purged.
+- **A signal belongs to one workflow:** the generator lists a workflow's `static readonly` signals, and the instance
+  names its workflow, so `SignalAsync(signal, key, value)` needs no workflow type. Its value type is `class`, so a
+  timeout answers `null`, and becomes a root of the module's JSON metadata.
+- **A sender locks the run's job row `FOR UPDATE`,** inserts the signal and makes a waiting run due, in the caller's
+  unit of work. The end of an advance that waits locks the same row and looks for a signal of the name it waits for,
+  so a signal racing the end is never lost. The cost: a caller's open transaction holds the run's next step and its
+  lease renewal until it commits, which handlers' short transactions keep short. "In the order sent" means the order
+  in which senders held that row.
+- **Any signal wakes a waiting run,** also one of a name it does not wait for; the extra advance replays and waits
+  again. *Instead:* the sender reads what the run waits for, a read more per signal.
+- **A signal to a key without a run answers `NoSuchRun`, to an ended run `Finished`;** nothing is kept. A signal can
+  also be sent by run id. A signal's value is at most 1 MB.
+- **A timeout is required and at least zero;** zero takes a signal already sent or answers nothing. A time past year
+  9999 means waiting for the signal alone. A negative timeout or delay throws in the method and retries the advance.
+
 ## Not decided yet
 
 - Whether the input and the signals' values may hold personal data, and what a run's retention then is. A run's key

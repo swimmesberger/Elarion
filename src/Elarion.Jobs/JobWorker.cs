@@ -980,7 +980,7 @@ internal sealed class JobWorker : BackgroundService {
         bool completedInTransaction;
         DateTimeOffset? completedAt;
         var failsForGood = false;
-        Guid? waitsFor;
+        JobWait? wait;
         string? answer;
         var scope = run.Store.Scopes.CreateAsyncScope();
         await using (scope.ConfigureAwait(false)) {
@@ -1041,18 +1041,18 @@ internal sealed class JobWorker : BackgroundService {
             completedInTransaction = jobRun.CompletedInTransaction;
             completedAt = store.CompletedAt;
             failsForGood = jobRun.FailsForGood;
-            waitsFor = jobRun.WaitsFor;
+            wait = jobRun.Wait;
             answer = jobRun.Answer;
         }
 
         if (_crashed) return null;
 
-        // A workflow run whose step runs as a job (spec 0083, FR-012, FR-022): the run waits, not due, without a failure,
-        // until that job's end makes it due.
-        if (error is null && thrown is null && waitsFor is { } awaited)
+        // A workflow run that waits for its step's job, a signal or a time (spec 0083, FR-012, FR-018, FR-021, FR-022): the
+        // run waits, without a failure, until its time or until what it waits for makes it due.
+        if (error is null && thrown is null && wait is not null)
             return await WriteEndAsync(run, new JobNext {
-                State = JobStates.Waiting, DueAt = JobStatements.NotDue, Failures = job.Failures, Losses = job.Losses
-            }, failedAttempt: false, awaited).ConfigureAwait(false);
+                State = JobStates.Waiting, DueAt = wait.Until, Failures = job.Failures, Losses = job.Losses
+            }, failedAttempt: false, wait as SqlJobWait).ConfigureAwait(false);
 
         if (error is null && thrown is null) {
             if (completedInTransaction) {
@@ -1099,8 +1099,8 @@ internal sealed class JobWorker : BackgroundService {
     // Anything else would fail again the same way: the end is given up, and the next claim moves the job, which no run
     // then owns, by the rules of a lost run. Answers the attempt's outcome, taken_over when the fence matched no row, or
     // null when nothing committed; what committed is counted once, here.
-    // waitsFor: the job a workflow run waits for (spec 0083, FR-012), whose row is locked before the run's is written.
-    private async Task<string?> WriteEndAsync(JobRunState run, JobNext next, bool failedAttempt, Guid? waitsFor = null) {
+    // wait: what a workflow run waits for (spec 0083, FR-012, FR-018), asked under its lock before the run's end is written.
+    private async Task<string?> WriteEndAsync(JobRunState run, JobNext next, bool failedAttempt, SqlJobWait? wait = null) {
         while (!_crashed) {
             try {
                 await using var scope = run.Store.Scopes.CreateAsyncScope();
@@ -1110,7 +1110,9 @@ internal sealed class JobWorker : BackgroundService {
 
                 var now = _time.GetUtcNow();
                 var end = next;
-                if (waitsFor is { } awaited && await HasEndedAsync(tx, run.Store, awaited).ConfigureAwait(false))
+                if (wait is not null
+                    && await wait.IsOverAsync(tx, run.Store.Tables, run.Store.Provider, run.Job.Id, CancellationToken.None)
+                        .ConfigureAwait(false))
                     end = next with { DueAt = now };
 
                 var written = await JobRules.EndAsync(tx, run.Store.Provider, run.Store.Tables, run.Job, run.WorkerId, end,
@@ -1157,18 +1159,6 @@ internal sealed class JobWorker : BackgroundService {
         }
 
         return null;
-    }
-
-    // Whether the job a run is about to wait for has ended, or is gone: then the run is due at once. The job's row is
-    // locked first (a share lock on PostgreSQL, the one writer on SQLite), so its end either committed before this read,
-    // which sees it, or waits for this transaction, and its wake-up then finds the run waiting (tr_elarion_jobs_wake_parent):
-    // a wake-up is never lost between the two.
-    private static async Task<bool> HasEndedAsync(ISqlStatementSession tx, JobStoreWorker store, Guid jobId) {
-        var state = await tx.QueryValueOrDefaultAsync<string?>(
-                $"SELECT state FROM {store.Tables.Jobs} WHERE id = {jobId}{JobStatements.ForShare(store.Provider)}",
-                CancellationToken.None)
-            .ConfigureAwait(false);
-        return state is not (JobStates.Waiting or JobStates.Running);
     }
 
     private void WarnLongTransaction(object? state) {

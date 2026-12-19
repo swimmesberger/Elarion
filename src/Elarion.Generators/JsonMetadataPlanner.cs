@@ -56,6 +56,7 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _jobAttribute;
     private readonly INamedTypeSymbol? _workflowAttribute;
     private readonly INamedTypeSymbol? _workflow1;
+    private readonly INamedTypeSymbol? _signal1;
     private readonly INamedTypeSymbol? _converter;
     private readonly bool _hasUnsafeAccessor;
     private readonly Dictionary<ITypeSymbol, TypeShape> _shapes = new(SymbolEqualityComparer.Default);
@@ -82,6 +83,7 @@ internal sealed class JsonMetadataPlanner {
         _jobAttribute = compilation.GetTypeByMetadataName(HandlerRegistrationGenerator.JobAttributeMetadataName);
         _workflowAttribute = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.WorkflowAttributeMetadataName);
         _workflow1 = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.WorkflowInterfaceMetadataName);
+        _signal1 = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.SignalMetadataName);
         _converter = compilation.GetTypeByMetadataName("System.Text.Json.Serialization.JsonConverter");
         _hasUnsafeAccessor =
             compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.UnsafeAccessorAttribute") is not null;
@@ -130,10 +132,18 @@ internal sealed class JsonMetadataPlanner {
 
             // A workflow's input is stored as JSON with its run (spec 0083), so it is checked like a job's command. The
             // answers of its steps are the responses of their handlers, roots of the handlers' own modules.
-            if (_workflowAttribute is not null && _workflow1 is not null && HasAttribute(type, _workflowAttribute))
+            if (_workflowAttribute is not null && _workflow1 is not null && HasAttribute(type, _workflowAttribute)) {
                 foreach (var contract in type.AllInterfaces)
                     if (Is(contract.OriginalDefinition, _workflow1))
                         yield return new Root(contract.TypeArguments[0], "workflow input", type, true);
+
+                // A signal's value is stored as JSON until a wait of a run answers it (FR-017), so it is checked too.
+                if (_signal1 is not null)
+                    foreach (var member in type.GetMembers())
+                        if (member is IFieldSymbol { IsStatic: true, Type: INamedTypeSymbol { TypeArguments.Length: 1 } signal } field
+                            && Is(signal.OriginalDefinition, _signal1))
+                            yield return new Root(signal.TypeArguments[0], "signal value", field, true);
+            }
 
             foreach (var constructor in type.InstanceConstructors)
                 foreach (var parameter in constructor.Parameters)

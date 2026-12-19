@@ -19,8 +19,11 @@ minor releases may include breaking changes.
   test and fails it when the method no longer replays its record. A step whose handler is a `[Job]` runs as that
   job, with its queue, key and retries, and the run goes on when it ends; the job store gains the columns `parent_id`
   and `answer` and a trigger that makes the run due in the statement that ends the step's job (migration 7 of
-  `Elarion.Jobs`, 5 of `Elarion.Jobs.Catalog`). Build errors `ELWF001` to `ELWF003`. Waiting,
-  undo, stalled runs, the remaining build checks, operating and the published page follow.
+  `Elarion.Jobs`, 5 of `Elarion.Jobs.Catalog`). A run waits for a signal with a required timeout
+  (`public static readonly Signal<Approval> Approved = new("approval")`, `run.WaitAsync(Approved, timeout)`,
+  `IWorkflows.SignalAsync(signal, key, value)`) or for a time (`DelayAsync`, `DelayUntilAsync`), holding nothing in
+  memory; a signal sent before the wait is kept. Build errors `ELWF001` to `ELWF006`.
+  Undo, stalled runs, the remaining build checks, operating and the published page follow.
 - **Client events per tenant** (`Elarion.Abstractions`, `Elarion.ClientEvents`, `Elarion.ClientEvents.PostgreSql`,
   `Elarion.Generators`, ADR-0240, spec 0085). `[PerTenant]` on an `IClientEvent` contract (or `PerTenant()` on the
   topic options) cuts its topic per tenant: a subscriber receives what was published for its tenant

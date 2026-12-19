@@ -94,8 +94,8 @@ internal sealed class WorkflowAdvance(
             case WorkflowRunEndKind.Retry:
                 return end.Error;
             case WorkflowRunEndKind.Wait:
-                // FR-022: the run's job waits for the step's job, which makes it due when it ends.
-                job.WaitFor(end.WaitsFor!.Value);
+                // FR-022: the run's job waits, holding nothing, until its step's job ends, a signal arrives or its time comes.
+                job.WaitFor(end.WaitsFor!);
                 return null;
             case WorkflowRunEndKind.Differs:
                 // A run that no longer fits its code is tried again until a later version stalls it (FR-030); a test
@@ -230,18 +230,21 @@ internal enum WorkflowRunEndKind {
     /// <summary>The test host's check reached the end of the record.</summary>
     Stop,
 
-    /// <summary>A step runs as a job that has not ended: the run waits for it (FR-012).</summary>
+    /// <summary>
+    /// A step runs as a job that has not ended (FR-012), a wait has no signal yet (FR-018), or a delay has not passed
+    /// (FR-021): the run waits.
+    /// </summary>
     Wait
 }
 
 /// <summary>The end of an advance's call of the method.</summary>
 internal sealed record WorkflowRunEnd(WorkflowRunEndKind Kind, Result Result, AppError? Error, ExceptionDispatchInfo? Exception) {
-    /// <summary>The job the run waits for, for <see cref="WorkflowRunEndKind.Wait"/>.</summary>
-    public Guid? WaitsFor { get; private init; }
+    /// <summary>What the run waits for, for <see cref="WorkflowRunEndKind.Wait"/>: its step's job, a signal or a time.</summary>
+    public JobWait? WaitsFor { get; private init; }
 
     public static WorkflowRunEnd Completed(Result result) => new(WorkflowRunEndKind.Completed, result, null, null);
 
-    public static WorkflowRunEnd Wait(Guid jobId) => new(WorkflowRunEndKind.Wait, default, null, null) { WaitsFor = jobId };
+    public static WorkflowRunEnd Wait(JobWait wait) => new(WorkflowRunEndKind.Wait, default, null, null) { WaitsFor = wait };
 
     public static WorkflowRunEnd Retry(AppError error) => new(WorkflowRunEndKind.Retry, default, error, null);
 

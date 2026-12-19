@@ -28,6 +28,8 @@ public sealed class WorkflowGeneratorTests {
 
             public sealed record DeployInput(string Stack);
 
+            public sealed record Approval(bool Granted);
+
         """;
 
     [Fact]
@@ -186,11 +188,107 @@ public sealed class WorkflowGeneratorTests {
     }
 
     [Fact]
+    public void Spec0083_FR017_TheSignalsOfAWorkflow_AreListedInItsDescriptor_InTheOrderOfTheirNames() {
+        var result = Run(WithSignals(
+            """
+            public static readonly Signal<Approval> Veto = new("veto");
+            public const string ApprovalName = "approval";
+            public static readonly Signal<Approval> Approval = new Signal<Approval>(ApprovalName);
+
+            // The spec's example, as it compiles: a wait that timed out answers null.
+            private static async ValueTask<Result> DecideAsync(IWorkflowRun run) {
+                var approval = await run.WaitAsync(Approval, timeout: System.TimeSpan.FromDays(3));
+                if (approval is not { Granted: true }) return AppError.BusinessRule("The deployment was not approved.");
+                await run.DelayAsync(System.TimeSpan.FromHours(1));
+                await run.DelayUntilAsync(run.StartedAt.AddDays(1));
+                return Result.Success();
+            }
+            """));
+
+        File(result, "DeploysWorkflowExtensions.g.cs").Should().Contain(
+            "Signals = new global::Elarion.Abstractions.Workflows.Signal[] { global::Sample.Deploys.SafeDeploy.Approval, "
+            + "global::Sample.Deploys.SafeDeploy.Veto },");
+    }
+
+    [Fact]
+    public void Spec0083_FR017_AWorkflowWithoutSignals_ListsNone() {
+        File(Run(Workflow("""[Workflow("deploys.safe")]""")), "DeploysWorkflowExtensions.g.cs").Should().NotContain("Signals =");
+    }
+
+    [Theory]
+    [InlineData("public readonly Signal<Approval> Approval = new(\"approval\");", "it is an instance field")]
+    [InlineData("public static Signal<Approval> Approval = new(\"approval\");", "it is not readonly")]
+    [InlineData("public static Signal<Approval> Approval { get; } = new(\"approval\");", "it is a property")]
+    [InlineData("private static readonly Signal<Approval> Approval = new(\"approval\");", "it is private or protected")]
+    public void Spec0083_FR017_ASignalThatIsNoStaticReadonlyFieldOfItsWorkflow_IsReported(string member, string reason) {
+        var result = Run(WithSignals(member), expectErrors: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELWF004");
+        diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
+        diagnostic.GetMessage(CultureInfo.InvariantCulture).Should().Contain("'Approval'")
+            .And.Contain("Sample.Deploys.SafeDeploy").And.Contain(reason);
+        result.GeneratedTrees.Should().NotContain(static tree => tree.FilePath.EndsWith("DeploysWorkflowExtensions.g.cs"));
+    }
+
+    [Theory]
+    [InlineData("public static readonly Signal<Approval> Approval = Make();\n"
+                + "private static Signal<Approval> Make() => new(\"approval\");", "its name is not a constant")]
+    [InlineData("public static readonly Signal<Approval> Approval = new(\"an approval\");", "' ' is not allowed")]
+    [InlineData("public static readonly Signal<Approval> Approval = new(\"\");", "it is empty")]
+    public void Spec0083_FR017_ASignalWhoseNameTheBuildCannotUse_IsReported(string member, string reason) {
+        var result = Run(WithSignals(member), expectErrors: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELWF005");
+        diagnostic.GetMessage(CultureInfo.InvariantCulture).Should().Contain("'Approval'").And.Contain(reason);
+    }
+
+    [Fact]
+    public void Spec0083_FR017_TwoSignalsOfOneName_AreReported() {
+        var result = Run(WithSignals(
+            """
+            public static readonly Signal<Approval> Approval = new("approval");
+            public static readonly Signal<Approval> Consent = new("approval");
+            """), expectErrors: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELWF006");
+        diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
+        diagnostic.GetMessage(CultureInfo.InvariantCulture).Should().Contain("'Approval'").And.Contain("'Consent'")
+            .And.Contain("'approval'").And.Contain("Sample.Deploys.SafeDeploy");
+    }
+
+    [Fact]
+    public void Spec0083_FR017_ASignalsValueType_IsARootOfTheModulesJsonMetadata() {
+        var result = SharedJsonMetadataGeneratorTests.Run(
+            WithSignals("public static readonly Signal<Decision> Decided = new(\"decided\");")
+                .Replace("public sealed record Approval(bool Granted);", "public sealed record Decision(bool Granted, string By);"),
+            "Sample.Deploys");
+
+        SharedJsonMetadataGeneratorTests.DescribedTypes(
+                SharedJsonMetadataGeneratorTests.Generated(result, "class DeploysModuleElarionJsonMetadata"))
+            .Should().Contain(["global::Sample.Deploys.Decision", "global::Sample.Deploys.DeployInput"]);
+    }
+
+    [Fact]
     public void IrrelevantEdit_ReusesWorkflowOutputs() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
             new WorkflowRegistrationGenerator(),
             Workflow("""[Workflow("deploys.safe", Aliases = new[] { "deploys.old" })]"""),
             "Workflows", "WorkflowsCombined");
+    }
+
+    private static string WithSignals(string members) {
+        return Preamble +
+               $$"""
+                     [Workflow("deploys.safe")]
+                     public sealed class SafeDeploy : IWorkflow<DeployInput> {
+                         {{members}}
+                         public ValueTask<Result> RunAsync(DeployInput input, IWorkflowRun run) => ValueTask.FromResult(Result.Success());
+                     }
+                 }
+                 """;
     }
 
     private static string Workflow(string attribute) {

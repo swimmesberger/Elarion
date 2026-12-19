@@ -35,6 +35,12 @@ public sealed record WorkflowDescriptor {
     /// <exception cref="JsonException">The JSON is not an input of this workflow.</exception>
     public required Func<string, JsonSerializerOptions, object> DeserializeInput { get; init; }
 
+    /// <summary>
+    /// The signals the workflow declares, the instances of its <c>static readonly</c> <see cref="Signal{T}"/> fields
+    /// (FR-017): a run waits only for these, and a signal is sent to the runs of the workflow that declares it.
+    /// </summary>
+    public IReadOnlyList<Signal> Signals { get; init; } = [];
+
     /// <summary>Makes a new instance of the workflow and calls its method with an input this descriptor read.</summary>
     public required Func<object, IWorkflowRun, ValueTask<Result>> RunAsync { get; init; }
 }

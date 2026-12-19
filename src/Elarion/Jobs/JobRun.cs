@@ -53,10 +53,11 @@ internal sealed class JobRun : IJobContext {
     public bool IsTestDrain { get; set; }
 
     /// <summary>
-    /// The job this attempt waits for: set by a workflow run whose step runs as that job (spec 0083, FR-012). The worker
-    /// then lets the job wait, not due, without counting a failure, and the end of the other job makes it due again.
+    /// What this attempt ends by waiting for: set by a workflow run that waits for a step's job, a signal or a time (spec
+    /// 0083, FR-012, FR-018, FR-021). The worker then lets the job wait until <see cref="JobWait.Until"/>, without counting
+    /// a failure; the job store's own kind of wait may make it due at once when what it waits for already happened.
     /// </summary>
-    public Guid? WaitsFor { get; private set; }
+    public JobWait? Wait { get; private set; }
 
     /// <summary>Whether the job keeps its handler's answer: it is a step of a workflow run (spec 0083, FR-012).</summary>
     public bool ExpectsAnswer => _answerOf is not null;
@@ -156,11 +157,12 @@ internal sealed class JobRun : IJobContext {
     }
 
     /// <summary>
-    /// Makes the attempt end by waiting for the job <paramref name="jobId"/>: a workflow run whose step runs as that job
-    /// (spec 0083, FR-012).
+    /// Makes the attempt end by waiting: a workflow run that waits for a step's job, a signal or a time (spec 0083, FR-012,
+    /// FR-018, FR-021).
     /// </summary>
-    public void WaitFor(Guid jobId) {
-        WaitsFor = jobId;
+    public void WaitFor(JobWait wait) {
+        ArgumentNullException.ThrowIfNull(wait);
+        Wait = wait;
     }
 
     /// <summary>
@@ -243,6 +245,17 @@ internal sealed class JobRun : IJobContext {
             run._stepId = null;
         }
     }
+}
+
+/// <summary>
+/// How an attempt ends by waiting (spec 0083, FR-022): the job waits, not running and outside its queue's limit, until
+/// <see cref="Until"/>. The job store derives its own kinds, which look under the lock of the end whether what the job
+/// waits for already happened, and then make it due at once.
+/// </summary>
+/// <param name="until">When the job is due again by itself; a time no clock reaches when only an event makes it due.</param>
+internal class JobWait(DateTimeOffset until) {
+    /// <summary>When the job is due again by itself.</summary>
+    public DateTimeOffset Until { get; } = until;
 }
 
 /// <summary>

@@ -11,6 +11,7 @@ using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Elarion.Tests.SqlTenancy;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Elarion.Tests.Workflows;
@@ -96,6 +97,53 @@ public abstract class WorkflowTestHostScenarios {
 
         var thrown = await drain.Should().ThrowAsync<InvalidOperationException>();
         thrown.Which.Message.Should().Contain("does not replay").And.Contain("'step-2'").And.Contain("'step-1'");
+    }
+
+    [Fact]
+    public async Task Spec0083_FR040_FR021_TheTestHost_MovesTheClock_AndADelayEnds_AndAWaitTimesOut() {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 9, 0, 0, TimeSpan.Zero));
+        await using var host = await StartAsync(new WorkflowsHost(this, clock));
+        await host.ResetAsync(Ct);
+        var tag = Tag();
+        WorkflowScripts.On(tag, static async (input, run) => {
+            await run.DelayAsync(TimeSpan.FromDays(1));
+            var approval = await run.WaitAsync(ScriptedWorkflow.Approval, TimeSpan.FromDays(3));
+            var after = await run.StepAsync("after", new ReadStep(input.Tag, approval is null ? 0 : 1));
+            return after.IsSuccess ? Result.Success() : after.Error;
+        });
+        var start = await StartAsync(host, tag);
+
+        (await host.Jobs.RunDueAsync(Ct)).Should().ContainSingle("the run advanced to its delay");
+        (await host.Jobs.AdvanceAsync(TimeSpan.FromHours(23), Ct)).Should().BeEmpty("the delay has not ended");
+        (await host.Jobs.AdvanceAsync(TimeSpan.FromHours(1), Ct)).Should().ContainSingle("the delay ended, and the run waits");
+        (await host.Jobs.AdvanceAsync(TimeSpan.FromDays(3), Ct)).Should().ContainSingle("the wait timed out");
+
+        var run = await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IWorkflows>()
+            .GetAsync(start.RunId, ct).AsTask(), cancellationToken: Ct);
+        run!.State.Should().Be(WorkflowRunState.Succeeded);
+        run.Steps.Select(static s => (s.Name, s.State)).Should().Equal(
+            ("@delay#1", WorkflowStepState.Succeeded), ("@signal:approval#1", WorkflowStepState.TimedOut),
+            ("after", WorkflowStepState.Succeeded));
+        _steps.CallsOf(tag).Should().ContainSingle().Which.Number.Should().Be(0, "the wait answered nothing");
+    }
+
+    [Fact]
+    public async Task Spec0083_FR041_TheTestHost_FailsATestWhoseMethodTakesAnotherPathBeforeAWait_OnReplay() {
+        await using var host = await StartAsync(new WorkflowsHost(this));
+        await host.ResetAsync(Ct);
+        var tag = Tag();
+        var calls = 0;
+        WorkflowScripts.On(tag, async (input, run) => {
+            if (Interlocked.Increment(ref calls) > 1) await run.StepAsync("sneaked", new ReadStep(input.Tag));
+            await run.WaitAsync(ScriptedWorkflow.Approval, TimeSpan.FromDays(1));
+            return Result.Success();
+        });
+        await StartAsync(host, tag);
+
+        var drain = () => host.Jobs.RunDueAsync(Ct);
+
+        var thrown = await drain.Should().ThrowAsync<InvalidOperationException>();
+        thrown.Which.Message.Should().Contain("does not replay").And.Contain("'sneaked'").And.Contain("'@signal:approval#1'");
     }
 
     [Fact]
@@ -234,13 +282,15 @@ public abstract class WorkflowTestHostScenarios {
         return "t" + Guid.NewGuid().ToString("N");
     }
 
-    /// <summary>A host with the workflow store, its job worker off as a test host's is.</summary>
-    private sealed class WorkflowsHost(WorkflowTestHostScenarios scenarios) : ElarionTestFixture(scenarios.Server) {
+    /// <summary>A host with the workflow store, its job worker off as a test host's is, on <paramref name="clock"/> if given.</summary>
+    private sealed class WorkflowsHost(WorkflowTestHostScenarios scenarios, TimeProvider? clock = null)
+        : ElarionTestFixture(scenarios.Server) {
         private ServiceProvider? _provider;
 
         protected override ValueTask<IServiceProvider> StartHostAsync(ElarionTestDatabase database, CancellationToken ct) {
             var services = new ServiceCollection();
             services.AddLogging();
+            if (clock is not null) services.AddSingleton(clock);
             scenarios.AddDatabase(services, database);
             services.AddElarionMigrations(options => options.ApplyOnStartup = false);
             JobStoreRegistration.Add(services, StoreHost.Sql, new JobScript(), runWorker: false);

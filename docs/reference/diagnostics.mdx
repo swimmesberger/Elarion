@@ -490,6 +490,9 @@ with a later part of the feature.
 | ELWF001 | Error | A `[Workflow]` cannot be used: its name or a former name (`Aliases`) is empty, not a constant or too long, or the class does not implement `IWorkflow<TInput>` once, is abstract or generic, or is outside every `[AppModule]`. The message names the reason. | Fix what the message names. |
 | ELWF002 | Error | Two workflows share a name or a former name, so a stored run of that name would go on with either. | Rename one, and list a former name in the `Aliases` of one workflow only. |
 | ELWF003 | Error | A workflow class has a constructor that takes parameters. A workflow takes no dependencies, so it does I/O only through its steps, which is what lets a replay give the same answers. | Send what it needs as steps (`run.StepAsync`) and take its values from the input. |
+| ELWF004 | Error | A `Signal<T>` of a workflow is not a public or internal `static readonly` field (a property, an instance field, not read-only, or private). | Declare it as `public static readonly Signal<T> Name = new("name");`, so the run and the senders share the one instance the workflow registers. |
+| ELWF005 | Error | A signal's name cannot be used: not a constant argument of its constructor, empty, longer than 100 characters, or against the rules of a job's name. | Give it a constant name that follows the rules the message names. |
+| ELWF006 | Error | Two signals of one workflow share a name, so a signal sent under it would be answered by a wait for either. | Give each signal a name of its own. |
 
 ## ELCEV — Client events
 

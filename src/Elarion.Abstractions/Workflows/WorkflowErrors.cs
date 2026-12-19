@@ -51,4 +51,10 @@ public static class WorkflowErrors {
     /// for (FR-012): the run fails. The error names the step and the job.
     /// </summary>
     public const string StepJobRefused = "workflow.step_job_refused";
+
+    /// <summary>
+    /// The method waited for a signal its workflow does not declare as a <c>static readonly</c> field (FR-017): no send
+    /// would ever reach the wait, so the run fails. The error names the signal and the workflow.
+    /// </summary>
+    public const string SignalUndeclared = "workflow.signal_undeclared";
 }

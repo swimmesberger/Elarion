@@ -42,8 +42,12 @@ public sealed record KeepJobStep(string Tag, int Number = 0) : ICommand<KeepJobS
 /// <summary>The input of every test workflow: the tag that picks the test's method.</summary>
 public sealed record ScriptInput(string Tag);
 
+/// <summary>The value of the test workflows' signals: a person's decision.</summary>
+public sealed record Approval(bool Granted, string? By = null);
+
 [JsonSerializable(typeof(StepValue))]
 [JsonSerializable(typeof(ScriptInput))]
+[JsonSerializable(typeof(Approval))]
 [JsonSerializable(typeof(JobStep))]
 [JsonSerializable(typeof(OnceJobStep))]
 [JsonSerializable(typeof(KeepJobStep))]
@@ -90,9 +94,18 @@ public static class WorkflowScripts {
     }
 }
 
-/// <summary>The workflow whose method each test scripts.</summary>
+/// <summary>The workflow whose method each test scripts, with the signals its methods wait for.</summary>
 public sealed class ScriptedWorkflow : IWorkflow<ScriptInput> {
+    public static readonly Signal<Approval> Approval = new("approval");
+
+    public static readonly Signal<Approval> Veto = new("veto");
+
     public ValueTask<Result> RunAsync(ScriptInput input, IWorkflowRun run) => WorkflowScripts.RunAsync(input, run);
+}
+
+/// <summary>A signal no workflow declares: a wait for it, or a send of it, is refused.</summary>
+public static class StraySignals {
+    public static readonly Signal<Approval> Stray = new("stray");
 }
 
 /// <summary>A workflow that was renamed: an old node knows it by its former name only.</summary>
@@ -165,7 +178,9 @@ internal static class WorkflowTestRegistration {
             WhenWaiting = WhenWaiting.Keep, Key = static c => "keep-step:" + ((KeepJobStep)c).Tag
         });
 
-        services.AddSingleton(Describe<ScriptedWorkflow>(Scripted, []));
+        services.AddSingleton(Describe<ScriptedWorkflow>(Scripted, []) with {
+            Signals = [ScriptedWorkflow.Approval, ScriptedWorkflow.Veto]
+        });
         services.AddSingleton(formerNode
             ? Describe<RenamedWorkflow>(RenamedFormer, [])
             : Describe<RenamedWorkflow>(Renamed, [RenamedFormer]));

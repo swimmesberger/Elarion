@@ -221,3 +221,6 @@ ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a
  ELWF001    | Elarion.Generators                 | Error    | Invalid workflow
  ELWF002    | Elarion.Generators                 | Error    | Two workflows share a name
  ELWF003    | Elarion.Generators                 | Error    | A workflow takes no constructor parameters
+ ELWF004    | Elarion.Generators                 | Error    | A signal is a static readonly field of its workflow
+ ELWF005    | Elarion.Generators                 | Error    | A signal's name cannot be used
+ ELWF006    | Elarion.Generators                 | Error    | Two signals of a workflow share a name

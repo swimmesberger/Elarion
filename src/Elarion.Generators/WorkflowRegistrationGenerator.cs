@@ -11,12 +11,18 @@ namespace Elarion.Generators;
 /// the input's JSON metadata, a direct <c>new</c> of the class and a direct call of its method, and the use of the
 /// capability <c>Workflows</c>, as content of the class's module, so a workflow exists only while its module is switched
 /// on. A class the store could not run is <c>ELWF001</c>, two workflows of one name or former name are <c>ELWF002</c>, and
-/// a constructor that takes parameters is <c>ELWF003</c>.
+/// a constructor that takes parameters is <c>ELWF003</c>. The workflow's signals, its <c>static readonly</c>
+/// <c>Signal&lt;T&gt;</c> fields, are listed in its descriptor (FR-017): a signal that is not such a field is
+/// <c>ELWF004</c>, one whose name the build cannot read <c>ELWF005</c>, and two signals of one name <c>ELWF006</c>.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class WorkflowRegistrationGenerator : IIncrementalGenerator {
     internal const string WorkflowAttributeMetadataName = "Elarion.Abstractions.Workflows.WorkflowAttribute";
     internal const string WorkflowInterfaceMetadataName = "Elarion.Abstractions.Workflows.IWorkflow`1";
+    internal const string SignalMetadataName = "Elarion.Abstractions.Workflows.Signal`1";
+
+    // The longest name of a signal, as Signal.MaxNameLength.
+    private const int MaxSignalNameLength = 100;
 
     private const string Descriptor = "global::Elarion.Abstractions.Workflows.WorkflowDescriptor";
     private const string Json = "global::System.Text.Json";
@@ -48,7 +54,34 @@ public sealed class WorkflowRegistrationGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Error,
         true);
 
-    // A class as the generator emits it; Location is where a diagnostic of the whole set points.
+    internal static readonly DiagnosticDescriptor SignalNotStaticReadonly = new(
+        "ELWF004",
+        "A signal is a static readonly field of its workflow",
+        "Signal '{0}' of workflow '{1}' cannot be used: {2}. Declare it as 'public static readonly Signal<T> {0} = "
+        + "new(\"name\");', so the run and the senders share the one instance that the workflow registers.",
+        "Elarion.Generators",
+        DiagnosticSeverity.Error,
+        true);
+
+    internal static readonly DiagnosticDescriptor InvalidSignalName = new(
+        "ELWF005",
+        "A signal's name cannot be used",
+        "Signal '{0}' of workflow '{1}' cannot be used: {2}",
+        "Elarion.Generators",
+        DiagnosticSeverity.Error,
+        true);
+
+    internal static readonly DiagnosticDescriptor DuplicateSignalName = new(
+        "ELWF006",
+        "Two signals of a workflow share a name",
+        "Signals '{0}' and '{1}' of workflow '{2}' share the name '{3}': a signal sent under it would be answered by a wait "
+        + "for either. Give each signal a name of its own.",
+        "Elarion.Generators",
+        DiagnosticSeverity.Error,
+        true);
+
+    // A class as the generator emits it; Location is where a diagnostic of the whole set points. Signals are the
+    // expressions of the workflow's signal fields, in the order of their names.
     private sealed record WorkflowInfo(
         string Name,
         EquatableArray<string> Aliases,
@@ -56,6 +89,7 @@ public sealed class WorkflowRegistrationGenerator : IIncrementalGenerator {
         string ClassName,
         string TypeFqn,
         string InputFqn,
+        EquatableArray<string> Signals,
         LocationInfo Location);
 
     // A discovered class: a registration model or the diagnostics that rejected it.
@@ -129,6 +163,8 @@ public sealed class WorkflowRegistrationGenerator : IIncrementalGenerator {
         if (type.InstanceConstructors.Any(static constructor => !constructor.IsImplicitlyDeclared && constructor.Parameters.Length > 0))
             diagnostics.Add(DiagnosticInfo.Create(WorkflowConstructorParameters, location, display));
 
+        var signals = Signals(type, display, compilation, diagnostics);
+
         if (diagnostics.Count > 0)
             return new WorkflowResult(null, diagnostics.ToEquatableArray());
 
@@ -139,8 +175,99 @@ public sealed class WorkflowRegistrationGenerator : IIncrementalGenerator {
             type.Name,
             type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             inputs[0].TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+            signals.ToEquatableArray(),
             LocationInfo.From(location));
         return new WorkflowResult(workflow, EquatableArray<DiagnosticInfo>.Empty);
+    }
+
+    // The workflow's signals (FR-017): its Signal<T> members, each a static readonly field reachable from the registration,
+    // initialized with new("name") of a name a signal may have, one per name. Answers the fields' expressions in the order
+    // of their names; a member that breaks a rule adds its diagnostic.
+    private static List<string> Signals(INamedTypeSymbol type, string display, Compilation compilation,
+        List<DiagnosticInfo> diagnostics) {
+        var signalType = compilation.GetTypeByMetadataName(SignalMetadataName);
+        var found = new List<(string Name, string Member, string Expression, Location? Location)>();
+        if (signalType is null) return [];
+
+        var typeFqn = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        foreach (var member in type.GetMembers()) {
+            var declared = member switch {
+                IFieldSymbol { IsImplicitlyDeclared: false } field => field.Type,
+                IPropertySymbol property => property.Type,
+                _ => null
+            };
+            if (declared is not INamedTypeSymbol named || !SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, signalType))
+                continue;
+
+            var memberLocation = member.Locations.FirstOrDefault();
+            var problem = member switch {
+                IPropertySymbol => "it is a property; a property may answer a new instance at every read",
+                IFieldSymbol { IsStatic: false } => "it is an instance field; a workflow is made anew at every advance",
+                IFieldSymbol { IsReadOnly: false } => "it is not readonly; a field that is assigned again changes the instance",
+                _ when member.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal
+                    or Accessibility.ProtectedOrInternal) => "it is private or protected; the generated registration lists it",
+                _ => null
+            };
+            if (problem is not null) {
+                diagnostics.Add(DiagnosticInfo.Create(SignalNotStaticReadonly, memberLocation, member.Name, display, problem));
+                continue;
+            }
+
+            var name = SignalName((IFieldSymbol)member, compilation);
+            if (SignalNameProblem(name) is { } nameProblem) {
+                diagnostics.Add(DiagnosticInfo.Create(InvalidSignalName, memberLocation, member.Name, display, nameProblem));
+                continue;
+            }
+
+            found.Add((name!, member.Name, $"{typeFqn}.{member.Name}", memberLocation));
+        }
+
+        var owners = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var signal in found.OrderBy(static s => s.Member, StringComparer.Ordinal)) {
+            if (owners.TryGetValue(signal.Name, out var other))
+                diagnostics.Add(DiagnosticInfo.Create(DuplicateSignalName, signal.Location, other, signal.Member, display,
+                    signal.Name));
+            else
+                owners[signal.Name] = signal.Member;
+        }
+
+        return [.. found.OrderBy(static s => s.Name, StringComparer.Ordinal).ThenBy(static s => s.Member, StringComparer.Ordinal)
+            .Select(static s => s.Expression)];
+    }
+
+    // The constant name a signal field is initialized with, new("approval") or new Signal<T>("approval"); null when the
+    // initializer is anything else, whose name the build cannot know.
+    private static string? SignalName(IFieldSymbol field, Compilation compilation) {
+        foreach (var reference in field.DeclaringSyntaxReferences) {
+            if (reference.GetSyntax() is not VariableDeclaratorSyntax { Initializer.Value: var value }) continue;
+
+            var arguments = value switch {
+                ImplicitObjectCreationExpressionSyntax implicitNew => implicitNew.ArgumentList,
+                ObjectCreationExpressionSyntax explicitNew => explicitNew.ArgumentList,
+                _ => null
+            };
+            if (arguments is not { Arguments.Count: 1 }) return null;
+
+            var model = compilation.GetSemanticModel(value.SyntaxTree);
+            return model.GetConstantValue(arguments.Arguments[0].Expression) is { HasValue: true, Value: string name }
+                ? name
+                : null;
+        }
+
+        return null;
+    }
+
+    // Why the name cannot name a signal, or null when it can: the words of Signal's own check, which the run repeats.
+    private static string? SignalNameProblem(string? name) {
+        if (name is null)
+            return "its name is not a constant; initialize it with new(\"name\"), so the build knows the name it is stored under";
+
+        if (name.Length > MaxSignalNameLength)
+            return $"the name '{name}' is longer than {MaxSignalNameLength} characters";
+
+        return HandlerRegistrationGenerator.JobNameProblem(name) is { } problem
+            ? $"the name '{name}' cannot be used: {problem}"
+            : null;
     }
 
     // Why the name cannot name a workflow, or null when it can: the rules of a job's name, whose store keeps the run.
@@ -266,6 +393,9 @@ public sealed class WorkflowRegistrationGenerator : IIncrementalGenerator {
             sb.AppendLine($"            DeserializeInput = static (stored, options) => {Json}.JsonSerializer.Deserialize(stored, {typeInfo})");
             sb.AppendLine(
                 $"                ?? throw new {Json}.JsonException({SourceLiterals.String($"The stored input of the workflow '{workflow.Name}' is null.")}),");
+            if (!workflow.Signals.IsEmpty)
+                sb.AppendLine(
+                    $"            Signals = new global::Elarion.Abstractions.Workflows.Signal[] {{ {string.Join(", ", workflow.Signals.AsImmutableArray)} }},");
             sb.AppendLine($"            RunAsync = static (input, run) => new {workflow.TypeFqn}().RunAsync(({workflow.InputFqn})input, run),");
             sb.AppendLine("        });");
             // The start check names the class when no IWorkflows is registered (spec 0083, FR-002).
