@@ -55,12 +55,12 @@ These rules are load-bearing for the generators in `Elarion.Generators`.
 ### Framework API naming
 
 Framework registration and wiring methods follow a single prefix convention: **DI registration methods are
-named `AddElarionX`** (`AddElarionScheduler`, `AddElarionOutbox`, `AddElarionResilience`,
+named `AddElarionX`** (`AddElarionJobs`, `AddElarionOutbox`, `AddElarionResilience`,
 `AddElarionInMemoryEventBus<TContext>`, …), and **EF Core model-wiring methods are `UseElarionX` /
 `ApplyElarionX`** (`ApplyElarionIdentity`, `ApplyElarionTenantScoping`). A model-wiring method that maps tables takes
 the same overrides — a `tablePrefix` (Identity) and `schema` parameter and a `snakeCase` toggle (default `true`) — and
 each has a `[GenerateElarionX]` attribute counterpart for `[GenerateDbSets]` contexts. The framework's stores (the
-outbox, idempotency, the scheduling claims, the audit trail, the role leases, the actor snapshots, app passwords, device
+outbox, idempotency, the job store, the audit trail, the role leases, the actor snapshots, app passwords, device
 identity, resource grants, settings, Web Push, WebDAV, the PostgreSQL blob and staged-upload stores) have neither: they
 are written once against the SQL session (ADR-0145), are not part of the application's model, and their tables come
 from migration streams of their own. The one exception is `ApplyElarionResourceGrants()`, a read mapping of the grants
@@ -81,8 +81,8 @@ MyApp.Application.Modules.Reporting          → not owned by Billing
 
 A `[Handler]`/`[HttpEndpoint]` handler whose namespace falls under **no** module is not dropped — it is
 mapped ungated and a warning is raised (`ELRPC001` for RPC/MCP, `ELHTTP003` for HTTP). Module-scoped
-runtime registrations that require an owner (scheduled jobs, event consumers) are instead left
-unregistered with `ELSG010` / `ELEVT003`.
+runtime registrations that require an owner are refused or left out: a node timer outside a module is an error
+(`ELJOB011`), and an event consumer is left unregistered with `ELEVT003`.
 
 ### Handler request/response shape
 
@@ -147,12 +147,12 @@ the compilation references `Elarion.Validation`) and the handler generator auto-
 ## Auto-wiring: `ConfigureDefaultServices`
 
 In a composed host (`builder.AddElarion(…)`), a module's discovered **handlers (including stream handlers), services,
-validation metadata, scheduled jobs, event consumers, and other generated module content** are registered automatically — you do **not** hand-write `Add{Module}…()` calls.
+validation metadata, node timers, event consumers, and other generated module content** are registered automatically — you do **not** hand-write `Add{Module}…()` calls.
 
 - `ModuleDefaultServicesGenerator` emits, per `[AppModule]`, a sibling `static partial class
   {ModuleType}ElarionModuleServices` with `ConfigureDefaultServices(IServiceCollection)` that calls one
   `static partial void` hook per category (`AddHandlers`, `AddStreamHandlers`, `AddServices`,
-  `AddVariantServices`, `AddValidators`, `AddScheduledJobs`, `AddEventConsumers`, `AddAuthorizationPolicies`,
+  `AddVariantServices`, `AddValidators`, `AddNodeTimers`, `AddEventConsumers`, `AddAuthorizationPolicies`,
   `AddPermissions`, `AddModuleApi`, `AddActors`, `AddClientEvents`, `AddJsonTypeInfoResolver`).
 - Each category generator contributes a filler partial implementing its hook; unimplemented hooks elide to
   no-ops, so a module pays nothing for categories it does not use.

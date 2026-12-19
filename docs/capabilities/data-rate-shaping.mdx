@@ -184,7 +184,7 @@ never inspects the batch:
 An [actor](/docs/concepts/actors) is the natural owner of the hot state: updates and the sweep are
 both turns on one mailbox, so the sweep sees a consistent view with no locking, the `IsIdle` gate is
 race-free (only the mailbox submits), and the sweep trigger is a facade call from whatever tick the
-application already has — the simulation loop, a [scheduled job](/docs/capabilities/scheduling), or a
+application already has — the simulation loop, a [scheduled job](/docs/capabilities/schedules-and-timers), or a
 hosted service:
 
 ```csharp

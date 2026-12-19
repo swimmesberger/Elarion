@@ -17,6 +17,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The parsing of the command line, shared with the other packages that add commands. -->
+    <Compile Include="..\Shared\Commands\**\*.cs" LinkBase="Commands"/>
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Sql.PostgreSql"/>
     <InternalsVisibleTo Include="Elarion.Sql.Sqlite"/>
     <InternalsVisibleTo Include="Elarion.Tests"/>

@@ -1,6 +1,6 @@
 ---
 title: Commands
-description: The commands an application runs with dotnet run -- (composition, db migrate, db status, db snapshot, db dump, db reset, db seed, db drop-stream, db baseline, migration add), their options, the tenant they act on under a store per tenant, and their exit codes.
+description: The commands an application runs with dotnet run -- (composition, db migrate, db status, db snapshot, db dump, db reset, db seed, db drop-stream, db baseline, jobs status, migration add), their options, the tenant they act on under a store per tenant, and their exit codes.
 ---
 
 The commands run inside the application
@@ -26,14 +26,15 @@ return 0;
 
 `RunElarionCommandAsync(this IHostApplicationBuilder, string[] args, CancellationToken)`, in the
 `Microsoft.Extensions.Hosting` namespace, runs a command when the first argument names one (`composition`, `db`,
-`migration`) and returns its exit code; for any other arguments it returns `null`. A database command builds its own
+`migration`, `jobs`) and returns its exit code; for any other arguments it returns `null`. A database command builds its own
 service provider from a copy of the builder's registrations and starts no hosted service, so `ApplyOnStartup` does
 not matter to it; `composition` builds none. Output goes to standard output. Run a command with
 `dotnet run -- <command>`, or with the published executable: `./MyApp db status`.
 
 A package adds commands of its own by registering an `IElarionCommand` (`Elarion.Abstractions.Hosting`): the groups
 it answers to (the first argument) and `RunAsync(ElarionCommandContext, CancellationToken)`, which gets the host's
-registrations, configuration, environment, the arguments and the output.
+registrations, configuration, environment, the arguments, the output and, for diagnostics that must not mix with it,
+`Error` (standard error).
 
 The database commands need a provider that brings the database tools: `UsePostgreSql` or `UseSqlite` (or
 `AddElarionPostgreSql`, `AddElarionSqlite`). Paths
@@ -338,6 +339,68 @@ never run there, and its baseline scripts never run. It creates nothing. Refused
 history is not empty, so it runs once per database. It is the step that adopts a database
 [`EnsureCreated` made](/docs/capabilities/migrations#from-ensurecreated-to-a-migration-stream) before the release
 whose create script would fail there.
+
+## jobs status
+
+```bash
+dotnet run -- jobs status
+dotnet run -- jobs status --json
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--json` | off | Write the report as one JSON document on standard output; errors go to standard error |
+| `--tenant <id>`, `--all-tenants`, `--catalog` | the catalog and every active tenant | [On a store per tenant](#on-a-store-per-tenant), the stores to report |
+
+`Elarion.Jobs` adds the command when the host has a [job store](/docs/capabilities/jobs). It reports, for each store:
+
+1. every queue with its waiting, running, failed and interrupted jobs, the due time of its oldest overdue job and
+   its pause;
+2. every schedule with its next time and its pause;
+3. every stored job name the store's worker does not know, with its jobs by state, and every stored schedule it does
+   not know.
+
+It reads only: it changes nothing in the database and starts no worker.
+
+| Exit code | When |
+| --- | --- |
+| `0` | No job of a name the build does not know waits or runs |
+| `1` | Such a job waits or runs; or a store cannot be read, because its job tables are missing or behind the build; or the command failed |
+| `2` | A usage error; a tenant option on a host with one database among them |
+
+The document of `--json`:
+
+```json
+{
+  "unknownJobsWaitOrRun": true,
+  "storesWithProblems": false,
+  "stores": [
+    {
+      "kind": "Database",
+      "tenantId": null,
+      "problem": null,
+      "queues": [
+        { "name": "default", "waiting": 8, "running": 1, "failed": 4, "interrupted": 0,
+          "oldestOverdueAt": "2026-12-19T09:30:00+00:00", "pausedAt": null, "pauseNote": null }
+      ],
+      "schedules": [
+        { "name": "invoices.nightly", "isEnabled": true, "nextAt": "2026-12-20T02:00:00+00:00",
+          "pausedAt": null, "pauseNote": null }
+      ],
+      "unknownJobs": [
+        { "name": "reports.build",
+          "jobs": { "waiting": 3, "running": 0, "succeeded": 0, "failed": 0, "interrupted": 0,
+                    "cancelled": 0, "superseded": 0 } }
+      ],
+      "unknownSchedules": []
+    }
+  ]
+}
+```
+
+`kind` is `Database` on a host with one database, and `Catalog` or `Tenant` under a store per tenant. A store that
+cannot be read carries the sentence in `problem` and empty lists. [Operating jobs](/docs/capabilities/operating-jobs#before-a-deployment-jobs-status)
+shows the text output and how a pipeline uses it.
 
 ## migration add
 

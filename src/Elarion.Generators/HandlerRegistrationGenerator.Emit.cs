@@ -56,6 +56,7 @@ public sealed partial class HandlerRegistrationGenerator {
         AppendVisibilityMembers(sb, handler);
         AppendUploadLimitsMembers(sb, pipeline);
         AppendExclusiveKeys(sb, pipeline);
+        AppendJobMembers(sb, handler);
 
         if (handler.Cacheable is not null)
             AppendCachePolicy(sb, pipeline);
@@ -394,6 +395,8 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine(
             "                if (sp.GetService<global::Elarion.Abstractions.Pipeline.IUnitOfWork>() is { } __unitOfWork)");
         sb.AppendLine("                {");
+        // The completion stage of a job (ADR-0221) sits directly inside the transaction stage.
+        AppendJobCompletionDecorator(sb, handler, "                    ");
         sb.AppendLine(
             $"                    handler = new global::Elarion.Pipeline.TransactionDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
         sb.AppendLine("                        handler,");

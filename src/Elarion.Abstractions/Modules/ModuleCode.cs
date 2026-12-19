@@ -1,7 +1,7 @@
 namespace Elarion.Abstractions.Modules;
 
 /// <summary>
-/// The module code that runs now (ADR-0172): the type of the handler, stream handler, scheduled job, event consumer,
+/// The module code that runs now (ADR-0172): the type of the handler, stream handler, node timer, event consumer,
 /// actor, connection handler or migration step whose module the
 /// statements of the scoped SQL session act for. A host that enforces module boundaries in the database (PostgreSQL:
 /// <c>UsePostgreSql(…).EnforceModuleBoundaries()</c>) gives every module with a schema a database role of its own, and
@@ -10,8 +10,8 @@ namespace Elarion.Abstractions.Modules;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The handler and stream handler pipelines enter it around every handler and every step of a stream, the scheduler
-/// around every job run, the event buses around every consumer, an actor around its activation, turns and deactivation,
+/// The handler and stream handler pipelines enter it around every handler and every step of a stream, the node timers
+/// around every run, the event buses around every consumer, an actor around its activation, turns and deactivation,
 /// a connection around its handler and each connection observer, the migration runner around a code step and
 /// <c>db seed</c> around a seed, only while the host tracks module code (<see cref="ModuleCodeTracking"/> is
 /// registered). A call
@@ -91,7 +91,7 @@ public static class ModuleCode {
 
 /// <summary>
 /// Registered as a singleton by a host that enforces module boundaries in the database (ADR-0172): the generated handler
-/// pipeline, the scheduler and the event buses enter <see cref="ModuleCode"/> only while it is registered, so a host
+/// pipeline, the node timers and the event buses enter <see cref="ModuleCode"/> only while it is registered, so a host
 /// without it runs exactly as before.
 /// </summary>
 public sealed class ModuleCodeTracking {

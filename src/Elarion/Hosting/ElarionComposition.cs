@@ -4,9 +4,12 @@ using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Features;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Idempotency;
+using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Workflows;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Protection;
 using Elarion.Abstractions.Resilience;
+using Elarion.Abstractions.Scheduling;
 using Elarion.Abstractions.Validation;
 using Elarion.Authorization;
 using Elarion.Diagnostics;
@@ -125,6 +128,7 @@ public static class ElarionComposition {
         var services = elarion.Services;
         services.AddElarionHandlerSender();
         services.AddElarionAfterCommit();
+        services.AddElarionJobContext();
         services.AddElarionErrorContractMonitor();
         services.AddElarionClaimsCurrentUser();
         services.AddElarionAuthorization();
@@ -132,8 +136,10 @@ public static class ElarionComposition {
         services.TryAddTimeProvider();
         services.TryAddPublicBaseUrl();
         elarion.CheckAtStart(ConfiguredPublicBaseUrl.StartCheck);
-        if (elarion.Uses(ElarionCapability.Scheduling))
-            services.AddElarionScheduler(elarion.Configuration);
+        // A node timer is module content (spec 0069): its service runs when a composed module that is switched on has one,
+        // and needs no capability, provider or database.
+        if (services.Any(static descriptor => descriptor.ServiceType == typeof(NodeTimerDescriptor)))
+            services.AddElarionNodeTimers();
     }
 
     // Scoped, so an application's replacement may read the scope's tenant (ADR-0205); the configured value is read once.
@@ -182,6 +188,12 @@ public static class ElarionComposition {
                 "name the database with UsePostgreSql, UseSqlite or UseInMemory"),
             ElarionCapability.ProtectedColumns => (typeof(IColumnProtector),
                 "reference Elarion.DataProtection, or register an IColumnProtector"),
+            // Elarion.Jobs registers its store only on a SQL database (ADR-0221): without either, a job is refused.
+            ElarionCapability.Jobs => (typeof(IJobs),
+                "reference Elarion.Jobs, and name a SQL database with UsePostgreSql or UseSqlite"),
+            // Elarion.Workflows registers IWorkflows only on a SQL database, on the job store (spec 0083, FR-002).
+            ElarionCapability.Workflows => (typeof(IWorkflows),
+                "reference Elarion.Workflows, and name a SQL database with UsePostgreSql or UseSqlite"),
             _ => null
         };
     }
@@ -196,6 +208,8 @@ public static class ElarionComposition {
             ElarionCapability.FeatureFlags => "is behind a feature gate",
             ElarionCapability.Transactions => "runs in a transaction",
             ElarionCapability.ProtectedColumns => "protects columns",
+            ElarionCapability.Jobs => "is a job",
+            ElarionCapability.Workflows => "is a workflow",
             _ => "uses " + capability
         };
     }

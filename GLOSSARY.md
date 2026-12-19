@@ -559,6 +559,11 @@ An after-commit, at-most-once, latest-wins hint sent to the browser, telling it 
 light payload and is not a durable event plane.
 _Avoid_: push notification (which names Web Push), real-time event, live update, message
 
+**Per-tenant topic**:
+A client-event topic whose subscribers receive only what was published for their tenant, or for no tenant when
+they are in none; the server takes the tenant from the request, and a publish that names no tenant is refused.
+_Avoid_: tenant channel, tenant-scoped event
+
 **Ordered stream**:
 A sequenced stream for a key that has one live sequencer, used only when a lost message makes the consumer
 wrong and not merely stale.
@@ -576,6 +581,125 @@ Where an actor is activated: `Local` (on whichever node asks, the default, so se
 key), `SingleHome` (one leased node is authoritative) or `VirtualShards` (each keyed actor belongs to one of a
 fixed set of role-lease partitions).
 _Avoid_: single-homed flag, clustering, distribution mode
+
+**Job**:
+A command whose handler declares `[Job("name")]`, stored in the caller's unit of work and run later by a worker of any
+node, whoever enqueued it: a command, a schedule or an operator (ADR-0221).
+_Avoid_: task, background job, message, ticker
+
+**Worker lease**:
+The row one running process renews to show that it lives; its jobs go to others when the renewal stops. A job has no
+lease of its own: its attempt number keeps a worker that was given up from finishing it.
+_Avoid_: heartbeat, visibility timeout, job lease
+
+**Job across tenants**:
+A job of the whole application (`[AcrossTenants]` beside `[Job]`), which runs once and in no tenant. Every other job
+belongs to the tenant it was enqueued in (ADR-0224).
+_Avoid_: global job, system job, host job
+
+**Schedule**:
+A cron expression or an interval beside a job (`[Schedule]`) that enqueues it by the clock, once per cluster. It only
+enqueues; what runs is a job (ADR-0221).
+_Avoid_: scheduled job (as a kind of its own), recurring job, trigger, timer
+
+**Planned time**:
+The time of its schedule that a run stands for (`IJobContext.PlannedFor`). A run that covers several times, such as the
+one run after a downtime, is planned for the latest of them; a job enqueued otherwise has none.
+_Avoid_: fire time, scheduled time, due time (a job's due time is when it may start)
+
+**Node timer**:
+A method that repeats the work of one process in memory, on every node (`[NodeTimer]`). It is not a job: it has no name,
+retry or history.
+_Avoid_: background job, scheduled job, local schedule
+
+**Queue**:
+The name a job waits under: the `Queue` of its `[Job]` (`"default"` otherwise), or one of its `OtherQueues` that the
+enqueue names in `JobOptions.Queue`. A queue has limits per node and across nodes and a priority, and an operator can
+pause it: no node starts a job of a paused queue until it is resumed, while enqueues are accepted.
+_Avoid_: message queue, topic, channel, lane
+
+**Queue priority**:
+A whole number in the configuration of a queue (`Elarion:Jobs:Queues:{name}:Priority`, `0` when unset). A node offers
+its free places to the queue of the highest priority first; a queue below gets what the queues above did not take.
+It belongs to the queue, never to a single job.
+_Avoid_: job priority, weight, share
+
+**Overdue job**:
+A waiting job whose due time has passed. The worker's warning names an overdue job only after a minute, and never one of
+a paused queue.
+_Avoid_: late job, stuck job
+
+**Job key**:
+A scope and a value of the command, declared with `[JobKey]`: no two running jobs share one, on any node. It promises no
+order (ADR-0221).
+_Avoid_: partition key, concurrency key, lock
+
+**Once-key**:
+A text a caller gives an enqueue so that the same enqueue again adds no second job, for as long as the first one is kept.
+It says nothing about two jobs running at a time; that is the job key.
+_Avoid_: idempotency key (which belongs to a command), deduplication id
+
+**Hint**:
+A message without a guarantee that one node sends the others through the database (`ISqlHints`; `NOTIFY` on PostgreSQL),
+so they look now and not at their next poll. It carries a name and no data, and one that is lost costs a polling
+interval and nothing else (ADR-0225).
+_Avoid_: signal (a workflow's), notification, event, message
+
+**Durable object** (proposed):
+A class with a key per instance, typed methods, a small state and one alarm. Each call is a **turn**; one that may change
+the object is a database transaction under its lock, on any node. It keeps nothing in memory between turns, which is what
+an actor does (ADR-0231).
+_Avoid_: grain, entity, virtual object, persistent actor, durable state (as a thing of its own)
+
+**Alarm** (proposed):
+The one moment at which a durable object acts by itself. It is stored with the object's state, setting it again replaces
+it, and a job merely wakes the object for it.
+_Avoid_: timer, reminder, schedule
+
+**Job progress**:
+How far a running job says it is: a percentage or none, a short text or none, and the time of the report
+(`IJobContext.ReportAsync`). Every node answers the latest one in `JobInfo.Progress`. It is not part of the job's
+transaction, so it stays when the attempt fails.
+_Avoid_: job status (the state is `Running`, `Failed` and so on), completion
+
+**Saved state** (of a job):
+The one value a job keeps across its attempts with `IJobContext.SaveAsync` and reads with `LoadAsync`: a cursor that
+says where the work stands, so the next attempt, a takeover after a crash and a retry by an operator go on from there.
+_Avoid_: checkpoint, job data, result
+
+**Superseded job**:
+A job that ended without success because a newer one of the same name and key waits in its place.
+_Avoid_: replaced job, skipped job
+
+**Interrupted job**:
+A job that a dead process or a shutdown cut off and that does not start again unasked, because it declares so or because
+its worker died three times. It is not failed, and it
+has nothing to do with an agent's interrupt.
+_Avoid_: stale job, orphan, zombie
+
+**Workflow**:
+A class whose one method calls handlers as named steps, sleeps and waits for signals, and goes on after a crash from
+the steps already recorded. One execution of it is a **workflow run**.
+_Avoid_: saga, orchestration, process manager, pipeline
+
+**Workflow step**:
+One command or query a workflow run sends under a name; its result is recorded once and returned on every replay.
+_Avoid_: activity, stage
+
+**Undo** (proposed):
+The command a workflow step names to take itself back, sent when the run ends with an error, the last step's first.
+_Avoid_: rollback (which is a transaction's), compensation handler, saga
+
+**Signal** (proposed):
+A value sent to one workflow run under a name and type the workflow declares, kept when it arrives before the run waits
+for it. A fact for any number of
+listeners is an integration event.
+_Avoid_: external event, message, callback
+
+**Stalled run** (proposed):
+A workflow run whose recorded steps no longer fit the code. It waits for code that fits or for an operator, and is not
+failed.
+_Avoid_: broken run, non-deterministic run
 
 **Role lease**:
 A PostgreSQL lease that makes exactly one instance hold a long-lived application role: a row of
@@ -696,12 +820,25 @@ _Avoid_: onboarding (the application's whole flow), tenant creation, setup
 with one result per tenant; how a job works across tenant stores, since there is no SQL across them (ADR-0160).
 _Avoid_: tenant iterator, fan-out, cross-tenant query
 
+**Hand-out**:
+`ITenantJobs.EnqueueInEachAsync`: a job across tenants enqueues one command as an ordinary job in every active tenant,
+once per tenant however often the call runs again (ADR-0224). The loop across tenants runs work in each tenant
+directly and repeats it after a crash.
+_Avoid_: fan-out, broadcast, tenant dispatch
+
 **Loop across stores**:
 `IStoreLoop.ForEachStoreAsync`: how a framework background worker (the outbox's delivery, a purge, a sweep) reaches the
 store its data lives in. A host with one database has none, and the worker runs once; under a store per tenant the work
 runs in every tenant store the node serves, a few at a time, given a scope factory whose scopes are inside the tenant,
-with one result per tenant (ADR-0164). An application's job uses the loop across tenants instead.
+with one result per tenant (ADR-0164). An application's job uses the loop across tenants instead. Its second question,
+`IStoreLoop.OwnStore`, answers the application's own store.
 _Avoid_: store iterator, tenant fan-out, per-tenant worker
+
+**Application's own store**:
+The store that belongs to no tenant, as a framework worker sees it: the one database of a host with one, the tenant
+catalog under a store per tenant (`IStoreLoop.OwnStore`). The jobs across tenants are kept there (ADR-0224). The job
+store uses this name because it does not know what a tenant or a catalog is.
+_Avoid_: global store, system store, host store
 
 **Audit seal**:
 An entry in the chain that makes a change to the durable audit trail show (ADR-0229): it covers the audit records
@@ -712,7 +849,7 @@ that records the purge.
 _Avoid_: audit hash chain, tamper-proof log, audit block, checkpoint
 
 **Framework store**:
-A table-backed store a framework package ships (the outbox, the idempotency keys, the scheduling claims, the audit
+A table-backed store a framework package ships (the outbox, the idempotency keys, the jobs, the audit
 trail, the role leases, the actor snapshots, app passwords, device identity, the resource grants, settings, Web Push,
 WebDAV, the PostgreSQL blob and staged-upload stores), written once against the SQL session so it works with or without EF Core,
 its tables a migration stream of its own and nothing of it in the application's `DbContext` (ADR-0145).
@@ -1417,7 +1554,7 @@ _Avoid_: scaffold, starter, boilerplate, project template (which names the kind,
 The file `elarion-composition.json` an application writes with `dotnet run -- composition`: what its host composes, for
 the tool that deploys it. The modules in order with their assemblies and versions, dependencies, switch, schema,
 required ports and their implementations, extension points and their contributions, the capabilities their handlers
-use and whether the host provides them, permissions and flags, and the host's scheduled jobs. An output of the build, never committed (ADR-0163).
+use and whether the host provides them, permissions and flags, and the host's schedules and node timers. An output of the build, never committed (ADR-0163).
 _Avoid_: manifest (which is the Elarion manifest an assembly carries), deployment descriptor, composition file,
 lock file
 

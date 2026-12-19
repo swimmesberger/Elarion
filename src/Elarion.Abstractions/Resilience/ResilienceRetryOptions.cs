@@ -5,7 +5,7 @@ namespace Elarion.Abstractions.Resilience;
 /// </summary>
 /// <remarks>
 /// This metadata describes generated retry behavior independently of the runtime that will
-/// execute it. The scheduler uses it for deferred retry because it needs to calculate future
+/// execute it. The job store uses it for a durable job's retries because it needs to calculate future
 /// due times without sleeping inside an executing pipeline.
 /// </remarks>
 public sealed record ResilienceRetryOptions {

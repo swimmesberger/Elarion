@@ -294,7 +294,7 @@ public sealed class DbContextLockIntegrationTests(PostgreSqlUnitOfWorkFixture fi
         await using var context = fixture.CreateContext();
         await using var transaction = await context.Database.BeginTransactionAsync(Ct);
 
-        var act = async () => await context.AdvisoryLockAsync("elarion.scheduler.job", "nightly", Ct);
+        var act = async () => await context.AdvisoryLockAsync("elarion.devices.pairing", "device-7", Ct);
 
         await act.Should().ThrowAsync<ArgumentException>();
     }

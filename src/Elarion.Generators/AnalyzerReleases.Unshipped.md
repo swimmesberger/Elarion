@@ -12,13 +12,6 @@
  ELSG001    | Elarion.Generators                 | Error    | Hosted service scope must be singleton
  ELSG002    | Elarion.Generators                 | Error    | Invalid explicit service contract
  ELSG003    | Elarion.Generators                 | Error    | Generic services are not supported
- ELSG004    | Elarion.Generators                 | Error    | Invalid scheduled job method signature
- ELSG005    | Elarion.Generators                 | Error    | Generic scheduled job type is not supported
- ELSG006    | Elarion.Generators                 | Error    | Invalid runtime scheduled job type
- ELSG007    | Elarion.Generators                 | Error    | Duplicate scheduled job name
- ELSG008    | Elarion.Generators                 | Error    | Invalid schedule specification
- ELSG009    | Elarion.Generators                 | Error    | Invalid scheduled job concurrency
- ELSG010    | Elarion.Generators                 | Warning  | Scheduled job is not in any module
  ELSG011    | Elarion.Generators                 | Error    | Singleton handler dependency must be singleton
  ELSG012    | Elarion.Generators                 | Error    | Singleton handler dependency lifetime cannot be verified
  ELSG013    | Elarion.Generators                 | Error    | Singleton handler cannot use a scope-dependent pipeline feature
@@ -176,6 +169,7 @@
  ELCEV001   | Elarion.Abstractions.ClientEvents  | Warning  | Client event is not in any module
  ELCEV002   | Elarion.Abstractions.ClientEvents  | Error    | Duplicate client-event topic name
  ELCEV003   | Elarion.Abstractions.ClientEvents  | Warning  | Client events are not registered without Elarion.ClientEvents
+ ELCEV004   | Elarion.Abstractions.ClientEvents  | Error    | A per-tenant client event cannot allow any resource
  ELREQ001   | Elarion.Abstractions.Requests      | Error    | Self-typed request marker must name the implementing type
  ELREQ002   | Elarion.Abstractions.Requests      | Warning  | Handler response does not match the request's self-typed marker
  ELREQ003   | Elarion.Abstractions.Requests      | Warning  | Stream handler item does not match the request's self-typed marker
@@ -209,3 +203,31 @@
  ELTX007    | Elarion.Generators                 | Error    | [Exclusive] key member cannot be a key
  ELTX008    | Elarion.Generators                 | Warning  | [Exclusive] scope names a member of the request
  ELTX009    | Elarion.Generators                 | Warning  | A lock in a handler without a unit of work of its own
+ ELJOB001   | Elarion.Generators                 | Error    | Job name cannot be used
+ ELJOB002   | Elarion.Generators                 | Error    | Two jobs share a name
+ ELJOB003   | Elarion.Generators                 | Error    | [Job] is not on the handler of a command
+ ELJOB004   | Elarion.Generators                 | Error    | The enqueued command's handler is no job
+ ELJOB005   | Elarion.Generators                 | Error    | A job has no caller
+ ELJOB006   | Elarion.Generators                 | Error    | [JobKey] cannot be used
+ ELJOB007   | Elarion.Generators                 | Error    | WhenWaiting.Merge on a command that cannot merge
+ ELJOB008   | Elarion.Generators                 | Error    | [Schedule] is not on a job's handler
+ ELJOB009   | Elarion.Generators                 | Error    | Schedule cannot be used
+ ELJOB010   | Elarion.Generators                 | Error    | A schedule's command cannot be created
+ ELJOB011   | Elarion.Generators                 | Error    | [NodeTimer] cannot be used
+ ELJOB012   | Elarion.Generators                 | Error    | A key does not name one waiting job
+ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a queue its job does not declare
+ ELTEN002   | Elarion.Generators                 | Error    | [AcrossTenants] cannot be used
+ ELTEN003   | Elarion.Generators                 | Warning  | A job loops over the tenants
+ ELWF001    | Elarion.Generators                 | Error    | Invalid workflow
+ ELWF002    | Elarion.Generators                 | Error    | Two workflows share a name
+ ELWF003    | Elarion.Generators                 | Error    | A workflow takes no constructor parameters
+ ELWF004    | Elarion.Generators                 | Error    | A signal is a static readonly field of its workflow
+ ELWF005    | Elarion.Generators                 | Error    | A signal's name cannot be used
+ ELWF006    | Elarion.Generators                 | Error    | Two signals of a workflow share a name
+ ELWF007    | Elarion.Generators                 | Error    | A workflow method reads a value a replay would not get again
+ ELWF008    | Elarion.Generators                 | Error    | A workflow method awaits something that is not its run
+ ELWF009    | Elarion.Generators                 | Error    | Two steps of a workflow share a name
+ ELWF010    | Elarion.Generators                 | Error    | A step with a constant name inside a loop
+ ELWF011    | Elarion.Generators                 | Error    | A step's name cannot be used
+ ELWF012    | Elarion.Generators                 | Error    | A step, wait or delay inside using, try … finally or lock
+ ELWF013    | Elarion.Generators                 | Error    | A step's request has no handler

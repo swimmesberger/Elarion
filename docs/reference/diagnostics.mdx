@@ -229,23 +229,16 @@ Keyset-definition generation for `[Keyset<TEntity>]`. See [Pagination](/docs/cap
 | ELKEY004 | Warning | The target entity has a primary-key property (a `[Key]`-annotated property, or the conventional `Id`/`{EntityType}Id`) that is not part of its `[Keyset]`, so paging order may not be deterministic (no unique tiebreaker). | Append the key (or another unique column) to the keyset so ordering is deterministic and cannot skip or repeat rows. |
 | ELKEY005 | Error | A `[Keyset<TEntity>]`-annotated class is nested or non-partial; the generator emits the `IKeysetDefinition` implementation into it and requires a non-nested partial class. | Declare the keyset class as a top-level (non-nested) `partial` class. |
 
-## ELSG — Services, scheduled jobs
+## ELSG — Services
 
-Service registration and scheduled-job discovery. See [Services](/docs/concepts/services) and
-[Scheduling](/docs/capabilities/scheduling).
+Service registration. See [Services](/docs/concepts/services). `ELSG004` and `ELSG007` to `ELSG010` belonged to
+`[ScheduledJob]` and are retired with it; a schedule and a node timer report `ELJOB008` to `ELJOB011`.
 
 | Id | Severity | Meaning | Fix |
 | --- | --- | --- | --- |
 | ELSG001 | Error | A `[Service]` class that is an `IHostedService`/`BackgroundService` is registered with a non-singleton `ServiceScope`. Hosted services must be singletons. | Set the service's scope to `ServiceScope.Singleton` on its `[Service]` attribute. |
 | ELSG002 | Error | A `[Service]` declares an explicit contract type that the implementation class is not assignable to. | Make the implementation implement/inherit the declared contract, or correct the contract type on the `[Service]` attribute so it matches the implementation. |
 | ELSG003 | Error | A `[Service]` is declared on a generic (open) class; the generator cannot register an open-generic service. | Make the service a non-generic (closed) class, or register the open generic manually outside the generator. |
-| ELSG004 | Error | A `[ScheduledJob]` method has an unsupported signature. It must be accessible, non-generic, return `Task`/`ValueTask`, and accept only `IScheduledJobContext` and/or `CancellationToken` parameters. | Make the method accessible and non-generic, return `Task`/`ValueTask`, and take only `IScheduledJobContext` and/or `CancellationToken`. |
-| ELSG005 | Error | A scheduled-job type is generic or is nested inside a generic type. | Make the job type non-generic and not nested in a generic type. |
-| ELSG006 | Error | A runtime-schedulable job type does not implement exactly one `IScheduledJob<TPayload>` interface (zero or more than one). | Implement exactly one `IScheduledJob<TPayload>` on the job type. |
-| ELSG007 | Error | Two or more scheduled jobs declare the same job name. Names must be unique. | Give each scheduled job a unique name. |
-| ELSG008 | Error | A scheduled job's schedule is invalid: it must declare exactly one of `FixedRate`, `FixedDelay`, `Cron`, or `InitialDelay`-only one-time scheduling, and `InitialDelay`/`RunOnStart` cannot be combined with `Cron`. | Specify exactly one schedule mode, and do not combine `InitialDelay`/`RunOnStart` with `Cron`. |
-| ELSG009 | Error | A scheduled job's `MaxConcurrentRuns` is negative (must be 0 or greater). | Set `MaxConcurrentRuns` to 0 (unbounded) or a positive integer. |
-| ELSG010 | Warning | A `[ScheduledJob]` type's namespace is not under any `[AppModule]`; under a module-bootstrapper host it will not be registered. | Move the job under a module's namespace so it is wired by that module's gated registration. |
 | ELSG011 | Error | A `[Handler(Scope = ServiceScope.Singleton)]` handler has a constructor dependency that is registered scoped or transient — a singleton handler is constructed once from the root provider, so the dependency would be captured for the application lifetime. | Make the dependency singleton or keep the handler scoped. |
 | ELSG012 | Error | A singleton handler's constructor dependency cannot be verified as singleton at compile time (unknown registration, keyed service, or a `[Service]` contract declared with conflicting scopes). There is deliberately no escape hatch: a captive scoped dependency must be impossible to ship. | Annotate the dependency's implementation with `[Service(Scope = ServiceScope.Singleton)]` in this assembly, or keep the handler scoped. |
 | ELSG013 | Error | A singleton handler's pipeline attaches a scope-dependent feature — `[Idempotent]` (or the default integration-event inbox), `[Auditable]`, `[Cacheable]`/`[CacheInvalidate]`, an authorization requirement (the operation's own permission included, which every handler that declares nothing takes), a `[FeatureGate]`, request validation, a `[VisibleWith]` response member, a feature-variant dependency, or a custom decorator with a per-dispatch dependency (the transaction decorator's `IUnitOfWork` included). These resolve per-dispatch services when the chain is built once from the root provider. | Remove the feature or keep the handler scoped; a public singleton handler is `[AllowAnonymous]`. Singleton handlers pair with singleton dependencies and `[Resilient]` (the resilience runner is a singleton). |
@@ -257,6 +250,29 @@ Service registration and scheduled-job discovery. See [Services](/docs/concepts/
 | ELSG019 | Error | A `[GenerateContractSetRegistration]` attribute sits on a method that is not a valid contract-set declaration. The generator fills in a partial method body, so the shape is fixed: `static partial IServiceCollection Name(this IServiceCollection services)` on a non-generic static partial class, with no hand-written implementation part. | Match the required signature — static, partial without an implementation, an extension method taking and returning `IServiceCollection`, non-generic. |
 | ELSG020 | Warning | A class the container creates (a `[Service]` or a handler) has a constructor parameter whose type is a `[Service]` class registered only under its interfaces, so resolving the constructor fails at run time. | Inject one of the interfaces, or set `[Service(AsSelf = true)]` on the injected class. Suppress it where the class is registered as itself by hand. |
 | ELSG021 | Warning | A module's `[Service]` is registered under a module contract its generated forwarder cannot implement (a static abstract or virtual member, a non-public member, an `init` accessor, a pointer or `__arglist` in a signature), so a call through it does not switch to the implementation's module code: on a host that enforces module boundaries it runs under the calling module's role. | Enter the module code in the implementation (`using var code = ModuleCode.Enter(typeof(Impl));`) and suppress the warning, or reshape the contract. |
+
+## ELJOB — Durable jobs
+
+The declaration of a [durable job](/docs/capabilities/jobs) and its enqueues.
+
+| Id | Severity | Meaning | Fix |
+| --- | --- | --- | --- |
+| ELJOB001 | Error | A `[Job]` declares a name or a former name (`Aliases`) that cannot be used: empty, not a constant the build can read, longer than 128 characters, or not made of segments of letters, digits, `_` and `-` that each start with a letter and are separated by dots. | Give the job a name such as `"invoices.sendEmail"`. |
+| ELJOB002 | Error | Two jobs of one compilation share a name or a former name, so a stored job of that name would run with either handler. | Rename one, and list a former name in the `Aliases` of one job only. |
+| ELJOB003 | Error | `[Job]` is on something other than the handler of a command that is a class. | Put `[Job]` on the handler of a command class. |
+| ELJOB004 | Error | A command is enqueued with `IJobs.EnqueueAsync`, but its handler in the same compilation declares no `[Job]`, so no worker could run it. | Add `[Job("name")]` to the handler. |
+| ELJOB005 | Error | A handler declares `[Job]` together with `[Idempotent]` or with an authorization requirement. A job runs as an application call without a user, so the requirement would refuse every run and the idempotency key has no caller. | Remove the other attribute, or give the job a handler of its own. |
+| ELJOB006 | Error | A `[JobKey]` cannot be used: it is on a handler without `[Job]`, its scope is empty, holds `:` or starts with `elarion.`, or its member is not a non-nullable `string`, `Guid`, integral type or enum of the command. | Correct the scope or the member; a key of several values is a computed property of the command. |
+| ELJOB007 | Error | A handler declares `[Job(WhenWaiting = WhenWaiting.Merge)]`, but its command does not implement `IMergeableJob<TSelf>`. | Implement the static `Merge` on the command, or choose another `WhenWaiting`. |
+| ELJOB008 | Error | `[Schedule]` is on a class that is not the handler of a job. A schedule enqueues a job; by itself it runs nothing. | Add `[Job("name")]` to the handler of a command. |
+| ELJOB009 | Error | A `[Schedule]` cannot be used: it has both or neither of `Cron` and `Every`, a cron expression or an interval that cannot be read, a `TimeZone` that is unknown or beside `Every`, an `Enabled` that is neither true nor false, or an interval under ten seconds. | Correct the value. Work that repeats more often than every ten seconds is not a schedule: enqueue the job from the code that causes the work. |
+| ELJOB010 | Error | A `[Schedule]` is on a job whose command cannot be created without a value: it has no accessible constructor without parameters, or a `required` member. A schedule enqueues the same command each time. | Give the command a constructor without parameters and no `required` member, or enqueue the job with its values from code. |
+| ELJOB013 | Error | An enqueue names a queue in `new JobOptions { Queue = … }` as a constant that the job does not declare: list the queue in the `OtherQueues` of its `[Job]`, or name a declared one. A queue held in a variable or computed at run time is checked when the enqueue runs. |
+| ELJOB012 | Error | `IJobs.FindWaitingAsync` or `CancelWaitingAsync` names a waiting job by a key that does not name one: the job is declared with `WhenWaiting.Add`, so many of its jobs may wait under one key; it has no `[JobKey]` on a member of the command; the key is of another type than that member; or the command's handler has no `[Job]`. | Declare `WhenWaiting.Keep`, `Replace` or `Merge` and a `[JobKey]` on a member, pass the value of that member, or cancel the job by the id its enqueue answered. |
+| ELJOB011 | Error | A `[NodeTimer]` cannot be used: its method does not return `Task` or `ValueTask`, takes anything but a `CancellationToken`, is generic or in a generic type, or cannot be called from generated code; its interval, `InitialDelay` or `Enabled` cannot be read; or its class is in no module, so nothing would run it. When the interval is a cron expression, the message points to `[Schedule]`. | Correct the method or the value. Work at set times, or work the application must do once, is a `[Job]` with `[Schedule]`. |
+
+Two composed modules that declare jobs with one name or former name are found when the host starts: it refuses to
+start and names both.
 
 ## ELPIPE — Decorator pipelines
 
@@ -322,6 +338,8 @@ Data-level authorization list-filter generation for `[ResourceFilter<TEntity>]`.
 | ELRES004 | Error | `Elarion.EntityFrameworkCore` | A `[ResourceFilter]` declares no rules, so no authorization predicate can be generated. | Add at least one rule (`OwnerProperty`/`TenantProperty`/`Shared`) to the `[ResourceFilter]`. |
 | ELRES005 | Error | `Elarion.EntityFrameworkCore` | A `[ResourceFilter]` `Shared` rule omits `ResourceTypeName`, which the grants `EXISTS` subquery requires. | Set `ResourceTypeName` on the `[ResourceFilter]` `Shared` rule. |
 | ELTEN001 | Error | `Elarion.EntityFrameworkCore` | A context is annotated with `[GenerateElarionTenantScoping]` but not `[GenerateDbSets]`, so the model-configuration seam that applies the tenant filter is not generated. | Add `[GenerateDbSets]` to the context alongside `[GenerateElarionTenantScoping]`. |
+| ELTEN002 | Error | `Elarion` | `[AcrossTenants]` cannot be used: the handler has no `[Job]`, the handler runs in a transaction (a job across tenants has none to run in, because it runs beside the data of every tenant), or the class is no handler. | Add `[Job("name")]` and `[NoTransaction]` to the handler, or remove `[AcrossTenants]`. |
+| ELTEN003 | Warning | `Elarion` | A class with `[Job]` loops over the tenants with `ITenantLoop.ForEachTenantAsync`. When the job dies in the loop, its next attempt starts again from the first tenant and repeats the work of the tenants it had done. A loop in a service the handler calls is not seen. | Hand the work out with `ITenantJobs.EnqueueInEachAsync`, which gives each tenant a job of its own once. In a job that only reads, or builds one result over all tenants, suppress the warning with a reason. |
 
 ## ELCACHE — Handler caching
 
@@ -462,6 +480,27 @@ Preview-decorator attachment for handlers whose request implements `IPreviewable
 | ELUPL001 | Error | An `[UploadLimits]` on a handler request member is not enforced: the member holds no `UploadedFile` (nor a collection of them), `MaxBytes` is negative, a content type is blank, a file extension is not a dot followed by a name without white space or path separators (`"xlsx"`, `"."`, `".x ls"`), it declares no limit, or the member's getter is not accessible to the generated pipeline. | Declare it on an `UploadedFile`, `UploadedFile?` or collection member with `MaxBytes > 0`, at least one content type or at least one extension such as `".xlsx"`. See [Declaring the limits on the member](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member). |
 | ELUPL002 | Error | An `[UploadLimits]` is on a member of a type that is not the request type of a handler in the assembly (a nested DTO, a method parameter), where no pipeline applies it. | Declare the limits on a member of the handler's request type itself. |
 
+## ELWF — Workflows
+
+The declaration of a workflow (`Elarion.Workflows`, spec 0083). The build checks that keep a replay deterministic follow
+with a later part of the feature.
+
+| Id | Severity | Meaning | Fix |
+| --- | --- | --- | --- |
+| ELWF001 | Error | A `[Workflow]` cannot be used: its name or a former name (`Aliases`) is empty, not a constant or too long, or the class does not implement `IWorkflow<TInput>` once, is abstract or generic, or is outside every `[AppModule]`. The message names the reason. | Fix what the message names. |
+| ELWF002 | Error | Two workflows share a name or a former name, so a stored run of that name would go on with either. | Rename one, and list a former name in the `Aliases` of one workflow only. |
+| ELWF003 | Error | A workflow class has a constructor that takes parameters. A workflow takes no dependencies, so it does I/O only through its steps, which is what lets a replay give the same answers. | Send what it needs as steps (`run.StepAsync`) and take its values from the input. |
+| ELWF004 | Error | A `Signal<T>` of a workflow is not a public or internal `static readonly` field (a property, an instance field, not read-only, or private). | Declare it as `public static readonly Signal<T> Name = new("name");`, so the run and the senders share the one instance the workflow registers. |
+| ELWF005 | Error | A signal's name cannot be used: not a constant argument of its constructor, empty, longer than 100 characters, or against the rules of a job's name. | Give it a constant name that follows the rules the message names. |
+| ELWF006 | Error | Two signals of one workflow share a name, so a signal sent under it would be answered by a wait for either. | Give each signal a name of its own. |
+| ELWF007 | Error | A workflow method reads a value a replay would not get again: the clock (`DateTime.UtcNow`, `TimeProvider.GetUtcNow`, `Stopwatch`), a new `Guid`, or an unseeded `Random`. Checked in `RunAsync`, its lambdas and local functions, and the workflow's own methods it calls. | Use `run.StartedAt`, derive the value from the input or the run id, or make it in a step's handler so its answer is recorded. |
+| ELWF008 | Error | A workflow method awaits something that does not come from its `IWorkflowRun`: `Task.Delay`, a service call, `Task.WhenAll`, a task kept in a variable, `await foreach` or `await using`. Awaiting a run member, an extension method on the run, a local function or a method of the workflow is allowed. | Send the work as a step, wait with `run.DelayAsync`, and await each step where it is called. |
+| ELWF009 | Error | Two steps of a workflow method share a constant name, also on branches that exclude each other. | Give each step a name of its own. |
+| ELWF010 | Error | A step with a constant name is sent inside a loop, directly or through a method that sends it, so the second pass would repeat the name. | Build the name from the loop's variable, such as `$"charge:{item.Id}"`. |
+| ELWF011 | Error | A constant step name is empty, longer than 128 characters, or starts with `@`, which marks the records of waits, delays and undos. | Use a name of 1 to 128 characters that does not start with `@`. |
+| ELWF012 | Error | A step, wait or delay is called inside a `using` statement or the scope of a `using` declaration, the `try` or `catch` block of a `try` with a `finally`, or a `lock`. A run that waits there leaves its method, so the resource is never disposed, the `finally` never runs, the lock is never released. A `try … catch` without `finally` is allowed. | Move the call out, and do the work that needs the resource in a step's handler. |
+| ELWF013 | Error | A step's request, or its undo command, is declared in the workflow's own project and no handler of it is declared there. A request from a referenced assembly is not checked, because a module's handlers live in parts the workflow's project does not reference. | Declare a handler of the request, or move the request to the module's contract assembly. |
+
 ## ELCEV — Client events
 
 Generated client-event topic registration for `IClientEvent` contracts. See
@@ -472,6 +511,7 @@ Generated client-event topic registration for `IClientEvent` contracts. See
 | ELCEV001 | Warning | An `IClientEvent` contract's namespace is not under any `[AppModule]`, so no topic is registered for it. | Move the contract under an `[AppModule]` namespace, or register the topic manually via `AddElarionClientEvents`. |
 | ELCEV002 | Error | Two `IClientEvent` contracts resolve to the same topic name; the colliding topics are withheld. | Rename one contract, or disambiguate with an explicit `[ClientEvent("…")]` name. |
 | ELCEV003 | Warning | The compilation declares `IClientEvent` contracts but does not reference `Elarion.ClientEvents`, so no topics are registered. | Reference `Elarion.ClientEvents` (and map the endpoint from `Elarion.ClientEvents.AspNetCore`), or remove the contracts. |
+| ELCEV004 | Error | An `IClientEvent` contract is both `[PerTenant]` and `[AllowAnyResource]`: a routing key that every tenant can name would cross the tenants. The topic is withheld. | Remove `[AllowAnyResource]` and decide resource subscriptions in the application's `IClientEventSubscriptionAuthorizer`, or drop `[PerTenant]` if the topic's events belong to no tenant. |
 
 ## ELSHEET — Spreadsheet records
 

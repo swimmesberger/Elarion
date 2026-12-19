@@ -626,6 +626,32 @@
         "resource": "timeTracking",
         "verb": "searchTargets"
       }
+    ],
+    "permissionSets": [
+      {
+        "id": "timeTracking:bookTime",
+        "module": "TimeTracking",
+        "name": "bookTime",
+        "label": "Book time",
+        "description": "Book time against the application\u0027s targets and see your entries.",
+        "permissions": [
+          "timeTracking.book",
+          "timeTracking.listEntries",
+          "timeTracking.listTasks",
+          "timeTracking.searchTargets"
+        ]
+      },
+      {
+        "id": "timeTracking:planTasks",
+        "module": "TimeTracking",
+        "name": "planTasks",
+        "label": "Plan tasks",
+        "description": "Add the tasks time is booked on.",
+        "permissions": [
+          "timeTracking.addTask",
+          "timeTracking.listTasks"
+        ]
+      }
     ]
   }
 }

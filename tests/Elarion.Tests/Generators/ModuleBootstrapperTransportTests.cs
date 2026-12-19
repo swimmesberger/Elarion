@@ -1515,6 +1515,34 @@ public sealed class ModuleBootstrapperTransportTests {
     }
 
     [Fact]
+    public void Spec0082_FR001_Bootstrapper_ComposesThePackagedJobsModule_OnTheWireConnectionsAndMcp() {
+        // Spec 0082, FR-001: referencing Elarion.Jobs composes its module; its operations are on the wire, on
+        // connections and MCP tools, never agent tools (plan, choice 3).
+        var jobs = SharedMetadataReferences.FromFile(typeof(Elarion.Jobs.Operations.JobsModule).Assembly.Location);
+
+        var generated = RunGenerator(Host("Jobs"), [jobs], out var compilationWithGenerated).ReplaceLineEndings("\n");
+        const string ns = "global::Elarion.Abstractions.HandlerTransports";
+
+        foreach (var operation in new[] {
+                     "jobs.list", "jobs.get", "jobs.retry", "jobs.cancel", "jobs.retryMany", "jobs.cancelMany",
+                     "jobs.schedules.list", "jobs.schedules.pause", "jobs.schedules.resume", "jobs.schedules.runNow"
+                 })
+            generated.Should().Contain($"(\"{operation}\", {ns}.Rpc | {ns}.Mcp | {ns}.Connection,");
+        generated.Should().Contain("MethodName = \"jobs.retryMany\"", "an MCP tool, described by the handler")
+            .And.Contain("Permissions = new string[] { \"jobs.retryMany\" }");
+        // FR-004: the host switches the module off as one unit; the job store, a package default, is not gated.
+        var compose = Slice(generated, "internal static void Compose(");
+        compose.Should().Contain(
+            "if (IsModuleEnabled(configuration, \"Jobs\"))\n            global::Elarion.Jobs.Operations.JobsModuleElarionModuleServices.ConfigureDefaultServices(services);");
+        compose.Should().Contain("        global::Elarion.Jobs.JobsPackageDefaults.Register(elarion);");
+        generated.Should().Contain("if (IsModuleEnabled(configuration, \"Jobs\"))\n            AddJobsHandlers(dispatcher);")
+            .And.Contain("if (IsModuleEnabled(configuration, \"Jobs\"))\n            methods.AddRange(GetJobsMcpMetadata());");
+        compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .Should().BeEmpty();
+    }
+
+    [Fact]
     public void Bootstrapper_ConsumesReferencedAssemblyManifest() {
         var manifestReference = CompileToImage(ManifestOnlySource(), "Sample.ManifestOnly");
 

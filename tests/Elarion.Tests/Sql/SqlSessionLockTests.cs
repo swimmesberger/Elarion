@@ -151,7 +151,7 @@ public abstract class SqlSessionLockTests {
         SkipUnlessAvailable();
 
         await CommitAsync(async (session, ct) => {
-            var reserved = async () => await session.AdvisoryLockAsync("elarion.scheduler.job", "nightly", ct);
+            var reserved = async () => await session.AdvisoryLockAsync("elarion.devices.pairing", "device-7", ct);
             var ambiguous = async () => await session.TryAdvisoryLockAsync("a:b", "1", ct);
             var emptySet = async () => await session.AdvisoryLockAllAsync("elarion.mine", [], ct);
             await reserved.Should().ThrowAsync<ArgumentException>();

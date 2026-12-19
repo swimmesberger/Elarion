@@ -13,8 +13,8 @@ public static class SettingsConfigurationBuilderExtensions {
     /// <summary>
     /// Adds the settings resolver's global effective values to the host's <c>IConfiguration</c> as a live-reloading
     /// <i>projection</i> (secrets are never projected), so
-    /// <c>IConfiguration</c>/<c>IOptionsMonitor&lt;T&gt;</c> consumers (and the scheduler's <c>${...}</c>
-    /// variable substitution) observe runtime changes. Ensures the settings foundation is registered (the
+    /// <c>IConfiguration</c>/<c>IOptionsMonitor&lt;T&gt;</c> consumers (and the <c>${...}</c> placeholders of
+    /// schedules and node timers) observe runtime changes. Ensures the settings foundation is registered (the
     /// in-process backend by default); call <c>AddElarionSqlSettings</c> (Elarion.Settings.Sql) as well to use the
     /// database backend. Only the <see cref="SettingsScope.Global"/> scope is surfaced — per-user settings are
     /// not app-wide configuration; read those through <see cref="ISettingsManager"/>. Register this provider
@@ -25,7 +25,7 @@ public static class SettingsConfigurationBuilderExtensions {
     /// The <see cref="SettingsConfigurationRefresher"/> performs its initial load in its
     /// <c>StartAsync</c>, so it completes before subsequently-registered hosted services start. Call this
     /// method <b>before</b> registering any hosted service that reads settings-backed <c>${...}</c>
-    /// configuration at start (for example the scheduler via <c>AddElarionScheduler</c>), so those services
+    /// configuration at start (for example the node timers or the job worker), so those services
     /// observe the stored values rather than empty defaults.
     /// </para>
     /// </summary>

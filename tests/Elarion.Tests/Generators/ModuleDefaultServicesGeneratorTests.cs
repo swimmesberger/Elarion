@@ -23,7 +23,7 @@ public sealed class ModuleDefaultServicesGeneratorTests {
         generated.Should().Contain(
             "public static global::Microsoft.Extensions.DependencyInjection.IServiceCollection ConfigureDefaultServices(");
         foreach (var hook in new[] {
-                     "AddHandlers", "AddServices", "AddValidators", "AddScheduledJobs", "AddEventConsumers",
+                     "AddHandlers", "AddServices", "AddValidators", "AddEventConsumers", "AddNodeTimers",
                      "AddModuleApi"
                  }) {
             generated.Should().Contain($"        {hook}(services);");

@@ -118,7 +118,10 @@ public sealed partial class HandlerRegistrationGenerator {
         ErrorUnionInfo? ErrorUnion = null,
         // The handler reads a module the application may not compose ([OptionalSource], ADR-0171): the optional-source
         // gate turns it off while one of them is not composed. The decorator reads the names off the handler type.
-        bool HasOptionalSources = false
+        bool HasOptionalSources = false,
+        // The handler's [Job] (ADR-0221): a descriptor in its module's registration and, when it runs in a transaction,
+        // the completion stage; null for every other handler.
+        JobInfo? Job = null
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.
@@ -131,9 +134,11 @@ public sealed partial class HandlerRegistrationGenerator {
     // Audit attachment (ADR-0045): Action is the compile-resolved wire name ("{module}.{operation}" — an
     // explicit [Handler("…")] name verbatim, else inferred exactly like the RPC map so audit records and the
     // schema agree); Module is the owning module's name (null when unscoped).
+    // RequiresTrail is false for [Auditable(RequiresTrail = false)]: its capability use is recorded as optional.
     internal sealed record AuditInfo(
         string Action,
-        string? Module
+        string? Module,
+        bool RequiresTrail = true
     );
 
     // Owner is the Consumer-scope owner discriminator (the consuming handler's identity) baked into the generated

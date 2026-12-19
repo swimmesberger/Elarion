@@ -31,6 +31,13 @@ public sealed class ElarionTestScope : IAsyncDisposable {
     /// <summary>The scope's services: the SQL session in the transaction, the handlers, the current user.</summary>
     public IServiceProvider Services => _scope.ServiceProvider;
 
+    /// <summary>
+    /// The jobs the scope's session sees: those its transaction enqueued, which roll back with it, and those that
+    /// committed (spec 0068, FR-049). Only listed: a worker would not see the scope's uncommitted rows, so running them is
+    /// <see cref="ElarionTestFixture.Jobs"/>'s, after the test committed.
+    /// </summary>
+    public ElarionTestScopeJobs Jobs => new(Services);
+
     /// <summary>Resolves a required service from <see cref="Services"/>.</summary>
     /// <typeparam name="T">The service type.</typeparam>
     public T GetRequiredService<T>() where T : notnull {

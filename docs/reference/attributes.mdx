@@ -389,34 +389,123 @@ See [HTTP endpoints](/docs/capabilities/transports/http-endpoints).
 
 See [Modules](/docs/concepts/modules#declaring-the-hooks-outside-the-module-moduleendpoints) and [ADR-0040](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0040-host-declared-module-endpoints.md).
 
-## Scheduling
+## Durable jobs
 
-### `[ScheduledJob]`
+[Work that runs later](/docs/concepts/background-work) says when to use a job, a schedule, a node timer, after-commit
+work or an integration event.
 
-- **Package:** `Elarion.Abstractions` · **Applies to:** method | class
-- **Triggers:** marks a method as a compile-time scheduled job or a class as a runtime-schedulable job type. Methods must declare exactly one of `FixedRate`, `FixedDelay`, or `Cron`; runtime-schedulable classes may declare at most one. String values accept `${Config:Key}` and `${Config:Key:-default}` placeholders re-resolved per occurrence.
+### `[Job]`
+
+- **Package:** `Elarion.Abstractions` (Jobs) · **Applies to:** class (single, not inherited)
+- **Triggers:** makes the command of this handler a durable job: `IJobs.EnqueueAsync` stores the command in the
+  caller's unit of work, and a worker of any node runs it later through the handler's whole pipeline. The handler
+  needs neither `[Handler]` nor a route, and may have both. Running the job needs the package `Elarion.Jobs` and a SQL
+  database in the host.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `name` | `string` (ctor) → `Name` | required | Stable unique job name used in logs, telemetry, and runtime scheduling. |
-| `FixedRate` | `string?` (init) | `null` | Grid-aligned interval between due times regardless of run duration. Accepts `TimeSpan` text or suffixes (`50ms`, `30s`, `15m`, `6h`, `1d`). |
-| `FixedDelay` | `string?` (init) | `null` | Delay between completion of one run and start of the next (polling-loop style). Same duration format; misfire policy does not apply. |
-| `Cron` | `string?` (init) | `null` | Cron expression with 5 (minute-level) or 6 (second-level) fields, evaluated in `TimeZone`. `"-"` disables the schedule. |
-| `TimeZone` | `string?` (init) | `null` (UTC) | Time-zone id used to evaluate `Cron`; passed to `TimeZoneInfo.FindSystemTimeZoneById` after placeholder resolution (prefer IANA ids). |
-| `InitialDelay` | `string?` (init) | `null` | Optional delay before the first execution (same format as `FixedRate`). Not valid with `Cron`. |
-| `RunOnStart` | `bool` (init) | `true` | Whether interval jobs run once immediately at host start. Not valid with `Cron`. |
-| `Group` | `string?` (init) | `null` | Optional key serializing jobs that must not run concurrently; jobs sharing a non-empty group share a serialization gate. |
-| `Overlap` | `ScheduledJobOverlap` (init) | `Skip` | How occurrences behave when another is already active. |
-| `MisfirePolicy` | `ScheduledJobMisfirePolicy` (init) | `FireOnce` | How fixed-rate/cron schedules handle missed in-process occurrences. |
-| `MaxConcurrentRuns` | `int` (init) | `0` | Max concurrently executing occurrences when `Overlap = AllowConcurrent`. `0` means no job-local cap (global scheduler limit still applies); negative is rejected by the generator. |
-| `Enabled` | `string?` (init) | `null` (always enabled) | `"true"`, `"false"`, or a placeholder, evaluated per occurrence. An unconfigured placeholder without inline default means enabled; an unparseable value means disabled. |
-| `Placement` | `JobPlacement` (init) | `Cluster` | Multi-node execution: `Cluster` = exactly one node per occurrence when a cross-instance coordinator is registered; `EveryNode` = every node runs every occurrence (for jobs maintaining process-local in-memory state). Identical on a single node. |
+| `name` | `string` (ctor) → `Name` | required | The job's stable name, which the store keeps with every job: segments of letters, digits, `_` and `-`, each starting with a letter, separated by dots; at most 128 characters. |
+| `Aliases` | `string[]` (init) | none | The names the job had before. A job stored under one of them runs with this handler. |
+| `Queue` | `string` (init) | `"default"` | The queue the job waits in; its limits and its priority are configuration (`Elarion:Jobs:Queues`). |
+| `OtherQueues` | `string[]` (init) | none | Further queues a job of this handler may wait in; an enqueue names one in `JobOptions.Queue`. A name that is not a valid queue name reports `ELJOB001`. |
+| `Retry` | `string?` (init) | `null` | The name of a `[ResiliencePolicy]` whose attempts, delays and timeout the retries follow. Without one: ten attempts, ten seconds apart at first, doubling up to an hour, randomized. |
+| `WhenWaiting` | `WhenWaiting` (init) | `Add` | What an enqueue does when a job of the same tenant, name and key already waits. |
+| `OnInterrupted` | `OnInterrupted` (init) | `Retry` | What happens to a run that a dead process or a shutdown cut off. |
 
-**`ScheduledJobOverlap`:** `Skip`, `Queue`, `AllowConcurrent`.
+**`WhenWaiting`:** `Add`, `Keep`, `Replace`, `Merge` (the command implements `IMergeableJob<TSelf>`).
 
-**`ScheduledJobMisfirePolicy`:** `FireOnce` (one overdue, skip intermediate), `Skip`, `CatchUp`.
+**`OnInterrupted`:** `Retry` (the job waits again, and ends as interrupted after its process died three times), `Fail`
+(the job ends as interrupted and runs again only through `IJobs.RetryAsync`).
 
-See [Scheduling](/docs/capabilities/scheduling), [Schedules](/docs/capabilities/scheduling/schedules), and [Overlap and misfire](/docs/capabilities/scheduling/overlap-and-misfire).
+- Not together with `[Idempotent]` or an authorization requirement (`ELJOB005`). Diagnostics: `ELJOB001` to `ELJOB007`.
+
+See [Durable jobs](/docs/capabilities/jobs).
+
+### `[JobKey]`
+
+- **Package:** `Elarion.Abstractions` (Jobs) · **Applies to:** class (single, not inherited)
+- **Triggers:** names what a job works on: `[JobKey(scope, member)]`. No two running jobs share a key, on any node and
+  across every job that names the same scope; a job whose key is taken waits until the running one ended. The key also
+  takes part in `WhenWaiting`, which compares it per tenant.
+  - **scope** (`string`): what is worked on; not empty, without `:`, not starting with `elarion.`.
+  - **member** (`string?`): the command's member whose value is the key, written with `nameof`; none for one constant
+    key. A `string`, `Guid`, integral type or enum, not nullable.
+- Only on a `[Job]` handler; anything else is `ELJOB006`.
+
+See [One job per key](/docs/capabilities/jobs#one-job-per-key).
+
+### `[Schedule]`
+
+- **Package:** `Elarion.Abstractions` (Jobs) · **Applies to:** class (single, not inherited)
+- **Triggers:** starts the job of this handler by the clock, once for the whole application, however many nodes run.
+  When a time comes, the job's command is enqueued, created without a value. A run survives a crash as every job does,
+  and the times missed while no node ran lead to one run. For work that every process repeats for itself, use
+  [`[NodeTimer]`](#nodetimer).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `Cron` | `string?` (init) | `null` | A cron expression of five or six fields. Either `Cron` or `Every`. |
+| `TimeZone` | `string?` (init) | UTC | The time zone the cron expression is read in, such as `"Europe/Vienna"`. Only with `Cron`. |
+| `Every` | `string?` (init) | `null` | An interval of at least ten seconds, such as `"15m"`, counted from the time the schedule last enqueued the job. |
+| `Enabled` | `string?` (init) | `"true"` | Whether the schedule enqueues. A time that passes while it is off is not caught up. |
+
+- Every value takes a configuration placeholder, such as `"${Reports:Cron}"`. A changed value applies without a
+  restart, and the host refuses to start with a value the build would have rejected.
+- A scheduled job without a `[JobKey]` gets its own name as key, so no two of its runs overlap.
+- A local time that a clock change skips runs at the end of the gap, unless the expression runs every hour; one that
+  the clock repeats runs once.
+- Only on a `[Job]` handler (`ELJOB008`) whose command can be created without a value (`ELJOB010`); a value that cannot
+  be used is `ELJOB009`.
+
+### `[AcrossTenants]`
+
+- **Package:** `Elarion.Abstractions` (MultiTenancy) · **Applies to:** class (single, not inherited)
+- **Triggers:** makes the job of this handler work of the whole application: it runs once and in no tenant, whatever
+  tenant enqueued it. Under a store per tenant the job and its schedule are kept in the tenant catalog, and the
+  handler's SQL session is the catalog; a tenant's data is reached through `ITenantLoop`. No parameters.
+- Only beside `[Job]`, on a handler that declares `[NoTransaction]`; anything else is `ELTEN002`.
+- Under a store per tenant an enqueue of such a job inside a tenant's open unit of work throws.
+- See [Jobs across tenants](/docs/capabilities/jobs#jobs-across-tenants).
+
+## Scheduling
+
+A node timer runs in every process; work of the application is a [`[Schedule]`](#schedule).
+[Work that runs later](/docs/concepts/background-work) compares them.
+
+### `[NodeTimer]`
+
+- **Package:** `Elarion.Abstractions` (Scheduling) · **Applies to:** method (single, not inherited)
+- **Triggers:** repeats this method in memory on every node: with three nodes it runs three times. It runs when the
+  host starts, or after `InitialDelay`, and again when the interval has passed since the end of the run before. Nothing
+  is stored, a run that a crash cuts off is lost, and the host needs no database. For work the application must do
+  once, use `[Job]` with [`[Schedule]`](#schedule).
+- The method returns `Task` or `ValueTask`, takes nothing or a `CancellationToken`, and is not generic. Its class is in
+  a module; the module registers it as a scoped service, and a static method needs no instance.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `interval` | `string` (ctor) → `Interval` | required | The time between the end of a run and the next one: a time span (`"00:05:00"`) or a number with `ms`, `s`, `m`, `h` or `d` (`"5m"`). No cron expression and no time zone. |
+| `InitialDelay` | `string?` (init) | none | How long after the start the first run waits. |
+| `Enabled` | `string?` (init) | `"true"` | Whether the timer runs. A timer switched on again runs as soon as its interval has passed since its last run. |
+
+- Every value takes a configuration placeholder, such as `"${Prices:Refresh:-5m}"`. A changed value ends the current
+  wait, and the host refuses to start with a value that cannot be used.
+- A run has a scope of its own and is an application call, as its module's code. A run that throws is logged, and the
+  next run comes after the interval.
+- Each run is a span and a failed run is counted, under the source and meter `Elarion.NodeTimers`.
+- Diagnostic: `ELJOB011`.
+
+### `[ScheduledJob]` (removed)
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** method
+- The attribute is obsolete and fails the build wherever it is used; the type stays for one release, so that the
+  error can name its replacements. The in-memory scheduler behind it is removed.
+- Work the application does once, whatever the number of nodes, is a [`[Job]`](#job) with [`[Schedule]`](#schedule).
+  Work each process does for itself is a [`[NodeTimer]`](#nodetimer). The changelog has the table of every former
+  setting and what replaces it.
+
+See [Schedules and node timers](/docs/capabilities/schedules-and-timers) and
+[Work that runs later](/docs/concepts/background-work).
 
 ## Events
 
@@ -504,11 +593,11 @@ See [Caching](/docs/capabilities/caching).
 ### `[ResiliencePolicy]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** marks a static partial type as a source-generated resilience policy (a named execution behavior applied to handlers and scheduled jobs). Retry options create additional attempts after a handled exception; `Timeout` limits each individual attempt (not a total deadline across retries).
+- **Triggers:** marks a static partial type as a source-generated resilience policy (a named execution behavior applied to handlers, and to durable jobs as their retry policy). Retry options create additional attempts after a handled exception; `Timeout` limits each individual attempt (not a total deadline across retries).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `name` | `string` (ctor) → `Name` | required | Stable policy name used by `[Resilient]` and `ScheduledJobOptions.ResiliencePolicy`. |
+| `name` | `string` (ctor) → `Name` | required | Stable policy name used by `[Resilient]` and by `[Job(Retry = …)]`. |
 | `MaxRetryAttempts` | `int` (init) | `3` | Maximum retry attempts after the original attempt (`0` = no retries; `3` = up to four total). Supplying this or another retry property enables retry generation. |
 | `Delay` | `string` (init) | `"2s"` | Base delay before a retry, e.g. `200ms`, `2s`, `5m`, or `TimeSpan` text. May be changed by `Backoff`, capped by `MaxDelay`, randomized by `UseJitter`. |
 | `Backoff` | `ResilienceBackoffType` (init) | `Constant` | How retry delays grow between attempts. |
@@ -520,8 +609,8 @@ See [Caching](/docs/capabilities/caching).
 
 ### `[Resilient]`
 
-- **Package:** `Elarion.Abstractions` · **Applies to:** class | method
-- **Triggers:** applies a named resilience policy to a generated handler or scheduled-job invocation. On handlers and compile-time jobs the policy executes inline around the current invocation; runtime scheduled jobs can alternatively use `ScheduledJobOptions` for scheduler-deferred retry.
+- **Package:** `Elarion.Abstractions` · **Applies to:** class
+- **Triggers:** applies a named resilience policy to a generated handler invocation. The policy executes inline around the current invocation. A durable job names its policy with `[Job(Retry = …)]` instead, and its retries are later runs of the stored job.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -529,7 +618,7 @@ See [Caching](/docs/capabilities/caching).
 
 <Callout type="warn">
   **Runtime:** the resilience runner was extracted out of Elarion core ([ADR-0017](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0017-dependency-light-core.md)). `[Resilient]`
-  handlers and scheduler-deferred retries now **require** the `Elarion.Resilience` package: referencing it is enough,
+  handlers **require** the `Elarion.Resilience` package: referencing it is enough,
   because `builder.AddElarion(…)` registers the Microsoft/Polly-backed `IResiliencePipelineRunner` and the generated
   policies when a composed handler is `[Resilient]`. Without it the host refuses to start.
 </Callout>
@@ -729,6 +818,7 @@ See [Coordination](/docs/capabilities/coordination#a-command-that-names-what-exc
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `Enabled` | `bool` (init) | `true` | Set `false` to opt a handler out under `[ElarionAuditDefaults]`. |
+| `RequiresTrail` | `bool` (init) | `true` | Set `false` for a handler that is audited where the host keeps a trail and runs unrecorded where it keeps none; no host is refused at start for it. For the operations of a module that a package ships. |
 | `Resource` | `string?` (init) | the operation's resource | Fallback resource **type** only (the record's `ResourceType`) — used when the handler does not call `IAuditScope.SetResource`. Without it the type is the operation's resource, the prefix of its name up to the last dot (`invoices.create` → `invoices`). It never sets the resource *id*: `IAuditScope.SetResourceId(id)` adds the id under this type, `SetResource(type, id)` supplies both and its type wins. |
 
 See [Audit trail](/docs/concepts/auditing).
@@ -1267,7 +1357,7 @@ The build properties `ElarionGeneration` and `ElarionBootstrapper` change the ru
 [Configuration › Build properties](/docs/reference/configuration#build-properties).
 
 What used to need a trigger is generated in every assembly that references Elarion: the per-module handler, service,
-scheduled-job, event-consumer, actor, authorization-policy and client-event registrations, the resilience policies,
+node-timer, event-consumer, actor, authorization-policy and client-event registrations, the resilience policies,
 and these registries:
 
 - **The permission catalog.** The `PermissionCatalogGenerator` harvests every `[RequirePermission]`/`[RequireRole]`/`[DeclarePermission]` (on a class or record) in the assembly into a runtime `IPermissionCatalog` (a K8s-style resource + verb catalog, with `Verbs`, in `Elarion.Abstractions.Authorization`), so admin UIs, role editors, and audits read straight from the handler attributes with no second source of truth to drift. Diagnostics `ELPERM001` (handler with requirements outside any `[AppModule]`) / `ELPERM002` (two permissions colliding on the same typed accessor). See [Authorization](/docs/concepts/authorization).
@@ -1296,6 +1386,18 @@ public sealed record QuoteChanged : IClientEvent { /* … */ }
 ```
 
 See [Client events](/docs/capabilities/events/client-events).
+
+### `[PerTenant]`
+
+- **Package:** `Elarion.Abstractions` (ClientEvents) · **Applies to:** class (single, not inherited)
+- **Triggers:** cuts this `IClientEvent` contract's topic per tenant: a subscriber observes `ClientEventScope.Tenant(id)` for the tenant of the request that opens its stream, or `ClientEventScope.NoTenant` outside every tenant and in a host without multi-tenancy, never `Global`. A publish to `Global` on such a topic throws, as does `Tenant`/`NoTenant` on a topic without it. Cannot be combined with `[AllowAnyResource]` (`ELCEV004`). The options form is `PerTenant()`.
+
+```csharp
+[PerTenant, RequirePermission("invoices", Verbs.Read)]
+public sealed record InvoiceChanged : IClientEvent { /* … */ }
+```
+
+See [Client events](/docs/capabilities/events/client-events#per-tenant-topics).
 
 ### `[SubscriptionObserver<TObserver>]`
 

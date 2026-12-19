@@ -422,6 +422,35 @@ public sealed class JsonContextCoverageAnalyzerTests {
             && d.GetMessage().Contains("[JsonExtensionData]"));
     }
 
+    [Fact]
+    public async Task Spec0068_FR001_AJobsCommand_IsChecked_AsItIsStored_EvenOnNoTransport() {
+        // A job's command is stored as JSON (ADR-0221): a shape the generator does not describe needs a context, though
+        // the handler is on no transport; its response is not stored, so it is not checked.
+        var diagnostics = await AnalyzeAsync(Usings +
+            """
+            namespace Sample {
+                [AppModule("Sample")]
+                public static class SampleModule;
+
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Deploy(int Id) : ICommand;
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Outcome(int Id);
+
+                [Elarion.Abstractions.Jobs.Job("stacks.deploy")]
+                public sealed class DeployHandler : IHandler<Deploy, Result<Outcome>> {
+                    public ValueTask<Result<Outcome>> HandleAsync(Deploy request, CancellationToken ct) => default;
+                }
+
+                public sealed record Other(int Id);
+
+                [JsonSerializable(typeof(Other))]
+                public sealed partial class SampleJsonContext : JsonSerializerContext;
+            }
+            """);
+
+        diagnostics.Where(d => d.Id == "ELRPC016").Should().ContainSingle()
+            .Which.GetMessage().Should().Contain("request type 'Deploy'");
+    }
+
     private static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(
         string source, params MetadataReference[] references) {
         var compilation = CSharpCompilation.Create(

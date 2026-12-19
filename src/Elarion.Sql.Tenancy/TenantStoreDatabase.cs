@@ -1,24 +1,59 @@
 using System.Data.Common;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Migrations;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Sql.Tenancy;
 
 /// <summary>
 /// A scope that works on one tenant's store whatever its state: the migration plan and provisioning, which run on a store
-/// before it is active and before it is current. Scoped; only <see cref="TenantScopedServices"/> enters it.
+/// before it is active and before it is current; or a scope on the application's own store, the catalog, in no tenant
+/// (<see cref="IStoreLoop.OwnStore"/>, spec 0070). Scoped; only <see cref="TenantScopedServices"/> and
+/// <see cref="CatalogScopes"/> enter it.
 /// </summary>
 internal sealed class TenantStoreAccess {
     public string? TenantId { get; private set; }
     public string? Location { get; private set; }
 
+    /// <summary>Whether the scope's <see cref="ISqlDatabase"/> is the catalog.</summary>
+    public bool Catalog { get; private set; }
+
     public void Enter(string tenantId, string location) {
-        if (TenantId is not null && TenantId != tenantId)
+        if (Catalog || (TenantId is not null && TenantId != tenantId))
             throw new TenantScopeViolationException(
-                $"The scope maintains tenant '{TenantId}''s store; it cannot maintain '{tenantId}''s as well.");
+                $"The scope maintains {(Catalog ? "the catalog" : $"tenant '{TenantId}''s store")}; it cannot maintain "
+                + $"'{tenantId}''s as well.");
 
         TenantId = tenantId;
         Location = location;
+    }
+
+    public void EnterCatalog() {
+        if (TenantId is not null)
+            throw new TenantScopeViolationException(
+                $"The scope maintains tenant '{TenantId}''s store; it cannot work on the catalog as well.");
+
+        Catalog = true;
+    }
+}
+
+/// <summary>
+/// The scopes of the application's own store under a store per tenant (spec 0070): each scope's
+/// <see cref="ISqlDatabase"/>, and so its SQL session and unit of work, is the catalog, and the scope is in no tenant
+/// unless its work enters one. What <see cref="IStoreLoop.OwnStore"/> hands out.
+/// </summary>
+internal sealed class CatalogScopes(IServiceProvider root) : IServiceScopeFactory {
+    /// <inheritdoc />
+    public IServiceScope CreateScope() {
+        var scope = root.CreateAsyncScope();
+        try {
+            scope.ServiceProvider.GetRequiredService<TenantStoreAccess>().EnterCatalog();
+            return scope;
+        }
+        catch {
+            scope.Dispose();
+            throw;
+        }
     }
 }
 
@@ -42,7 +77,8 @@ internal sealed class TenantPlan(MigrationRunnerFactory factory) {
 }
 
 /// <summary>
-/// The <see cref="ISqlDatabase"/> of a store per tenant (ADR-0160): the scope's tenant's store, and nothing without one.
+/// The <see cref="ISqlDatabase"/> of a store per tenant (ADR-0160): the scope's tenant's store, and nothing without one;
+/// in a scope of <see cref="CatalogScopes"/>, the catalog.
 /// Scoped. It refuses a scope with no tenant, a system scope, a tenant the catalog does not know, a tenant that is not
 /// active and a tenant whose store is behind this node's plan, each with a
 /// <see cref="TenantStoreUnavailableException"/>; there is no fallback database. Once a scope has used a tenant's store,
@@ -55,6 +91,7 @@ internal sealed class TenantStoreDatabase(
     TenantDirectory directory,
     TenantDataSources dataSources,
     TenantPlan plan,
+    ISqlCatalogDatabase catalog,
     ISqlSessionRoles? roles = null) : ISqlDatabase, ISqlDatabaseRoles, IDisposable {
     private string? _tenantId;
     private TenantDataSources.Lease? _lease;
@@ -65,6 +102,9 @@ internal sealed class TenantStoreDatabase(
     /// <inheritdoc />
     public DbDataSource GetDataSource() {
         if (access.TenantId is { } maintained) return Pin(maintained, access.Location!);
+
+        // The application's own store: a scope of CatalogScopes, which a tenant it enters later does not move.
+        if (access.Catalog) return catalog.GetDataSource();
 
         if (tenant.IsSystemScope)
             throw new TenantStoreUnavailableException(tenant.TenantId, TenantStoreRefusal.SystemScope,

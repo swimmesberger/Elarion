@@ -101,20 +101,38 @@ public interface ITenantStores {
 }
 
 /// <summary>
-/// Work across tenants (ADR-0160): there is no SQL across stores, so a job enters each tenant in turn. Each tenant gets a
-/// scope of its own, inside that tenant, so its <c>ISqlSession</c> is that tenant's store and its unit of work commits
+/// Work across tenants (ADR-0160): there is no SQL across stores, so the work enters each tenant in turn. Each tenant gets
+/// a scope of its own, inside that tenant, so its <c>ISqlSession</c> is that tenant's store and its unit of work commits
 /// there; a few tenants run at a time, and every tenant gets a result, whether its work completed or failed.
 /// </summary>
+/// <remarks>
+/// In a job the loop belongs to a job across tenants (<c>[Job]</c> with <c>[AcrossTenants]</c>) that only reads, or that
+/// builds one result over all tenants; inside a job of a tenant it throws, since that job already runs in every tenant.
+/// A job that dies in the loop starts again from the first tenant, so a job that changes each tenant's data hands the
+/// work out with <see cref="ITenantJobs.EnqueueInEachAsync{TCommand}"/> instead, and the build warns about a loop in a
+/// job (<c>ELTEN003</c>).
+/// </remarks>
 /// <example>
 /// <code>
-/// public sealed class RebuildDigests(ITenantLoop tenants) {
-///     [ScheduledJob("digests.rebuild", Cron = "0 3 * * *")]
-///     public async Task RunAsync(CancellationToken ct) {
+/// [Job("usage.monthlyReport")]
+/// [Schedule(Cron = "0 4 1 * *")]
+/// [AcrossTenants]                                           // once, in no tenant, where the loop works
+/// [NoTransaction]
+/// [SuppressMessage("Elarion.Generators", "ELTEN003", Justification = "It only reads, and builds one report.")]
+/// public sealed class BuildUsageReport(ITenantLoop tenants, IUsageReports reports)
+///     : IHandler&lt;BuildUsageReport.Command&gt; {
+///     public sealed record Command : ICommand;
+///
+///     public async ValueTask&lt;Result&gt; HandleAsync(Command command, CancellationToken ct) {
+///         var invoices = new ConcurrentDictionary&lt;string, long&gt;();
 ///         var results = await tenants.ForEachTenantAsync(async (services, token) =&gt; {
-///             var session = services.GetRequiredService&lt;ISqlSession&gt;();
-///             await session.ExecuteAsync($"DELETE FROM digests WHERE built_at &lt; now() - interval '7 days'", token);
+///             var tenant = services.GetRequiredService&lt;ITenantContext&gt;().TenantId!;
+///             invoices[tenant] = await services.GetRequiredService&lt;ISqlSession&gt;()
+///                 .QueryValueAsync&lt;long&gt;($"SELECT count(*) FROM invoices", token);
 ///         }, cancellationToken: ct);
 ///         // results: one per active tenant, with the exception of each that failed
+///         await reports.SaveAsync(invoices, results, ct);
+///         return Result.Success();
 ///     }
 /// }
 /// </code>

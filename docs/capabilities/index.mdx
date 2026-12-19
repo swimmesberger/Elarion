@@ -66,8 +66,12 @@ wire the runtime in your host.
 ## Work, messaging & realtime
 
 <Cards>
-  <Card title="Scheduling" href="/docs/capabilities/scheduling">
-    Source-generated recurring and one-off jobs, with optional cross-node occurrence claims.
+  <Card title="Durable jobs" href="/docs/capabilities/jobs">
+    A command handler that runs later and does not get lost: enqueued in the caller's transaction, retried, and
+    taken over when a node dies.
+  </Card>
+  <Card title="Schedules and node timers" href="/docs/capabilities/schedules-and-timers">
+    Start a durable job by the clock, once across all nodes, or repeat a method in memory on every node.
   </Card>
   <Card title="Domain & integration events" href="/docs/capabilities/events">
     In-process domain events and after-commit integration events, with a durable transactional outbox.

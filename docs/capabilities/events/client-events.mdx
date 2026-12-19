@@ -79,13 +79,17 @@ public sealed record InvoiceChanged : IClientEvent {
 
 The generated `Add{Module}ClientEvents` is wired into the module's `ConfigureDefaultServices`, so a
 disabled module's topics simply don't exist. A contract outside every module warns (`ELCEV001`), colliding
-topic names are a compile error (`ELCEV002`), and contracts without an `Elarion.ClientEvents` reference
-warn (`ELCEV003`). The manual path remains for hosts without the bootstrapper or for custom vocabularies:
+topic names are a compile error (`ELCEV002`), contracts without an `Elarion.ClientEvents` reference
+warn (`ELCEV003`), and a per-tenant contract that allows any resource is a compile error (`ELCEV004`). The manual path remains for hosts without the bootstrapper or for custom vocabularies:
 
 ```csharp
 builder.Services.AddElarionClientEvents(events => events
     .AddTopic<InvoiceChanged>("invoicing.invoiceChanged", t => t.RequirePermission("invoices", Verbs.Read)));
 ```
+
+A generated registration names the module that owns its topics (`events.ForModule("Invoicing")`), so the module's
+exported schema and UI package carry exactly its topics, whatever they are called. A topic registered by hand without
+`ForModule` belongs to no module and appears only in the application's whole schema.
 
 Either way, nothing reaches the wire without a declaration — opt-in by enumeration. Publishing an
 unregistered type fails loud; subscribing an unknown topic reads as 404, and a denied topic is
@@ -110,8 +114,51 @@ internal sealed class InvoicingClientProjections(IClientEventPublisher clientEve
 
 The scope is the audience of this publish: `ClientEventScope.Global` (every subscriber of the topic),
 `ClientEventScope.User(id)` (one user), or `ClientEventScope.Resource(key)` (an application-defined group).
-Delivery fans out through bounded per-subscriber buffers that drop oldest on overflow — a slow client loses
-old hints, never stalls delivery to others.
+A [per-tenant topic](#per-tenant-topics) takes `ClientEventScope.Tenant(id)` and `ClientEventScope.NoTenant`
+in place of `Global`. Delivery fans out through bounded per-subscriber buffers that drop oldest on overflow — a
+slow client loses old hints, never stalls delivery to others.
+
+### Per-tenant topics
+
+When the tenants of a host share the application, `Global` reaches every tenant: an event that says "invoice 42
+changed" tells every tenant that the invoice exists. A topic whose events belong to a tenant is declared
+`[PerTenant]`:
+
+```csharp
+[PerTenant, RequirePermission("invoices", Verbs.Read)]
+public sealed record InvoiceChanged : IClientEvent {
+    public required Guid InvoiceId { get; init; }
+}
+
+await clientEvents.PublishAsync(new InvoiceChanged { InvoiceId = id }, ClientEventScope.Tenant(tenantId), ct);
+```
+
+A subscriber of a per-tenant topic observes its own user and its tenant, which the server takes from the request
+that opens the stream, as it takes the user. Nothing the client sends names a tenant.
+
+| Subscriber | Receives what was published for |
+| --- | --- |
+| In tenant A | `Tenant("A")`, and its own user |
+| In no tenant, or in the system scope | `NoTenant`, and its own user |
+| In a host without [multi-tenancy](/docs/capabilities/multi-tenancy) | `NoTenant`, and its own user |
+
+- **Those outside the tenants are told when the publisher says so.** An event for tenant A reaches tenant A only.
+  A module whose operators outside the tenants see every tenant's records publishes for `NoTenant` as well; the
+  [Jobs module](/docs/capabilities/operating-jobs) does.
+- **A publish that names no tenant is refused.** `Global` on a per-tenant topic throws, and so do `Tenant` and
+  `NoTenant` on any other topic: an event nobody can receive is a mistake, not a quiet loss.
+- **A resource works as before:** the application's [subscription authorizer](#4-map-the-endpoint) decides it.
+  `[PerTenant]` together with `[AllowAnyResource]` is a build error (`ELCEV004`), because a routing key that every
+  tenant can name would cross the tenants.
+- **"In no tenant" is whatever the tenant context says.** A signed-in user whose tenant the resolver did not find
+  is in no tenant too, and receives what was published for `NoTenant`, as the Jobs module's operations let such a
+  caller read every job. A host where every user belongs to a tenant refuses a request whose tenant is not found,
+  and keeps the topic's permission for those who may look across tenants.
+- The tenant of a stream is fixed when it opens. A page that changes its tenant opens a new stream.
+
+The options form is `.AddTopic<InvoiceChanged>("invoicing.invoiceChanged", t => t.PerTenant())`. The decision and
+its rejected alternatives are in
+[ADR-0240](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0240-a-client-event-topic-can-be-cut-per-tenant.md).
 
 ## 4. Map the endpoint
 

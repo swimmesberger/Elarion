@@ -166,7 +166,7 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
 
     /// <summary>
     /// The registrations behind <c>EnforceModuleBoundaries</c> (ADR-0172): the options the migration databases read, the
-    /// marker that makes the handler pipeline, the scheduler and the event buses track module code, the roles the SQL
+    /// marker that makes the handler pipeline, the node timers and the event buses track module code, the roles the SQL
     /// session takes on for it, and the startup check of the login (ADR-0181).
     /// </summary>
     internal static IServiceCollection AddPostgreSqlModuleBoundaries(this IServiceCollection services,
@@ -208,6 +208,12 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         // The fixed-text statements db snapshot describes (ADR-0159): the ones the generator registered for the loaded
         // assemblies.
         services.TryAddSingleton<ISchemaStatementSource>(GeneratedStatementSource.Instance);
+        // The hints between the nodes of the database (spec 0073, FR-012): LISTEN and pg_notify on the same data source,
+        // under a store per tenant the catalog's. Nothing connects before the first hint or the first listener.
+        services.TryAddSingleton<ISqlHints>(sp => new PostgreSqlHints(
+            () => sp.GetRequiredService<NpgsqlDataSource>(),
+            sp.GetService<PostgreSqlHintTimings>() ?? PostgreSqlHintTimings.Default,
+            sp.GetService<ILogger<PostgreSqlHints>>() ?? NullLogger<PostgreSqlHints>.Instance));
         return services;
     }
 }

@@ -131,7 +131,7 @@ public sealed class ExclusiveGeneratorTests {
     [Theory]
     [InlineData("")]
     [InlineData("settlement:open")]
-    [InlineData("elarion.scheduler.job")]
+    [InlineData("elarion.devices.pairing")]
     public void AnUnusableScope_IsReported(string scope) {
         var result = Run(Handler($"[Exclusive(\"{scope}\", nameof(Place.SettlementId))]"), expectErrors: true);
 

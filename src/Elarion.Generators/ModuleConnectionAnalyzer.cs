@@ -42,7 +42,7 @@ public sealed class ModuleConnectionAnalyzer : DiagnosticAnalyzer {
         "A module opens a database connection past the SQL session",
         "Module '{0}' opens a database connection past the SQL session ({1}): its statements take on no module role, run "
         + "outside the scope's unit of work, and with a superuser login read every module's tables. Use the scope's "
-        + "ISqlSession or injected DbContext, run the work as a scheduled job or in a handler, or suppress this warning "
+        + "ISqlSession or injected DbContext, run the work as a job or in a handler, or suppress this warning "
         + "where the connection is meant to go around the session.",
         "Elarion.Modules",
         DiagnosticSeverity.Warning,

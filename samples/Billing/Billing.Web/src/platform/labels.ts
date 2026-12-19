@@ -6,6 +6,7 @@ import {createLabels} from "@swimmesberger/elarion-ui-headless"
 import {labels as timeTrackingLabels} from "@acme/time-tracking"
 import {labels as clientsLabels} from "@billing/clients"
 import {labels as invoicingLabels} from "@billing/invoicing"
+import {labels as jobsLabels} from "@swimmesberger/elarion-jobs"
 
 export const labels = createLabels({
   locale: "en-GB",
@@ -15,6 +16,7 @@ export const labels = createLabels({
     ...timeTrackingLabels,
     ...clientsLabels,
     ...invoicingLabels,
+    ...jobsLabels,
     // ...and the app may say any of them its own way: here time is booked on clients.
     "timeTracking.column.target": "Client",
     "timeTracking.field.target": "Client",

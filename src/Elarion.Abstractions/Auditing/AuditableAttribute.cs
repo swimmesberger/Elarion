@@ -33,4 +33,19 @@ public sealed class AuditableAttribute : Attribute {
     /// up to the last dot (<c>invoices.create</c> records <c>invoices</c>; ADR-0141).
     /// </summary>
     public string? Resource { get; init; }
+
+    /// <summary>
+    /// Whether the host must have an <see cref="IAuditTrail"/>. Defaults to <see langword="true"/>: a host without one
+    /// refuses to start, naming the handler (ADR-0152). Set <see langword="false"/> for a handler that is audited where
+    /// the host keeps a trail and runs unaudited where it keeps none: an operation of a module a package ships, which
+    /// cannot know whether its host has a trail. A host that references a trail's package still gets the trail.
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// [Handler("jobs.retry")]
+    /// [Auditable(RequiresTrail = false)]   // recorded in a host with a trail; no host refuses to start for it
+    /// public sealed class RetryJobHandler : IHandler&lt;RetryJob, Result&lt;RetriedJob&gt;&gt; { … }
+    /// </code>
+    /// </example>
+    public bool RequiresTrail { get; init; } = true;
 }

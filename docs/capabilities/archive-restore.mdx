@@ -8,7 +8,7 @@ and someone else wants it back next quarter. That is a reversible **domain state
 a deletion, and modeling it honestly is the whole trick. There is deliberately no
 `Elarion.SoftDelete` package or `[SoftDelete]` attribute: the pattern is a **recipe** composed from
 pieces you already have — an entity property, a partial unique index, two small command handlers, a
-[scheduled job](/docs/capabilities/scheduling) — and a shipped convention could only hide the two
+[scheduled job](/docs/capabilities/schedules-and-timers) — and a shipped convention could only hide the two
 decisions that actually matter (what each query returns, and what *delete* means in your domain).
 This page is the recommended shape, and — because every team has met `IsDeleted` and
 `HasQueryFilter` before — [why the usual alternatives are rejected](#alternatives-this-recipe-rejects).
@@ -213,17 +213,21 @@ action; the trail then records who archived what, when, with no extra columns on
 The flag never replaces `DELETE`; it *schedules* it. Two forms remain, both real:
 
 - **Retention purge** — a scheduled job hard-deletes rows archived beyond your retention window.
-  The window lives in configuration or [runtime settings](/docs/concepts/settings); on a cluster the
-  [per-occurrence claims](/docs/capabilities/scheduling/multi-node) make exactly one node run it.
+  The window lives in configuration or [runtime settings](/docs/concepts/settings); the
+  [schedule](/docs/capabilities/schedules-and-timers) enqueues the job once, however many nodes run.
 
   ```csharp
-  public sealed class CustomerPurgeJob(AppDbContext db, TimeProvider clock) {
-      [ScheduledJob("crm.customers.purge", Cron = "0 0 3 * * *")]
-      public async ValueTask RunAsync(CancellationToken ct) {
+  [Job("crm.customers.purge")]
+  [Schedule(Cron = "0 3 * * *")]
+  public sealed class PurgeArchivedCustomers(AppDbContext db, TimeProvider clock) : IHandler<PurgeArchivedCustomers.Command> {
+      public sealed record Command : ICommand;
+
+      public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
           var cutoff = clock.GetUtcNow().AddDays(-180);
           await db.Customers
               .Where(c => c.ArchivedAt != null && c.ArchivedAt < cutoff)
               .ExecuteDeleteAsync(ct);
+          return Result.Success();
       }
   }
   ```

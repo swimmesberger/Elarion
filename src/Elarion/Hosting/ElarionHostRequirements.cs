@@ -184,6 +184,8 @@ public static class ElarionHostRequirements {
             .Where(static descriptor => !descriptor.IsKeyedService)
             .Select(static descriptor => descriptor.ImplementationInstance)
             .OfType<ElarionCapabilityUse>()
+            // An optional use runs without the provider (an audit that does not require a trail): no requirement.
+            .Where(static use => !use.IsOptional)
             .GroupBy(static use => (use.Capability, use.Module));
         foreach (var group in uses) {
             if (ElarionComposition.ProviderOf(group.Key.Capability) is not { } provider)
@@ -381,6 +383,8 @@ public static class ElarionHostRequirements {
             ElarionCapability.Transactions => "handlers that run in a transaction",
             // A protected column's users are the types that inject the protector, a handler or a service (a DbContext).
             ElarionCapability.ProtectedColumns => "types that protect columns",
+            ElarionCapability.Jobs => "jobs",
+            ElarionCapability.Workflows => "workflows",
             _ => $"handlers that use {capability}"
         };
     }

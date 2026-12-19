@@ -17,7 +17,7 @@ namespace Elarion.Abstractions.Diagnostics;
 /// <para>
 /// Implementations are resolved per handler execution from the ambient scope, so they may inject scoped services
 /// (e.g. <see cref="Identity.ICurrentUser"/>). <see cref="Enrich"/> must not throw and should be cheap — it runs on
-/// every handler invocation. Anonymous executions (scheduler, post-commit delivery) still invoke enrichers, so an
+/// every handler invocation. Anonymous executions (jobs, post-commit delivery) still invoke enrichers, so an
 /// enricher that reads user identity should guard on <see cref="Identity.ICurrentUser.IsAuthenticated"/>.
 /// </para>
 /// </remarks>

@@ -8,8 +8,8 @@ namespace Elarion.AspNetCore.SchemaGeneration.Tool;
 
 /// <summary>
 /// Watches the application build its host and reports the host once it has started. The host it starts is inert: no
-/// server binds a port, no hosted service but the web host's own runs (the migration plan, the outbox, the scheduler and the
-/// start checks are all hosted services), and the lifetime waits for nothing. The application's code between <c>Build()</c> and
+/// server binds a port, no hosted service but the web host's own runs (the migration plan, the outbox, the job worker and
+/// the start checks are all hosted services), and the lifetime waits for nothing. The application's code between <c>Build()</c> and
 /// <c>Run()</c> runs, so the routes it maps — the prefix of the operations among them (ADR-0161) — are there to read.
 /// </summary>
 internal sealed class HostingListener : IObserver<DiagnosticListener>, IObserver<KeyValuePair<string, object?>>,

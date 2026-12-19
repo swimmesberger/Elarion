@@ -9,6 +9,225 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Workflows: a process of several commands as one method** (`Elarion.Workflows`, `Elarion.Abstractions`,
+  `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0241, spec 0083, first part). `[Workflow("stacks.safeDeploy")]` on
+  a class that implements `IWorkflow<TInput>` declares a workflow; its `RunAsync` sends handlers as named steps with
+  `run.StepAsync(name, request)`, and each step's answer is recorded once, so a run goes on after a crash from what it
+  has done. `IWorkflows.StartAsync<TWorkflow, TInput>(input, key)` starts a run in the caller's unit of work, and a
+  second start with the same key answers the open run. A run is a durable job, with its retries, tenant and
+  retention; a transactional step commits its record with its writes. `host.Jobs.RunDueAsync()` advances runs in a
+  test and fails it when the method no longer replays its record. A step whose handler is a `[Job]` runs as that
+  job, with its queue, key and retries, and the run goes on when it ends; the job store gains the columns `parent_id`
+  and `answer` and a trigger that makes the run due in the statement that ends the step's job (migration 7 of
+  `Elarion.Jobs`, 5 of `Elarion.Jobs.Catalog`). A run waits for a signal with a required timeout
+  (`public static readonly Signal<Approval> Approved = new("approval")`, `run.WaitAsync(Approved, timeout)`,
+  `IWorkflows.SignalAsync(signal, key, value)`) or for a time (`DelayAsync`, `DelayUntilAsync`), holding nothing in
+  memory; a signal sent before the wait is kept. A step takes an `undo` that makes a command from its answer; a run
+  that returns an error runs the undos last step first, each once, and says when one failed for good
+  (`WorkflowRunInfo.UndoIncomplete`). `IWorkflows.CancelAsync(run or key, undo)` ends a waiting run at once, asks a
+  running one to stop, and answers what it did. A run whose steps no longer fit the code becomes stalled
+  (`WorkflowRunState.Stalled`, with its reason) instead of failing, and goes on by itself when a node of a build that
+  fits starts; `workflows check` lists, before a deploy, the open runs that would stall and exits with 1. The build
+  refuses a workflow method that reads the clock, makes a new `Guid` or awaits something other than its run, repeats
+  a step's name or sends a constant one in a loop, waits inside `using`, `try … finally` or `lock`, or sends a request
+  of its own project that has no handler: build errors `ELWF001` to `ELWF013`. With the Jobs module composed, the
+  operations `workflows.runs.list`, `get`, `cancel`, `retryFrom`, `acceptChange` and `signal` operate runs, each with
+  its own permission in the module's permission sets; the client event `workflows.changed` tells a page about a
+  run's steps. `JobInfo.ParentId` names the run a step's job belongs to.
+  Schedules on workflows, telemetry and the published page follow.
+- **Client events per tenant** (`Elarion.Abstractions`, `Elarion.ClientEvents`, `Elarion.ClientEvents.PostgreSql`,
+  `Elarion.Generators`, ADR-0240, spec 0085). `[PerTenant]` on an `IClientEvent` contract (or `PerTenant()` on the
+  topic options) cuts its topic per tenant: a subscriber receives what was published for its tenant
+  (`ClientEventScope.Tenant(id)`), or for no tenant (`ClientEventScope.NoTenant`) when it is in none, and the server
+  takes the tenant from the request that opens the stream. A publish to `Global` on such a topic throws, as does
+  `Tenant` or `NoTenant` on any other topic. `[PerTenant]` with `[AllowAnyResource]` is the build error `ELCEV004`.
+  Topics without the attribute behave as before. Across nodes, a node of an older build drops an event of the two
+  new scopes with a warning until it is updated. See
+  [Client events](https://elarion.wimmesberger.dev/docs/capabilities/events/client-events#per-tenant-topics).
+- **Durable jobs: a command handler that runs later and does not get lost** (`Elarion.Jobs`, `Elarion.Abstractions`,
+  `Elarion`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0221, spec 0068). `[Job("invoices.sendEmail")]` on the
+  handler of a command makes the command enqueueable. `IJobs.EnqueueAsync` stores it in the application's own
+  PostgreSQL or SQLite database, in the caller's transaction, so the job exists exactly when the caller's data does; a
+  worker in every process runs it through the handler's whole pipeline, in the tenant and under the trace that
+  enqueued it. A host with a SQL database that references `Elarion.Jobs` gets the store and the worker from
+  `builder.AddElarion(…)`; the tables are the migration stream `Elarion.Jobs`.
+  - **Once or at least once:** a job that runs in the command transaction is marked done in that transaction, so its
+    database work takes effect exactly once; a `[NoTransaction]` job runs at least once, with the same
+    `IJobContext.JobId` in every attempt.
+  - **Keys and waiting jobs:** `[JobKey(scope, member)]` runs one job per key at a time, on any node.
+    `WhenWaiting.Keep`, `Replace` and `Merge` (with `IMergeableJob<TSelf>`) leave one waiting job per tenant, name and
+    key.
+  - **Failures:** ten attempts with growing delays, or the attempts, delays and timeout of the resilience policy that
+    `[Job(Retry = …)]` names; `JobError.RetryAfter(delay)` lets the handler set the next attempt. A job of a dead
+    process is taken over within two minutes; `OnInterrupted.Fail` ends such a job as interrupted instead.
+  - **Following:** `IJobs.GetAsync`, `CancelAsync` and `RetryAsync`. Called in a tenant, they find only that tenant's
+    jobs.
+  - **Operating:** queues with a limit per node and across nodes (`Elarion:Jobs:Queues`), retention of ended jobs, a
+    span per attempt and the metrics `elarion.jobs.*` of the source and meter `Elarion.Jobs`.
+  - **Testing:** `host.Jobs.EnqueuedAsync<TCommand>()` and `host.Jobs.RunDueAsync()` list the enqueued jobs and run
+    the due ones on the test, with the test's clock.
+
+  New diagnostics: `ELJOB001` to `ELJOB007`. See
+  [Durable jobs](https://elarion.wimmesberger.dev/docs/capabilities/jobs).
+- **Schedules: a job that starts by the clock, once for the whole application** (`Elarion.Jobs`,
+  `Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0221, spec 0069).
+  `[Schedule(Cron = "0 0 8 * * *", TimeZone = "Europe/Vienna")]` or `[Schedule(Every = "15m")]` beside `[Job]` enqueues
+  the job's command when its time comes. What runs is a job, with its retries, its key and its place in `IJobs`. The
+  schedules are rows of the migration stream `Elarion.Jobs` (version 2: `elarion_job_schedules`, and `planned_for` and
+  `schedule_name` on `elarion_jobs`).
+  - **Once, and not lost:** a time enqueues the job once, however many nodes run. Times missed while no node ran lead
+    to one run. A schedule seen for the first time starts at its next cron time, or at once with `Every`.
+  - **No pile-up:** a scheduled job without a `[JobKey]` gets its own name as key, so no two of its runs overlap. A
+    run that still waits covers the times that come due meanwhile; one that waits for a retry ends as failed
+    (`job.overtaken`) when the next time comes, and a new run takes its place.
+  - **How late:** `IJobContext.PlannedFor` is the time the run was planned for, and for a run that covers several
+    times the latest of them.
+  - **Operating:** `ISchedules` lists the schedules and pauses one with a note, resumes it and runs it now. A pause
+    holds on every node and across deployments; nothing is caught up after a resume.
+  - **Renaming:** a job that is renamed and lists its former name in `Aliases` keeps its schedule's pause, note and
+    last time, also while nodes with both names run.
+  - **Configuration:** `Cron`, `TimeZone`, `Every` and `Enabled` take a placeholder (`"${Reports:Cron}"`). A changed
+    value applies without a restart, and the host refuses to start with a value the build would have rejected.
+  - **Tenants:** under a store per tenant a schedule runs once in each tenant's store, inside the tenant, and
+    `ITenantLoop` refuses to run inside such a job.
+  - **Testing:** `host.Jobs.AdvanceAsync(TimeSpan)` moves the host's `FakeTimeProvider`, starts the schedules that
+    came due and runs the due jobs. `RunDueAsync` leaves schedules alone. `Elarion.Testing.Sql` therefore brings
+    `Microsoft.Extensions.TimeProvider.Testing`.
+  - **Retention:** the last twenty succeeded runs of a schedule are kept, whatever the retention of other jobs.
+
+  New diagnostics: `ELJOB008` (`[Schedule]` without `[Job]`), `ELJOB009` (a schedule that cannot be used) and
+  `ELJOB010` (a command that cannot be created without a value). `[ScheduledJob]` works as before beside it; the
+  published page on schedules follows with its removal.
+- **Node timers: a method that every process repeats for itself** (`Elarion.Abstractions`, `Elarion`,
+  `Elarion.Generators`, spec 0069). `[NodeTimer("5m")]` on a method of a module's service runs it in memory on every
+  node: at the start, or after `InitialDelay`, and again when the interval has passed since the end of the run before.
+  Nothing is stored and a run that a crash cuts off is lost, so it suits what one process keeps for itself, such as a
+  cache it refreshes. Work the application must do once is a `[Job]` with `[Schedule]`.
+  - **A run:** it has a scope of its own, is an application call and runs as its module's code. A run that throws is
+    logged, and the next one comes after the interval. The host needs no database.
+  - **Configuration:** the interval, `InitialDelay` and `Enabled` take a placeholder. A changed value ends the current
+    wait, and the host refuses to start with a value that cannot be used.
+  - **Telemetry:** a span per run and the counter `elarion.node_timers.failed`, under the source and meter
+    `Elarion.NodeTimers` (`NodeTimerTelemetry`).
+  - **The build:** `ELJOB011` rejects a method the timer cannot call, a value it cannot read and a timer in no
+    module, and points to `[Schedule]` when the interval is a cron expression.
+
+  `[ScheduledJob(Placement = JobPlacement.EveryNode)]` works as before beside it until `[ScheduledJob]` is removed.
+- **Jobs: enqueue once, and find or cancel the waiting job of a key** (`Elarion.Jobs`, `Elarion.Abstractions`,
+  `Elarion.Generators`, ADR-0225, spec 0073).
+  - **Once:** `JobOptions.OnceKey` adds at most one job for the same job, tenant and key, also when several nodes
+    enqueue at the same moment. A repeat answers the first job's id with `EnqueueOutcome.AlreadyEnqueued` and changes
+    nothing. A rollback frees the key. The key is kept with its job and ends with the job's retention. The keys are the
+    table `elarion_job_once`, version 3 of the migration stream `Elarion.Jobs`.
+  - **The waiting job of a key:** `IJobs.FindWaitingAsync<TCommand>(key)` reads it without a lock, and
+    `IJobs.CancelWaitingAsync<TCommand>(key)` cancels it when the caller's unit of work commits and answers
+    `Cancelled`, `Running` or `NotFound`. Nobody has to store a job's id to move or drop a deadline. Both need a job
+    with `Keep`, `Replace` or `Merge` and a `[JobKey]` on a member; the build says so with `ELJOB012`.
+  - `JobDescriptor` gained `KeyScope` and `KeyValueType`.
+
+  An enqueue without a once-key sends the statements it sent before. See
+  [Enqueueing once](https://elarion.wimmesberger.dev/docs/capabilities/jobs#enqueueing-once) and
+  [The waiting job of a key](https://elarion.wimmesberger.dev/docs/capabilities/jobs#the-waiting-job-of-a-key).
+- **Jobs: a node that cannot start a job wakes the others** (`Elarion.Jobs`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`,
+  ADR-0225, spec 0073). On PostgreSQL a node that commits a due job and runs no jobs, not that queue, or has no free
+  place sends a `NOTIFY` after the commit, and a node with room starts the job without waiting for its polling
+  interval. A host on PostgreSQL has it without registering anything; `Elarion:Jobs:WakeOtherNodes` set to `false`
+  turns it off. A node that runs jobs holds one more connection of the host's pool, to listen. A lost hint costs a
+  polling interval and no job. SQLite keeps polling. The seam is `ISqlHints` in `Elarion.Sql`. See
+  [Waking other nodes](https://elarion.wimmesberger.dev/docs/capabilities/jobs#waking-other-nodes).
+- **Jobs across tenants: work of the whole application runs once, in no tenant** (`Elarion.Abstractions`,
+  `Elarion.Jobs`, `Elarion.Sql.Tenancy`, `Elarion.Generators`, ADR-0224, spec 0070). `[AcrossTenants]` beside `[Job]`
+  on a `[NoTransaction]` handler makes the job run once and in no tenant, whatever tenant enqueued it; anything else
+  is the build error `ELTEN002`. On a host with one database the job is stored without a tenant. Under a store per
+  tenant the job and its schedule are kept in the tenant catalog (migration stream `Elarion.Jobs.Catalog`, applied by
+  the migration plan), so it runs once for the application and does not depend on the state of any tenant, and
+  `ITenantLoop` works inside it. There, an enqueue of such a job inside a tenant's open unit of work throws, and
+  `IJobs` and `ISchedules` answer in a tenant for that tenant's jobs and in no tenant for the jobs across tenants.
+  See [Jobs across tenants](https://elarion.wimmesberger.dev/docs/capabilities/jobs#jobs-across-tenants).
+- **Jobs across tenants: hand a command out to every tenant, once** (`Elarion.Sql.Tenancy`, `Elarion.Generators`,
+  ADR-0224, spec 0070). `ITenantJobs.EnqueueInEachAsync(command)` in a job across tenants enqueues the command as an
+  ordinary job in every active tenant, each with its own transaction and retries. A hand-out that runs again, in a
+  later attempt, after a crash or after `RetryAsync`, gives a tenant no second job while its store keeps the first. A
+  tenant that fails does not stop the others; the call then throws a `TenantJobsException` that names it, and the next
+  attempt completes it. The call throws outside a job across tenants, and a command with a member declared as
+  `IEnumerable<T>`, `ICollection<T>` or `IReadOnlyCollection<T>` is refused: declare a list or a set. The build warns
+  when a `[Job]` class loops over the tenants with `ITenantLoop` (`ELTEN003`). See
+  [Handing work out to every tenant](https://elarion.wimmesberger.dev/docs/capabilities/jobs#handing-work-out-to-every-tenant).
+- **The Jobs module: list, retry and cancel jobs and operate queues and schedules without writing a handler** (`Elarion.Jobs`,
+  `Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, ADR-0239, spec 0082). A host that references `Elarion.Jobs`
+  composes the module `Jobs`, whose operations a page, a script and an agent call alike: `jobs.list` (a filter of
+  name, queue, state, key and time ranges; newest first; a page by cursor), `jobs.get` (with the stored command),
+  `jobs.retry`, `jobs.cancel`, `jobs.retryMany` and `jobs.cancelMany` (the list's filter, up to 1,000 jobs a call,
+  counts by outcome, an empty filter refused), `jobs.queues.list`, `.pause` and `.resume`, and `jobs.schedules.list`,
+  `.pause`, `.resume` and `.runNow`. **A paused queue** starts no job on any node until it is resumed, across restarts
+  and deployments, while running jobs go on and enqueues are accepted; the pause is read inside the claim's own
+  statement, so a claim sends no further round trip. In a store that tenants share, a caller in a tenant cannot pause
+  or resume a queue or a schedule, or run a schedule now, since both are the application's there
+  (`jobs.application_wide`). Pausing a paused queue or schedule replaces the
+  note and keeps the time of the first pause. Each
+  operation requires the permission of its name, which nobody holds until the host grants it;
+  `ElarionPermissionSets.Jobs.Read` and `.Operate` bundle them. **A role that holds every permission (`GrantAll`)
+  holds these too.** The operations see what `IJobs` sees for the caller's tenant, are offered on the operation wire
+  and over connections, become MCP tools when the host's tool selection names the module, and are recorded in the
+  audit trail of a host that has one. A host that does not
+  want them names `Jobs` in `[assembly: SwitchableModules]` and switches it off; a host that composes the module and
+  names no SQL database is refused at start with a sentence that says so. The job stream gets versions 4 and 5 and the
+  catalog stream versions 2 and 3, an index of the jobs by state and the table of paused queues; run the migrations. **`JobState`, `EnqueueOutcome`,
+  `JobCancelOutcome`, `JobRetryOutcome`, `CancelWaitingOutcome` and `ErrorKind` are now written to JSON by their
+  member names** (`"state": "Failed"`), also in an application's own answers that carry them; a number is still read.
+  See
+  [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs).
+- **Following a job: the client event `jobs.changed`** (`Elarion.Jobs`, `Elarion.Schema`,
+  `@swimmesberger/elarion-client-generator`, spec 0082). Every change of a job's state and every stored progress
+  sends a per-tenant client event after the change commits, with the job's id, name, queue, state, attempts, progress
+  and end time and never its key, last error, command or saved state. Each node merges the changes of a quarter of a
+  second and sends one `{readAgain: true}` in place of more than 50 jobs; the job never waits for it. The operator
+  page follows it. `Elarion.Jobs` now references `Elarion.ClientEvents`. A module's exported schema holds only the
+  client-event topics that module owns: the generated registration names it with the new
+  `ClientEventsBuilder.ForModule`, and the manifest entry carries it as `Module`; and the TypeScript client generator's events client compiles under
+  `exactOptionalPropertyTypes`. See
+  [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs#following-a-job).
+- **A page for operating jobs ships in `Elarion.Jobs`** (`Elarion.Jobs`, `Elarion`, spec 0082). The package carries
+  the Jobs module's UI package, `@swimmesberger/elarion-jobs`, as static web assets: the jobs with the filter of
+  `jobs.list`, a job with its stored command and saved state, changes to many jobs after a confirmation that shows
+  their number, queues and schedules. A host mounts it with `...jobs(rootRoute)` and its labels, and grants it with
+  the module's permission sets; a control is offered only to a user who holds the permission of its operation.
+  `jobs.retryMany` and `jobs.cancelMany` take `countOnly`, which changes nothing and answers `matched`; **their
+  answers gain the required member `matched`**. A project that imports Elarion's build targets in its own body now
+  gets the stamp of its UI package below `obj/<configuration>/`. See
+  [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs#the-page).
+- **One job type for several tiers: the queue chosen at enqueue, and a priority among queues**
+  (`Elarion.Abstractions`, `Elarion.Jobs`, `Elarion.Sql.Tenancy`, `Elarion.Generators`, spec 0084).
+  `[Job(…, OtherQueues = ["ocr-premium"])]` declares further queues a job may wait in, and
+  `JobOptions.Queue` names one at the enqueue (`TenantJobsOptions.Queue` for a hand-out to every tenant). A queue the
+  job does not declare is refused before anything is stored, and by the build where it is a constant (`ELJOB013`).
+  `Elarion:Jobs:Queues:{name}:Priority` orders the queues of a node: the highest is offered the free places first, a
+  queue below gets what is left, and a `PerNode` limit on the higher queue keeps a share for the others. A queue below
+  can wait for as long as the one above has due work. A host that sets no priority behaves as before, and a claim
+  sends no further statement. `jobs.queues.list` answers each queue's priority. No migration. See
+  [A priority among queues](https://elarion.wimmesberger.dev/docs/capabilities/jobs#a-priority-among-queues).
+- **Long jobs report their progress and go on where they stopped** (`Elarion.Abstractions`, `Elarion.Jobs`,
+  spec 0082). `IJobContext.ReportAsync(percent, text)` stores how far a running job is; every node answers it in
+  `JobInfo.Progress`, and so do `jobs.get` and `jobs.list`. It writes at most once in two seconds however often it is
+  called, outside the job's transaction, so the progress stays when an attempt fails. `SaveAsync(state)` keeps one
+  value of at most 64 KB for the job, and `LoadAsync<T>()` answers it after a failure, after a takeover when the
+  process died, and after an operator's retry; saved inside a step's transaction, the cursor commits with the step's
+  work. `jobs.get` answers the saved state beside the stored command. A new command under `WhenWaiting.Replace` or
+  `Merge` clears state and progress. Outside a job the three calls do nothing. The job store's migration stream goes
+  to version 6 (the catalog's to 4): four nullable columns on the job table. See
+  [Long jobs](https://elarion.wimmesberger.dev/docs/capabilities/jobs#long-jobs-progress-and-saved-state).
+- **`jobs status`: a deployment asks the job store what waits before it rolls out** (`Elarion.Jobs`,
+  `Elarion.Abstractions`, spec 0082). `dotnet run -- jobs status` lists every queue with its waiting, running, failed
+  and interrupted jobs, its oldest overdue job and its pause, the schedules with their next time, and every stored
+  job name the build does not know. It exits with 1 when a job of such a name waits or runs, because no worker of the
+  build would start it, and so stops a pipeline that removed or renamed a job without an alias. It reads only and
+  starts no worker, covers every store under a store per tenant, and writes one JSON document with `--json`.
+  `ElarionCommandContext` gets `Error`, standard error under the entry, for a command's diagnostics. See the
+  [command reference](https://elarion.wimmesberger.dev/docs/reference/commands#jobs-status).
+- **`[Auditable(RequiresTrail = false)]`: audited where the host keeps a trail** (`Elarion.Abstractions`, `Elarion`,
+  `Elarion.Generators`, ADR-0239). A handler with it is recorded in a host with an audit trail and runs unrecorded in
+  a host without one, which is not refused at start for it (`ElarionCapabilityUse.IsOptional`). It is for the
+  operations of a module that a package ships; an application's own `[Auditable]` handlers still require a trail.
 - **HTTP APIs: a named set of `[HttpEndpoint]` routes the host maps under a prefix of its own** (`Elarion.Abstractions`,
   `Elarion.AspNetCore`, `Elarion.AspNetCore.OpenApi`, `Elarion.Generators`, ADR-0233, spec 0076). `[HttpApi("public")]`
   on a module class or a handler puts its routes into the HTTP API `public`; `app.MapElarionHttpApi("public",
@@ -1226,6 +1445,12 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A cron time that a clock change skips now runs at the end of the gap** (`Elarion.Abstractions`, spec 0069
+  FR-011). `CronExpression.GetNextOccurrence` used to drop a local time that does not exist on the night the clock goes
+  forward, so `[ScheduledJob(Cron = "0 30 2 * * *", TimeZone = "Europe/Vienna")]` did not run that day. It now runs at
+  the first valid instant after the gap, 03:00 in that example; several skipped times lead to one run. An expression
+  whose hour field names every hour still skips such times, since the hours after the gap have times of their own. A
+  local time that the clock repeats occurs once, as before. This holds for `[ScheduledJob]` and for `[Schedule]`.
 - **BREAKING: one build-time export writes the schema and the OpenAPI documents** (`Elarion.AspNetCore.SchemaGeneration`,
   `Elarion.AspNetCore.OpenApi`, `Elarion.AspNetCore`, `Elarion`, `Elarion.Schema`, ADR-0236, spec 0080). A build wrote
   `rpc-schema.json` with Elarion's export, which starts the host without its hosted services, and the OpenAPI document
@@ -1887,6 +2112,71 @@ minor releases may include breaking changes.
   [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
 
 ### Removed
+- **BREAKING: `[ScheduledJob]` and the in-memory scheduler** (`Elarion.Abstractions`, `Elarion`,
+  `Elarion.Scheduling.PostgreSql`, spec 0069 FR-032 to FR-036, ADR-0221). Recurring work is now one of two things, and
+  [Work that runs later](docs/concepts/background-work.mdx) says which: work the application does once, whatever the
+  number of nodes, is a command handler with `[Job]` and `[Schedule]`, a durable job that survives a crash; work each
+  process does for itself is a method with `[NodeTimer]`. Removed: `IJobScheduler`, `IJobSchedulerInspector`,
+  `IScheduledJobContext`, `IScheduledOccurrenceCoordinator`, `JobPlacement`, `ScheduledJobOverlap`,
+  `ScheduledJobMisfirePolicy`, `ScheduledJobDescriptor`, `ScheduledJobReference`, `ScheduledJobSchedule`,
+  `ScheduledJobRunStatus`, `ScheduledJobScheduleKind`, `ResolvedSchedule`, `SchedulerOptions` with the configuration
+  section `Scheduler`, `SchedulerSnapshot`, `SchedulerTelemetry` (source and meter `Elarion.Scheduling`),
+  `AddElarionScheduler`, the generated job references and the module hook `AddScheduledJobs`,
+  `ElarionCapability.Scheduling` (its value 7 is not reused, and the other members keep theirs),
+  `AdvisoryLockKey.Scopes.SchedulerJob`, the diagnostics `ELSG004` and `ELSG007` to `ELSG010`, and the package
+  `Elarion.Scheduling.PostgreSql` with `AddElarionPostgreSqlSchedulerClaims()` and the migration stream
+  `Elarion.Scheduling`. `ScheduledJobAttribute` stays for one release as an obsolete type: a use fails the build with
+  one error that names both replacements. `[Resilient]` applies to classes only, since nothing reads it on a method
+  any more.
+
+  | Before | Now |
+  | --- | --- |
+  | `[ScheduledJob]` on a method, run by one node per cluster | a command handler with `[Job]` and `[Schedule]` |
+  | `Placement = EveryNode` | `[NodeTimer]` on the method |
+  | `Cron`, `TimeZone` | `[Schedule(Cron = …, TimeZone = …)]`; `Cron = "-"` becomes `Enabled = "false"` |
+  | `FixedRate`, `FixedDelay` | `[Schedule(Every = …)]`, at least ten seconds, or the timer's interval |
+  | `Group = "mailbox"` | `[JobKey("mailbox")]` on both jobs |
+  | `Overlap`, `MisfirePolicy`, `MaxConcurrentRuns` | gone, the rules are fixed: one run at a time, at most one waiting, and the times missed during a downtime lead to one run |
+  | `[Resilient]` on the method | `[Job(Retry = …)]`: each retry is a later run |
+  | `IScheduledJobContext` | `IJobContext`; the planned time is `PlannedFor` |
+  | `IJobSchedulerInspector.GetSnapshot`, `CancelRunAsync`, the job references | `ISchedules` (`ListAsync`, `PauseAsync`, `ResumeAsync`, `RunNowAsync`) and `IJobs` for the runs |
+  | `Scheduler:Enabled = false` on a node | `Elarion:Jobs:RunWorker = false`; a node timer has its own `Enabled` |
+  | `Scheduler:MaxConcurrentExecutions` | `Elarion:Jobs:MaxConcurrentJobs`, or a queue's limit |
+  | polling a table for work every few seconds | a `[Job]` enqueued by whoever writes the row |
+  | `InitialDelay` alone, once after the start | a hosted service |
+  | a loop with one transaction per row (`RunEachInTransactionAsync`) | a job per row with `[JobKey]` and `WhenWaiting.Keep`, or `[NoTransaction]` on the job that keeps the loop |
+  | a loop across tenants (`ITenantLoop`) under a store per tenant | nothing: the schedule runs once in each tenant. Work of the whole application is `[AcrossTenants]` with `ITenantJobs.EnqueueInEachAsync` |
+
+  A scheduled job is a command handler, so it runs in the command's transaction unless it declares `[NoTransaction]`,
+  and its command has no required member. A schedule needs the job store, which a host with a SQL database and
+  `Elarion.Jobs` has; a host without a database keeps node timers only. To upgrade: remove the package reference and
+  the call `AddElarionPostgreSqlSchedulerClaims()`, and remove `SchedulerTelemetry` from the OpenTelemetry
+  registration (add `JobTelemetry` and `NodeTimerTelemetry`). The table `elarion_scheduler_claims` and its history
+  table `elarion_scheduler_schema_history` are no longer read or written, and no migration drops them; drop them when
+  the last node runs the new version. In `elarion-composition.json`, still format 1, `jobs` now lists every durable
+  job, where it listed the scheduled methods, and the new `schedules` and `nodeTimers` list the jobs a schedule starts
+  and the node timers. The pages under `capabilities/scheduling` became
+  [Schedules and node timers](docs/capabilities/schedules-and-timers.mdx).
+- **BREAKING: one-off jobs of the in-memory scheduler** (`Elarion.Abstractions`, `Elarion`, spec 0068 FR-050,
+  ADR-0221): `IJobScheduler.EnqueueAsync`, `ScheduleAsync` and `CancelJobAsync`, `IScheduledJob<TPayload>`,
+  `ScheduledJobOptions`, `ScheduledJobResilienceMode` (deferred retry), `ScheduledJobRunHandle`, `ScheduledJobState`,
+  `ScheduledJobLifecycleStatus`, `IJobSchedulerInspector.GetJob`, `IScheduledJobContext.IsRuntimeScheduled`, the
+  setting `Scheduler:MaxRetainedCompletedJobs` and the diagnostics `ELSG005` and `ELSG006`. Such a job lived in memory
+  and was lost with the process. It becomes a [durable job](docs/capabilities/jobs.mdx) in two steps: the payload
+  becomes a command (`public sealed record Command(Guid InvoiceId) : ICommand`), and the job class becomes its handler
+  with `[Job("name")]`, where `ExecuteAsync(payload, context, ct)` turns into `HandleAsync(command, ct)` and answers a
+  `Result`. The caller replaces `scheduler.EnqueueAsync<TJob, TPayload>(payload, options, ct)` with
+  `jobs.EnqueueAsync(command, ct)`, inside its handler and without `IAfterCommit`, since the job commits with the
+  caller's writes. A resilience policy that was passed in `ScheduledJobOptions` goes to `[Job(Retry = …)]`, a delay to
+  `JobOptions.Delay` or `DueAt`, and `GetJob` and `CancelJobAsync` to `IJobs.GetAsync` and `CancelAsync`. Recurring and
+  startup jobs (`[ScheduledJob]` on a method), `CancelRunAsync` and `GetSnapshot` stay. With the removal:
+  `[ScheduledJob]` applies to methods only; `ScheduledJobDescriptor.Schedule` is required and `JobType`, `PayloadType`
+  and `SupportsRuntimeScheduling` are gone; `ScheduledJobInvokeDelegate` has no payload parameter;
+  `ScheduledJobDescriptorInfo.ScheduleKind` is required; `IsRuntimeScheduled` and `SupportsRuntimeScheduling` left the
+  snapshot records; `InMemoryScheduler` takes no `IResiliencePolicyCatalog`; `AddElarionScheduler` no longer registers
+  the policy catalog, which `AddElarionResilience` does; and the scheduler's spans lost the tags `scheduler.job.id`,
+  `scheduler.job.attempt`, `scheduler.job.max_attempts`, `scheduler.job.runtime_scheduled` and
+  `scheduler.correlation_id`.
 - **BREAKING: JSON-RPC over HTTP** (`Elarion.AspNetCore`, `Elarion.JsonRpc`, ADR-0161): `MapElarionJsonRpc`,
   `AddElarionJsonRpc`, `JsonRpcOptions`, the batch, `MaxBatchSize`, `IBatchExecutionStrategy`, the key at
   `params._meta.idempotencyKey` on HTTP, and the client's `batch`. A caller of `POST /rpc` moves to
@@ -1910,6 +2200,15 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **The outbox no longer sorts its whole backlog for every claim** (`Elarion.Messaging.Outbox`). The claim takes the
+  oldest pending groups in the order of `occurred_on_utc, id`, but the only index for pending rows started with
+  `target_role`, so PostgreSQL read every pending row and sorted them for each batch of 100: 0.1 ms with 100 rows
+  pending, 2 ms with 10,000, 81 ms with 100,000 and 164 ms with 800,000, measured on PostgreSQL 18. With a small backlog
+  nothing showed; after an outage of the consumers every claim paid for the whole backlog. Version 3 of the migration
+  stream `Elarion.Outbox` adds `ix_elarion_outbox_messages_due` on `(occurred_on_utc, id)` for pending rows and drops
+  `ix_elarion_outbox_messages_claim`, which nothing else used. A claim is now an index scan that stops after its batch,
+  0.1 ms with 100,000 rows pending. The step runs with the next migration. It builds the index over the pending rows only, and publishing waits while it
+  does: a moment with a normal backlog, longer when the step meets a large one.
 - **The in-memory integration bus delivers on a host without EF Core** (`Elarion.Messaging.InMemory`, ADR-0223). Only
   the EF Core interceptors ever flushed its buffer. A unit of work that committed on the SQL session without an EF Core
   context, or on `UseInMemory()`, therefore dropped every event it published, with the warning "no transaction committed

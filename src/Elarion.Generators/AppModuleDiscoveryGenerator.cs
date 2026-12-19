@@ -1300,7 +1300,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         sb.AppendLine(
             "        global::Microsoft.Extensions.DependencyInjection.ElarionJsonServiceCollectionExtensions.AddElarionJson(services);");
         foreach (var entry in entries) {
-            // Generated defaults (handlers, services, validators, scheduled jobs, event consumers) first, then those
+            // Generated defaults (handlers, services, validators, jobs, node timers, event consumers) first, then those
             // of the module's parts (ADR-0140), then the module's optional hand-written ConfigureServices for custom
             // registrations. All gated. The sibling is skipped for referenced modules whose assembly predates the
             // skeleton generator.

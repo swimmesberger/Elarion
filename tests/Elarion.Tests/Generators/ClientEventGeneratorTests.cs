@@ -76,6 +76,11 @@ public sealed class ClientEventGeneratorTests {
                                   public sealed record RenamedContract : IClientEvent {
                                       public required Guid Id { get; init; }
                                   }
+
+                                  [ClientEvent("billing.invoiceChanged")]
+                                  public sealed record PinnedOutsideItsModule : IClientEvent {
+                                      public required Guid Id { get; init; }
+                                  }
                               }
                               """;
 
@@ -84,6 +89,9 @@ public sealed class ClientEventGeneratorTests {
         extensions.Should().Contain(
             "events.AddTopic<global::Sample.Invoicing.RenamedContract>(\"invoicing.legacyName\", static topic => topic");
         extensions.Should().Contain(".RequireRole(\"admin\"));");
+        // The owning module travels with its topics, also with one whose pinned name starts with another module's.
+        extensions.Should().Contain("events.ForModule(\"Invoicing\");");
+        extensions.Should().Contain("events.AddTopic<global::Sample.Invoicing.PinnedOutsideItsModule>(\"billing.invoiceChanged\");");
     }
 
     [Fact]
@@ -145,6 +153,74 @@ public sealed class ClientEventGeneratorTests {
         extensions.Should().Contain(".AllowAnyResource()");
         extensions.Should().Contain(".ObserveSubscriptions<global::Sample.Market.QuoteObserver>()");
         extensions.Should().Contain(".WithInterestLinger(global::System.TimeSpan.FromSeconds(30)));");
+    }
+
+    [Fact]
+    public void Spec0085_FR001_PerTenantAttributeEmitsTheOptionsCall() {
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.Invoicing {
+                                  [AppModule("Invoicing")]
+                                  public static partial class InvoicingModule { }
+
+                                  // Per tenant alone, and combined with a requirement.
+                                  [PerTenant]
+                                  public sealed record InvoiceChanged : IClientEvent {
+                                      public required Guid Id { get; init; }
+                                  }
+
+                                  [PerTenant]
+                                  [RequirePermission("payments", "read")]
+                                  public sealed record PaymentChanged : IClientEvent {
+                                      public required Guid Id { get; init; }
+                                  }
+                              }
+                              """;
+
+        var extensions = GetGenerated(Generate(source), "InvoicingClientEventExtensions.g.cs");
+
+        var lines = extensions.Split('\n').Select(static line => line.TrimEnd('\r').Trim()).ToList();
+        var invoice = lines.IndexOf(
+            "events.AddTopic<global::Sample.Invoicing.InvoiceChanged>(\"invoicing.invoiceChanged\", static topic => topic");
+        var payment = lines.IndexOf(
+            "events.AddTopic<global::Sample.Invoicing.PaymentChanged>(\"invoicing.paymentChanged\", static topic => topic");
+        invoice.Should().BeGreaterThanOrEqualTo(0);
+        payment.Should().BeGreaterThanOrEqualTo(0);
+        lines[invoice + 1].Should().Be(".PerTenant());");
+        lines[payment + 1].Should().Be(".RequirePermission(\"payments\", \"read\")");
+        lines[payment + 2].Should().Be(".PerTenant());");
+    }
+
+    [Fact]
+    public void Spec0085_FR008_ReportsElcev004ForPerTenantWithAllowAnyResource_AndWithholdsTheTopic() {
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.Invoicing {
+                                  [AppModule("Invoicing")]
+                                  public static partial class InvoicingModule { }
+
+                                  [PerTenant]
+                                  [AllowAnyResource]
+                                  public sealed record LeakyChanged : IClientEvent {
+                                      public required Guid Id { get; init; }
+                                  }
+
+                                  [PerTenant]
+                                  public sealed record InvoiceChanged : IClientEvent {
+                                      public required Guid Id { get; init; }
+                                  }
+                              }
+                              """;
+
+        var diagnostics = RunForDiagnostics(source);
+        var extensions = GetGenerated(Generate(source), "InvoicingClientEventExtensions.g.cs");
+
+        diagnostics.Should().ContainSingle(d => d.Id == "ELCEV004" && d.Severity == DiagnosticSeverity.Error)
+            .Which.GetMessage().Should().Contain("Sample.Invoicing.LeakyChanged");
+        extensions.Should().NotContain("LeakyChanged");
+        extensions.Should().Contain("events.AddTopic<global::Sample.Invoicing.InvoiceChanged>");
     }
 
     [Fact]

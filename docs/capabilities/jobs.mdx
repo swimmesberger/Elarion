@@ -1,0 +1,753 @@
+---
+title: Durable jobs
+description: A command handler that runs later, stored in the application's own database, retried after a failure or a crash, and never run twice at once for one key.
+icon: ClipboardList
+---
+
+A durable job is a command that a worker runs later. `[Job]` on the handler of a command makes the command
+enqueueable; `IJobs.EnqueueAsync` stores it in the application's own PostgreSQL or SQLite database, in the
+transaction of the caller; a worker on any node runs it through the handler's whole pipeline. The job exists exactly
+when the data of the command that enqueued it does, and it survives a restart, a deployment and a crash.
+
+Use a job for work the application must do once, whoever asked for it, and that must not get lost: a mail after an
+invoice was stored, a deployment, an export that takes an hour.
+
+## Job, schedule, timer, event or after-commit work
+
+[Work that runs later](/docs/concepts/background-work) compares the five ways to run work outside a request, with
+examples, the signs of a wrong choice and a pattern for each common case. In short:
+
+- "Do this." You know the one piece of work and its handler: enqueue a **job**. A delay, one run at a time per thing,
+  many requests collected into one run, a limit, a way to follow or cancel it, or a run of minutes also make it a job.
+- "This happened", and other modules may react: publish an
+  [integration event](/docs/capabilities/events). Its consumer can enqueue a job for slow work.
+- "Do this every night, once for the application": a job with a
+  [schedule](/docs/capabilities/schedules-and-timers).
+- "Each process keeps something of its own up to date": a
+  [node timer](/docs/capabilities/schedules-and-timers#node-timers), which is not a job.
+- "Do this now if you can; nothing breaks if it never happens": after-commit work.
+
+## Setting it up
+
+Reference `Elarion.Jobs` in the host. A host that names a SQL database gets the job store and its worker from
+`builder.AddElarion(…)`; there is nothing to register.
+
+```csharp
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
+builder.Services.AddElarionMigrations();
+```
+
+The job store's tables, `elarion_jobs` and those beside it, are a migration stream of their own (`Elarion.Jobs`), which
+the host's [migration plan](/docs/capabilities/migrations) applies. Jobs work with and without Entity Framework Core,
+and under a [store per tenant](/docs/capabilities/tenant-stores), where every tenant's store has the tables and the
+tenant catalog has a set of its own for [jobs across tenants](#jobs-across-tenants).
+
+A host that composes a job without `Elarion.Jobs`, or without a SQL database, refuses to start and names the job.
+
+## Declaring a job
+
+```csharp
+using Elarion.Abstractions;
+using Elarion.Abstractions.Jobs;
+
+[Job("invoices.sendEmail")]
+public sealed class SendInvoiceEmail(ISqlSession db, IInvoiceEmailSender email)
+    : IHandler<SendInvoiceEmail.Command> {
+    public sealed record Command : ICommand {
+        public required Guid InvoiceId { get; init; }
+    }
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        // …
+        return Result.Success();
+    }
+}
+```
+
+The handler needs neither `[Handler]` nor a route to be a job, and may have both: a user and a job then run the same
+code. The command is stored as JSON until the job is deleted, so keep it small and name what to work on, not the data
+itself.
+
+The name is a stored contract, because the store keeps it with every job. To rename a job, list the former name in
+`Aliases`, and keep it there until no job of that name can be stored any more:
+
+```csharp
+[Job("invoices.sendEmail", Aliases = ["invoicing.sendInvoiceEmail"])]
+```
+
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `Name` | required | The stable name: segments of letters, digits, `_` and `-`, each starting with a letter, separated by dots; at most 128 characters. |
+| `Aliases` | none | The names the job had before. A job stored under one of them runs with this handler. |
+| `Queue` | `"default"` | The queue the job waits in. See [Queues and limits](#queues-and-limits). |
+| `OtherQueues` | none | Further queues a job of this handler may wait in, when the enqueue names one. See [Choosing the queue at enqueue](#choosing-the-queue-at-enqueue). |
+| `Retry` | none | The name of a [`[ResiliencePolicy]`](/docs/capabilities/resilience) whose attempts, delays and timeout the retries follow. See [Failures and retries](#failures-and-retries). |
+| `WhenWaiting` | `Add` | What an enqueue does when a job of the same name and key already waits. See [One waiting job](#one-waiting-job). |
+| `OnInterrupted` | `Retry` | What happens to a run that a dead process or a shutdown cut off. See [Crashes and shutdown](#crashes-and-shutdown). |
+
+A job runs as an application call without a user. A requirement declared on the handler (`[RequirePermission]` and
+the others) would refuse every run, and `[Idempotent]` has no caller whose key it could read; both are a build error
+(`ELJOB005`). The [diagnostics reference](/docs/reference/diagnostics#eljob--durable-jobs) lists every check.
+
+## Enqueueing
+
+Inject `IJobs` into a handler or a service:
+
+```csharp
+public sealed class CreateInvoice(ISqlSession db, IJobs jobs)
+    : IHandler<CreateInvoice.Command, Result<Guid>> {
+    public async ValueTask<Result<Guid>> HandleAsync(Command command, CancellationToken ct) {
+        var id = Guid.CreateVersion7();
+        await db.InsertAsync(new Invoice { Id = id, /* … */ }, ct);
+        await jobs.EnqueueAsync(new SendInvoiceEmail.Command { InvoiceId = id }, ct);
+        return id;
+    }
+}
+```
+
+- **Inside a unit of work**, the enqueue writes the job in that transaction. Workers see the job when the command
+  commits, and the job does not exist when the command rolls back. There is no after-commit callback to write and no
+  window in which the invoice exists without its mail.
+- **Outside a unit of work**, the job is stored when the call returns.
+- **Later:** pass `JobOptions` with a due time or a delay, not both.
+
+```csharp
+await jobs.EnqueueAsync(
+    new RemindCustomer.Command { OrderId = id },
+    new JobOptions { Delay = TimeSpan.FromDays(3) },
+    ct);
+```
+
+The enqueue answers an `EnqueuedJob`: the job's id, and whether the job was `Created`, a waiting one was `Kept`,
+`Replaced` or `Merged`, or the enqueue was `AlreadyEnqueued` under its [once-key](#enqueueing-once).
+
+The build rejects an enqueue of a command whose handler in the same compilation has no `[Job]` (`ELJOB004`). An
+enqueue the build cannot judge, of a type parameter or of a command of another assembly, throws when no composed
+handler with `[Job]` takes the command.
+
+## Enqueueing once
+
+A caller that may be called twice remembers nothing: it passes a once-key. The receiver of a webhook is the usual
+case, because the sender repeats a notification until it gets an answer.
+
+```csharp
+await jobs.EnqueueAsync(
+    new BookPayment.Command { PaymentId = payment.Id },
+    new JobOptions { OnceKey = $"payment-notification:{notification.Id}" },
+    ct);
+```
+
+- **The first enqueue of a key adds the job.** Every later one answers that job's id with
+  `EnqueueOutcome.AlreadyEnqueued` and changes nothing: neither the job's command nor its due time.
+- **A key counts for one job and one tenant.** Two different jobs with the same key are two jobs, and so is one key in
+  two tenants.
+- **At the same moment:** enqueues of one key on any nodes add one job. The second waits until the first commits.
+- **A rollback frees the key,** because the key commits with the job.
+- **With `WhenWaiting`:** the key also holds when the enqueue was kept for, replaced or merged into a job that already
+  waited. The key then names that job.
+- **After a rename:** a job that lists its former name in `Aliases` keeps its keys, also while nodes with both names
+  run.
+- **Outside a unit of work** the call stores the key and the job in a transaction of its own.
+
+**How long a key holds.** A key is kept with its job and deleted with it. It holds while the job waits or runs, however
+long, and then for the retention of ended jobs: seven days after a job that succeeded, ninety days after one that
+failed. A repeat that arrives later adds a job again. Choose a key whose repeats arrive within days, as a sender's
+retries do.
+
+**A once-key or `[Idempotent]`?** They answer different questions.
+
+| | `JobOptions.OnceKey` | [`[Idempotent]`](/docs/reference/attributes#idempotency) |
+| --- | --- | --- |
+| Is on | an enqueue | a command that a client calls |
+| A repeat | adds no second job and answers the first job's id | does not run the handler again and repeats its first answer |
+| The key comes from | the caller's code, such as an event's id | the client's request |
+| Holds for | the life of the job and its retention | the retention of idempotency keys |
+
+A handler that only enqueues what a sender delivers needs the once-key. A command whose answer a client may ask for
+again needs `[Idempotent]`; what it enqueues is then not enqueued twice either, since the handler does not run twice.
+
+## How a job runs
+
+A worker in every process claims due jobs and runs each through the same pipeline as any other call of its handler:
+validation, the transaction, telemetry and your own decorators. It runs inside the
+[tenant](/docs/capabilities/multi-tenancy) that enqueued it and under the trace that enqueued it. A job does not
+start before its due time, and waiting jobs of one queue start in the order of their due times.
+
+How often the handler's work takes effect depends on its transaction:
+
+| Handler | Guarantee | What to do |
+| --- | --- | --- |
+| Runs in the command transaction (the default) | The job is marked done in the handler's own transaction, so its **database work takes effect exactly once**. | Nothing for the database. An effect outside it, such as a sent mail, can still repeat when the process dies between the effect and the commit. |
+| `[NoTransaction]` | The job runs **at least once**, with the same `IJobContext.JobId` in every attempt. | Use the job id as the idempotency key towards the other system, or make a repeated run harmless. |
+
+`IJobContext` is injectable into every handler and service. Outside a job `IsJob` is `false`, so a handler that both
+a user and a job call can tell the two apart, and a handler that injects it works without the jobs package.
+
+```csharp
+[Job("payments.capture"), NoTransaction]
+public sealed class Capture(IJobContext job, IPaymentProvider provider) : IHandler<Capture.Command> {
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        await provider.CaptureAsync(command.PaymentId, idempotencyKey: job.JobId!.Value.ToString("N"), ct);
+        return Result.Success();
+    }
+}
+```
+
+<Callout type="warn">
+  A transactional job holds its transaction for the whole run. Keep such a job short, and make long work
+  `[NoTransaction]`. The worker logs a warning when a job holds the command transaction for longer than 30 seconds.
+  On SQLite a transactional job blocks every other write until it ends.
+</Callout>
+
+## Jobs across tenants
+
+A job belongs to the [tenant](/docs/capabilities/multi-tenancy) it was enqueued in and runs inside it. Work of the
+whole application, such as a report over all tenants, says so with `[AcrossTenants]`:
+
+```csharp
+[Job("reports.usage")]
+[AcrossTenants]
+[NoTransaction]
+[Schedule(Cron = "0 3 * * *")]
+public sealed class UsageReport(ISqlSession sql) : IHandler<UsageReport.Command> { … }
+```
+
+- **It runs once and in no tenant**, whatever tenant enqueued it. A scheduled one runs once per occurrence for the
+  whole application.
+- **It has no transaction.** The handler declares `[NoTransaction]`, so the job runs
+  [at least once](#how-a-job-runs). `[AcrossTenants]` on a handler without `[Job]`, or on one that runs in a
+  transaction, is the build error `ELTEN002`.
+
+On a host with one database nothing else changes: the job is stored without a tenant, in the same tables. Under a
+[store per tenant](/docs/capabilities/tenant-stores) it differs from every other job in where it lives:
+
+| | A job | A job across tenants |
+| --- | --- | --- |
+| Kept in | the store of the tenant that enqueued it | the tenant catalog |
+| Its schedule runs | once in each tenant's store | once |
+| A suspended tenant | stops that tenant's jobs | changes nothing |
+| The handler's SQL session | the tenant's store | the tenant catalog |
+
+- **A tenant's data.** The session of such a job stays on the catalog, also when the code enters a tenant with
+  `ITenantContext.Scope`. It reaches a tenant's data through
+  [`ITenantLoop`](/docs/capabilities/tenant-stores#6-work-across-tenants), which works inside it.
+- **Enqueueing.** The catalog is another database than a tenant's store, so the job cannot commit with a tenant's
+  unit of work. An enqueue inside one throws and names the job; enqueue it from a `[NoTransaction]` handler or after
+  the commit. Outside a unit of work the enqueue commits by itself.
+- **Reading and control follow the caller.** `IJobs` and `ISchedules` answer, in a tenant, for that tenant's jobs and
+  schedules, and in no tenant for the jobs across tenants. A tenant's request that reads or cancels a job across
+  tenants by its id finds nothing.
+- **Keys and limits.** A [key](#one-job-per-key) excludes only jobs kept in the same store. The limits of a node count
+  the runs of every store.
+
+The catalog's tables are the migration stream `Elarion.Jobs.Catalog`, which the migration plan applies with the
+others. A host that calls `AddElarionJobs` itself calls it after the tenant stores are registered; otherwise the
+worker refuses to start, and an enqueue of a job across tenants throws, both naming the order.
+
+On an [instance per tenant](/docs/capabilities/tenant-stores#an-instance-per-tenant) every scope is inside the one
+tenant, so a job across tenants runs once per instance, inside that tenant.
+
+### Handing work out to every tenant
+
+A job across tenants that has work for every tenant does not do that work itself. It hands a command out with
+`ITenantJobs`, and each active tenant gets an ordinary job of its own, in its store, with its transaction and its own
+retries:
+
+```csharp
+[Job("prices.recalculateAll")]
+[AcrossTenants]
+[NoTransaction]
+public sealed class RecalculateAll(ITenantJobs tenants) : IHandler<RecalculateAll.Command> {
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        await tenants.EnqueueInEachAsync(new RecalculateTenant.Command(command.PriceListId), cancellationToken: ct);
+        return Result.Success();
+    }
+}
+
+[Job("prices.recalculateTenant")]                         // once in each tenant, in its transaction
+public sealed class RecalculateTenant(ISqlSession sql) : IHandler<RecalculateTenant.Command> { … }
+```
+
+- **Each tenant gets the command once.** The call can run again, in a later attempt, after a crash or after
+  `RetryAsync`: a tenant that already got the command from this job gets no second one while its store keeps the
+  first, whatever state that one is in. You write no check whether a tenant was already done. A different command is
+  a hand-out of its own, and so is the next run of a scheduled job.
+- **A tenant that fails does not stop the others.** The call goes on, then throws a `TenantJobsException` that names
+  the tenants without a job. Let the job fail with it: the next attempt gives only those tenants theirs.
+- **Only in a job across tenants.** Anywhere else the call throws and says why: without a job that starts again, a
+  crash would leave some tenants without their work. A host with one database has no `ITenantJobs`, as it has no
+  `ITenantLoop`.
+- **The command must compare equal in every attempt.** It is compared as the job store writes it. A dictionary and a
+  set do not depend on the order they were filled in, and a list's order is part of the command. A member declared as
+  `IEnumerable<T>`, `ICollection<T>` or `IReadOnlyCollection<T>` is refused, because it could hold either: declare a
+  list or a set. A command that holds the current time is a new one in every attempt, so take the time from the
+  command of the job that hands out.
+- **Options.** `TenantJobsOptions` sets how many tenants are enqueued at a time (four), when the tenants' jobs are
+  due (`DueAt` or `Delay`) and the queue they wait in (`Queue`, one of the queues the job declares).
+
+A job that loops over the tenants with `ITenantLoop` and changes their data repeats the work of the tenants it had
+done when it dies in the loop. The build warns about such a loop in a `[Job]` class (`ELTEN003`). The loop is still
+right for a job that only reads or builds one result over all tenants; suppress the warning there with a reason.
+
+## One job per key
+
+`[JobKey]` names what a job works on. No two running jobs share a key, on any node and across every job that names
+the same scope:
+
+```csharp
+[Job("stacks.deploy")]
+[JobKey("stack", nameof(Command.StackId))]
+public sealed class DeployStack(/* … */) : IHandler<DeployStack.Command> { /* … */ }
+
+[Job("stacks.backup")]
+[JobKey("stack", nameof(Command.StackId))]
+public sealed class BackupStack(/* … */) : IHandler<BackupStack.Command> { /* … */ }
+```
+
+A backup of stack 42 waits for the deployment of stack 42, and the deployment of stack 43 starts at once. Without a
+member, the scope is one constant key and every job that names it runs alone: `[JobKey("mailbox")]`.
+
+- Scope and member follow [`[Exclusive]`](/docs/reference/attributes#exclusive): the member is a non-nullable
+  `string`, `Guid`, integral type or enum of the command. A key made of several values is a computed property of the
+  command.
+- The key holds for the whole run, so it also serializes `[NoTransaction]` jobs. It holds between jobs only, not for
+  direct calls of the handler.
+- A key promises no order between the jobs that wait for it.
+- A running job excludes every other job of its key across the tenants of one database, as `[Exclusive]` does.
+
+## One waiting job
+
+`WhenWaiting` says what an enqueue does when a job of the same tenant, name and key already waits. It is declared on
+the handler, so no caller can forget it. A job that waits for its retry counts as waiting; without a `[JobKey]` the
+rule holds for the tenant and the job's name.
+
+| `WhenWaiting` | What the enqueue does | For |
+| --- | --- | --- |
+| `Add` (default) | Adds a job. | Work of which each request counts: a mail per invoice. |
+| `Keep` | The waiting job keeps its command and gets the earlier of the two due times. | Work whose result does not depend on the request: a rebuild that is already due. |
+| `Replace` | The waiting job takes the newer command and due time, and a fresh number of attempts. | Work where only the last request counts: the latest configuration of a device. |
+| `Merge` | The waiting job takes the merged command, the newer due time and a fresh number of attempts. | Work that collects: the changed ids of one sync. |
+
+`Keep`, `Replace` and `Merge` leave at most one waiting job per tenant, name and key, also when many enqueues happen
+at once. A job of one tenant is never kept for, replaced by or merged into a job of another.
+
+`Merge` needs a command that can merge, or the build reports `ELJOB007`:
+
+```csharp
+public sealed record Command(IReadOnlyList<Guid> Ids) : ICommand, IMergeableJob<Command> {
+    public static Command Merge(Command waiting, Command next) => new([.. waiting.Ids.Union(next.Ids)]);
+}
+```
+
+The merge runs in the enqueue's transaction while the waiting job is locked, so write it as a pure function of the
+two commands: no I/O, no clock.
+
+Together, a key and `Merge` replace a hand-written queue with one running and one collected waiting job per key: the
+running job works on what it was given, and everything that arrives meanwhile is one waiting job.
+
+## The waiting job of a key
+
+A job with a `[JobKey]` on a member and `Keep`, `Replace` or `Merge` has at most one waiting job per key. That job can
+be found and cancelled by the key, so nobody has to store its id. A deadline is the usual case:
+
+```csharp
+[Job("orders.cancelUnpaid", WhenWaiting = WhenWaiting.Replace)]
+[JobKey("order", nameof(Command.OrderId))]
+public sealed class CancelUnpaidOrder(/* … */) : IHandler<CancelUnpaidOrder.Command> { /* … */ }
+
+// Set the deadline, or move it: enqueue again.
+await jobs.EnqueueAsync(
+    new CancelUnpaidOrder.Command { OrderId = orderId }, new JobOptions { DueAt = deadline }, ct);
+
+// The order was paid: the deadline is no longer needed.
+CancelWaitingOutcome outcome = await jobs.CancelWaitingAsync<CancelUnpaidOrder.Command>(orderId, ct);
+
+// A page shows when the order would be cancelled.
+JobInfo? waiting = await jobs.FindWaitingAsync<CancelUnpaidOrder.Command>(orderId, ct);
+```
+
+- **The key** is the value of the command's key member: a `string`, a `Guid`, or a `long` for a member that is a
+  number or an enum.
+- **`CancelWaitingAsync`** answers `Cancelled`, `Running` or `NotFound`. It never stops a job that runs: `Running`
+  says that the job has started, and it may still fail and wait again. To stop a running job, use `CancelAsync` with
+  its id. Inside a unit of work the cancel takes effect when it commits, and a rollback leaves the job waiting.
+- **`FindWaitingAsync`** takes no lock and does not wait. Beside a command that is moving the deadline and has not
+  committed, it answers the time before.
+- **Tenants:** both see only the waiting job an enqueue in the same place would meet: in a tenant that tenant's, and in
+  no tenant or in the system scope the job of no tenant.
+- **After a rename** a job that was stored under a former name is found by its key.
+
+The build rejects both calls for a job with `WhenWaiting.Add`, for a job without a `[JobKey]` on a member, and for a
+key of another type than that member (`ELJOB012`): the key would not name one job. A call the build cannot judge
+throws for the same reasons.
+
+## Queues and limits
+
+A job waits in the queue its `[Job]` names, `"default"` otherwise. A queue has a limit per node and a limit across
+nodes, so a few slow jobs in a queue of their own do not hold up the others:
+
+```json
+{
+  "Elarion": {
+    "Jobs": {
+      "MaxConcurrentJobs": 4,
+      "Queues": {
+        "deploy": { "PerNode": 1, "AcrossNodes": 2 }
+      }
+    }
+  }
+}
+```
+
+The worker reads the limits at every claim, so a changed limit applies without a restart. The
+[configuration reference](/docs/reference/configuration#durable-jobs) lists every setting.
+
+A node that should run none of a queue's jobs sets the queue's `PerNode` to `0`. It still enqueues into the queue, and
+the other nodes run the jobs. This is how a few nodes take a heavy kind of work, such as OCR, while the others serve
+requests.
+
+An operator can [pause a queue](/docs/capabilities/operating-jobs#pausing-a-queue): no node starts a job of it until it
+is resumed, while enqueues are still accepted.
+
+A node that should only enqueue sets `Elarion:Jobs:RunWorker` to `false`. It still enqueues, follows, cancels and
+retries jobs.
+
+### Choosing the queue at enqueue
+
+An application reads scanned documents with OCR for customers of two tiers, and the documents of the premium tier
+must not wait behind those of the others. One job type serves both. The job declares the queues its jobs may wait in,
+and the enqueue names one:
+
+```csharp
+[Job("documents.ocr", Queue = "ocr", OtherQueues = ["ocr-premium"]), NoTransaction]
+public sealed class ReadDocument(/* … */) : IHandler<ReadDocument.Command> {
+    public sealed record Command(Guid DocumentId);
+    // …
+}
+```
+
+```csharp
+await jobs.EnqueueAsync(
+    new ReadDocument.Command(documentId),
+    new JobOptions { Queue = customer.IsPremium ? "ocr-premium" : null },   // null: the job's own queue, "ocr"
+    ct);
+```
+
+- **Only a declared queue.** An enqueue that names another queue throws an `ArgumentException` before anything is
+  stored; the message names the job, the queue and the queues the job declares. Where the queue is a constant in the
+  call, the build reports it (`ELJOB013`). A worker knows its queues from the jobs of its build, so a job in a queue
+  that nobody declares would never start.
+- **A declared queue is a queue like any other:** it has limits, an operator can pause it, and
+  [`jobs.queues.list`](/docs/capabilities/operating-jobs#pausing-a-queue) answers it.
+- **The job keeps its queue** through a retry, a takeover after a crash and a retry by an operator.
+- **A waiting job of the same key** takes the queue of the new enqueue under `WhenWaiting.Replace` and `Merge`, and
+  keeps its own under `Keep`. See [One waiting job](#one-waiting-job).
+- **A schedule's job** waits in the job's own queue. A [hand-out to every tenant](#handing-work-out-to-every-tenant)
+  names the queue in `TenantJobsOptions.Queue`.
+
+### A priority among queues
+
+Without a priority the queues of a node take turns. A priority puts one before another:
+
+```json
+{
+  "Elarion": {
+    "Jobs": {
+      "MaxConcurrentJobs": 8,
+      "Queues": {
+        "ocr-premium": { "Priority": 10, "PerNode": 6 },
+        "ocr": {}
+      }
+    }
+  }
+}
+```
+
+A node offers its free places to the queue of the highest priority first. A queue below gets the places that the
+queues above did not take, because they had no due work, were paused or had reached their limit. With the settings
+above:
+
+| What waits | Who runs |
+| --- | --- |
+| Premium documents only | Up to 6 at once; 2 places stay free for other queues |
+| Other documents only | All 8 places |
+| Both, more than fit | 6 premium and 2 others |
+
+- **The priority** is a whole number, `0` when none is set; a negative one puts a queue below those that set none.
+  Queues of the same priority take turns, as all queues do without priorities.
+- **The limit is the share of the others.** `PerNode` on the higher queue is what keeps places for the queues below.
+- **No job is stopped.** A running job of a lower queue finishes; the next free place goes to the higher queue.
+- **Inside a queue** the jobs start in the order of their due times, whatever their customer.
+- **It is configuration, read at every claim,** like the limits: a changed priority applies without a restart. The
+  worker warns at start about a priority for a queue that no job declares, which is usually a misspelt name.
+- **It costs the claim nothing:** the worker asks its queues in another order and sends no further statement.
+
+<Callout type="warn">
+  A queue below another can wait for as long as the one above has due work. With no `PerNode` limit on the higher
+  queue and a steady stream of its jobs, the lower queue starts nothing. Give the higher queue a limit below
+  `MaxConcurrentJobs`, or accept that the lower tier only runs when the higher one is idle.
+</Callout>
+
+There is no priority per job and no fair share between tenants: a job goes ahead by the queue it waits in. Under a
+[store per tenant](/docs/capabilities/multi-tenancy) a priority orders the queues inside each tenant's store, not the
+tenants among themselves. An application that needs weighted shares between many tenants needs a dedicated job
+engine.
+
+### Waking other nodes
+
+A job that is due when its enqueue commits wakes the node's own worker, which starts it at once. When that node cannot
+start it, the job would otherwise wait for another node's next poll, up to the polling interval. On PostgreSQL the
+node tells the others instead, and one of them starts the job within milliseconds.
+
+- **When a node tells the others:** after the commit of a job that is due now, when the node runs no jobs, does not
+  run the job's queue, or has no free place. A node that can start the job itself tells nobody, so a busy cluster does
+  not wake ten nodes for every job. A job that is due later and a rollback tell nobody either.
+- **What it costs:** one `NOTIFY` after the commit, outside the enqueue's transaction and not awaited by it. A node
+  that runs jobs holds one connection of the host's pool to listen, also under a store per tenant, where the hint goes
+  through the catalog and names the tenant's store.
+- **A hint may be lost:** it is not stored. A hint that is lost, such as one sent while a node's listening connection
+  was down, costs a polling interval and no job. A node whose connection comes back looks into every store once.
+- **Turning it off:** set `Elarion:Jobs:WakeOtherNodes` to `false`. Jobs are then found by polling only.
+
+The hint names the store and the queue on the channel `elarion_jobs`. Every role that may `LISTEN` on the database can
+read it, so do not put anything secret into a queue's name or a tenant's id.
+
+## Failures and retries
+
+| How the attempt ended | What happens |
+| --- | --- |
+| The handler threw, answered an internal error, or answered a `concurrency.*` conflict | The job waits for its next attempt. After the last attempt it ends as `Failed`. |
+| The handler answered any other failed result (validation, not found, a declared error) | The job ends as `Failed` at once: trying again cannot change the answer. |
+| The handler answered `JobError.RetryAfter(delay)` | The attempt counts as failed, and the job waits for exactly that delay. |
+
+Without a policy a job gets ten attempts, with delays that start at ten seconds, double up to one hour and are
+randomized. `Retry` applies the attempts, delays and timeout of a named resilience policy instead:
+
+```csharp
+[ResiliencePolicy("invoice-email", MaxRetryAttempts = 4, Delay = "10s",
+    Backoff = ResilienceBackoffType.Exponential, MaxDelay = "5m", UseJitter = true, Timeout = "30s")]
+public static partial class InvoiceEmailPolicy;
+
+[Job("invoices.sendEmail", Retry = InvoiceEmailPolicy.Name)]
+public sealed class SendInvoiceEmail(/* … */) : IHandler<SendInvoiceEmail.Command> { /* … */ }
+```
+
+Use `JobError.RetryAfter` when the handler knows better than the policy, for example when another system said for how
+long it is busy:
+
+```csharp
+if (response.StatusCode == HttpStatusCode.TooManyRequests)
+    return JobError.RetryAfter(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(5), "The mail service is busy.");
+```
+
+A job that waits for its retry occupies no worker, no place in its queue's limit and not its key.
+
+When a job would wait again while a newer one waits under `Keep`, `Replace` or `Merge`, the older job ends as
+`Superseded`; under `Merge` its command is first merged into the newer one.
+
+## Crashes and shutdown
+
+Each worker holds a lease that it renews every ten seconds. When a process dies, any other process that knows the
+job, or the same application after its restart, takes the job over **within two minutes**. A run that was taken over
+cannot change the job afterwards.
+
+`OnInterrupted` says what happens to the run that was cut off:
+
+| `OnInterrupted` | What happens |
+| --- | --- |
+| `Retry` (default) | The job waits again and runs on another worker. The interrupted run uses up no attempt. After its process died three times the job ends as `Interrupted`, so a job that kills its process does not kill every process in turn. |
+| `Fail` | The job ends as `Interrupted` and does not start again unasked. For work that must not run twice when nobody knows how far the first run got: a deployment, a migration of a customer's data. Someone looks at it and calls `IJobs.RetryAsync`. |
+
+At shutdown the worker starts no further job and waits for the running ones for a grace period, ten seconds by
+default (`ShutdownGrace`), before it cancels their tokens. A job that still waits when its process stops is not
+interrupted and runs after the restart.
+
+A worker leaves a job alone whose name its application does not know, and logs a warning once such jobs are overdue.
+During a rolling deployment the old nodes therefore do not touch the jobs of a handler that only the new nodes have.
+
+## Long jobs: progress and saved state
+
+An export of a year of bookings writes 400 pages and takes an hour. Two things are missing from a plain job: nobody
+sees how far it is, and after a crash in page 312 it starts again at page 1. `IJobContext` adds both:
+
+```csharp
+[Job("bookings.export", Queue = "exports"), NoTransaction]
+public sealed class ExportBookings(IJobContext job, IHandlerSender sender, IBookingPages pages)
+    : IHandler<ExportBookings.Command> {
+    public sealed record Command(Guid ExportId);
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        var cursor = await job.LoadAsync<ExportCursor>(ct) ?? new ExportCursor(0);   // where the last attempt stopped
+        var count = await pages.CountAsync(command.ExportId, ct);
+
+        for (var page = cursor.Page + 1; page <= count; page++) {
+            // One command per page, with a transaction of its own; it saves the cursor with the page it wrote.
+            await sender.SendAsync(new WriteExportPage.Command(command.ExportId, page), ct);
+            await job.ReportAsync(page * 100 / count, $"page {page} of {count}", ct);
+        }
+
+        return Result.Success();
+    }
+}
+
+public sealed record ExportCursor(int Page);
+```
+
+```csharp
+public sealed class WriteExportPage(IJobContext job, ISqlSession sql) : IHandler<WriteExportPage.Command> {
+    public sealed record Command(Guid ExportId, int Page);
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        // … write the page's rows
+        await job.SaveAsync(new ExportCursor(command.Page), ct);   // commits with the rows, or not at all
+        return Result.Success();
+    }
+}
+```
+
+**Progress.** `ReportAsync(percent, text)` stores how far the job is, and [`GetAsync`](#following-cancelling-and-retrying)
+answers it on every node in `JobInfo.Progress`, with the time of the report.
+
+- **Call it as often as is convenient,** for every row if that is simplest. It writes to the database at most once in
+  two seconds per job; the latest report inside that time is written when it has passed, or with the end of the
+  attempt at the latest.
+- **The percentage** is a whole number from 0 to 100, or `null` when the job cannot tell. **The text** has at most 256
+  characters. An operator reads it, so put no personal data in it that an operator may not see.
+- **It is not part of the job's transaction.** It is written on a connection of its own, so it is seen while the job
+  runs and stays when the attempt fails.
+- **The last report stays** when the next attempt starts, until that attempt reports. Its time says how old it is.
+- **A process that dies** loses a report that was not written yet, at most two seconds of them.
+
+**Saved state.** `SaveAsync(state)` keeps one value for the job, and `LoadAsync<T>()` answers it in this and every
+later attempt: after a failure, after another node took the job over, and after a retry by an operator. `LoadAsync`
+answers `null` when the job never saved.
+
+- **Keep a cursor, not a result:** the last page done, the last id handled. The state has at most 64 KB as JSON, and
+  a larger one is refused with an error that names its size. Results belong in the application's tables.
+- **It is written where the scope's other database work is written.** Inside an open transaction it commits or rolls
+  back with it; without one it is committed when the call returns. In the example the cursor and the page's rows
+  commit together, so no page is written twice and none is skipped. Saving in the job's own handler after the step
+  instead is simpler and repeats at most the one step that ran when the process died.
+- **List the state's type in a `JsonSerializerContext`** the module contributes, as for a command. A type without
+  that metadata is refused at the first save or load, with an error that names the job and the type.
+- **Saving replaces the state.** No call clears it; save a value that means "from the start".
+- **A new command clears it.** Under [`WhenWaiting.Replace` or `Merge`](#one-waiting-job) the waiting job gets a new
+  command, and its state and progress are cleared with the old one. `Keep`, a retry and a takeover keep both.
+- **`JobInfo` does not carry the state.** The operation [`jobs.get`](/docs/capabilities/operating-jobs) answers it
+  beside the stored command.
+
+<Callout type="warn">
+  A job that should go on where it stopped is `[NoTransaction]`. A job in the command transaction rolls its saved
+  state back with a failed attempt, so its next attempt starts from the state before. It also shows progress less
+  often: on PostgreSQL until its first save, and on SQLite only when the attempt ends. A save inside a long
+  transaction holds the job's row, so a cancel of that job waits until the transaction ends.
+</Callout>
+
+A handler that a user and a job both call needs no check: outside a job, `ReportAsync` and `SaveAsync` do nothing and
+`LoadAsync` answers `null`.
+
+## Following, cancelling and retrying
+
+```csharp
+JobInfo? job = await jobs.GetAsync(id, ct);
+JobCancelOutcome cancelled = await jobs.CancelAsync(id, ct);
+JobRetryOutcome retried = await jobs.RetryAsync(id, ct);
+```
+
+- **`GetAsync`** answers the job as the store holds it, on every node: its state, attempts, due time, start, end,
+  last error and [latest progress](#long-jobs-progress-and-saved-state). A job is `Waiting`, `Running`, `Succeeded`, `Failed`, `Interrupted`, `Cancelled` or `Superseded`.
+- **`CancelAsync`** answers `Cancelled` for a waiting job, which then never runs, and `StopRequested` for a running
+  one: its cancellation token is cancelled on the node that runs it, and the job ends as cancelled when its handler
+  stops for it. A job that had ended answers `AlreadyEnded`.
+- **`RetryAsync`** lets a failed, interrupted or cancelled job wait again, due now and with a fresh number of
+  attempts. The job keeps its saved state, so it goes on where it stopped. It answers `NotRetryable` for a job that has not ended, succeeded or was superseded, and `NewerWaits` when
+  a newer job of its tenant, name and key waits under `Keep`, `Replace` or `Merge`.
+
+Cancelling and retrying inside a unit of work take effect when it commits.
+
+**Tenants.** A job belongs to the tenant it was enqueued in. Called in a tenant, the three calls find only that
+tenant's jobs: a job of another tenant, or of none, answers as an id that does not exist (`null`, `NotFound`), also
+when all tenants share one database. Called in no tenant or in the system scope, they find every job of the store;
+under a store per tenant that store is the tenant catalog, which keeps the [jobs across tenants](#jobs-across-tenants).
+
+Ended jobs are deleted after a retention period: seven days for succeeded, cancelled and superseded jobs, ninety days
+for failed and interrupted ones.
+
+The [Jobs module](/docs/capabilities/operating-jobs) offers the same as operations for an operator, with a list by
+filter and changes to many jobs at once.
+
+## Telemetry
+
+Register the activity source and the meter `Elarion.Jobs` (`JobTelemetry.ActivitySourceName`,
+`JobTelemetry.MeterName`) with the host's OpenTelemetry providers. Each attempt is one span, under the trace that
+enqueued the job.
+
+| Instrument | Kind | Meaning |
+| --- | --- | --- |
+| `elarion.jobs.started` | Counter | Attempts that started. |
+| `elarion.jobs.ended` | Counter | Jobs that ended, with the outcome `succeeded`, `failed`, `cancelled`, `superseded` or `interrupted`. |
+| `elarion.jobs.retried` | Counter | Attempts that failed and whose job waits for a retry. |
+| `elarion.jobs.start_delay` | Histogram, seconds | The delay between a job's due time and the start of its attempt. |
+| `elarion.jobs.attempt.duration` | Histogram, seconds | The duration of an attempt. |
+| `elarion.jobs.waiting` | Gauge | The jobs that wait, as the database counts them. |
+
+The tags are the job's name (`elarion.job.name`), its queue (`elarion.job.queue`) and an outcome
+(`elarion.job.outcome`); never the key, the command, the tenant or the id, which the span carries.
+
+`elarion.jobs.waiting` is a count of the database, not of the node: every node reports the same number, so do not sum
+it across nodes. Each node reads it every 15 seconds, and only while a listener records the instrument.
+
+## Testing
+
+`Elarion.Testing.Sql` lists the enqueued jobs and runs the due ones on the calling test, so a test neither starts a
+worker nor waits for one. Turn the host's own worker off (`Elarion:Jobs:RunWorker` set to `false`), or it would race
+the test for the jobs.
+
+```csharp
+[Fact]
+public async Task PlacingAnOrder_SendsTheConfirmation() {
+    await host.ResetAsync();
+    await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IHandlerSender>()
+        .SendAsync(new PlaceOrder.Command("book"), ct).AsTask());
+
+    var mails = await host.Jobs.EnqueuedAsync<SendConfirmation.Command>();
+    mails.Should().ContainSingle(job => job.Command.Title == "book");
+
+    var runs = await host.Jobs.RunDueAsync();
+    runs.Should().OnlyContain(run => run.Succeeded);
+}
+```
+
+- `EnqueuedAsync<TCommand>()` lists the committed jobs of a command, oldest first, whatever their state.
+- `RunDueAsync()` runs the due jobs until none is due, through the worker's own claim, pipeline and end, and returns
+  every attempt. A handler's failure does not throw: it is an attempt with an `Error`. Due is by the host's
+  `TimeProvider`, so a test that moves that clock makes a delayed job or a retry due.
+- A job enqueued in a test scope is in the scope's transaction, which no worker sees. List it with `scope.Jobs`; to
+  run it, let the test commit.
+
+See [Testing](/docs/capabilities/testing#durable-jobs) for the fixture.
+
+## PostgreSQL and SQLite
+
+Jobs are designed for PostgreSQL and also work on SQLite, with these differences:
+
+- SQLite has one writer. A transactional job blocks every other write until it ends, so keep such jobs short or make
+  them `[NoTransaction]`.
+- On PostgreSQL, moving a job whose process died never waits long for a transaction of the application that still
+  holds the job's row: the job stays as it is and is tried at the next poll. SQLite has no such case.
+- Nodes wake each other on PostgreSQL only. On SQLite the workers poll; all processes on one file are on one machine.
+- A once-key and the waiting job of a key work on both. On SQLite the keys of a deleted job go by a trigger as well,
+  because a connection string can switch its foreign keys off.
+
+## What it is not
+
+- **Not a schedule by itself.** Work that repeats on a clock is a job with a
+  [schedule](/docs/capabilities/schedules-and-timers), or a node timer.
+- **Not an event.** A job is one instruction to one handler. A fact that other modules react to is an
+  [integration event](/docs/capabilities/events); see
+  [Job, event or after-commit work](/docs/concepts/background-work#job-event-or-after-commit-work).
+- **Not a job engine for any volume.** The defaults target one to ten nodes on the one PostgreSQL the application
+  already runs. Beyond that tier, run a dedicated job engine beside Elarion.
+
+The design and its rejected alternatives are in
+[ADR-0221](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0221-a-durable-job-is-a-command-that-runs-later.md).

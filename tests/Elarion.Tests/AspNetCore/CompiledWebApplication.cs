@@ -71,9 +71,13 @@ internal static class CompiledWebApplication {
         string name, string source, OutputKind kind, MetadataReference[] references) {
         var ct = TestContext.Current.CancellationToken;
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+        // Without Elarion.Jobs: the host names no SQL database, and a host that referenced the package would compose its
+        // module Jobs, which refuses to start without the job store (spec 0082). Without Elarion.Workflows, which carries
+        // a part of that module (spec 0083) and needs the module composed.
         var platform = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator)
             .Distinct(StringComparer.Ordinal)
+            .Where(static path => Path.GetFileName(path) is not ("Elarion.Jobs.dll" or "Elarion.Workflows.dll"))
             .Select(static path => (MetadataReference)SharedMetadataReferences.FromFile(path));
         var compilation = CSharpCompilation.Create(
             name,

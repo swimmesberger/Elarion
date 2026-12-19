@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.AmbientTenant;
 using Elarion.StoreLoop;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -176,9 +177,7 @@ internal sealed class OutboxDeliveryService : BackgroundService {
             OutboxDispatchOutcome outcome;
             await using (var consumerScope = scopes.CreateAsyncScope()) {
                 // The consumers run in the tenant the event was published in (ADR-0190).
-                using var tenant = message.TenantId is { } tenantId
-                    ? consumerScope.ServiceProvider.GetService<ITenantContext>()?.Scope(tenantId)
-                    : null;
+                using var tenant = TenantLabel.Enter(consumerScope.ServiceProvider, message.TenantId);
                 outcome = await _dispatcher.DispatchAsync(consumerScope.ServiceProvider, message, ct)
                     .ConfigureAwait(false);
             }

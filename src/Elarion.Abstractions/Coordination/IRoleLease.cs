@@ -3,7 +3,7 @@ namespace Elarion.Abstractions.Coordination;
 /// <summary>
 /// A cluster-wide <b>role lease</b> (ADR-0049): time-bounded, self-renewing single-holder election
 /// for a named role — "which instance <em>is</em> X right now". The coarse third member of Elarion's
-/// coordination taxonomy (scheduler claims = per work item, outbox leases = per consumer delivery, role lease =
+/// coordination taxonomy (job claims = per work item, outbox leases = per consumer delivery, role lease =
 /// per role): an application holds a handful of long-lived roles, never per-key locks.
 /// </summary>
 /// <remarks>
@@ -15,7 +15,7 @@ namespace Elarion.Abstractions.Coordination;
 /// lease duration), so a losing holder stops acting before its successor can start. Consumers gate
 /// per unit of work (per call, per polling cycle) rather than starting/stopping on leadership
 /// changes. This is deliberately <em>not</em> a distributed-lock API: no per-key acquisition, no
-/// lock scopes — per-work-item coordination belongs to scheduler claims and outbox leases.
+/// lock scopes — per-work-item coordination belongs to job claims and outbox leases.
 /// </remarks>
 public interface IRoleLease {
     /// <summary>The role this lease elects a holder for.</summary>

@@ -172,6 +172,353 @@ export interface RpcMethods {
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
+  "jobs.cancel": {
+    params: {
+    id: string
+  }
+    result: {
+    outcome: "Cancelled" | "StopRequested" | "AlreadyEnded" | "NotFound"
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.cancelMany": {
+    params: {
+    filter: {
+      name?: string | null | undefined
+      queue?: string | null | undefined
+      state?: ("Waiting" | "Running" | "Succeeded" | "Failed" | "Interrupted" | "Cancelled" | "Superseded") | null | undefined
+      key?: string | null | undefined
+      enqueuedFrom?: string | null | undefined
+      enqueuedBefore?: string | null | undefined
+      endedFrom?: string | null | undefined
+      endedBefore?: string | null | undefined
+    }
+    after?: string | null | undefined
+    countOnly?: boolean
+  }
+    result: {
+    cancelled: number
+    stopRequested: number
+    alreadyEnded: number
+    notFound: number
+    matched: number
+    more: boolean
+    next?: string | null | undefined
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.empty_filter": { kind: "validation"; data: undefined }
+      "jobs.malformed_cursor": { kind: "validation"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.get": {
+    params: {
+    id: string
+  }
+    result: {
+    job: {
+      id: string
+      name: string
+      key?: string | null | undefined
+      queue: string
+      state: "Waiting" | "Running" | "Succeeded" | "Failed" | "Interrupted" | "Cancelled" | "Superseded"
+      attempts: number
+      enqueuedAt: string
+      dueAt: string
+      startedAt?: string | null | undefined
+      endedAt?: string | null | undefined
+      plannedFor?: string | null | undefined
+      lastError?: {
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        message: string
+        code: string
+        data?: unknown
+      } | null | undefined
+      progress?: {
+        percent?: number | null | undefined
+        text?: string | null | undefined
+        reportedAt: string
+      } | null | undefined
+      parentId?: string | null | undefined
+    }
+    command: unknown
+    savedState?: unknown
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.not_found": { kind: "not_found"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.list": {
+    params: {
+    filter?: {
+      name?: string | null | undefined
+      queue?: string | null | undefined
+      state?: ("Waiting" | "Running" | "Succeeded" | "Failed" | "Interrupted" | "Cancelled" | "Superseded") | null | undefined
+      key?: string | null | undefined
+      enqueuedFrom?: string | null | undefined
+      enqueuedBefore?: string | null | undefined
+      endedFrom?: string | null | undefined
+      endedBefore?: string | null | undefined
+    } | null | undefined
+    after?: string | null | undefined
+    before?: string | null | undefined
+    size?: number
+  }
+    result: {
+    items: ({
+      id: string
+      name: string
+      key?: string | null | undefined
+      queue: string
+      state: "Waiting" | "Running" | "Succeeded" | "Failed" | "Interrupted" | "Cancelled" | "Superseded"
+      attempts: number
+      enqueuedAt: string
+      dueAt: string
+      startedAt?: string | null | undefined
+      endedAt?: string | null | undefined
+      plannedFor?: string | null | undefined
+      lastError?: {
+        kind: "Validation" | "NotFound" | "Conflict" | "Forbidden" | "BusinessRule" | "Internal" | "Unauthorized" | "DecisionRequired"
+        message: string
+        code: string
+        data?: unknown
+      } | null | undefined
+      progress?: {
+        percent?: number | null | undefined
+        text?: string | null | undefined
+        reportedAt: string
+      } | null | undefined
+      parentId?: string | null | undefined
+    })[]
+    startCursor?: string | null | undefined
+    endCursor?: string | null | undefined
+    hasNext: boolean
+    hasPrevious: boolean
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.malformed_cursor": { kind: "validation"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.queues.list": {
+    params: unknown
+    result: {
+    queues: ({
+      name: string
+      waiting: number
+      running: number
+      oldestOverdueAt?: string | null | undefined
+      perNode?: number | null | undefined
+      acrossNodes?: number | null | undefined
+      priority: number
+      pausedAt?: string | null | undefined
+      pauseNote?: string | null | undefined
+    })[]
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.queues.pause": {
+    params: {
+    name: string
+    note?: string | null | undefined
+  }
+    result: {
+    name: string
+    waiting: number
+    running: number
+    oldestOverdueAt?: string | null | undefined
+    perNode?: number | null | undefined
+    acrossNodes?: number | null | undefined
+    priority: number
+    pausedAt?: string | null | undefined
+    pauseNote?: string | null | undefined
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.application_wide": { kind: "forbidden"; data: undefined }
+      "jobs.invalid_request": { kind: "validation"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.queues.resume": {
+    params: {
+    name: string
+  }
+    result: {
+    name: string
+    waiting: number
+    running: number
+    oldestOverdueAt?: string | null | undefined
+    perNode?: number | null | undefined
+    acrossNodes?: number | null | undefined
+    priority: number
+    pausedAt?: string | null | undefined
+    pauseNote?: string | null | undefined
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.application_wide": { kind: "forbidden"; data: undefined }
+      "jobs.invalid_request": { kind: "validation"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.retry": {
+    params: {
+    id: string
+  }
+    result: {
+    outcome: "Waiting" | "NotRetryable" | "NewerWaits" | "NotFound"
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.retryMany": {
+    params: {
+    filter: {
+      name?: string | null | undefined
+      queue?: string | null | undefined
+      state?: ("Waiting" | "Running" | "Succeeded" | "Failed" | "Interrupted" | "Cancelled" | "Superseded") | null | undefined
+      key?: string | null | undefined
+      enqueuedFrom?: string | null | undefined
+      enqueuedBefore?: string | null | undefined
+      endedFrom?: string | null | undefined
+      endedBefore?: string | null | undefined
+    }
+    after?: string | null | undefined
+    countOnly?: boolean
+  }
+    result: {
+    retried: number
+    notRetryable: number
+    newerWaits: number
+    notFound: number
+    matched: number
+    more: boolean
+    next?: string | null | undefined
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.empty_filter": { kind: "validation"; data: undefined }
+      "jobs.malformed_cursor": { kind: "validation"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.schedules.list": {
+    params: unknown
+    result: {
+    schedules: ({
+      name: string
+      cron?: string | null | undefined
+      timeZone?: string | null | undefined
+      every?: string | null | undefined
+      isEnabled: boolean
+      nextAt?: string | null | undefined
+      handledUntil?: string | null | undefined
+      lastJobId?: string | null | undefined
+      pausedAt?: string | null | undefined
+      pauseNote?: string | null | undefined
+      isPaused: boolean
+    })[]
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.schedules.pause": {
+    params: {
+    name: string
+    note?: string | null | undefined
+  }
+    result: {
+    name: string
+    cron?: string | null | undefined
+    timeZone?: string | null | undefined
+    every?: string | null | undefined
+    isEnabled: boolean
+    nextAt?: string | null | undefined
+    handledUntil?: string | null | undefined
+    lastJobId?: string | null | undefined
+    pausedAt?: string | null | undefined
+    pauseNote?: string | null | undefined
+    isPaused: boolean
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.application_wide": { kind: "forbidden"; data: undefined }
+      "jobs.invalid_request": { kind: "validation"; data: undefined }
+      "jobs.schedule_not_found": { kind: "not_found"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.schedules.resume": {
+    params: {
+    name: string
+  }
+    result: {
+    name: string
+    cron?: string | null | undefined
+    timeZone?: string | null | undefined
+    every?: string | null | undefined
+    isEnabled: boolean
+    nextAt?: string | null | undefined
+    handledUntil?: string | null | undefined
+    lastJobId?: string | null | undefined
+    pausedAt?: string | null | undefined
+    pauseNote?: string | null | undefined
+    isPaused: boolean
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.application_wide": { kind: "forbidden"; data: undefined }
+      "jobs.invalid_request": { kind: "validation"; data: undefined }
+      "jobs.schedule_not_found": { kind: "not_found"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.schedules.runNow": {
+    params: {
+    name: string
+  }
+    result: {
+    id: string
+    outcome: "Created" | "Kept" | "Replaced" | "Merged" | "AlreadyEnqueued"
+  }
+    errors: {
+      "concurrency.conflict": { kind: "conflict"; data: undefined }
+      "concurrency.contended": { kind: "conflict"; data: undefined }
+      "concurrency.locked": { kind: "conflict"; data: undefined }
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.application_wide": { kind: "forbidden"; data: undefined }
+      "jobs.invalid_request": { kind: "validation"; data: undefined }
+      "jobs.schedule_not_found": { kind: "not_found"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
   "timeTracking.addTask": {
     params: {
     targetId: string
@@ -254,6 +601,8 @@ export interface RpcMethods {
       minutes: number
       note?: string | null | undefined
     })[]
+    page: number
+    size: number
     total: number
     hasNext: boolean
     hasPrevious: boolean

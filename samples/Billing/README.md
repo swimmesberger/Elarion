@@ -19,7 +19,7 @@ and how to regenerate.
 | --- | --- |
 | `Billing.Application` | The shared-kernel `Billing.Application.Domain` namespace (the `Client`/`Invoice` SQL records + enums, under no `[AppModule]`), whose mappers and key statements the SQL generator writes; the application's migration stream in `Billing.Application/Migrations` — the database is application logic, so its schema lives here as scripts (the first, `V…__create_schema.sql`, was written from the EF Core model the sample used before; later changes are scripts of their own), and the build checks the records and statements against the schema snapshot `Billing.Api/elarion-sql-schema.json`; the `Core`, `Clients`, and `Invoicing` modules with their handlers, services, jobs, events, and resilience policy — including the Core module's `IAccountStanding` `[ModuleContract]` (a cross-module credit policy `Invoicing` consults before raising an invoice) and the framework **audit trail** (`[Auditable]` handlers, `Elarion.Auditing.PostgreSql`); and the application's logging decorator. Handlers inject the SQL session (`ISqlSession`) directly — no repository. |
 | `Billing.Infrastructure` | Intent-only mechanism adapters only: the SMTP email sender behind the module's port. The database is **not** here — it is application logic and lives in `Billing.Application`. |
-| `Billing.Api` | The ASP.NET Core host: one `builder.AddElarion(…)` that names PostgreSQL and registers what the modules use (the operation wire + MCP, the scheduler/resilience/cache runtimes, the outbox, the audit trail), the migration plan over the application's scripts, `app.UseElarion()` and `app.MapElarion()`, and OpenTelemetry. |
+| `Billing.Api` | The ASP.NET Core host: one `builder.AddElarion(…)` that names PostgreSQL and registers what the modules use (the operation wire + MCP, the resilience and cache runtimes, the outbox, the durable job store, the audit trail), the migration plan over the application's scripts, `app.UseElarion()` and `app.MapElarion()`, and OpenTelemetry. |
 | `Billing.AppHost` | The .NET Aspire app host: provisions PostgreSQL, runs the API and the web frontend, and wires them together. |
 | `Billing.Tests` | Tests against a real PostgreSQL (Testcontainers): the host itself, composed through `WebApplicationFactory<Program>`, including the adoption of the packaged module (`TimeTrackingAdoptionTests`). |
 | `suite/time-tracking` | The packaged module **TimeTracking**, standing in for a module suite's repository: the contract and implementation projects, their install tests, the module-only `rpc-schema.json`, and the UI package `@acme/time-tracking`. It names no application. See [its README](suite/time-tracking/README.md). |
@@ -48,8 +48,8 @@ for when each would graduate to its own assembly.
 - **The full cross-cutting machinery** — a logging decorator in the pipeline's `Outer` slot and the framework's
   transaction stage around every command (ADR-0146), with declarative request validation auto-attached from the DataAnnotations
   on request DTOs (ADR-0027 — the same constraints flow into `rpc-schema.json`, OpenAPI, and the Zod
-  client), per-user caching with tag invalidation, a durable integration-event outbox, deferred-retry
-  background jobs with a resilience policy, and a nightly cron.
+  client), per-user caching with tag invalidation, a durable integration-event outbox, a durable job that sends the
+  invoice email (enqueued in the transaction that stores the invoice, retried by a resilience policy), and a job on a schedule that flags overdue invoices every morning, once across all nodes.
 - **Defaults from the operation's name** (ADR-0141) — `invoices.create` requires the permission
   `invoices.create`, invalidates the cache of `invoices` and names `invoices` in its audit record without an
   attribute saying so; a query's `[Cacheable]` caches under its resource. The host grants every permission
@@ -59,7 +59,7 @@ for when each would graduate to its own assembly.
 - **Real persistence on the SQL tier** — PostgreSQL, provisioned by Aspire, through `[SqlRecord]` SQL records and the
   SQL session: key statements (`FindAsync`, `UpdateAsync` of single columns, `UpdateManyAsync`), SQL with
   interpolated parameters, and a unique index answered as the declared error `ClientEmailTaken` (`[SqlUnique]`)
-  instead of a check before the insert. The overdue job opens a unit of work of its own, so the status change and
+  instead of a check before the insert. The overdue job runs in the transaction of its command, so the status change and
   its `InvoiceOverdue` events commit together. The schema is migration scripts, applied with the framework stores'
   streams by the migration plan before the host reports ready; `dotnet run -- db status`, `db snapshot` and the other
   database commands run against the configured database. An application that keeps EF Core instead registers its

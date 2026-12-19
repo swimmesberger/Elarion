@@ -1141,7 +1141,7 @@ hand-written queries (a list of deleted orders) and `InsertAsync(new OrderArchiv
 The version of an archived row means nothing: `xmin` reads the archive row's own.
 
 **Retention.** `RetentionDays` gives `OrderArchived.Retention` and `PurgeExpiredAsync`; a
-[scheduled job](/docs/capabilities/scheduling) calls it. Erasing one person's data before that is a hand-written
+[scheduled job](/docs/capabilities/schedules-and-timers) calls it. Erasing one person's data before that is a hand-written
 `UPDATE` or `DELETE` on the archive table.
 
 `[SqlArchive]` on a record without a key, on one that maps `archived_at` or `archived_by`, on one whose archive is its

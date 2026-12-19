@@ -12,7 +12,7 @@ namespace Elarion.Hosting;
 /// </summary>
 internal static class ElarionCommandLine {
     public static async Task<int?> RunAsync(IServiceCollection services, IConfiguration configuration,
-        IHostEnvironment environment, IReadOnlyList<string> args, TextWriter output,
+        IHostEnvironment environment, IReadOnlyList<string> args, TextWriter output, TextWriter error,
         CancellationToken cancellationToken) {
         if (args.Count == 0) return null;
 
@@ -28,7 +28,8 @@ internal static class ElarionCommandLine {
                 Configuration = configuration,
                 Environment = environment,
                 Arguments = args,
-                Output = output
+                Output = output,
+                Error = error
             }, cancellationToken).ConfigureAwait(false);
         }
 

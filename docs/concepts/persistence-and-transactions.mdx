@@ -308,7 +308,9 @@ framework trusts. A test that scans the query handlers for `SaveChanges`, or a c
 
 Some work must run only once the command's writes are durable — rendering a document that shows the number the commit
 allocated, calling an external system that must not see an id that may still roll back. Enqueue it on `IAfterCommit`
-from the handler, or from any scoped service the handler calls, and stay in the default pipeline:
+from the handler, or from any scoped service the handler calls, and stay in the default pipeline. After-commit work is
+lost when the process stops; [Work that runs later](/docs/concepts/background-work) says when it is the right choice
+and when the work is a durable job or an event:
 
 ```csharp
 [Handler("invoices.finalise")]
@@ -375,8 +377,10 @@ public sealed class RenderInvoiceDocuments(AppDbContext db, InvoiceDocuments doc
 <Callout type="warn">
   After-commit work is **best-effort and in-process**. It runs once, on the node that handled the request, and is lost
   if the process stops between the commit and the work. Anything that must happen — a mail that must go out, a document
-  that must exist — is written in the transaction as durable work: an [integration event through the
-  outbox](/docs/capabilities/events/backends) or a [leased-work](/docs/capabilities/scheduling) item. The two combine:
+  that must exist — is written in the transaction as durable work: a [durable job](/docs/capabilities/jobs), an
+  [integration event through the outbox](/docs/capabilities/events/backends) or a
+  [leased-work](/docs/capabilities/coordination#leased-work-rows) item;
+  [Work that runs later](/docs/concepts/background-work) says which. The two combine:
   write the durable record in the transaction and enqueue an after-commit attempt that does it at once; the durable
   worker finds it done, or does it after a crash.
 </Callout>
@@ -387,15 +391,16 @@ decorator attaches to every scoped handler once it is registered. Singleton hand
 
 ### One transaction per item
 
-A [scheduled job](/docs/capabilities/scheduling) has no pipeline transaction, and a job that walks a list of rows
-usually wants each row to stand alone: one that fails must not undo or stop the others. `RunEachInTransactionAsync`
-(`Elarion.EntityFrameworkCore.UnitOfWork`) is that loop. On a context registered with `UseDbContext`, each
+A job that walks a list of rows usually wants each row to stand alone: one that fails must not undo or stop the
+others. The first choice is [a job per row](/docs/concepts/background-work#a-row-at-a-time), where each row also has
+its own retries. Where one job keeps the loop, it declares `[NoTransaction]`, so that it has no pipeline transaction,
+and `RunEachInTransactionAsync` (`Elarion.EntityFrameworkCore.UnitOfWork`) is that loop. On a context registered with `UseDbContext`, each
 item's transaction is a unit of work on the session, so the item's statements on the session and on every other
 context commit with it:
 
 ```csharp
-[ScheduledJob("tasks.dueNotices", FixedRate = "1h")]
-public async ValueTask RunAsync(CancellationToken ct) {
+// in a handler with [Job("tasks.dueNotices")], [NoTransaction] and [Schedule(Every = "1h")]
+public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
     var due = await db.Tasks.Where(t => t.DueOn <= today && t.NotifiedOn == null).Select(t => t.Id).ToListAsync(ct);
 
     var result = await db.RunEachInTransactionAsync(due, async (id, ct) => {
@@ -408,6 +413,7 @@ public async ValueTask RunAsync(CancellationToken ct) {
     }, logger, ct);
 
     logger.LogInformation("Due notices: {Committed} sent, {Failed} failed", result.Committed, result.Failed);
+    return Result.Success();
 }
 ```
 

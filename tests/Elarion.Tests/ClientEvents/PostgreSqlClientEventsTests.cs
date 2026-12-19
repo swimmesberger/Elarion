@@ -77,8 +77,13 @@ public sealed partial class PostgreSqlClientEventsIntegrationTests(PostgreSqlCli
         public required string Blob { get; init; }
     }
 
+    private sealed record TenantInvoiceChanged : IClientEvent {
+        public required Guid InvoiceId { get; init; }
+    }
+
     [JsonSerializable(typeof(InvoiceChanged))]
     [JsonSerializable(typeof(NoisyChanged))]
+    [JsonSerializable(typeof(TenantInvoiceChanged))]
     private sealed partial class PostgreSqlClientEventTestContext : JsonSerializerContext;
 
     private static ClientEventSubscription Subscription(string topic, ClientEventScope scope) {
@@ -208,6 +213,67 @@ public sealed partial class PostgreSqlClientEventsIntegrationTests(PostgreSqlCli
         delivered.Payload.Should().Contain(invoiceId.ToString());
     }
 
+    [Fact]
+    public async Task Spec0085_FR010_TenantScopes_CrossTheWire_ToExactlyTheirSubscribers() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        await using var nodeA = await EventNode.StartAsync(fixture.ConnectionString, Ct);
+        await using var nodeB = await EventNode.StartAsync(fixture.ConnectionString, Ct);
+        const string topic = "test.tenantInvoiceChanged";
+        using var inA = nodeB.Source.Subscribe([Subscription(topic, ClientEventScope.Tenant("tenant-a"))]);
+        using var inB = nodeB.Source.Subscribe([Subscription(topic, ClientEventScope.Tenant("tenant-b"))]);
+        using var inNone = nodeB.Source.Subscribe([Subscription(topic, ClientEventScope.NoTenant)]);
+
+        var forA = Guid.CreateVersion7();
+        var forB = Guid.CreateVersion7();
+        var forNone = Guid.CreateVersion7();
+        await nodeA.Publisher.PublishAsync(
+            new TenantInvoiceChanged { InvoiceId = forA }, ClientEventScope.Tenant("tenant-a"), Ct);
+        await nodeA.Publisher.PublishAsync(
+            new TenantInvoiceChanged { InvoiceId = forB }, ClientEventScope.Tenant("tenant-b"), Ct);
+        await nodeA.Publisher.PublishAsync(
+            new TenantInvoiceChanged { InvoiceId = forNone }, ClientEventScope.NoTenant, Ct);
+
+        var onA = await inA.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
+        var onB = await inB.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
+        var onNone = await inNone.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
+        onA.Scope.Should().Be(ClientEventScope.Tenant("tenant-a"));
+        onA.Payload.Should().Contain(forA.ToString());
+        onB.Scope.Should().Be(ClientEventScope.Tenant("tenant-b"));
+        onB.Payload.Should().Contain(forB.ToString());
+        onNone.Scope.Should().Be(ClientEventScope.NoTenant);
+        onNone.Payload.Should().Contain(forNone.ToString());
+
+        await Task.Delay(QuietWindow, Ct);
+        inA.Events.TryRead(out _).Should().BeFalse();
+        inB.Events.TryRead(out _).Should().BeFalse();
+        inNone.Events.TryRead(out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Spec0085_FR010_NotificationOfAnUnknownScopeKind_IsDropped_AndTheStreamStaysLive() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        await using var node = await EventNode.StartAsync(fixture.ConnectionString, Ct);
+        using var handle = node.Source.Subscribe([
+            Subscription("test.invoiceChanged", ClientEventScope.Global),
+            Subscription("test.tenantInvoiceChanged", ClientEventScope.Tenant("tenant-a"))
+        ]);
+
+        // What a node of a newer build would send: a well-formed frame whose scope kind this build does not know.
+        await using (var command = node.Broadcaster.DataSource.CreateCommand("SELECT pg_notify($1, $2)")) {
+            command.Parameters.AddWithValue(new PostgreSqlClientEventOptions().ChannelName);
+            command.Parameters.AddWithValue(PostgreSqlClientEventPayloadTests.WithUnknownScopeKind());
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        await Task.Delay(QuietWindow, Ct);
+        handle.Events.TryRead(out _).Should().BeFalse();
+
+        await node.Publisher.PublishAsync(
+            new TenantInvoiceChanged { InvoiceId = Guid.CreateVersion7() }, ClientEventScope.Tenant("tenant-a"), Ct);
+        var delivered = await handle.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
+        delivered.Topic.Should().Be("test.tenantInvoiceChanged");
+    }
+
     /// <summary>Kills the LISTEN backend(s) server-side, simulating a dropped listen connection.</summary>
     private static async Task TerminateListenBackendsAsync(string connectionString, CancellationToken ct) {
         await using var connection = new NpgsqlConnection(connectionString);
@@ -244,7 +310,8 @@ public sealed partial class PostgreSqlClientEventsIntegrationTests(PostgreSqlCli
             services.ConfigureElarionJson(o => o.TypeInfoResolvers.Add(PostgreSqlClientEventTestContext.Default));
             services.AddElarionClientEvents(events => events
                 .AddTopic<InvoiceChanged>("test.invoiceChanged")
-                .AddTopic<NoisyChanged>("test.noisyChanged"));
+                .AddTopic<NoisyChanged>("test.noisyChanged")
+                .AddTopic<TenantInvoiceChanged>("test.tenantInvoiceChanged", t => t.PerTenant()));
             services.AddElarionPostgreSqlClientEvents(connectionString);
 
             var provider = services.BuildServiceProvider();
@@ -288,5 +355,63 @@ public sealed class PostgreSqlClientEventsRegistrationTests {
 
         using var provider = services.BuildServiceProvider();
         provider.GetRequiredService<IClientEventBroadcaster>().Should().BeOfType<PostgreSqlClientEventBroadcaster>();
+    }
+}
+
+/// <summary>The wire form of a scope in the PostgreSQL broadcast; no database needed.</summary>
+public sealed class PostgreSqlClientEventPayloadTests {
+    private static ClientEventEnvelope Envelope(ClientEventScope scope) {
+        return new ClientEventEnvelope {
+            Id = Guid.CreateVersion7(),
+            Topic = "test.tenantInvoiceChanged",
+            Scope = scope,
+            Payload = "{}"
+        };
+    }
+
+    /// <summary>A well-formed notification whose scope kind no build knows yet, as a newer node would send it.</summary>
+    internal static string WithUnknownScopeKind() {
+        var payload = PostgreSqlClientEventPayload.Serialize(Envelope(ClientEventScope.Tenant("tenant-a")));
+        const string known = "\"ScopeKind\":3";
+        payload.Should().Contain(known);
+        return payload.Replace(known, "\"ScopeKind\":99", StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Spec0085_FR010_TenantScopes_RoundTripThroughTheWireForm(bool inTenant) {
+        var scope = inTenant ? ClientEventScope.Tenant("tenant-a") : ClientEventScope.NoTenant;
+        var envelope = Envelope(scope);
+
+        var wire = PostgreSqlClientEventPayload.Serialize(envelope);
+
+        PostgreSqlClientEventPayload.TryDeserialize(wire, out var parsed).Should().BeTrue();
+        parsed.Should().Be(envelope);
+    }
+
+    [Fact]
+    public void Spec0085_FR010_TheExistingKindsKeepTheirWireNumbers() {
+        // An older node reads these numbers; a renumbering would misroute events during a rolling deployment.
+        ((int)ClientEventScopeKind.Global).Should().Be(0);
+        ((int)ClientEventScopeKind.User).Should().Be(1);
+        ((int)ClientEventScopeKind.Resource).Should().Be(2);
+        ((int)ClientEventScopeKind.Tenant).Should().Be(3);
+        ((int)ClientEventScopeKind.NoTenant).Should().Be(4);
+    }
+
+    [Fact]
+    public void Spec0085_FR010_AnUnknownScopeKind_IsRefusedWithoutThrowing() {
+        var read = () => PostgreSqlClientEventPayload.TryDeserialize(WithUnknownScopeKind(), out _);
+
+        read.Should().NotThrow().Which.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Spec0085_FR010_ATenantScopeWithoutItsValue_IsRefusedWithoutThrowing() {
+        var wire = PostgreSqlClientEventPayload.Serialize(Envelope(ClientEventScope.Tenant("tenant-a")))
+            .Replace("\"ScopeValue\":\"tenant-a\"", "\"ScopeValue\":null", StringComparison.Ordinal);
+
+        PostgreSqlClientEventPayload.TryDeserialize(wire, out _).Should().BeFalse();
     }
 }

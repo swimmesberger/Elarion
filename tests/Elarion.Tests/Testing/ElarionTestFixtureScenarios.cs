@@ -141,9 +141,18 @@ public abstract class ElarionTestFixtureScenarios {
         var pool = "pool-" + Guid.CreateVersion7().ToString("N");
         var wrong = new Host(this, pool, redirect: false);
 
-        var act = async () => await wrong.InitializeAsync();
+        InvalidOperationException? refused = null;
+        try {
+            await wrong.InitializeAsync();
+        }
+        catch (InvalidOperationException exception) {
+            refused = exception;
+        }
 
-        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("not to the test database");
+        // Without a database server the fixture starts no host and refuses nothing: there is nothing to test.
+        Assert.SkipWhen(wrong.UnavailableReason is not null, wrong.UnavailableReason ?? "");
+        refused.Should().NotBeNull("a host that is connected to another database is refused");
+        refused!.Message.Should().Contain("not to the test database");
         wrong.Stopped.Should().BeTrue("a failed start stops the host");
         await using var next = await StartAsync(pool);
         next.Database.Name.Should().NotBe(wrong.LeasedName, "a database a failed start may have half-migrated is dropped");

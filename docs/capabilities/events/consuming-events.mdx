@@ -35,6 +35,14 @@ public sealed class SendInvoiceEmail(IEmailSender email) : IHandler<InvoiceCreat
 }
 ```
 
+<Callout type="info">
+  This consumer and a [durable job](/docs/capabilities/jobs) both send the mail after the commit, and both survive a
+  crash. Consume the event when the publisher should not know who reacts, or when several modules react. Enqueue a job
+  when the sending code knows this one piece of work, or when the work needs a delay, a key, a limit, a run of minutes
+  or a way to follow and cancel it. See
+  [Job, event or after-commit work](/docs/concepts/background-work#job-event-or-after-commit-work).
+</Callout>
+
 Because it *is* a handler, it runs through the **full handler decorator pipeline** — tracing, resilience,
 validation, cache-invalidation — exactly like a command or query handler, and it is discovered,
 registered, and feature-gated by its module like every other handler. The event bus simply becomes one

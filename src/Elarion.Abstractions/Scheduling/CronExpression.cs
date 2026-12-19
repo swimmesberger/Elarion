@@ -19,6 +19,9 @@ public sealed class CronExpression {
     private static readonly string[] DayOfWeekNames =
         ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
+    // The hour field of an expression that runs every hour: bits 0 to 23.
+    private const uint AllHours = (1u << 24) - 1;
+
     private readonly ulong _seconds;
     private readonly ulong _minutes;
     private readonly uint _hours;
@@ -95,12 +98,25 @@ public sealed class CronExpression {
     /// the expression as wall-clock time in <paramref name="timeZone"/>.
     /// </summary>
     /// <remarks>
-    /// Local times skipped by a daylight-saving transition do not fire; ambiguous local
-    /// times resolve to the standard-time instant.
+    /// <para>
+    /// A local time that a clock change skips (02:30 on the night the clock goes from 02:00 to 03:00) maps to the first
+    /// valid instant after the gap, so a job of every day at 02:30 runs at 03:00 that night instead of not at all; several
+    /// skipped times map to that one instant and so to one occurrence. An expression whose hour field names every hour
+    /// skips such times instead: the hours after the gap have occurrences of their own. A local time that a clock change
+    /// repeats resolves to its standard-time instant, so it occurs once (spec 0069, FR-011).
+    /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">The expression never matches.</exception>
     public DateTimeOffset GetNextOccurrence(DateTimeOffset afterUtc, TimeZoneInfo timeZone) {
         var local = TimeZoneInfo.ConvertTime(afterUtc, timeZone).DateTime;
+        // In a repeated hour the local time does not say in which of its two passes afterUtc lies: starting one pass
+        // earlier finds a standard-time instant still ahead, and the check against afterUtc drops what lies behind.
+        if (timeZone.IsAmbiguousTime(local)) {
+            var offsets = timeZone.GetAmbiguousTimeOffsets(local);
+            local -= offsets.Max() - offsets.Min();
+        }
+
+        var everyHour = _hours == AllHours;
         var candidate = local.AddTicks(-(local.Ticks % TimeSpan.TicksPerSecond)).AddSeconds(1);
         var limit = candidate.AddYears(5);
 
@@ -131,6 +147,9 @@ public sealed class CronExpression {
             }
 
             if (timeZone.IsInvalidTime(candidate)) {
+                if (!everyHour && FirstValidInstantAfter(candidate, timeZone) is var mapped && mapped > afterUtc)
+                    return mapped;
+
                 candidate = candidate.AddSeconds(1);
                 continue;
             }
@@ -148,6 +167,16 @@ public sealed class CronExpression {
     /// <inheritdoc />
     public override string ToString() {
         return _text;
+    }
+
+    // The instant at which the gap that holds the skipped local time ends. Clock changes happen at whole minutes, so the
+    // first valid minute after it is the gap's end; a day bounds the search for a zone whose rules say otherwise.
+    private static DateTimeOffset FirstValidInstantAfter(DateTime skipped, TimeZoneInfo timeZone) {
+        var probe = new DateTime(skipped.Year, skipped.Month, skipped.Day, skipped.Hour, skipped.Minute, 0);
+        for (var minute = 0; minute < 24 * 60 && timeZone.IsInvalidTime(probe); minute++)
+            probe = probe.AddMinutes(1);
+
+        return new DateTimeOffset(probe, timeZone.GetUtcOffset(probe));
     }
 
     private bool DayMatches(DateTime date) {

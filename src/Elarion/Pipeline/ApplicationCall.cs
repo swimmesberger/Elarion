@@ -2,15 +2,15 @@ namespace Elarion.Pipeline;
 
 /// <summary>
 /// Marks the code that runs on behalf of the application rather than of a caller: the handler an authorized call
-/// entered, an event consumer, a scheduled job. A handler that this code calls in process carries no implicit
+/// entered, an event consumer, a job, a node timer. A handler that this code calls in process carries no implicit
 /// requirement (ADR-0141): the call that entered the application was authorized, and what the application does
 /// in consequence is its own decision. A requirement the called handler declares is still checked.
 /// </summary>
 /// <remarks>
 /// <para>
 /// The framework begins an application call around the handler an authorization decorator admitted, around every
-/// event consumer and anonymous handler, and around a scheduled job's run. Application code begins one only at an
-/// entry point of its own that is not a caller: a hosted service that sends commands, for example. Never begin one
+/// event consumer and anonymous handler, and around a job's or a node timer's run. Application code begins one only at
+/// an entry point of its own that is not a caller: a hosted service that sends commands, for example. Never begin one
 /// around code that serves a caller (a minimal-API endpoint that invokes a handler), or that caller skips the
 /// operation's permission.
 /// </para>

@@ -1,0 +1,31 @@
+using AwesomeAssertions;
+using Elarion.Abstractions.Hosting;
+using Xunit;
+
+namespace Elarion.Tests.Hosting;
+
+/// <summary>
+/// A module's generated registration holds each capability it uses as a compiled constant, so a module built against an
+/// earlier Abstractions must name the same capability on a newer host: the values never change, and a removed member's
+/// value is not reused.
+/// </summary>
+public sealed class ElarionCapabilityTests {
+    [Fact]
+    public void EachCapability_KeepsItsValue_AndTheRemovedSchedulersValueIsNotReused() {
+        Enum.GetValues<ElarionCapability>().ToDictionary(static capability => capability, static capability => (int)capability)
+            .Should().Equal(new Dictionary<ElarionCapability, int> {
+                [ElarionCapability.Validation] = 0,
+                [ElarionCapability.Caching] = 1,
+                [ElarionCapability.Resilience] = 2,
+                [ElarionCapability.Idempotency] = 3,
+                [ElarionCapability.Auditing] = 4,
+                [ElarionCapability.FeatureFlags] = 5,
+                [ElarionCapability.Transactions] = 6,
+                // 7 was the in-memory scheduler's (spec 0069).
+                [ElarionCapability.Rpc] = 8,
+                [ElarionCapability.ProtectedColumns] = 9,
+                [ElarionCapability.Jobs] = 10,
+                [ElarionCapability.Workflows] = 11
+            });
+    }
+}

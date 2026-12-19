@@ -60,7 +60,9 @@ npm pack --dry-run --workspace src/elarion-ui        # each npm package you chan
 
 The npm packages and the samples' web apps and UI packages are one npm workspace (root `package.json`, one
 `package-lock.json`, ADR-0199): install at the root, never in a member's folder, and add a new sample web app or UI
-package that links a package with `file:` to `workspaces`.
+package that links a package with `file:` to `workspaces`. `Elarion.Jobs` carries its module's UI package
+(`src/Elarion.Jobs/web`, a workspace member): `dotnet pack` refuses the package while that UI package is not built, so
+run `npm ci && npm run build` before `dotnet build` when you pack.
 
 Run `dotnet run --project tests/Elarion.Benchmarks -c Release` for relevant performance-sensitive changes. The `net11.0`
 build compiles with runtime async (ADR-0092; `ElarionRuntimeAsync=false` opts out); when a change touches async hot paths,

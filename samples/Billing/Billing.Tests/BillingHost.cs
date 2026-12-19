@@ -2,6 +2,8 @@ using System.Security.Claims;
 using Elarion.Testing.PostgreSql;
 using Elarion.Testing.Sql;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Billing.Tests;
@@ -9,8 +11,8 @@ namespace Billing.Tests;
 /// <summary>
 /// The application under test (ADR-0154): the Billing host with every module it composes, the TimeTracking packaged
 /// module included, started once per test class against a migrated PostgreSQL database of its own, leased from the test
-/// run's container. A test that runs handlers opens a test scope, which is rolled back. The tests skip without a
-/// container runtime.
+/// run's container. A test that runs handlers opens a test scope, which is rolled back. The host runs no job worker, so
+/// a test runs the jobs it enqueued itself (<c>Jobs.RunDueAsync</c>). The tests skip without a container runtime.
 /// </summary>
 public sealed class BillingHost() : ElarionTestFixture(PostgreSqlTestServer.Default), IAsyncLifetime {
     private WebApplicationFactory<Program>? _factory;
@@ -26,9 +28,27 @@ public sealed class BillingHost() : ElarionTestFixture(PostgreSqlTestServer.Defa
 
     protected override ValueTask<IServiceProvider> StartHostAsync(ElarionTestDatabase database,
         CancellationToken cancellationToken) {
-        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-            builder.UseSetting("ConnectionStrings:billing", database.ConnectionString));
+        _factory = CreateHost(database.ConnectionString, runWorker: false, null);
         return ValueTask.FromResult(_factory.Services);
+    }
+
+    /// <summary>
+    /// Another Billing host on this fixture's database, as a second process would be: started on first use, stopped
+    /// when disposed.
+    /// </summary>
+    /// <param name="runWorker">Whether the host runs the job worker (<c>Elarion:Jobs:RunWorker</c>).</param>
+    /// <param name="configureServices">Replaces services of the host, after the application registered its own.</param>
+    public WebApplicationFactory<Program> CreateHost(bool runWorker, Action<IServiceCollection>? configureServices = null) {
+        return CreateHost(Database.ConnectionString, runWorker, configureServices);
+    }
+
+    private static WebApplicationFactory<Program> CreateHost(string connectionString, bool runWorker,
+        Action<IServiceCollection>? configureServices) {
+        return new WebApplicationFactory<Program>().WithWebHostBuilder(builder => {
+            builder.UseSetting("ConnectionStrings:billing", connectionString);
+            builder.UseSetting("Elarion:Jobs:RunWorker", runWorker ? "true" : "false");
+            if (configureServices is not null) builder.ConfigureTestServices(configureServices);
+        });
     }
 
     protected override async ValueTask StopHostAsync() {

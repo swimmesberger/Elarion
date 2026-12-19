@@ -1,0 +1,167 @@
+---
+title: Schedules and node timers
+description: Start a durable job by the clock, once for the whole application, with a cron expression or an interval; or repeat a method in memory on every node.
+icon: CalendarClock
+---
+
+Two attributes repeat work by the clock. They are for two different kinds of work, and the question that tells them
+apart is: with three nodes, should the work happen once or three times?
+
+| Work | Attribute | Nodes | Survives a crash |
+| --- | --- | --- | --- |
+| The application's work, such as flagging overdue invoices at eight | `[Job]` with `[Schedule]` | once per cluster | yes |
+| One process's own work, such as refreshing what it holds in memory | `[NodeTimer]` | every node | no |
+
+[Work that runs later](/docs/concepts/background-work) compares both with durable jobs, events and after-commit work,
+and has a pattern for each common case.
+
+## Schedules
+
+A schedule stands beside a [durable job](/docs/capabilities/jobs). When its time comes, the job's command is
+enqueued, and from there the run is a job like any other: it runs through the handler's pipeline, is retried after a
+failure, is taken over after a crash, and shows in `IJobs`.
+
+```csharp
+[Job("invoices.flagOverdue")]
+[Schedule(Cron = "0 8 * * *", TimeZone = "Europe/Vienna")]
+public sealed class FlagOverdueInvoices(ISqlSession sql) : IHandler<FlagOverdueInvoices.Command> {
+    public sealed record Command : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        await sql.ExecuteAsync($"UPDATE invoices SET overdue = true WHERE due_on < now() AND paid_on IS NULL", ct);
+        return Result.Success();
+    }
+}
+```
+
+A host with `Elarion.Jobs` and a SQL database has schedules without registering anything. The schedule's command is
+created without a value, so it has no required member (`ELJOB010`); `[Schedule]` on a handler without `[Job]` is
+`ELJOB008`.
+
+### When it runs
+
+A schedule has either a cron expression or an interval.
+
+| | Meaning |
+| --- | --- |
+| `Cron` | A cron expression of five fields, or six with seconds first. |
+| `TimeZone` | The time zone the expression is read in, such as `"Europe/Vienna"`; UTC without it. Only with `Cron`. |
+| `Every` | An interval of at least ten seconds, such as `"15m"` or `"00:15:00"`, counted from the time the schedule last enqueued the job. |
+| `Enabled` | `"true"` or `"false"`. A time that passes while the schedule is off is not caught up. |
+
+- **Once across all nodes.** Every node that runs jobs looks at the schedules, and one of them enqueues the job for a
+  time.
+- **A schedule seen for the first time** starts at the next time of its cron expression, or at once with `Every`.
+- **Times missed while no node ran lead to one run**, however many they were. An interval keeps counting across
+  restarts and deployments.
+- **Clock changes.** A local time that the change to summer time skips runs at the end of the gap, unless the
+  expression runs every hour. A local time that the change back repeats runs once.
+- **Configuration.** Every value takes a placeholder, such as `"${Reports:Cron}"` or `"${Reports:Every:-15m}"`. A
+  changed value applies without a restart, and may start one run at once when the new time has already passed since
+  the last run. The host refuses to start with a value the build would have rejected (`ELJOB009`).
+
+### One run at a time
+
+- **A scheduled job never runs twice at once.** A scheduled job without a `[JobKey]` gets its own name as key, so a
+  run that takes longer than the interval delays the next one instead of overlapping it. This also holds for a run
+  that was enqueued by hand.
+- **At most one run waits.** A time that comes due while a run still waits adds no second one: the waiting run covers
+  it.
+- **A time that comes due while the run before waits for a retry** ends that run as failed and takes its place.
+
+`IJobContext.PlannedFor` is the time a scheduled run was planned for; for a run that covers several times, the
+latest. It is the same in every attempt, so use it, and not the clock, for the day or the period the run works on.
+It is empty for a job that was enqueued otherwise, also by `RunNowAsync`.
+
+```csharp
+if (job.PlannedFor is { } planned && time.GetUtcNow() - planned > TimeSpan.FromHours(2))
+    return Result.Success(); // the morning report is of no use in the afternoon
+```
+
+### Looking and operating
+
+`ISchedules` lists the schedules and operates them, on every node.
+
+```csharp
+IReadOnlyList<ScheduleInfo> all = await schedules.ListAsync(ct);
+await schedules.PauseAsync("invoices.flagOverdue", note: "bank holiday", ct);
+await schedules.ResumeAsync("invoices.flagOverdue", ct);
+EnqueuedJob? run = await schedules.RunNowAsync("invoices.flagOverdue", ct);
+```
+
+- **`ListAsync` and `GetAsync`** answer each schedule with its definition, its next time, the time it is handled up
+  to, its last job and its pause. A schedule is named by its job.
+- **`PauseAsync`** stops new runs on every node until `ResumeAsync`, and leaves a run in progress alone. A pause
+  survives restarts and deployments, and a renamed job keeps it while the former name is declared as an alias. Pausing
+  a paused schedule replaces the note and keeps the time of the first pause.
+- **`ResumeAsync`** does not catch up what was missed meanwhile, and neither does switching `Enabled` on again.
+- **`RunNowAsync`** enqueues the job without changing the schedule.
+
+The [Jobs module](/docs/capabilities/operating-jobs) offers these calls as operations for an operator.
+
+The last twenty succeeded runs of a schedule are kept, whatever the [retention](/docs/capabilities/jobs#following-cancelling-and-retrying)
+of other jobs.
+
+### Tenants
+
+On a host with one database a scheduled job runs once, in no tenant. Under a
+[store per tenant](/docs/capabilities/tenant-stores) a schedule runs once in each tenant's store, inside the tenant,
+and `ISchedules` called in a tenant answers for that tenant's schedules. `ITenantLoop` refuses to run inside such a
+job, because the job already runs in every tenant. Work of the whole application declares
+[`[AcrossTenants]`](/docs/capabilities/jobs#jobs-across-tenants): its schedule runs once.
+
+### Testing
+
+A schedule does not start by itself in a test host. Move the host's clock and run what became due:
+
+```csharp
+var runs = await host.Jobs.AdvanceAsync(TimeSpan.FromDays(1));
+runs.Should().ContainSingle(run => run.Succeeded);
+```
+
+`AdvanceAsync` needs a `FakeTimeProvider` as the host's `TimeProvider`. The clock moves in one step, so a schedule
+whose time passed several times in it runs once, as after a downtime; move it in steps to see each run. See
+[testing durable jobs](/docs/capabilities/jobs#testing).
+
+## Node timers
+
+A node timer repeats a method in memory, in every process. Nothing is stored, and the host needs no database.
+
+```csharp
+public sealed class PriceListCache(IPriceLists lists) {
+    [NodeTimer("5m", InitialDelay = "10s")]
+    public async Task RefreshAsync(CancellationToken ct) => Current = await lists.LoadAsync(ct);
+
+    public PriceList? Current { get; private set; }
+}
+```
+
+- **Where.** The method is in a class of a module, which registers the class as a scoped service; a static method
+  needs no instance. It returns `Task` or `ValueTask`, takes nothing or a `CancellationToken`, and is not generic
+  (`ELJOB011`).
+- **When.** It runs when the host starts, or after `InitialDelay`, and again when the interval has passed since the
+  end of the run before. The interval is a time span (`"00:05:00"`) or a number with `ms`, `s`, `m`, `h` or `d`.
+  There is no cron expression and no time zone: a cron value fails the build and names `[Schedule]`.
+- **Each run** has a scope of its own and is an application call, as its module's code. A run that throws is logged,
+  and the next run comes after the interval. A run that a crash cuts off is lost.
+- **Configuration.** The interval, `InitialDelay` and `Enabled` take a placeholder, such as `"${Prices:Refresh:-5m}"`.
+  A changed value ends the current wait. A timer switched on again runs as soon as its interval has passed since its
+  last run.
+- **Telemetry.** Each run is a span and a failed run is counted, under the source and meter `Elarion.NodeTimers`,
+  tagged with the method's name.
+
+<Callout type="warn">
+  A node timer runs on every node. Work that changes the application's data, sends something or calls another
+  system belongs in a scheduled job, which runs once and runs again after a crash.
+</Callout>
+
+## What they are not
+
+- **Not a way to look for work.** A schedule every few seconds that reads a table for rows to process costs the same
+  with and without work. Let the code that writes the row [enqueue a job](/docs/capabilities/jobs#enqueueing).
+- **Not for once after the start.** That is a hosted service.
+- **Not a job engine for any volume.** As the job store, schedules target one to ten nodes on the one PostgreSQL the
+  application already runs.
+
+The design and its rejected alternatives are in
+[ADR-0221](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0221-a-durable-job-is-a-command-that-runs-later.md).
