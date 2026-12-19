@@ -483,6 +483,87 @@ interrupted and runs after the restart.
 A worker leaves a job alone whose name its application does not know, and logs a warning once such jobs are overdue.
 During a rolling deployment the old nodes therefore do not touch the jobs of a handler that only the new nodes have.
 
+## Long jobs: progress and saved state
+
+An export of a year of bookings writes 400 pages and takes an hour. Two things are missing from a plain job: nobody
+sees how far it is, and after a crash in page 312 it starts again at page 1. `IJobContext` adds both:
+
+```csharp
+[Job("bookings.export", Queue = "exports"), NoTransaction]
+public sealed class ExportBookings(IJobContext job, IHandlerSender sender, IBookingPages pages)
+    : IHandler<ExportBookings.Command> {
+    public sealed record Command(Guid ExportId);
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        var cursor = await job.LoadAsync<ExportCursor>(ct) ?? new ExportCursor(0);   // where the last attempt stopped
+        var count = await pages.CountAsync(command.ExportId, ct);
+
+        for (var page = cursor.Page + 1; page <= count; page++) {
+            // One command per page, with a transaction of its own; it saves the cursor with the page it wrote.
+            await sender.SendAsync(new WriteExportPage.Command(command.ExportId, page), ct);
+            await job.ReportAsync(page * 100 / count, $"page {page} of {count}", ct);
+        }
+
+        return Result.Success();
+    }
+}
+
+public sealed record ExportCursor(int Page);
+```
+
+```csharp
+public sealed class WriteExportPage(IJobContext job, ISqlSession sql) : IHandler<WriteExportPage.Command> {
+    public sealed record Command(Guid ExportId, int Page);
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        // … write the page's rows
+        await job.SaveAsync(new ExportCursor(command.Page), ct);   // commits with the rows, or not at all
+        return Result.Success();
+    }
+}
+```
+
+**Progress.** `ReportAsync(percent, text)` stores how far the job is, and [`GetAsync`](#following-cancelling-and-retrying)
+answers it on every node in `JobInfo.Progress`, with the time of the report.
+
+- **Call it as often as is convenient,** for every row if that is simplest. It writes to the database at most once in
+  two seconds per job; the latest report inside that time is written when it has passed, or with the end of the
+  attempt at the latest.
+- **The percentage** is a whole number from 0 to 100, or `null` when the job cannot tell. **The text** has at most 256
+  characters. An operator reads it, so put no personal data in it that an operator may not see.
+- **It is not part of the job's transaction.** It is written on a connection of its own, so it is seen while the job
+  runs and stays when the attempt fails.
+- **The last report stays** when the next attempt starts, until that attempt reports. Its time says how old it is.
+- **A process that dies** loses a report that was not written yet, at most two seconds of them.
+
+**Saved state.** `SaveAsync(state)` keeps one value for the job, and `LoadAsync<T>()` answers it in this and every
+later attempt: after a failure, after another node took the job over, and after a retry by an operator. `LoadAsync`
+answers `null` when the job never saved.
+
+- **Keep a cursor, not a result:** the last page done, the last id handled. The state has at most 64 KB as JSON, and
+  a larger one is refused with an error that names its size. Results belong in the application's tables.
+- **It is written where the scope's other database work is written.** Inside an open transaction it commits or rolls
+  back with it; without one it is committed when the call returns. In the example the cursor and the page's rows
+  commit together, so no page is written twice and none is skipped. Saving in the job's own handler after the step
+  instead is simpler and repeats at most the one step that ran when the process died.
+- **List the state's type in a `JsonSerializerContext`** the module contributes, as for a command. A type without
+  that metadata is refused at the first save or load, with an error that names the job and the type.
+- **Saving replaces the state.** No call clears it; save a value that means "from the start".
+- **A new command clears it.** Under [`WhenWaiting.Replace` or `Merge`](#one-waiting-job) the waiting job gets a new
+  command, and its state and progress are cleared with the old one. `Keep`, a retry and a takeover keep both.
+- **`JobInfo` does not carry the state.** The operation [`jobs.get`](/docs/capabilities/operating-jobs) answers it
+  beside the stored command.
+
+<Callout type="warn">
+  A job that should go on where it stopped is `[NoTransaction]`. A job in the command transaction rolls its saved
+  state back with a failed attempt, so its next attempt starts from the state before. It also shows progress less
+  often: on PostgreSQL until its first save, and on SQLite only when the attempt ends. A save inside a long
+  transaction holds the job's row, so a cancel of that job waits until the transaction ends.
+</Callout>
+
+A handler that a user and a job both call needs no check: outside a job, `ReportAsync` and `SaveAsync` do nothing and
+`LoadAsync` answers `null`.
+
 ## Following, cancelling and retrying
 
 ```csharp
@@ -491,13 +572,13 @@ JobCancelOutcome cancelled = await jobs.CancelAsync(id, ct);
 JobRetryOutcome retried = await jobs.RetryAsync(id, ct);
 ```
 
-- **`GetAsync`** answers the job as the store holds it, on every node: its state, attempts, due time, start, end and
-  last error. A job is `Waiting`, `Running`, `Succeeded`, `Failed`, `Interrupted`, `Cancelled` or `Superseded`.
+- **`GetAsync`** answers the job as the store holds it, on every node: its state, attempts, due time, start, end,
+  last error and [latest progress](#long-jobs-progress-and-saved-state). A job is `Waiting`, `Running`, `Succeeded`, `Failed`, `Interrupted`, `Cancelled` or `Superseded`.
 - **`CancelAsync`** answers `Cancelled` for a waiting job, which then never runs, and `StopRequested` for a running
   one: its cancellation token is cancelled on the node that runs it, and the job ends as cancelled when its handler
   stops for it. A job that had ended answers `AlreadyEnded`.
 - **`RetryAsync`** lets a failed, interrupted or cancelled job wait again, due now and with a fresh number of
-  attempts. It answers `NotRetryable` for a job that has not ended, succeeded or was superseded, and `NewerWaits` when
+  attempts. The job keeps its saved state, so it goes on where it stopped. It answers `NotRetryable` for a job that has not ended, succeeded or was superseded, and `NewerWaits` when
   a newer job of its tenant, name and key waits under `Keep`, `Replace` or `Merge`.
 
 Cancelling and retrying inside a unit of work take effect when it commits.

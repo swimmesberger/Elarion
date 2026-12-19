@@ -142,6 +142,16 @@ minor releases may include breaking changes.
   member names** (`"state": "Failed"`), also in an application's own answers that carry them; a number is still read.
   See
   [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs).
+- **Long jobs report their progress and go on where they stopped** (`Elarion.Abstractions`, `Elarion.Jobs`,
+  spec 0082). `IJobContext.ReportAsync(percent, text)` stores how far a running job is; every node answers it in
+  `JobInfo.Progress`, and so do `jobs.get` and `jobs.list`. It writes at most once in two seconds however often it is
+  called, outside the job's transaction, so the progress stays when an attempt fails. `SaveAsync(state)` keeps one
+  value of at most 64 KB for the job, and `LoadAsync<T>()` answers it after a failure, after a takeover when the
+  process died, and after an operator's retry; saved inside a step's transaction, the cursor commits with the step's
+  work. `jobs.get` answers the saved state beside the stored command. A new command under `WhenWaiting.Replace` or
+  `Merge` clears state and progress. Outside a job the three calls do nothing. The job store's migration stream goes
+  to version 6 (the catalog's to 4): four nullable columns on the job table. See
+  [Long jobs](https://elarion.wimmesberger.dev/docs/capabilities/jobs#long-jobs-progress-and-saved-state).
 - **`jobs status`: a deployment asks the job store what waits before it rolls out** (`Elarion.Jobs`,
   `Elarion.Abstractions`, spec 0082). `dotnet run -- jobs status` lists every queue with its waiting, running, failed
   and interrupted jobs, its oldest overdue job and its pause, the schedules with their next time, and every stored

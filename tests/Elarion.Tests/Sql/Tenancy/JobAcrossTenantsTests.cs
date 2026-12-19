@@ -13,6 +13,7 @@ using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Elarion.Tests.Migrations;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Elarion.Tests.SqlTenancy;
@@ -490,6 +491,62 @@ public abstract class JobAcrossTenantsTests : IAsyncDisposable {
     // A node of a store per tenant on the catalog, with the test jobs and the jobs across tenants.
     // A host that adds the job store before the stores: it learns of no store per tenant, so it registers no tables for
     // the application's own store.
+    [Fact]
+    public async Task Spec0082_FR022_UnderAStorePerTenant_AReportTheTimerWrites_LandsInTheTenantsStore() {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 9, 0, 0, TimeSpan.Zero));
+        var host = await ProvisionedAsync(services => services.AddSingleton<TimeProvider>(clock), false, "acme", "globex");
+        var tag = Tag();
+
+        var id = await TimerWritesAsync(host, clock, "acme", new NoTransactionJob(tag), tag);
+
+        (await InfoAsync(host, "globex", id)).Should().BeNull("the other tenant's store has no such job");
+    }
+
+    [Fact]
+    public async Task Spec0082_FR022_AReportTheTimerWrites_ForAJobAcrossTenants_LandsInTheApplicationsOwnStore() {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 18, 9, 0, 0, TimeSpan.Zero));
+        var host = await ProvisionedAsync(services => services.AddSingleton<TimeProvider>(clock), false, "acme");
+        var tag = Tag();
+
+        await TimerWritesAsync(host, clock, null, new AcrossJob(tag), tag);
+    }
+
+    // The job reports twice and waits: the first report is written by the call, the second is held back by the throttle
+    // and written by the timer once the clock passed the interval. The timer runs without the tenant of the job's call
+    // (its callback does not flow the execution context): the store it writes to is the run's, read back in the tenant.
+    private async Task<Guid> TimerWritesAsync<TCommand>(TenantHost host, FakeTimeProvider clock, string? tenant,
+        TCommand command, string tag) where TCommand : class, ITestJob {
+        var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Script.On(tag, async call => {
+            await call.Context.ReportAsync(10, "by the call", call.Token);
+            await call.Context.ReportAsync(60, "by the timer", call.Token);
+            reported.TrySetResult();
+            await Script.GateAsync(tag, call.Token);
+            return Result.Success();
+        });
+        var job = await EnqueueAsync(host, tenant, command);
+        var worker = Worker(host);
+        await worker.StartAsync(Ct);
+        try {
+            await reported.Task.WaitAsync(Wait.Default, Ct);
+            (await InfoAsync(host, tenant, job.Id))!.Progress!.Text.Should().Be("by the call");
+
+            clock.Advance(IJobContext.ProgressInterval);
+
+            await Wait.UntilAsync(async () => (await InfoAsync(host, tenant, job.Id))?.Progress?.Text == "by the timer",
+                describe: () => "no write of the timer reached the store");
+            var running = (await InfoAsync(host, tenant, job.Id))!;
+            running.State.Should().Be(JobState.Running, "the handler still waits: only the timer wrote");
+            running.Progress!.Percent.Should().Be(60);
+            Script.Release(tag);
+            await Wait.UntilAsync(async () => (await InfoAsync(host, tenant, job.Id))?.State == JobState.Succeeded);
+            return job.Id;
+        }
+        finally {
+            await worker.StopAsync(CancellationToken.None);
+        }
+    }
+
     private async Task<(TenantHost Host, string Catalog)> JobsFirstAsync(bool across) {
         SkipUnlessAvailable();
         var catalog = await CatalogAsync();

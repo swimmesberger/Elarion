@@ -1,6 +1,7 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Serialization;
 using Elarion.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -72,6 +73,28 @@ public sealed class ElarionTestJobs {
         var support = Support(_fixture.Services);
         await using var scope = _fixture.CreateScope(null, _tenantId);
         return TestJob<TCommand>.From(await support.ListAsync(scope.ServiceProvider, typeof(TCommand), cancellationToken));
+    }
+
+    /// <summary>
+    /// The state the job <paramref name="jobId"/> saved last and committed (<see cref="IJobContext.SaveAsync{T}"/>), read
+    /// back as <typeparamref name="TState"/>; <see langword="null"/> when it saved none or no such job is stored. Its
+    /// progress is <see cref="JobInfo.Progress"/> of <see cref="TestJob{TCommand}.Info"/> and <see cref="TestJobRun.Job"/>.
+    /// </summary>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <typeparam name="TState">The type the job saved its state as.</typeparam>
+    /// <exception cref="InvalidOperationException">
+    /// The host composes no job store, or <typeparamref name="TState"/> has no JSON metadata in the host's resolvers.
+    /// </exception>
+    public async Task<TState?> SavedStateAsync<TState>(Guid jobId, CancellationToken cancellationToken = default)
+        where TState : class {
+        var support = Support(_fixture.Services);
+        await using var scope = _fixture.CreateScope(null, _tenantId);
+        var json = await support.ReadStateAsync(scope.ServiceProvider, jobId, cancellationToken);
+        return json is null
+            ? null
+            : System.Text.Json.JsonSerializer.Deserialize(json,
+                scope.ServiceProvider.GetRequiredService<IElarionJsonSerialization>().GetTypeInfo<TState>());
     }
 
     /// <summary>

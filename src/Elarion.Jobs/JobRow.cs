@@ -11,6 +11,11 @@ namespace Elarion.Jobs;
 /// <see cref="Id"/>, <see cref="WorkerId"/> and <see cref="Attempt"/>, so a run that was taken over changes nothing.
 /// <see cref="Failures"/> is compared with the job's number of attempts and <see cref="Losses"/> with three, so a lost
 /// worker uses up no attempt.
+/// <para>
+/// The job's saved state (<c>saved_state</c>, spec 0082) is a column of the table but no member of the record: the claim
+/// and every list read the record's columns, and a state of up to 64 KB is read only when a run loads it
+/// (<see cref="SqlJobRun"/>) or an operator reads one job.
+/// </para>
 /// </remarks>
 [SqlRecord("elarion_jobs")]
 internal sealed partial record JobRow {
@@ -84,6 +89,15 @@ internal sealed partial record JobRow {
     /// <summary>The schedule that enqueued the job, by its row's name; <see langword="null"/> for a job a caller enqueued.</summary>
     public string? ScheduleName { get; init; }
 
+    /// <summary>The percentage of the latest progress report (spec 0082, FR-022), from 0 to 100, or <see langword="null"/>.</summary>
+    public int? ProgressPercent { get; init; }
+
+    /// <summary>The text of the latest progress report, or <see langword="null"/>.</summary>
+    public string? ProgressText { get; init; }
+
+    /// <summary>When the job reported its latest progress, on the application's clock; <see langword="null"/> before the first report.</summary>
+    public DateTimeOffset? ProgressOnUtc { get; init; }
+
     /// <summary>The row as <see cref="IJobs.GetAsync"/> answers it.</summary>
     public JobInfo ToInfo() {
         return new JobInfo {
@@ -98,7 +112,10 @@ internal sealed partial record JobRow {
             StartedAt = StartedOnUtc,
             EndedAt = EndedOnUtc,
             PlannedFor = PlannedFor,
-            LastError = JobErrorText.Read(Error)
+            LastError = JobErrorText.Read(Error),
+            Progress = ProgressOnUtc is { } reportedAt
+                ? new JobProgress { Percent = ProgressPercent, Text = ProgressText, ReportedAt = reportedAt }
+                : null
         };
     }
 }

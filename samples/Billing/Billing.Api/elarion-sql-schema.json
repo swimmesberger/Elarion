@@ -64,6 +64,11 @@
           "kind": "code",
           "version": "5",
           "name": "JobQueuePausesMigration"
+        },
+        {
+          "kind": "code",
+          "version": "6",
+          "name": "JobProgressMigration"
         }
       ]
     },
@@ -746,6 +751,26 @@
         {
           "name": "schedule_name",
           "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "progress_percent",
+          "type": "int4",
+          "nullable": true
+        },
+        {
+          "name": "progress_text",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "progress_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "saved_state",
+          "type": "text",
           "nullable": true
         }
       ],

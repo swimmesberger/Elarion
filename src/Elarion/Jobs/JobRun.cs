@@ -15,6 +15,7 @@ namespace Elarion.Jobs;
 internal sealed class JobRun : IJobContext {
     private object? _command;
     private IJobCompletion? _completion;
+    private IJobRunStore? _store;
 
     /// <inheritdoc />
     public bool IsJob => _command is not null;
@@ -47,8 +48,13 @@ internal sealed class JobRun : IJobContext {
     /// <param name="attempt">The attempt the claim counted, starting at 1.</param>
     /// <param name="completion">Marks the job done in the handler's transaction, guarded by the attempt.</param>
     /// <param name="plannedFor">The time a schedule's run was planned for; <see langword="null"/> for any other job.</param>
+    /// <param name="store">
+    /// Stores the run's progress and state (spec 0082); <see langword="null"/> for a run without a store, a test's, whose
+    /// reports and saves then do nothing and whose loads answer nothing.
+    /// </param>
     /// <exception cref="InvalidOperationException">The scope already runs a job: a run has a scope of its own.</exception>
-    public void Begin(object command, Guid jobId, int attempt, IJobCompletion completion, DateTimeOffset? plannedFor = null) {
+    public void Begin(object command, Guid jobId, int attempt, IJobCompletion completion, DateTimeOffset? plannedFor = null,
+        IJobRunStore? store = null) {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(completion);
         ArgumentOutOfRangeException.ThrowIfLessThan(attempt, 1);
@@ -58,6 +64,7 @@ internal sealed class JobRun : IJobContext {
 
         _command = command;
         _completion = completion;
+        _store = store;
         JobId = jobId;
         Attempt = attempt;
         PlannedFor = plannedFor;
@@ -85,6 +92,47 @@ internal sealed class JobRun : IJobContext {
 
         CompletedInTransaction = true;
     }
+
+    /// <inheritdoc />
+    public ValueTask ReportAsync(int? percent, string? text, CancellationToken ct = default) {
+        // Checked outside a job too, so a test that calls the handler directly finds a wrong report.
+        if (percent is < 0 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(percent), percent,
+                "A job's progress is a percentage from 0 to 100, or null when the job cannot tell.");
+
+        if (text is { Length: > IJobContext.MaxProgressTextLength })
+            throw new ArgumentOutOfRangeException(nameof(text), text.Length,
+                $"A job's progress text is at most {IJobContext.MaxProgressTextLength} characters, a status line such as "
+                + "\"page 4 of 10\"; this one has " + text.Length + ".");
+
+        return _store is { } store ? store.ReportAsync(percent, text, ct) : ValueTask.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public ValueTask SaveAsync<T>(T state, CancellationToken ct = default) where T : class {
+        ArgumentNullException.ThrowIfNull(state);
+        return _store is { } store ? store.SaveAsync(state, ct) : ValueTask.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public ValueTask<T?> LoadAsync<T>(CancellationToken ct = default) where T : class {
+        return _store is { } store ? store.LoadAsync<T>(ct) : ValueTask.FromResult<T?>(null);
+    }
+}
+
+/// <summary>
+/// Stores the progress and the state of one run of a job (spec 0082, FR-022 to FR-024): the job store provides it per
+/// run, beside its <see cref="IJobCompletion"/>. <see cref="JobRun"/> checks the arguments and calls it only inside a job.
+/// </summary>
+internal interface IJobRunStore {
+    /// <summary>Stores the progress, throttled; the arguments are checked.</summary>
+    ValueTask ReportAsync(int? percent, string? text, CancellationToken ct);
+
+    /// <summary>Stores the state on the scope's session.</summary>
+    ValueTask SaveAsync<T>(T state, CancellationToken ct) where T : class;
+
+    /// <summary>Reads the state on the scope's session.</summary>
+    ValueTask<T?> LoadAsync<T>(CancellationToken ct) where T : class;
 }
 
 /// <summary>

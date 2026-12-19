@@ -239,8 +239,14 @@ export interface RpcMethods {
         code: string
         data?: unknown
       } | null | undefined
+      progress?: {
+        percent?: number | null | undefined
+        text?: string | null | undefined
+        reportedAt: string
+      } | null | undefined
     }
     command: unknown
+    savedState?: unknown
   }
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
@@ -282,6 +288,11 @@ export interface RpcMethods {
         message: string
         code: string
         data?: unknown
+      } | null | undefined
+      progress?: {
+        percent?: number | null | undefined
+        text?: string | null | undefined
+        reportedAt: string
       } | null | undefined
     })[]
     startCursor?: string | null | undefined

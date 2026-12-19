@@ -923,9 +923,11 @@ internal sealed class JobWorker : BackgroundService {
 
             run.Command = command;
             var jobRun = scope.ServiceProvider.GetRequiredService<JobRun>();
-            jobRun.Begin(command, job.Id, job.Attempt, new SqlJobCompletion(
-                scope.ServiceProvider.GetRequiredService<ISqlSession>(), run.Store.Tables, job.Id, run.WorkerId,
-                job.Attempt, _time), job.PlannedFor);
+            // The completion, the progress and the state of the run (spec 0082), on the scope's session.
+            using var store = new SqlJobRun(scope.ServiceProvider.GetRequiredService<ISqlSession>(), run.Store.Scopes,
+                run.Store.Provider, run.Store.Tables, job.Id, descriptor.Name, run.WorkerId, job.Attempt, _time, _json,
+                _logger);
+            jobRun.Begin(command, job.Id, job.Attempt, store, job.PlannedFor, store);
             // A schedule's job in a tenant's store runs once per tenant already: the loop across tenants refuses inside it
             // (spec 0069, FR-023). The application's own store has the key of no tenant: a job there is not marked.
             using var scheduled = job.ScheduleName is not null && run.Store.Key.Length > 0
@@ -946,6 +948,10 @@ internal sealed class JobWorker : BackgroundService {
             catch (Exception ex) {
                 thrown = ex;
                 error = null;
+            }
+            finally {
+                // No report is written after the handler returned; the one held back goes with the end (FR-022).
+                run.Progress = store.CloseProgress();
             }
 
             completedInTransaction = jobRun.CompletedInTransaction;
@@ -1000,7 +1006,8 @@ internal sealed class JobWorker : BackgroundService {
                 if (_crashed) return null;
 
                 var written = await JobRules.EndAsync(tx, run.Store.Provider, run.Store.Tables, run.Job, run.WorkerId, next,
-                    run.Descriptor, _json.Options, _time.GetUtcNow(), CancellationToken.None).ConfigureAwait(false);
+                        run.Descriptor, _json.Options, _time.GetUtcNow(), CancellationToken.None, run.Progress)
+                    .ConfigureAwait(false);
                 if (_crashed) return null;
 
                 await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
@@ -1103,6 +1110,9 @@ internal sealed class JobRunState(JobRow job, JobStoreWorker store, JobDescripto
 
     /// <summary>The error the attempt ended with; <see langword="null"/> when its handler succeeded.</summary>
     public AppError? Error { get; set; }
+
+    /// <summary>The progress report the throttle held back when the handler returned, which the end writes (spec 0082).</summary>
+    public JobProgressValue? Progress { get; set; }
 
     /// <summary>The attempt's outcome as the metrics name it, or <see langword="null"/> when no end committed.</summary>
     public string? Outcome { get; set; }

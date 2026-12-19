@@ -565,9 +565,11 @@ internal sealed class SqlJobs(
         "due_on_utc = CASE WHEN excluded.due_on_utc < elarion_catalog_jobs.due_on_utc THEN excluded.due_on_utc "
         + "ELSE elarion_catalog_jobs.due_on_utc END");
 
+    // A new command clears what the job that waited saved and reported for the old one (spec 0082).
     private static readonly SqlStatement ReplaceWaiting = SqlStatement.Verbatim(
         "command = excluded.command, due_on_utc = excluded.due_on_utc, failures = 0, losses = 0, error = NULL, "
-        + "trace_parent = excluded.trace_parent, enqueued_by = excluded.enqueued_by");
+        + "trace_parent = excluded.trace_parent, enqueued_by = excluded.enqueued_by, saved_state = NULL, "
+        + "progress_percent = NULL, progress_text = NULL, progress_on_utc = NULL");
 
     // FR-014 across a rename: keeps or replaces a job that waits under one of the former names, and answers its id; null
     // when none waits. One statement: the row lock decides between enqueues of nodes that know the new name, which all
@@ -584,7 +586,8 @@ internal sealed class SqlJobs(
             : new SqlStatement(
                 $"""
                  command = {row.Command}, due_on_utc = {row.DueOnUtc}, failures = 0, losses = 0, error = NULL,
-                 trace_parent = {row.TraceParent}, enqueued_by = {row.EnqueuedBy}
+                 trace_parent = {row.TraceParent}, enqueued_by = {row.EnqueuedBy},
+                 {JobStatements.ClearProgressAndState}
                  """);
         return await on.QueryValueOrDefaultAsync<Guid?>(
                 $"""
@@ -631,7 +634,8 @@ internal sealed class SqlJobs(
                         $"""
                          UPDATE {tables.Jobs}
                          SET command = {text}, due_on_utc = {row.DueOnUtc}, failures = 0, losses = 0, error = NULL,
-                             trace_parent = {row.TraceParent}, enqueued_by = {row.EnqueuedBy}
+                             trace_parent = {row.TraceParent}, enqueued_by = {row.EnqueuedBy},
+                             {JobStatements.ClearProgressAndState}
                          WHERE id = {waiting.Id} AND state = {JobStates.Waiting}
                          """,
                         ct)

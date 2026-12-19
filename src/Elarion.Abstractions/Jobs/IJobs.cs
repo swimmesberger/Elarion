@@ -90,7 +90,9 @@ public interface IJobs {
 
     /// <summary>
     /// Lets a failed, interrupted or cancelled job wait again, due now and with a fresh number of attempts, as if it
-    /// were new. For an operator who fixed what made it fail, or who decided that an interrupted job may run again.
+    /// were new. For an operator who fixed what made it fail, or who decided that an interrupted job may run again. The
+    /// job keeps the state it saved (<see cref="IJobContext.SaveAsync{T}"/>), so it goes on where it stopped, and its
+    /// last progress until it reports again.
     /// </summary>
     /// <param name="id">The id an enqueue answered.</param>
     /// <param name="ct">Cancels the request.</param>
@@ -269,7 +271,9 @@ public enum JobState {
     Superseded
 }
 
-/// <summary>A job as the store holds it, answered by <see cref="IJobs.GetAsync"/>.</summary>
+/// <summary>
+/// A job as the store holds it, answered by <see cref="IJobs.GetAsync"/>: everything but its command and its saved state.
+/// </summary>
 public sealed record JobInfo {
     /// <summary>The job's id.</summary>
     public required Guid Id { get; init; }
@@ -312,6 +316,25 @@ public sealed record JobInfo {
     /// exception it threw. <see langword="null"/> while no attempt failed.
     /// </summary>
     public AppError? LastError { get; init; }
+
+    /// <summary>
+    /// The latest progress the job reported (<see cref="IJobContext.ReportAsync"/>), in this attempt or an earlier one;
+    /// <see langword="null"/> while it never reported. Its time tells a report of an earlier attempt from one of the
+    /// running attempt.
+    /// </summary>
+    public JobProgress? Progress { get; init; }
+}
+
+/// <summary>How far a job is, as it reported it last (<see cref="IJobContext.ReportAsync"/>).</summary>
+public sealed record JobProgress {
+    /// <summary>How far the job is, from 0 to 100; <see langword="null"/> when it could not tell.</summary>
+    public int? Percent { get; init; }
+
+    /// <summary>What the job did then, such as "page 4 of 10"; <see langword="null"/> when it said nothing.</summary>
+    public string? Text { get; init; }
+
+    /// <summary>When the job reported it, on the application's clock.</summary>
+    public required DateTimeOffset ReportedAt { get; init; }
 }
 
 /// <summary>What <see cref="IJobs.CancelAsync"/> did. Written to JSON by its member name (spec 0082).</summary>

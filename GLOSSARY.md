@@ -644,6 +644,17 @@ The one moment at which a durable object acts by itself. It is stored with the o
 it, and a job merely wakes the object for it.
 _Avoid_: timer, reminder, schedule
 
+**Job progress**:
+How far a running job says it is: a percentage or none, a short text or none, and the time of the report
+(`IJobContext.ReportAsync`). Every node answers the latest one in `JobInfo.Progress`. It is not part of the job's
+transaction, so it stays when the attempt fails.
+_Avoid_: job status (the state is `Running`, `Failed` and so on), completion
+
+**Saved state** (of a job):
+The one value a job keeps across its attempts with `IJobContext.SaveAsync` and reads with `LoadAsync`: a cursor that
+says where the work stands, so the next attempt, a takeover after a crash and a retry by an operator go on from there.
+_Avoid_: checkpoint, job data, result
+
 **Superseded job**:
 A job that ended without success because a newer one of the same name and key waits in its place.
 _Avoid_: replaced job, skipped job

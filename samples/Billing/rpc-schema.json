@@ -1001,6 +1001,33 @@
                   "message",
                   "code"
                 ]
+              },
+              "progress": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "percent": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "text": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "reportedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "reportedAt"
+                ]
               }
             },
             "required": [
@@ -1013,7 +1040,8 @@
               "dueAt"
             ]
           },
-          "command": true
+          "command": true,
+          "savedState": true
         },
         "required": [
           "job",
@@ -1236,6 +1264,33 @@
                     "kind",
                     "message",
                     "code"
+                  ]
+                },
+                "progress": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "percent": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "text": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "reportedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "reportedAt"
                   ]
                 }
               },

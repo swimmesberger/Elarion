@@ -223,3 +223,21 @@ internal sealed class JobsCatalogQueuePausesMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 4 of the catalog's job stream (spec 0082): the progress and the saved state of the jobs of the application's
+/// own store, as version 6 of the job stream adds them in every other store (<see cref="JobProgressMigration"/> says why).
+/// </summary>
+internal sealed class JobsCatalogProgressMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "4";
+
+    /// <inheritdoc />
+    public string Description => "Add the progress and the saved state of a job of the application's own store";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(JobProgressMigration.Sql(context, "elarion_catalog_jobs"), cancellationToken);
+    }
+}

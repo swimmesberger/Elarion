@@ -119,9 +119,11 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
                 ("Elarion.Jobs", "3", MigrationOutcome.Applied),
                 ("Elarion.Jobs", "4", MigrationOutcome.Applied),
                 ("Elarion.Jobs", "5", MigrationOutcome.Applied),
+                ("Elarion.Jobs", "6", MigrationOutcome.Applied),
                 ("Elarion.Jobs.Catalog", "1", MigrationOutcome.Applied),
                 ("Elarion.Jobs.Catalog", "2", MigrationOutcome.Applied),
-                ("Elarion.Jobs.Catalog", "3", MigrationOutcome.Applied)
+                ("Elarion.Jobs.Catalog", "3", MigrationOutcome.Applied),
+                ("Elarion.Jobs.Catalog", "4", MigrationOutcome.Applied)
             ]);
         foreach (var table in JobTables.Concat(CatalogJobTables))
             (await ScalarAsync<long>(connectionString,
@@ -129,7 +131,14 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
                 .Should().Be(1, table);
         (await ScalarAsync<string>(connectionString,
                 "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_catalog_jobs_schema_history"))
-            .Should().Be("1,2,3");
+            .Should().Be("1,2,3,4");
+        // Spec 0082: the progress and the saved state of a job, on the jobs of both kinds of store.
+        foreach (var table in new[] { "elarion_jobs", "elarion_catalog_jobs" })
+            (await ScalarAsync<long>(connectionString,
+                    "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' "
+                    + $"AND table_name = '{table}' AND is_nullable = 'YES' "
+                    + "AND column_name IN ('progress_percent', 'progress_text', 'progress_on_utc', 'saved_state')"))
+                .Should().Be(4, table);
     }
 
     [Fact]
@@ -287,8 +296,8 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
             .Select(static result => (result.Step.Stream, result.Step.Version))
             .Should().BeEquivalentTo([
                 ("Elarion.Jobs", "1"), ("Elarion.Jobs", "2"), ("Elarion.Jobs", "3"), ("Elarion.Jobs", "4"),
-                ("Elarion.Jobs", "5"), ("Elarion.Jobs.Catalog", "1"), ("Elarion.Jobs.Catalog", "2"),
-                ("Elarion.Jobs.Catalog", "3")
+                ("Elarion.Jobs", "5"), ("Elarion.Jobs", "6"), ("Elarion.Jobs.Catalog", "1"), ("Elarion.Jobs.Catalog", "2"),
+                ("Elarion.Jobs.Catalog", "3"), ("Elarion.Jobs.Catalog", "4")
             ]);
         await using var connection = new SqliteConnection(catalog);
         await connection.OpenAsync(Ct);
@@ -305,6 +314,18 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
             "elarion_catalog_job_once", "elarion_catalog_job_queue_pauses", "tr_elarion_jobs_delete_once",
             "tr_elarion_catalog_jobs_delete_once"
         ]);
+
+        // Spec 0082: the progress and the saved state of a job, on the jobs of both kinds of store.
+        foreach (var table in new[] { "elarion_jobs", "elarion_catalog_jobs" }) {
+            await using var columns = connection.CreateCommand();
+            columns.CommandText = $"SELECT name FROM pragma_table_info('{table}')";
+            var found = new List<string>();
+            await using (var reader = await columns.ExecuteReaderAsync(Ct))
+                while (await reader.ReadAsync(Ct))
+                    found.Add(reader.GetString(0));
+
+            found.Should().Contain(["progress_percent", "progress_text", "progress_on_utc", "saved_state"], table);
+        }
     }
 
     [Theory]

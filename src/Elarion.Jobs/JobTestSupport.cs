@@ -49,6 +49,16 @@ internal sealed class JobTestSupport(IServiceProvider services) : IJobTestSuppor
     }
 
     /// <inheritdoc />
+    public async Task<string?> ReadStateAsync(IServiceProvider scope, Guid jobId, CancellationToken ct) {
+        ArgumentNullException.ThrowIfNull(scope);
+        await using var store = JobStores.Open(scope, scope.GetRequiredService<ISqlSession>(),
+            scope.GetRequiredService<ISqlDatabase>(), JobStores.ReadsOwnStore(scope));
+        return await store.Session.QueryValueOrDefaultAsync<string?>(
+                $"SELECT saved_state FROM {store.Tables.Jobs} WHERE id = {jobId}", ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<JobAttemptReport>> RunDueAsync(IServiceScopeFactory scopes, int maxRuns,
         CancellationToken ct) {
         ArgumentNullException.ThrowIfNull(scopes);

@@ -217,8 +217,14 @@ export const rpcResultSchemas = {
         code: z.string(),
         data: z.unknown().optional(),
       }).nullish().optional(),
+      progress: z.object({
+        percent: z.number().int().nullish().optional(),
+        text: z.string().nullish().optional(),
+        reportedAt: z.string(),
+      }).nullish().optional(),
     }),
     command: z.unknown(),
+    savedState: z.unknown().optional(),
   }),
   "jobs.list": z.object({
     items: z.array(z.object({
@@ -238,6 +244,11 @@ export const rpcResultSchemas = {
         message: z.string(),
         code: z.string(),
         data: z.unknown().optional(),
+      }).nullish().optional(),
+      progress: z.object({
+        percent: z.number().int().nullish().optional(),
+        text: z.string().nullish().optional(),
+        reportedAt: z.string(),
       }).nullish().optional(),
     })),
     startCursor: z.string().nullish().optional(),

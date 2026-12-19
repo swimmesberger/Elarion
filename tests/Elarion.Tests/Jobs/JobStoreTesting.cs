@@ -87,6 +87,8 @@ internal static class JobStoreRegistration {
             options.RunWorker = runWorker;
         });
         TestJobs.AddAll(services);
+        // The states the test jobs save (spec 0082), as an application contributes its context.
+        services.ConfigureElarionJson(static options => options.TypeInfoResolvers.Add(JobStateJsonContext.Default));
     }
 }
 
@@ -305,6 +307,9 @@ public sealed class JobCall(ITestJob command, IServiceProvider services, StoreHo
 
     public bool IsJob { get; } = context.IsJob;
 
+    /// <summary>The scope's job context, for the progress and the state of the run (spec 0082).</summary>
+    public IJobContext Context { get; } = context;
+
     public CancellationToken Token { get; } = ct;
 
     public System.Diagnostics.Activity? Activity { get; } = System.Diagnostics.Activity.Current;
@@ -400,6 +405,9 @@ public sealed record RepeatableReadJob(string Tag) : ITestJob;
 public sealed record SerializableJob(string Tag) : ITestJob;
 
 public sealed record NoTransactionJob(string Tag) : ITestJob;
+
+/// <summary>A <c>[NoTransaction]</c> job that retries quickly (spec 0082).</summary>
+public sealed record NoTransactionRetryJob(string Tag) : ITestJob;
 
 /// <summary>A transactional job whose transaction takes no write lock until its first write, on SQLite too.</summary>
 public sealed record DeferredJob(string Tag) : ITestJob;
@@ -504,6 +512,7 @@ public sealed record AcrossScheduledJob(string Tag) : ITestJob {
 [JsonSerializable(typeof(RepeatableReadJob))]
 [JsonSerializable(typeof(SerializableJob))]
 [JsonSerializable(typeof(NoTransactionJob))]
+[JsonSerializable(typeof(NoTransactionRetryJob))]
 [JsonSerializable(typeof(DeferredJob))]
 [JsonSerializable(typeof(KeyedJob))]
 [JsonSerializable(typeof(KeepJob))]
@@ -532,6 +541,19 @@ public sealed record AcrossScheduledJob(string Tag) : ITestJob {
 [JsonSerializable(typeof(AcrossScheduledJob))]
 internal sealed partial class TestJobsJsonContext : JsonSerializerContext;
 
+/// <summary>The cursor a test job saves (spec 0082).</summary>
+public sealed record JobCursor(int Page);
+
+/// <summary>A state as large as a test makes it.</summary>
+public sealed record LargeState(string Data);
+
+/// <summary>A state no JSON context lists.</summary>
+public sealed record UnlistedState(int Value);
+
+[JsonSerializable(typeof(JobCursor))]
+[JsonSerializable(typeof(LargeState))]
+internal sealed partial class JobStateJsonContext : JsonSerializerContext;
+
 /// <summary>
 /// The test jobs, registered the way the generator registers a <c>[Job]</c> handler (ADR-0221): the descriptor as a
 /// singleton, and the handler's pipeline with the completion stage directly inside the transaction stage.
@@ -543,6 +565,8 @@ internal static class TestJobs {
         Add<RepeatableReadJob>(services, "test.repeatable-read", isolation: IsolationLevel.RepeatableRead);
         Add<SerializableJob>(services, "test.serializable", isolation: IsolationLevel.Serializable);
         Add<NoTransactionJob>(services, "test.no-transaction", transactional: false);
+        Add<NoTransactionRetryJob>(services, "test.no-transaction-retry",
+            d => d with { RetryPolicy = JobStoreRegistration.QuickRetry }, transactional: false);
         Add<DeferredJob>(services, "test.deferred", isolation: IsolationLevel.ReadUncommitted);
         // The jobs the tests hold at a gate take SQLite's write lock only at their first write, so the test and the
         // other nodes can write while the handler waits (an immediate transaction would hold it from the start).

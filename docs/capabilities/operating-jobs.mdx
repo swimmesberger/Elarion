@@ -22,7 +22,7 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
 | Operation | What it does | In `Read` |
 | --- | --- | --- |
 | `jobs.list` | Lists the jobs that match a filter, newest first, a page at a time. | yes |
-| `jobs.get` | Answers one job, with its stored command. | yes |
+| `jobs.get` | Answers one job, with its stored command and its saved state. | yes |
 | `jobs.retry` | Lets a failed, interrupted or cancelled job wait again, due now. | |
 | `jobs.cancel` | Cancels a waiting job, or asks a running one to stop. | |
 | `jobs.retryMany` | Retries every job that matches a filter. | |
@@ -70,14 +70,16 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
 | `endedFrom`, `endedBefore` | The jobs that ended from a time on and before a time. |
 
 - **The answer** holds each job as [`JobInfo`](/docs/capabilities/jobs#following-cancelling-and-retrying) describes
-  it: id, name, key, queue, state, attempts, times and last error. States, outcomes and error kinds are written by
+  it: id, name, key, queue, state, attempts, times, last error and latest
+  [progress](/docs/capabilities/jobs#long-jobs-progress-and-saved-state). States, outcomes and error kinds are written by
   their names, such as `"state": "Failed"`.
 - **Paging** is by cursor, as in every [keyset page](/docs/capabilities/pagination): `size` is 20 by default and at
   most 100, and `after` takes the `endCursor` of the page before. The first page of a large table is as fast as that
   of a small one.
 - **Newest first** means in the order the jobs were enqueued, the latest at the top.
-- **The stored command** is not in the list. It can hold personal data, so only `jobs.get` answers it, behind its own
-  permission.
+- **The stored command and the saved state** are not in the list. They can hold personal data, so only `jobs.get`
+  answers them, behind its own permission. The saved state shows an operator where a failed job stopped, and so what
+  a retry goes on from.
 - **Ended jobs** are listed until their [retention period](/docs/capabilities/jobs#following-cancelling-and-retrying)
   deletes them.
 

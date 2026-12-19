@@ -23,6 +23,15 @@ internal interface IJobTestSupport {
     Task<IReadOnlyList<JobListing>> ListAsync(IServiceProvider services, Type commandType, CancellationToken ct);
 
     /// <summary>
+    /// The state the job <paramref name="jobId"/> saved (spec 0082), as JSON, as the SQL session of
+    /// <paramref name="services"/> sees it; <see langword="null"/> when it saved none or no such job is stored.
+    /// </summary>
+    /// <param name="services">The services of the scope whose session reads.</param>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="ct">Cancels the read.</param>
+    Task<string?> ReadStateAsync(IServiceProvider services, Guid jobId, CancellationToken ct);
+
+    /// <summary>
     /// Runs the due jobs of a store one at a time, in the order of their due times, through the worker's claim, scope,
     /// pipeline and end, until none is due by the host's clock.
     /// </summary>

@@ -119,6 +119,27 @@ public abstract class JobTestSupportScenarios {
     }
 
     [Fact]
+    public async Task Spec0082_FR022_FR023_ATest_ReadsTheProgressAndTheSavedStateOfAJobItRan() {
+        await using var host = await StartAsync(new JobsHost(this));
+        var tag = Tag();
+        _script.On(tag, async call => {
+            await call.Context.SaveAsync(new JobCursor(3), call.Token);
+            await call.Context.ReportAsync(30, "page 3 of 10", call.Token);
+            return Result.Success();
+        });
+        var job = await EnqueueAsync(host, new NoTransactionJob(tag));
+
+        var run = (await host.Jobs.RunDueAsync(Ct)).Should().ContainSingle().Which;
+
+        run.Job.Progress!.Percent.Should().Be(30);
+        run.Job.Progress.Text.Should().Be("page 3 of 10");
+        run.Job.Progress.ReportedAt.Should().Be(_clock.GetUtcNow());
+        (await host.Jobs.EnqueuedAsync<NoTransactionJob>(Ct)).Single().Info.Progress.Should().Be(run.Job.Progress);
+        (await host.Jobs.SavedStateAsync<JobCursor>(job.Id, Ct)).Should().Be(new JobCursor(3));
+        (await host.Jobs.SavedStateAsync<JobCursor>(Guid.CreateVersion7(), Ct)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task Spec0068_FR049_AFailedAttempt_IsReturnedNotThrown_AndItsRetryTenSecondsAway_IsDueOnlyOnceTheClockMoved() {
         await using var host = await StartAsync(new JobsHost(this));
         var tag = Tag();

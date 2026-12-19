@@ -185,20 +185,30 @@ The payment provider announces an hour of maintenance.
 - **FR-020**: Under a store per tenant `jobs status` MUST cover the tenant catalog and every active tenant's store,
   and `--tenant`, `--all-tenants` and `--catalog` MUST limit it as they do for the database commands.
 - **FR-021**: `jobs status` MUST change nothing in the database and start no worker.
-- **FR-038**: On a store whose job tables are missing or behind the build, `jobs status` MUST say so in one sentence
-  that names the pending steps, exit with 1, and still report the other stores.
+- **FR-038**: On a store that lacks a table or a column the command reads, `jobs status` MUST say so in one sentence
+  that names the pending steps, exit with 1, and still report the other stores; a pending step that the command does
+  not need MUST NOT fail it.
 
 ### Progress and state
 
 - **FR-022**: `IJobContext.ReportAsync(percent, text)` MUST store the progress of the running job, so that every node
-  answers it, and MUST write to the database at most once in a documented interval however often it is called.
+  answers it, and MUST write to the database at most once in a documented interval however often it is called. The
+  latest report MUST be stored at the latest when the attempt ends or fails; while the job's own transaction is open,
+  a report MAY wait until then.
 - **FR-023**: `IJobContext.SaveAsync(state)` MUST keep one state value for the job across attempts, takeovers and a
-  retry by an operator, and `LoadAsync<T>()` MUST answer the latest one that was committed, or nothing.
+  retry by an operator, and `LoadAsync<T>()` MUST answer the latest one that was committed or that the same
+  transaction saved, or nothing.
 - **FR-024**: In a job that runs in the command transaction, a saved state MUST commit or roll back with the
   attempt's other writes.
 - **FR-025**: Outside a job `ReportAsync` and `SaveAsync` MUST do nothing and `LoadAsync` MUST answer nothing.
 - **FR-026**: A state over a documented size MUST be refused with an error that names the size and the limit.
 - **FR-027**: `JobInfo` MUST carry the latest progress: percent, text and time.
+- **FR-039**: A new command for a waiting job under `WhenWaiting.Replace` or `WhenWaiting.Merge` MUST clear the job's
+  saved state and progress; `WhenWaiting.Keep`, a retry and a takeover MUST keep them.
+- **FR-040**: `jobs.get` MUST answer the saved state beside the stored command; `JobInfo` and `jobs.list` MUST NOT
+  carry it.
+- **FR-041**: A saved state whose type has no generated JSON metadata MUST be refused with an error that names the
+  job and the type.
 
 ### Following
 

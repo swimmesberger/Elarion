@@ -121,6 +121,35 @@ Each of these has a reasonable alternative. The spec is written for the first on
   table, no row loaded), and the schedule rows. With a million ended jobs on SQLite the command took about 0.13 s;
   PostgreSQL is not measured.
 
+## Decided while building pull request 4
+
+- **Progress is never in the handler's transaction.** A report is written on a connection of its own, so it is seen
+  while the job runs and stays when the attempt fails. It must not wait for the run's transaction, which may wait for
+  it: on PostgreSQL the write skips a row that the run's transaction holds (`SKIP LOCKED`), on SQLite it is not tried
+  while that transaction is open. A report held back goes with the statement that ends the attempt, at no round trip.
+- **The throttle counts tries per attempt,** not successful writes: a write that could not be made is tried again an
+  interval later, never at every report. A timer writes the latest report once the interval has passed, so a report
+  before a long silent step is seen.
+- **The state is written on the scope's session,** in the transaction that is open there. A `[NoTransaction]` job
+  that saves inside a step's command commits its cursor with the step's work; saved outside it, the cursor commits at
+  once. *Rejected:* holding the state in memory until the attempt ends, which would lose the cursor of a long job
+  with the crash it exists for.
+- **Cost of a save inside a long transaction:** the job's row stays locked until the commit, so a cancel of that job
+  waits. A transactional job is short by rule, and a saved state helps it little: a failed attempt rolls the state
+  back.
+- **The claim does not read the state.** `saved_state` is not a member of the job row; `LoadAsync` and `jobs.get`
+  read it by the primary key when asked. The claim returns three more small columns, the progress.
+- **`saved_state` is `text`,** stored like the command. `jsonb` would reorder and re-parse a value nothing queries.
+  The four columns are nullable and without default, so PostgreSQL does not rewrite the table.
+- **No call clears the state,** and `null` means nothing was saved. *Rejected:* `SaveAsync(null)` as "clear".
+- **The last progress stays when a new attempt starts,** until that attempt reports; its time says how old it is.
+  *Rejected:* clearing it at each start, which hides where a failed attempt stood.
+- **A new command clears state and progress** (FR-039), since both belong to the old command.
+- **Limits:** a text of 256 characters, a state of 64 KB as UTF-8, an interval of two seconds, as constants on
+  `IJobContext`. None is a setting.
+- **A missing state type is found at run time** (FR-041), with an error that names the job and the type. A build
+  check would have to find every `SaveAsync<T>` call site; it is not built.
+
 ## What it builds on
 
 - The store's indexes of waiting, running and ended jobs (plan 0068). Listing must page by key over them (SC-005);
@@ -158,7 +187,7 @@ Pull requests 2 to 5 are independent of each other and need only the first. The 
 
 - Whether `jobs.list` answers a total count. A count over a large table is slow, and the page needs it only before a
   change to many jobs (FR-032), where the changing operation's own filter can count up to its limit.
-- How a state value is serialized without reflection. A job's command already has generated metadata; the state type
-  needs the same, and the build should say so when it is missing.
+- Whether the build should report a state type without generated JSON metadata. Today the first `SaveAsync` or
+  `LoadAsync` of that type fails with an error that names the job and the type (FR-041).
 - Whether the module's name `Jobs` collides with a module of an application. `ELMOD019` reports two modules with one
   operation name; a second module named `Jobs` needs its own answer.

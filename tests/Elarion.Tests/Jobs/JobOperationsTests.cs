@@ -229,6 +229,45 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     // An operator looks at one job and stops or restarts it (P1)
 
     [Fact]
+    public async Task Spec0082_FR008_FR027_GetOnAnotherNode_AnswersTheProgressOfARunningJob_AndTheStateItSaved() {
+        var host = await OperatorHostAsync(running: true);
+        var peer = Peer(host, services => ComposeModule(services, _trail));
+        var tag = Tag();
+        var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Script.On(tag, async call => {
+            await call.Context.SaveAsync(new JobCursor(4), call.Token);
+            await call.Context.ReportAsync(40, "page 4 of 10", call.Token);
+            reported.TrySetResult();
+            await Script.GateAsync(tag, call.Token);
+            return Result.Success();
+        });
+        var job = await host.EnqueueAsync(new NoTransactionJob(tag));
+        await reported.Task.WaitAsync(Wait.Default, Ct);
+
+        var details = await OkAsync(await CallAsync<GetJob, JobDetails>(peer, new GetJob { Id = job.Id }));
+        var listed = await OkAsync(await CallAsync<ListJobs, JobPage>(peer, new ListJobs()));
+
+        details.Job.State.Should().Be(JobState.Running);
+        details.Job.Progress!.Percent.Should().Be(40);
+        details.Job.Progress.Text.Should().Be("page 4 of 10");
+        details.SavedState!.Value.GetProperty("page").GetInt32().Should().Be(4);
+        listed.Items.Single().Progress.Should().BeEquivalentTo(details.Job.Progress, "the list answers the progress too");
+        Script.Release(tag);
+        await host.WaitForStateAsync(job.Id, JobState.Succeeded);
+    }
+
+    [Fact]
+    public async Task Spec0082_FR008_Get_AnswersNoSavedState_ForAJobThatSavedNone() {
+        var host = await OperatorHostAsync();
+        var job = await host.EnqueueAsync(new PlainJob(Tag()));
+
+        var details = await OkAsync(await CallAsync<GetJob, JobDetails>(host, new GetJob { Id = job.Id }));
+
+        details.SavedState.Should().BeNull();
+        details.Job.Progress.Should().BeNull();
+    }
+
+    [Fact]
     public async Task Spec0082_FR008_Get_AnswersWhatTheListShows_AndTheStoredCommand() {
         var host = await OperatorHostAsync();
         var tag = Tag();

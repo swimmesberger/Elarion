@@ -216,6 +216,12 @@ public sealed class JobCompletionStageTests {
         public Guid? JobId => Guid.Empty;
         public int Attempt => 1;
         public DateTimeOffset? PlannedFor => null;
+
+        public ValueTask ReportAsync(int? percent, string? text, CancellationToken ct = default) => ValueTask.CompletedTask;
+
+        public ValueTask SaveAsync<T>(T state, CancellationToken ct = default) where T : class => ValueTask.CompletedTask;
+
+        public ValueTask<T?> LoadAsync<T>(CancellationToken ct = default) where T : class => ValueTask.FromResult<T?>(null);
     }
 
     // Succeeds (or fails, when told to); with a nested pipeline, it first sends a new command of its own type through it.

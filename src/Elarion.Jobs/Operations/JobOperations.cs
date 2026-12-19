@@ -52,7 +52,8 @@ public sealed record JobPage {
 
 /// <summary>
 /// Lists the jobs that match a filter, newest first (by their ids, which are minted when they are enqueued), a page at a
-/// time: each job with its id, name, key, queue, state, attempts, times and last error, never its stored command. A
+/// time: each job with its id, name, key, queue, state, attempts, times, last error and progress, never its stored
+/// command or saved state. A
 /// page continues after the last job of the page before it, so the first page of a large store answers as fast as that
 /// of a small one.
 /// </summary>
@@ -85,7 +86,9 @@ public sealed record GetJob : IQuery {
     public required Guid Id { get; init; }
 }
 
-/// <summary>One job as <c>jobs.get</c> answers it: what <c>jobs.list</c> shows of it, and its stored command.</summary>
+/// <summary>
+/// One job as <c>jobs.get</c> answers it: what <c>jobs.list</c> shows of it, its stored command and the state it saved.
+/// </summary>
 public sealed record JobDetails {
     /// <summary>The job, as the list shows it.</summary>
     public required JobInfo Job { get; init; }
@@ -95,23 +98,38 @@ public sealed record JobDetails {
     /// so only this operation answers it.
     /// </summary>
     public required JsonElement Command { get; init; }
+
+    /// <summary>
+    /// The state the job saved last (<see cref="IJobContext.SaveAsync{T}"/>), as the store keeps it: where it stopped,
+    /// for an operator who decides whether to run it again. <see langword="null"/> when it saved none. Like the command,
+    /// only this operation answers it.
+    /// </summary>
+    public JsonElement? SavedState { get; init; }
 }
 
 /// <summary>
-/// Reads one job: what the list shows of it, and its stored command, so an operator sees what a retry would do. A job of
-/// another tenant, or of none when called in a tenant, answers as one that does not exist.
+/// Reads one job: what the list shows of it, its progress, its stored command, so an operator sees what a retry would do,
+/// and the state it saved, so the operator sees where it stopped. A job of another tenant, or of none when called in a
+/// tenant, answers as one that does not exist.
 /// </summary>
 [Handler(JobsModule.Get, Transports = JobsModule.Transports)]
-[Description("Reads one durable job by its id: its state, attempts, times, last error and the command it runs.")]
+[Description("Reads one durable job by its id: its state, attempts, times, last error, progress, the command it runs and the state it saved.")]
 [ProducesError(JobsErrors.NotFound, ErrorKind.NotFound)]
 internal sealed class GetJobHandler(JobBrowser jobs) : IHandler<GetJob, Result<JobDetails>> {
     /// <inheritdoc />
     public async ValueTask<Result<JobDetails>> HandleAsync(GetJob query, CancellationToken ct) {
-        if (await jobs.FindAsync(query.Id, ct).ConfigureAwait(false) is not { } row)
+        if (await jobs.FindAsync(query.Id, ct).ConfigureAwait(false) is not { } found)
             return AppError.NotFound($"No job has the id {query.Id}.", JobsErrors.NotFound);
 
+        var (row, savedState) = found;
         using var command = JsonDocument.Parse(row.Command);
-        return new JobDetails { Job = row.ToInfo(), Command = command.RootElement.Clone() };
+        JsonElement? state = null;
+        if (savedState is not null) {
+            using var saved = JsonDocument.Parse(savedState);
+            state = saved.RootElement.Clone();
+        }
+
+        return new JobDetails { Job = row.ToInfo(), Command = command.RootElement.Clone(), SavedState = state };
     }
 }
 

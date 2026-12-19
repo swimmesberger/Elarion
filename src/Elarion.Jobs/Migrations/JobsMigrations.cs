@@ -358,3 +358,61 @@ internal sealed class JobQueuePausesMigration : ICodeMigration {
         };
     }
 }
+
+/// <summary>
+/// Version 6 of the job stream (spec 0082): on <c>elarion_jobs</c> the latest progress a job reported
+/// (<c>progress_percent</c>, <c>progress_text</c>, <c>progress_on_utc</c>) and the state it saved (<c>saved_state</c>).
+/// </summary>
+/// <remarks>
+/// <para>
+/// Four nullable columns without a default: PostgreSQL adds them to its catalog and rewrites no row, and SQLite changes
+/// only the table's definition, so the step takes a moment on a table of any size. The progress is written at most once
+/// in two seconds per running job, by the job's primary key, and the claim reads it with the row (three small values).
+/// The state is read only when a run loads it or an operator reads one job, never by the claim or a list.
+/// </para>
+/// <para>
+/// The state is <c>text</c>, as the stored command is, not <c>json</c> or <c>jsonb</c>: the store serializes it itself,
+/// so a check on every save would find nothing; <c>jsonb</c> would parse each save of a loop and change its member order;
+/// and nothing queries inside a cursor. The text keeps the JSON exactly as it was written, and an operator who wants to
+/// look into it casts it (<c>saved_state::json</c>). The progress text is <c>text</c> too; its length is checked where it
+/// is reported (<c>IJobContext.MaxProgressTextLength</c>), so a later limit needs no step.
+/// </para>
+/// <para>
+/// Under a store per tenant the application's own store gets the same columns
+/// (<see cref="Catalog.JobsCatalogProgressMigration"/>).
+/// </para>
+/// </remarks>
+internal sealed class JobProgressMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "6";
+
+    /// <inheritdoc />
+    public string Description => "Add the progress and the saved state of a job";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(Sql(context, "elarion_jobs"), cancellationToken);
+    }
+
+    /// <summary>The columns on <paramref name="table"/> on the database of <paramref name="context"/>.</summary>
+    internal static string Sql(MigrationStepContext context, string table) {
+        return StoreDatabase.PostgreSqlOrSqlite(context.Connection, JobsMigrations.StoreName) switch {
+            StoreProvider.PostgreSql =>
+                $"""
+                 ALTER TABLE {table} ADD COLUMN IF NOT EXISTS progress_percent integer;
+                 ALTER TABLE {table} ADD COLUMN IF NOT EXISTS progress_text text;
+                 ALTER TABLE {table} ADD COLUMN IF NOT EXISTS progress_on_utc timestamp with time zone;
+                 ALTER TABLE {table} ADD COLUMN IF NOT EXISTS saved_state text;
+                 """,
+            // SQLite has no IF NOT EXISTS here; the history runs the step once.
+            _ =>
+                $"""
+                 ALTER TABLE "{table}" ADD COLUMN "progress_percent" INTEGER NULL;
+                 ALTER TABLE "{table}" ADD COLUMN "progress_text" TEXT NULL;
+                 ALTER TABLE "{table}" ADD COLUMN "progress_on_utc" TEXT NULL;
+                 ALTER TABLE "{table}" ADD COLUMN "saved_state" TEXT NULL;
+                 """
+        };
+    }
+}

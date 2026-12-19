@@ -181,19 +181,21 @@ internal static class JobStatements {
 
     /// <summary>
     /// Ends a running job, or lets it wait again under <paramref name="waitsAs"/>, guarded by its id, its worker and its
-    /// attempt (the fence): no row means another worker took the job over, and nothing changes.
+    /// attempt (the fence): no row means another worker took the job over, and nothing changes. A progress report the
+    /// throttle held back (<paramref name="progress"/>, spec 0082) is written in the same statement.
     /// </summary>
     public static async Task<bool> EndAsync(
         ISqlStatementSession session, JobTables tables, JobRow job, Guid workerId, JobNext next, string waitsAs,
-        DateTimeOffset now, CancellationToken ct) {
+        DateTimeOffset now, CancellationToken ct, JobProgressValue? progress = null) {
         var error = next.Error is { } e ? JobErrorText.Write(e) : job.Error;
+        var reported = ProgressSet(progress);
         var updated = next.Waits
             ? await session.ExecuteAsync(
                     $"""
                      UPDATE {tables.Jobs}
                      SET state = {JobStates.Waiting}, due_on_utc = {next.DueAt!.Value}, failures = {next.Failures},
                          losses = {next.Losses}, error = {error}, worker_id = NULL, cancel_requested = {false},
-                         name = {waitsAs}
+                         name = {waitsAs}{reported}
                      WHERE id = {job.Id} AND worker_id = {workerId} AND attempt = {job.Attempt}
                        AND state = {JobStates.Running}
                      """,
@@ -203,7 +205,7 @@ internal static class JobStatements {
                     $"""
                      UPDATE {tables.Jobs}
                      SET state = {next.State}, failures = {next.Failures}, losses = {next.Losses}, error = {error},
-                         ended_on_utc = {now}
+                         ended_on_utc = {now}{reported}
                      WHERE id = {job.Id} AND worker_id = {workerId} AND attempt = {job.Attempt}
                        AND state = {JobStates.Running}
                      """,
@@ -212,19 +214,39 @@ internal static class JobStatements {
         return updated == 1;
     }
 
-    /// <summary>Marks a running job succeeded, guarded by the fence.</summary>
+    /// <summary>
+    /// Marks a running job succeeded, guarded by the fence, with the progress report the throttle held back (spec 0082).
+    /// </summary>
     public static async Task<bool> SucceedAsync(
         ISqlStatementSession session, JobTables tables, Guid id, Guid workerId, int attempt, DateTimeOffset now,
-        CancellationToken ct) {
+        CancellationToken ct, JobProgressValue? progress = null) {
         return await session.ExecuteAsync(
                    $"""
-                    UPDATE {tables.Jobs} SET state = {JobStates.Succeeded}, ended_on_utc = {now}
+                    UPDATE {tables.Jobs} SET state = {JobStates.Succeeded}, ended_on_utc = {now}{ProgressSet(progress)}
                     WHERE id = {id} AND worker_id = {workerId} AND attempt = {attempt} AND state = {JobStates.Running}
                     """,
                    ct)
                .ConfigureAwait(false) == 1;
     }
+
+    /// <summary>The columns of a progress report, as more of a <c>SET</c>; nothing without one.</summary>
+    public static SqlStatement ProgressSet(JobProgressValue? progress) {
+        return progress is { } p
+            ? new SqlStatement(
+                $", progress_percent = {p.Percent}, progress_text = {p.Text}, progress_on_utc = {p.ReportedAt}")
+            : SqlStatement.Empty;
+    }
+
+    /// <summary>
+    /// What a new command under <c>Replace</c> or <c>Merge</c> clears of the job that waits (spec 0082): the saved state,
+    /// which belongs to the old command, and the progress, which was the old command's.
+    /// </summary>
+    public static readonly SqlStatement ClearProgressAndState = SqlStatement.Verbatim(
+        "saved_state = NULL, progress_percent = NULL, progress_text = NULL, progress_on_utc = NULL");
 }
+
+/// <summary>A progress report of a run (spec 0082, FR-022): the percentage, the text and the time of the report.</summary>
+internal sealed record JobProgressValue(int? Percent, string? Text, DateTimeOffset ReportedAt);
 
 /// <summary>The rule of a job that would wait again (FR-032): superseded when a newer one waits under its <c>WhenWaiting</c>.</summary>
 internal static class JobRules {
@@ -258,9 +280,10 @@ internal static class JobRules {
         Abstractions.Jobs.JobDescriptor? descriptor,
         System.Text.Json.JsonSerializerOptions json,
         DateTimeOffset now,
-        CancellationToken ct) {
+        CancellationToken ct,
+        JobProgressValue? progress = null) {
         if (!next.Waits || !job.SingleWaiting)
-            return await WriteAsync(session, tables, job, workerId, next, job.Name, now, ct).ConfigureAwait(false);
+            return await WriteAsync(session, tables, job, workerId, next, job.Name, now, ct, progress).ConfigureAwait(false);
 
         var names = JobStatements.NamesOf(descriptor, job.Name);
         var current = descriptor?.Name ?? job.Name;
@@ -277,7 +300,7 @@ internal static class JobRules {
                         return await WriteAsync(session, tables, job, workerId, new JobNext {
                                 State = JobStates.Failed, Failures = Math.Max(next.Failures, job.Failures + 1),
                                 Losses = next.Losses, Error = error
-                            }, job.Name, now, ct)
+                            }, job.Name, now, ct, progress)
                             .ConfigureAwait(false);
                     }
 
@@ -286,7 +309,7 @@ internal static class JobRules {
 
                 // The fenced end first: a run that was taken over must not change the newer job either (FR-034).
                 if (await WriteAsync(session, tables, job, workerId, next with { State = JobStates.Superseded }, job.Name,
-                            now, ct)
+                            now, ct, progress)
                         .ConfigureAwait(false) is null)
                     return null;
 
@@ -301,21 +324,23 @@ internal static class JobRules {
 
             string? written = null;
             if (await JobStatements.TryUniqueAsync(session,
-                    async token => written = await WriteAsync(session, tables, job, workerId, next, current, now, token)
+                    async token => written = await WriteAsync(session, tables, job, workerId, next, current, now, token,
+                            progress)
                         .ConfigureAwait(false),
                     ct).ConfigureAwait(false))
                 return written;
         }
 
         return await WriteAsync(session, tables, job, workerId, next with { State = JobStates.Superseded }, job.Name, now,
-                ct)
+                ct, progress)
             .ConfigureAwait(false);
     }
 
     private static async Task<string?> WriteAsync(
         ISqlStatementSession session, JobTables tables, JobRow job, Guid workerId, JobNext next, string waitsAs,
-        DateTimeOffset now, CancellationToken ct) {
-        return await JobStatements.EndAsync(session, tables, job, workerId, next, waitsAs, now, ct).ConfigureAwait(false)
+        DateTimeOffset now, CancellationToken ct, JobProgressValue? progress) {
+        return await JobStatements.EndAsync(session, tables, job, workerId, next, waitsAs, now, ct, progress)
+                   .ConfigureAwait(false)
             ? next.State
             : null;
     }

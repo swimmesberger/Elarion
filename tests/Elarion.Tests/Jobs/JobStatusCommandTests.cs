@@ -191,6 +191,22 @@ public abstract class JobStatusCommandTests(IJobStoreFixture fixture) : JobStore
     }
 
     [Fact]
+    public async Task Spec0082_FR038_OnAStoreBeforeTheColumnsOfProgressAndState_ItStillAnswers() {
+        var (host, services) = await CommandHostAsync();
+        await host.EnqueueAsync(new PlainJob(Tag()));
+        // As a database the sixth step of the job stream has not reached: nothing the command reads needs those columns.
+        await host.ExecuteAsync($"ALTER TABLE elarion_jobs DROP COLUMN progress_percent");
+        await host.ExecuteAsync($"ALTER TABLE elarion_jobs DROP COLUMN progress_text");
+        await host.ExecuteAsync($"ALTER TABLE elarion_jobs DROP COLUMN progress_on_utc");
+        await host.ExecuteAsync($"ALTER TABLE elarion_jobs DROP COLUMN saved_state");
+
+        var (exitCode, output, _) = await RunAsync(services, "status");
+
+        exitCode.Should().Be(0, output);
+        output.Should().MatchRegex(@"(?m)^default\s+1\s+0\s+0\s+0\s+\d{4}");
+    }
+
+    [Fact]
     public async Task Spec0082_FR017_AnEmptyStore_SaysThatNothingWaits() {
         var (_, services) = await CommandHostAsync();
 

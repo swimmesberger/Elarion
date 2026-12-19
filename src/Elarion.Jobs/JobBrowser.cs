@@ -9,7 +9,7 @@ namespace Elarion.Jobs;
 
 /// <summary>
 /// The reads the Jobs module's operations make beyond <see cref="IJobs"/> (spec 0082): a page of the jobs that match a
-/// filter, newest first; one job with its stored command; and the ids a change by filter goes through. Each sees what
+/// filter, newest first; one job with its stored command and saved state; and the ids a change by filter goes through. Each sees what
 /// <see cref="IJobs"/> sees for the caller (FR-012): the store <see cref="JobStores.OpenForCaller"/> opens, limited to
 /// the caller's label with the condition <see cref="SqlJobs"/> adds (<see cref="TenantLabel.Matches"/>).
 /// </summary>
@@ -47,10 +47,19 @@ internal sealed class JobBrowser(ISqlSession session, ISqlDatabase database, Job
             .ConfigureAwait(false);
     }
 
-    /// <summary>The job with <paramref name="id"/>, with its stored command, if the caller sees it.</summary>
-    public async Task<JobRow?> FindAsync(Guid id, CancellationToken ct) {
+    /// <summary>
+    /// The job with <paramref name="id"/>, with its stored command, if the caller sees it, and the state it saved (spec
+    /// 0082), read by a second statement by the primary key: the record leaves the state out, so no list reads it.
+    /// </summary>
+    public async Task<(JobRow Row, string? SavedState)?> FindAsync(Guid id, CancellationToken ct) {
         await using var store = JobStores.OpenForCaller(services, session, database);
-        return await SqlJobs.FindAsync(store, id, TenantLabel.Read(services), ct).ConfigureAwait(false);
+        if (await SqlJobs.FindAsync(store, id, TenantLabel.Read(services), ct).ConfigureAwait(false) is not { } row)
+            return null;
+
+        var state = await store.Session.QueryValueOrDefaultAsync<string?>(
+                $"SELECT saved_state FROM {store.Tables.Jobs} WHERE id = {id}", ct)
+            .ConfigureAwait(false);
+        return (row, state);
     }
 
     /// <summary>
