@@ -125,99 +125,33 @@ internal sealed record JobChange(
 
 /// <summary>
 /// Publishes the changes of jobs as the client event <c>jobs.changed</c> (spec 0082, FR-028, FR-044, FR-045), on this
-/// node, without ever making the caller wait.
+/// node, without ever making the caller wait: the last change of each job in a window of a quarter of a second, once per
+/// audience, or one event that tells an audience of more than <see cref="MostJobs"/> changed jobs to read again
+/// (<see cref="ClientEventFeed{TKey, TChange, TEvent}"/> says how). It is off when the host has no client events, or its
+/// topics do not include <c>jobs.changed</c> (the Jobs module is switched off).
 /// </summary>
-/// <remarks>
-/// <para>
-/// <b>The caller's side.</b> <see cref="Changed"/> takes a lock for the length of a dictionary write and returns; the
-/// first change of a quiet window starts the send on a pool thread, without the caller's execution context. Nothing it
-/// does throws to a caller, and a publish that fails is logged at the debug level: a client event is a hint.
-/// </para>
-/// <para>
-/// <b>The window.</b> The send waits <see cref="Window"/> (a quarter of a second, on the application's clock) from the
-/// first change, then publishes the last change of each job once per audience. An audience is a tenant, or the
-/// subscribers in no tenant. When more than <see cref="MostJobs"/> jobs of one audience changed in the window, that
-/// audience gets one event that names no job instead (<see cref="JobChanged.ReadAgain"/>), and the other audiences
-/// their events as usual. Changes made while a send publishes wait for the next window.
-/// </para>
-/// <para>
-/// <b>Memory.</b> At most <see cref="MostJobs"/> changes per audience are held, and <see cref="MostHeld"/> in all: an
-/// audience that would hold more is told to read again. An audience that overflowed holds nothing but its mark.
-/// </para>
-/// <para>
-/// <b>Off.</b> The feed is off, and <see cref="Changed"/> returns at once, when the host has no
-/// <see cref="IClientEventPublisher"/>, or its topics do not include <c>jobs.changed</c> (the Jobs module is switched
-/// off). It does not ask <see cref="IClientEventInterest"/>: interest is a node's own, and on PostgreSQL the subscribers of
-/// a change may be on another node.
-/// </para>
-/// </remarks>
-internal sealed class JobChangeFeed : IAsyncDisposable, IDisposable {
+internal sealed class JobChangeFeed(IServiceProvider services, TimeProvider time, ILogger<JobChangeFeed> logger)
+    : ClientEventFeed<Guid, JobChange, JobChanged>(services, time, logger) {
     /// <summary>How long the feed keeps the last change of each job before it publishes: a quarter of a second.</summary>
-    public static readonly TimeSpan Window = TimeSpan.FromMilliseconds(250);
+    public static readonly TimeSpan Window = ClientEventFeedLimits.Window;
 
     /// <summary>How many jobs of one audience may change in a window before it is told to read again: 50.</summary>
-    public const int MostJobs = 50;
+    public const int MostJobs = ClientEventFeedLimits.MostChanges;
 
     /// <summary>How many changes the feed holds in all, over every audience.</summary>
-    public const int MostHeld = 5_000;
+    public const int MostHeld = ClientEventFeedLimits.MostHeld;
 
-    private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(5);
+    /// <inheritdoc />
+    protected override JobChanged ReadAgain { get; } = new() { ReadAgain = true };
 
-    private readonly IClientEventPublisher? _publisher;
-    private readonly TimeProvider _time;
-    private readonly ILogger _logger;
-    private readonly Lock _gate = new();
-    private readonly CancellationTokenSource _stop = new();
-    private Dictionary<ClientEventScope, Audience> _pending = [];
-    private int _held;
-    private Task _sending = Task.CompletedTask;
-    private Task _window = Task.CompletedTask;
-    private bool _sendRunning;
-    private bool _disposed;
+    /// <inheritdoc />
+    protected override Guid KeyOf(JobChange change) => change.Id;
 
-    /// <param name="services">The host's services, where the client events are looked for.</param>
-    /// <param name="time">The application's clock, for the window.</param>
-    /// <param name="logger">Where a failed publish is noted.</param>
-    public JobChangeFeed(IServiceProvider services, TimeProvider time, ILogger<JobChangeFeed> logger) {
-        _time = time;
-        _logger = logger;
-        // FR-045: both optional. The topic is the Jobs module's; without it a publish would fail at every change.
-        if (services.GetService(typeof(IClientEventPublisher)) is IClientEventPublisher publisher
-            && services.GetService(typeof(ClientEventTopicManifest)) is ClientEventTopicManifest manifest
-            && manifest.Topics.Any(static topic => topic.EventType == typeof(JobChanged)))
-            _publisher = publisher;
-    }
+    /// <inheritdoc />
+    protected override (string? Tenant, bool NoTenant) AudienceOf(JobChange change) => (change.Tenant, change.NoTenant);
 
-    /// <summary>Whether the feed publishes: the host has client events and the topic <c>jobs.changed</c>.</summary>
-    public bool IsActive => _publisher is not null;
-
-    /// <summary>The send under way, or a completed task: the tests wait for it.</summary>
-    internal Task Sending {
-        get {
-            lock (_gate) return _sending;
-        }
-    }
-
-    /// <summary>
-    /// A change of a job that committed: held for the window, merged with later changes of the job, and published. Never
-    /// waits and never throws.
-    /// </summary>
-    public void Changed(JobChange change) {
-        if (_publisher is null) return;
-
-        lock (_gate) {
-            if (_disposed) return;
-
-            if (change.Tenant is { } tenant) HoldLocked(ClientEventScope.Tenant(tenant), change);
-            if (change.NoTenant || change.Tenant is null) HoldLocked(ClientEventScope.NoTenant, change);
-            if (_sendRunning) return;
-
-            _sendRunning = true;
-            // The window counts from this change, however late the pool starts the send: its timer starts here.
-            _window = Task.Delay(Window, _time, _stop.Token);
-            using (ExecutionContext.SuppressFlow()) _sending = Task.Run(SendLoopAsync);
-        }
-    }
+    /// <inheritdoc />
+    protected override JobChanged ToEvent(JobChange change) => change.ToEvent();
 
     /// <summary>
     /// Hands <paramref name="change"/> to the feed of <paramref name="services"/> once the transaction of
@@ -235,126 +169,5 @@ internal sealed class JobChangeFeed : IAsyncDisposable, IDisposable {
         if (services.GetService(typeof(ISqlSessionEnlistment)) is ISqlSessionEnlistment enlistment
             && services.GetService(typeof(JobsCommitted)) is JobsCommitted committed)
             committed.AddChange(enlistment, change);
-    }
-
-    /// <summary>Stops the feed: what it holds is dropped, and a send under way is cancelled and waited for.</summary>
-    public async ValueTask DisposeAsync() {
-        Task sending;
-        lock (_gate) {
-            if (_disposed) return;
-
-            _disposed = true;
-            sending = _sending;
-            _pending = [];
-            _held = 0;
-        }
-
-        await _stop.CancelAsync().ConfigureAwait(false);
-        // The loop catches what it throws; the wait is for a publish that is on its way.
-        await Task.WhenAny(sending, Task.Delay(StopWait, TimeProvider.System, CancellationToken.None))
-            .ConfigureAwait(false);
-    }
-
-    /// <summary>Stops the feed: what it holds is dropped, and a send under way is cancelled.</summary>
-    public void Dispose() {
-        lock (_gate) {
-            if (_disposed) return;
-
-            _disposed = true;
-            _pending = [];
-            _held = 0;
-        }
-
-        _stop.Cancel();
-    }
-
-    private void HoldLocked(ClientEventScope scope, JobChange change) {
-        if (!_pending.TryGetValue(scope, out var audience)) {
-            audience = new Audience();
-            _pending[scope] = audience;
-        }
-
-        if (audience.Jobs is not { } jobs) return;
-
-        if (jobs.ContainsKey(change.Id)) {
-            jobs[change.Id] = change;
-            return;
-        }
-
-        if (jobs.Count < MostJobs && _held < MostHeld) {
-            jobs[change.Id] = change;
-            _held++;
-            return;
-        }
-
-        // FR-044: more jobs than one window tells one by one; the audience reads again, and holds nothing more.
-        _held -= jobs.Count;
-        audience.Jobs = null;
-    }
-
-    private async Task SendLoopAsync() {
-        while (true) {
-            Task window;
-            lock (_gate) window = _window;
-            try {
-                await window.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) {
-                lock (_gate) _sendRunning = false;
-                return;
-            }
-
-            Dictionary<ClientEventScope, Audience> batch;
-            lock (_gate) {
-                if (_pending.Count == 0 || _stop.IsCancellationRequested) {
-                    _sendRunning = false;
-                    return;
-                }
-
-                batch = _pending;
-                _pending = [];
-                _held = 0;
-            }
-
-            foreach (var (scope, audience) in batch) {
-                if (audience.Jobs is not { } jobs) {
-                    await PublishAsync(new JobChanged { ReadAgain = true }, scope, null).ConfigureAwait(false);
-                    continue;
-                }
-
-                foreach (var change in jobs.Values)
-                    await PublishAsync(change.ToEvent(), scope, change.Id).ConfigureAwait(false);
-            }
-
-            // The changes made while this send published wait a window of their own; without any the send ends.
-            lock (_gate) {
-                if (_pending.Count == 0 || _stop.IsCancellationRequested) {
-                    _sendRunning = false;
-                    return;
-                }
-
-                _window = Task.Delay(Window, _time, _stop.Token);
-            }
-        }
-    }
-
-    private async Task PublishAsync(JobChanged @event, ClientEventScope scope, Guid? job) {
-        if (_stop.IsCancellationRequested) return;
-
-        try {
-            await _publisher!.PublishAsync(@event, scope, _stop.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (_stop.IsCancellationRequested) {
-            // Stopping: what was not published is dropped.
-        }
-        catch (Exception ex) {
-            // FR-045: a client event is a hint; the page reads the job again when it reconnects or is refreshed.
-            _logger.LogDebug(ex, "The client event of the job {JobId} could not be published.", job);
-        }
-    }
-
-    // The changes held for one audience in the window, or none once it overflowed and reads again.
-    private sealed class Audience {
-        public Dictionary<Guid, JobChange>? Jobs { get; set; } = [];
     }
 }

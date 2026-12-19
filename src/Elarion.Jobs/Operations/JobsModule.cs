@@ -25,6 +25,12 @@ namespace Elarion.Jobs.Operations;
 /// in no tenant. The schedules stay readable in a tenant.
 /// </para>
 /// <para>
+/// A host that references <c>Elarion.Workflows</c> as well has the operations on workflow runs (spec 0083, FR-042):
+/// <c>workflows.runs.list</c>, <c>.get</c>, <c>.cancel</c>, <c>.retryFrom</c>, <c>.acceptChange</c> and <c>.signal</c>.
+/// That package carries them as a part of this module, so they are switched with it, and the sets <c>jobs:read</c> and
+/// <c>jobs:operate</c> hold their permissions.
+/// </para>
+/// <para>
 /// A host switches the module off as one unit by naming it switchable (<c>[assembly: SwitchableModules("Jobs")]</c>) and
 /// setting <c>Modules:Jobs:Enabled</c> to <see langword="false"/>: the operations are gone, and jobs, schedules,
 /// <see cref="IJobs"/> and <see cref="ISchedules"/> work as before. In a host with an audit trail every operation that
@@ -41,16 +47,32 @@ namespace Elarion.Jobs.Operations;
 /// </code>
 /// </example>
 [AppModule("Jobs")]
+// The operations on workflow runs (spec 0083, FR-042) are a part of this module that Elarion.Workflows carries: a host
+// that references both packages has them, switched with the module. The module's sets hold their permissions, so one
+// grant covers jobs and runs; the part's handlers require them, and the module declares them here, where its sets are.
+[DeclarePermission("workflows.runs", "list")]
+[DeclarePermission("workflows.runs", "get")]
+[DeclarePermission("workflows.runs", "cancel")]
+[DeclarePermission("workflows.runs", "retryFrom")]
+[DeclarePermission("workflows.runs", "acceptChange")]
+[DeclarePermission("workflows.runs", "signal")]
 [PermissionSet("read", "Look at jobs",
-    Description = "List the jobs, the queues and the schedules, and read one job with its stored command. Changes nothing.",
-    Permissions = [JobsModule.List, JobsModule.Get, JobsModule.ListQueues, JobsModule.ListSchedules])]
+    Description = "List the jobs, the queues, the schedules and the workflow runs, read one job with its stored command, "
+                  + "and read one run with its steps. Changes nothing.",
+    Permissions = [
+        JobsModule.List, JobsModule.Get, JobsModule.ListQueues, JobsModule.ListSchedules, JobsModule.ListRuns,
+        JobsModule.GetRun
+    ])]
 [PermissionSet("operate", "Operate jobs",
-    Description = "Look at the jobs, the queues and the schedules, retry and cancel jobs one at a time or by a filter, "
-                  + "pause and resume queues, and pause, resume and run schedules.",
+    Description = "Look at the jobs, the queues, the schedules and the workflow runs, retry and cancel jobs one at a time "
+                  + "or by a filter, pause and resume queues, pause, resume and run schedules, and cancel, signal and "
+                  + "repair workflow runs.",
     Permissions = [
         JobsModule.List, JobsModule.Get, JobsModule.Retry, JobsModule.Cancel, JobsModule.RetryMany,
         JobsModule.CancelMany, JobsModule.ListQueues, JobsModule.PauseQueue, JobsModule.ResumeQueue,
-        JobsModule.ListSchedules, JobsModule.PauseSchedule, JobsModule.ResumeSchedule, JobsModule.RunScheduleNow
+        JobsModule.ListSchedules, JobsModule.PauseSchedule, JobsModule.ResumeSchedule, JobsModule.RunScheduleNow,
+        JobsModule.ListRuns, JobsModule.GetRun, JobsModule.CancelRun, JobsModule.RetryRunFrom, JobsModule.AcceptRunChange,
+        JobsModule.SignalRun
     ])]
 public static partial class JobsModule {
     /// <summary>
@@ -101,6 +123,31 @@ public static partial class JobsModule {
 
     /// <summary>The operation <c>jobs.schedules.runNow</c>, and its permission.</summary>
     public const string RunScheduleNow = "jobs.schedules.runNow";
+
+    /// <summary>
+    /// The operation <c>workflows.runs.list</c> and its permission: the workflow runs, a page at a time (spec 0083,
+    /// FR-042). The operations on runs exist on a host that references <c>Elarion.Workflows</c>, which carries them as a
+    /// part of this module; their permissions are declared here, so the module's sets hold them.
+    /// </summary>
+    public const string ListRuns = "workflows.runs.list";
+
+    /// <summary>The operation <c>workflows.runs.get</c>, and its permission: one workflow run with its steps.</summary>
+    public const string GetRun = "workflows.runs.get";
+
+    /// <summary>The operation <c>workflows.runs.cancel</c>, and its permission: cancel a workflow run, with or without undo.</summary>
+    public const string CancelRun = "workflows.runs.cancel";
+
+    /// <summary>The operation <c>workflows.runs.retryFrom</c>, and its permission: run a workflow run again from a step.</summary>
+    public const string RetryRunFrom = "workflows.runs.retryFrom";
+
+    /// <summary>
+    /// The operation <c>workflows.runs.acceptChange</c>, and its permission: let a stalled workflow run go on with the new
+    /// code from its first step that does not fit.
+    /// </summary>
+    public const string AcceptRunChange = "workflows.runs.acceptChange";
+
+    /// <summary>The operation <c>workflows.runs.signal</c>, and its permission: send a signal to a workflow run.</summary>
+    public const string SignalRun = "workflows.runs.signal";
 
     /// <summary>The transports of the module's operations: the operation wire, connections and MCP; never an agent's tool.</summary>
     internal const HandlerTransports Transports = HandlerTransports.Rpc | HandlerTransports.Connection | HandlerTransports.Mcp;

@@ -49,6 +49,12 @@ internal sealed partial record WorkflowRunRow {
 
     /// <summary>The identity of the build whose advance stalled the run last (<see cref="WorkflowBuild"/>, FR-032).</summary>
     public string? StallBuild { get; init; }
+
+    /// <summary>
+    /// The place, from 1, of the first record that no longer fits the code of the advance that stalled the run; what
+    /// <c>workflows.runs.acceptChange</c> deletes from (FR-044). <see langword="null"/> while the run fits.
+    /// </summary>
+    public int? StallPosition { get; init; }
 }
 
 /// <summary>How a run was cancelled (spec 0083, FR-028), as <c>elarion_workflow_runs.cancel_mode</c> keeps it.</summary>
@@ -104,12 +110,7 @@ internal sealed partial record WorkflowStepRow {
         return new WorkflowStepInfo {
             Name = Name,
             Position = Position,
-            State = State switch {
-                WorkflowStepStates.Succeeded => WorkflowStepState.Succeeded,
-                WorkflowStepStates.Waiting => WorkflowStepState.Waiting,
-                WorkflowStepStates.TimedOut => WorkflowStepState.TimedOut,
-                _ => WorkflowStepState.Failed
-            },
+            State = WorkflowStepStates.Of(State),
             StepId = StepId,
             EndedAt = EndedOnUtc,
             Until = UntilOnUtc,
@@ -225,6 +226,16 @@ internal static class WorkflowStepStates {
 
     /// <summary>A wait for a signal whose timeout passed first: it answered nothing (FR-018).</summary>
     public const string TimedOut = "timed_out";
+
+    /// <summary>The state as <see cref="IWorkflows"/> reads it.</summary>
+    public static WorkflowStepState Of(string state) {
+        return state switch {
+            Succeeded => WorkflowStepState.Succeeded,
+            Waiting => WorkflowStepState.Waiting,
+            TimedOut => WorkflowStepState.TimedOut,
+            _ => WorkflowStepState.Failed
+        };
+    }
 }
 
 /// <summary>A signal a run keeps until a wait answers it, as <c>elarion_workflow_signals</c> holds it (FR-019).</summary>

@@ -294,3 +294,32 @@ internal sealed class WorkflowStallMigration : ICodeMigration {
         return context.ExecuteSqlAsync(sql, cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 5 of the workflow stream (spec 0083, FR-044): where a stalled run stopped fitting its code, so an operator's
+/// <c>workflows.runs.acceptChange</c> knows the records to take away.
+/// </summary>
+/// <remarks>
+/// <c>stall_position</c> is null while the run fits, and written with <c>stall_reason</c> by the advance that stalls the
+/// run: the place, from 1, of the first record that no longer fits, the earlier of the record the method did not ask for
+/// and the place where it asked for something new, or the record whose answer no longer reads. Accepting the change
+/// deletes the records from that place on, so the method goes on with the new code from there. An advance that fits
+/// clears it with the other stall columns.
+/// </remarks>
+internal sealed class WorkflowStallPositionMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "5";
+
+    /// <inheritdoc />
+    public string Description => "Add the place where a stalled run stopped fitting its code";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        var sql = StoreDatabase.PostgreSqlOrSqlite(context.Connection, WorkflowsMigrations.StoreName) switch {
+            StoreProvider.PostgreSql => "ALTER TABLE elarion_workflow_runs ADD COLUMN IF NOT EXISTS stall_position integer;",
+            _ => """ALTER TABLE "elarion_workflow_runs" ADD COLUMN "stall_position" INTEGER NULL;"""
+        };
+        return context.ExecuteSqlAsync(sql, cancellationToken);
+    }
+}

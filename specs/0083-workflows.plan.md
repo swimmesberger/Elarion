@@ -209,9 +209,34 @@ unique index for one open run per key, suspension by abandoning the method. Besi
   judged while the project declares a generic handler. The repository's test project does not run the analyzer, so
   the solution's build proves no false positive only for the samples; the four test workflows were read.
 
+## Decided while building pull request 8: operating runs
+
+- **The operations are a part of the Jobs module** (`[assembly: ModulePart("Jobs")]` in `Elarion.Workflows`), so they
+  exist exactly when both packages are referenced and the Jobs module is composed. A part cannot declare permission
+  sets, so `JobsModule` names the six permissions `workflows.runs:*` itself: `jobs:read` holds list and get,
+  `jobs:operate` all six. *Cost:* a host with jobs but no workflows sees six permission names it cannot use.
+  *Rejected:* a Workflows module of its own (two sets to grant), handlers in `Elarion.Jobs` behind a seam.
+- **`get` answers from rows alone,** with the input and each step's answer and error, as `jobs.get` shows the
+  command; `list` and the client event never carry them.
+- **`retryFrom` and `acceptChange` lock the run's job row** and refuse a run whose advance is running
+  (`workflows.run_advancing`) instead of waiting for it. They delete the records from the place on, waits, delays,
+  undos and the ended jobs of job steps included, refuse to keep a step whose undo they delete
+  (`workflows.step_undone`) or to delete a step whose job is open (`workflows.step_job_open`), clear the stall, and
+  make the run due; a failed, interrupted or cancelled run's job is reopened by the statement of `IJobs.RetryAsync`
+  (attempt kept, failures reset), only for the latest run of a key. `retryFrom` may name an undo record. A succeeded
+  run is not retried.
+- **`acceptChange` resumes at the first record that no longer fits,** kept as `stall_position` when the run stalls
+  (migration 5 of `Elarion.Workflows`); a run stalled before that migration is refused.
+- **`workflows.runs.signal`** reads the value through the signal's generated JSON metadata and refuses one that does
+  not read.
+- **The client event `workflows.changed`** (per tenant, permission `workflows.runs:get`) names the run, the
+  workflow, the step, its position and state, never the key, input, request, answer or error. A step's end is sent
+  after its record commits; a rolled-back step announces nothing. A merging feed shared with `jobs.changed` sends at
+  most one event per step per quarter second and one "read again" for more than fifty.
+- **The changing operations are audited** like the Jobs module's, without a signal's value.
+- **The test host** reads a run with its steps through `host.Workflows`.
+
 ## Not decided yet
 
 - Whether the input and the signals' values may hold personal data, and what a run's retention then is. A run's key
   must not hold any (design page).
-- Whether `retryFrom` may name an undo step.
-- What an operator sees of a recorded answer: the whole value, as `jobs.get` shows the command, or only its size.

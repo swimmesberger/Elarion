@@ -30,8 +30,11 @@ minor releases may include breaking changes.
   fits starts; `workflows check` lists, before a deploy, the open runs that would stall and exits with 1. The build
   refuses a workflow method that reads the clock, makes a new `Guid` or awaits something other than its run, repeats
   a step's name or sends a constant one in a loop, waits inside `using`, `try … finally` or `lock`, or sends a request
-  of its own project that has no handler: build errors `ELWF001` to `ELWF013`.
-  Operating and the published page follow.
+  of its own project that has no handler: build errors `ELWF001` to `ELWF013`. With the Jobs module composed, the
+  operations `workflows.runs.list`, `get`, `cancel`, `retryFrom`, `acceptChange` and `signal` operate runs, each with
+  its own permission in the module's permission sets; the client event `workflows.changed` tells a page about a
+  run's steps. `JobInfo.ParentId` names the run a step's job belongs to.
+  Schedules on workflows, telemetry and the published page follow.
 - **Client events per tenant** (`Elarion.Abstractions`, `Elarion.ClientEvents`, `Elarion.ClientEvents.PostgreSql`,
   `Elarion.Generators`, ADR-0240, spec 0085). `[PerTenant]` on an `IClientEvent` contract (or `PerTenant()` on the
   topic options) cuts its topic per tenant: a subscriber receives what was published for its tenant

@@ -13,11 +13,17 @@ namespace Elarion.Tests.Jobs;
 /// host's permission catalog.
 /// </summary>
 public sealed class JobsModuleCompositionTests {
-    private static readonly string[] Reads = [JobsModule.List, JobsModule.Get, JobsModule.ListQueues, JobsModule.ListSchedules];
+    // The operations on workflow runs (spec 0083, FR-042) are a part of the module that Elarion.Workflows carries; the
+    // module declares their permissions, so its sets hold them whether or not the part is composed.
+    private static readonly string[] Reads = [
+        JobsModule.List, JobsModule.Get, JobsModule.ListQueues, JobsModule.ListSchedules, JobsModule.ListRuns,
+        JobsModule.GetRun
+    ];
 
     private static readonly string[] Changes = [
         JobsModule.Retry, JobsModule.Cancel, JobsModule.RetryMany, JobsModule.CancelMany, JobsModule.PauseQueue,
-        JobsModule.ResumeQueue, JobsModule.PauseSchedule, JobsModule.ResumeSchedule, JobsModule.RunScheduleNow
+        JobsModule.ResumeQueue, JobsModule.PauseSchedule, JobsModule.ResumeSchedule, JobsModule.RunScheduleNow,
+        JobsModule.CancelRun, JobsModule.RetryRunFrom, JobsModule.AcceptRunChange, JobsModule.SignalRun
     ];
 
     [Fact]
@@ -25,6 +31,16 @@ public sealed class JobsModuleCompositionTests {
         JobsModule.ListQueues.Should().Be("jobs.queues.list");
         JobsModule.PauseQueue.Should().Be("jobs.queues.pause");
         JobsModule.ResumeQueue.Should().Be("jobs.queues.resume");
+    }
+
+    [Fact]
+    public void Spec0083_FR042_TheRunOperations_AreNamedAsTheSpecNamesThem() {
+        JobsModule.ListRuns.Should().Be("workflows.runs.list");
+        JobsModule.GetRun.Should().Be("workflows.runs.get");
+        JobsModule.CancelRun.Should().Be("workflows.runs.cancel");
+        JobsModule.RetryRunFrom.Should().Be("workflows.runs.retryFrom");
+        JobsModule.AcceptRunChange.Should().Be("workflows.runs.acceptChange");
+        JobsModule.SignalRun.Should().Be("workflows.runs.signal");
     }
 
     [Fact]

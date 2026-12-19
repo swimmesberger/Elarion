@@ -346,11 +346,12 @@ public sealed class PermissionCatalogGeneratorTests {
     private static IReadOnlyList<MetadataReference> CreateMetadataReferences() {
         var trustedPlatformAssemblies = (string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES");
         trustedPlatformAssemblies.Should().NotBeNull();
-        // Elarion.Jobs ships the module Jobs (spec 0082), whose permissions and sets a compilation that references it
-        // aggregates; the tests' modules are the only ones of their compilation.
+        // Elarion.Jobs ships the module Jobs (spec 0082), and Elarion.Workflows a part of it (spec 0083), whose permissions
+        // and sets a compilation that references them aggregates; the tests' modules are the only ones of their
+        // compilation.
         return trustedPlatformAssemblies!
             .Split(Path.PathSeparator)
-            .Where(static path => !string.Equals(Path.GetFileName(path), "Elarion.Jobs.dll", StringComparison.Ordinal))
+            .Where(static path => Path.GetFileName(path) is not ("Elarion.Jobs.dll" or "Elarion.Workflows.dll"))
             .Select(path => SharedMetadataReferences.FromFile(path))
             .ToArray();
     }

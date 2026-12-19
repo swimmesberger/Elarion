@@ -349,6 +349,12 @@ public sealed record JobInfo {
     /// running attempt.
     /// </summary>
     public JobProgress? Progress { get; init; }
+
+    /// <summary>
+    /// The id of the workflow run whose step this job runs (spec 0083, FR-012): the run's job waits for this one to end.
+    /// <see langword="null"/> for every other job.
+    /// </summary>
+    public Guid? ParentId { get; init; }
 }
 
 /// <summary>How far a job is, as it reported it last (<see cref="IJobContext.ReportAsync"/>).</summary>

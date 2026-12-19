@@ -75,8 +75,10 @@ public sealed class RegistrationNamespaceTests {
                 type.Name.EndsWith("HandlerExtensions", StringComparison.Ordinal) ||
                 type.Name.EndsWith("PermissionCatalogExtensions", StringComparison.Ordinal) ||
                 type.Name.EndsWith("ClientEventExtensions", StringComparison.Ordinal))
-               && type.Assembly.GetExportedTypes().Any(candidate => candidate.Namespace == type.Namespace &&
-                   candidate.IsDefined(typeof(Elarion.Abstractions.Modules.AppModuleAttribute), false));
+               && (type.Assembly.GetExportedTypes().Any(candidate => candidate.Namespace == type.Namespace &&
+                       candidate.IsDefined(typeof(Elarion.Abstractions.Modules.AppModuleAttribute), false))
+                   // A part of a module (Elarion.Workflows carries one of the Jobs module): the whole assembly is the part.
+                   || type.Assembly.IsDefined(typeof(Elarion.Abstractions.Modules.ModulePartAttribute), false));
     }
 
     private static IEnumerable<Type> ExtensionClasses() =>

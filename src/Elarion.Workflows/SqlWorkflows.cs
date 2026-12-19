@@ -169,7 +169,16 @@ internal sealed class SqlWorkflows(
         ArgumentNullException.ThrowIfNull(value);
         var (workflow, _) = catalog.ForSignal(signal);
         RefuseOutsideTenant($"The signal '{signal.Name}' of the workflow '{workflow.Name}' cannot be sent");
-        var stored = Serialize(signal, value);
+        return SignalStoredAsync(workflow, signal, Serialize(signal, value), key, ct);
+    }
+
+    /// <summary>
+    /// Sends a signal whose value is serialized already, as the store keeps it, to the latest run of
+    /// <paramref name="key"/>: what <see cref="SignalAsync{T}(Signal{T}, string, T, CancellationToken)"/> does after it
+    /// serialized the value, and what the operation <c>workflows.runs.signal</c> calls with the value it read.
+    /// </summary>
+    internal ValueTask<WorkflowSignalOutcome> SignalStoredAsync(WorkflowDescriptor workflow, Signal signal, string stored,
+        string key, CancellationToken ct) {
         string[] names = [workflow.Name, .. workflow.Aliases];
         var tenantId = TenantLabel.Read(services) ?? "";
         // The latest run of the key, under every name of the workflow, as a start finds it.
@@ -191,7 +200,16 @@ internal sealed class SqlWorkflows(
         ArgumentNullException.ThrowIfNull(value);
         var (workflow, _) = catalog.ForSignal(signal);
         RefuseOutsideTenant($"The signal '{signal.Name}' cannot be sent to the run {runId}");
-        var stored = Serialize(signal, value);
+        return SignalStoredAsync(workflow, signal, Serialize(signal, value), runId, ct);
+    }
+
+    /// <summary>
+    /// Sends a signal whose value is serialized already, as the store keeps it, to the run <paramref name="runId"/>: what
+    /// <see cref="SignalAsync{T}(Signal{T}, Guid, T, CancellationToken)"/> does after it serialized the value, and what the
+    /// operation <c>workflows.runs.signal</c> calls with the value it read.
+    /// </summary>
+    internal ValueTask<WorkflowSignalOutcome> SignalStoredAsync(WorkflowDescriptor workflow, Signal signal, string stored,
+        Guid runId, CancellationToken ct) {
         var tenant = TenantLabel.Read(services);
         return SendAsync(signal, stored, async (on, tables, token) => {
             var run = await on.QueryFirstOrDefaultAsync<WorkflowSignalTarget>(

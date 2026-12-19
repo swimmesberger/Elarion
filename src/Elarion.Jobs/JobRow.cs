@@ -122,7 +122,8 @@ internal sealed partial record JobRow {
             LastError = JobErrorText.Read(Error),
             Progress = ProgressOnUtc is { } reportedAt
                 ? new JobProgress { Percent = ProgressPercent, Text = ProgressText, ReportedAt = reportedAt }
-                : null
+                : null,
+            ParentId = ParentId
         };
     }
 }

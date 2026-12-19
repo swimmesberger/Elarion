@@ -4,6 +4,10 @@
     <Description>Durable workflows for Elarion (spec 0083): a class marked [Workflow] sends handlers as named steps, each answer is recorded once, and a run goes on after a crash or a deployment by replaying its method against the record. A run is a job of Elarion.Jobs, claimed, retried and kept as any job, on PostgreSQL and SQLite; its tables are a migration stream of their own.</Description>
     <PackageTags>elarion;workflows;durable;saga;replay;postgresql;sqlite;dotnet</PackageTags>
     <IsAotCompatible>true</IsAotCompatible>
+    <!-- ELMOD011: the package is a library (IWorkflows on the job store, its registration, the operations' requests and
+         answers) and a part of the Jobs module (its operations on runs) at once. The rule that a part exports nothing holds
+         for an application's part, whose registrar registers all it offers; this package's public types are its API. -->
+    <NoWarn>$(NoWarn);ELMOD011</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -25,6 +29,18 @@
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all"/>
   </ItemGroup>
+
+  <!-- The operations on runs are a part of the Jobs module (spec 0083, FR-042): the Elarion generator emits their
+       registration, which the host's bootstrapper calls inside the module's switch, as on any module assembly. A package
+       consumer gets the generator from the Elarion package; inside the repository it is a project reference, and the build
+       file that makes the generation properties visible is imported below. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+  <Import Project="..\Elarion\buildTransitive\Elarion.targets"/>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>

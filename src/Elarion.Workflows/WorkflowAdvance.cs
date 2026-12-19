@@ -126,7 +126,8 @@ internal sealed class WorkflowAdvance(
         // FR-030, FR-031: a run that no longer fits its record stalls, outside a test, whose drain fails it (FR-041). An
         // advance that fits clears an earlier stall; one that threw tells nothing about the fit.
         if (end.Kind == WorkflowRunEndKind.Differs && !job.IsTestDrain) {
-            if (!await StallAsync(workflow, run, end.Mismatch!).ConfigureAwait(false)) end = WorkflowRunEnd.StopRequested;
+            if (!await StallAsync(workflow, run, end.Mismatch!, records).ConfigureAwait(false))
+                end = WorkflowRunEnd.StopRequested;
         } else if (run.StalledOnUtc is not null && end.Kind != WorkflowRunEndKind.Thrown) {
             await ClearStallAsync(runId).ConfigureAwait(false);
         }
@@ -232,8 +233,16 @@ internal sealed class WorkflowAdvance(
     // row keeps the reason, the time it first stalled for it, and this build, behind the hold of the run's job, so a node
     // that lost the run writes nothing. A stall for the reason the row has already is logged at debug only: a node of the
     // build that stalled the run, woken again, adds no warning. Answers false when the run was asked to stop instead.
-    private async ValueTask<bool> StallAsync(WorkflowDescriptor workflow, WorkflowRunRow run, WorkflowMismatch mismatch) {
+    private async ValueTask<bool> StallAsync(WorkflowDescriptor workflow, WorkflowRunRow run, WorkflowMismatch mismatch,
+        List<WorkflowStepRow> records) {
         var build = services.GetRequiredService<WorkflowBuild>().Id;
+        // FR-044: where accepting the change deletes from. Records are found by name, so the record the method did not ask
+        // for can come before the place where it asked for something new; the earlier of the two is the first that does
+        // not fit.
+        var position = mismatch.Position;
+        foreach (var record in records)
+            if (string.Equals(record.Name, mismatch.Recorded, StringComparison.Ordinal) && record.Position < position)
+                position = record.Position;
         var again = string.Equals(run.StallReason, mismatch.Reason, StringComparison.Ordinal);
         var since = again && run.StalledOnUtc is { } stalled ? stalled : Now();
         await using (var scope = await services.GetRequiredService<IUnitOfWork>().BeginAsync(default, CancellationToken.None)
@@ -246,7 +255,7 @@ internal sealed class WorkflowAdvance(
             await session.ExecuteAsync(
                     $"""
                      UPDATE elarion_workflow_runs SET stalled_on_utc = {since}, stall_reason = {mismatch.Reason},
-                         stall_build = {build}
+                         stall_build = {build}, stall_position = {position}
                      WHERE id = {run.Id}
                      """,
                     CancellationToken.None)
@@ -276,7 +285,8 @@ internal sealed class WorkflowAdvance(
             await job.HoldAsync(CancellationToken.None).ConfigureAwait(false);
             await session.ExecuteAsync(
                     $"""
-                     UPDATE elarion_workflow_runs SET stalled_on_utc = NULL, stall_reason = NULL, stall_build = NULL
+                     UPDATE elarion_workflow_runs
+                     SET stalled_on_utc = NULL, stall_reason = NULL, stall_build = NULL, stall_position = NULL
                      WHERE id = {runId}
                      """,
                     CancellationToken.None)
@@ -333,7 +343,15 @@ internal sealed class WorkflowRunContext {
         Records = records;
         Token = ct;
         foreach (var record in records) _byName[record.Name] = record;
+        // FR-046: the starts and ends of the run's steps, told to the tenant the run belongs to.
+        if (services.GetService<WorkflowChangeFeed>() is { IsActive: true } changes) {
+            _changes = changes;
+            _audience = JobChange.Audience(SqlJobs.StoreKeyOf(services), run.TenantId);
+        }
     }
+
+    private readonly WorkflowChangeFeed? _changes;
+    private readonly (string? Tenant, bool NoTenant) _audience;
 
     public IServiceProvider Services { get; }
 
@@ -370,16 +388,41 @@ internal sealed class WorkflowRunContext {
         return _byName.TryGetValue(name, out record!);
     }
 
+    /// <summary>A record the advance wrote and committed: the step began to wait, or ended (FR-046).</summary>
     public void Add(WorkflowStepRow record) {
         Records.Add(record);
         _byName[record.Name] = record;
+        Changed(record.Name, record.Position, record.State);
     }
 
-    /// <summary>Puts the answered record of a step that waited for its job in the place of its waiting record (FR-012).</summary>
+    /// <summary>
+    /// Puts the answered record of a step that waited, for its job, a signal or a time, in the place of its waiting record
+    /// (FR-012), once it committed: the step ended (FR-046).
+    /// </summary>
     public void Replace(WorkflowStepRow record) {
         var index = Records.FindIndex(r => r.Name == record.Name);
         Records[index] = record;
         _byName[record.Name] = record;
+        Changed(record.Name, record.Position, record.State);
+    }
+
+    /// <summary>A step whose handler runs in the advance starts (FR-046): told before the handler runs.</summary>
+    public void Started(string name, int position) {
+        Changed(name, position, state: null);
+    }
+
+    // A start is told at once: it is a hint that says nothing ended. An end is told once its record committed: at once
+    // when the record's own unit of work committed it, or when the transaction it was written in commits; a rollback
+    // tells nothing.
+    private void Changed(string name, int position, string? state) {
+        if (_changes is not { } changes) return;
+
+        var change = new WorkflowChange(Run.Id, Run.Workflow, name, position,
+            state is null ? null : WorkflowStepStates.Of(state), _audience.Tenant, _audience.NoTenant);
+        if (state is null)
+            changes.Changed(change);
+        else
+            WorkflowsCommitted.AfterCommit(Session, Services, changes, change);
     }
 }
 

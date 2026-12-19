@@ -246,6 +246,7 @@ export interface RpcMethods {
         text?: string | null | undefined
         reportedAt: string
       } | null | undefined
+      parentId?: string | null | undefined
     }
     command: unknown
     savedState?: unknown
@@ -296,6 +297,7 @@ export interface RpcMethods {
         text?: string | null | undefined
         reportedAt: string
       } | null | undefined
+      parentId?: string | null | undefined
     })[]
     startCursor?: string | null | undefined
     endCursor?: string | null | undefined

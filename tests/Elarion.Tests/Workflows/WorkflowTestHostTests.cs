@@ -10,6 +10,7 @@ using Elarion.Testing.Sql;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Jobs;
 using Elarion.Tests.SqlTenancy;
+using Elarion.Workflows.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -78,6 +79,29 @@ public abstract class WorkflowTestHostScenarios {
             .GetAsync(start.RunId, ct).AsTask(), cancellationToken: Ct);
         run!.State.Should().Be(WorkflowRunState.Succeeded);
         _steps.CallsOf(tag).Select(static c => c.Number).Should().Equal(1, 2);
+    }
+
+    [Fact]
+    public async Task Spec0083_FR040_TheTestHost_AnswersARunWithItsSteps() {
+        await using var host = await StartAsync(new WorkflowsHost(this));
+        await host.ResetAsync(Ct);
+        var tag = Tag();
+        WorkflowScripts.On(tag, static async (input, run) => {
+            var first = await run.StepAsync("first", new ReadStep(input.Tag, 1));
+            await run.WaitAsync(ScriptedWorkflow.Approval, TimeSpan.FromDays(1));
+            return first.IsSuccess ? Result.Success() : first.Error;
+        });
+        var start = await StartAsync(host, tag);
+
+        await host.Jobs.RunDueAsync(Ct);
+
+        var run = await host.Workflows.GetAsync(start.RunId, Ct);
+        run!.State.Should().Be(WorkflowRunState.Running);
+        run.Steps.Select(static s => (s.Name, s.State)).Should().Equal(
+            ("first", WorkflowStepState.Succeeded), ("@signal:approval#1", WorkflowStepState.Waiting));
+        run.Steps[1].Until.Should().NotBeNull("the wait has a timeout");
+        (await host.Workflows.FindAsync<ScriptedWorkflow>(tag, Ct))!.Id.Should().Be(start.RunId);
+        (await host.Workflows.GetAsync(Guid.CreateVersion7(), Ct)).Should().BeNull();
     }
 
     [Fact]
@@ -212,6 +236,9 @@ public abstract class WorkflowTestHostScenarios {
         _steps.CallsOf(tag).Should().ContainSingle().Which.TenantId.Should().Be("acme", "the steps run in the run's tenant");
         (await GetInAsync(host, "acme", start.RunId))!.State.Should().Be(WorkflowRunState.Succeeded);
         (await GetInAsync(host, "globex", start.RunId)).Should().BeNull();
+        (await host.WorkflowsIn("acme").GetAsync(start.RunId, Ct))!.Steps.Should().ContainSingle()
+            .Which.Name.Should().Be("read", "the test host reads the run in its tenant");
+        (await host.WorkflowsIn("globex").GetAsync(start.RunId, Ct)).Should().BeNull();
         (await host.RunInScopeAsync("globex", (services, ct) => services.GetRequiredService<IWorkflows>()
             .FindAsync<ScriptedWorkflow>("stack:7", ct).AsTask(), cancellationToken: Ct)).Should().BeNull();
         (await RunRowsInAsync(host, "acme")).Should().Be(1);
@@ -250,6 +277,45 @@ public abstract class WorkflowTestHostScenarios {
             .Should().Contain("workflows run only inside a tenant");
         (await RunRowsInAsync(host, "acme")).Should().Be(0);
         (await host.JobsIn("acme").RunDueAsync(Ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Spec0083_FR042_UnderAStorePerTenant_AnOperationOnRunsInNoTenant_IsRefused_AndInTheTenantAnswers() {
+        await using var host = await StartAsync(new TenantWorkflowsHost(this, static services => {
+            JobOperationsTests.ComposeModule(services, new RecordingAuditTrail());
+            Elarion.Workflows.JobsModulePartElarionModuleServices.ConfigureDefaultServices(services);
+        }));
+        var tag = Tag();
+        WorkflowScripts.On(tag, static async (input, run) => {
+            var step = await run.StepAsync("read", new ReadStep(input.Tag));
+            return step.IsSuccess ? Result.Success() : step.Error;
+        });
+        var start = await host.RunInScopeAsync("acme", (services, ct) => services.GetRequiredService<IWorkflows>()
+            .StartAsync<ScriptedWorkflow, ScriptInput>(new ScriptInput(tag), "stack:7", ct).AsTask(), cancellationToken: Ct);
+        await host.JobsIn("acme").RunDueAsync(Ct);
+
+        var inNoTenant = await host.RunInScopeAsync((services, ct) => ListAsync(services, ct), cancellationToken: Ct);
+        var getInNoTenant = await host.RunInScopeAsync((services, ct) => services
+            .GetRequiredService<IHandler<GetRun, Result<WorkflowRunDetails>>>()
+            .HandleAsync(new GetRun { Id = start.RunId }, ct).AsTask(), cancellationToken: Ct);
+        var inSystemScope = await host.RunInScopeAsync("acme", async (services, ct) => {
+            using var system = services.GetRequiredService<ITenantContext>().SystemScope();
+            return await ListAsync(services, ct);
+        }, cancellationToken: Ct);
+        var inAcme = await host.RunInScopeAsync("acme", (services, ct) => ListAsync(services, ct), cancellationToken: Ct);
+
+        inNoTenant.Error.Code.Should().Be(WorkflowOperationErrors.TenantRequired);
+        inNoTenant.Error.Kind.Should().Be(ErrorKind.Forbidden);
+        inNoTenant.Error.Message.Should().Contain("Repeat it in the tenant of the run");
+        getInNoTenant.Error.Code.Should().Be(WorkflowOperationErrors.TenantRequired);
+        inSystemScope.Error.Code.Should().Be(WorkflowOperationErrors.TenantRequired);
+        inAcme.IsSuccess.Should().BeTrue(inAcme.IsSuccess ? null : inAcme.Error.Message);
+        inAcme.Value.Items.Should().ContainSingle().Which.Id.Should().Be(start.RunId);
+
+        static Task<Result<WorkflowRunPage>> ListAsync(IServiceProvider services, CancellationToken ct) {
+            return services.GetRequiredService<IHandler<ListRuns, Result<WorkflowRunPage>>>()
+                .HandleAsync(new ListRuns(), ct).AsTask();
+        }
     }
 
     [Fact]
@@ -356,7 +422,7 @@ public abstract class WorkflowTestHostScenarios {
     }
 
     /// <summary>A store per tenant over the leased catalog, with the workflow store in each tenant's store.</summary>
-    private sealed class TenantWorkflowsHost(WorkflowTestHostScenarios scenarios)
+    private sealed class TenantWorkflowsHost(WorkflowTestHostScenarios scenarios, Action<IServiceCollection>? configure = null)
         : TenantStoreTestFixture(scenarios.Server, "acme", "globex") {
         private ServiceProvider? _provider;
 
@@ -369,6 +435,7 @@ public abstract class WorkflowTestHostScenarios {
                 scenarios.AddTenantStores(s, database);
                 JobStoreRegistration.Add(s, StoreHost.Sql, new JobScript(), runWorker: false);
                 WorkflowTestRegistration.Add(s, scenarios._steps);
+                configure?.Invoke(s);
             });
             _provider = services.BuildServiceProvider();
             return ValueTask.FromResult<IServiceProvider>(_provider);

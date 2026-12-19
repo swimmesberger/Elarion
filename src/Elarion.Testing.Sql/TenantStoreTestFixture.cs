@@ -116,6 +116,16 @@ public abstract class TenantStoreTestFixture : ElarionTestFixture {
         return new ElarionTestJobs(this, tenantId);
     }
 
+    /// <summary>
+    /// The workflow runs in <paramref name="tenantId"/>'s store, as <see cref="ElarionTestFixture.Workflows"/> reads them on
+    /// a host with one database: a run with its steps, read inside the tenant.
+    /// </summary>
+    /// <param name="tenantId">The tenant whose store holds the runs.</param>
+    public ElarionTestWorkflows WorkflowsIn(string tenantId) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        return new ElarionTestWorkflows(this, tenantId);
+    }
+
     // A new catalog has no tenant yet: the declared ones are provisioned even when the database is new.
     private protected override Task PrepareDatabaseAsync(bool reused, CancellationToken cancellationToken) {
         return ResetDatabaseAsync(cancellationToken);

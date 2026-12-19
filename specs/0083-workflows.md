@@ -260,7 +260,7 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
   without running workflow code.
 - **FR-044**: `workflows.runs.retryFrom` MUST delete the records from the named step on, undo records included, and
   let the run go on; `workflows.runs.acceptChange` MUST let a stalled run go on from its first step that does not
-  fit.
+  fit, deleting the records from there on, so the recorded steps after it run again.
 - **FR-045**: The operations that change a run MUST be recorded in the audit trail of a host that has one.
 - **FR-046**: A step of a run that starts or ends MUST send a client event that names the run and the step, without
   the request or the answer.

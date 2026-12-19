@@ -49,6 +49,18 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
     /// <summary>The beginning of the name of an undo's record, which the step's name follows (FR-026).</summary>
     public const string UndoMark = "@undo:";
 
+    /// <summary>The start of the name of a wait for a signal's record: <c>@signal:approval#1</c> (FR-016).</summary>
+    public const string SignalMark = "@signal:";
+
+    /// <summary>The start of the name of a delay's record: <c>@delay#1</c> (FR-019).</summary>
+    public const string DelayMark = "@delay#";
+
+    /// <summary>The signal a wait's record names: <c>approval</c> of <c>@signal:approval#1</c>.</summary>
+    public static string SignalOf(string record) {
+        var end = record.LastIndexOf('#');
+        return record[SignalMark.Length..(end > SignalMark.Length ? end : record.Length)];
+    }
+
     // The undos of the steps the method asked for with one, in the order the steps ran (FR-025).
     private readonly List<PendingUndo> _undos = [];
     // Whether the undos run: their records are new records of a cancelled run too.
@@ -270,7 +282,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
     private async ValueTask<RecordAnswer<T?>> WaitCoreAsync<T>(Signal<T> signal, TimeSpan timeout) where T : class {
         var count = _waits.GetValueOrDefault(signal.Name) + 1;
         _waits[signal.Name] = count;
-        var name = $"{RecordMark}signal:{signal.Name}#{count}";
+        var name = $"{SignalMark}{signal.Name}#{count}";
         _asked.Add(name);
 
         // FR-017: a signal is sent to the runs of the workflow that declares it; one it does not declare never arrives.
@@ -379,7 +391,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
     // FR-021: a delay is a record of the run named by its place among the delays. Its deadline is recorded the first time
     // the method reaches it; a time that passed goes on at once, a later one ends the advance with the run due then.
     private async ValueTask<RecordAnswer<bool>> DelayCoreAsync(Func<DateTimeOffset, DateTimeOffset> until) {
-        var name = $"{RecordMark}delay#{++_delays}";
+        var name = $"{DelayMark}{++_delays}";
         _asked.Add(name);
         if (mode == WorkflowRunMode.Check) {
             if (CheckRecord(name) is { } checkedEnd) return checkedEnd;
@@ -612,6 +624,8 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
         var metadata = context.Services.GetKeyedService<HandlerMetadata>(typeof(TRequest));
         // FR-010: a command whose handler runs in the command transaction records its answer in that transaction.
         var transactional = request is ICommand && metadata?.GetAttribute<NoTransactionAttribute>() is null;
+        // FR-046: the step starts; its record tells its end.
+        context.Started(name, position);
         return transactional
             ? await RunInTransactionAsync<TRequest, TResponse>(name, request, position, stepId, metadata).ConfigureAwait(false)
             : await RunAtLeastOnceAsync<TRequest, TResponse>(name, request, position, stepId).ConfigureAwait(false);

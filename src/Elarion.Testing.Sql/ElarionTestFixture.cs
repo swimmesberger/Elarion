@@ -61,6 +61,7 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     private IServiceProvider? _services;
     private SqlStatementLog? _statements;
     private ElarionTestJobs? _jobs;
+    private ElarionTestWorkflows? _workflows;
     private bool _hostStarted;
     private bool _committed;
     private int _disposed;
@@ -106,6 +107,13 @@ public abstract class ElarionTestFixture : IAsyncDisposable {
     /// tenant, <see cref="TenantStoreTestFixture.JobsIn"/> gives them for one tenant.
     /// </summary>
     public ElarionTestJobs Jobs => _jobs ??= new ElarionTestJobs(this, null);
+
+    /// <summary>
+    /// The workflow runs of the host (spec 0083, FR-040): a run with its steps, as committed, after
+    /// <see cref="ElarionTestJobs.RunDueAsync(CancellationToken)"/> advanced it. Under a store per tenant,
+    /// <see cref="TenantStoreTestFixture.WorkflowsIn"/> reads the runs of one tenant.
+    /// </summary>
+    public ElarionTestWorkflows Workflows => _workflows ??= new ElarionTestWorkflows(this, null);
 
     /// <summary>
     /// Leases a database, starts the host against it and migrates it; a database an earlier fixture used is reset.

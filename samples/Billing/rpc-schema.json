@@ -1036,6 +1036,13 @@
                 "required": [
                   "reportedAt"
                 ]
+              },
+              "parentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
               }
             },
             "required": [
@@ -1300,6 +1307,13 @@
                   "required": [
                     "reportedAt"
                   ]
+                },
+                "parentId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
                 }
               },
               "required": [
@@ -3012,6 +3026,36 @@
         "permission": "timeTracking.searchTargets",
         "resource": "timeTracking",
         "verb": "searchTargets"
+      },
+      {
+        "permission": "workflows.runs.acceptChange",
+        "resource": "workflows.runs",
+        "verb": "acceptChange"
+      },
+      {
+        "permission": "workflows.runs.cancel",
+        "resource": "workflows.runs",
+        "verb": "cancel"
+      },
+      {
+        "permission": "workflows.runs.get",
+        "resource": "workflows.runs",
+        "verb": "get"
+      },
+      {
+        "permission": "workflows.runs.list",
+        "resource": "workflows.runs",
+        "verb": "list"
+      },
+      {
+        "permission": "workflows.runs.retryFrom",
+        "resource": "workflows.runs",
+        "verb": "retryFrom"
+      },
+      {
+        "permission": "workflows.runs.signal",
+        "resource": "workflows.runs",
+        "verb": "signal"
       }
     ],
     "permissionSets": [
@@ -3020,7 +3064,7 @@
         "module": "Jobs",
         "name": "operate",
         "label": "Operate jobs",
-        "description": "Look at the jobs, the queues and the schedules, retry and cancel jobs one at a time or by a filter, pause and resume queues, and pause, resume and run schedules.",
+        "description": "Look at the jobs, the queues, the schedules and the workflow runs, retry and cancel jobs one at a time or by a filter, pause and resume queues, pause, resume and run schedules, and cancel, signal and repair workflow runs.",
         "permissions": [
           "jobs.cancel",
           "jobs.cancelMany",
@@ -3034,7 +3078,13 @@
           "jobs.schedules.list",
           "jobs.schedules.pause",
           "jobs.schedules.resume",
-          "jobs.schedules.runNow"
+          "jobs.schedules.runNow",
+          "workflows.runs.acceptChange",
+          "workflows.runs.cancel",
+          "workflows.runs.get",
+          "workflows.runs.list",
+          "workflows.runs.retryFrom",
+          "workflows.runs.signal"
         ]
       },
       {
@@ -3042,12 +3092,14 @@
         "module": "Jobs",
         "name": "read",
         "label": "Look at jobs",
-        "description": "List the jobs, the queues and the schedules, and read one job with its stored command. Changes nothing.",
+        "description": "List the jobs, the queues, the schedules and the workflow runs, read one job with its stored command, and read one run with its steps. Changes nothing.",
         "permissions": [
           "jobs.get",
           "jobs.list",
           "jobs.queues.list",
-          "jobs.schedules.list"
+          "jobs.schedules.list",
+          "workflows.runs.get",
+          "workflows.runs.list"
         ]
       },
       {

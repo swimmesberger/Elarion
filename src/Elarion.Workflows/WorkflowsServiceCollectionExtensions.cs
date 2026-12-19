@@ -38,7 +38,14 @@ public static class WorkflowsServiceCollectionExtensions {
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobDescriptorSource, WorkflowCatalog>(
             static sp => sp.GetRequiredService<WorkflowCatalog>()));
         services.TryAddScoped<IWorkflows, SqlWorkflows>();
+        // Spec 0083, FR-042 to FR-044: what the operations on runs read and repair beyond IWorkflows.
+        services.TryAddScoped<SqlWorkflows>();
+        services.TryAddScoped<WorkflowRunBrowser>();
+        services.TryAddScoped<WorkflowRunRepairs>();
         services.TryAddScoped<WorkflowAdvance>();
+        // Spec 0083, FR-046: the client event of the starts and ends of steps, off without client events or its topic.
+        services.TryAddSingleton<WorkflowChangeFeed>();
+        services.TryAddScoped<WorkflowsCommitted>();
         // Spec 0083, FR-032: the build a stalled run records, and the worker's sweep that makes the stalled runs due which
         // this build has not replayed yet.
         services.TryAddSingleton(static sp => WorkflowBuild.Of(sp));
@@ -55,6 +62,7 @@ public static class WorkflowsServiceCollectionExtensions {
             services.AddCodeMigration<WorkflowSignalsMigration>();
             services.AddCodeMigration<WorkflowUndoMigration>();
             services.AddCodeMigration<WorkflowStallMigration>();
+            services.AddCodeMigration<WorkflowStallPositionMigration>();
         }
 
         return services;
