@@ -71,6 +71,9 @@
     <!-- A workflow run is a job (spec 0083): the workflow store writes its job row and fences its steps through the job
          store's own code. -->
     <InternalsVisibleTo Include="Elarion.Workflows"/>
+    <!-- A durable object's alarm is a job (spec 0074): the object's turn writes the alarm's job row through the job
+         store's own code. -->
+    <InternalsVisibleTo Include="Elarion.DurableObjects"/>
   </ItemGroup>
 
 </Project>

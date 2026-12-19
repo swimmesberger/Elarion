@@ -28,6 +28,8 @@
     <InternalsVisibleTo Include="Elarion.Tests"/>
     <!-- A workflow run's step enters the job context and owns its unit of work through core's shared helpers (spec 0083). -->
     <InternalsVisibleTo Include="Elarion.Workflows"/>
+    <!-- A durable object's turn owns its unit of work and its after-commit work through core's shared helpers (spec 0074). -->
+    <InternalsVisibleTo Include="Elarion.DurableObjects"/>
   </ItemGroup>
 
   <!-- Bundle the Elarion source generator's analyzer into this runtime package. Elarion is its single

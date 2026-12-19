@@ -9,6 +9,14 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Durable objects: the runtime** (`Elarion.DurableObjects`, new; `Elarion.Abstractions`): a class marked
+  `[DurableObject("name")]` keeps a small state per key, and its calls run one at a time across nodes, each in the
+  caller's transaction or one of its own, saving the state when the method succeeds and undoing everything when it
+  fails. `IDurableObjects.Get<TInterface>(key)` answers a handle; `IDurableObjectContext<TKey, TState>` offers the key,
+  the state, `Clear()` and one alarm (`SetAlarm`, `ClearAlarm`, `AlarmAt`) that calls `IDurableAlarm.OnAlarmAsync`
+  through a job. PostgreSQL only: a host on SQLite with a durable object refuses to start. Traced and timed under
+  `DurableObjectTelemetry` (source and meter `Elarion.DurableObjects`). The generator that writes an object's
+  interface and handle follows; until then they are written by hand.
 - **Workflows: a process of several commands as one method** (`Elarion.Workflows`, `Elarion.Abstractions`,
   `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0241, spec 0083, first part). `[Workflow("stacks.safeDeploy")]` on
   a class that implements `IWorkflow<TInput>` declares a workflow; its `RunAsync` sends handlers as named steps with

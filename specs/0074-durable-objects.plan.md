@@ -89,6 +89,33 @@ on a job, a scope per turn and the store of an actor's state belong to the spec 
 - `DurableObjectBenchmarks`: a turn alone and inside a command against the same change written by hand; one busy object with
   200 callers; states of 1, 50 and 500 kB; the claim while many alarms move.
 
+## Decided while building pull request 1: the runtime
+
+- **The descriptor is generic** (`DurableObjectDescriptor<TKey, TState>`, with a visitor for the runtime): the
+  generator fills a factory from the caller's scope, the state's JSON metadata and a handle factory, and each handle
+  method calls `IDurableObjectCalls.CallAsync` with a static lambda that invokes the method; arguments go as a tuple.
+  `IDurableObjects.Get` has overloads for a string, a `Guid` and a `long` key, an integral key narrowed with
+  `checked`. *Rejected:* object-typed delegates (boxing, casts), dispatch by method index, `Get<TInterface, TKey>`.
+- **The round trips are more than the plan hoped.** The session runs one statement per command, and whether the
+  alarm's job still lives is read after the lock, not in the locking statement: when `FOR UPDATE` waits, PostgreSQL
+  reads the locked row again but not the subqueries of the statement. Inside a caller's transaction the savepoint,
+  reading and setting `lock_timeout` and restoring it add about four round trips. The benchmarks of pull request 2
+  measure the cost.
+- **The alarm's job key holds the object's name as well as the tenant and key,** because the index of running keys
+  spans every job name.
+- **A lock timeout inside the caller's transaction answers `concurrency.locked`** after rolling back the savepoint, so
+  the caller goes on; a serialization failure or deadlock is thrown to the transaction's owner, which runs again
+  (ADR-0147). The alarm's run takes no in-memory gate; a lock timeout there is a failed attempt.
+- **The row goes only when the state and the alarm column are both empty.** A stored alarm whose job failed for good
+  keeps the row, so an operator's retry runs it; `AlarmAt` answers nothing for it.
+- **"Unknown top-level members" (FR-019)** are those that are not members of the state type or of a derived type its
+  metadata names, nor its discriminator. A type with `[JsonExtensionData]` keeps them itself.
+- **An unreadable or too large state throws** and the turn rolls back; `SetAlarm` in a class without `IDurableAlarm`
+  throws at run time until the build refuses it (ELDUR005). `[ReadsOnly]` calls obey the rule against calling an
+  object again further up the chain, and catch a change at the setters, not inside a mutable state.
+- **The test support needed nothing new:** alarms are jobs, so `RunDueAsync` runs them with the test's clock.
+- **A host with descriptors but without the package** is not caught yet; the generator's pull request adds the check.
+
 ## Not checked yet
 
 The review's model ran on raw SQL and raw Npgsql, with an advisory lock in most of its runs. The row lock with its
