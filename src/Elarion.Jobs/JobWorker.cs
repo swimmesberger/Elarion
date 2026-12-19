@@ -76,6 +76,7 @@ internal sealed class JobWorker : BackgroundService {
     private readonly Func<IServiceScopeFactory, CancellationToken, Task> _purge;
     private readonly Func<IServiceScopeFactory, CancellationToken, Task> _countWaiting;
     private readonly ConcurrentDictionary<string, long> _waiting = new(StringComparer.Ordinal);
+    private volatile bool _waitingMissed;
     private Task _renewal = Task.CompletedTask;
     private volatile bool _crashed;
     private int _queueOffset;
@@ -111,9 +112,9 @@ internal sealed class JobWorker : BackgroundService {
         _storeLoop = storeLoop;
         _hints = hints;
         _classifiers = classifiers as IConcurrencyFailureClassifier[] ?? [.. classifiers];
-        _poll = PollAsync;
-        _purge = PurgeAsync;
-        _countWaiting = CountWaitingAsync;
+        _poll = Repeated(PollAsync, "The job claim");
+        _purge = Repeated(PurgeAsync, "The job purge");
+        _countWaiting = Repeated(CountWaitingAsync, "The count of waiting jobs", () => _waitingMissed = true);
         _known = catalog.All.SelectMany(static job => job.Aliases.Prepend(job.Name)).Distinct(StringComparer.Ordinal)
             .ToArray();
         _queues = catalog.All.Select(static job => job.Queue).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
@@ -252,7 +253,7 @@ internal sealed class JobWorker : BackgroundService {
                 await store.UnregisterAsync(CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex) {
-                _logger.LogWarning(ex, "The schedule step could not remove its worker row; its lease expires instead.");
+                LogUnregisterFailure(ex, "The schedule step");
             }
         }
     }
@@ -384,10 +385,9 @@ internal sealed class JobWorker : BackgroundService {
 
         foreach (var store in known) {
             try {
-                await PollAsync(store.Scopes, ct).ConfigureAwait(false);
+                await _poll(store.Scopes, ct).ConfigureAwait(false);
             }
-            catch (Exception ex) when (_storeLoop is not null && !ct.IsCancellationRequested
-                                                               && !JobStatements.IsSqliteBusy(ex, _classifiers)) {
+            catch (Exception ex) when (_storeLoop is not null && !ct.IsCancellationRequested) {
                 // As the loop across stores reports a store's failure: the others go on.
                 LogStoreFailure(ex, "The job claim", store.Key);
             }
@@ -409,6 +409,32 @@ internal sealed class JobWorker : BackgroundService {
             // As the loop across stores reports a store's failure: the others went on.
             LogStoreFailure(ex, what, JobStores.OwnKey);
         }
+    }
+
+    // Work the loop makes again at its next round (the claim, the purge, the count of waiting jobs): SQLite's busy
+    // database, which a transaction longer than the driver's wait for the write lock makes, is waited out at debug level
+    // in the store that met it (FR-036). Caught here, before the loop across stores sees it, which would log it as the
+    // failure of a tenant's store, and before the loop's own catch, which logs every other failure as an error.
+    private Func<IServiceScopeFactory, CancellationToken, Task> Repeated(
+        Func<IServiceScopeFactory, CancellationToken, Task> work, string what, Action? busy = null) {
+        return async (scopes, ct) => {
+            try {
+                await work(scopes, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested && JobStatements.IsSqliteBusy(ex, _classifiers)) {
+                _logger.LogDebug(ex, "{Work} waited for a busy database.", what);
+                busy?.Invoke();
+            }
+        };
+    }
+
+    // A worker row that could not be removed: its lease expires instead, which is all a busy database costs.
+    private void LogUnregisterFailure(Exception ex, string who) {
+        if (JobStatements.IsSqliteBusy(ex, _classifiers))
+            _logger.LogDebug(ex, "{Who} waited for a busy database and did not remove its worker row; its lease expires "
+                                 + "instead.", who);
+        else
+            _logger.LogWarning(ex, "{Who} could not remove its worker row; its lease expires instead.", who);
     }
 
     private void LogStoreFailure(Exception ex, string what, string key) {
@@ -453,7 +479,7 @@ internal sealed class JobWorker : BackgroundService {
                 await store.UnregisterAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) {
-                _logger.LogWarning(ex, "The job worker could not remove its row; its lease expires instead.");
+                LogUnregisterFailure(ex, "The job worker");
             }
         }
     }
@@ -536,7 +562,7 @@ internal sealed class JobWorker : BackgroundService {
                 await store.UnregisterAsync(CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex) {
-                _logger.LogWarning(ex, "The drain could not remove its worker row; its lease expires instead.");
+                LogUnregisterFailure(ex, "The drain");
             }
         }
     }
@@ -737,7 +763,11 @@ internal sealed class JobWorker : BackgroundService {
     // current one, and a name this application does not know is left out.
     private async Task RefreshWaitingAsync(CancellationToken ct) {
         _waiting.Clear();
+        _waitingMissed = false;
         await EveryKindAsync(_countWaiting, "The count of waiting jobs", ct).ConfigureAwait(false);
+        // A store that was busy counted nothing: the series keep their last values rather than drop to zero.
+        if (_waitingMissed) return;
+
         var byName = _catalog.All.ToDictionary(static job => job.Name, static _ => 0L, StringComparer.Ordinal);
         foreach (var (name, count) in _waiting)
             if (_catalog.TryGetByName(name, out var descriptor))
@@ -997,8 +1027,13 @@ internal sealed class JobWorker : BackgroundService {
                     return null;
                 }
 
-                _logger.LogWarning(ex, "The end of the job {JobId} ({JobName}) could not be written; trying again.",
-                    run.Job.Id, run.Job.Name);
+                // The lease holds, so the loop writes the end again until it gets through: a busy database is waited out.
+                if (JobStatements.IsSqliteBusy(ex, _classifiers))
+                    _logger.LogDebug(ex, "The end of the job {JobId} ({JobName}) waited for a busy database; trying again.",
+                        run.Job.Id, run.Job.Name);
+                else
+                    _logger.LogWarning(ex, "The end of the job {JobId} ({JobName}) could not be written; trying again.",
+                        run.Job.Id, run.Job.Name);
                 await Task.Delay(_timings.EndRetryDelay).ConfigureAwait(false);
             }
         }
