@@ -410,7 +410,22 @@ commits the rest.*
    test host and `workflows check` ([spec 0083](../specs/0083-workflows.md)).
 6. **Durable objects** (3.7). They need only slice 1 and the first part of slice 3, so they can also come
    before workflows.
-7. **Then, on demand**: parallel steps over a list; waiting for the first of several signals; schedules that users
+7. **Examples that show the choice**, the closing slice, done when slices 1 to 6 have shipped. A reader must be able
+   to tell from running code when to use what, and see what the one machine buys:
+   - **One story in the Billing sample**, with every concept where it fits and nowhere else: the invoice mail as a
+     job, the overdue reminders as a schedule, something a process keeps for itself as a node timer, a long import
+     that resumes from its cursor, the month's closing in every tenant, dunning (remind, wait, remind, wait for the
+     payment, suspend, and undo when it fails) as a workflow, and a rule per key, such as a credit limit, as a durable
+     object.
+   - **The same handler four ways**: called now, enqueued, started by a schedule and sent as a workflow step, without
+     a change to the handler. This is the story in one sentence of section 7, shown and tested.
+   - **The guide** [Work that runs later](concepts/background-work.mdx) gets a row, an example and a sign of the wrong
+     choice for every concept that shipped ([spec 0074](../specs/0074-durable-objects.md) FR-032,
+     [spec 0083](../specs/0083-workflows.md)), and each example links to the sample's code.
+   - **The wrong choice next to the right one** for the pairs people confuse: a job against an integration event, a
+     schedule against a node timer, a workflow against a status that moves on, a durable object against a table.
+   - The sample's tests run every example, so an example cannot stop working unnoticed.
+8. **Then, on demand**: parallel steps over a list; waiting for the first of several signals; schedules that users
    create; links that lead to a page whose button sends a signal, never a link that acts by itself, because mail
    scanners open links; a module for tasks people claim; strict order per key; encrypted payloads.
 
