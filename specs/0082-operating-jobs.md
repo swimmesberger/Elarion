@@ -80,7 +80,10 @@ A release removes the handler `reports.build` without leaving an alias. Three su
   **then** the output names `reports.build` with the three waiting jobs as a name this build does not know, and the
   exit code is 1.
 - **Given** a database whose waiting jobs all have names the build knows, **when** the command runs, **then** it
-  lists each queue with its waiting, running and failed jobs and its oldest overdue job, and the exit code is 0.
+  lists each queue with its waiting, running, failed and interrupted jobs and its oldest overdue job, and the exit
+  code is 0.
+- **Given** a database on which the job store's migrations have not run, **when** the command runs, **then** it says
+  so in one sentence that names the pending steps, and the exit code is 1.
 - **Given** `--json`, **when** the command runs, **then** the same content is one JSON document on the output.
 
 ### A long job shows its progress and goes on after a crash (P2)
@@ -174,12 +177,16 @@ The payment provider announces an hour of maintenance.
 
 - **FR-017**: `jobs status` MUST report, per queue, the waiting, running, failed and interrupted jobs and the oldest
   overdue job, and the schedules with their next time and pause.
-- **FR-018**: `jobs status` MUST name every stored job name and every stored schedule that the build does not know,
-  with the number of jobs by state, and MUST exit with 1 when a job of such a name waits or runs, otherwise with 0.
+- **FR-018**: `jobs status` MUST name every stored job name that the worker of that store does not know, with the
+  number of its jobs by state, and every stored schedule it does not know, and MUST exit with 1 when a job of such a
+  name waits or runs; a former name that a job declares as an alias is known, and jobs that ended and schedules do
+  not change the exit code.
 - **FR-019**: `jobs status --json` MUST write the same content as one JSON document.
 - **FR-020**: Under a store per tenant `jobs status` MUST cover the tenant catalog and every active tenant's store,
-  and `--tenant` MUST limit it to one.
+  and `--tenant`, `--all-tenants` and `--catalog` MUST limit it as they do for the database commands.
 - **FR-021**: `jobs status` MUST change nothing in the database and start no worker.
+- **FR-038**: On a store whose job tables are missing or behind the build, `jobs status` MUST say so in one sentence
+  that names the pending steps, exit with 1, and still report the other stores.
 
 ### Progress and state
 

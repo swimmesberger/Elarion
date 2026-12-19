@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
@@ -33,7 +34,8 @@ public static class JobsServiceCollectionExtensions {
     /// and runs the migration plan, which picks up the stream <c>Elarion.Jobs</c> and creates <c>elarion_jobs</c> and
     /// <c>elarion_job_workers</c>. Set <see cref="JobsOptions.RunWorker"/> to <see langword="false"/> on a node that only
     /// enqueues. On PostgreSQL such a node wakes the workers of the other nodes after it committed a due job
-    /// (<see cref="JobsOptions.WakeOtherNodes"/>).
+    /// (<see cref="JobsOptions.WakeOtherNodes"/>). The application's command line gets <c>jobs status</c>, which reports
+    /// what waits and the stored names the build does not know (<c>dotnet run -- jobs status</c>).
     /// </remarks>
     public static IServiceCollection AddElarionJobs(
         this IServiceCollection services,
@@ -60,7 +62,9 @@ public static class JobsServiceCollectionExtensions {
         services.TryAddSingleton<JobHints>();
         services.TryAddScoped<JobsCommitted>();
         services.TryAddScoped<IJobs, SqlJobs>();
-        services.TryAddScoped<ISchedules, SqlSchedules>();
+        // jobs status describes a store's schedules as ISchedules lists them, from rows it read itself.
+        services.TryAddScoped<SqlSchedules>();
+        services.TryAddScoped<ISchedules>(static sp => sp.GetRequiredService<SqlSchedules>());
         // The Jobs module's reads beyond IJobs (spec 0082), and the audit scope its changes write into: inactive, and
         // written to in vain, in a host without an audit trail.
         services.TryAddScoped<JobBrowser>();
@@ -92,6 +96,10 @@ public static class JobsServiceCollectionExtensions {
             services.AddCodeMigration<JobsCatalogStateIndexMigration>();
             services.AddCodeMigration<JobsCatalogQueuePausesMigration>();
         }
+
+        // jobs status on the application's command line (spec 0082): what waits, and what the build does not know.
+        if (!services.Any(static d => d.ServiceType == typeof(IElarionCommand) && ReferenceEquals(d.ImplementationInstance, JobCommands.Instance)))
+            services.AddSingleton<IElarionCommand>(JobCommands.Instance);
 
         // Read once: whether this node runs jobs is decided when the host starts.
         var initial = new JobsOptions();

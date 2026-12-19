@@ -570,7 +570,14 @@ internal sealed class SqlSchedules(
     public async ValueTask<IReadOnlyList<ScheduleInfo>> ListAsync(CancellationToken ct = default) {
         await using var store = Open();
         var rows = await ScheduleRows.ReadAllAsync(store.Session, store.Tables, ct).ConfigureAwait(false);
-        var now = time.GetUtcNow();
+        return Describe(rows, time.GetUtcNow());
+    }
+
+    /// <summary>
+    /// The schedules of the jobs kept in the scope's store, by name, from <paramref name="rows"/>, the store's schedule
+    /// rows: what <see cref="ListAsync"/> answers, for a caller that read the rows itself (<c>jobs status</c>).
+    /// </summary>
+    internal IReadOnlyList<ScheduleInfo> Describe(IReadOnlyDictionary<string, ScheduleRead> rows, DateTimeOffset now) {
         return [.. catalog.All.Where(job => job.Schedule is not null && Belongs(job))
             .OrderBy(static job => job.Name, StringComparer.Ordinal)
             .Select(job => Info(job, rows, now))];

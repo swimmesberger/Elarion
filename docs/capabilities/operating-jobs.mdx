@@ -159,11 +159,49 @@ application, and the caller's scope is narrower.
 
 No operation lists the jobs of all tenants' stores at once, and none pauses a queue in every tenant's store at once.
 
+## Before a deployment: `jobs status`
+
+A release removes the handler `reports.build` and leaves no alias. Three such jobs still wait in production, and no
+worker of the new build would ever start them. The pipeline asks before it rolls out:
+
+```bash
+dotnet run -- jobs status
+```
+
+```text
+queue    waiting  running  failed  interrupted  oldest overdue        paused
+default        8        1       4            0  2026-12-19 09:30:00Z  -
+reports        2        0       0            0  -                     since 2026-12-19 09:36:20Z (provider maintenance)
+
+schedule          next                  paused
+invoices.nightly  2026-12-20 02:00:00Z  -
+
+unknown job    waiting  running  succeeded  failed  interrupted  cancelled  superseded
+reports.build        3        0          0       0            0          0           0
+
+Jobs of 1 name this build does not know wait or run: reports.build. No worker of this build starts them. Deploy the
+version that declares them, switch their module on, or list a renamed job's former name in its Aliases.
+```
+
+- **The exit code is 1** when a job of a name the build does not know waits or runs, so the pipeline stops. Jobs of
+  such a name that have ended are listed as history and do not fail the command, and neither does a stored schedule
+  the build does not know, which enqueues nothing.
+- **A renamed job is known** while its former name is in its [`Aliases`](/docs/capabilities/jobs#declaring-a-job).
+- **It changes nothing and starts no worker,** so it is safe to run with the new build against the production
+  database before the rollout.
+- **`--json`** writes the same content as one JSON document on standard output; errors go to standard error.
+- **Under a store per tenant** it covers the tenant catalog and every active tenant's store, each under its own
+  heading; `--tenant`, `--all-tenants` and `--catalog` limit it.
+- **A database without the job tables,** or behind the build, gets one sentence that names the pending migration
+  steps, and the exit code 1.
+
+The [command reference](/docs/reference/commands#jobs-status) lists the options and the document.
+
 ## Audit trail
 
 In a host with an [audit trail](/docs/concepts/auditing), every operation that changes something is recorded with the
-caller, the operation and what it named: the job's id or the schedule's name, the outcome, and for a change to many
-jobs the filter and the counts. A host without an audit trail starts and runs the operations unrecorded: the module
+caller, the operation and what it named: the job's id, the queue's or the schedule's name, the outcome, and for a
+change to many jobs the filter and the counts. A host without an audit trail starts and runs the operations unrecorded: the module
 does not require a trail.
 
 ## Switching the module off

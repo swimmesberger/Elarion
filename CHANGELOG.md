@@ -142,6 +142,14 @@ minor releases may include breaking changes.
   member names** (`"state": "Failed"`), also in an application's own answers that carry them; a number is still read.
   See
   [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs).
+- **`jobs status`: a deployment asks the job store what waits before it rolls out** (`Elarion.Jobs`,
+  `Elarion.Abstractions`, spec 0082). `dotnet run -- jobs status` lists every queue with its waiting, running, failed
+  and interrupted jobs, its oldest overdue job and its pause, the schedules with their next time, and every stored
+  job name the build does not know. It exits with 1 when a job of such a name waits or runs, because no worker of the
+  build would start it, and so stops a pipeline that removed or renamed a job without an alias. It reads only and
+  starts no worker, covers every store under a store per tenant, and writes one JSON document with `--json`.
+  `ElarionCommandContext` gets `Error`, standard error under the entry, for a command's diagnostics. See the
+  [command reference](https://elarion.wimmesberger.dev/docs/reference/commands#jobs-status).
 - **`[Auditable(RequiresTrail = false)]`: audited where the host keeps a trail** (`Elarion.Abstractions`, `Elarion`,
   `Elarion.Generators`, ADR-0239). A handler with it is recorded in a host with an audit trail and runs unrecorded in
   a host without one, which is not refused at start for it (`ElarionCapabilityUse.IsOptional`). It is for the

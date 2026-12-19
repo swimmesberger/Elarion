@@ -41,6 +41,8 @@
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
     <!-- The label of a row that runs later: the ambient tenant read when written, entered when run (ADR-0224). -->
     <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
+    <!-- The parsing of the command line, as the database commands read it: jobs status (spec 0082). -->
+    <Compile Include="..\Shared\Commands\**\*.cs" LinkBase="Commands"/>
   </ItemGroup>
 
   <ItemGroup>

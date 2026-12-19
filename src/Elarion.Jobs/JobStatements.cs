@@ -63,6 +63,18 @@ internal static class JobStatements {
         return exception is DbException { SqlState: "55P03" };
     }
 
+    /// <summary>
+    /// Whether <paramref name="exception"/> says that a table or a column is not there: PostgreSQL's 42P01 or 42703,
+    /// SQLite's "no such table" or "no such column". A store whose migrations have not run, or not all of them.
+    /// </summary>
+    public static bool IsMissingTableOrColumn(Exception exception) {
+        return exception is DbException { SqlState: "42P01" or "42703" }
+               // By SQLite's own text: the driver's ErrorCode is not SQLite's code.
+               || (exception is DbException sqlite && IsSqlite(sqlite)
+                   && (sqlite.Message.Contains("no such table", StringComparison.Ordinal)
+                       || sqlite.Message.Contains("no such column", StringComparison.Ordinal)));
+    }
+
     private static bool IsSqlite(DbException exception) {
         // By namespace, as the stores detect their providers: the package takes no driver dependency.
         return exception.GetType().FullName?.StartsWith("Microsoft.Data.Sqlite.", StringComparison.Ordinal) == true;

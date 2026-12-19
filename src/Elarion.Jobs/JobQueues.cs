@@ -37,6 +37,9 @@ internal sealed class JobQueues(
     IServiceProvider services) {
     private static readonly string[] Active = [JobStates.Waiting, JobStates.Running];
 
+    // The states jobs status counts per queue: the work that waits or runs, and the work that ended and wants an operator.
+    private static readonly string[] Counted = [JobStates.Waiting, JobStates.Running, JobStates.Failed, JobStates.Interrupted];
+
     /// <summary>
     /// Whether a pause or a resume in the caller's scope would stop or start the jobs of other tenants
     /// (<see cref="JobStores.CrossesTenants"/>).
@@ -48,19 +51,61 @@ internal sealed class JobQueues(
     /// pause of the store names, by name; with <paramref name="only"/> that queue alone, known or not.
     /// </summary>
     public async Task<IReadOnlyList<QueueInfo>> ListAsync(string? only, CancellationToken ct) {
-        var tenant = TenantLabel.Read(services);
-        var now = time.GetUtcNow();
         await using var store = JobStores.OpenForCaller(services, session, database);
-        var one = only is null ? SqlStatement.Empty : new SqlStatement($" AND queue = {only}");
         // The counts are the caller's jobs (FR-012); a pause is the store's.
+        var queues = await ReadAsync(store, catalog, services, TenantLabel.Read(services), only, ended: false,
+                time.GetUtcNow(), ct)
+            .ConfigureAwait(false);
+        var limits = options.CurrentValue.Queues;
+        var infos = new List<QueueInfo>(queues.Count);
+        foreach (var queue in queues) {
+            limits.TryGetValue(queue.Name, out var limit);
+            infos.Add(new QueueInfo {
+                Name = queue.Name,
+                Waiting = (int)queue.Count.Waiting,
+                Running = (int)queue.Count.Running,
+                OldestOverdueAt = queue.Count.OldestOverdue,
+                PerNode = limit?.PerNode,
+                AcrossNodes = limit?.AcrossNodes,
+                PausedAt = queue.Pause?.PausedOnUtc,
+                PauseNote = queue.Pause?.PauseNote
+            });
+        }
+
+        return infos;
+    }
+
+    /// <summary>
+    /// The queues of <paramref name="store"/> by name, each with its counts and its pause: every queue a job of the build
+    /// kept in that kind of store names, a counted job is in, or a pause names; with <paramref name="only"/> that queue
+    /// alone. The list of the queue operations and <c>jobs status</c> read them alike (spec 0082, FR-013, FR-017).
+    /// </summary>
+    /// <param name="store">The store.</param>
+    /// <param name="catalog">The jobs of the build.</param>
+    /// <param name="services">The services of the scope the store was opened in, which say what kind of store it is.</param>
+    /// <param name="tenant">The label the counts are limited to; <see langword="null"/> counts every job of the store.</param>
+    /// <param name="only">The one queue to read, or <see langword="null"/> for every one.</param>
+    /// <param name="ended">
+    /// Whether the failed and interrupted jobs are counted too. Without them the statement visits only the waiting and
+    /// running rows; with them also the failed and interrupted ones, never the succeeded or cancelled ones, which the
+    /// retention keeps by the thousand: <c>state IN (…)</c> is served by the index <c>(state, id)</c>.
+    /// </param>
+    /// <param name="now">The time a waiting job is overdue by.</param>
+    /// <param name="ct">Cancels the reads.</param>
+    /// <remarks>Two statements: the counts by queue, grouped in the database, and the pauses.</remarks>
+    internal static async Task<IReadOnlyList<QueueState>> ReadAsync(JobStoreCall store, JobCatalog catalog,
+        IServiceProvider services, string? tenant, string? only, bool ended, DateTimeOffset now, CancellationToken ct) {
+        var one = only is null ? SqlStatement.Empty : new SqlStatement($" AND queue = {only}");
         var counts = await store.Session.QueryAsync<QueueCount>(
                 $"""
                  SELECT queue,
                         sum(CASE WHEN state = {JobStates.Waiting} THEN 1 ELSE 0 END) AS waiting,
                         sum(CASE WHEN state = {JobStates.Running} THEN 1 ELSE 0 END) AS running,
+                        sum(CASE WHEN state = {JobStates.Failed} THEN 1 ELSE 0 END) AS failed,
+                        sum(CASE WHEN state = {JobStates.Interrupted} THEN 1 ELSE 0 END) AS interrupted,
                         min(CASE WHEN state = {JobStates.Waiting} AND due_on_utc <= {now} THEN due_on_utc END) AS oldest_overdue
                  FROM {store.Tables.Jobs}
-                 WHERE state IN {Active}{TenantLabel.Matches(tenant)}{one}
+                 WHERE state IN {(ended ? Counted : Active)}{TenantLabel.Matches(tenant)}{one}
                  GROUP BY queue
                  """,
                 ct)
@@ -85,22 +130,11 @@ internal sealed class JobQueues(
 
         var byQueue = counts.ToDictionary(static count => count.Queue, StringComparer.Ordinal);
         var pausedBy = pauses.ToDictionary(static pause => pause.Queue, StringComparer.Ordinal);
-        var limits = options.CurrentValue.Queues;
-        var queues = new List<QueueInfo>(names.Count);
+        var queues = new List<QueueState>(names.Count);
         foreach (var name in names) {
-            byQueue.TryGetValue(name, out var count);
-            pausedBy.TryGetValue(name, out var pause);
-            limits.TryGetValue(name, out var limit);
-            queues.Add(new QueueInfo {
-                Name = name,
-                Waiting = (int)(count?.Waiting ?? 0),
-                Running = (int)(count?.Running ?? 0),
-                OldestOverdueAt = count?.OldestOverdue,
-                PerNode = limit?.PerNode,
-                AcrossNodes = limit?.AcrossNodes,
-                PausedAt = pause?.PausedOnUtc,
-                PauseNote = pause?.PauseNote
-            });
+            var count = byQueue.GetValueOrDefault(name)
+                        ?? new QueueCount { Queue = name, Waiting = 0, Running = 0, Failed = 0, Interrupted = 0 };
+            queues.Add(new QueueState(name, count, pausedBy.GetValueOrDefault(name)));
         }
 
         return queues;
@@ -156,7 +190,15 @@ internal sealed class JobQueues(
     }
 }
 
-/// <summary>The waiting and running jobs of one queue, and the due time of its oldest overdue one.</summary>
+/// <summary>
+/// One queue as <see cref="JobQueues.ReadAsync"/> reads it: its counts, and its pause when it is paused.
+/// </summary>
+internal sealed record QueueState(string Name, QueueCount Count, QueuePause? Pause);
+
+/// <summary>
+/// The waiting, running, failed and interrupted jobs of one queue, and the due time of its oldest overdue one; the failed
+/// and interrupted are counted only where the read asks for them.
+/// </summary>
 [SqlRecord("elarion_jobs")]
 internal sealed partial record QueueCount {
     public required string Queue { get; init; }
@@ -164,6 +206,10 @@ internal sealed partial record QueueCount {
     public required long Waiting { get; init; }
 
     public required long Running { get; init; }
+
+    public required long Failed { get; init; }
+
+    public required long Interrupted { get; init; }
 
     public DateTimeOffset? OldestOverdue { get; init; }
 }

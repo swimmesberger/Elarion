@@ -41,6 +41,15 @@ public sealed class ElarionCommandContext {
     /// <summary>The whole command line, its first argument (one of <see cref="IElarionCommand.Groups"/>) included.</summary>
     public required IReadOnlyList<string> Arguments { get; init; }
 
-    /// <summary>Where the command writes what it reports.</summary>
+    /// <summary>Where the command writes what it reports: standard output under the entry.</summary>
     public required TextWriter Output { get; init; }
+
+    /// <summary>
+    /// Where the command writes a diagnostic that must not mix with what it reports, such as an error beside a JSON
+    /// document on <see cref="Output"/>: standard error under the entry. <see cref="Output"/> when none is given.
+    /// </summary>
+    public TextWriter Error {
+        get => field ?? Output;
+        init;
+    }
 }

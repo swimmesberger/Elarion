@@ -97,6 +97,30 @@ Each of these has a reasonable alternative. The spec is written for the first on
   a paused queue does not hold its key. The list's limits are the answering node's configuration.
 - **The test support's drain** skips paused queues, as a worker does.
 
+## Decided while building pull request 3
+
+- **`jobs status` is an `IElarionCommand` of `Elarion.Jobs`,** with the options, the headings per store and the exit
+  codes of the database commands. The parser of options moved to `src/Shared/Commands` and is compiled into both
+  packages. *Rejected:* a second parser, and `InternalsVisibleTo` between the two packages.
+- **Exit codes:** 0 when nothing of an unknown name waits or runs; 1 when it does, when a store cannot be read, or when
+  the command failed; 2 for a usage error, a tenant option on a host with one database among them.
+- **Known is what the worker of that store knows** (its names and their aliases). Under a store per tenant a job kept
+  in the other kind of store shows as unknown there, because no claim of that store ever takes it. *Rejected:* the
+  names of the whole build, which would hide such jobs.
+- **An unknown stored schedule is listed and does not fail the command.** The schedule step reads only the schedules
+  of the build's jobs, so such a row enqueues nothing.
+- **Missing or behind tables are found by the error of the read,** not by "the stream has pending steps" (FR-038). A
+  pipeline that runs `jobs status` before `db migrate` therefore still gets an answer after a later step of the
+  stream, as long as what the command reads exists.
+- **`--json` leaves standard output to the document.** Usage errors, failures and a store's problem go to standard
+  error, for which `ElarionCommandContext` got `Error`. *Rejected:* problems only inside the document, since a usage
+  error has no document.
+- **The command reports the whole store,** not a tenant's jobs: it is the pipeline's view, not a caller's.
+- **Four reads per store:** the counts per queue over the jobs that have not succeeded or been cancelled (the index
+  by state serves it), the pauses, the counts by name and state of the names the store does not know (one scan of the
+  table, no row loaded), and the schedule rows. With a million ended jobs on SQLite the command took about 0.13 s;
+  PostgreSQL is not measured.
+
 ## What it builds on
 
 - The store's indexes of waiting, running and ended jobs (plan 0068). Listing must page by key over them (SC-005);
