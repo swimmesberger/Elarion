@@ -18,19 +18,24 @@ public sealed class ClientEventsBuilder {
     /// <typeparam name="TEvent">The client-event contract type.</typeparam>
     /// <param name="name">The topic name clients subscribe to.</param>
     /// <param name="configure">Optional subscribe-time requirements beyond "authenticated".</param>
+    /// <exception cref="InvalidOperationException">The options declare the topic per tenant and also allow any
+    /// resource.</exception>
     public ClientEventsBuilder AddTopic<TEvent>(string name, Action<ClientEventTopicOptions>? configure = null)
         where TEvent : class, IClientEvent {
         ArgumentException.ThrowIfNullOrEmpty(name);
         var options = new ClientEventTopicOptions();
         configure?.Invoke(options);
-        _topics.Add(new ClientEventTopic {
+        var topic = new ClientEventTopic {
             Name = name,
             EventType = typeof(TEvent),
             Requirements = options.BuildRequirements(),
             AllowAnyResource = options.AllowsAnyResource,
+            PerTenant = options.IsPerTenant,
             ObserverType = options.ObserverType,
             InterestLinger = options.InterestLinger ?? ClientEventTopic.DefaultInterestLinger
-        });
+        };
+        topic.EnsureValid();
+        _topics.Add(topic);
         return this;
     }
 

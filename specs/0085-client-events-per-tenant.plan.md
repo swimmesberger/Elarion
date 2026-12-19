@@ -43,6 +43,26 @@ The registry keeps its exact match of topic and scope, so delivery costs what it
 - The generator: the flag in the registration, and the diagnostic for the refused pair.
 - A topic that is not per tenant: the existing tests stay green unchanged.
 
+## Decided while building
+
+- **The flag is in the registration, not in the topic manifest.** The manifest holds what the schema export needs, and
+  no client needs to know that a topic is per tenant (FR-011).
+- **The options pair is refused where the topic is added,** at `AddElarionClientEvents`, and again by the catalog for
+  a topic built by hand. The generator withholds a refused contract's topic, as it does for `ELCEV002`.
+- **Every refusal is an `InvalidOperationException`,** the type the publisher already throws for an unregistered
+  contract, and is raised before the event is serialized.
+- **The tenant is read once per subscribe,** from the optional `ITenantContext` of the resolver's scope: the request
+  scope for a stream, the dispatch scope seeded with the connection's principal for connections. No context, the
+  system scope and an empty tenant id all give `NoTenant`. Plan choice 1 is a rationale, not a limit: the resolver
+  honours the system scope wherever it meets one.
+- **An unresolved tenant is no tenant.** `ITenantContext` cannot tell an operator outside every tenant from a user
+  whose tenant the resolver did not find, so such a user receives what is published for `NoTenant`. This is the rule
+  the Jobs module's operations already follow for reading, so the event shows nothing the operations would not. The
+  page tells a host where every user belongs to a tenant to refuse a request whose tenant is not found.
+- **The wire form only adds kinds 3 (`Tenant`) and 4 (`NoTenant`).** A node of an older build, and a new node for a
+  kind it does not know, logs a warning and drops that one event; the listener's message says the kind may come from
+  a newer build.
+
 ## Not decided yet
 
 - Whether a resource key should be cut per tenant by the framework, so that a routing key can be used on a

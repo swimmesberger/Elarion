@@ -559,6 +559,11 @@ An after-commit, at-most-once, latest-wins hint sent to the browser, telling it 
 light payload and is not a durable event plane.
 _Avoid_: push notification (which names Web Push), real-time event, live update, message
 
+**Per-tenant topic**:
+A client-event topic whose subscribers receive only what was published for their tenant, or for no tenant when
+they are in none; the server takes the tenant from the request, and a publish that names no tenant is refused.
+_Avoid_: tenant channel, tenant-scoped event
+
 **Ordered stream**:
 A sequenced stream for a key that has one live sequencer, used only when a lost message makes the consumer
 wrong and not merely stale.

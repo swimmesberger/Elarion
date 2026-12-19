@@ -9,6 +9,15 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Client events per tenant** (`Elarion.Abstractions`, `Elarion.ClientEvents`, `Elarion.ClientEvents.PostgreSql`,
+  `Elarion.Generators`, ADR-0240, spec 0085). `[PerTenant]` on an `IClientEvent` contract (or `PerTenant()` on the
+  topic options) cuts its topic per tenant: a subscriber receives what was published for its tenant
+  (`ClientEventScope.Tenant(id)`), or for no tenant (`ClientEventScope.NoTenant`) when it is in none, and the server
+  takes the tenant from the request that opens the stream. A publish to `Global` on such a topic throws, as does
+  `Tenant` or `NoTenant` on any other topic. `[PerTenant]` with `[AllowAnyResource]` is the build error `ELCEV004`.
+  Topics without the attribute behave as before. Across nodes, a node of an older build drops an event of the two
+  new scopes with a warning until it is updated. See
+  [Client events](https://elarion.wimmesberger.dev/docs/capabilities/events/client-events#per-tenant-topics).
 - **Durable jobs: a command handler that runs later and does not get lost** (`Elarion.Jobs`, `Elarion.Abstractions`,
   `Elarion`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0221, spec 0068). `[Job("invoices.sendEmail")]` on the
   handler of a command makes the command enqueueable. `IJobs.EnqueueAsync` stores it in the application's own

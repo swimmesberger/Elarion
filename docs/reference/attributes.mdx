@@ -1387,6 +1387,18 @@ public sealed record QuoteChanged : IClientEvent { /* … */ }
 
 See [Client events](/docs/capabilities/events/client-events).
 
+### `[PerTenant]`
+
+- **Package:** `Elarion.Abstractions` (ClientEvents) · **Applies to:** class (single, not inherited)
+- **Triggers:** cuts this `IClientEvent` contract's topic per tenant: a subscriber observes `ClientEventScope.Tenant(id)` for the tenant of the request that opens its stream, or `ClientEventScope.NoTenant` outside every tenant and in a host without multi-tenancy, never `Global`. A publish to `Global` on such a topic throws, as does `Tenant`/`NoTenant` on a topic without it. Cannot be combined with `[AllowAnyResource]` (`ELCEV004`). The options form is `PerTenant()`.
+
+```csharp
+[PerTenant, RequirePermission("invoices", Verbs.Read)]
+public sealed record InvoiceChanged : IClientEvent { /* … */ }
+```
+
+See [Client events](/docs/capabilities/events/client-events#per-tenant-topics).
+
 ### `[SubscriptionObserver<TObserver>]`
 
 - **Package:** `Elarion.Abstractions` (ClientEvents) · **Applies to:** class (single, not inherited)

@@ -490,6 +490,7 @@ Generated client-event topic registration for `IClientEvent` contracts. See
 | ELCEV001 | Warning | An `IClientEvent` contract's namespace is not under any `[AppModule]`, so no topic is registered for it. | Move the contract under an `[AppModule]` namespace, or register the topic manually via `AddElarionClientEvents`. |
 | ELCEV002 | Error | Two `IClientEvent` contracts resolve to the same topic name; the colliding topics are withheld. | Rename one contract, or disambiguate with an explicit `[ClientEvent("…")]` name. |
 | ELCEV003 | Warning | The compilation declares `IClientEvent` contracts but does not reference `Elarion.ClientEvents`, so no topics are registered. | Reference `Elarion.ClientEvents` (and map the endpoint from `Elarion.ClientEvents.AspNetCore`), or remove the contracts. |
+| ELCEV004 | Error | An `IClientEvent` contract is both `[PerTenant]` and `[AllowAnyResource]`: a routing key that every tenant can name would cross the tenants. The topic is withheld. | Remove `[AllowAnyResource]` and decide resource subscriptions in the application's `IClientEventSubscriptionAuthorizer`, or drop `[PerTenant]` if the topic's events belong to no tenant. |
 
 ## ELSHEET — Spreadsheet records
 

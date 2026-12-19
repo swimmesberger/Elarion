@@ -9,13 +9,15 @@ public sealed class ClientEventTopicCatalog {
     private readonly Dictionary<string, ClientEventTopic> _byName;
     private readonly Dictionary<Type, ClientEventTopic> _byType;
 
-    /// <summary>Composes the catalog, rejecting duplicate topic names and duplicate contract types.</summary>
+    /// <summary>Composes the catalog, rejecting duplicate topic names, duplicate contract types, and a topic that
+    /// is per tenant and also allows any resource.</summary>
     /// <param name="topics">The declared topics from every registration call.</param>
     public ClientEventTopicCatalog(IEnumerable<ClientEventTopic> topics) {
         ArgumentNullException.ThrowIfNull(topics);
         _byName = new Dictionary<string, ClientEventTopic>(StringComparer.Ordinal);
         _byType = [];
         foreach (var topic in topics) {
+            topic.EnsureValid();
             if (!_byName.TryAdd(topic.Name, topic))
                 throw new InvalidOperationException(
                     $"Client-event topic '{topic.Name}' is declared more than once. Topic names must be unique; " +

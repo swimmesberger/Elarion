@@ -13,8 +13,8 @@ namespace Elarion.Generators;
 /// namespace match, infers the topic name <c>{module}.{name}</c> (camel-cased, a trailing <c>Event</c>
 /// suffix stripped; <c>[ClientEvent("name")]</c> overrides the full name), reads the contract's
 /// <c>[RequirePermission]</c>/<c>[RequireRole]</c> attributes as subscribe-time requirements (plus
-/// <c>[AllowAnyResource]</c> as the routing-key declaration for the resource segment and
-/// <c>[SubscriptionObserver&lt;T&gt;]</c> as the producer-side lifecycle hook), and emits
+/// <c>[AllowAnyResource]</c> as the routing-key declaration for the resource segment, <c>[PerTenant]</c> as the
+/// cut per tenant, and <c>[SubscriptionObserver&lt;T&gt;]</c> as the producer-side lifecycle hook), and emits
 /// <c>Add{Module}ClientEvents(this IServiceCollection)</c> — wired into the module's
 /// <c>ConfigureDefaultServices</c> like the other categories, so a topic exists just by declaring the
 /// contract, and disappears with its module's feature gate.
@@ -32,6 +32,8 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
 
     private const string AllowAnyResourceAttributeMetadataName =
         "Elarion.Abstractions.ClientEvents.AllowAnyResourceAttribute";
+
+    private const string PerTenantAttributeMetadataName = "Elarion.Abstractions.ClientEvents.PerTenantAttribute";
 
     private const string SubscriptionObserverAttributeMetadataName =
         "Elarion.Abstractions.ClientEvents.SubscriptionObserverAttribute`1";
@@ -62,6 +64,14 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Warning,
         true);
 
+    private static readonly DiagnosticDescriptor PerTenantWithAllowAnyResource = new(
+        "ELCEV004",
+        "A per-tenant client event cannot allow any resource",
+        "Client event '{0}' is declared [PerTenant] and [AllowAnyResource]; a resource key that any caller may name is shared by every tenant and would cross them — remove [AllowAnyResource] and let the application's IClientEventSubscriptionAuthorizer decide resource subscriptions, or remove [PerTenant]",
+        "Elarion.Abstractions.ClientEvents",
+        DiagnosticSeverity.Error,
+        true);
+
     private sealed record PermissionRequirement(string Resource, string Verb);
 
     private sealed record ClientEventInfo(
@@ -72,6 +82,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         EquatableArray<PermissionRequirement> Permissions,
         EquatableArray<string> Roles,
         bool AllowAnyResource,
+        bool PerTenant,
         string? ObserverFqn,
         double? InterestLingerSeconds,
         bool BuilderAvailable,
@@ -123,6 +134,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
 
         string? nameOverride = null;
         var allowAnyResource = false;
+        var perTenant = false;
         string? observerFqn = null;
         double? interestLingerSeconds = null;
         var permissions = ImmutableArray.CreateBuilder<PermissionRequirement>();
@@ -131,6 +143,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
         var permissionAttribute = compilation.GetTypeByMetadataName(RequirePermissionAttributeMetadataName);
         var roleAttribute = compilation.GetTypeByMetadataName(RequireRoleAttributeMetadataName);
         var allowAnyResourceAttribute = compilation.GetTypeByMetadataName(AllowAnyResourceAttributeMetadataName);
+        var perTenantAttribute = compilation.GetTypeByMetadataName(PerTenantAttributeMetadataName);
         var observerAttribute = compilation.GetTypeByMetadataName(SubscriptionObserverAttributeMetadataName);
 
         foreach (var attribute in type.GetAttributes()) {
@@ -157,6 +170,9 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             else if (SymbolEqualityComparer.Default.Equals(attributeClass, allowAnyResourceAttribute)) {
                 allowAnyResource = true;
             }
+            else if (SymbolEqualityComparer.Default.Equals(attributeClass, perTenantAttribute)) {
+                perTenant = true;
+            }
             else if (attributeClass.IsGenericType &&
                      SymbolEqualityComparer.Default.Equals(attributeClass.ConstructedFrom, observerAttribute) &&
                      attributeClass.TypeArguments.Length == 1 &&
@@ -179,6 +195,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             permissions.ToImmutable(),
             roles.ToImmutable(),
             allowAnyResource,
+            perTenant,
             observerFqn,
             interestLingerSeconds,
             compilation.GetTypeByMetadataName(ClientEventsBuilderMetadataName) is not null,
@@ -221,6 +238,15 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             if (bestMatch is null) {
                 spc.ReportDiagnostic(
                     DiagnosticInfo.Create(EventNotInModule, clientEvent.Location, clientEvent.Fqn).ToDiagnostic());
+                continue;
+            }
+
+            // The pair is refused at registration too; withholding the topic keeps the generated code from
+            // compiling into a start-time failure on top of the build error.
+            if (clientEvent.PerTenant && clientEvent.AllowAnyResource) {
+                spc.ReportDiagnostic(
+                    DiagnosticInfo.Create(PerTenantWithAllowAnyResource, clientEvent.Location, clientEvent.Fqn)
+                        .ToDiagnostic());
                 continue;
             }
 
@@ -272,7 +298,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             foreach (var (fqn, topic, clientEvent) in kvp.Value.OrderBy(static x => x.Topic, StringComparer.Ordinal)) {
                 var topicLiteral = SymbolDisplay.FormatLiteral(topic, true);
                 if (clientEvent.Permissions.Count == 0 && clientEvent.Roles.Count == 0 &&
-                    !clientEvent.AllowAnyResource && clientEvent.ObserverFqn is null) {
+                    !clientEvent.AllowAnyResource && !clientEvent.PerTenant && clientEvent.ObserverFqn is null) {
                     sb.AppendLine($"            events.AddTopic<{fqn}>({topicLiteral});");
                     continue;
                 }
@@ -286,6 +312,7 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
                     requirementLines.Add(
                         $"                .RequireRole({SymbolDisplay.FormatLiteral(role, true)})");
                 if (clientEvent.AllowAnyResource) requirementLines.Add("                .AllowAnyResource()");
+                if (clientEvent.PerTenant) requirementLines.Add("                .PerTenant()");
                 if (clientEvent.ObserverFqn is not null) {
                     requirementLines.Add($"                .ObserveSubscriptions<{clientEvent.ObserverFqn}>()");
                     if (clientEvent.InterestLingerSeconds is { } lingerSeconds)
