@@ -99,6 +99,53 @@ public abstract class WorkflowTestHostScenarios {
     }
 
     [Fact]
+    public async Task Spec0083_FR012_TheTestHost_AdvancesTheRun_RunsItsStepsJob_AndAdvancesAgain_UntilNothingIsDue() {
+        await using var host = await StartAsync(new WorkflowsHost(this));
+        await host.ResetAsync(Ct);
+        var tag = Tag();
+        _steps.On(tag, static call => Task.FromResult(Result<StepValue>.Success(new StepValue(call.Tag, 3))));
+        WorkflowScripts.On(tag, static async (input, run) => {
+            var mailed = await run.StepAsync("mail", new OnceJobStep(input.Tag));
+            if (!mailed.IsSuccess) return mailed.Error;
+            var next = await run.StepAsync("after", new ReadStep(input.Tag + "-after", mailed.Value.Number + 1));
+            return next.IsSuccess ? Result.Success() : next.Error;
+        });
+        var start = await StartAsync(host, tag);
+
+        var attempts = await host.Jobs.RunDueAsync(Ct);
+
+        attempts.Select(static a => a.Job.Name).Should().Equal(
+            [WorkflowTestRegistration.Scripted, WorkflowTestRegistration.OnceStepJob, WorkflowTestRegistration.Scripted],
+            "the drain advanced the run, ran its step's job, and advanced the run again");
+        attempts.Should().OnlyContain(static a => a.Error == null);
+        var run = await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IWorkflows>()
+            .GetAsync(start.RunId, ct).AsTask(), cancellationToken: Ct);
+        run!.State.Should().Be(WorkflowRunState.Succeeded);
+        _steps.CallsOf(tag + "-after").Should().ContainSingle().Which.Number.Should().Be(4);
+    }
+
+    [Fact]
+    public async Task Spec0083_FR012_UnderAStorePerTenant_AStepsJob_RunsInTheStoreOfTheRunsTenant() {
+        await using var host = await StartAsync(new TenantWorkflowsHost(this));
+        var tag = Tag();
+        WorkflowScripts.On(tag, static async (input, run) => {
+            var mailed = await run.StepAsync("mail", new OnceJobStep(input.Tag));
+            return mailed.IsSuccess ? Result.Success() : mailed.Error;
+        });
+
+        var start = await host.RunInScopeAsync("acme", (services, ct) => services.GetRequiredService<IWorkflows>()
+            .StartAsync<ScriptedWorkflow, ScriptInput>(new ScriptInput(tag), "mail:7", ct).AsTask(), cancellationToken: Ct);
+        var attempts = await host.JobsIn("acme").RunDueAsync(Ct);
+
+        attempts.Select(static a => a.Job.Name).Should().Equal(
+            WorkflowTestRegistration.Scripted, WorkflowTestRegistration.OnceStepJob, WorkflowTestRegistration.Scripted);
+        _steps.CallsOf(tag).Should().ContainSingle().Which.TenantId.Should().Be("acme", "the job runs in the run's tenant");
+        (await GetInAsync(host, "acme", start.RunId))!.State.Should().Be(WorkflowRunState.Succeeded);
+        (await JobRowsInAsync(host, "acme", start.RunId)).Should().Be(1, "the step's job is in acme's store");
+        (await JobRowsInAsync(host, "globex", start.RunId)).Should().Be(0);
+    }
+
+    [Fact]
     public async Task Spec0083_FR007_UnderAStorePerTenant_ARunLivesInItsTenantsStore_AndIsInvisibleToAnother() {
         await using var host = await StartAsync(new TenantWorkflowsHost(this));
         var tag = Tag();
@@ -165,6 +212,11 @@ public abstract class WorkflowTestHostScenarios {
     private static Task<long> RunRowsInAsync(TenantStoreTestFixture host, string tenant) {
         return host.RunInScopeAsync(tenant, (services, ct) => services.GetRequiredService<ISqlSession>()
             .QueryValueAsync<long>($"SELECT count(*) FROM elarion_workflow_runs", ct), cancellationToken: Ct);
+    }
+
+    private static Task<long> JobRowsInAsync(TenantStoreTestFixture host, string tenant, Guid runId) {
+        return host.RunInScopeAsync(tenant, (services, ct) => services.GetRequiredService<ISqlSession>()
+            .QueryValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE parent_id = {runId}", ct), cancellationToken: Ct);
     }
 
     private static Task<WorkflowStart> StartAsync(ElarionTestFixture host, string tag) {

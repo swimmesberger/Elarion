@@ -57,8 +57,11 @@ public sealed class JobCompletionDecorator<TRequest, TResponse> : IHandler<TRequ
         // Completed exactly when the transaction stage commits: on a successful result. Once the handler succeeded the job
         // is logically done, as for that commit: a cancellation that arrives now must not throw away completed work, so
         // the update runs uncancellable.
-        if (ResultInspection.IsSuccess(response))
+        if (ResultInspection.IsSuccess(response)) {
+            // A job that is a workflow step keeps its answer in the same update (spec 0083, FR-012).
+            if (run.ExpectsAnswer) run.Answered(response);
             await run.CompleteAsync(CancellationToken.None).ConfigureAwait(false);
+        }
 
         return response;
     }

@@ -16,7 +16,10 @@ minor releases may include breaking changes.
   has done. `IWorkflows.StartAsync<TWorkflow, TInput>(input, key)` starts a run in the caller's unit of work, and a
   second start with the same key answers the open run. A run is a durable job, with its retries, tenant and
   retention; a transactional step commits its record with its writes. `host.Jobs.RunDueAsync()` advances runs in a
-  test and fails it when the method no longer replays its record. Build errors `ELWF001` to `ELWF003`. Waiting,
+  test and fails it when the method no longer replays its record. A step whose handler is a `[Job]` runs as that
+  job, with its queue, key and retries, and the run goes on when it ends; the job store gains the columns `parent_id`
+  and `answer` and a trigger that makes the run due in the statement that ends the step's job (migration 7 of
+  `Elarion.Jobs`, 5 of `Elarion.Jobs.Catalog`). Build errors `ELWF001` to `ELWF003`. Waiting,
   undo, stalled runs, the remaining build checks, operating and the published page follow.
 - **Client events per tenant** (`Elarion.Abstractions`, `Elarion.ClientEvents`, `Elarion.ClientEvents.PostgreSql`,
   `Elarion.Generators`, ADR-0240, spec 0085). `[PerTenant]` on an `IClientEvent` contract (or `PerTenant()` on the

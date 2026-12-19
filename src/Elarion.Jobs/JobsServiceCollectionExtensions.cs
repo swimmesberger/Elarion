@@ -87,6 +87,7 @@ public static class JobsServiceCollectionExtensions {
             services.AddCodeMigration<JobStateIndexMigration>();
             services.AddCodeMigration<JobQueuePausesMigration>();
             services.AddCodeMigration<JobProgressMigration>();
+            services.AddCodeMigration<JobParentMigration>();
         }
 
         // Spec 0070, FR-009: a host that keeps a store per tenant (its loop across stores is registered by now, as the
@@ -100,6 +101,7 @@ public static class JobsServiceCollectionExtensions {
             services.AddCodeMigration<JobsCatalogStateIndexMigration>();
             services.AddCodeMigration<JobsCatalogQueuePausesMigration>();
             services.AddCodeMigration<JobsCatalogProgressMigration>();
+            services.AddCodeMigration<JobsCatalogParentMigration>();
         }
 
         // jobs status on the application's command line (spec 0082): what waits, and what the build does not know.

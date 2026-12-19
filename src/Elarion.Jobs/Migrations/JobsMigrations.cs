@@ -416,3 +416,95 @@ internal sealed class JobProgressMigration : ICodeMigration {
         };
     }
 }
+
+/// <summary>
+/// Version 7 of the job stream (spec 0083, FR-012): a job that another job waits for. On <c>elarion_jobs</c> the job that
+/// waits (<c>parent_id</c>, the job of a workflow run whose step the job runs) and the answer the job keeps for it
+/// (<c>answer</c>), and a trigger that makes the waiting job due when the job it waits for ends.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>The wake-up is part of the end.</b> <c>tr_elarion_jobs_wake_parent</c> fires when a job with a parent leaves
+/// <c>waiting</c> or <c>running</c> for an ended state, in the statement that ends it, whichever path ends it: the worker's
+/// end, the completion in the handler's transaction, a cancel, the move of a lost run. It sets the parent's due time to
+/// the job's end, when the parent waits and is due later. The end and the wake-up commit or roll back together, so no
+/// crash falls between them, and a node that reads the parent later finds it due without any signal of the node that
+/// ended the job. A wake-up that finds the parent running or ended changes nothing: the worker that lets a parent wait
+/// locks the job it waits for first and makes the parent due at once when that job already ended (<c>JobWorker</c>).
+/// </para>
+/// <para>
+/// The trigger fires only for a job with a parent (its <c>WHEN</c> condition), so the end of every other job costs no
+/// call. On PostgreSQL its function names the table it fired on, so it works in any schema; on SQLite it is a statement
+/// of the trigger.
+/// </para>
+/// <para>
+/// The two columns are nullable without a default, as those of version 6. The answer is <c>text</c>, as the command is;
+/// only the parent's next advance reads it, never the claim or a list. The application's own store gets the columns
+/// too (<see cref="Catalog.JobsCatalogParentMigration"/>), since every statement of the store reads the same columns; it
+/// keeps no workflow run, so it gets no trigger.
+/// </para>
+/// </remarks>
+internal sealed class JobParentMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "7";
+
+    /// <inheritdoc />
+    public string Description => "Add the job a job is waited for by, its answer, and the wake-up of the waiting job";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        var columns = Columns(context, "elarion_jobs");
+        var wakeUp = StoreDatabase.PostgreSqlOrSqlite(context.Connection, JobsMigrations.StoreName) switch {
+            StoreProvider.PostgreSql =>
+                """
+                CREATE INDEX IF NOT EXISTS ix_elarion_jobs_parent ON elarion_jobs (parent_id) WHERE parent_id IS NOT NULL;
+                CREATE OR REPLACE FUNCTION elarion_jobs_wake_parent() RETURNS trigger LANGUAGE plpgsql AS $wake$
+                BEGIN
+                    EXECUTE format(
+                        'UPDATE %I.%I SET due_on_utc = $1 WHERE id = $2 AND state = ''waiting'' AND due_on_utc > $1',
+                        TG_TABLE_SCHEMA, TG_TABLE_NAME)
+                        USING NEW.ended_on_utc, NEW.parent_id;
+                    RETURN NULL;
+                END
+                $wake$;
+                DROP TRIGGER IF EXISTS tr_elarion_jobs_wake_parent ON elarion_jobs;
+                CREATE TRIGGER tr_elarion_jobs_wake_parent AFTER UPDATE OF state ON elarion_jobs FOR EACH ROW
+                    WHEN (NEW.parent_id IS NOT NULL AND NEW.state NOT IN ('waiting', 'running')
+                          AND OLD.state IN ('waiting', 'running'))
+                    EXECUTE FUNCTION elarion_jobs_wake_parent();
+                """,
+            _ =>
+                """
+                CREATE INDEX IF NOT EXISTS ix_elarion_jobs_parent ON elarion_jobs (parent_id) WHERE parent_id IS NOT NULL;
+                CREATE TRIGGER IF NOT EXISTS tr_elarion_jobs_wake_parent AFTER UPDATE OF state ON elarion_jobs
+                WHEN NEW.parent_id IS NOT NULL AND NEW.state NOT IN ('waiting', 'running')
+                     AND OLD.state IN ('waiting', 'running')
+                BEGIN
+                    UPDATE elarion_jobs SET due_on_utc = NEW.ended_on_utc
+                    WHERE id = NEW.parent_id AND state = 'waiting' AND due_on_utc > NEW.ended_on_utc;
+                END;
+                """
+        };
+        return context.ExecuteSqlAsync(columns + wakeUp, cancellationToken);
+    }
+
+    /// <summary>The columns on <paramref name="table"/> on the database of <paramref name="context"/>.</summary>
+    internal static string Columns(MigrationStepContext context, string table) {
+        return StoreDatabase.PostgreSqlOrSqlite(context.Connection, JobsMigrations.StoreName) switch {
+            StoreProvider.PostgreSql =>
+                $"""
+                 ALTER TABLE {table} ADD COLUMN IF NOT EXISTS parent_id uuid;
+                 ALTER TABLE {table} ADD COLUMN IF NOT EXISTS answer text;
+
+                 """,
+            // SQLite has no IF NOT EXISTS here; the history runs the step once.
+            _ =>
+                $"""
+                 ALTER TABLE "{table}" ADD COLUMN "parent_id" TEXT NULL;
+                 ALTER TABLE "{table}" ADD COLUMN "answer" TEXT NULL;
+
+                 """
+        };
+    }
+}

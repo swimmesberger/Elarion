@@ -126,7 +126,13 @@ public enum WorkflowStepState {
     Succeeded,
 
     /// <summary>The handler answered a failure, which is recorded and answered as a failed result.</summary>
-    Failed
+    Failed,
+
+    /// <summary>
+    /// The step runs as a job (its handler is a <c>[Job]</c>), which has not ended yet; the run waits for it, and its end
+    /// records the step's answer (spec 0083, FR-012).
+    /// </summary>
+    Waiting
 }
 
 /// <summary>A workflow run as <see cref="IWorkflows"/> reads it.</summary>
@@ -179,10 +185,13 @@ public sealed record WorkflowStepInfo {
     /// <summary>Where the step stands.</summary>
     public required WorkflowStepState State { get; init; }
 
-    /// <summary>The step's id: what its handler reads as <c>IJobContext.JobId</c>, the same in every attempt.</summary>
+    /// <summary>
+    /// The step's id: what its handler reads as <c>IJobContext.JobId</c>, the same in every attempt. A step that runs as
+    /// a job runs as the job of this id.
+    /// </summary>
     public required Guid StepId { get; init; }
 
-    /// <summary>When the step's answer was recorded.</summary>
+    /// <summary>When the step's answer was recorded; for a <see cref="WorkflowStepState.Waiting"/> step, when it began to wait.</summary>
     public required DateTimeOffset EndedAt { get; init; }
 
     /// <summary>The recorded answer as JSON; <see langword="null"/> for a failed step.</summary>

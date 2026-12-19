@@ -11,6 +11,7 @@ using Elarion.Abstractions.Workflows;
 using Elarion.Jobs;
 using Elarion.Pipeline;
 using Elarion.Sql;
+using Elarion.Tests.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -29,11 +30,23 @@ public sealed record OnceStep(string Tag, int Number = 0) : ICommand<OnceStep, S
 /// <summary>A query: it runs at least once, without a transaction.</summary>
 public sealed record ReadStep(string Tag, int Number = 0) : IRequest<ReadStep, StepValue>;
 
+/// <summary>A command whose handler is a <c>[Job]</c> that runs in the command transaction: a step that runs as that job.</summary>
+public sealed record JobStep(string Tag, int Number = 0) : ICommand<JobStep, StepValue>, IJobStepCommand;
+
+/// <summary>A command whose handler is a <c>[Job]</c> with <c>[NoTransaction]</c>.</summary>
+public sealed record OnceJobStep(string Tag, int Number = 0) : ICommand<OnceJobStep, StepValue>, IJobStepCommand;
+
+/// <summary>A command whose handler is a <c>[Job(WhenWaiting = Keep)]</c> with a key.</summary>
+public sealed record KeepJobStep(string Tag, int Number = 0) : ICommand<KeepJobStep, StepValue>, IJobStepCommand;
+
 /// <summary>The input of every test workflow: the tag that picks the test's method.</summary>
 public sealed record ScriptInput(string Tag);
 
 [JsonSerializable(typeof(StepValue))]
 [JsonSerializable(typeof(ScriptInput))]
+[JsonSerializable(typeof(JobStep))]
+[JsonSerializable(typeof(OnceJobStep))]
+[JsonSerializable(typeof(KeepJobStep))]
 internal sealed partial class WorkflowTestsJsonContext : JsonSerializerContext;
 
 /// <summary>A call of a step's handler, as the handler saw it.</summary>
@@ -123,6 +136,12 @@ internal static class WorkflowTestRegistration {
     public const string Scripted = "test.scripted";
     public const string Renamed = "test.renamed";
     public const string RenamedFormer = "test.renamed-former";
+    public const string StepJob = "test.step-job";
+    public const string OnceStepJob = "test.once-step-job";
+    public const string KeepStepJob = "test.keep-step-job";
+
+    /// <summary>The queue of <see cref="JobStep"/>'s job.</summary>
+    public const string StepQueue = "steps";
 
     /// <summary>
     /// The workflow store, the step handlers and the test workflows. <paramref name="drain"/> leaves out the host's own
@@ -138,6 +157,13 @@ internal static class WorkflowTestRegistration {
         AddStep<WriteStep, WriteStepHandler>(services, transactional: true);
         AddStep<OnceStep, OnceStepHandler>(services, transactional: false);
         AddStep<ReadStep, ReadStepHandler>(services, transactional: false);
+        AddJobStep<JobStep>(services, StepJob, transactional: true, static d => d with {
+            Queue = StepQueue, Key = static c => "step:" + ((JobStep)c).Tag, RetryPolicy = JobStoreRegistration.QuickRetry
+        });
+        AddJobStep<OnceJobStep>(services, OnceStepJob, transactional: false);
+        AddJobStep<KeepJobStep>(services, KeepStepJob, transactional: true, static d => d with {
+            WhenWaiting = WhenWaiting.Keep, Key = static c => "keep-step:" + ((KeepJobStep)c).Tag
+        });
 
         services.AddSingleton(Describe<ScriptedWorkflow>(Scripted, []));
         services.AddSingleton(formerNode
@@ -183,8 +209,77 @@ internal static class WorkflowTestRegistration {
         });
     }
 
+    // A step whose handler is a [Job], registered as the generator registers one: the descriptor, with the answer a step's
+    // job keeps; the dispatch through the pipeline, which hands a [NoTransaction] job's response over; and the completion
+    // stage inside the transaction stage of a job that runs in one.
+    private static void AddJobStep<TCommand>(IServiceCollection services, string name, bool transactional,
+        Func<JobDescriptor, JobDescriptor>? shape = null) where TCommand : class, ICommand, IJobStepCommand {
+        var descriptor = new JobDescriptor {
+            Name = name,
+            Module = "WorkflowTests",
+            HandlerType = typeof(JobStepHandler<TCommand>),
+            CommandType = typeof(TCommand),
+            RunsInTransaction = transactional,
+            Serialize = static (command, _) => JsonSerializer.Serialize((TCommand)command, TypeInfo<TCommand>()),
+            Deserialize = static (json, _) => JsonSerializer.Deserialize(json, TypeInfo<TCommand>())!,
+            SerializeAnswer = static (response, options) => JobAnswers.Serialize(((Result<StepValue>)response).Value, options),
+            DispatchAsync = transactional
+                ? static async (services, command, ct) => {
+                    using var call = ApplicationCall.Begin();
+                    var response = await services.GetRequiredService<IHandler<TCommand, Result<StepValue>>>()
+                        .HandleAsync((TCommand)command, ct);
+                    return ResultInspection.TryGetError(response, out var error) ? error : null;
+                }
+                : static async (services, command, ct) => {
+                    using var call = ApplicationCall.Begin();
+                    var response = await services.GetRequiredService<IHandler<TCommand, Result<StepValue>>>()
+                        .HandleAsync((TCommand)command, ct);
+                    if (ResultInspection.TryGetError(response, out var error)) return error;
+                    JobAnswers.Answered(services, response);
+                    return null;
+                }
+        };
+        services.AddSingleton(shape?.Invoke(descriptor) ?? descriptor);
+        services.AddScoped<IHandler<TCommand, Result<StepValue>>>(sp => {
+            var handler = new JobStepHandler<TCommand>(sp.GetRequiredService<StepScript>(), sp.GetRequiredService<ISqlSession>(),
+                sp, transactional);
+            if (!transactional) return handler;
+
+            return new TransactionDecorator<TCommand, Result<StepValue>>(
+                new JobCompletionDecorator<TCommand, Result<StepValue>>(handler, sp.GetService<IJobContext>()),
+                sp.GetRequiredService<IUnitOfWork>(),
+                sp.GetServices<IUnitOfWorkFailureTranslator>(),
+                sp.GetServices<IConcurrencyFailureClassifier>(),
+                loggerFactory: sp.GetService<ILoggerFactory>(),
+                declaration: new TransactionDeclaration(System.Data.IsolationLevel.ReadUncommitted, Retries: 0));
+        });
+    }
+
     private static JsonTypeInfo<T> TypeInfo<T>() {
         return (JsonTypeInfo<T>)WorkflowTestsJsonContext.Default.GetTypeInfo(typeof(T))!;
+    }
+}
+
+/// <summary>The tag and number of a test step's command.</summary>
+public interface IJobStepCommand {
+    string Tag { get; }
+
+    int Number { get; }
+}
+
+/// <summary>
+/// The handler of a step that runs as a job: in the command transaction it writes a business row of its tag, which commits
+/// with the job's end; then it does what the script says.
+/// </summary>
+internal sealed class JobStepHandler<TCommand>(StepScript script, ISqlSession session, IServiceProvider services, bool writes)
+    : IHandler<TCommand, Result<StepValue>> where TCommand : class, IJobStepCommand {
+    public async ValueTask<Result<StepValue>> HandleAsync(TCommand request, CancellationToken ct) {
+        if (writes) {
+            var id = Guid.NewGuid().ToString("N");
+            await session.ExecuteAsync($"INSERT INTO store_demo_rows (id, tag) VALUES ({id}, {request.Tag})", ct);
+        }
+
+        return await script.RunAsync(StepCalls.Of(request, request.Tag, request.Number, services));
     }
 }
 

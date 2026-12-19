@@ -84,10 +84,10 @@ internal sealed class SqlJobRun : IJobCompletion, IJobRunStore, IDisposable {
     public JobProgressValue? LatestProgress => _progress.Latest;
 
     /// <inheritdoc />
-    public async ValueTask<bool> CompleteAsync(CancellationToken ct) {
+    public async ValueTask<bool> CompleteAsync(string? answer, CancellationToken ct) {
         var now = _time.GetUtcNow();
         var completed = await JobStatements.SucceedAsync(_session, _tables, _jobId, _workerId, _attempt, now, ct,
-                _progress.Unwritten)
+                _progress.Unwritten, answer)
             .ConfigureAwait(false);
         if (completed) CompletedAt = now;
         return completed;

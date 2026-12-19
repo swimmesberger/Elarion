@@ -36,6 +36,12 @@ internal sealed record JobNext {
     /// <summary>The error to keep; <see langword="null"/> keeps the one the row has.</summary>
     public AppError? Error { get; init; }
 
+    /// <summary>
+    /// The answer of a job that is a workflow step and succeeded, written with its end (spec 0083, FR-012); null for any
+    /// other end.
+    /// </summary>
+    public string? Answer { get; init; }
+
     public bool Waits => State == JobStates.Waiting;
 }
 

@@ -245,7 +245,7 @@ public sealed class JobDescriptorEndToEndTests {
     private sealed class FakeCompletion : IJobCompletion {
         public int Calls { get; private set; }
 
-        public ValueTask<bool> CompleteAsync(CancellationToken ct) {
+        public ValueTask<bool> CompleteAsync(string? answer, CancellationToken ct) {
             Calls++;
             return ValueTask.FromResult(true);
         }

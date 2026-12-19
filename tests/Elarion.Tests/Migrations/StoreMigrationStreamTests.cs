@@ -120,10 +120,12 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
                 ("Elarion.Jobs", "4", MigrationOutcome.Applied),
                 ("Elarion.Jobs", "5", MigrationOutcome.Applied),
                 ("Elarion.Jobs", "6", MigrationOutcome.Applied),
+                ("Elarion.Jobs", "7", MigrationOutcome.Applied),
                 ("Elarion.Jobs.Catalog", "1", MigrationOutcome.Applied),
                 ("Elarion.Jobs.Catalog", "2", MigrationOutcome.Applied),
                 ("Elarion.Jobs.Catalog", "3", MigrationOutcome.Applied),
-                ("Elarion.Jobs.Catalog", "4", MigrationOutcome.Applied)
+                ("Elarion.Jobs.Catalog", "4", MigrationOutcome.Applied),
+                ("Elarion.Jobs.Catalog", "5", MigrationOutcome.Applied)
             ]);
         foreach (var table in JobTables.Concat(CatalogJobTables))
             (await ScalarAsync<long>(connectionString,
@@ -296,8 +298,9 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
             .Select(static result => (result.Step.Stream, result.Step.Version))
             .Should().BeEquivalentTo([
                 ("Elarion.Jobs", "1"), ("Elarion.Jobs", "2"), ("Elarion.Jobs", "3"), ("Elarion.Jobs", "4"),
-                ("Elarion.Jobs", "5"), ("Elarion.Jobs", "6"), ("Elarion.Jobs.Catalog", "1"), ("Elarion.Jobs.Catalog", "2"),
-                ("Elarion.Jobs.Catalog", "3"), ("Elarion.Jobs.Catalog", "4")
+                ("Elarion.Jobs", "5"), ("Elarion.Jobs", "6"), ("Elarion.Jobs", "7"), ("Elarion.Jobs.Catalog", "1"),
+                ("Elarion.Jobs.Catalog", "2"), ("Elarion.Jobs.Catalog", "3"), ("Elarion.Jobs.Catalog", "4"),
+                ("Elarion.Jobs.Catalog", "5")
             ]);
         await using var connection = new SqliteConnection(catalog);
         await connection.OpenAsync(Ct);
@@ -312,7 +315,7 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
             "elarion_jobs", "elarion_job_workers", "elarion_job_schedules", "elarion_job_once", "elarion_job_queue_pauses",
             "elarion_catalog_jobs", "elarion_catalog_job_workers", "elarion_catalog_job_schedules",
             "elarion_catalog_job_once", "elarion_catalog_job_queue_pauses", "tr_elarion_jobs_delete_once",
-            "tr_elarion_catalog_jobs_delete_once"
+            "tr_elarion_catalog_jobs_delete_once", "tr_elarion_jobs_wake_parent"
         ]);
 
         // Spec 0082: the progress and the saved state of a job, on the jobs of both kinds of store.
@@ -325,6 +328,8 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
                     found.Add(reader.GetString(0));
 
             found.Should().Contain(["progress_percent", "progress_text", "progress_on_utc", "saved_state"], table);
+            // Spec 0083: the job a job is waited for by, and the answer it keeps for it.
+            found.Should().Contain(["parent_id", "answer"], table);
         }
     }
 

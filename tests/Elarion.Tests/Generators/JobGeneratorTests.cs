@@ -130,6 +130,35 @@ public sealed class JobGeneratorTests {
     }
 
     [Fact]
+    public void Spec0083_FR012_AJobWhoseHandlerAnswersAValue_KeepsItsAnswerForAWorkflowRun_WithTheOptionsMetadata() {
+        var handler = Generated(Run(Handler("[Job(\"stacks.deploy\")]")));
+
+        handler.Should()
+            .Contain("SerializeAnswer = __JobAnswer,")
+            .And.Contain("private static string? __JobAnswer(object response, global::System.Text.Json.JsonSerializerOptions options) =>")
+            .And.Contain("global::Elarion.Jobs.JobAnswers.Serialize(((global::Elarion.Abstractions.Result<int>)response).Value, options);")
+            .And.NotContain("JobAnswers.Answered(", "a job in a transaction hands its answer over in the completion stage");
+    }
+
+    [Fact]
+    public void Spec0083_FR012_ANoTransactionJobThatAnswersAValue_HandsItsAnswerOverAfterASuccess() {
+        var handler = Generated(Run(Handler("[Job(\"stacks.deploy\"), NoTransaction]")));
+
+        handler.Should()
+            .Contain("SerializeAnswer = __JobAnswer,")
+            .And.Contain("if (global::Elarion.Abstractions.ResultInspection.TryGetError(response, out var error)) return error;")
+            .And.Contain("global::Elarion.Jobs.JobAnswers.Answered(services, response);");
+    }
+
+    [Fact]
+    public void Spec0083_FR012_AJobWhoseHandlerAnswersNoValue_KeepsNoAnswer() {
+        var result = Run(TwoHandlers("", "[Job(\"stacks.backup\"), NoTransaction]"));
+
+        result.Diagnostics.Should().BeEmpty();
+        File(result, "Sample_App_BackupHandler.g.cs").Should().Contain("Name = \"stacks.backup\",").And.NotContain("SerializeAnswer").And.NotContain("JobAnswers");
+    }
+
+    [Fact]
     public void AHandlerWithoutJob_HasNeitherDescriptorNorStage() {
         var result = Run(Handler(""));
 

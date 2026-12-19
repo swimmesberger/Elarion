@@ -50,6 +50,12 @@ public sealed class JobCatalog {
                 + "[Job(\"name\")] to its handler, and compose the handler's module and switch it on.");
     }
 
+    /// <summary>The job whose handler takes <paramref name="commandType"/>, if a composed handler with <c>[Job]</c> does.</summary>
+    internal bool TryFor(Type commandType, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out JobDescriptor? descriptor) {
+        ArgumentNullException.ThrowIfNull(commandType);
+        return _byCommand.TryGetValue(commandType, out descriptor);
+    }
+
     /// <summary>The job that runs <typeparamref name="TCommand"/>; see <see cref="For(Type)"/>.</summary>
     /// <exception cref="InvalidOperationException">No composed handler with <c>[Job]</c> takes the command; the message names it.</exception>
     public JobDescriptor For<TCommand>() where TCommand : class {

@@ -110,6 +110,13 @@ public sealed record JobDescriptor {
     public required Func<string, JsonSerializerOptions, object> Deserialize { get; init; }
 
     /// <summary>
+    /// Writes the success value of a response of the job's handler (a <c>Result&lt;T&gt;</c>) as JSON with the metadata of
+    /// the canonical options, or <see langword="null"/> for a value without content (<c>Unit</c>): the answer a job that
+    /// runs as a workflow step keeps for its run (spec 0083, FR-012). <see langword="null"/> for a handler without a value.
+    /// </summary>
+    public Func<object, JsonSerializerOptions, string?>? SerializeAnswer { get; init; }
+
+    /// <summary>
     /// Runs a command through the handler's whole pipeline, resolved from the given scope's services, and answers the
     /// error of a failed result, or <see langword="null"/> for success. An exception of the handler propagates.
     /// </summary>

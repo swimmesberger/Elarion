@@ -90,6 +90,29 @@ unique index for one open run per key, suspension by abandoning the method. Besi
 - **The trial "a run that suspends is never continued"** stays as two tests, with and without runtime async: the
   abandoned method is collected. NativeAOT did not run; the test project cannot publish it.
 
+## Decided while building pull request 2
+
+- **A step whose handler is a `[Job]` is enqueued, not run.** Its job's id is the step id and its `parent_id` the run;
+  the enqueue and a step record in state `Waiting` commit together behind the run's hold, so a replay after a crash
+  follows the job and never enqueues it twice. The advance ends and the run waits (`waiting`, due at 9999-01-01).
+- **The wake-up is part of the job's end.** A trigger on `elarion_jobs`, filtered in its `WHEN` clause to jobs with a
+  parent, makes the waiting run due in the statement that ends the step's job, on every end path: the worker, the
+  handler's transaction, a cancel, a supersede, a takeover. A job that ends before the run's waiting end commits is
+  caught by that end, which locks the job's row first and makes the run due at once. *Rejected:* each end path waking
+  the run itself (easy to miss one), and a hint after commit (lost on a crash).
+- **The answer is the job's,** kept in a new `answer` column that the job writes with its end, and copied into the step
+  record by the next advance. *Rejected:* the job writing the workflow's table, which would make the job store know
+  workflows.
+- **A step's job that the key rules answer with another job** enqueues nothing and fails the step with
+  `workflow.step_job_taken`: following a job the step does not own would tie the recorded answer to someone else's
+  work. A cancelled step job answers `workflow.step_cancelled`, a superseded one `workflow.step_superseded`, a job that
+  is gone `workflow.step_job_missing`; a job across tenants is refused as a step (`workflow.step_job_refused`).
+- **A run woken by a step's job is found by its own node's next loop** and by other nodes at their next poll; no hint
+  crosses nodes for it.
+- **Known edges:** a waiting run counts as a waiting job of its queue in `jobs.queues.list`; a step job purged before
+  its run read the answer (a run whose queue stayed paused past the job's retention) answers
+  `workflow.step_job_missing`. `JobInfo` does not show `parent_id` yet; the operating pull request adds it.
+
 ## Not decided yet
 
 - Whether the input and the signals' values may hold personal data, and what a run's retention then is. A run's key

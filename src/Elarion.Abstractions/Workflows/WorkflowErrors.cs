@@ -20,4 +20,35 @@ public static class WorkflowErrors {
 
     /// <summary>A step's answer has no JSON metadata in the composed host, or its record cannot be read back. The error names the step and the type.</summary>
     public const string AnswerUnreadable = "workflow.answer_unreadable";
+
+    /// <summary>
+    /// The job a step runs as was cancelled, by an operator or through <c>IJobs</c> (FR-012): the step answers this failed
+    /// result. The error names the step and the job.
+    /// </summary>
+    public const string StepCancelled = "workflow.step_cancelled";
+
+    /// <summary>
+    /// The job a step runs as was superseded by a newer job of its key under its <c>WhenWaiting</c> rule (FR-012): the
+    /// step answers this failed result. The error names the step and the job.
+    /// </summary>
+    public const string StepSuperseded = "workflow.step_superseded";
+
+    /// <summary>
+    /// The enqueue of a step's job was answered by another job of its key that waits, under <c>WhenWaiting.Keep</c>,
+    /// <c>Replace</c> or <c>Merge</c> (FR-012): a step runs as a job of its own, so nothing was enqueued and the step answers
+    /// this failed result. The error names the step, the job and the waiting job.
+    /// </summary>
+    public const string StepJobTaken = "workflow.step_job_taken";
+
+    /// <summary>
+    /// The job a step runs as is gone before the run read its end, deleted by hand or purged (FR-012): the step answers
+    /// this failed result. The error names the step and the job.
+    /// </summary>
+    public const string StepJobMissing = "workflow.step_job_missing";
+
+    /// <summary>
+    /// A step's handler is a job of the application's own store (<c>[AcrossTenants]</c>), which no run in a tenant can wait
+    /// for (FR-012): the run fails. The error names the step and the job.
+    /// </summary>
+    public const string StepJobRefused = "workflow.step_job_refused";
 }

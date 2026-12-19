@@ -69,6 +69,11 @@
           "kind": "code",
           "version": "6",
           "name": "JobProgressMigration"
+        },
+        {
+          "kind": "code",
+          "version": "7",
+          "name": "JobParentMigration"
         }
       ]
     },
@@ -770,6 +775,16 @@
         },
         {
           "name": "saved_state",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "parent_id",
+          "type": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "answer",
           "type": "text",
           "nullable": true
         }

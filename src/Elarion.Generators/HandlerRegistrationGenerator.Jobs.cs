@@ -534,6 +534,10 @@ public sealed partial class HandlerRegistrationGenerator {
         const string jobs = "global::Elarion.Abstractions.Jobs";
         const string json = "global::System.Text.Json";
         var typeInfo = $"({json}.Serialization.Metadata.JsonTypeInfo<{command}>)options.GetTypeInfo(typeof({command}))";
+        // A handler that answers a value (Result<T>): a job of it that runs as a workflow step keeps the value for the run
+        // (spec 0083, FR-012).
+        var answers = handler.ResponseFqn.StartsWith("global::Elarion.Abstractions.Result<", System.StringComparison.Ordinal)
+                      && handler.ResponseFqn != "global::Elarion.Abstractions.Result<global::Elarion.Abstractions.Results.Unit>";
 
         sb.AppendLine();
         sb.AppendLine($"    internal static {jobs}.JobDescriptor __JobDescriptor(string module) => new()");
@@ -567,6 +571,8 @@ public sealed partial class HandlerRegistrationGenerator {
         AppendJobSchedule(sb, handler, job);
         sb.AppendLine("        Serialize = __JobSerialize,");
         sb.AppendLine("        Deserialize = __JobDeserialize,");
+        if (answers)
+            sb.AppendLine("        SerializeAnswer = __JobAnswer,");
         sb.AppendLine("        DispatchAsync = __JobDispatchAsync,");
         sb.AppendLine("    };");
 
@@ -597,6 +603,12 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine($"        {json}.JsonSerializer.Deserialize(stored, {typeInfo})");
         sb.AppendLine(
             $"        ?? throw new {json}.JsonException({FormatStringLiteral($"The stored command of the job '{job.Name}' is null.")});");
+        if (answers) {
+            sb.AppendLine();
+            sb.AppendLine($"    private static string? __JobAnswer(object response, {json}.JsonSerializerOptions options) =>");
+            sb.AppendLine($"        global::Elarion.Jobs.JobAnswers.Serialize((({handler.ResponseFqn})response).Value, options);");
+        }
+
         sb.AppendLine();
         sb.AppendLine(
             "    private static async global::System.Threading.Tasks.ValueTask<global::Elarion.Abstractions.AppError?> __JobDispatchAsync(");
@@ -609,8 +621,18 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine(
             $"        var response = await services.GetRequiredService<global::Elarion.Abstractions.IHandler<{command}, {handler.ResponseFqn}>>()");
         sb.AppendLine($"            .HandleAsync(({command})command, ct).ConfigureAwait(false);");
-        sb.AppendLine(
-            "        return global::Elarion.Abstractions.ResultInspection.TryGetError(response, out var error) ? error : null;");
+        if (answers && !job.RunsInTransaction) {
+            // Without a transaction there is no completion stage to keep the answer: the dispatch hands it over, and the
+            // worker writes it with the job's end.
+            sb.AppendLine(
+                "        if (global::Elarion.Abstractions.ResultInspection.TryGetError(response, out var error)) return error;");
+            sb.AppendLine("        global::Elarion.Jobs.JobAnswers.Answered(services, response);");
+            sb.AppendLine("        return null;");
+        }
+        else {
+            sb.AppendLine(
+                "        return global::Elarion.Abstractions.ResultInspection.TryGetError(response, out var error) ? error : null;");
+        }
         sb.AppendLine("    }");
     }
 }

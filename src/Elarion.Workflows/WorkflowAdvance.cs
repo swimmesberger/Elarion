@@ -19,9 +19,14 @@ namespace Elarion.Workflows;
 /// <remarks>
 /// <para>
 /// <b>Replay.</b> Every advance calls the method from its start. A step of a name the run has a record of answers it; the
-/// first step without a record runs its handler, is recorded, and the method goes on in the same advance: nothing in this
-/// version makes a run wait (no signal, no delay, no step that is a job), so ending the advance after a step would only
-/// add a claim and a replay per step. An advance of N new steps costs one claim.
+/// first step without a record runs its handler, is recorded, and the method goes on in the same advance: ending the
+/// advance after a step would only add a claim and a replay per step. An advance of N new steps costs one claim.
+/// </para>
+/// <para>
+/// <b>Waiting for a job (FR-012, FR-022).</b> A step whose handler is a <c>[Job]</c> runs as that job: the advance enqueues
+/// it with a waiting record, abandons the method and ends with the run's job waiting for it (<see cref="JobRun.WaitFor"/>),
+/// not due and outside its queue's limit. The job's end makes the run due again, and the next advance records the job's
+/// answer and goes on.
 /// </para>
 /// <para>
 /// <b>Ending.</b> A success ends the job as succeeded, an error as failed for good (FR-024). A step that suspends the run
@@ -67,7 +72,8 @@ internal sealed class WorkflowAdvance(
         var context = new WorkflowRunContext(services, session, job, json, _logger, workflow, run, records, ct);
 
         var end = await DriveAsync(workflow, input, new WorkflowRun(context, WorkflowRunMode.Live)).ConfigureAwait(false);
-        if (job.IsTestDrain && end.Kind is WorkflowRunEndKind.Completed or WorkflowRunEndKind.Retry or WorkflowRunEndKind.Thrown) {
+        if (job.IsTestDrain && end.Kind is WorkflowRunEndKind.Completed or WorkflowRunEndKind.Retry or WorkflowRunEndKind.Thrown
+                or WorkflowRunEndKind.Wait) {
             var check = new WorkflowRun(context, WorkflowRunMode.Check);
             var checkEnd = await DriveAsync(workflow, input, check).ConfigureAwait(false);
             if (checkEnd.Kind == WorkflowRunEndKind.Completed && check.Asked < context.Records.Count)
@@ -87,6 +93,10 @@ internal sealed class WorkflowAdvance(
                 return null;
             case WorkflowRunEndKind.Retry:
                 return end.Error;
+            case WorkflowRunEndKind.Wait:
+                // FR-022: the run's job waits for the step's job, which makes it due when it ends.
+                job.WaitFor(end.WaitsFor!.Value);
+                return null;
             case WorkflowRunEndKind.Differs:
                 // A run that no longer fits its code is tried again until a later version stalls it (FR-030); a test
                 // fails at once (FR-041).
@@ -191,6 +201,13 @@ internal sealed class WorkflowRunContext {
         Records.Add(record);
         _byName[record.Name] = record;
     }
+
+    /// <summary>Puts the answered record of a step that waited for its job in the place of its waiting record (FR-012).</summary>
+    public void Replace(WorkflowStepRow record) {
+        var index = Records.FindIndex(r => r.Name == record.Name);
+        Records[index] = record;
+        _byName[record.Name] = record;
+    }
 }
 
 /// <summary>How an advance's call of the method ended.</summary>
@@ -211,12 +228,20 @@ internal enum WorkflowRunEndKind {
     Differs,
 
     /// <summary>The test host's check reached the end of the record.</summary>
-    Stop
+    Stop,
+
+    /// <summary>A step runs as a job that has not ended: the run waits for it (FR-012).</summary>
+    Wait
 }
 
 /// <summary>The end of an advance's call of the method.</summary>
 internal sealed record WorkflowRunEnd(WorkflowRunEndKind Kind, Result Result, AppError? Error, ExceptionDispatchInfo? Exception) {
+    /// <summary>The job the run waits for, for <see cref="WorkflowRunEndKind.Wait"/>.</summary>
+    public Guid? WaitsFor { get; private init; }
+
     public static WorkflowRunEnd Completed(Result result) => new(WorkflowRunEndKind.Completed, result, null, null);
+
+    public static WorkflowRunEnd Wait(Guid jobId) => new(WorkflowRunEndKind.Wait, default, null, null) { WaitsFor = jobId };
 
     public static WorkflowRunEnd Retry(AppError error) => new(WorkflowRunEndKind.Retry, default, error, null);
 

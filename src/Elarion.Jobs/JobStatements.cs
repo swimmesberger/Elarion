@@ -39,6 +39,17 @@ internal static class JobStatements {
         return skipLocked ? SqlStatement.Verbatim(" FOR UPDATE SKIP LOCKED") : SqlStatement.Verbatim(" FOR UPDATE");
     }
 
+    /// <summary><c>FOR SHARE</c> on PostgreSQL; nothing on SQLite, whose write transaction already excludes every writer.</summary>
+    public static SqlStatement ForShare(StoreProvider provider) {
+        return provider == StoreProvider.PostgreSql ? SqlStatement.Verbatim(" FOR SHARE") : SqlStatement.Empty;
+    }
+
+    /// <summary>
+    /// The due time of a job that waits for another job to end (spec 0083, FR-012): later than any clock reaches, so no
+    /// claim takes it, until the end of the other job sets its due time to that end (<c>tr_elarion_jobs_wake_parent</c>).
+    /// </summary>
+    public static readonly DateTimeOffset NotDue = new(9999, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
     /// <summary>The database of <paramref name="connection"/>.</summary>
     public static StoreProvider ProviderOf(DbConnection connection) {
         return StoreDatabase.PostgreSqlOrSqlite(connection, Migrations.JobsMigrations.StoreName);
@@ -205,7 +216,7 @@ internal static class JobStatements {
                     $"""
                      UPDATE {tables.Jobs}
                      SET state = {next.State}, failures = {next.Failures}, losses = {next.Losses}, error = {error},
-                         ended_on_utc = {now}{reported}
+                         ended_on_utc = {now}{reported}{AnswerSet(next.Answer)}
                      WHERE id = {job.Id} AND worker_id = {workerId} AND attempt = {job.Attempt}
                        AND state = {JobStates.Running}
                      """,
@@ -219,14 +230,23 @@ internal static class JobStatements {
     /// </summary>
     public static async Task<bool> SucceedAsync(
         ISqlStatementSession session, JobTables tables, Guid id, Guid workerId, int attempt, DateTimeOffset now,
-        CancellationToken ct, JobProgressValue? progress = null) {
+        CancellationToken ct, JobProgressValue? progress = null, string? answer = null) {
         return await session.ExecuteAsync(
                    $"""
-                    UPDATE {tables.Jobs} SET state = {JobStates.Succeeded}, ended_on_utc = {now}{ProgressSet(progress)}
+                    UPDATE {tables.Jobs}
+                    SET state = {JobStates.Succeeded}, ended_on_utc = {now}{ProgressSet(progress)}{AnswerSet(answer)}
                     WHERE id = {id} AND worker_id = {workerId} AND attempt = {attempt} AND state = {JobStates.Running}
                     """,
                    ct)
                .ConfigureAwait(false) == 1;
+    }
+
+    /// <summary>
+    /// The answer a job that is a workflow step keeps for its run (spec 0083, FR-012), as more of a <c>SET</c>; nothing
+    /// without one, so the statement of every other job is unchanged.
+    /// </summary>
+    public static SqlStatement AnswerSet(string? answer) {
+        return answer is null ? SqlStatement.Empty : new SqlStatement($", answer = {answer}");
     }
 
     /// <summary>The columns of a progress report, as more of a <c>SET</c>; nothing without one.</summary>

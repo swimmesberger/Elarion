@@ -45,7 +45,10 @@ internal sealed partial record WorkflowStepRow {
     /// <summary>The step's id, the same in every attempt (<see cref="StepIds"/>).</summary>
     public required Guid StepId { get; init; }
 
-    /// <summary><see cref="WorkflowStepStates.Succeeded"/> or <see cref="WorkflowStepStates.Failed"/>.</summary>
+    /// <summary>
+    /// <see cref="WorkflowStepStates.Succeeded"/> or <see cref="WorkflowStepStates.Failed"/>, or
+    /// <see cref="WorkflowStepStates.Waiting"/> for a step that runs as a job which has not ended (FR-012).
+    /// </summary>
     public required string State { get; init; }
 
     /// <summary>The JSON of the handler's success value; <see langword="null"/> for a failed step or a <c>Unit</c>.</summary>
@@ -54,7 +57,7 @@ internal sealed partial record WorkflowStepRow {
     /// <summary>The error of a failed step, as the job store writes an error.</summary>
     public string? Error { get; init; }
 
-    /// <summary>When the record was written.</summary>
+    /// <summary>When the answer was recorded; for a waiting step, when it began to wait.</summary>
     public required DateTimeOffset EndedOnUtc { get; init; }
 
     /// <summary>The columns, for a <c>SELECT</c>.</summary>
@@ -65,7 +68,11 @@ internal sealed partial record WorkflowStepRow {
         return new WorkflowStepInfo {
             Name = Name,
             Position = Position,
-            State = State == WorkflowStepStates.Succeeded ? WorkflowStepState.Succeeded : WorkflowStepState.Failed,
+            State = State switch {
+                WorkflowStepStates.Succeeded => WorkflowStepState.Succeeded,
+                WorkflowStepStates.Waiting => WorkflowStepState.Waiting,
+                _ => WorkflowStepState.Failed
+            },
             StepId = StepId,
             EndedAt = EndedOnUtc,
             Answer = Answer,
@@ -132,6 +139,28 @@ internal sealed partial record WorkflowLatestRun {
 internal static class WorkflowStepStates {
     public const string Succeeded = "succeeded";
     public const string Failed = "failed";
+
+    /// <summary>A step that runs as a job which has not ended: its record waits for the job's answer (FR-012).</summary>
+    public const string Waiting = "waiting";
+}
+
+/// <summary>The job a step runs as (FR-012), as the run's advance reads its end: its state, its error and its answer.</summary>
+[SqlRecord("elarion_jobs")]
+internal sealed partial record WorkflowStepJob {
+    [SqlKey]
+    public required Guid Id { get; init; }
+
+    /// <summary>The job's name, for the errors that name it.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>The job's state.</summary>
+    public required string State { get; init; }
+
+    /// <summary>The job's last error, as the job store writes an error.</summary>
+    public string? Error { get; init; }
+
+    /// <summary>The JSON of the success value of the job's handler, which the job kept for the run.</summary>
+    public string? Answer { get; init; }
 }
 
 /// <summary>A run's state, read from its job's (spec 0083, FR-024).</summary>

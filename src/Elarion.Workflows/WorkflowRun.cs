@@ -4,7 +4,9 @@ using System.Text.Json;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Results;
+using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Workflows;
+using Elarion.AmbientTenant;
 using Elarion.Jobs;
 using Elarion.Pipeline;
 using Elarion.Sql;
@@ -107,6 +109,9 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             if (!string.Equals(recorded.Name, name, StringComparison.Ordinal))
                 return WorkflowRunEnd.Differs(WorkflowRunErrors.ReplayDiffers(context, index + 1, name, recorded.Name));
 
+            // A step that waits for its job is the end of what the record answers.
+            if (recorded.State == WorkflowStepStates.Waiting) return WorkflowRunEnd.Stop;
+
             return Answer<TResponse>(recorded, out var checkedAnswer) is { } unreadable
                 ? WorkflowRunEnd.Differs(unreadable)
                 : checkedAnswer;
@@ -114,6 +119,16 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
 
         if (context.TryGetRecord(name, out var record)) {
             _answered++;
+            // FR-012: a step that runs as a job answers once the job ended, and waits for it until then.
+            if (record.State == WorkflowStepStates.Waiting) {
+                try {
+                    return await AnswerFromJobAsync<TResponse>(record).ConfigureAwait(false);
+                }
+                catch (Exception ex) {
+                    return WorkflowRunEnd.Thrown(ex);
+                }
+            }
+
             if (Answer<TResponse>(record, out var replayed) is not { } unreadable) return replayed;
 
             // FR-031 stalls such a run in a later version; until then it is tried again, and a test fails at once.
@@ -176,6 +191,10 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
     private async ValueTask<StepAnswer<TResponse>> RunNewAsync<TRequest, TResponse>(string name, TRequest request,
         int position) where TRequest : notnull {
         var stepId = StepIds.Of(RunId, name);
+        // FR-012: a step whose handler is a [Job] runs as that job.
+        if (context.Services.GetService<JobCatalog>() is { } jobs && jobs.TryFor(typeof(TRequest), out var job))
+            return await EnqueueJobAsync<TRequest, TResponse>(name, request, position, stepId, job).ConfigureAwait(false);
+
         var metadata = context.Services.GetKeyedService<HandlerMetadata>(typeof(TRequest));
         // FR-010: a command whose handler runs in the command transaction records its answer in that transaction.
         var transactional = request is ICommand && metadata?.GetAttribute<NoTransactionAttribute>() is null;
@@ -291,6 +310,131 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
         return result;
     }
 
+    // FR-012: the step's job is enqueued with its job's queue, key, limits and retries, under the step's id and with the
+    // run's job as its parent, in the tenant of the run, together with a waiting record and behind the hold of the run's
+    // job: a replay finds the record and never enqueues again, and a run taken over enqueues nothing. The advance then
+    // ends with the run waiting for the job. An enqueue that the job's WhenWaiting rule answers with another job of its key
+    // adds nothing: a step runs as a job of its own, whose answer is recorded once, so the step answers a failure.
+    private async ValueTask<StepAnswer<TResponse>> EnqueueJobAsync<TRequest, TResponse>(string name, TRequest request,
+        int position, Guid stepId, JobDescriptor job) where TRequest : notnull {
+        if (job.OwnStore)
+            return WorkflowRunEnd.Fail(AppError.Internal(
+                $"The step '{name}' of the workflow run {RunId} runs as the job '{job.Name}', which belongs to the "
+                + "application's own store ([AcrossTenants]): a run lives in the store of its tenant and cannot wait for "
+                + "it. Give the step a job of the tenant, or let a step enqueue the job without waiting for it.",
+                WorkflowErrors.StepJobRefused));
+
+        var services = context.Services;
+        var session = context.Session;
+        var json = context.Json.Options;
+        var now = Now();
+        var row = SqlJobs.NewRow(job, request, json, now, now, enqueuedBy: null, TenantLabel.Read(services))
+            with { Id = stepId, ParentId = RunId };
+        var waiting = Record(name, position, stepId, WorkflowStepStates.Waiting, null, null);
+        var ct = context.Token;
+        EnqueuedJob enqueued;
+        await using (var scope = await context.UnitOfWork.BeginAsync(default, ct).ConfigureAwait(false)) {
+            await context.Job.HoldAsync(ct).ConfigureAwait(false);
+            enqueued = await SqlJobs.EnqueueInTransactionAsync(session, JobTables.Default, row, job, request, json, ct)
+                .ConfigureAwait(false);
+            if (enqueued.Id != row.Id) {
+                await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            } else {
+                await InsertAsync(waiting, ct).ConfigureAwait(false);
+                // The same wake-up and client event as any enqueue, after the commit.
+                var store = SqlJobs.StoreKeyOf(services);
+                SqlJobs.EnqueuedAfterCommit(session, services, store, row.Queue, row.DueOnUtc);
+                JobChangeFeed.AfterCommit(session, services, JobChange.Of(row, store));
+                await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
+        if (enqueued.Id != row.Id) {
+            var taken = AppError.Conflict(
+                $"The step '{name}' of the workflow run {RunId} runs as the job '{job.Name}', and its enqueue was "
+                + $"answered by the job {enqueued.Id} of the same key, which waits ({enqueued.Outcome} by the job's rule "
+                + $"WhenWaiting.{job.WhenWaiting}). A step runs as a job of its own, so nothing was enqueued. Declare the "
+                + "job WhenWaiting.Add to run it as a step, or wait for the other job's end in the method.",
+                WorkflowErrors.StepJobTaken);
+            await WriteAsync(Record(name, position, stepId, WorkflowStepStates.Failed, null, JobErrorText.Write(taken)))
+                .ConfigureAwait(false);
+            return Result<TResponse>.Failure(taken);
+        }
+
+        Remember(waiting);
+        return WorkflowRunEnd.Wait(stepId);
+    }
+
+    // FR-012: the answer of a step that waited for its job, once the job ended: its kept answer, or its error, recorded in
+    // the place of the waiting record behind the hold of the run's job, so it is recorded once. A job that has not ended
+    // keeps the run waiting.
+    private async ValueTask<StepAnswer<TResponse>> AnswerFromJobAsync<TResponse>(WorkflowStepRow waiting) {
+        var ct = context.Token;
+        var job = await context.Session.QueryFirstOrDefaultAsync<WorkflowStepJob>(
+                $"SELECT id, name, state, error, answer FROM elarion_jobs WHERE id = {waiting.StepId}", ct)
+            .ConfigureAwait(false);
+        if (job is { State: JobStates.Waiting or JobStates.Running }) return WorkflowRunEnd.Wait(waiting.StepId);
+
+        var answered = Ended(waiting, job);
+        await using (var scope = await context.UnitOfWork.BeginAsync(default, ct).ConfigureAwait(false)) {
+            await context.Job.HoldAsync(ct).ConfigureAwait(false);
+            await context.Session.ExecuteAsync(
+                    $"""
+                     UPDATE elarion_workflow_steps
+                     SET state = {answered.State}, answer = {answered.Answer}, error = {answered.Error},
+                         ended_on_utc = {answered.EndedOnUtc}
+                     WHERE run_id = {RunId} AND name = {answered.Name} AND state = {WorkflowStepStates.Waiting}
+                     """,
+                    ct)
+                .ConfigureAwait(false);
+            await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+        context.Replace(answered);
+        if (Answer<TResponse>(answered, out var result) is not { } unreadable) return result;
+
+        return context.Job.IsTestDrain ? WorkflowRunEnd.Fail(unreadable) : WorkflowRunEnd.Retry(unreadable);
+    }
+
+    // The record of a step whose job ended: succeeded with the job's answer, or failed with what ended the job.
+    private WorkflowStepRow Ended(WorkflowStepRow waiting, WorkflowStepJob? job) {
+        var name = waiting.Name;
+        var ended = waiting with { EndedOnUtc = Now() };
+        if (job is { State: JobStates.Succeeded }) {
+            var size = job.Answer is null ? 0 : Encoding.UTF8.GetByteCount(job.Answer);
+            if (size <= IWorkflowRun.MaxAnswerBytes)
+                return ended with { State = WorkflowStepStates.Succeeded, Answer = job.Answer };
+
+            return Failed(ended, AppError.Internal(
+                $"The answer of the step '{name}' is {size.ToString("N0", CultureInfo.InvariantCulture)} bytes as JSON, "
+                + $"over the limit of {IWorkflowRun.MaxAnswerBytes.ToString("N0", CultureInfo.InvariantCulture)} bytes "
+                + "(1 MB) a recorded answer has; it was not recorded. Put a large result into blob storage, and let the "
+                + "step answer its reference.", WorkflowErrors.AnswerTooLarge));
+        }
+
+        var error = job switch {
+            null => AppError.Internal(
+                $"The job {waiting.StepId} of the step '{name}' is gone before the run read its end: it was deleted or "
+                + "purged.", WorkflowErrors.StepJobMissing),
+            { State: JobStates.Cancelled } => AppError.Conflict(
+                $"The job '{job.Name}' ({job.Id}) of the step '{name}' was cancelled.", WorkflowErrors.StepCancelled),
+            { State: JobStates.Superseded } => AppError.Conflict(
+                $"The job '{job.Name}' ({job.Id}) of the step '{name}' was superseded by a newer job of its key.",
+                WorkflowErrors.StepSuperseded),
+            _ => JobErrorText.Read(job.Error)
+                 ?? AppError.Internal($"The job '{job.Name}' ({job.Id}) of the step '{name}' ended as {job.State}.")
+        };
+        return Failed(ended, error);
+    }
+
+    private static WorkflowStepRow Failed(WorkflowStepRow record, AppError error) {
+        return record with { State = WorkflowStepStates.Failed, Answer = null, Error = JobErrorText.Write(error) };
+    }
+
+    private DateTimeOffset Now() {
+        return context.Services.GetService<TimeProvider>()?.GetUtcNow() ?? DateTimeOffset.UtcNow;
+    }
+
     // FR-013: a failure for good is recorded and answered; one that trying again may change waits for the next attempt
     // of the advance, until the last, whose failure is recorded too.
     private async ValueTask<StepAnswer<TResponse>> FailedAsync<TResponse>(string name, int position, Guid stepId,
@@ -352,7 +496,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             State = state,
             Answer = answer,
             Error = error,
-            EndedOnUtc = context.Services.GetService<TimeProvider>()?.GetUtcNow() ?? DateTimeOffset.UtcNow
+            EndedOnUtc = Now()
         };
     }
 

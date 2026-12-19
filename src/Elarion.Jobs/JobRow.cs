@@ -14,7 +14,8 @@ namespace Elarion.Jobs;
 /// <para>
 /// The job's saved state (<c>saved_state</c>, spec 0082) is a column of the table but no member of the record: the claim
 /// and every list read the record's columns, and a state of up to 64 KB is read only when a run loads it
-/// (<see cref="SqlJobRun"/>) or an operator reads one job.
+/// (<see cref="SqlJobRun"/>) or an operator reads one job. So is the answer a job that is a workflow step keeps for its
+/// run (<c>answer</c>, spec 0083), which only the run's next advance reads.
 /// </para>
 /// </remarks>
 [SqlRecord("elarion_jobs")]
@@ -97,6 +98,12 @@ internal sealed partial record JobRow {
 
     /// <summary>When the job reported its latest progress, on the application's clock; <see langword="null"/> before the first report.</summary>
     public DateTimeOffset? ProgressOnUtc { get; init; }
+
+    /// <summary>
+    /// The job that waits for this one to end: the job of the workflow run whose step this job runs (spec 0083, FR-012);
+    /// <see langword="null"/> for every other job. The end of this job makes that one due (<c>tr_elarion_jobs_wake_parent</c>).
+    /// </summary>
+    public Guid? ParentId { get; init; }
 
     /// <summary>The row as <see cref="IJobs.GetAsync"/> answers it.</summary>
     public JobInfo ToInfo() {

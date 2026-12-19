@@ -18,6 +18,7 @@ internal sealed class JobRun : IJobContext {
     private IJobRunStore? _store;
     private Guid? _jobId;
     private Guid? _stepId;
+    private Func<object, string?>? _answerOf;
 
     /// <inheritdoc />
     public bool IsJob => _command is not null;
@@ -50,6 +51,21 @@ internal sealed class JobRun : IJobContext {
     /// second time after each advance and fails the test when the steps differ (spec 0083, FR-041).
     /// </summary>
     public bool IsTestDrain { get; set; }
+
+    /// <summary>
+    /// The job this attempt waits for: set by a workflow run whose step runs as that job (spec 0083, FR-012). The worker
+    /// then lets the job wait, not due, without counting a failure, and the end of the other job makes it due again.
+    /// </summary>
+    public Guid? WaitsFor { get; private set; }
+
+    /// <summary>Whether the job keeps its handler's answer: it is a step of a workflow run (spec 0083, FR-012).</summary>
+    public bool ExpectsAnswer => _answerOf is not null;
+
+    /// <summary>
+    /// The JSON of the success value of the dispatched command's response, kept for the workflow run that waits for this
+    /// job; <see langword="null"/> before the handler succeeded, for a value without content, or for any other job.
+    /// </summary>
+    public string? Answer { get; private set; }
 
     /// <inheritdoc />
     public int Attempt { get; private set; }
@@ -113,6 +129,41 @@ internal sealed class JobRun : IJobContext {
     }
 
     /// <summary>
+    /// Lets the job keep the answer of its handler, written by <paramref name="answerOf"/>: the worker calls it before the
+    /// dispatch for a job that is a step of a workflow run (spec 0083, FR-012).
+    /// </summary>
+    public void ExpectAnswer(Func<object, string?> answerOf) {
+        ArgumentNullException.ThrowIfNull(answerOf);
+        _answerOf = answerOf;
+    }
+
+    /// <summary>
+    /// Keeps the answer of the dispatched command's successful <paramref name="response"/>, once: the completion stage
+    /// before it marks the job done, or the generated dispatch of a <c>[NoTransaction]</c> job.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The answer cannot be written as JSON.</exception>
+    public void Answered<TResponse>(TResponse response) {
+        if (_answerOf is not { } answerOf || Answer is not null || response is null) return;
+
+        try {
+            Answer = answerOf(response);
+        }
+        catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException or System.Text.Json.JsonException) {
+            throw new InvalidOperationException(
+                $"The answer of the job {_jobId} cannot be kept for the workflow run that waits for it: {ex.Message} A "
+                + "step's answer type needs JSON metadata in the composed host: make it a type of a composed module.", ex);
+        }
+    }
+
+    /// <summary>
+    /// Makes the attempt end by waiting for the job <paramref name="jobId"/>: a workflow run whose step runs as that job
+    /// (spec 0083, FR-012).
+    /// </summary>
+    public void WaitFor(Guid jobId) {
+        WaitsFor = jobId;
+    }
+
+    /// <summary>
     /// Holds the job's row in the open transaction while this attempt owns it, so what the transaction writes commits only
     /// while the run is this attempt's: a workflow step's record (spec 0083, FR-010). Throws when another worker took the
     /// job over.
@@ -132,6 +183,8 @@ internal sealed class JobRun : IJobContext {
     /// <summary>Forgets an earlier completion, when the stage starts a run of the handler's transaction.</summary>
     public void StartTransactionRun() {
         CompletedInTransaction = false;
+        // The handler runs again, and so answers again.
+        Answer = null;
     }
 
     /// <summary>
@@ -141,7 +194,7 @@ internal sealed class JobRun : IJobContext {
     /// <exception cref="JobTakenOverException">The job no longer belongs to this attempt.</exception>
     public async ValueTask CompleteAsync(CancellationToken ct) {
         var completion = _completion ?? throw new InvalidOperationException("This scope runs no job.");
-        if (!await completion.CompleteAsync(ct).ConfigureAwait(false))
+        if (!await completion.CompleteAsync(Answer, ct).ConfigureAwait(false))
             throw new JobTakenOverException(_jobId!.Value, Attempt);
 
         CompletedInTransaction = true;
@@ -213,10 +266,11 @@ internal interface IJobRunStore {
 /// </summary>
 internal interface IJobCompletion {
     /// <summary>
-    /// Marks the job done; <see langword="false"/> when no row of this id, worker and attempt is left, because another
+    /// Marks the job done, with the <paramref name="answer"/> it keeps for the workflow run that waits for it (spec 0083,
+    /// FR-012), or none; <see langword="false"/> when no row of this id, worker and attempt is left, because another
     /// worker took the job over.
     /// </summary>
-    ValueTask<bool> CompleteAsync(CancellationToken ct);
+    ValueTask<bool> CompleteAsync(string? answer, CancellationToken ct);
 
     /// <summary>
     /// Holds the job's row in the open transaction while this attempt owns it (a share lock on PostgreSQL, the one writer
