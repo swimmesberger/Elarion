@@ -2,6 +2,7 @@
 
 ## 2026-12-19
 
+* **Decision**: accepted [ADR-0231](decisions/0231-a-durable-object-is-a-class-whose-calls-are-transactions.md) (durable objects, not built yet), [ADR-0239](decisions/0239-a-handler-can-be-audited-without-requiring-a-trail.md) (audit without a required trail) and, as the direction, [ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md): its point 10 still says what building it needs, a cheaper claim and the comparison like for like
 * **Update**: new numbers after `main` took specs 0075 to 0081: operating jobs is [spec 0082](../specs/0082-operating-jobs.md) and workflows [spec 0083](../specs/0083-workflows.md), with every reference in the pages, the code and the tests
 
 ## 2026-12-18

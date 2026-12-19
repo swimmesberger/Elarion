@@ -2,11 +2,11 @@
 type: Architecture Decision Record
 title: "ADR-0231: A durable object is a class whose calls are transactions"
 description: "[DurableObject] on a class gives each key a state, typed methods and one alarm; a call is a database transaction under a row lock and runs on any node; the state's row is the only truth about the alarm and a job is merely its wake-up; nothing is kept in memory between calls; an actor with durable state may later be built on it."
-status: draft
+status: stable
 ---
 # ADR-0231: A durable object is a class whose calls are transactions
 
-- Status: Proposed
+- Status: Accepted (2026-12-19; not built yet)
 - Date: 2026-12-17
 - Related: [ADR-0225](0225-the-job-row-is-the-one-durable-wake-up.md) (the wake-up),
   [ADR-0142](0142-the-sql-session-is-the-unit-of-work.md), [ADR-0151](0151-locks-on-the-sql-session-and-on-sqlite.md) and

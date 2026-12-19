@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0239: A handler can be audited without requiring a trail"
 description: "[Auditable(RequiresTrail = false)] audits a handler where the host keeps an audit trail and lets it run unrecorded where the host keeps none; its capability use is optional, so the start check refuses no host for it. It is for the operations of a module that a package ships, which cannot know its host."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-18T17:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0239: A handler can be audited without requiring a trail
 
-- Status: Proposed (implemented 2026-12-18)
+- Status: Accepted (implemented 2026-12-18)
 - Date: 2026-12-18
 - Amends: [ADR-0152](0152-one-composition-entry-and-generation-on-reference.md), where it says that every recorded
   capability use is a requirement of the host

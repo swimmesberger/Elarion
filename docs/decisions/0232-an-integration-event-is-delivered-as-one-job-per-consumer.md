@@ -1,12 +1,12 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0232: An integration event is delivered as one job per consumer"
-description: "On a host with the job store, publishing an integration event writes one job per consumer in the publisher's unit of work and the job store delivers it; the outbox table and its worker go, and these consumers need no inbox. Proposed: it records what was read, measured and counted, and what is still open."
-status: draft
+description: "On a host with the job store, publishing an integration event writes one job per consumer in the publisher's unit of work and the job store delivers it; the outbox table and its worker go, and these consumers need no inbox. Accepted as the direction, not built: it records what was read, measured and counted, and what is still open."
+status: stable
 ---
 # ADR-0232: An integration event is delivered as one job per consumer
 
-- Status: Proposed
+- Status: Accepted (2026-12-19, as the direction; not built, point 10 says what building it needs)
 - Date: 2026-12-17
 - Related: [ADR-0022](0022-inbox-idempotent-event-consumers.md) (the inbox),
   [ADR-0145](0145-framework-stores-are-written-once-against-the-sql-session.md) (the outbox on the SQL session),
@@ -15,7 +15,8 @@ status: draft
   [ADR-0225](0225-the-job-row-is-the-one-durable-wake-up.md) (the job row is the one durable wake-up),
   [ADR-0231](0231-a-durable-object-is-a-class-whose-calls-are-transactions.md) (durable objects)
 
-Once accepted, this record amends ADR-0022 (which consumers need the inbox) and ADR-0145 (the outbox store).
+Once built, this record amends ADR-0022 (which consumers need the inbox) and ADR-0145 (the outbox store); until then
+both hold as they are.
 
 ## Context
 
@@ -73,7 +74,7 @@ This record takes the third way and keeps both concepts in the API.
 
 ## Decision
 
-Proposed. Points 1 to 9 are the design; point 10 says what acceptance needs.
+Accepted as the direction. Points 1 to 9 are the design; point 10 says what has to hold before it is built.
 
 1. **Two concepts stay in the API.** `IJobs` and `[Job]` for an instruction to one handler, `IIntegrationEventBus` and
    `[ConsumeEvent]` for a fact for any number of consumers. There is no common message type. No publisher and no
@@ -113,7 +114,7 @@ Proposed. Points 1 to 9 are the design; point 10 says what acceptance needs.
 10. **Not before durable jobs are released, and not before the claim is cheaper.** Measured with the real worker,
     one database starts 1,800 to 1,950 jobs per second, however many nodes there are, and the application's jobs and
     all deliveries share that. With a consumer that takes 5 ms the job store delivers more than the outbox at one, three
-    and ten nodes. With a consumer that does nothing the outbox delivers up to six times as much. Acceptance needs
+    and ten nodes. With a consumer that does nothing the outbox delivers up to six times as much. Building it needs
     the claim made cheaper (open question 2) and the comparison at one node like for like (open question 1).
 
 ## Evidence
