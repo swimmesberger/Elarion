@@ -373,6 +373,8 @@ export const rpcResultSchemas = {
       minutes: z.number().int(),
       note: z.string().nullish().optional(),
     })),
+    page: z.number().int(),
+    size: z.number().int(),
     total: z.number().int(),
     hasNext: z.boolean(),
     hasPrevious: z.boolean(),

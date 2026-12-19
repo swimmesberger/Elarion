@@ -2598,6 +2598,12 @@
               ]
             }
           },
+          "page": {
+            "type": "integer"
+          },
+          "size": {
+            "type": "integer"
+          },
           "total": {
             "type": "integer"
           },
@@ -2610,6 +2616,8 @@
         },
         "required": [
           "items",
+          "page",
+          "size",
           "total",
           "hasNext",
           "hasPrevious"

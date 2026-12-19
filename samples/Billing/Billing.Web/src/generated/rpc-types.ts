@@ -595,6 +595,8 @@ export interface RpcMethods {
       minutes: number
       note?: string | null | undefined
     })[]
+    page: number
+    size: number
     total: number
     hasNext: boolean
     hasPrevious: boolean
