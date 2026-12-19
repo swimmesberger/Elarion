@@ -62,7 +62,8 @@ internal sealed class WorkflowChangeFeed(IServiceProvider services, TimeProvider
 /// job store's <c>JobsCommitted</c> holds the changes of jobs.
 /// </summary>
 internal sealed class WorkflowsCommitted(WorkflowChangeFeed changes) : ISqlSessionParticipant {
-    private readonly List<WorkflowChange> _held = [];
+    // Changes of steps, and counts of runs (FR-048), in the order the transaction made them.
+    private readonly List<object> _held = [];
 
     // The length of the held changes when each known savepoint was created, oldest first.
     private readonly List<(string Name, int Mark)> _savepoints = [];
@@ -84,6 +85,21 @@ internal sealed class WorkflowsCommitted(WorkflowChangeFeed changes) : ISqlSessi
             committed.Add(enlistment, change);
     }
 
+    /// <summary>
+    /// Counts <paramref name="count"/> once the transaction of <paramref name="session"/> committed, or now outside one
+    /// (FR-048). A transaction the scope cannot follow counts nothing, as the job store counts.
+    /// </summary>
+    public static void AfterCommit(ISqlSession session, IServiceProvider services, WorkflowCount count) {
+        if (session.CurrentTransaction is null) {
+            count.Record();
+            return;
+        }
+
+        if (services.GetService(typeof(ISqlSessionEnlistment)) is ISqlSessionEnlistment enlistment
+            && services.GetService(typeof(WorkflowsCommitted)) is WorkflowsCommitted committed)
+            committed.Add(enlistment, count);
+    }
+
     /// <inheritdoc />
     public void Join(DbTransaction transaction) {
         Discard();
@@ -98,7 +114,16 @@ internal sealed class WorkflowsCommitted(WorkflowChangeFeed changes) : ISqlSessi
     public ValueTask LeaveAsync(bool committed, CancellationToken cancellationToken) {
         var told = committed ? _held.ToArray() : [];
         Discard();
-        foreach (var change in told) changes.Changed(change);
+        foreach (var item in told)
+            switch (item) {
+                case WorkflowChange change:
+                    changes.Changed(change);
+                    break;
+                case WorkflowCount count:
+                    count.Record();
+                    break;
+            }
+
         return ValueTask.CompletedTask;
     }
 
@@ -123,18 +148,34 @@ internal sealed class WorkflowsCommitted(WorkflowChangeFeed changes) : ISqlSessi
         return ValueTask.CompletedTask;
     }
 
-    private void Add(ISqlSessionEnlistment enlistment, WorkflowChange change) {
+    private void Add(ISqlSessionEnlistment enlistment, object item) {
         if (!_enlisted) {
             _enlisted = true;
             // Joined at once, inside the open transaction, which empties the held changes: the change is added after.
             enlistment.Enlist(this);
         }
 
-        _held.Add(change);
+        _held.Add(item);
     }
 
     private void Discard() {
         _held.Clear();
         _savepoints.Clear();
+    }
+}
+
+/// <summary>
+/// A count of a run that a transaction made (spec 0083, FR-048), held until it commits: a start, or an end that the
+/// workflow store wrote itself.
+/// </summary>
+/// <param name="Workflow">The workflow's current name.</param>
+/// <param name="JobOutcome">The outcome of the run job's end, as the job store names it; <see langword="null"/> for a start.</param>
+internal sealed record WorkflowCount(string Workflow, string? JobOutcome) {
+    /// <summary>Counts it.</summary>
+    public void Record() {
+        if (JobOutcome is null)
+            WorkflowTelemetry.RecordStarted(Workflow);
+        else
+            WorkflowTelemetry.RecordEnded(Workflow, JobOutcome);
     }
 }

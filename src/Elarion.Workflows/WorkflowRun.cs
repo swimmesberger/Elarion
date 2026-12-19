@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -337,6 +338,30 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
     // in every case, so a replay finds the deadline it began with.
     private async ValueTask<RecordAnswer<T?>> TakeSignalAsync<T>(Signal<T> signal, string name, int position,
         DateTimeOffset until, WorkflowStepRow? waiting) where T : class {
+        // FR-048: a span under the advance's, and a count, only while someone listens.
+        if (!Observed) return await TakeSignalCoreAsync(signal, name, position, until, waiting).ConfigureAwait(false);
+
+        var activity = WorkflowTelemetry.StartStep(WorkflowTelemetry.WaitKind, context.Workflow.Name, RunId, name, position);
+        RecordAnswer<T?> answer;
+        try {
+            answer = await TakeSignalCoreAsync(signal, name, position, until, waiting).ConfigureAwait(false);
+        }
+        catch (Exception ex) {
+            WorkflowTelemetry.EndStep(activity, WorkflowTelemetry.WaitKind, context.Workflow.Name, WorkflowTelemetry.Error,
+                ex.Message);
+            throw;
+        }
+
+        if (answer.End is { } end)
+            WorkflowTelemetry.EndStep(activity, WorkflowTelemetry.WaitKind, context.Workflow.Name, OutcomeOf(end), ErrorOf(end));
+        else
+            WorkflowTelemetry.EndStep(activity, WorkflowTelemetry.WaitKind, context.Workflow.Name,
+                answer.Value is null ? WorkflowTelemetry.TimedOut : WorkflowTelemetry.Succeeded, null);
+        return answer;
+    }
+
+    private async ValueTask<RecordAnswer<T?>> TakeSignalCoreAsync<T>(Signal<T> signal, string name, int position,
+        DateTimeOffset until, WorkflowStepRow? waiting) where T : class {
         var ct = context.Token;
         var session = context.Session;
         var now = Now();
@@ -411,16 +436,27 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
                 if (Now() < deadline) return WorkflowRunEnd.Wait(new JobWait(deadline));
 
                 var ended = record with { State = WorkflowStepStates.Succeeded, EndedOnUtc = Now() };
-                await using (var scope = await context.UnitOfWork.BeginAsync(default, context.Token).ConfigureAwait(false)) {
+                var activity = Observed
+                    ? WorkflowTelemetry.StartStep(WorkflowTelemetry.DelayKind, context.Workflow.Name, RunId, name,
+                        record.Position)
+                    : null;
+                try {
+                    await using var scope = await context.UnitOfWork.BeginAsync(default, context.Token).ConfigureAwait(false);
                     if (await context.Job.HoldAsync(context.Token).ConfigureAwait(false)) {
                         await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                        EndDelay(activity, WorkflowTelemetry.Stopped);
                         return WorkflowRunEnd.StopRequested;
                     }
 
                     await UpdateAsync(ended, context.Token).ConfigureAwait(false);
                     await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 }
+                catch (Exception ex) {
+                    EndDelay(activity, WorkflowTelemetry.Error, ex.Message);
+                    throw;
+                }
 
+                EndDelay(activity, WorkflowTelemetry.Succeeded);
                 context.Replace(ended);
                 return true;
             }
@@ -432,8 +468,19 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             var now = Now();
             var at = until(now);
             var passed = at <= now;
-            await WriteAsync(Record(name, position, StepIds.Of(RunId, name),
-                passed ? WorkflowStepStates.Succeeded : WorkflowStepStates.Waiting, null, null, at)).ConfigureAwait(false);
+            var started = Observed
+                ? WorkflowTelemetry.StartStep(WorkflowTelemetry.DelayKind, context.Workflow.Name, RunId, name, position)
+                : null;
+            try {
+                await WriteAsync(Record(name, position, StepIds.Of(RunId, name),
+                    passed ? WorkflowStepStates.Succeeded : WorkflowStepStates.Waiting, null, null, at)).ConfigureAwait(false);
+            }
+            catch (Exception ex) {
+                EndDelay(started, WorkflowTelemetry.Error, ex.Message);
+                throw;
+            }
+
+            EndDelay(started, passed ? WorkflowTelemetry.Succeeded : WorkflowTelemetry.Waiting);
             return passed ? true : WorkflowRunEnd.Wait(new JobWait(at));
         }
         catch (Exception ex) {
@@ -618,7 +665,30 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
         int position) where TRequest : notnull {
         var stepId = StepIds.Of(RunId, name);
         // FR-012: a step whose handler is a [Job] runs as that job.
-        if (context.Services.GetService<JobCatalog>() is { } jobs && jobs.TryFor(typeof(TRequest), out var job))
+        var job = context.Services.GetService<JobCatalog>() is { } jobs && jobs.TryFor(typeof(TRequest), out var found)
+            ? found
+            : null;
+        // FR-048: a span under the advance's, and a count, only while someone listens.
+        if (!Observed) return await RunNewCoreAsync<TRequest, TResponse>(name, request, position, stepId, job).ConfigureAwait(false);
+
+        var kind = KindOf(name, job is not null ? WorkflowTelemetry.JobKind : WorkflowTelemetry.StepKind);
+        var activity = WorkflowTelemetry.StartStep(kind, context.Workflow.Name, RunId, name, position);
+        StepAnswer<TResponse> answer;
+        try {
+            answer = await RunNewCoreAsync<TRequest, TResponse>(name, request, position, stepId, job).ConfigureAwait(false);
+        }
+        catch (Exception ex) {
+            WorkflowTelemetry.EndStep(activity, kind, context.Workflow.Name, WorkflowTelemetry.Error, ex.Message);
+            throw;
+        }
+
+        EndStep(activity, kind, answer);
+        return answer;
+    }
+
+    private async ValueTask<StepAnswer<TResponse>> RunNewCoreAsync<TRequest, TResponse>(string name, TRequest request,
+        int position, Guid stepId, JobDescriptor? job) where TRequest : notnull {
+        if (job is not null)
             return await EnqueueJobAsync<TRequest, TResponse>(name, request, position, stepId, job).ConfigureAwait(false);
 
         var metadata = context.Services.GetKeyedService<HandlerMetadata>(typeof(TRequest));
@@ -812,6 +882,27 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             .ConfigureAwait(false);
         if (job is { State: JobStates.Waiting or JobStates.Running }) return WorkflowRunEnd.Wait(new JobEndWait(waiting.StepId));
 
+        // FR-048: reading the answer of the step's job that ended is the step's end, a span of its own.
+        if (!Observed) return await RecordJobAnswerAsync<TResponse>(waiting, job).ConfigureAwait(false);
+
+        var kind = KindOf(waiting.Name, WorkflowTelemetry.JobKind);
+        var activity = WorkflowTelemetry.StartStep(kind, context.Workflow.Name, RunId, waiting.Name, waiting.Position);
+        StepAnswer<TResponse> answer;
+        try {
+            answer = await RecordJobAnswerAsync<TResponse>(waiting, job).ConfigureAwait(false);
+        }
+        catch (Exception ex) {
+            WorkflowTelemetry.EndStep(activity, kind, context.Workflow.Name, WorkflowTelemetry.Error, ex.Message);
+            throw;
+        }
+
+        EndStep(activity, kind, answer);
+        return answer;
+    }
+
+    private async ValueTask<StepAnswer<TResponse>> RecordJobAnswerAsync<TResponse>(WorkflowStepRow waiting,
+        WorkflowStepJob? job) {
+        var ct = context.Token;
         var answered = Ended(waiting, job);
         await using (var scope = await context.UnitOfWork.BeginAsync(default, ct).ConfigureAwait(false)) {
             if (await context.Job.HoldAsync(ct).ConfigureAwait(false)) {
@@ -874,6 +965,44 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
 
     private DateTimeOffset Now() {
         return context.Services.GetService<TimeProvider>()?.GetUtcNow() ?? DateTimeOffset.UtcNow;
+    }
+
+    // FR-048: whether a step is traced or counted; without a listener nothing of it runs.
+    private static bool Observed => WorkflowTelemetry.Source.HasListeners() || WorkflowTelemetry.Steps.Enabled;
+
+    // An undo's record is an undo, whichever way its command runs.
+    private static string KindOf(string name, string kind) {
+        return name.StartsWith(UndoMark, StringComparison.Ordinal) ? WorkflowTelemetry.UndoKind : kind;
+    }
+
+    private void EndStep<TResponse>(Activity? activity, string kind, StepAnswer<TResponse> answer) {
+        if (answer.End is { } end)
+            WorkflowTelemetry.EndStep(activity, kind, context.Workflow.Name, OutcomeOf(end), ErrorOf(end));
+        else if (answer.Result.IsSuccess)
+            WorkflowTelemetry.EndStep(activity, kind, context.Workflow.Name, WorkflowTelemetry.Succeeded, null);
+        else
+            WorkflowTelemetry.EndStep(activity, kind, context.Workflow.Name, WorkflowTelemetry.Failed, answer.Result.Error.Message);
+    }
+
+    private void EndDelay(Activity? activity, string outcome, string? error = null) {
+        if (activity is not null || WorkflowTelemetry.Steps.Enabled)
+            WorkflowTelemetry.EndStep(activity, WorkflowTelemetry.DelayKind, context.Workflow.Name, outcome, error);
+    }
+
+    // A step's outcome when the advance ends there instead of answering the method.
+    private static string OutcomeOf(WorkflowRunEnd end) {
+        return end.Kind switch {
+            WorkflowRunEndKind.Wait => WorkflowTelemetry.Waiting,
+            WorkflowRunEndKind.Retry => WorkflowTelemetry.Retry,
+            WorkflowRunEndKind.Thrown => WorkflowTelemetry.Error,
+            WorkflowRunEndKind.Stop or WorkflowRunEndKind.StopRequested => WorkflowTelemetry.Stopped,
+            WorkflowRunEndKind.Differs => WorkflowTelemetry.StalledOutcome,
+            _ => WorkflowTelemetry.Failed
+        };
+    }
+
+    private static string? ErrorOf(WorkflowRunEnd end) {
+        return end.Error?.Message ?? end.Exception?.SourceException.Message;
     }
 
     // FR-013: a failure for good is recorded and answered; one that trying again may change waits for the next attempt

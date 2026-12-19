@@ -56,8 +56,41 @@ internal sealed class WorkflowAdvance(
     ILogger<WorkflowAdvance>? logger = null) {
     private readonly ILogger _logger = logger ?? (ILogger)NullLogger.Instance;
 
+    // Whether this advance stalled the run (FR-030), for its outcome (FR-048).
+    private bool _stalled;
+
     /// <summary>Advances the run of the scope's job, and answers the error the job ends or waits with, or none.</summary>
-    public async ValueTask<AppError?> RunAsync(WorkflowDescriptor workflow, object input, CancellationToken ct) {
+    /// <remarks>
+    /// FR-048: the advance is a span under the attempt of the run's job, which is a child of the start's trace context, and
+    /// is counted by its outcome; without a listener the advance runs as it is, with nothing of the instrumentation.
+    /// </remarks>
+    public ValueTask<AppError?> RunAsync(WorkflowDescriptor workflow, object input, CancellationToken ct) {
+        return WorkflowTelemetry.Source.HasListeners() || WorkflowTelemetry.Advances.Enabled
+            ? RunObservedAsync(workflow, input, ct)
+            : RunCoreAsync(workflow, input, ct);
+    }
+
+    private async ValueTask<AppError?> RunObservedAsync(WorkflowDescriptor workflow, object input, CancellationToken ct) {
+        using var activity = WorkflowTelemetry.StartAdvance(workflow.Name, job.RunJobId ?? Guid.Empty, job.Attempt);
+        AppError? error;
+        try {
+            error = await RunCoreAsync(workflow, input, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) {
+            WorkflowTelemetry.EndAdvance(activity, workflow.Name, WorkflowTelemetry.Error, ex.Message);
+            throw;
+        }
+
+        var outcome = _stalled ? WorkflowTelemetry.StalledOutcome
+            : error is null ? job.Wait is null ? WorkflowTelemetry.Succeeded : WorkflowTelemetry.Waiting
+            : job.EndsCancelled ? WorkflowTelemetry.Cancelled
+            : job.FailsForGood ? WorkflowTelemetry.Failed
+            : WorkflowTelemetry.Retry;
+        WorkflowTelemetry.EndAdvance(activity, workflow.Name, outcome, error?.Message);
+        return error;
+    }
+
+    private async ValueTask<AppError?> RunCoreAsync(WorkflowDescriptor workflow, object input, CancellationToken ct) {
         // A run works on behalf of the application, as a job does (ADR-0141).
         using var call = ApplicationCall.Begin();
         var runId = job.RunJobId
@@ -263,6 +296,9 @@ internal sealed class WorkflowAdvance(
             await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
+        _stalled = true;
+        // FR-048: a run that stalls for a reason it had not stalled for counts once; a stall again for it counts nothing.
+        if (!again) WorkflowTelemetry.RecordStalled(workflow.Name);
         if (again)
             _logger.LogDebug("The workflow run {RunId} ({Workflow}) is still stalled on build {Build}: {Reason}", run.Id,
                 workflow.Name, build, mismatch.Reason);

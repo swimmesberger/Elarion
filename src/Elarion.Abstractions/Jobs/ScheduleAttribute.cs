@@ -23,6 +23,12 @@ namespace Elarion.Abstractions.Jobs;
 /// hour; one that it repeats runs once.
 /// </para>
 /// <para>
+/// On a workflow class (<c>Elarion.Abstractions.Workflows.WorkflowAttribute</c>) whose input can be created without a
+/// value, it starts a run by the same rules: the schedule enqueues a job named <c>{workflow}.schedule</c>, listed and
+/// operated as any schedule, which starts a run with that name as its key, so no run starts while the last one is open.
+/// An input that needs values is <c>ELWF014</c>.
+/// </para>
+/// <para>
 /// Every value accepts a configuration placeholder, <c>${Key}</c> or <c>${Key:-default}</c>, read again while the
 /// application runs; the host refuses to start with a configured value the build would have rejected. An operator lists,
 /// pauses, resumes and runs a schedule now through <see cref="ISchedules"/>.

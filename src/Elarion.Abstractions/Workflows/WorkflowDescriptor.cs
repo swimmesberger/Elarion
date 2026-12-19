@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Elarion.Abstractions.Jobs;
 
 namespace Elarion.Abstractions.Workflows;
 
@@ -40,6 +41,24 @@ public sealed record WorkflowDescriptor {
     /// (FR-017): a run waits only for these, and a signal is sent to the runs of the workflow that declares it.
     /// </summary>
     public IReadOnlyList<Signal> Signals { get; init; } = [];
+
+    /// <summary>
+    /// The schedule that starts runs of the workflow by the clock, from <see cref="ScheduleAttribute"/> on its class
+    /// (FR-047): the values as declared, and the code that creates the input, created without a value, as
+    /// <see cref="JobSchedule.CreateCommand"/>. <see langword="null"/> for a workflow that only a caller starts.
+    /// </summary>
+    /// <remarks>
+    /// The schedule enqueues a job of its own, named <c>{Name}.schedule</c>, by every rule of a schedule on a job; that
+    /// job starts a run with the schedule's name as the run's key. It needs <see cref="ScheduleCommandType"/>.
+    /// </remarks>
+    public JobSchedule? Schedule { get; init; }
+
+    /// <summary>
+    /// The type the job of <see cref="Schedule"/> is known by among the jobs, <see cref="WorkflowScheduleCommand{TWorkflow}"/>
+    /// of the workflow, which the build names so no path makes a generic type at run time; <see langword="null"/> without
+    /// a schedule.
+    /// </summary>
+    public Type? ScheduleCommandType { get; init; }
 
     /// <summary>Makes a new instance of the workflow and calls its method with an input this descriptor read.</summary>
     public required Func<object, IWorkflowRun, ValueTask<Result>> RunAsync { get; init; }

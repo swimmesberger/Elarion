@@ -14,6 +14,8 @@ namespace Elarion.Generators;
 /// a constructor that takes parameters is <c>ELWF003</c>. The workflow's signals, its <c>static readonly</c>
 /// <c>Signal&lt;T&gt;</c> fields, are listed in its descriptor (FR-017): a signal that is not such a field is
 /// <c>ELWF004</c>, one whose name the build cannot read <c>ELWF005</c>, and two signals of one name <c>ELWF006</c>.
+/// <c>[Schedule]</c> on the class (FR-047) gives the descriptor the schedule, with the code that creates the input: values
+/// the build cannot read are <c>ELWF001</c>, an input that cannot be created without a value <c>ELWF014</c>.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class WorkflowRegistrationGenerator : IIncrementalGenerator {
@@ -23,6 +25,12 @@ public sealed class WorkflowRegistrationGenerator : IIncrementalGenerator {
 
     // The longest name of a signal, as Signal.MaxNameLength.
     private const int MaxSignalNameLength = 100;
+
+    // What a workflow's name is followed by in the name of its schedule's job, as WorkflowCatalog.ScheduleSuffix.
+    internal const string ScheduleSuffix = ".schedule";
+
+    // The longest name of a job, as the store keeps it.
+    private const int MaxJobNameLength = 128;
 
     private const string Descriptor = "global::Elarion.Abstractions.Workflows.WorkflowDescriptor";
     private const string Json = "global::System.Text.Json";
@@ -80,8 +88,19 @@ public sealed class WorkflowRegistrationGenerator : IIncrementalGenerator {
         DiagnosticSeverity.Error,
         true);
 
+    internal static readonly DiagnosticDescriptor ScheduledInputNeedsValues = new(
+        "ELWF014",
+        "A scheduled workflow's input cannot be created",
+        "Workflow '{0}' declares [Schedule], but its input '{1}' cannot be created without a value: {2}. A schedule starts "
+        + "every run with the same input, created with new(); give the input a constructor without parameters and no "
+        + "required members, or start the workflow with its values from code (a scheduled job that calls "
+        + "IWorkflows.StartAsync).",
+        "Elarion.Generators",
+        DiagnosticSeverity.Error,
+        true);
+
     // A class as the generator emits it; Location is where a diagnostic of the whole set points. Signals are the
-    // expressions of the workflow's signal fields, in the order of their names.
+    // expressions of the workflow's signal fields, in the order of their names. Schedule is its [Schedule] as declared.
     private sealed record WorkflowInfo(
         string Name,
         EquatableArray<string> Aliases,
@@ -90,6 +109,7 @@ public sealed class WorkflowRegistrationGenerator : IIncrementalGenerator {
         string TypeFqn,
         string InputFqn,
         EquatableArray<string> Signals,
+        HandlerRegistrationGenerator.JobScheduleInfo? Schedule,
         LocationInfo Location);
 
     // A discovered class: a registration model or the diagnostics that rejected it.
@@ -164,6 +184,7 @@ public sealed class WorkflowRegistrationGenerator : IIncrementalGenerator {
             diagnostics.Add(DiagnosticInfo.Create(WorkflowConstructorParameters, location, display));
 
         var signals = Signals(type, display, compilation, diagnostics);
+        var schedule = problem is null ? Schedule(type, display, name!, aliases, inputs[0].TypeArguments[0], diagnostics) : null;
 
         if (diagnostics.Count > 0)
             return new WorkflowResult(null, diagnostics.ToEquatableArray());
@@ -176,6 +197,7 @@ public sealed class WorkflowRegistrationGenerator : IIncrementalGenerator {
             type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             inputs[0].TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             signals.ToEquatableArray(),
+            schedule,
             LocationInfo.From(location));
         return new WorkflowResult(workflow, EquatableArray<DiagnosticInfo>.Empty);
     }
@@ -233,6 +255,53 @@ public sealed class WorkflowRegistrationGenerator : IIncrementalGenerator {
 
         return [.. found.OrderBy(static s => s.Name, StringComparer.Ordinal).ThenBy(static s => s.Member, StringComparer.Ordinal)
             .Select(static s => s.Expression)];
+    }
+
+    // The workflow's [Schedule] (FR-047), read as a job's schedule is: values the build cannot read are ELWF001, an input
+    // that cannot be created without a value ELWF014, and a name too long to be followed by ".schedule" in the name of the
+    // schedule's job ELWF001. Null without [Schedule].
+    private static HandlerRegistrationGenerator.JobScheduleInfo? Schedule(INamedTypeSymbol type, string display, string name,
+        ImmutableArray<string> aliases, ITypeSymbol input, List<DiagnosticInfo> diagnostics) {
+        AttributeData? attribute = null;
+        foreach (var candidate in type.GetAttributes())
+            if (candidate.AttributeClass?.ToDisplayString() == HandlerRegistrationGenerator.ScheduleAttributeMetadataName)
+                attribute = candidate;
+        if (attribute is null) return null;
+
+        var location = attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? type.Locations.FirstOrDefault();
+        string? cron = null, timeZone = null, every = null, enabled = null;
+        foreach (var named in attribute.NamedArguments)
+            switch (named.Key) {
+                case "Cron":
+                    cron = named.Value.Value as string;
+                    break;
+                case "TimeZone":
+                    timeZone = named.Value.Value as string;
+                    break;
+                case "Every":
+                    every = named.Value.Value as string;
+                    break;
+                case "Enabled":
+                    enabled = named.Value.Value as string;
+                    break;
+            }
+
+        if (HandlerRegistrationGenerator.ScheduleProblem(cron, timeZone, every, enabled) is { } problem)
+            diagnostics.Add(DiagnosticInfo.Create(InvalidWorkflow, location, display,
+                $"its [Schedule] cannot be used: {problem}"));
+
+        foreach (var stored in aliases.Prepend(name))
+            if (stored.Length + ScheduleSuffix.Length > MaxJobNameLength)
+                diagnostics.Add(DiagnosticInfo.Create(InvalidWorkflow, location, display,
+                    $"it declares [Schedule], and the name '{stored}' is longer than "
+                    + $"{MaxJobNameLength - ScheduleSuffix.Length} characters; the schedule's job is named '{stored}"
+                    + $"{ScheduleSuffix}', at most {MaxJobNameLength} characters"));
+
+        if (HandlerRegistrationGenerator.CommandCreationProblem(input) is { } creation)
+            diagnostics.Add(DiagnosticInfo.Create(ScheduledInputNeedsValues, location, display,
+                input.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat), creation));
+
+        return new HandlerRegistrationGenerator.JobScheduleInfo(cron, timeZone, every, enabled);
     }
 
     // The constant name a signal field is initialized with, new("approval") or new Signal<T>("approval"); null when the
@@ -396,6 +465,20 @@ public sealed class WorkflowRegistrationGenerator : IIncrementalGenerator {
             if (!workflow.Signals.IsEmpty)
                 sb.AppendLine(
                     $"            Signals = new global::Elarion.Abstractions.Workflows.Signal[] {{ {string.Join(", ", workflow.Signals.AsImmutableArray)} }},");
+            if (workflow.Schedule is { } schedule) {
+                sb.AppendLine("            Schedule = new global::Elarion.Abstractions.Jobs.JobSchedule");
+                sb.AppendLine("            {");
+                if (schedule.Cron is not null) sb.AppendLine($"                Cron = {SourceLiterals.String(schedule.Cron)},");
+                if (schedule.TimeZone is not null)
+                    sb.AppendLine($"                TimeZone = {SourceLiterals.String(schedule.TimeZone)},");
+                if (schedule.Every is not null) sb.AppendLine($"                Every = {SourceLiterals.String(schedule.Every)},");
+                if (schedule.Enabled is not null)
+                    sb.AppendLine($"                Enabled = {SourceLiterals.String(schedule.Enabled)},");
+                sb.AppendLine($"                CreateCommand = static () => new {workflow.InputFqn}(),");
+                sb.AppendLine("            },");
+                sb.AppendLine(
+                    $"            ScheduleCommandType = typeof(global::Elarion.Abstractions.Workflows.WorkflowScheduleCommand<{workflow.TypeFqn}>),");
+            }
             sb.AppendLine($"            RunAsync = static (input, run) => new {workflow.TypeFqn}().RunAsync(({workflow.InputFqn})input, run),");
             sb.AppendLine("        });");
             // The start check names the class when no IWorkflows is registered (spec 0083, FR-002).

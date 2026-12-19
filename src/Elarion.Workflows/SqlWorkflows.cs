@@ -41,18 +41,27 @@ internal sealed class SqlWorkflows(
     private const int StartRounds = 5;
 
     /// <inheritdoc />
-    public async ValueTask<WorkflowStart> StartAsync<TWorkflow, TInput>(TInput input, string key,
+    public ValueTask<WorkflowStart> StartAsync<TWorkflow, TInput>(TInput input, string key,
         CancellationToken ct = default)
         where TWorkflow : class, IWorkflow<TInput>
         where TInput : class {
         ArgumentNullException.ThrowIfNull(input);
+        return StartAsync(typeof(TWorkflow), input, key, ct);
+    }
+
+    /// <summary>
+    /// Starts a run of the workflow class <paramref name="workflowType"/> with an input of its input type: what
+    /// <see cref="StartAsync{TWorkflow, TInput}"/> does, and what the job of a workflow's schedule calls with the input the
+    /// schedule created (FR-047).
+    /// </summary>
+    internal async ValueTask<WorkflowStart> StartAsync(Type workflowType, object input, string key, CancellationToken ct) {
         ArgumentNullException.ThrowIfNull(key);
         if (key.Length is 0 or > MaxKeyLength)
             throw new ArgumentException(
                 $"A run's key names what the run is about (\"stack:7\"), from 1 to {MaxKeyLength} characters; this one has "
                 + $"{key.Length}.", nameof(key));
 
-        var (workflow, job) = catalog.For(typeof(TWorkflow));
+        var (workflow, job) = catalog.For(workflowType);
         RefuseOutsideTenant($"The workflow '{workflow.Name}' cannot be started");
         var now = time.GetUtcNow();
         var tenant = TenantLabel.Read(services);
@@ -74,6 +83,9 @@ internal sealed class SqlWorkflows(
             // The run's first advance is due now: the same wake-up and client event as a new job, after the commit.
             SqlJobs.EnqueuedAfterCommit(store.Session, store.Services, store.Key, row.Queue, row.DueOnUtc);
             JobChangeFeed.AfterCommit(store.Session, store.Services, JobChange.Of(row, store.Key));
+            // FR-048: counted once it committed.
+            if (WorkflowTelemetry.Started.Enabled)
+                WorkflowsCommitted.AfterCommit(store.Session, store.Services, new WorkflowCount(workflow.Name, null));
         }
 
         return start;
@@ -340,6 +352,10 @@ internal sealed class SqlWorkflows(
 
         // The client events of what ended, and the wake-ups, once the caller committed.
         foreach (var row in cancel.Ended) JobChangeFeed.AfterCommit(store.Session, store.Services, JobChange.Of(row, store.Key));
+        // FR-048: a run that ended at once is counted once that committed, as the job store counts the ends it writes.
+        if (cancel.EndedRun is { } ended && WorkflowTelemetry.Ended.Enabled)
+            WorkflowsCommitted.AfterCommit(store.Session, store.Services, new WorkflowCount(
+                catalog.TryGetByName(ended.Name, out var workflow) ? workflow.Name : ended.Name, JobTelemetry.Cancelled));
         if (cancel.DueQueue is { } queue) SqlJobs.EnqueuedAfterCommit(store.Session, store.Services, store.Key, queue, now);
         if (cancel.StopAsked && store.Services.GetService(typeof(JobWakeUp)) is JobWakeUp wakeUp)
             SqlJobs.WakeAfterCommit(store.Session, store.Services, wakeUp);
@@ -393,7 +409,9 @@ internal sealed class SqlWorkflows(
                      """,
                     ct)
                 .ConfigureAwait(false);
-            return new Cancel(WorkflowCancelOutcome.Cancelled, [.. ended, .. cancelled], StopAsked: stepStopAsked);
+            return new Cancel(WorkflowCancelOutcome.Cancelled, [.. ended, .. cancelled], StopAsked: stepStopAsked) {
+                EndedRun = cancelled.FirstOrDefault()
+            };
         }
 
         await on.ExecuteAsync($"UPDATE elarion_workflow_runs SET cancel_mode = {mode} WHERE id = {run.Id}", ct)
@@ -426,6 +444,9 @@ internal sealed class SqlWorkflows(
         string? DueQueue = null,
         bool StopAsked = false) {
         public IReadOnlyList<JobChangeRow> Ended => EndedJobs ?? [];
+
+        /// <summary>The run's job, when the cancel ended it at once.</summary>
+        public JobChangeRow? EndedRun { get; init; }
     }
 
     // The value as the store keeps it, with the metadata of the composed host, at most 1 MB like a recorded answer.

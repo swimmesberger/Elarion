@@ -63,7 +63,8 @@ internal sealed class SqlJobs(
     IElarionJsonSerialization json,
     TimeProvider time,
     JobWakeUp wakeUp,
-    IServiceProvider services) : IJobs {
+    IServiceProvider services,
+    IJobEndCount? endCount = null) : IJobs {
     private const int MergeRounds = 5;
 
     /// <inheritdoc />
@@ -304,7 +305,7 @@ internal sealed class SqlJobs(
                 ct)
             .ConfigureAwait(false);
         if (cancelled.Count > 0) {
-            if (JobTelemetry.Ended.Enabled)
+            if (JobTelemetry.EndsCounted(endCount))
                 CountCancelled(store, waiting.Descriptor.Name, [.. cancelled.Select(static row => row.Queue)]);
             foreach (var row in cancelled) ChangedAfterCommit(store, JobChange.Of(row, store.Key));
             return CancelWaitingOutcome.Cancelled;
@@ -675,10 +676,10 @@ internal sealed class SqlJobs(
 
     // FR-048 for a cancel by key: counted under the job's current name and each job's queue, after the commit as
     // CountCancelledAsync.
-    private static void CountCancelled(JobStoreCall store, string name, IReadOnlyList<string> queues) {
+    private void CountCancelled(JobStoreCall store, string name, IReadOnlyList<string> queues) {
         void Record() {
             foreach (var queue in queues)
-                JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false);
+                JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false, endCount);
         }
 
         if (store.Session.CurrentTransaction is null) {
@@ -697,12 +698,12 @@ internal sealed class SqlJobs(
     // row, made only when one of them is wanted.
     private async Task CancelledAsync(JobStoreCall store, Guid id, CancellationToken ct) {
         var changes = store.Services.GetService(typeof(JobChangeFeed)) is JobChangeFeed { IsActive: true };
-        if (!changes && !JobTelemetry.Ended.Enabled) return;
+        if (!changes && !JobTelemetry.EndsCounted(endCount)) return;
 
         if (await store.Tables.FindAsync(store.Session, id, ct).ConfigureAwait(false) is not { } row) return;
 
         if (changes) ChangedAfterCommit(store, JobChange.Of(row, store.Key));
-        if (JobTelemetry.Ended.Enabled) CountCancelled(store, row);
+        if (JobTelemetry.EndsCounted(endCount)) CountCancelled(store, row);
     }
 
     // FR-048: the end of a waiting job is counted once it committed: after the caller's commit, at once without a
@@ -711,13 +712,13 @@ internal sealed class SqlJobs(
         var name = JobTelemetry.NameOf(catalog, row.Name);
         var queue = row.Queue;
         if (store.Session.CurrentTransaction is null) {
-            JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false);
+            JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false, endCount);
             return;
         }
 
         if (store.Services.GetService(typeof(IAfterCommit)) is AfterCommitWork afterCommit && afterCommit.OwnFrame() is not null)
             afterCommit.Enqueue(_ => {
-                JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false);
+                JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false, endCount);
                 return ValueTask.CompletedTask;
             });
     }

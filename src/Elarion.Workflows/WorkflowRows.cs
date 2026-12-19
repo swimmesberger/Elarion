@@ -308,8 +308,14 @@ internal static class StepIds {
     }
 }
 
-/// <summary>The jobs of the composed workflows (spec 0083): one per workflow, under its name, which advances its runs.</summary>
+/// <summary>
+/// The jobs of the composed workflows (spec 0083): one per workflow, under its name, which advances its runs, and one per
+/// scheduled workflow, under <c>{name}.schedule</c>, which starts its runs (FR-047).
+/// </summary>
 internal sealed class WorkflowCatalog : IJobDescriptorSource {
+    /// <summary>What a workflow's name is followed by in the name of its schedule's job, and in the key of its runs.</summary>
+    public const string ScheduleSuffix = ".schedule";
+
     private readonly Dictionary<Type, (WorkflowDescriptor Workflow, JobDescriptor Job)> _byType = [];
     private readonly Dictionary<string, WorkflowDescriptor> _byName = new(StringComparer.Ordinal);
     // A signal instance and the workflow that declares it; null for one that two workflows share, which neither may send.
@@ -324,6 +330,7 @@ internal sealed class WorkflowCatalog : IJobDescriptorSource {
             var job = JobOf(workflow);
             _byType[workflow.WorkflowType] = (workflow, job);
             jobs.Add(job);
+            if (ScheduleJobOf(workflow) is { } schedule) jobs.Add(schedule);
             foreach (var name in workflow.Aliases.Prepend(workflow.Name))
                 _byName.TryAdd(name, workflow);
             foreach (var signal in workflow.Signals)
@@ -372,6 +379,37 @@ internal sealed class WorkflowCatalog : IJobDescriptorSource {
     /// <summary>The workflow of a stored name, current or former.</summary>
     public bool TryGetByName(string name, out WorkflowDescriptor workflow) {
         return _byName.TryGetValue(name, out workflow!);
+    }
+
+    /// <summary>The name of the job of a workflow's schedule, which is the schedule's name and the key of its runs (FR-047).</summary>
+    public static string ScheduleNameOf(string workflow) => workflow + ScheduleSuffix;
+
+    // FR-047: the job of a workflow's schedule, by every rule of a schedule on a job: its name is its key, so two of its runs
+    // never overlap; it is enqueued by the claim's schedule step, listed, paused, resumed and run now as any schedule, under
+    // the tenant rules of a schedule. Its command is the input the schedule created, and its dispatch starts the run with
+    // the schedule's name as the run's key in its own transaction, which marks the job done (WorkflowScheduleStart). A former
+    // name of the workflow is a former name of the job, so a renamed workflow keeps its schedule's row.
+    private static JobDescriptor? ScheduleJobOf(WorkflowDescriptor workflow) {
+        if (workflow.Schedule is not { } schedule) return null;
+
+        var commandType = workflow.ScheduleCommandType
+                          ?? throw new InvalidOperationException(
+                              $"The workflow '{workflow.Name}' has a schedule without a ScheduleCommandType: the job of its "
+                              + "schedule is known by WorkflowScheduleCommand<TWorkflow> of its class, which the build names.");
+        var name = ScheduleNameOf(workflow.Name);
+        return new JobDescriptor {
+            Name = name,
+            Aliases = [.. workflow.Aliases.Select(ScheduleNameOf)],
+            Module = workflow.Module,
+            HandlerType = workflow.WorkflowType,
+            CommandType = commandType,
+            RunsInTransaction = true,
+            Key = _ => name,
+            Schedule = schedule,
+            Serialize = workflow.SerializeInput,
+            Deserialize = workflow.DeserializeInput,
+            DispatchAsync = (services, input, ct) => WorkflowScheduleStart.RunAsync(services, workflow, name, input, ct)
+        };
     }
 
     // A run is a job (spec 0083, FR-002): claimed, leased, retried by the jobs' default policy, kept and purged as any

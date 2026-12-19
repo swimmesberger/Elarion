@@ -54,6 +54,8 @@ internal sealed class JobWorker : BackgroundService {
     private readonly IStoreLoop? _storeLoop;
     private readonly ISqlHints? _hints;
     private readonly JobChangeFeed? _changes;
+    // The host's count of job ends beside the job store's metric: the workflow store's runs (spec 0083, FR-048).
+    private readonly IJobEndCount? _endCount;
     // Read when a statement failed, to tell SQLite's busy database from a failure (JobStatements.IsSqliteBusy).
     private readonly IConcurrencyFailureClassifier[] _classifiers;
     private readonly JobScheduleSet _schedules;
@@ -111,8 +113,10 @@ internal sealed class JobWorker : BackgroundService {
         ISqlHints? hints = null,
         JobsOwnStoreTables? ownStoreTables = null,
         JobChangeFeed? changes = null,
-        IEnumerable<IJobStoreUpkeep>? upkeeps = null) {
+        IEnumerable<IJobStoreUpkeep>? upkeeps = null,
+        IJobEndCount? endCount = null) {
         _scopes = scopes;
+        _endCount = endCount;
         _upkeeps = upkeeps is null ? [] : [.. upkeeps];
         _catalog = catalog;
         _options = options;
@@ -640,7 +644,7 @@ internal sealed class JobWorker : BackgroundService {
         await using var on = scopes.CreateAsyncScope();
         var provider = await JobStatements.ProviderOfAsync(on.ServiceProvider.GetRequiredService<ISqlSession>(), ct)
             .ConfigureAwait(false);
-        return _stores.GetOrAdd(key, new JobStoreWorker(key, scopes, provider, tables, _changes));
+        return _stores.GetOrAdd(key, new JobStoreWorker(key, scopes, provider, tables, _changes, _endCount));
     }
 
     private async Task PollAsync(IServiceScopeFactory scopes, CancellationToken ct) {
@@ -1080,7 +1084,7 @@ internal sealed class JobWorker : BackgroundService {
         if (error is null && thrown is null) {
             if (completedInTransaction) {
                 // The handler's transaction marked the job done and committed: the end is counted here, once.
-                JobTelemetry.RecordWritten(descriptor.Name, job.Queue, JobStates.Succeeded, failedAttempt: false);
+                JobTelemetry.RecordWritten(descriptor.Name, job.Queue, JobStates.Succeeded, failedAttempt: false, _endCount);
                 run.Store.Changes?.Changed(JobChange.Ended(job, JobStates.Succeeded, run.Store.Key,
                     completedAt ?? _time.GetUtcNow(), descriptor.Name, run.LatestProgress));
                 return JobTelemetry.Succeeded;
@@ -1153,7 +1157,7 @@ internal sealed class JobWorker : BackgroundService {
                     return JobTelemetry.TakenOver;
                 }
 
-                JobTelemetry.RecordWritten(run.Descriptor.Name, run.Job.Queue, written, failedAttempt);
+                JobTelemetry.RecordWritten(run.Descriptor.Name, run.Job.Queue, written, failedAttempt, _endCount);
                 // Spec 0082, FR-028: ended, or waiting again after a failed attempt, once it committed.
                 run.Store.Changes?.Changed(JobChange.Ended(run.Job, written, run.Store.Key, now, run.Descriptor.Name,
                     run.LatestProgress));

@@ -198,7 +198,8 @@ internal static class WorkflowTestRegistration {
         services.AddSingleton(Describe<ClassicCanaryWorkflow>("test.classic-canary", []));
     }
 
-    private static WorkflowDescriptor Describe<TWorkflow>(string name, string[] aliases)
+    /// <summary>A workflow of the scripted input, as the generator describes one.</summary>
+    internal static WorkflowDescriptor Describe<TWorkflow>(string name, string[] aliases)
         where TWorkflow : class, IWorkflow<ScriptInput>, new() {
         return new WorkflowDescriptor {
             Name = name,

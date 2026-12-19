@@ -231,3 +231,4 @@ ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a
  ELWF011    | Elarion.Generators                 | Error    | A step's name cannot be used
  ELWF012    | Elarion.Generators                 | Error    | A step, wait or delay inside using, try … finally or lock
  ELWF013    | Elarion.Generators                 | Error    | A step's request has no handler
+ ELWF014    | Elarion.Generators                 | Error    | A scheduled workflow's input cannot be created

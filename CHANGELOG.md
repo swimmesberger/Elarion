@@ -33,8 +33,11 @@ minor releases may include breaking changes.
   of its own project that has no handler: build errors `ELWF001` to `ELWF013`. With the Jobs module composed, the
   operations `workflows.runs.list`, `get`, `cancel`, `retryFrom`, `acceptChange` and `signal` operate runs, each with
   its own permission in the module's permission sets; the client event `workflows.changed` tells a page about a
-  run's steps. `JobInfo.ParentId` names the run a step's job belongs to.
-  Schedules on workflows, telemetry and the published page follow.
+  run's steps. `JobInfo.ParentId` names the run a step's job belongs to. `[Schedule]` on a workflow whose input
+  needs no value starts a run by the rules of a job's schedule, keyed `{workflow}.schedule` (`ELWF014` refuses one
+  whose input needs a value). Advances and steps are spans under the trace that started the run, and runs, advances
+  and steps are counted (`WorkflowTelemetry`, source and meter `Elarion.Workflows`). See
+  [Workflows](https://elarion.wimmesberger.dev/docs/capabilities/workflows).
 - **Client events per tenant** (`Elarion.Abstractions`, `Elarion.ClientEvents`, `Elarion.ClientEvents.PostgreSql`,
   `Elarion.Generators`, ADR-0240, spec 0085). `[PerTenant]` on an `IClientEvent` contract (or `PerTenant()` on the
   topic options) cuts its topic per tenant: a subscriber receives what was published for its tenant

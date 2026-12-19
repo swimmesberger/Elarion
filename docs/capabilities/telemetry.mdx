@@ -22,6 +22,7 @@ using Elarion.Jobs;
 using Elarion.Resilience;
 using Elarion.Scheduling;
 using Elarion.Typst;
+using Elarion.Workflows;
 
 builder.Services
     .AddOpenTelemetry()
@@ -34,6 +35,7 @@ builder.Services
             HandlerTelemetry.ActivitySourceName,
             EventTelemetry.ActivitySourceName,
             JobTelemetry.ActivitySourceName,      // hosts using Elarion.Jobs
+            WorkflowTelemetry.ActivitySourceName, // hosts using Elarion.Workflows
             TypstTelemetry.ActivitySourceName)    // hosts using Elarion.Typst
         /* add exporters */)
     .WithMetrics(metrics => metrics
@@ -45,6 +47,7 @@ builder.Services
             HandlerTelemetry.MeterName,
             EventTelemetry.MeterName,
             JobTelemetry.MeterName,               // hosts using Elarion.Jobs
+            WorkflowTelemetry.MeterName,          // hosts using Elarion.Workflows
             ConnectionTelemetry.MeterName,        // hosts using Elarion.Connections
             TcpConnectionTelemetry.MeterName,     // hosts using Elarion.Connections.Tcp
             TypstTelemetry.MeterName)             // hosts using Elarion.Typst
@@ -75,6 +78,7 @@ wherever one exists, and applies their spirit where none does:
 | MCP | `JsonRpcTelemetry` (`Elarion.JsonRpc`) | MCP tool calls share the JSON-RPC source/meter, since MCP's format is JSON-RPC. Every tool invocation creates a span (`mcp {method}`) and request count/duration metrics distinguished by `rpc.system.name: "mcp"`, covering success, unknown tools (bounded `_unregistered` sentinel), invalid params, application errors, and unhandled exceptions. |
 | Messaging | `EventTelemetry` (`Elarion.Messaging`) | Both event planes and every delivery tier. Domain publishes create a span that parents the inline consumers; integration events capture the publisher's trace context at publish time — in the in-memory envelope or as a persisted `traceparent` on the outbox row — so the after-commit consume span stays in the publishing operation's trace, across restarts and worker instances for the outbox. Metrics: publish counts by event type/plane, consumer invocation count/duration by consumer and outcome, and outbox delivery count/duration by outcome. Failure logs carry the correlation id. |
 | [Durable jobs](/docs/capabilities/jobs#telemetry) | `JobTelemetry` (`Elarion.Jobs`) | Each attempt of a job is one span, under the trace that enqueued the job, tagged with the job's name, queue and outcome. Metrics by job name and queue: `elarion.jobs.started`, `elarion.jobs.ended` (by outcome) and `elarion.jobs.retried` count what committed; `elarion.jobs.start_delay` and `elarion.jobs.attempt.duration` are histograms in seconds; `elarion.jobs.waiting` is the number of waiting jobs as the database counts them, the same on every node, so it is not summed across nodes. Tags never carry the key, the command, the tenant or the id. |
+| Workflows | `WorkflowTelemetry` (`Elarion.Workflows`) | Each advance of a run is one span, `workflow {name}`, the child of its job's attempt and so under the trace that started the run; its steps, waits, delays and undos are child spans, and a step's job is enqueued under its step. Tags name the workflow, the run, the step and the outcome, never a key, input or answer. Metrics by workflow name: `elarion.workflows.runs.started`, `elarion.workflows.runs.ended` (by outcome), `elarion.workflows.runs.stalled`, `elarion.workflows.advances` and `elarion.workflows.steps`, each counting what committed. |
 | Node timers | `NodeTimerTelemetry` (`Elarion.NodeTimers`) | Each run of a `[NodeTimer]` method is one span, named after the method and tagged with its outcome (`succeeded`, `failed`, `cancelled`). `elarion.node_timers.failed` counts the runs that threw, by the timer's name, which is the full name of its type and the method. |
 | Handler cache | `HandlerCacheTelemetry` (`Elarion.Caching`) | Cache get/create spans expose the precise outcome — `miss-factory-executed`, `miss-non-cacheable`, `cached-or-coalesced`, or `bypass-no-tenant`. Factory execution events, payload policy errors, and invalidation spans are trace-visible. Tags avoid full keys, raw user ids, and request values. |
 | Resilience | `ResilienceTelemetry` (`Elarion.Resilience`) | Named policy execution spans expose final outcome and duration. Retry and timeout callbacks add span events under the default Microsoft/Polly-backed runtime. |

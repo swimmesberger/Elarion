@@ -18,6 +18,7 @@ public sealed class WorkflowGeneratorTests {
         """
         using System.Threading.Tasks;
         using Elarion.Abstractions;
+        using Elarion.Abstractions.Jobs;
         using Elarion.Abstractions.Modules;
         using Elarion.Abstractions.Workflows;
 
@@ -272,6 +273,105 @@ public sealed class WorkflowGeneratorTests {
     }
 
     [Fact]
+    public void Spec0083_FR047_AScheduledWorkflow_GetsTheScheduleInItsDescriptor_WithTheCodeThatCreatesItsInput() {
+        var result = Run(Preamble +
+                         """
+                             public sealed class Nightly { }
+
+                             [Workflow("deploys.nightly")]
+                             [Schedule(Cron = "0 0 6 * * 1", TimeZone = "Europe/Vienna", Enabled = "${Deploys:Nightly:-true}")]
+                             public sealed class NightlyDeploy : IWorkflow<Nightly> {
+                                 public ValueTask<Result> RunAsync(Nightly input, IWorkflowRun run) => ValueTask.FromResult(Result.Success());
+                             }
+                         }
+                         """, withHandlers: true);
+
+        File(result, "DeploysWorkflowExtensions.g.cs").Should()
+            .Contain("Schedule = new global::Elarion.Abstractions.Jobs.JobSchedule")
+            .And.Contain("Cron = \"0 0 6 * * 1\",")
+            .And.Contain("TimeZone = \"Europe/Vienna\",")
+            .And.Contain("Enabled = \"${Deploys:Nightly:-true}\",")
+            .And.Contain("CreateCommand = static () => new global::Sample.Deploys.Nightly(),")
+            .And.Contain(
+                "ScheduleCommandType = typeof(global::Elarion.Abstractions.Workflows.WorkflowScheduleCommand<global::Sample.Deploys.NightlyDeploy>),");
+    }
+
+    [Fact]
+    public void Spec0083_FR047_AWorkflowWithoutASchedule_HasNone() {
+        File(Run(Workflow("""[Workflow("deploys.safe")]""")), "DeploysWorkflowExtensions.g.cs")
+            .Should().NotContain("Schedule");
+    }
+
+    [Theory]
+    [InlineData("public sealed record Needs(string Stack);", "it has no accessible constructor without parameters")]
+    [InlineData("public sealed class Needs { public required string Stack { get; init; } }", "its member 'Stack' is required")]
+    [InlineData("public abstract class Needs { }", "it is abstract")]
+    public void Spec0083_FR047_AScheduleOnAWorkflowWhoseInputNeedsValues_IsELWF014_AndNothingIsRegistered(string input,
+        string reason) {
+        var result = Run(Preamble +
+                         $$"""
+                               {{input}}
+
+                               [Workflow("deploys.nightly")]
+                               [Schedule(Every = "1h")]
+                               public sealed class NightlyDeploy : IWorkflow<Needs> {
+                                   public ValueTask<Result> RunAsync(Needs input, IWorkflowRun run) => ValueTask.FromResult(Result.Success());
+                               }
+                           }
+                           """, expectErrors: true, withHandlers: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELWF014");
+        diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
+        diagnostic.GetMessage(CultureInfo.InvariantCulture).Should().Contain("Sample.Deploys.NightlyDeploy")
+            .And.Contain("'Sample.Deploys.Needs'").And.Contain(reason);
+        result.GeneratedTrees.Should().NotContain(static tree => tree.FilePath.EndsWith("DeploysWorkflowExtensions.g.cs"));
+    }
+
+    [Theory]
+    [InlineData("""[Schedule(Every = "5s")]""", "under ten seconds")]
+    [InlineData("""[Schedule(Cron = "0 0 6 * * 1", Every = "1h")]""", "both Cron and Every")]
+    [InlineData("""[Schedule]""", "neither Cron nor Every")]
+    public void Spec0083_FR047_AWorkflowScheduleTheBuildCannotUse_IsELWF001(string schedule, string reason) {
+        var result = Run(Preamble +
+                         $$"""
+                               public sealed class Nightly { }
+
+                               [Workflow("deploys.nightly")]
+                               {{schedule}}
+                               public sealed class NightlyDeploy : IWorkflow<Nightly> {
+                                   public ValueTask<Result> RunAsync(Nightly input, IWorkflowRun run) => ValueTask.FromResult(Result.Success());
+                               }
+                           }
+                           """, expectErrors: true, withHandlers: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELWF001");
+        diagnostic.GetMessage(CultureInfo.InvariantCulture).Should().Contain("its [Schedule] cannot be used").And.Contain(reason);
+    }
+
+    [Fact]
+    public void Spec0083_FR047_AScheduledWorkflowWhoseNameLeavesNoRoomForTheSchedulesJob_IsELWF001() {
+        var name = "deploys." + new string('n', 115);
+        var result = Run(Preamble +
+                         $$"""
+                               public sealed class Nightly { }
+
+                               [Workflow("{{name}}")]
+                               [Schedule(Every = "1h")]
+                               public sealed class NightlyDeploy : IWorkflow<Nightly> {
+                                   public ValueTask<Result> RunAsync(Nightly input, IWorkflowRun run) => ValueTask.FromResult(Result.Success());
+                               }
+                           }
+                           """, expectErrors: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELWF001");
+        diagnostic.GetMessage(CultureInfo.InvariantCulture).Should().Contain("longer than 119 characters")
+            .And.Contain(name + ".schedule");
+    }
+
+    [Fact]
     public void IrrelevantEdit_ReusesWorkflowOutputs() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
             new WorkflowRegistrationGenerator(),
@@ -304,7 +404,8 @@ public sealed class WorkflowGeneratorTests {
 
     // Runs the generator with the module services generator, as a real build does, and asserts that the source and
     // everything generated compile, unless the test expects an error.
-    private static GeneratorDriverRunResult Run(string source, bool expectErrors = false) {
+    // withHandlers runs the handler generator too, which leaves [Schedule] on a workflow to the workflow generator.
+    private static GeneratorDriverRunResult Run(string source, bool expectErrors = false, bool withHandlers = false) {
         var ct = TestContext.Current.CancellationToken;
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var compilation = CSharpCompilation.Create(
@@ -317,9 +418,13 @@ public sealed class WorkflowGeneratorTests {
         if (!expectErrors)
             compilation.GetDiagnostics(ct).Where(static d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
 
-        GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            [new WorkflowRegistrationGenerator().AsSourceGenerator(), new ModuleDefaultServicesGenerator().AsSourceGenerator()],
-            parseOptions: parseOptions);
+        ISourceGenerator[] generators = withHandlers
+            ? [
+                new WorkflowRegistrationGenerator().AsSourceGenerator(), new ModuleDefaultServicesGenerator().AsSourceGenerator(),
+                new HandlerRegistrationGenerator().AsSourceGenerator()
+            ]
+            : [new WorkflowRegistrationGenerator().AsSourceGenerator(), new ModuleDefaultServicesGenerator().AsSourceGenerator()];
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(generators, parseOptions: parseOptions);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, ct);
         var result = driver.GetRunResult();
         if (!expectErrors) {

@@ -500,6 +500,7 @@ with a later part of the feature.
 | ELWF011 | Error | A constant step name is empty, longer than 128 characters, or starts with `@`, which marks the records of waits, delays and undos. | Use a name of 1 to 128 characters that does not start with `@`. |
 | ELWF012 | Error | A step, wait or delay is called inside a `using` statement or the scope of a `using` declaration, the `try` or `catch` block of a `try` with a `finally`, or a `lock`. A run that waits there leaves its method, so the resource is never disposed, the `finally` never runs, the lock is never released. A `try … catch` without `finally` is allowed. | Move the call out, and do the work that needs the resource in a step's handler. |
 | ELWF013 | Error | A step's request, or its undo command, is declared in the workflow's own project and no handler of it is declared there. A request from a referenced assembly is not checked, because a module's handlers live in parts the workflow's project does not reference. | Declare a handler of the request, or move the request to the module's contract assembly. |
+| ELWF014 | Error | A workflow declares `[Schedule]`, but its input cannot be created without a value: it is abstract, has no constructor without parameters, or has a `required` member. A schedule starts every run with the same input, made with `new()`. | Give the input a constructor without parameters and no required members, or start the workflow with its values from a scheduled job that calls `IWorkflows.StartAsync`. |
 
 ## ELCEV — Client events
 

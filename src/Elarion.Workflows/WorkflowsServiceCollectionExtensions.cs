@@ -46,6 +46,8 @@ public static class WorkflowsServiceCollectionExtensions {
         // Spec 0083, FR-046: the client event of the starts and ends of steps, off without client events or its topic.
         services.TryAddSingleton<WorkflowChangeFeed>();
         services.TryAddScoped<WorkflowsCommitted>();
+        // Spec 0083, FR-048: the ends of the runs, which the host's job store tells as the ends of its jobs.
+        services.TryAddSingleton<IJobEndCount, WorkflowRunEnds>();
         // Spec 0083, FR-032: the build a stalled run records, and the worker's sweep that makes the stalled runs due which
         // this build has not replayed yet.
         services.TryAddSingleton(static sp => WorkflowBuild.Of(sp));

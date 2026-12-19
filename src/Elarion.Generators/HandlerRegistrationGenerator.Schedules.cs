@@ -135,8 +135,9 @@ public sealed partial class HandlerRegistrationGenerator {
         return null;
     }
 
-    // Why the command cannot be created by `new T()`, or null when it can.
-    private static string? CommandCreationProblem(ITypeSymbol requestType) {
+    // Why the command cannot be created by `new T()`, or null when it can; also a scheduled workflow's input (spec 0083,
+    // FR-047).
+    internal static string? CommandCreationProblem(ITypeSymbol requestType) {
         if (requestType is not INamedTypeSymbol type || type.IsAbstract)
             return "it is abstract";
 
@@ -172,6 +173,10 @@ public sealed partial class HandlerRegistrationGenerator {
 
         // A [Schedule] beside a misplaced [Job] is said by the [Job]'s diagnostic.
         if (FindAttribute(type, JobAttributeMetadataName) is not null)
+            return EquatableArray<DiagnosticInfo>.Empty;
+
+        // On a workflow the workflow generator reads it (spec 0083, FR-047).
+        if (FindAttribute(type, WorkflowRegistrationGenerator.WorkflowAttributeMetadataName) is not null)
             return EquatableArray<DiagnosticInfo>.Empty;
 
         var attribute = ctx.Attributes[0];

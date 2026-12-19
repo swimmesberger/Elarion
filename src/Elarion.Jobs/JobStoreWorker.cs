@@ -29,7 +29,7 @@ namespace Elarion.Jobs;
 /// </remarks>
 internal sealed class JobStoreWorker(
     string key, IServiceScopeFactory scopes, StoreProvider provider, JobTables? tables = null,
-    JobChangeFeed? changes = null) {
+    JobChangeFeed? changes = null, IJobEndCount? endCount = null) {
     private long _lastRenewed = Stopwatch.GetTimestamp();
     private volatile bool _renewalFailed;
     private DateTimeOffset _lastUnknownCheck = DateTimeOffset.MinValue;
@@ -388,7 +388,7 @@ internal sealed class JobStoreWorker(
         var unmovable = new List<(Guid JobId, string Name, Exception Error)>();
         // The ends the moves wrote, for the metrics once the claim committed; only while someone records them.
         // And for their client events (spec 0082, FR-028).
-        var written = JobTelemetry.Ended.Enabled || Changes is not null ? new List<(JobRow Job, string State)>() : null;
+        var written = JobTelemetry.EndsCounted(endCount) || Changes is not null ? new List<(JobRow Job, string State)>() : null;
         var waits = Provider == StoreProvider.PostgreSql ? new MoveWaits(tx) : null;
         var unownedHeld = await MoveAsync(tx, unowned, catalog, now, random, json, unmovable, written, waits, ct)
             .ConfigureAwait(false);
@@ -425,9 +425,10 @@ internal sealed class JobStoreWorker(
         if (JobTelemetry.Started.Enabled || JobTelemetry.StartDelay.Enabled)
             foreach (var job in claimed)
                 JobTelemetry.RecordStarted(JobTelemetry.NameOf(catalog, job.Name), job.Queue, now - job.DueOnUtc);
-        if (written is not null && JobTelemetry.Ended.Enabled)
+        if (written is not null && JobTelemetry.EndsCounted(endCount))
             foreach (var (job, state) in written)
-                JobTelemetry.RecordWritten(JobTelemetry.NameOf(catalog, job.Name), job.Queue, state, failedAttempt: false);
+                JobTelemetry.RecordWritten(JobTelemetry.NameOf(catalog, job.Name), job.Queue, state, failedAttempt: false,
+                    endCount);
         // Spec 0082, FR-028: the jobs this claim started, moved and enqueued, once it committed.
         if (Changes is { } changes) {
             foreach (var job in claimed) changes.Changed(JobChange.Of(job, Key));

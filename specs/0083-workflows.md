@@ -136,7 +136,8 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 ### A workflow starts by the clock (P3)
 
 - **Given** a workflow with `[Schedule(Cron = "0 0 6 * * 1")]` and an input without required members, **when** Monday
-  6:00 comes, **then** one run starts for the whole application, and none starts while the last one is open.
+  6:00 comes, **then** one run starts for the whole application (one per tenant's store under a store per tenant, as
+  a job's schedule fires in each), and none starts while the last one is open.
 
 ### A page follows a run (P3)
 
@@ -268,7 +269,8 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 ### Schedules
 
 - **FR-047**: `[Schedule]` on a workflow whose input needs no value MUST start a run by the rules of a schedule on a
-  job, with the schedule's name as the run's key.
+  job, with the schedule's name (`{workflow}.schedule`) as the run's key, and the build MUST refuse it on a workflow
+  whose input needs a value.
 
 ### Telemetry and documentation
 

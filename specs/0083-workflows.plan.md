@@ -33,7 +33,8 @@ the order of the work.
    command with its own permission, which sends the signal.
 10. **The limits are proposals:** 1 MB an answer, 1,000 steps a run with a warning at 500 (FR-015, FR-016).
 11. **A schedule on a workflow uses the schedule's name as the run's key** (FR-047), so a run that is still open keeps
-    the next one from starting, as a schedule's job does.
+    the next one from starting, as a schedule's job does. A schedule is named by its job; the workflow's schedule job
+    is `{workflow}.schedule`, and that is the key.
 
 ## To try before the first pull request is trusted
 
@@ -235,6 +236,27 @@ unique index for one open run per key, suspension by abandoning the method. Besi
   most one event per step per quarter second and one "read again" for more than fifty.
 - **The changing operations are audited** like the Jobs module's, without a signal's value.
 - **The test host** reads a run with its steps through `host.Workflows`.
+
+## Decided while building pull request 8: schedules and telemetry
+
+- **A schedule on a workflow is a job of its own,** `{workflow}.schedule` (aliases `{alias}.schedule`), whose command
+  is `WorkflowScheduleCommand<TWorkflow>` and whose handler starts the run with `new TInput()` and the key
+  `{workflow}.schedule` in the job's transaction, so the start and the job's end commit together. Every rule of a
+  job's schedule comes with it unchanged, and `jobs.schedules.*` operate it. A fire while the run is open answers
+  `AlreadyRunning` and the schedule's job succeeds doing nothing. *Rejected:* the schedule on the run's own job, which
+  an overtake would fail while it waits. "Needs no value" is the rule of a job's schedule: not abstract, a constructor
+  without parameters, no `required` member; ELWF014 refuses the rest, and a workflow name longer than 119 characters
+  is refused because `.schedule` must fit a job's name. Under a store per tenant each tenant's store has its schedule
+  and its run.
+- **Telemetry follows the job store:** source and meter `Elarion.Workflows`. An advance is a span `workflow {name}`,
+  the child of its job's attempt span, which is under the trace that started the run; steps, job steps, waits, delays
+  and undos are child spans, and a step's job is enqueued under its step's span. A step answered from its record has
+  no span. Tags hold the workflow's name, the run id, the step's name, position, kind and outcome, never a key, input,
+  request or answer. Counters `elarion.workflows.runs.started`, `runs.ended` (by outcome), `runs.stalled`,
+  `advances` and `steps`, by workflow name and outcome, counted when what they count commits; no run id or step name
+  in metrics. A run's end is counted through a seam the job store resolves from its host, so an end the job store
+  writes is counted too. Nothing allocates when nothing listens. The job store's attempt duration already measures an
+  advance, so workflows add no histogram.
 
 ## Not decided yet
 
