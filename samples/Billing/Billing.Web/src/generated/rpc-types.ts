@@ -200,12 +200,14 @@ export interface RpcMethods {
       endedBefore?: string | null | undefined
     }
     after?: string | null | undefined
+    countOnly?: boolean
   }
     result: {
     cancelled: number
     stopRequested: number
     alreadyEnded: number
     notFound: number
+    matched: number
     more: boolean
     next?: string | null | undefined
   }
@@ -399,12 +401,14 @@ export interface RpcMethods {
       endedBefore?: string | null | undefined
     }
     after?: string | null | undefined
+    countOnly?: boolean
   }
     result: {
     retried: number
     notRetryable: number
     newerWaits: number
     notFound: number
+    matched: number
     more: boolean
     next?: string | null | undefined
   }

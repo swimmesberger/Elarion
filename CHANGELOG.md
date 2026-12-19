@@ -142,6 +142,15 @@ minor releases may include breaking changes.
   member names** (`"state": "Failed"`), also in an application's own answers that carry them; a number is still read.
   See
   [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs).
+- **A page for operating jobs ships in `Elarion.Jobs`** (`Elarion.Jobs`, `Elarion`, spec 0082). The package carries
+  the Jobs module's UI package, `@swimmesberger/elarion-jobs`, as static web assets: the jobs with the filter of
+  `jobs.list`, a job with its stored command and saved state, changes to many jobs after a confirmation that shows
+  their number, queues and schedules. A host mounts it with `...jobs(rootRoute)` and its labels, and grants it with
+  the module's permission sets; a control is offered only to a user who holds the permission of its operation.
+  `jobs.retryMany` and `jobs.cancelMany` take `countOnly`, which changes nothing and answers `matched`; **their
+  answers gain the required member `matched`**. A project that imports Elarion's build targets in its own body now
+  gets the stamp of its UI package below `obj/<configuration>/`. See
+  [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs#the-page).
 - **One job type for several tiers: the queue chosen at enqueue, and a priority among queues**
   (`Elarion.Abstractions`, `Elarion.Jobs`, `Elarion.Sql.Tenancy`, `Elarion.Generators`, spec 0084).
   `[Job(…, OtherQueues = ["ocr-premium"])]` declares further queues a job may wait in, and

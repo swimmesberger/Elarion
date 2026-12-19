@@ -230,7 +230,10 @@ The payment provider announces an hour of maintenance.
 - **FR-030**: The Jobs module MUST ship a UI module with a route factory, which shows jobs with the filter of
   `jobs.list`, a job's detail, queues and schedules, and calls only the module's operations.
 - **FR-031**: The page MUST offer a control only to a user who holds the permission of its operation.
-- **FR-032**: Before a change to many jobs the page MUST show how many jobs the filter holds and ask to confirm.
+- **FR-032**: Before a change to many jobs the page MUST show how many jobs the change would act on, up to the limit
+  of one call, and ask to confirm.
+- **FR-046**: `jobs.retryMany` and `jobs.cancelMany` MUST take `countOnly`, which changes nothing and answers how many
+  jobs the change would act on, up to the limit of one call, under the same permission.
 - **FR-033**: An open job MUST follow the job's client events and show a change without a reload.
 - **FR-034**: The page MUST take its texts from labels the application can replace, and carry no brand and no shell
   layout.

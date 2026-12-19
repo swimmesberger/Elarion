@@ -830,6 +830,10 @@
               "null"
             ],
             "description": "The next of the call before, to go on after the jobs it looked at."
+          },
+          "countOnly": {
+            "type": "boolean",
+            "description": "Only count the jobs the call would look at, at most 1000, and change none."
           }
         },
         "required": [
@@ -851,6 +855,9 @@
           "notFound": {
             "type": "integer"
           },
+          "matched": {
+            "type": "integer"
+          },
           "more": {
             "type": "boolean"
           },
@@ -866,6 +873,7 @@
           "stopRequested",
           "alreadyEnded",
           "notFound",
+          "matched",
           "more"
         ]
       },
@@ -1761,6 +1769,10 @@
               "null"
             ],
             "description": "The next of the call before, to go on after the jobs it looked at."
+          },
+          "countOnly": {
+            "type": "boolean",
+            "description": "Only count the jobs the call would look at, at most 1000, and change none."
           }
         },
         "required": [
@@ -1782,6 +1794,9 @@
           "notFound": {
             "type": "integer"
           },
+          "matched": {
+            "type": "integer"
+          },
           "more": {
             "type": "boolean"
           },
@@ -1797,6 +1812,7 @@
           "notRetryable",
           "newerWaits",
           "notFound",
+          "matched",
           "more"
         ]
       },

@@ -102,6 +102,9 @@ failed: `jobs.retryMany` with the name `invoices.sendEmail`, the state `Failed` 
   the same filter and `next` as `after`, so the call goes on after the jobs it has looked at.
 - **Each job commits on its own.** A call that is cut off has changed the jobs it reached, and the next call changes
   the rest.
+- **Ask first with `countOnly`.** The same call with `"countOnly": true` changes nothing and answers `matched`, the
+  number of jobs the change would act on, up to the 1,000 of one call, with `more` when further jobs match. It needs
+  the same permission and is recorded in the audit trail like the change.
 
 ## Pausing a queue
 
@@ -199,6 +202,58 @@ version that declares them, switch their module on, or list a renamed job's form
   steps, and the exit code 1.
 
 The [command reference](/docs/reference/commands#jobs-status) lists the options and the document.
+
+## The page
+
+`Elarion.Jobs` carries a page for an operator, as the module's
+[UI package](/docs/concepts/frontend-modules/packaged-ui-modules) inside the NuGet package. It calls the operations
+above and nothing else. The application mounts it in its own shell:
+
+```tsx title="app.tsx"
+import {routes as jobs} from "@swimmesberger/elarion-jobs"
+
+const routeTree = rootRoute.addChildren([
+  // … the application's routes
+  ...jobs(rootRoute),            // below /jobs; a second argument names another path
+])
+```
+
+```ts title="labels.ts"
+import {labels as jobsLabels} from "@swimmesberger/elarion-jobs"
+
+export const labels = createLabels({
+  ...jobsLabels,
+  "jobs.nav.jobs": "Background work",   // the application's own text replaces a label
+})
+```
+
+| Route | Shows | Needs |
+| --- | --- | --- |
+| `/jobs` | The jobs with the filter of `jobs.list`, newest first, with state, attempts, last error and progress | `jobs.list` |
+| `/jobs/$jobId` | One job with its stored command and saved state; retry and cancel | `jobs.get` |
+| `/jobs/queues` | Each queue with its waiting and running jobs, oldest overdue job, limits, priority and pause | `jobs.queues.list` |
+| `/jobs/schedules` | Each schedule with its next time and pause; pause, resume and run now | `jobs.schedules.list` |
+
+- **A control is offered only to a user who holds the permission of its operation.** A user with the `Read` set sees
+  the lists and no button that changes something; a section the user may not read is not linked and sends no request.
+  This is for the user's convenience; the operations check the permissions themselves.
+- **A change to many jobs asks first.** "Retry all matching" and "Cancel all matching" take the list's filter, show how
+  many jobs the change would act on ("more than 1,000" when one call does not reach them all) and run after the
+  confirmation. The result shows the counts by outcome, and a further step goes on with the next jobs. Both are off
+  while the filter is empty.
+- **A refusal is shown as what it is,** next to the control: a job that cannot be retried, a newer job that waits, or
+  a change that would hold for the whole application while the user works in one tenant.
+- **Every text is a label** under `jobs.*`. The page has no brand, no layout of its own and one navigation item, which
+  the shell places.
+- **The page does not poll.** It reads again after its own changes and on its refresh button.
+
+A host grants the page to its roles with the module's permission sets:
+
+```csharp
+authorization
+    .Grant("support", ElarionPermissionSets.Jobs.Read)
+    .Grant("operator", ElarionPermissionSets.Jobs.Operate);
+```
 
 ## Audit trail
 

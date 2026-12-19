@@ -202,6 +202,14 @@ public sealed record RetryJobs : ICommand {
     /// <summary>The <see cref="RetriedJobs.Next"/> of the call before, to go on after the jobs it looked at.</summary>
     [Description("The next of the call before, to go on after the jobs it looked at.")]
     public string? After { get; init; }
+
+    /// <summary>
+    /// Counts the jobs the call would look at, up to <see cref="JobsModule.MaxJobsPerChange"/>, and changes none: the
+    /// answer's <see cref="RetriedJobs.Matched"/> and <see cref="RetriedJobs.More"/>, every outcome zero. A page asks it before it
+    /// asks the operator to confirm the change (spec 0082, FR-032).
+    /// </summary>
+    [Description("Only count the jobs the call would look at, at most 1000, and change none.")]
+    public bool CountOnly { get; init; } = false;
 }
 
 /// <summary>What <c>jobs.retryMany</c> did: how many jobs it retried, and how many it did not, by outcome.</summary>
@@ -217,6 +225,12 @@ public sealed record RetriedJobs {
 
     /// <summary>The jobs that were deleted meanwhile.</summary>
     public required int NotFound { get; init; }
+
+    /// <summary>
+    /// The jobs the call looked at, at most <see cref="JobsModule.MaxJobsPerChange"/>: the sum of the outcomes, or with
+    /// <c>CountOnly</c> the jobs it would look at.
+    /// </summary>
+    public required int Matched { get; init; }
 
     /// <summary>Whether more jobs match than the call looked at: at most <see cref="JobsModule.MaxJobsPerChange"/>.</summary>
     public required bool More { get; init; }
@@ -253,6 +267,14 @@ internal sealed class RetryJobsHandler(JobBrowser browser, IJobs jobs, IAuditSco
         var (ids, more) = await browser.MatchingAsync(command.Filter, JobBrowser.Retryable, after,
                 JobsModule.MaxJobsPerChange, ct)
             .ConfigureAwait(false);
+        if (command.CountOnly) {
+            ChangeByFilter.RecordCount(audit, ids.Count, more);
+            return new RetriedJobs {
+                Retried = 0, NotRetryable = 0, NewerWaits = 0, NotFound = 0, Matched = ids.Count, More = more,
+                Next = more ? ChangeByFilter.Cursor(ids[^1]) : null
+            };
+        }
+
         int retried = 0, notRetryable = 0, newerWaits = 0, notFound = 0;
         foreach (var id in ids)
             switch (await jobs.RetryAsync(id, ct).ConfigureAwait(false)) {
@@ -263,8 +285,8 @@ internal sealed class RetryJobsHandler(JobBrowser browser, IJobs jobs, IAuditSco
             }
 
         var answer = new RetriedJobs {
-            Retried = retried, NotRetryable = notRetryable, NewerWaits = newerWaits, NotFound = notFound, More = more,
-            Next = more ? ChangeByFilter.Cursor(ids[^1]) : null
+            Retried = retried, NotRetryable = notRetryable, NewerWaits = newerWaits, NotFound = notFound,
+            Matched = ids.Count, More = more, Next = more ? ChangeByFilter.Cursor(ids[^1]) : null
         };
         ChangeByFilter.Record(audit, ids.Count, more,
             ("retried", retried), ("notRetryable", notRetryable), ("newerWaits", newerWaits), ("notFound", notFound));
@@ -281,6 +303,14 @@ public sealed record CancelJobs : ICommand {
     /// <summary>The <see cref="CancelledJobs.Next"/> of the call before, to go on after the jobs it looked at.</summary>
     [Description("The next of the call before, to go on after the jobs it looked at.")]
     public string? After { get; init; }
+
+    /// <summary>
+    /// Counts the jobs the call would look at, up to <see cref="JobsModule.MaxJobsPerChange"/>, and changes none: the
+    /// answer's <see cref="CancelledJobs.Matched"/> and <see cref="CancelledJobs.More"/>, every outcome zero. A page asks it before it
+    /// asks the operator to confirm the change (spec 0082, FR-032).
+    /// </summary>
+    [Description("Only count the jobs the call would look at, at most 1000, and change none.")]
+    public bool CountOnly { get; init; } = false;
 }
 
 /// <summary>What <c>jobs.cancelMany</c> did: how many jobs it cancelled, and how many it did not, by outcome.</summary>
@@ -296,6 +326,12 @@ public sealed record CancelledJobs {
 
     /// <summary>The jobs that were deleted meanwhile.</summary>
     public required int NotFound { get; init; }
+
+    /// <summary>
+    /// The jobs the call looked at, at most <see cref="JobsModule.MaxJobsPerChange"/>: the sum of the outcomes, or with
+    /// <c>CountOnly</c> the jobs it would look at.
+    /// </summary>
+    public required int Matched { get; init; }
 
     /// <summary>Whether more jobs match than the call looked at: at most <see cref="JobsModule.MaxJobsPerChange"/>.</summary>
     public required bool More { get; init; }
@@ -331,6 +367,14 @@ internal sealed class CancelJobsHandler(JobBrowser browser, IJobs jobs, IAuditSc
         var (ids, more) = await browser.MatchingAsync(command.Filter, JobBrowser.Cancellable, after,
                 JobsModule.MaxJobsPerChange, ct)
             .ConfigureAwait(false);
+        if (command.CountOnly) {
+            ChangeByFilter.RecordCount(audit, ids.Count, more);
+            return new CancelledJobs {
+                Cancelled = 0, StopRequested = 0, AlreadyEnded = 0, NotFound = 0, Matched = ids.Count, More = more,
+                Next = more ? ChangeByFilter.Cursor(ids[^1]) : null
+            };
+        }
+
         int cancelled = 0, stopRequested = 0, alreadyEnded = 0, notFound = 0;
         foreach (var id in ids)
             switch (await jobs.CancelAsync(id, ct).ConfigureAwait(false)) {
@@ -342,7 +386,7 @@ internal sealed class CancelJobsHandler(JobBrowser browser, IJobs jobs, IAuditSc
 
         var answer = new CancelledJobs {
             Cancelled = cancelled, StopRequested = stopRequested, AlreadyEnded = alreadyEnded, NotFound = notFound,
-            More = more, Next = more ? ChangeByFilter.Cursor(ids[^1]) : null
+            Matched = ids.Count, More = more, Next = more ? ChangeByFilter.Cursor(ids[^1]) : null
         };
         ChangeByFilter.Record(audit, ids.Count, more,
             ("cancelled", cancelled), ("stopRequested", stopRequested), ("alreadyEnded", alreadyEnded),
@@ -373,6 +417,15 @@ internal static class ChangeByFilter {
     // The id of the last job a call looked at; the next call goes on after it, in the same newest-first order.
     public static string Cursor(Guid last) {
         return last.ToString("N", CultureInfo.InvariantCulture);
+    }
+
+    // A count without a change (CountOnly) is still a call of the changing operation, so its audit record says that it
+    // only counted: the record of an audited operation is written on every success, and a count is one.
+    public static void RecordCount(IAuditScope audit, int matched, bool more) {
+        if (!audit.IsActive) return;
+
+        audit.AddDetail("countOnly", "true");
+        Record(audit, matched, more);
     }
 
     public static void Record(IAuditScope audit, int matched, bool more, params ReadOnlySpan<(string Name, int Count)> counts) {

@@ -114,7 +114,9 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
 
         var retried = await OkAsync(await CallAsync<RetryJobs, RetriedJobs>(host, new RetryJobs { Filter = OutageFilter() }));
 
-        retried.Should().BeEquivalentTo(new RetriedJobs { Retried = 40, NotRetryable = 0, NewerWaits = 0, NotFound = 0, More = false });
+        retried.Should().BeEquivalentTo(new RetriedJobs {
+            Retried = 40, NotRetryable = 0, NewerWaits = 0, NotFound = 0, Matched = 40, More = false
+        });
         foreach (var id in outage) {
             var job = await host.GetAsync(id);
             job.State.Should().Be(JobState.Waiting);
@@ -151,12 +153,17 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
         var all = await StoreAsync(host, JobsModule.MaxJobsPerChange + 1, Plain, "failed", Outage, ended: Outage.AddHours(1));
         var filter = new JobFilter { Name = Plain, State = JobState.Failed };
 
+        var counted = await OkAsync(await CallAsync<RetryJobs, RetriedJobs>(host,
+            new RetryJobs { Filter = filter, CountOnly = true }));
         var first = await OkAsync(await CallAsync<RetryJobs, RetriedJobs>(host, new RetryJobs { Filter = filter }));
         var stillFailed = await host.ValueAsync<long>($"SELECT count(*) FROM elarion_jobs WHERE state = {"failed"}");
         var rest = await OkAsync(await CallAsync<RetryJobs, RetriedJobs>(host,
             new RetryJobs { Filter = filter, After = first.Next }));
 
+        counted.Matched.Should().Be(JobsModule.MaxJobsPerChange, "a count stops at the limit of a change");
+        counted.More.Should().BeTrue();
         first.Retried.Should().Be(JobsModule.MaxJobsPerChange);
+        first.Matched.Should().Be(JobsModule.MaxJobsPerChange);
         first.More.Should().BeTrue();
         first.Next.Should().NotBeNull();
         stillFailed.Should().Be(1, "the oldest job is beyond the limit");
@@ -164,6 +171,34 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
         rest.More.Should().BeFalse();
         rest.Next.Should().BeNull();
         (await host.GetAsync(all[0])).State.Should().Be(JobState.Waiting);
+    }
+
+    [Fact]
+    public async Task Spec0082_FR032_ACountOnlyCall_CountsTheJobsTheChangeWouldLookAt_AndChangesNone() {
+        var host = await OperatorHostAsync();
+        var failed = await StoreAsync(host, 40, Plain, "failed", Outage, ended: Outage.AddMinutes(1));
+        await StoreAsync(host, 3, Plain, "succeeded", Outage, ended: Outage.AddMinutes(1));
+        var waiting = await StoreAsync(host, 2, Plain, "waiting", Outage, ended: null);
+        var filter = new JobFilter { Name = Plain };
+
+        var retry = await OkAsync(await CallAsync<RetryJobs, RetriedJobs>(host,
+            new RetryJobs { Filter = filter, CountOnly = true }));
+        var cancel = await OkAsync(await CallAsync<CancelJobs, CancelledJobs>(host,
+            new CancelJobs { Filter = filter, CountOnly = true }));
+        var empty = await CallAsync<RetryJobs, RetriedJobs>(host, new RetryJobs { Filter = new JobFilter(), CountOnly = true });
+
+        retry.Should().BeEquivalentTo(new RetriedJobs {
+            Retried = 0, NotRetryable = 0, NewerWaits = 0, NotFound = 0, Matched = 40, More = false
+        }, "a retry looks at the failed jobs, not at the succeeded or the waiting ones");
+        cancel.Should().BeEquivalentTo(new CancelledJobs {
+            Cancelled = 0, StopRequested = 0, AlreadyEnded = 0, NotFound = 0, Matched = 2, More = false
+        }, "a cancel looks at the waiting jobs");
+        empty.Error.Code.Should().Be(JobsErrors.EmptyFilter, "a count is refused for an empty filter as the change is");
+        foreach (var id in failed) (await host.GetAsync(id)).State.Should().Be(JobState.Failed);
+        foreach (var id in waiting) (await host.GetAsync(id)).State.Should().Be(JobState.Waiting);
+        _trail.Records.Single(static record => record.Action == JobsModule.RetryMany
+                                               && record.Outcome == AuditOutcome.Succeeded).Details
+            .Should().Contain("countOnly", "true").And.Contain("matched", "40").And.NotContainKey("retried");
     }
 
     [Fact]
@@ -332,7 +367,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
             new CancelJobs { Filter = new JobFilter { Queue = "mail" } }));
 
         cancelled.Should().BeEquivalentTo(new CancelledJobs {
-            Cancelled = 3, StopRequested = 0, AlreadyEnded = 0, NotFound = 0, More = false
+            Cancelled = 3, StopRequested = 0, AlreadyEnded = 0, NotFound = 0, Matched = 3, More = false
         });
         foreach (var id in mail) (await host.GetAsync(id)).State.Should().Be(JobState.Cancelled);
         foreach (var id in other) (await host.GetAsync(id)).State.Should().Be(JobState.Waiting);

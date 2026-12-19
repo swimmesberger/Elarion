@@ -47,6 +47,7 @@ export const rpcParamsSchemas = {
       endedBefore: z.string().nullish().optional(),
     }),
     after: z.string().nullish().optional(),
+    countOnly: z.boolean().optional(),
   }),
   "jobs.get": z.object({
     id: z.string().uuid(),
@@ -89,6 +90,7 @@ export const rpcParamsSchemas = {
       endedBefore: z.string().nullish().optional(),
     }),
     after: z.string().nullish().optional(),
+    countOnly: z.boolean().optional(),
   }),
   "jobs.schedules.list": z.unknown(),
   "jobs.schedules.pause": z.object({
@@ -195,6 +197,7 @@ export const rpcResultSchemas = {
     stopRequested: z.number().int(),
     alreadyEnded: z.number().int(),
     notFound: z.number().int(),
+    matched: z.number().int(),
     more: z.boolean(),
     next: z.string().nullish().optional(),
   }),
@@ -299,6 +302,7 @@ export const rpcResultSchemas = {
     notRetryable: z.number().int(),
     newerWaits: z.number().int(),
     notFound: z.number().int(),
+    matched: z.number().int(),
     more: z.boolean(),
     next: z.string().nullish().optional(),
   }),

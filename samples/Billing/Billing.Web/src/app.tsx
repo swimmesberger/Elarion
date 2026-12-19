@@ -10,6 +10,8 @@
 import {createRoute, createRouter} from "@tanstack/react-router"
 import {routes as help} from "@billing-sample/help"
 import {routes as timeTracking} from "@acme/time-tracking"
+// The Jobs module ships with Elarion.Jobs: its operator page, mounted like any packaged module.
+import {routes as jobs} from "@swimmesberger/elarion-jobs"
 import {routes as clients} from "@billing/clients"
 import {routes as invoicing} from "@billing/invoicing"
 import type {ModuleManifest} from "@swimmesberger/elarion-contributions"
@@ -27,7 +29,7 @@ const indexRoute = createRoute({
   component: HomePage,
 })
 
-const routeTree = rootRoute.addChildren([indexRoute, ...clients(rootRoute), ...invoicing(rootRoute), ...help(rootRoute), ...timeTracking(rootRoute)])
+const routeTree = rootRoute.addChildren([indexRoute, ...clients(rootRoute), ...invoicing(rootRoute), ...help(rootRoute), ...timeTracking(rootRoute), ...jobs(rootRoute)])
 
 export const router = createRouter({
   routeTree,

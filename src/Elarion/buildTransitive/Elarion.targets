@@ -36,8 +36,12 @@
        package's version. A host's build copies them into its web application and does not serve them
        (Elarion.AspNetCore's build file). In a host, which is no library, ElarionUiPackage items name the UI packages of
        its application modules, whose schemas the schema export writes; nothing is packed there. -->
+  <!-- The stamp of what the build took from dist/, which the pack check reads. Below obj/<configuration>/, not the target
+       framework's folder: the pack runs in the outer build of a project that names TargetFrameworks, which has none.
+       BaseIntermediateOutputPath, not IntermediateOutputPath: a project that imports this file in its own body
+       (Elarion.Jobs, inside the repository) evaluates it before the SDK sets the latter. -->
   <PropertyGroup>
-    <_ElarionUiPackageStamp>$(IntermediateOutputPath)elarion-ui-package.files</_ElarionUiPackageStamp>
+    <_ElarionUiPackageStamp>$(BaseIntermediateOutputPath)$(Configuration)$([System.IO.Path]::DirectorySeparatorChar)elarion-ui-package.files</_ElarionUiPackageStamp>
   </PropertyGroup>
 
   <!-- Writes a UI package's package.json in its published shape. An inline task compiles against .NET Standard, which has

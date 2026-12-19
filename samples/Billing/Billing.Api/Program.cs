@@ -40,13 +40,16 @@ builder.AddElarion(elarion => elarion
     // Who may call (ADR-0141): every handler requires a signed-in caller holding the permission named like its
     // operation (clients.create, invoices.list, …) unless it declares otherwise — the same check on the operation wire,
     // MCP and HTTP. Every permission is granted to the admin role; the people who only book time get the TimeTracking
-    // module's permission sets (ADR-0217), so a module version that changes what booking needs keeps them working.
+    // module's permission sets (ADR-0217), so a module version that changes what booking needs keeps them working. The
+    // Jobs module's operator page shows to the roles that hold its sets: support looks, the operator also changes.
     // elarion-grants.json, beside this file, lists what each role may do; a test rewrites it when that changes.
     .UseCurrentUser(user => user.UserIdClaimType = "sub")
     .UseAuthorization(grants => grants
         .GrantAll("admin")
         .Grant("employee", ElarionPermissionSets.TimeTracking.BookTime)
-        .Grant("lead", ElarionPermissionSets.TimeTracking.BookTime, ElarionPermissionSets.TimeTracking.PlanTasks)));
+        .Grant("lead", ElarionPermissionSets.TimeTracking.BookTime, ElarionPermissionSets.TimeTracking.PlanTasks)
+        .Grant("support", ElarionPermissionSets.Jobs.Read)
+        .Grant("operator", ElarionPermissionSets.Jobs.Operate)));
 
 // Infrastructure capability: the concrete email sender behind the module's port. (The account-standing
 // credit policy is a Core [ModuleContract] with a Core-internal [Service] impl — so it self-registers.)

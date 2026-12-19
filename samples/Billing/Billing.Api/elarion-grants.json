@@ -43,6 +43,27 @@
       "timeTracking.listEntries",
       "timeTracking.listTasks",
       "timeTracking.searchTargets"
+    ],
+    "operator": [
+      "jobs.cancel",
+      "jobs.cancelMany",
+      "jobs.get",
+      "jobs.list",
+      "jobs.queues.list",
+      "jobs.queues.pause",
+      "jobs.queues.resume",
+      "jobs.retry",
+      "jobs.retryMany",
+      "jobs.schedules.list",
+      "jobs.schedules.pause",
+      "jobs.schedules.resume",
+      "jobs.schedules.runNow"
+    ],
+    "support": [
+      "jobs.get",
+      "jobs.list",
+      "jobs.queues.list",
+      "jobs.schedules.list"
     ]
   }
 }

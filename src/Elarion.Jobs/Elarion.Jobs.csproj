@@ -1,4 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- The static web assets SDK packs the module's UI package into this NuGet package, as a Razor class library packs
+       its wwwroot (ADR-0215). -->
+  <Sdk Name="Microsoft.NET.Sdk.StaticWebAssets"/>
+
+  <!-- The module's UI package lives in web/ (ADR-0214): npm builds it, so the project leaves its files out. -->
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);web/**</DefaultItemExcludes>
+  </PropertyGroup>
 
   <PropertyGroup>
     <Description>Durable jobs for Elarion (ADR-0221): a command handler marked [Job] is enqueued in the caller's unit of work, runs once at a time per key on any node, is retried, survives a restart, and can be followed, cancelled and run again. The store is written once on the SQL session, with or without EF Core, on PostgreSQL and SQLite; its tables are a migration stream of their own, and its worker leases per process.</Description>
@@ -43,6 +51,14 @@
     <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
     <!-- The parsing of the command line, as the database commands read it: jobs status (spec 0082). -->
     <Compile Include="..\Shared\Commands\**\*.cs" LinkBase="Commands"/>
+  </ItemGroup>
+
+  <!-- The operator's page (spec 0082, FR-030): the module's UI package, built (web/dist), travels in this NuGet package, so
+       an application gets the operations and their page at one version, and its host copies the page into its web
+       application (ADR-0215). Build it before packing: npm run build at the repository root, or in web/. Inside the
+       repository a host references this project, so web/ stays a member of the npm workspace. -->
+  <ItemGroup>
+    <ElarionUiPackage Include="web/package.json"/>
   </ItemGroup>
 
   <ItemGroup>

@@ -1,0 +1,60 @@
+{
+  "name": "@swimmesberger/elarion-jobs",
+  "version": "0.1.0",
+  "description": "The UI package of Elarion's Jobs module: the operator's page over its operations (jobs with their filter, a job's detail, retry and cancel one at a time or by the filter, the queues and the schedules), its route factory, its manifest and its labels, on Elarion's UI packages. It travels in the Elarion.Jobs NuGet package.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "elarion": {
+    "module": "Jobs"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "npm run gen:rpc && tsc -p tsconfig.build.json",
+    "typecheck": "npm run gen:rpc && tsc --noEmit -p tsconfig.test.json",
+    "test": "npm run typecheck && vitest run",
+    "gen:rpc": "elarion-client-generator --schema rpc-schema.json --out src/generated --source-label \"Jobs module (rpc-schema.json)\""
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/swimmesberger/Elarion.git",
+    "directory": "src/Elarion.Jobs/web"
+  },
+  "peerDependencies": {
+    "@swimmesberger/elarion-contributions": ">=0.1.0",
+    "@swimmesberger/elarion-ui": ">=0.1.0",
+    "@swimmesberger/elarion-ui-headless": ">=0.1.0",
+    "@tanstack/react-query": ">=5",
+    "@tanstack/react-router": ">=1",
+    "lucide-react": ">=1",
+    "react": ">=19",
+    "zod": ">=4"
+  },
+  "devDependencies": {
+    "@swimmesberger/elarion-client-generator": "file:../../elarion-client-generator",
+    "@swimmesberger/elarion-contributions": "file:../../elarion-contributions",
+    "@swimmesberger/elarion-ui": "file:../../elarion-ui",
+    "@swimmesberger/elarion-ui-headless": "file:../../elarion-ui-headless",
+    "@tanstack/react-query": "^5.108.6",
+    "@tanstack/react-router": "^1.171.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "jsdom": "^29.1.1",
+    "lucide-react": "^1.88.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
+  }
+}

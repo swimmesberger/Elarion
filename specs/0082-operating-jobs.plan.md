@@ -150,6 +150,28 @@ Each of these has a reasonable alternative. The spec is written for the first on
 - **A missing state type is found at run time** (FR-041), with an error that names the job and the type. A build
   check would have to find every `SaveAsync<T>` call site; it is not built.
 
+## Decided while building pull request 6
+
+- **The page is the package `@swimmesberger/elarion-jobs` in `src/Elarion.Jobs/web`,** a member of the npm workspace,
+  packed into the NuGet package as static web assets and not published to npm (choice 10, ADR-0215). It follows the
+  packaged module of the Billing sample's suite and the module template.
+- **Packing `Elarion.Jobs` needs the UI package built first.** A build without `web/dist` works; the pack refuses a
+  package without code. CI and the publish workflow build the npm side before the solution.
+- **The count before a change to many is the change's own read** (FR-046): `countOnly` on `jobs.retryMany` and
+  `jobs.cancelMany` runs the read the change starts with, bounded by the 1,000 of one call, and changes nothing.
+  *Rejected:* a total on `jobs.list` (a count over a large table, and of jobs in states the change skips), an
+  operation `jobs.count` with a permission of its own, and counting through the list's pages. A count-only call is
+  audited like the change, since it is the same operation.
+- **Controls follow the client's knowledge of what the user may call** (FR-031), per operation. The routes are
+  guarded by the permission their page reads.
+- **A single cancel asks to confirm, a single retry does not.** A retry can be cancelled again; a cancelled run
+  cannot be continued.
+- **The page reads through the client's query cache and does not poll.** The live update (FR-033) invalidates those
+  queries; the two hooks for it are empty until the topic exists.
+- **The build's stamp of the UI package** moved below `obj/<configuration>/`, because a project that imports the
+  targets in its own body, as `Elarion.Jobs` does inside the repository, has no intermediate path yet at that point.
+- **Not seen in a browser.** The sample's API needs PostgreSQL. The page is covered by its component tests.
+
 ## Following: found before building pull request 5
 
 - **Client events know no tenant.** A topic reaches everyone with its permission, one user, or the subscribers of a
@@ -203,8 +225,6 @@ Pull requests 2 to 5 are independent of each other and need only the first. The 
 
 ## Not decided yet
 
-- Whether `jobs.list` answers a total count. A count over a large table is slow, and the page needs it only before a
-  change to many jobs (FR-032), where the changing operation's own filter can count up to its limit.
 - Whether the build should report a state type without generated JSON metadata. Today the first `SaveAsync` or
   `LoadAsync` of that type fails with an error that names the job and the type (FR-041).
 - Whether the module's name `Jobs` collides with a module of an application. `ELMOD019` reports two modules with one
