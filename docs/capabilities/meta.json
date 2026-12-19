@@ -16,6 +16,7 @@
     "jobs",
     "schedules-and-timers",
     "operating-jobs",
+    "workflows",
     "events",
     "coordination",
     "connections",

@@ -2,6 +2,7 @@
 
 ## 2026-12-19
 
+* **Update**: [Workflows](capabilities/workflows.mdx) published for spec 0083, and [Work that runs later](concepts/background-work.mdx) says when a workflow is the right choice and when a job that enqueues a job is enough
 * **Update**: [ADR-0241](decisions/0241-a-workflow-run-is-a-job-that-replays-its-recorded-steps.md) is accepted
 * **Creation**: [ADR-0241](decisions/0241-a-workflow-run-is-a-job-that-replays-its-recorded-steps.md), proposed: a workflow run is a job that replays its recorded steps, from the first workflows pull request (spec 0083)
 * **Update**: [ADR-0240](decisions/0240-a-client-event-topic-can-be-cut-per-tenant.md) is accepted and [spec 0085](../specs/0085-client-events-per-tenant.md) approved; neither is built yet

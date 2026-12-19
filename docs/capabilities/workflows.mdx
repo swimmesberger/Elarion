@@ -1,0 +1,252 @@
+---
+title: Workflows
+description: A process of several commands written as one method, that waits for people and deadlines, takes its steps back when it fails, and survives crashes and deployments, stored as a durable job.
+---
+
+A workflow is a process of several commands: back a stack up, wait for an approval, deploy, and restore the backup if
+the deployment fails. It is written as one C# method that sends handlers as named **steps**. Each run of it is a
+[durable job](/docs/capabilities/jobs) in the application's own database, so it is claimed, retried, kept per tenant
+and purged like any job, and nothing else has to run beside the application.
+
+A run records the answer of each step. When it goes on, after a wait, a crash or a deployment, the method runs again
+from its start and every recorded step answers from its record instead of running again. This is **replay**: the
+method reads like ordinary code with `if`, loops and variables, and the record is what makes it durable. The
+decision and its alternatives are in
+[ADR-0241](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0241-a-workflow-run-is-a-job-that-replays-its-recorded-steps.md).
+
+Whether a workflow is the right tool, or a job that enqueues a job is enough, is in the guide
+[Work that runs later](/docs/concepts/background-work#workflow-or-a-job-that-enqueues-a-job).
+
+## Setting it up
+
+Reference `Elarion.Workflows` and register it. It brings the [job store](/docs/capabilities/jobs) when the host has
+not registered it.
+
+```csharp
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
+builder.Services.AddElarionWorkflows(builder.Configuration);
+builder.Services.AddElarionMigrations();
+```
+
+A run's record lives in three tables of the migration stream `Elarion.Workflows`: the runs, their steps, and the
+signals sent to them. Under a [store per tenant](/docs/capabilities/tenant-stores) a run lives in its tenant's store,
+and starting, reading or signalling a run outside every tenant is refused by name.
+
+## Writing a workflow
+
+```csharp
+[Workflow("stacks.safeDeploy")]
+public sealed class SafeDeploy : IWorkflow<SafeDeploy.Input> {
+    public sealed record Input(Guid StackId, string Version);
+    public sealed record Approval(bool Granted, string By);
+
+    public static readonly Signal<Approval> Approved = new("approval");
+
+    public async ValueTask<Result> RunAsync(Input input, IWorkflowRun run) {
+        var backup = await run.StepAsync("backup", new BackUpStack.Command { StackId = input.StackId });
+        if (!backup.IsSuccess) return backup.Error;
+
+        var approval = await run.WaitAsync(Approved, timeout: TimeSpan.FromDays(3));
+        if (approval is not { Granted: true }) return AppError.BusinessRule("The deployment was not approved.");
+
+        // When the deployment fails, its undo restores the backup.
+        var deploy = await run.StepAsync("deploy", new DeployStack.Command { StackId = input.StackId, Version = input.Version },
+            undo: _ => new RestoreStack.Command { Archive = backup.Value.Archive });
+        return deploy.IsSuccess ? Result.Success() : deploy.Error;
+    }
+}
+```
+
+- **A step sends a command to its handler** and answers the handler's `Result`. It runs in the advance's transaction,
+  so its writes and its record commit together; a `[NoTransaction]` handler runs at least once.
+- **A step whose handler is a `[Job]` runs as that job,** with its queue, key, limits and retries. The run waits,
+  holding nothing, and goes on when the job ends. The job's id is the step's id, and `JobInfo.ParentId` names the run.
+- **A step is found by its name.** A name is used once per run; in a loop, build it from the loop's variable
+  (`$"charge:{item.Id}"`). Names start with a letter or digit, have at most 128 characters, and never start with `@`,
+  which marks the records of waits, delays and undos.
+- **An answer has at most 1 MB.** A larger result goes into [blob storage](/docs/capabilities/blob-storage), and the
+  step answers its reference.
+- **A workflow class has no constructor parameters.** It reaches the application only through its steps; a service
+  the process needs is a handler.
+
+## Starting a run
+
+```csharp
+var start = await workflows.StartAsync<SafeDeploy, SafeDeploy.Input>(
+    new SafeDeploy.Input(stackId, "2.4"), key: $"stack:{stackId}", ct);
+```
+
+- **The key names the run** among the runs of its workflow. Starting again while a run of the key is open answers that
+  run (`WorkflowStartOutcome.AlreadyRunning`), also on several nodes at once. A key holds no personal data.
+- **A start is written in the caller's unit of work.** A command that starts a run and rolls back starts nothing.
+- **`GetAsync(runId)` and `FindAsync<TWorkflow>(key)`** answer the run's state, its steps and its error.
+
+A run is `Running` while it works or waits, `Stalled` when its steps no longer fit the code, and ends `Succeeded`,
+`Failed` or `Cancelled`. `UndoIncomplete` says that an undo failed for good.
+
+## Waiting for a signal or a time
+
+```csharp
+var approval = await run.WaitAsync(SafeDeploy.Approved, timeout: TimeSpan.FromDays(3));   // null when it timed out
+await run.DelayAsync(TimeSpan.FromHours(1));
+await run.DelayUntilAsync(run.StartedAt.AddDays(1));
+```
+
+```csharp
+await workflows.SignalAsync(SafeDeploy.Approved, $"stack:{stackId}", new SafeDeploy.Approval(true, user), ct);
+```
+
+- **A waiting run holds nothing in memory.** The wait is a record with the time it gives up, and the run's job is due
+  then; a restart, or another node, goes on from the database alone.
+- **A signal is declared once,** as a `public static readonly Signal<T>` field of its workflow, and its value is a
+  class with JSON metadata.
+- **A signal sent before the run waits is kept** and answered by the next wait for it, first in, first out.
+- **A signal is written in the sender's unit of work** and wakes the run. A signal that races the end of an advance is
+  not lost. A signal to a key without a run answers `NoSuchRun`, to an ended run `Finished`; nothing is kept then.
+- **A timeout is required.** A replay waits for the instant recorded the first time, not for a new timeout.
+
+## Taking steps back and cancelling
+
+A step takes an `undo` that makes a command from its answer. When the method returns an error, the undos of the steps
+that succeeded and of the one that failed run as steps of their own, the last step's first, each once; the undo of a
+failed step gets no answer. An undo that fails for good stops the rest, and the run ends failed with
+`UndoIncomplete`, naming the undos that did not run.
+
+An exception from the method, or from a handler, is no error result: the advance is retried like a job's attempt, and
+no undo runs.
+
+```csharp
+await workflows.CancelAsync(runId, undo: true, ct);   // Cancelled, Undoing, StopRequested, AlreadyEnded or NotFound
+```
+
+A cancel ends a waiting run at once, also the job of a step it waits for. A running advance is asked to stop at its
+next step. With `undo: true`, the undos of the recorded steps run in an advance of their own and the run ends
+cancelled. An advance that reaches its own end before it sees the cancel keeps that end.
+
+## Deploying while runs are in flight
+
+A deployment changes the method that every open run replays. When the method asks for a step that has no record while
+a recorded step was not asked for, or a recorded answer no longer reads, the run becomes **stalled**: its reason names
+the steps, it holds nothing, counts no failure and runs no undo.
+
+| Change | Runs in flight |
+|---|---|
+| Change what a handler does | continue |
+| Add a step after everything a run has done | continue |
+| Add or rename a step before something a run has done | stall |
+| Remove a step that a run has done, with no new step after it | continue |
+| Change a step's answer so the stored one does not read | stall |
+| Rewrite the flow | new workflow name; keep the old class until its runs have ended |
+
+- **A stalled run goes on by itself** when a node starts whose build fits its record. A build is told apart by the
+  assemblies its steps can touch: the entry assembly, the workflows, every handler and its request and answer types.
+  A node of the old build in a rolling deploy leaves the run alone. A change only in a helper library none of those
+  types live in is not a new build.
+- **An operator can accept the change** (`workflows.runs.acceptChange`): the run goes on from its first record that no
+  longer fits, and the recorded steps after it run again.
+- **`workflows check` says so before the deployment.** It replays every open run of the database against the build,
+  writes nothing, sends no step, and exits with 1 when a run would stall or fail, or a run of a workflow the build no
+  longer knows is open:
+
+```bash
+dotnet run --project src/MyApp -- workflows check
+dotnet run --project src/MyApp -- workflows check --json
+```
+
+Under a store per tenant it checks every tenant, or one with `--tenant`.
+
+## What the build checks
+
+The method must ask for the same steps in the same order on every replay. The build refuses the usual causes:
+
+| Id | Refused |
+|---|---|
+| ELWF007 | reading the clock, a new `Guid`, an unseeded `Random` |
+| ELWF008 | awaiting something that is not the run: `Task.Delay`, a service, `Task.WhenAll` |
+| ELWF009, ELWF010, ELWF011 | a step name used twice, a constant name in a loop, a name the run refuses |
+| ELWF012 | a step, wait or delay inside `using`, `try … finally` or `lock` |
+| ELWF013 | a request of the project with no handler |
+
+Use `run.StartedAt` for the time, derive ids from the input or `run.RunId`, and send anything else as a step. What the
+build cannot see, a clock behind another class's method, is caught by the test host. Every id is in the
+[diagnostics reference](/docs/reference/diagnostics).
+
+## Schedules
+
+```csharp
+[Workflow("reports.weekly"), Schedule(Cron = "0 0 6 * * 1")]
+public sealed class WeeklyReport : IWorkflow<WeeklyReport.Input> {
+    public sealed record Input;
+    …
+}
+```
+
+`[Schedule]` on a workflow whose input needs no value starts a run by the rules of a
+[job's schedule](/docs/capabilities/schedules-and-timers), through a job named `{workflow}.schedule`, which is also the
+run's key: a fire while the last run is open starts nothing. `jobs.schedules.*` pause, resume and run it now. An input
+that needs a value is refused at build (ELWF014).
+
+## Operating runs
+
+With the [Jobs module](/docs/capabilities/operating-jobs) composed, its operations cover runs as well:
+
+| Operation | What it does |
+|---|---|
+| `workflows.runs.list` | the runs, newest first, by workflow, state (stalled included) and key |
+| `workflows.runs.get` | a run's steps in order, what it waits for and until when, its stall reason, from stored rows |
+| `workflows.runs.cancel` | cancels a run, with or without its undos |
+| `workflows.runs.retryFrom` | deletes the records from a step on and lets a failed, cancelled or open run go on |
+| `workflows.runs.acceptChange` | lets a stalled run go on from its first record that no longer fits |
+| `workflows.runs.signal` | sends a signal to a run, its value checked against the signal's type |
+
+Each has a permission of its own; the module's permission sets `jobs:read` (list, get) and `jobs:operate` (all six)
+hold them. The changing operations are recorded in the [audit trail](/docs/concepts/auditing) of a host that has one,
+without a signal's value. `retryFrom` and `acceptChange` refuse a run whose advance is running, and a step whose job
+has not ended.
+
+A page follows a run through the client event `workflows.changed`, per tenant, with the permission
+`workflows.runs:get`: it names the run, the step, its position and state, never the key, input, request or answer. A
+step's end is sent after its record commits.
+
+## Telemetry
+
+Each advance of a run is a span `workflow {name}`, the child of its job's attempt and so under the trace that started
+the run; its steps, waits, delays and undos are child spans. Runs, advances and steps are counted by workflow and
+outcome. Register `WorkflowTelemetry.ActivitySourceName` and `WorkflowTelemetry.MeterName`; the names are on
+[Telemetry](/docs/capabilities/telemetry).
+
+## Testing
+
+The test host advances runs as it runs jobs. `RunDueAsync()` runs every due job and advance until none is due, and
+replays each advance a second time without side effects: a method whose steps no longer fit its record fails the test
+and names the step. A test reads a run with `host.Workflows`.
+
+```csharp
+[Fact]
+public async Task AnApprovedDeployment_BacksUpThenDeploys() {
+    var start = await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IWorkflows>()
+        .StartAsync<SafeDeploy, SafeDeploy.Input>(new SafeDeploy.Input(stackId, "2.4"), $"stack:{stackId}", ct).AsTask());
+    await host.Jobs.RunDueAsync();                     // backup runs, the run waits
+
+    await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IWorkflows>()
+        .SignalAsync(SafeDeploy.Approved, $"stack:{stackId}", new SafeDeploy.Approval(true, "ops"), ct).AsTask());
+    await host.Jobs.RunDueAsync();                     // deploy runs
+
+    var run = await host.Workflows.GetAsync(start.RunId);
+    run!.State.Should().Be(WorkflowRunState.Succeeded);
+    run.Steps.Select(static s => s.Name).Should().Equal("backup", "@signal:approval#1", "deploy");
+}
+```
+
+A wait's timeout and a delay are due by the host's `TimeProvider`, so a test that moves that clock makes them due.
+
+## PostgreSQL and SQLite
+
+Workflows are built for PostgreSQL: a step's job wakes its run through a trigger in the statement that ends the job,
+and signals and cancels lock the run's job row. On SQLite, its single writer gives the same order without row locks.
+
+## What it is not
+
+- **Not parallel steps.** A run sends one step at a time; steps over a list in parallel may come later.
+- **Not a workflow across tenants,** and not schedules created while the application runs.
+- **Not a graph or a designer.** The flow is C#; an operator sees its record, not a diagram.

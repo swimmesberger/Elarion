@@ -26,6 +26,8 @@ it survives a crash, and how often it happens when several nodes run.
 - "Each process keeps something of its own up to date": a **node timer**.
 - "Do this now if you can; nothing breaks if it never happens": **after-commit work**, for example dropping a cache
   entry of this process.
+- "Do this, then wait for that, then do the next thing, and take it all back if it fails": a **workflow** (see
+  [Workflow or a job that enqueues a job](#workflow-or-a-job-that-enqueues-a-job)).
 
 **2. Must it happen even when the process dies?** Then it is a job, a schedule or an event. A node timer and
 after-commit work are lost with the process, which is right for what the process holds in memory and wrong for
@@ -92,6 +94,29 @@ public sealed class PurgeSessions(/* … */) : IHandler<PurgeSessions.Command> {
 [NodeTimer("5m")]               // every process holds its own copy, so every node reloads it
 public ValueTask ReloadPricesAsync(CancellationToken ct) { /* … */ }
 ```
+
+## Workflow or a job that enqueues a job
+
+A job's handler may enqueue the next job in its transaction, and a chain of two or three jobs is often all a process
+needs: each job is a step, each is retried, and the chain survives a crash. A [workflow](/docs/capabilities/workflows)
+is the same chain written as one method, with what the chain lacks:
+
+| The process needs | Job that enqueues a job | Workflow |
+|---|---|---|
+| Two or three steps in a fixed order, no waiting | enough | works, costs a record per step |
+| To wait for a person or a deadline, for days | a status column, a deadline job to cancel, a handler that checks both | `WaitAsync(signal, timeout)`, `DelayAsync` |
+| To take earlier steps back when a later one fails | a compensation chain that must know which steps succeeded | `undo:` on each step, run last first, once each |
+| To see where one run stands and send it on | rows of several jobs to read together | `workflows.runs.get`, `retryFrom` |
+| To read the flow in one place | spread over the handlers | one method |
+
+**Take a workflow** when the process waits, or must be taken back, or an operator must see one run as one thing.
+**Stay with jobs** when each step only enqueues the next and nothing waits between them: a workflow then adds a
+record per step and replay rules for nothing.
+
+The price of a workflow is its rules: the method must ask for the same steps on every replay, so it reads no clock,
+awaits nothing but its run, and a deployment that inserts a step before what open runs have done stalls them until a
+build fits or an operator accepts the change. The build checks the rules, and `workflows check` lists the runs a
+deployment would stall.
 
 ## Examples
 
