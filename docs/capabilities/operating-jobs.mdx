@@ -203,6 +203,39 @@ version that declares them, switch their module on, or list a renamed job's form
 
 The [command reference](/docs/reference/commands#jobs-status) lists the options and the document.
 
+## Following a job
+
+Every change of a job's state and every stored progress sends the
+[client event](/docs/capabilities/events/client-events) `jobs.changed`, after the change commits. A page that shows
+a job subscribes to it and reads again, or applies the change, without a reload.
+
+```ts
+{
+  id, name, queue, state, attempts,      // the job as it is now
+  progress: {percent, text, reportedAt}, // the latest stored progress, or null
+  endedAt,                               // once it ended
+  readAgain: false
+}
+```
+
+- **It is a hint, not a record.** The event carries no key, no last error, no command and no saved state; a page
+  that needs them reads the job with `jobs.get`. Like every client event it may be lost, so a page reads again when
+  its stream reconnects.
+- **It follows the rule of `jobs.get`.** The topic is [per tenant](/docs/capabilities/events/client-events#per-tenant-topics)
+  and needs the permission `jobs.get`: a subscriber in a tenant hears that tenant's jobs, a subscriber in no tenant
+  every job of the store it reads. Under a [store per tenant](/docs/capabilities/tenant-stores) a tenant's job is
+  told to that tenant only.
+- **Changes are merged.** Each node keeps the last change of each job for a quarter of a second and then sends it.
+  When more than 50 jobs of one tenant changed in that time, the node sends one event `{readAgain: true}` that names
+  no job in their place, so a busy queue costs a few events a second and not one per job. On several nodes each
+  event is one `pg_notify`, which is why the merging matters.
+- **The job never waits for it.** A change is handed to the node's sender and the enqueue, the claim and the end of
+  a job go on. An event that cannot be sent is logged at Debug and dropped.
+- **Not sent:** an enqueue that changed nothing (a job of the same key kept, replaced or merged), a cancel request on a
+  running job until the job ends, and the purge of old jobs.
+- A host that maps no client-event endpoint and adds no broadcaster across nodes keeps the events in the process,
+  where nobody receives them; its jobs run as before.
+
 ## The page
 
 `Elarion.Jobs` carries a page for an operator, as the module's
@@ -245,7 +278,9 @@ export const labels = createLabels({
   a change that would hold for the whole application while the user works in one tenant.
 - **Every text is a label** under `jobs.*`. The page has no brand, no layout of its own and one navigation item, which
   the shell places.
-- **The page does not poll.** It reads again after its own changes and on its refresh button.
+- **The page follows `jobs.changed`.** An open job shows a change of state and progress as it happens, and the list
+  reads again half a second after a change. Without the permission `jobs.get`, or in a host whose shell has no client
+  events, the page reads again after its own changes and on its refresh button. It never polls.
 
 A host grants the page to its roles with the module's permission sets:
 

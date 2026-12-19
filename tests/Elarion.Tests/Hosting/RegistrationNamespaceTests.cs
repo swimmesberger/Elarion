@@ -73,7 +73,8 @@ public sealed class RegistrationNamespaceTests {
     private static bool IsGeneratedModuleWiring(Type type) {
         return (type.Name.EndsWith("Registration", StringComparison.Ordinal) ||
                 type.Name.EndsWith("HandlerExtensions", StringComparison.Ordinal) ||
-                type.Name.EndsWith("PermissionCatalogExtensions", StringComparison.Ordinal))
+                type.Name.EndsWith("PermissionCatalogExtensions", StringComparison.Ordinal) ||
+                type.Name.EndsWith("ClientEventExtensions", StringComparison.Ordinal))
                && type.Assembly.GetExportedTypes().Any(candidate => candidate.Namespace == type.Namespace &&
                    candidate.IsDefined(typeof(Elarion.Abstractions.Modules.AppModuleAttribute), false));
     }

@@ -61,6 +61,9 @@ public static class JobsServiceCollectionExtensions {
         // hints (ISqlHints, PostgreSQL); the participant holds the jobs of a transaction until it commits.
         services.TryAddSingleton<JobHints>();
         services.TryAddScoped<JobsCommitted>();
+        // Spec 0082, FR-028: the client event of every change of a job, sent after its commit; off in a host without
+        // client events or without the Jobs module's topic (FR-045).
+        services.TryAddSingleton<JobChangeFeed>();
         services.TryAddScoped<IJobs, SqlJobs>();
         // jobs status describes a store's schedules as ISchedules lists them, from rows it read itself.
         services.TryAddScoped<SqlSchedules>();

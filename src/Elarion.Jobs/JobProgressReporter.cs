@@ -54,6 +54,13 @@ internal sealed class JobProgressReporter : IDisposable {
     /// <summary>How many writes were tried, for tests.</summary>
     internal int Writes => Volatile.Read(ref _writes);
 
+    /// <summary>The latest report, written or not, or <see langword="null"/> before the first.</summary>
+    public JobProgressValue? Latest {
+        get {
+            lock (_gate) return _latest;
+        }
+    }
+
     /// <summary>The latest report that was not written, or <see langword="null"/>.</summary>
     public JobProgressValue? Unwritten {
         get {

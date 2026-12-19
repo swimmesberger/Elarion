@@ -87,6 +87,10 @@ builder.Services.AddElarionClientEvents(events => events
     .AddTopic<InvoiceChanged>("invoicing.invoiceChanged", t => t.RequirePermission("invoices", Verbs.Read)));
 ```
 
+A generated registration names the module that owns its topics (`events.ForModule("Invoicing")`), so the module's
+exported schema and UI package carry exactly its topics, whatever they are called. A topic registered by hand without
+`ForModule` belongs to no module and appears only in the application's whole schema.
+
 Either way, nothing reaches the wire without a declaration — opt-in by enumeration. Publishing an
 unregistered type fails loud; subscribing an unknown topic reads as 404, and a denied topic is
 indistinguishable from a nonexistent one.

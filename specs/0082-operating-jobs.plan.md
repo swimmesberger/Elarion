@@ -150,6 +150,29 @@ Each of these has a reasonable alternative. The spec is written for the first on
 - **A missing state type is found at run time** (FR-041), with an error that names the job and the type. A build
   check would have to find every `SaveAsync<T>` call site; it is not built.
 
+## Decided while building pull request 5
+
+- **One contract, `JobChanged` on the topic `jobs.changed`, with a flag `readAgain`** for the event that names no job.
+  One subscription covers both. *Rejected:* a second topic, and a union the client would have to tell apart by shape.
+- **After commit through the participant that already sends the wake-up hints.** Inside a transaction a change waits
+  for the commit and is dropped by a rollback, or by a rollback to a savepoint taken before it. Worker paths publish
+  after their own commit. A takeover is told by the node whose sweep moves the job.
+- **The sink is per node:** a lock and a dictionary on the caller's path, a window of 250 ms on `TimeProvider` from the
+  first change, the last change per job, 50 jobs per audience before one `readAgain` event, at most 5,000 changes held.
+  It does not ask `IClientEventInterest`: interest is per node, and the subscribers may be on another.
+- **`Elarion.Jobs` references `Elarion.ClientEvents`,** because the generated topic registration calls it. That package
+  depends on Abstractions alone. Composing the module registers the in-process runtime, so FR-045 speaks of a host
+  without an endpoint and without a broadcaster across nodes, where an event goes nowhere and costs a dictionary write.
+- **Under a store per tenant** a tenant store's job is told to that tenant only: a caller in no tenant reads the tenant
+  catalog there, not the tenants' stores (FR-042). One store that the tenants share tells a tenant's job to the tenant
+  and to no tenant.
+- **A module's schema holds the topics of that module only,** by the owning module that the generator records. The
+  Billing sample's schema had no topic before, which also showed a fault in the TypeScript client generator's events
+  client under `exactOptionalPropertyTypes`, fixed with it.
+- **The page's list reads again 500 ms after the first event of a burst,** not after the last: a busy queue would
+  postpone a trailing wait indefinitely. An open job applies a change of progress without a read and reads again on
+  any other change of that job.
+
 ## Decided while building pull request 6
 
 - **The page is the package `@swimmesberger/elarion-jobs` in `src/Elarion.Jobs/web`,** a member of the npm workspace,
@@ -167,7 +190,7 @@ Each of these has a reasonable alternative. The spec is written for the first on
 - **A single cancel asks to confirm, a single retry does not.** A retry can be cancelled again; a cancelled run
   cannot be continued.
 - **The page reads through the client's query cache and does not poll.** The live update (FR-033) invalidates those
-  queries; the two hooks for it are empty until the topic exists.
+  queries (pull request 5).
 - **The build's stamp of the UI package** moved below `obj/<configuration>/`, because a project that imports the
   targets in its own body, as `Elarion.Jobs` does inside the repository, has no intermediate path yet at that point.
 - **Not seen in a browser.** The sample's API needs PostgreSQL. The page is covered by its component tests.

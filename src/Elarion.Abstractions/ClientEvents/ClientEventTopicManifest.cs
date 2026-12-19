@@ -12,11 +12,22 @@ public sealed record ClientEventTopicManifest {
     public required IReadOnlyList<ClientEventTopicManifestEntry> Topics { get; init; }
 }
 
-/// <summary>One declared client-event topic: its wire name and the contract type serialized as its payload.</summary>
+/// <summary>
+/// One declared client-event topic: its wire name, the contract type serialized as its payload, and the module that owns
+/// it.
+/// </summary>
 public sealed record ClientEventTopicManifestEntry {
     /// <summary>The topic name clients subscribe to (e.g. <c>"invoicing.invoiceChanged"</c>).</summary>
     public required string Name { get; init; }
 
     /// <summary>The <see cref="IClientEvent"/> contract type; the exporter reflects its JSON schema.</summary>
     public required Type EventType { get; init; }
+
+    /// <summary>
+    /// The name of the <c>[AppModule]</c> that owns the topic, as the generator registers it, or <see langword="null"/>
+    /// for a topic registered by hand. One module's schema holds that module's topics only; a topic without a module
+    /// appears only in the application's whole schema. The topic's name says nothing about its module:
+    /// <c>[ClientEvent]</c> may pin any name.
+    /// </summary>
+    public string? Module { get; init; }
 }

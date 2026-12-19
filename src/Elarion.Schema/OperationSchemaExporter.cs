@@ -687,7 +687,9 @@ public static class OperationSchemaExporter {
     /// <summary>
     /// Builds the <c>events</c> block — each declared client-event topic with its payload schema (ADR-0043),
     /// in deterministic ordinal topic order — or <see langword="null"/> when no topics were supplied, keeping
-    /// event-free schemas byte-identical.
+    /// event-free schemas byte-identical. One module's schema holds the topics that module owns
+    /// (<see cref="ClientEventTopicManifestEntry.Module"/>), whatever their names; a topic registered without a module
+    /// appears only in the whole schema.
     /// </summary>
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
     [RequiresDynamicCode(SchemaReflectionMessage)]
@@ -695,8 +697,14 @@ public static class OperationSchemaExporter {
         OperationSchemaExportOptions? exportOptions, JsonSerializerOptions options) {
         if (exportOptions?.ClientEventTopics is not { Topics.Count: > 0 } manifest) return null;
 
+        var topics = manifest.Topics
+            .Where(t => exportOptions.Module is not { } module || string.Equals(t.Module, module, StringComparison.Ordinal))
+            .OrderBy(static t => t.Name, StringComparer.Ordinal)
+            .ToList();
+        if (topics.Count == 0) return null;
+
         var events = new JsonObject();
-        foreach (var topic in manifest.Topics.OrderBy(static t => t.Name, StringComparer.Ordinal))
+        foreach (var topic in topics)
             events[topic.Name] = new JsonObject {
                 ["payload"] = BuildSchemaNode(
                     topic.EventType, options, SchemaDirection.Response, InjectReflectedResponseAnnotations)

@@ -294,6 +294,8 @@ public sealed class ClientEventRegistrationGenerator : IIncrementalGenerator {
             sb.AppendLine("    {");
             sb.AppendLine("        services.AddElarionClientEvents(events =>");
             sb.AppendLine("        {");
+            // The owning module travels with the topics: a pinned [ClientEvent] name need not start with it.
+            sb.AppendLine($"            events.ForModule({SymbolDisplay.FormatLiteral(moduleName, true)});");
 
             foreach (var (fqn, topic, clientEvent) in kvp.Value.OrderBy(static x => x.Topic, StringComparer.Ordinal)) {
                 var topicLiteral = SymbolDisplay.FormatLiteral(topic, true);

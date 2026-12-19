@@ -53,6 +53,7 @@ internal sealed class JobWorker : BackgroundService {
     private readonly ILogger<JobWorker> _logger;
     private readonly IStoreLoop? _storeLoop;
     private readonly ISqlHints? _hints;
+    private readonly JobChangeFeed? _changes;
     // Read when a statement failed, to tell SQLite's busy database from a failure (JobStatements.IsSqliteBusy).
     private readonly IConcurrencyFailureClassifier[] _classifiers;
     private readonly JobScheduleSet _schedules;
@@ -100,7 +101,8 @@ internal sealed class JobWorker : BackgroundService {
         IStoreLoop? storeLoop = null,
         IVariableSource? variables = null,
         ISqlHints? hints = null,
-        JobsOwnStoreTables? ownStoreTables = null) {
+        JobsOwnStoreTables? ownStoreTables = null,
+        JobChangeFeed? changes = null) {
         _scopes = scopes;
         _catalog = catalog;
         _options = options;
@@ -111,6 +113,7 @@ internal sealed class JobWorker : BackgroundService {
         _logger = logger;
         _storeLoop = storeLoop;
         _hints = hints;
+        _changes = changes is { IsActive: true } ? changes : null;
         _classifiers = classifiers as IConcurrencyFailureClassifier[] ?? [.. classifiers];
         _poll = Repeated(PollAsync, "The job claim");
         _purge = Repeated(PurgeAsync, "The job purge");
@@ -627,7 +630,7 @@ internal sealed class JobWorker : BackgroundService {
         await using var on = scopes.CreateAsyncScope();
         var provider = await JobStatements.ProviderOfAsync(on.ServiceProvider.GetRequiredService<ISqlSession>(), ct)
             .ConfigureAwait(false);
-        return _stores.GetOrAdd(key, new JobStoreWorker(key, scopes, provider, tables));
+        return _stores.GetOrAdd(key, new JobStoreWorker(key, scopes, provider, tables, _changes));
     }
 
     private async Task PollAsync(IServiceScopeFactory scopes, CancellationToken ct) {
@@ -969,6 +972,7 @@ internal sealed class JobWorker : BackgroundService {
         AppError? error;
         Exception? thrown = null;
         bool completedInTransaction;
+        DateTimeOffset? completedAt;
         var scope = run.Store.Scopes.CreateAsyncScope();
         await using (scope.ConfigureAwait(false)) {
             using var tenant = TenantLabel.Enter(scope.ServiceProvider, job.TenantId);
@@ -990,7 +994,7 @@ internal sealed class JobWorker : BackgroundService {
             // The completion, the progress and the state of the run (spec 0082), on the scope's session.
             using var store = new SqlJobRun(scope.ServiceProvider.GetRequiredService<ISqlSession>(), run.Store.Scopes,
                 run.Store.Provider, run.Store.Tables, job.Id, descriptor.Name, run.WorkerId, job.Attempt, _time, _json,
-                _logger);
+                _logger, run.Store.Changes, JobChange.Of(job, run.Store.Key));
             jobRun.Begin(command, job.Id, job.Attempt, store, job.PlannedFor, store);
             // A schedule's job in a tenant's store runs once per tenant already: the loop across tenants refuses inside it
             // (spec 0069, FR-023). The application's own store has the key of no tenant: a job there is not marked.
@@ -1016,9 +1020,11 @@ internal sealed class JobWorker : BackgroundService {
             finally {
                 // No report is written after the handler returned; the one held back goes with the end (FR-022).
                 run.Progress = store.CloseProgress();
+                run.LatestProgress = store.LatestProgress;
             }
 
             completedInTransaction = jobRun.CompletedInTransaction;
+            completedAt = store.CompletedAt;
         }
 
         if (_crashed) return null;
@@ -1027,6 +1033,8 @@ internal sealed class JobWorker : BackgroundService {
             if (completedInTransaction) {
                 // The handler's transaction marked the job done and committed: the end is counted here, once.
                 JobTelemetry.RecordWritten(descriptor.Name, job.Queue, JobStates.Succeeded, failedAttempt: false);
+                run.Store.Changes?.Changed(JobChange.Ended(job, JobStates.Succeeded, run.Store.Key,
+                    completedAt ?? _time.GetUtcNow(), descriptor.Name, run.LatestProgress));
                 return JobTelemetry.Succeeded;
             }
 
@@ -1069,8 +1077,9 @@ internal sealed class JobWorker : BackgroundService {
                 await using var tx = await database.BeginTransactionAsync(CancellationToken.None).ConfigureAwait(false);
                 if (_crashed) return null;
 
+                var now = _time.GetUtcNow();
                 var written = await JobRules.EndAsync(tx, run.Store.Provider, run.Store.Tables, run.Job, run.WorkerId, next,
-                        run.Descriptor, _json.Options, _time.GetUtcNow(), CancellationToken.None, run.Progress)
+                        run.Descriptor, _json.Options, now, CancellationToken.None, run.Progress)
                     .ConfigureAwait(false);
                 if (_crashed) return null;
 
@@ -1082,6 +1091,9 @@ internal sealed class JobWorker : BackgroundService {
                 }
 
                 JobTelemetry.RecordWritten(run.Descriptor.Name, run.Job.Queue, written, failedAttempt);
+                // Spec 0082, FR-028: ended, or waiting again after a failed attempt, once it committed.
+                run.Store.Changes?.Changed(JobChange.Ended(run.Job, written, run.Store.Key, now, run.Descriptor.Name,
+                    run.LatestProgress));
                 return JobTelemetry.AttemptOutcome(written, failedAttempt);
             }
             catch (Exception ex) when (ex is not DbException) {
@@ -1177,6 +1189,9 @@ internal sealed class JobRunState(JobRow job, JobStoreWorker store, JobDescripto
 
     /// <summary>The progress report the throttle held back when the handler returned, which the end writes (spec 0082).</summary>
     public JobProgressValue? Progress { get; set; }
+
+    /// <summary>The run's latest progress report, written or held back, for its client event (spec 0082).</summary>
+    public JobProgressValue? LatestProgress { get; set; }
 
     /// <summary>The attempt's outcome as the metrics name it, or <see langword="null"/> when no end committed.</summary>
     public string? Outcome { get; set; }

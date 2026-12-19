@@ -222,8 +222,8 @@ The payment provider announces an hour of maintenance.
   may hold personal data.
 - **FR-044**: When more jobs change within a documented time than a documented number, the module MAY send one
   event that names no job in their place, which tells a subscriber to read again.
-- **FR-045**: A host without client events MUST run its jobs as before, and a client event that cannot be sent MUST
-  NOT fail a job or an enqueue.
+- **FR-045**: A host that maps no client-event endpoint and adds no broadcaster across nodes MUST run its jobs as
+  before, and a client event that cannot be sent MUST NOT fail a job or an enqueue.
 
 ### The page
 

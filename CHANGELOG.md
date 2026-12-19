@@ -151,6 +151,16 @@ minor releases may include breaking changes.
   member names** (`"state": "Failed"`), also in an application's own answers that carry them; a number is still read.
   See
   [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs).
+- **Following a job: the client event `jobs.changed`** (`Elarion.Jobs`, `Elarion.Schema`,
+  `@swimmesberger/elarion-client-generator`, spec 0082). Every change of a job's state and every stored progress
+  sends a per-tenant client event after the change commits, with the job's id, name, queue, state, attempts, progress
+  and end time and never its key, last error, command or saved state. Each node merges the changes of a quarter of a
+  second and sends one `{readAgain: true}` in place of more than 50 jobs; the job never waits for it. The operator
+  page follows it. `Elarion.Jobs` now references `Elarion.ClientEvents`. A module's exported schema holds only the
+  client-event topics that module owns: the generated registration names it with the new
+  `ClientEventsBuilder.ForModule`, and the manifest entry carries it as `Module`; and the TypeScript client generator's events client compiles under
+  `exactOptionalPropertyTypes`. See
+  [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs#following-a-job).
 - **A page for operating jobs ships in `Elarion.Jobs`** (`Elarion.Jobs`, `Elarion`, spec 0082). The package carries
   the Jobs module's UI package, `@swimmesberger/elarion-jobs`, as static web assets: the jobs with the filter of
   `jobs.list`, a job with its stored command and saved state, changes to many jobs after a confirmation that shows

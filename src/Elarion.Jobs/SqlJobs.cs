@@ -102,6 +102,7 @@ internal sealed class SqlJobs(
         if (options.OnceKey is { } onceKey) {
             var once = await EnqueueOnceAsync(store, row, descriptor, command, onceKey, ct).ConfigureAwait(false);
             if (once.Outcome != EnqueueOutcome.AlreadyEnqueued) EnqueuedAfterCommit(store, row.Queue, row.DueOnUtc);
+            if (once.Outcome == EnqueueOutcome.Created) ChangedAfterCommit(store, JobChange.Of(row, store.Key));
             return once;
         }
 
@@ -111,6 +112,8 @@ internal sealed class SqlJobs(
             _ => await InsertAsync(store, row, ct).ConfigureAwait(false)
         };
         EnqueuedAfterCommit(store, row.Queue, row.DueOnUtc);
+        // Spec 0082, FR-028: a new job. A job that was kept, replaced or merged into waited and still waits.
+        if (enqueued.Outcome == EnqueueOutcome.Created) ChangedAfterCommit(store, JobChange.Of(row, store.Key));
         return enqueued;
     }
 
@@ -135,7 +138,7 @@ internal sealed class SqlJobs(
                 ct)
             .ConfigureAwait(false);
         if (cancelled == 1) {
-            if (JobTelemetry.Ended.Enabled) await CountCancelledAsync(store, id, ct).ConfigureAwait(false);
+            await CancelledAsync(store, id, ct).ConfigureAwait(false);
             return JobCancelOutcome.Cancelled;
         }
 
@@ -198,6 +201,7 @@ internal sealed class SqlJobs(
 
         // Due now, as a new job: the same wake-up.
         EnqueuedAfterCommit(store, row.Queue, now);
+        ChangedAfterCommit(store, JobChange.Of(row, store.Key) with { Name = waitsAs, State = JobStates.Waiting, EndedAt = null });
         return JobRetryOutcome.Waiting;
     }
 
@@ -291,16 +295,18 @@ internal sealed class SqlJobs(
         var now = time.GetUtcNow();
         await using var store = OpenForCaller();
         // The queue of each: a job waits in any queue its job declares (spec 0084).
-        var cancelled = await store.Session.QueryValuesAsync<string>(
+        var cancelled = await store.Session.QueryAsync<JobChangeRow>(
                 $"""
                  UPDATE {store.Tables.Jobs} SET state = {JobStates.Cancelled}, ended_on_utc = {now}
                  WHERE {WaitingOf(waiting.Descriptor, waiting.Key, tenant)}
-                 RETURNING queue
+                 RETURNING {JobChangeRow.Columns}
                  """,
                 ct)
             .ConfigureAwait(false);
         if (cancelled.Count > 0) {
-            if (JobTelemetry.Ended.Enabled) CountCancelled(store, waiting.Descriptor.Name, cancelled);
+            if (JobTelemetry.Ended.Enabled)
+                CountCancelled(store, waiting.Descriptor.Name, [.. cancelled.Select(static row => row.Queue)]);
+            foreach (var row in cancelled) ChangedAfterCommit(store, JobChange.Of(row, store.Key));
             return CancelWaitingOutcome.Cancelled;
         }
 
@@ -687,11 +693,21 @@ internal sealed class SqlJobs(
             });
     }
 
-    // FR-048: the end of a waiting job is counted once it committed: after the caller's commit, at once without a
-    // transaction, and not at all in a transaction whose commit the store cannot follow, such as a test scope's.
-    private async Task CountCancelledAsync(JobStoreCall store, Guid id, CancellationToken ct) {
+    // A waiting job was cancelled: its client event (spec 0082, FR-028) and its count (FR-048), both from one read of the
+    // row, made only when one of them is wanted.
+    private async Task CancelledAsync(JobStoreCall store, Guid id, CancellationToken ct) {
+        var changes = store.Services.GetService(typeof(JobChangeFeed)) is JobChangeFeed { IsActive: true };
+        if (!changes && !JobTelemetry.Ended.Enabled) return;
+
         if (await store.Tables.FindAsync(store.Session, id, ct).ConfigureAwait(false) is not { } row) return;
 
+        if (changes) ChangedAfterCommit(store, JobChange.Of(row, store.Key));
+        if (JobTelemetry.Ended.Enabled) CountCancelled(store, row);
+    }
+
+    // FR-048: the end of a waiting job is counted once it committed: after the caller's commit, at once without a
+    // transaction, and not at all in a transaction whose commit the store cannot follow, such as a test scope's.
+    private void CountCancelled(JobStoreCall store, JobRow row) {
         var name = JobTelemetry.NameOf(catalog, row.Name);
         var queue = row.Queue;
         if (store.Session.CurrentTransaction is null) {
@@ -722,6 +738,11 @@ internal sealed class SqlJobs(
         }
 
         wakeUp.Signal();
+    }
+
+    // Spec 0082, FR-028: the client event of a change, once the caller's transaction committed, or now outside one.
+    private static void ChangedAfterCommit(JobStoreCall store, JobChange change) {
+        JobChangeFeed.AfterCommit(store.Session, store.Services, change);
     }
 
     // Spec 0073, FR-010: an enqueue that took effect wakes this node's worker once it committed, and, when that worker

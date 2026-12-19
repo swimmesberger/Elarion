@@ -15,6 +15,10 @@ public sealed record ClientEventTopic {
     /// <summary>The client-event contract type serialized as the payload.</summary>
     public required Type EventType { get; init; }
 
+    /// <summary>The name of the <c>[AppModule]</c> that owns the topic (<see cref="ClientEventsBuilder.ForModule"/>),
+    /// or <see langword="null"/> for a topic registered by hand without one.</summary>
+    public string? Module { get; init; }
+
     /// <summary>Subscribe-time authorization requirements (always at least "authenticated"; see
     /// <see cref="ClientEventTopicOptions"/>). A denied or unknown topic is reported as not found so the
     /// topic's existence is never leaked.</summary>

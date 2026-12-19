@@ -9,6 +9,19 @@ namespace Elarion.ClientEvents;
 /// </summary>
 public sealed class ClientEventsBuilder {
     private readonly List<ClientEventTopic> _topics = [];
+    private string? _module;
+
+    /// <summary>
+    /// Names the <c>[AppModule]</c> that owns every topic of this call, whichever names they have: the operation schema
+    /// of that module holds them, and no other module's does. The generator calls it for the topics it registers; a
+    /// topic declared without it belongs to no module and appears only in the application's whole schema.
+    /// </summary>
+    /// <param name="module">The module's name, as <c>[AppModule]</c> gives it (e.g. <c>"Invoicing"</c>).</param>
+    public ClientEventsBuilder ForModule(string module) {
+        ArgumentException.ThrowIfNullOrEmpty(module);
+        _module = module;
+        return this;
+    }
 
     /// <summary>
     /// Declares <typeparamref name="TEvent"/> as the contract of topic <paramref name="name"/>
@@ -40,6 +53,6 @@ public sealed class ClientEventsBuilder {
     }
 
     internal IReadOnlyList<ClientEventTopic> Build() {
-        return _topics;
+        return _module is null ? _topics : [.. _topics.Select(topic => topic with { Module = _module })];
     }
 }

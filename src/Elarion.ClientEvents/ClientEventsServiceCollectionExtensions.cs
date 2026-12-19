@@ -42,7 +42,9 @@ public static class ClientEventsServiceCollectionExtensions {
             Topics = [
                 .. sp.GetRequiredService<ClientEventTopicCatalog>().Topics
                     .OrderBy(static t => t.Name, StringComparer.Ordinal)
-                    .Select(static t => new ClientEventTopicManifestEntry { Name = t.Name, EventType = t.EventType })
+                    .Select(static t => new ClientEventTopicManifestEntry {
+                        Name = t.Name, EventType = t.EventType, Module = t.Module
+                    })
             ]
         });
         services.TryAddSingleton<ClientEventSubscriptionLifecycle>();

@@ -4,7 +4,7 @@ import type {ReactNode} from "react"
 import {render} from "@testing-library/react"
 import {QueryClient, QueryClientProvider} from "@tanstack/react-query"
 import {resolveModuleLink} from "@swimmesberger/elarion-contributions"
-import {createLabels} from "@swimmesberger/elarion-ui-headless"
+import {createLabels, type ClientEventSource} from "@swimmesberger/elarion-ui-headless"
 import {createShell, ShellProvider, type ConfirmRequest, type ShellNotification} from "@swimmesberger/elarion-ui-headless/react"
 import {labels} from "../src/labels.js"
 import type {JobRow} from "../src/client.js"
@@ -92,6 +92,37 @@ export interface PageOptions {
   readonly confirm?: (request: ConfirmRequest) => boolean
   /** Labels the application replaces. */
   readonly messages?: Readonly<Record<string, string>>
+  /** The host's client events; none when omitted, as in a host without them. */
+  readonly events?: ClientEventSource
+}
+
+/** Client events the test sends: what the page subscribed to, an event of a topic, and a reconnect. */
+export function fakeEvents() {
+  const handlers = new Map<string, Set<(payload: unknown) => void>>()
+  const connected = new Set<() => void>()
+  const source: ClientEventSource = {
+    subscribe(topic, handler) {
+      const set = handlers.get(topic) ?? new Set()
+      handlers.set(topic, set)
+      set.add(handler)
+      return () => void set.delete(handler)
+    },
+    onConnected(handler) {
+      connected.add(handler)
+      return () => void connected.delete(handler)
+    },
+  }
+  return {
+    source,
+    /** How many handlers are subscribed to `topic` now. */
+    subscribers: (topic: string) => handlers.get(topic)?.size ?? 0,
+    emit: (topic: string, payload: unknown) => {
+      for (const handler of [...(handlers.get(topic) ?? [])]) handler(payload)
+    },
+    reconnect: () => {
+      for (const handler of [...connected]) handler()
+    },
+  }
 }
 
 /** Renders a page of the module as an application composes it, mounted at /jobs. */
@@ -109,6 +140,7 @@ export function renderPage(ui: ReactNode, options: PageOptions) {
       isFlagEnabled: () => true,
     },
     transport: {rpcUrl: "/rpc", fetch: options.fetch},
+    events: options.events,
     labels: createLabels({locale: "en-GB", timeZone: "UTC", messages: {...labels, ...options.messages}}),
     navigation: {
       Link: ({to, module, params, replace: _replace, children, ...rest}) => (

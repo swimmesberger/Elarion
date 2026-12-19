@@ -136,25 +136,28 @@ internal sealed class JobHints(JobWakeUp wakeUp, IOptionsMonitor<JobsOptions> op
 
 /// <summary>
 /// The jobs a scope's transaction enqueued, told to <see cref="JobHints"/> once it committed and forgotten when it rolled
-/// back, also back to a savepoint (spec 0073: a rollback wakes nobody). It follows the session's transaction as a
-/// participant, so it works for a handler's unit of work and for one a caller began alike.
+/// back, also back to a savepoint (spec 0073: a rollback wakes nobody). The changes of jobs the transaction made go to the
+/// <see cref="JobChangeFeed"/> the same way (spec 0082, FR-028): a change that rolled back is never published. It follows
+/// the session's transaction as a participant, so it works for a handler's unit of work and for one a caller began alike.
 /// </summary>
-internal sealed class JobsCommitted(JobHints hints) : ISqlSessionParticipant {
+internal sealed class JobsCommitted(JobHints hints, JobChangeFeed? changes = null) : ISqlSessionParticipant {
     private readonly List<(string Store, string Queue, DateTimeOffset Due)> _buffer = [];
+    private readonly List<JobChange> _changes = [];
 
-    // The buffer's length when each known savepoint was created, oldest first.
-    private readonly List<(string Name, int Mark)> _savepoints = [];
+    // The lengths of both buffers when each known savepoint was created, oldest first.
+    private readonly List<(string Name, int Mark, int ChangeMark)> _savepoints = [];
     private bool _enlisted;
 
     /// <summary>Holds a job until the transaction ends, enlisting in it first.</summary>
     public void Add(ISqlSessionEnlistment enlistment, string store, string queue, DateTimeOffset due) {
-        if (!_enlisted) {
-            _enlisted = true;
-            // Joined at once, inside the open transaction, which empties the buffer: the job is added after.
-            enlistment.Enlist(this);
-        }
-
+        Enlist(enlistment);
         _buffer.Add((store, queue, due));
+    }
+
+    /// <summary>Holds a change of a job until the transaction ends, enlisting in it first.</summary>
+    public void AddChange(ISqlSessionEnlistment enlistment, JobChange change) {
+        Enlist(enlistment);
+        _changes.Add(change);
     }
 
     /// <inheritdoc />
@@ -170,8 +173,10 @@ internal sealed class JobsCommitted(JobHints hints) : ISqlSessionParticipant {
     /// <inheritdoc />
     public ValueTask LeaveAsync(bool committed, CancellationToken cancellationToken) {
         var told = committed ? _buffer.ToArray() : [];
+        var changed = committed && changes is not null ? _changes.ToArray() : [];
         Discard();
         foreach (var (store, queue, due) in told) hints.Committed(store, queue, due);
+        foreach (var change in changed) changes!.Changed(change);
         return ValueTask.CompletedTask;
     }
 
@@ -180,12 +185,13 @@ internal sealed class JobsCommitted(JobHints hints) : ISqlSessionParticipant {
         var index = _savepoints.FindLastIndex(savepoint => string.Equals(savepoint.Name, name, StringComparison.Ordinal));
         switch (action) {
             case SqlSavepointAction.Created:
-                _savepoints.Add((name, _buffer.Count));
+                _savepoints.Add((name, _buffer.Count, _changes.Count));
                 break;
             case SqlSavepointAction.RolledBackTo:
                 // A savepoint created before this enlisted: everything held is after it.
-                var mark = index < 0 ? 0 : _savepoints[index].Mark;
+                var (mark, changeMark) = index < 0 ? (0, 0) : (_savepoints[index].Mark, _savepoints[index].ChangeMark);
                 if (mark < _buffer.Count) _buffer.RemoveRange(mark, _buffer.Count - mark);
+                if (changeMark < _changes.Count) _changes.RemoveRange(changeMark, _changes.Count - changeMark);
                 if (index >= 0) _savepoints.RemoveRange(index + 1, _savepoints.Count - index - 1);
                 break;
             case SqlSavepointAction.Released:
@@ -196,8 +202,17 @@ internal sealed class JobsCommitted(JobHints hints) : ISqlSessionParticipant {
         return ValueTask.CompletedTask;
     }
 
+    private void Enlist(ISqlSessionEnlistment enlistment) {
+        if (_enlisted) return;
+
+        _enlisted = true;
+        // Joined at once, inside the open transaction, which empties the buffers: the job is added after.
+        enlistment.Enlist(this);
+    }
+
     private void Discard() {
         _buffer.Clear();
+        _changes.Clear();
         _savepoints.Clear();
     }
 }

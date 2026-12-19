@@ -394,7 +394,10 @@ internal static class ScheduleStep {
         // Under a store per tenant the job is the tenant's, as one a caller of the tenant enqueued; on a host with one
         // database it runs in no tenant (FR-022, FR-024).
         var tenant = storeKey.Length == 0 ? null : storeKey;
+        // The jobs a schedule's step changed, kept only when the step's savepoint is kept (spec 0082, FR-028).
+        var changed = new List<JobChangeRow>();
         foreach (var schedule in schedules) {
+            changed.Clear();
             if (waits is not null) await waits.BeginAsync(ct).ConfigureAwait(false);
             else await tx.CurrentTransaction!.SaveAsync(Savepoint, ct).ConfigureAwait(false);
 
@@ -404,7 +407,8 @@ internal static class ScheduleStep {
                     .ConfigureAwait(false);
                 var decision = ScheduleDecision.Decide(schedule, rows, knows, now);
                 if (decision.Writes) {
-                    var written = await ApplyAsync(tx, tables, decision, tenant, json, now, ct).ConfigureAwait(false);
+                    var written = await ApplyAsync(tx, tables, decision, tenant, json, now, changed, ct)
+                        .ConfigureAwait(false);
                     if (written is { } row) {
                         result.Rows.Add(row);
                         if (decision.Change == ScheduleRowChange.Rename) result.Rows.Add(rows[decision.Former!] with {
@@ -440,6 +444,7 @@ internal static class ScheduleStep {
 
             if (waits is not null) await waits.EndAsync(ct).ConfigureAwait(false);
             else await tx.CurrentTransaction!.ReleaseAsync(Savepoint, ct).ConfigureAwait(false);
+            foreach (var row in changed) result.Changes.Add(JobChange.Of(row, storeKey));
         }
 
         if (waits is not null) await waits.RestoreAsync(ct).ConfigureAwait(false);
@@ -448,7 +453,7 @@ internal static class ScheduleStep {
 
     // The row as written, or null when another writer changed it first: the next claim decides again.
     private static async Task<ScheduleRead?> ApplyAsync(ISqlTransaction tx, JobTables tables, ScheduleDecision decision,
-        string? tenant, JsonSerializerOptions json, DateTimeOffset now, CancellationToken ct) {
+        string? tenant, JsonSerializerOptions json, DateTimeOffset now, List<JobChangeRow> changed, CancellationToken ct) {
         if (!await ScheduleRows.ChangeAsync(tx, tables, decision, ct).ConfigureAwait(false)) return null;
 
         var row = decision.Row;
@@ -472,14 +477,15 @@ internal static class ScheduleStep {
                 // Cancelled or started meanwhile: a run of its own then.
                 break;
             case ScheduleAction.Overtake:
-                await tx.ExecuteAsync(
+                changed.AddRange(await tx.QueryAsync<JobChangeRow>(
                         $"""
                          UPDATE {tables.Jobs}
                          SET state = {JobStates.Failed}, ended_on_utc = {now}, error = {Overtaken}
                          WHERE id = {row.LastJobId} AND state = {JobStates.Waiting}
+                         RETURNING {JobChangeRow.Columns}
                          """,
                         ct)
-                    .ConfigureAwait(false);
+                    .ConfigureAwait(false));
                 break;
             case ScheduleAction.Enqueue:
                 break;
@@ -492,6 +498,11 @@ internal static class ScheduleStep {
         var jobRow = SqlJobs.NewRow(job, command, json, now, now, null, tenant, decision.PlannedFor, row.Name);
         var enqueued = await SqlJobs.EnqueueInTransactionAsync(tx, tables, jobRow, job, command, json, ct)
             .ConfigureAwait(false);
+        if (enqueued.Outcome == EnqueueOutcome.Created)
+            changed.Add(new JobChangeRow {
+                Id = jobRow.Id, Name = jobRow.Name, Queue = jobRow.Queue, State = jobRow.State, Attempt = jobRow.Attempt,
+                TenantId = jobRow.TenantId
+            });
         // A rule kept, replaced or merged into a waiting job: that job now is the schedule's run.
         if (enqueued.Outcome != EnqueueOutcome.Created)
             await tx.ExecuteAsync(
@@ -520,6 +531,9 @@ internal sealed class ScheduleStepResult {
 
     /// <summary>The jobs the step enqueued.</summary>
     public List<Guid> Enqueued { get; } = [];
+
+    /// <summary>The changes of jobs the step made, for their client events once the claim committed (spec 0082).</summary>
+    public List<JobChange> Changes { get; } = [];
 
     /// <summary>How many schedules waited for another writer, for the next claim.</summary>
     public int Held { get; set; }
@@ -633,6 +647,7 @@ internal sealed class SqlSchedules(
 
         var now = time.GetUtcNow();
         EnqueuedJob? enqueued = null;
+        JobRow? created = null;
         await using var store = Open();
         await ChangeAsync(store, job, async (on, row) => {
             var command = job.Schedule!.CreateCommand();
@@ -640,6 +655,7 @@ internal sealed class SqlSchedules(
                 job.OwnStore ? null : StoreTenant(), null, row.Name);
             enqueued = await SqlJobs.EnqueueInTransactionAsync(on, store.Tables, jobRow, job, command, json.Options, ct)
                 .ConfigureAwait(false);
+            created = enqueued.Outcome == EnqueueOutcome.Created ? jobRow : null;
             if (enqueued.Outcome != EnqueueOutcome.Created)
                 await on.ExecuteAsync(
                         $"UPDATE {store.Tables.Jobs} SET schedule_name = {row.Name} WHERE id = {enqueued.Id}", ct)
@@ -654,6 +670,9 @@ internal sealed class SqlSchedules(
                 .ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
         SqlJobs.EnqueuedAfterCommit(store.Session, store.Services, store.Key, job.Queue, now);
+        // Spec 0082, FR-028: a new job; one the rule kept, replaced or merged into waited and still waits.
+        if (created is not null)
+            JobChangeFeed.AfterCommit(store.Session, store.Services, JobChange.Of(created, store.Key));
         return enqueued;
     }
 

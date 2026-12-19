@@ -479,6 +479,25 @@ export const rpcErrorDataSchemas = {
 
 export type RpcErrorDataSchemas = typeof rpcErrorDataSchemas
 
+export const rpcEventPayloadSchemas = {
+  "jobs.changed": z.object({
+    id: z.string().uuid().nullish().optional(),
+    name: z.string().nullish().optional(),
+    queue: z.string().nullish().optional(),
+    state: z.enum(["Waiting", "Running", "Succeeded", "Failed", "Interrupted", "Cancelled", "Superseded"]).nullish().optional(),
+    attempts: z.number().int().nullish().optional(),
+    progress: z.object({
+      percent: z.number().int().nullish().optional(),
+      text: z.string().nullish().optional(),
+      reportedAt: z.string(),
+    }).nullish().optional(),
+    endedAt: z.string().nullish().optional(),
+    readAgain: z.boolean(),
+  }),
+} as const
+
+export type RpcEventPayloadSchemas = typeof rpcEventPayloadSchemas
+
 /**
  * The limits each method's params declare — the schema's constraint keywords (`maxLength`, `maxItems`, `minimum`,
  * `pattern`, …), `notBlank` for a string the server refuses when blank, and an upload member's

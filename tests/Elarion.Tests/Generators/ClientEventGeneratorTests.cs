@@ -76,6 +76,11 @@ public sealed class ClientEventGeneratorTests {
                                   public sealed record RenamedContract : IClientEvent {
                                       public required Guid Id { get; init; }
                                   }
+
+                                  [ClientEvent("billing.invoiceChanged")]
+                                  public sealed record PinnedOutsideItsModule : IClientEvent {
+                                      public required Guid Id { get; init; }
+                                  }
                               }
                               """;
 
@@ -84,6 +89,9 @@ public sealed class ClientEventGeneratorTests {
         extensions.Should().Contain(
             "events.AddTopic<global::Sample.Invoicing.RenamedContract>(\"invoicing.legacyName\", static topic => topic");
         extensions.Should().Contain(".RequireRole(\"admin\"));");
+        // The owning module travels with its topics, also with one whose pinned name starts with another module's.
+        extensions.Should().Contain("events.ForModule(\"Invoicing\");");
+        extensions.Should().Contain("events.AddTopic<global::Sample.Invoicing.PinnedOutsideItsModule>(\"billing.invoiceChanged\");");
     }
 
     [Fact]

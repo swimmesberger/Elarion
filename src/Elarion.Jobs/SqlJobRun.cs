@@ -50,10 +50,15 @@ internal sealed class SqlJobRun : IJobCompletion, IJobRunStore, IDisposable {
     private readonly TimeProvider _time;
     private readonly IElarionJsonSerialization _json;
     private readonly JobProgressReporter _progress;
+    private readonly JobChangeFeed? _changes;
+    private readonly JobChange? _running;
 
+    // changes: where a written progress report is told (spec 0082, FR-028), null without client events; running: the
+    // running job as its client event tells it, which a report changes.
     public SqlJobRun(
         ISqlSession session, IServiceScopeFactory scopes, StoreProvider provider, JobTables tables, Guid jobId,
-        string jobName, Guid workerId, int attempt, TimeProvider time, IElarionJsonSerialization json, ILogger logger) {
+        string jobName, Guid workerId, int attempt, TimeProvider time, IElarionJsonSerialization json, ILogger logger,
+        JobChangeFeed? changes = null, JobChange? running = null) {
         _session = session;
         _scopes = scopes;
         _provider = provider;
@@ -64,17 +69,28 @@ internal sealed class SqlJobRun : IJobCompletion, IJobRunStore, IDisposable {
         _attempt = attempt;
         _time = time;
         _json = json;
+        _changes = changes;
+        _running = running;
         _progress = new JobProgressReporter(time, IJobContext.ProgressInterval, WriteProgressAsync, logger);
     }
 
     /// <summary>The run's throttle, for tests.</summary>
     internal JobProgressReporter Progress => _progress;
 
+    /// <summary>When the handler's transaction marked the job done, or <see langword="null"/>.</summary>
+    public DateTimeOffset? CompletedAt { get; private set; }
+
+    /// <summary>The run's latest progress report, written or held back, or <see langword="null"/>.</summary>
+    public JobProgressValue? LatestProgress => _progress.Latest;
+
     /// <inheritdoc />
     public async ValueTask<bool> CompleteAsync(CancellationToken ct) {
-        return await JobStatements.SucceedAsync(_session, _tables, _jobId, _workerId, _attempt, _time.GetUtcNow(), ct,
+        var now = _time.GetUtcNow();
+        var completed = await JobStatements.SucceedAsync(_session, _tables, _jobId, _workerId, _attempt, now, ct,
                 _progress.Unwritten)
             .ConfigureAwait(false);
+        if (completed) CompletedAt = now;
+        return completed;
     }
 
     /// <summary>Ends the run's reporting, and answers the report the end of the attempt writes.</summary>
@@ -150,14 +166,17 @@ internal sealed class SqlJobRun : IJobCompletion, IJobRunStore, IDisposable {
                  """)
             : new SqlStatement(
                 $"{_jobId} AND worker_id = {_workerId} AND attempt = {_attempt} AND state = {JobStates.Running}");
-        return await session.ExecuteAsync(
-                   $"""
-                    UPDATE {_tables.Jobs}
-                    SET progress_percent = {progress.Percent}, progress_text = {progress.Text},
-                        progress_on_utc = {progress.ReportedAt}
-                    WHERE id = {row}
-                    """,
-                   ct)
-               .ConfigureAwait(false) == 1;
+        var written = await session.ExecuteAsync(
+                $"""
+                 UPDATE {_tables.Jobs}
+                 SET progress_percent = {progress.Percent}, progress_text = {progress.Text},
+                     progress_on_utc = {progress.ReportedAt}
+                 WHERE id = {row}
+                 """,
+                ct)
+            .ConfigureAwait(false) == 1;
+        // Spec 0082, FR-028: the write committed on a connection of its own.
+        if (written && _running is not null) _changes?.Changed(_running with { Progress = progress });
+        return written;
     }
 }

@@ -28,7 +28,8 @@ namespace Elarion.Jobs;
 /// </para>
 /// </remarks>
 internal sealed class JobStoreWorker(
-    string key, IServiceScopeFactory scopes, StoreProvider provider, JobTables? tables = null) {
+    string key, IServiceScopeFactory scopes, StoreProvider provider, JobTables? tables = null,
+    JobChangeFeed? changes = null) {
     private long _lastRenewed = Stopwatch.GetTimestamp();
     private volatile bool _renewalFailed;
     private DateTimeOffset _lastUnknownCheck = DateTimeOffset.MinValue;
@@ -44,6 +45,9 @@ internal sealed class JobStoreWorker(
 
     /// <summary>The store's tables: the application's own store has names of its own (spec 0070).</summary>
     public JobTables Tables { get; } = tables ?? JobTables.Default;
+
+    /// <summary>Where the store's runs and claims tell the changes of jobs (spec 0082); <see langword="null"/> or off without client events.</summary>
+    public JobChangeFeed? Changes { get; } = changes is { IsActive: true } ? changes : null;
 
     /// <summary>The worker's id in this store; a new one after the worker was given up.</summary>
     public Guid WorkerId { get; private set; }
@@ -383,7 +387,8 @@ internal sealed class JobStoreWorker(
         unowned.RemoveAll(job => owned.Contains(job.Id));
         var unmovable = new List<(Guid JobId, string Name, Exception Error)>();
         // The ends the moves wrote, for the metrics once the claim committed; only while someone records them.
-        var written = JobTelemetry.Ended.Enabled ? new List<(JobRow Job, string State)>() : null;
+        // And for their client events (spec 0082, FR-028).
+        var written = JobTelemetry.Ended.Enabled || Changes is not null ? new List<(JobRow Job, string State)>() : null;
         var waits = Provider == StoreProvider.PostgreSql ? new MoveWaits(tx) : null;
         var unownedHeld = await MoveAsync(tx, unowned, catalog, now, random, json, unmovable, written, waits, ct)
             .ConfigureAwait(false);
@@ -420,9 +425,20 @@ internal sealed class JobStoreWorker(
         if (JobTelemetry.Started.Enabled || JobTelemetry.StartDelay.Enabled)
             foreach (var job in claimed)
                 JobTelemetry.RecordStarted(JobTelemetry.NameOf(catalog, job.Name), job.Queue, now - job.DueOnUtc);
-        if (written is not null)
+        if (written is not null && JobTelemetry.Ended.Enabled)
             foreach (var (job, state) in written)
                 JobTelemetry.RecordWritten(JobTelemetry.NameOf(catalog, job.Name), job.Queue, state, failedAttempt: false);
+        // Spec 0082, FR-028: the jobs this claim started, moved and enqueued, once it committed.
+        if (Changes is { } changes) {
+            foreach (var job in claimed) changes.Changed(JobChange.Of(job, Key));
+            foreach (var (job, state) in written!)
+                changes.Changed(JobChange.Ended(job, state, Key, now, catalog.TryGetByName(job.Name, out var descriptor)
+                    ? descriptor.Name
+                    : job.Name, null));
+            if (scheduled is not null)
+                foreach (var change in scheduled.Changes)
+                    changes.Changed(change);
+        }
         Renewed(workerId, stamp);
         lock (_registration)
             if (WorkerId == workerId)
