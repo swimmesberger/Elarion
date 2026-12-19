@@ -150,6 +150,24 @@ Each of these has a reasonable alternative. The spec is written for the first on
 - **A missing state type is found at run time** (FR-041), with an error that names the job and the type. A build
   check would have to find every `SaveAsync<T>` call site; it is not built.
 
+## Following: found before building pull request 5
+
+- **Client events know no tenant.** A topic reaches everyone with its permission, one user, or the subscribers of a
+  resource key. "Subscribers who may read the job" (FR-028) cannot be said with those, so following waits for
+  [spec 0085](0085-client-events-per-tenant.md) and
+  [ADR-0240](../docs/decisions/0240-a-client-event-topic-can-be-cut-per-tenant.md): a topic per tenant.
+- **The topic** is `jobs.changed`, per tenant, with the permission of `jobs.get`. A tenant's job is published for its
+  tenant and for no tenant, a job without a tenant for no tenant, which is the rule of `jobs.get`.
+- **The payload** is the job's id, name, queue, state, attempt, progress and end time (FR-029, FR-043).
+- **Every publish across nodes is a statement** (`pg_notify`), sent whether or not anyone listens, because no node
+  knows the subscribers of another. Publishing each change would add a round trip to every enqueue, start and end.
+  The module therefore publishes through a sink that never makes the caller wait, keeps the last change of each job
+  for a quarter of a second, and sends one event that names no job when more than fifty jobs of one audience changed
+  in that time (FR-044). Under load a node then sends a few events per second and audience; a single job on an idle
+  system is seen within a quarter of a second. *Rejected:* one event per change, and a batch of ids in one
+  notification, which changes the client-event contract.
+- **A host without client events** has no publisher registered, and the sink does nothing (FR-045).
+
 ## What it builds on
 
 - The store's indexes of waiting, running and ended jobs (plan 0068). Listing must page by key over them (SC-005);

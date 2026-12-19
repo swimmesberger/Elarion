@@ -215,6 +215,15 @@ The payment provider announces an hour of maintenance.
 - **FR-028**: A change of a job's state and a stored progress MUST send a client event that names the job, on every
   node on PostgreSQL, to subscribers who may read the job.
 - **FR-029**: The client event MUST NOT carry the stored command or the job's state value.
+- **FR-042**: The client event MUST be per tenant ([spec 0085](0085-client-events-per-tenant.md)): a subscriber in a
+  tenant receives the changes of that tenant's jobs only, and a subscriber in no tenant those of every job that
+  `jobs.get` would answer it.
+- **FR-043**: The client event MUST NOT carry the job's key or its last error, which the application writes and which
+  may hold personal data.
+- **FR-044**: When more jobs change within a documented time than a documented number, the module MAY send one
+  event that names no job in their place, which tells a subscriber to read again.
+- **FR-045**: A host without client events MUST run its jobs as before, and a client event that cannot be sent MUST
+  NOT fail a job or an enqueue.
 
 ### The page
 

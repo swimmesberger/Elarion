@@ -2,6 +2,8 @@
 
 ## 2026-12-19
 
+* **Update**: [ADR-0240](decisions/0240-a-client-event-topic-can-be-cut-per-tenant.md) is accepted and [spec 0085](../specs/0085-client-events-per-tenant.md) approved; neither is built yet
+* **Creation**: [ADR-0240](decisions/0240-a-client-event-topic-can-be-cut-per-tenant.md), proposed: a client event topic can be cut per tenant, because following a job (spec 0082, FR-028) must not tell one tenant about another's jobs and client events know no tenant; with [spec 0085](../specs/0085-client-events-per-tenant.md) as a draft
 * **Update**: [the design of durable work](durable-work.md) links spec 0084, the queue chosen at enqueue and a priority among queues, beside the operating slice; the spec is approved
 * **Update**: [Durable work](durable-work.md), section 8, gets a closing slice: examples that show when to use a job, a schedule, a node timer, a workflow and a durable object, as one story in the Billing sample, with the guide linking to the sample's code
 * **Decision**: accepted [ADR-0231](decisions/0231-a-durable-object-is-a-class-whose-calls-are-transactions.md) (durable objects, not built yet), [ADR-0239](decisions/0239-a-handler-can-be-audited-without-requiring-a-trail.md) (audit without a required trail) and, as the direction, [ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md): its point 10 still says what building it needs, a cheaper claim and the comparison like for like
