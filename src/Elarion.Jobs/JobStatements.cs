@@ -2,6 +2,8 @@ using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Coordination;
+using Elarion.Abstractions.Pipeline;
+using Elarion.Pipeline;
 using Elarion.Sql;
 using Elarion.Sql.Stores;
 
@@ -47,15 +49,37 @@ internal static class JobStatements {
         return ProviderOf(await session.GetConnectionAsync(ct).ConfigureAwait(false));
     }
 
-    /// <summary>Whether <paramref name="exception"/> is a unique violation: PostgreSQL's 23505, SQLite's constraint error.</summary>
+    /// <summary>
+    /// Whether <paramref name="exception"/> is a unique violation: PostgreSQL's 23505, SQLite's <c>UNIQUE constraint
+    /// failed</c>, which it reports for a unique index (<c>SQLITE_CONSTRAINT_UNIQUE</c>), a primary key
+    /// (<c>_PRIMARYKEY</c>) and a rowid (<c>_ROWID</c>) alike; never another constraint error.
+    /// </summary>
+    /// <remarks>
+    /// By SQLite's own text, as the SQL tier reads it (<see cref="SqlUniqueStatements"/>): Microsoft.Data.Sqlite keeps
+    /// SQLite's code in a property of its own exception type, which this package does not reference, and fills neither
+    /// <see cref="DbException.SqlState"/> nor <c>DbException.ErrorCode</c> with it (the latter is <c>E_FAIL</c>).
+    /// </remarks>
     public static bool IsUniqueViolation(Exception exception) {
         return exception is DbException { SqlState: "23505" }
-               || (exception is DbException { ErrorCode: 19 } sqlite && IsSqlite(sqlite));
+               || (exception is DbException sqlite && IsSqlite(sqlite)
+                   && sqlite.Message.Contains("UNIQUE constraint failed", StringComparison.Ordinal));
     }
 
-    /// <summary>Whether <paramref name="exception"/> is SQLite's busy or locked database, which no other writer gets past either.</summary>
-    public static bool IsSqliteBusy(Exception exception) {
-        return exception is DbException { ErrorCode: 5 or 6 } sqlite && IsSqlite(sqlite);
+    /// <summary>
+    /// Whether <paramref name="exception"/> is SQLite's busy or locked database, which no other writer gets past either:
+    /// <c>SQLITE_BUSY</c> or <c>SQLITE_LOCKED</c> with any extended code, as the SQLite package's
+    /// <see cref="IConcurrencyFailureClassifier"/> reads it from the driver's exception (lock not available).
+    /// </summary>
+    /// <remarks>
+    /// The classifier, registered with SQLite (<c>AddElarionSqlite</c>), reads the driver's own code; this package takes
+    /// no driver dependency. PostgreSQL's lock timeout, also a lock not available, is not meant: only a SQLite
+    /// exception is asked about.
+    /// </remarks>
+    /// <param name="exception">The exception a statement of the job store threw.</param>
+    /// <param name="classifiers">The application's concurrency failure classifiers.</param>
+    public static bool IsSqliteBusy(Exception exception, IConcurrencyFailureClassifier[] classifiers) {
+        return exception is DbException sqlite && IsSqlite(sqlite)
+               && UnitOfWorkFailureAnswers.Classify(exception, classifiers) == ConcurrencyFailureKind.LockNotAvailable;
     }
 
     /// <summary>Whether <paramref name="exception"/> is PostgreSQL's <c>lock_timeout</c> (55P03): a wait for a lock ran out.</summary>
@@ -69,7 +93,7 @@ internal static class JobStatements {
     /// </summary>
     public static bool IsMissingTableOrColumn(Exception exception) {
         return exception is DbException { SqlState: "42P01" or "42703" }
-               // By SQLite's own text: the driver's ErrorCode is not SQLite's code.
+               // By SQLite's own text, as IsUniqueViolation reads it: the driver's ErrorCode is not SQLite's code.
                || (exception is DbException sqlite && IsSqlite(sqlite)
                    && (sqlite.Message.Contains("no such table", StringComparison.Ordinal)
                        || sqlite.Message.Contains("no such column", StringComparison.Ordinal)));

@@ -1,4 +1,5 @@
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Resilience;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Substitution;
@@ -80,6 +81,7 @@ internal sealed class JobTestSupport(IServiceProvider services) : IJobTestSuppor
             services.GetRequiredService<IElarionJsonSerialization>(),
             services.GetService<ILogger<JobWorker>>() ?? NullLogger<JobWorker>.Instance,
             services.GetServices<ResiliencePolicyMetadataRegistration>(),
+            services.GetServices<IConcurrencyFailureClassifier>(),
             services.GetService<IStoreLoop>(),
             services.GetService<IVariableSource>(),
             ownStoreTables: services.GetService<JobsOwnStoreTables>());

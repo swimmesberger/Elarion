@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
 using Elarion.Sql.Stores;
 using Microsoft.Extensions.DependencyInjection;
@@ -202,8 +203,8 @@ internal sealed class JobStoreWorker(
         CancellationToken ct) {
         var workerId = WorkerId;
         var stamp = Stopwatch.GetTimestamp();
+        await using var scope = Scopes.CreateAsyncScope();
         try {
-            await using var scope = Scopes.CreateAsyncScope();
             var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
             var renewed = await session.ExecuteAsync(
                     $"""
@@ -219,7 +220,8 @@ internal sealed class JobStoreWorker(
             var cancels = await CancelRequestsAsync(session, workerId, ct).ConfigureAwait(false);
             return (workerId, true, cancels);
         }
-        catch (Exception ex) when (Provider == StoreProvider.Sqlite && JobStatements.IsSqliteBusy(ex)) {
+        catch (Exception ex) when (Provider == StoreProvider.Sqlite && JobStatements.IsSqliteBusy(ex,
+                                       scope.ServiceProvider.GetServices<IConcurrencyFailureClassifier>().ToArray())) {
             // Busy: another transaction holds the write lock, so no sweep can take the jobs either (FR-036).
             Renewed(workerId, stamp);
             throw;

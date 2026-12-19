@@ -4,6 +4,7 @@ using System.Diagnostics;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Resilience;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Substitution;
@@ -52,6 +53,8 @@ internal sealed class JobWorker : BackgroundService {
     private readonly ILogger<JobWorker> _logger;
     private readonly IStoreLoop? _storeLoop;
     private readonly ISqlHints? _hints;
+    // Read when a statement failed, to tell SQLite's busy database from a failure (JobStatements.IsSqliteBusy).
+    private readonly IConcurrencyFailureClassifier[] _classifiers;
     private readonly JobScheduleSet _schedules;
     private readonly HashSet<string> _knownSet;
     private readonly Func<string, bool> _knows;
@@ -92,6 +95,7 @@ internal sealed class JobWorker : BackgroundService {
         IElarionJsonSerialization json,
         ILogger<JobWorker> logger,
         IEnumerable<ResiliencePolicyMetadataRegistration> policies,
+        IEnumerable<IConcurrencyFailureClassifier> classifiers,
         IStoreLoop? storeLoop = null,
         IVariableSource? variables = null,
         ISqlHints? hints = null,
@@ -106,6 +110,7 @@ internal sealed class JobWorker : BackgroundService {
         _logger = logger;
         _storeLoop = storeLoop;
         _hints = hints;
+        _classifiers = classifiers as IConcurrencyFailureClassifier[] ?? [.. classifiers];
         _poll = PollAsync;
         _purge = PurgeAsync;
         _countWaiting = CountWaitingAsync;
@@ -312,7 +317,7 @@ internal sealed class JobWorker : BackgroundService {
             catch (OperationCanceledException) when (token.IsCancellationRequested) {
                 break;
             }
-            catch (Exception ex) when (JobStatements.IsSqliteBusy(ex)) {
+            catch (Exception ex) when (JobStatements.IsSqliteBusy(ex, _classifiers)) {
                 // A long transaction holds SQLite's write lock: the next poll tries again.
                 _logger.LogDebug(ex, "The job claim waited for a busy database.");
             }
@@ -382,7 +387,7 @@ internal sealed class JobWorker : BackgroundService {
                 await PollAsync(store.Scopes, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (_storeLoop is not null && !ct.IsCancellationRequested
-                                                               && !JobStatements.IsSqliteBusy(ex)) {
+                                                               && !JobStatements.IsSqliteBusy(ex, _classifiers)) {
                 // As the loop across stores reports a store's failure: the others go on.
                 LogStoreFailure(ex, "The job claim", store.Key);
             }
@@ -400,7 +405,7 @@ internal sealed class JobWorker : BackgroundService {
         try {
             await work(_storeLoop!.OwnStore, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested && !JobStatements.IsSqliteBusy(ex)) {
+        catch (Exception ex) when (!ct.IsCancellationRequested && !JobStatements.IsSqliteBusy(ex, _classifiers)) {
             // As the loop across stores reports a store's failure: the others went on.
             LogStoreFailure(ex, what, JobStores.OwnKey);
         }
@@ -786,7 +791,7 @@ internal sealed class JobWorker : BackgroundService {
         catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             // Stopping.
         }
-        catch (Exception ex) when (JobStatements.IsSqliteBusy(ex)) {
+        catch (Exception ex) when (JobStatements.IsSqliteBusy(ex, _classifiers)) {
             _logger.LogDebug(ex, "The job worker's lease renewal waited for a busy database.");
         }
         catch (Exception ex) {

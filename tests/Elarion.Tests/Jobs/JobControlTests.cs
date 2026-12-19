@@ -1,7 +1,9 @@
+using System.Data.Common;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Sql;
 using Elarion.Tests.Infrastructure;
 using Xunit;
 
@@ -138,6 +140,31 @@ public abstract class JobControlTests(IJobStoreFixture fixture) : JobStoreTestBa
         (await host.GetAsync(failed.Id)).State.Should().Be(JobState.Failed);
     }
 
+    [Fact]
+    public async Task Spec0068_FR042_ARetry_ThatAnEnqueueOfItsKeyOvertakes_IsRefusedAsNewerWaits() {
+        // The race the unique index of waiting jobs decides: the enqueue commits after the retry looked for a newer job
+        // and before its write, which then violates the index and must answer as the look would have.
+        var host = await RunningHostAsync();
+        var key = Tag();
+        var tag = Tag();
+        Script.On(tag, _ => Task.FromResult(Result.Failure(AppError.BusinessRule("No.", "test.no"))));
+        var failed = await host.EnqueueAsync(new KeepJob(tag, key));
+        await host.WaitForStateAsync(failed.Id, JobState.Failed);
+        await using var scope = host.CreateScope();
+        var connection = await scope.Session.GetConnectionAsync(Ct);
+        var overtaking = new OvertakingEnqueue(connection,
+            () => host.EnqueueAsync(new KeepJob(Tag(), key), new JobOptions { Delay = TimeSpan.FromHours(1) }));
+
+        JobRetryOutcome outcome;
+        using (SqlCommandListeners.Add(overtaking))
+            outcome = await scope.Get<IJobs>().RetryAsync(failed.Id, Ct);
+
+        overtaking.Enqueued.Should().NotBeNull("the enqueue ran between the retry's look and its write");
+        outcome.Should().Be(JobRetryOutcome.NewerWaits);
+        (await host.GetAsync(failed.Id)).State.Should().Be(JobState.Failed);
+        (await host.GetAsync(overtaking.Enqueued!.Id)).State.Should().Be(JobState.Waiting);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -247,6 +274,24 @@ public abstract class JobControlTests(IJobStoreFixture fixture) : JobStoreTestBa
         options.SucceededRetention.Should().Be(TimeSpan.FromDays(7));
         options.FailedRetention.Should().Be(TimeSpan.FromDays(90));
         options.ShutdownGrace.Should().Be(TimeSpan.FromSeconds(10));
+    }
+
+    // Enqueues once, on a connection of its own, just before the retry's write runs on the caller's connection: the
+    // statement that sets a job waiting again with its counts cleared.
+    private sealed class OvertakingEnqueue(DbConnection connection, Func<Task<EnqueuedJob>> enqueue) : ISqlCommandListener {
+        private int _fired;
+
+        public EnqueuedJob? Enqueued { get; private set; }
+
+        public void OnCommand(DbCommand command) {
+            if (!ReferenceEquals(command.Connection, connection)
+                || !command.CommandText.Contains("failures = 0, losses = 0", StringComparison.Ordinal)
+                || Interlocked.Exchange(ref _fired, 1) == 1)
+                return;
+
+            // Synchronously, as the listener is called: the retry's write must not start before the enqueue committed.
+            Enqueued = Task.Run(enqueue).GetAwaiter().GetResult();
+        }
     }
 }
 
