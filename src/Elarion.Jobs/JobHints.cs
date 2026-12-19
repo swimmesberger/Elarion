@@ -102,6 +102,19 @@ internal sealed class JobHints(JobWakeUp wakeUp, IOptionsMonitor<JobsOptions> op
         Interlocked.Increment(ref _sent);
     }
 
+    /// <summary>
+    /// The queue <paramref name="queue"/> of <paramref name="store"/> was resumed (spec 0082): its due jobs may start now.
+    /// Wakes this node's worker for the store, and the other nodes' always, where hints are on: a paused queue gathers due
+    /// jobs, more than one node may have room for. A lost hint costs a poll.
+    /// </summary>
+    public void Resumed(string store, string queue) {
+        wakeUp.SignalStore(store);
+        if (hints is null || !options.CurrentValue.WakeOtherNodes) return;
+
+        hints.Send(Channel, Name(store, queue));
+        Interlocked.Increment(ref _sent);
+    }
+
     /// <summary>The name of a hint: the store, then the queue.</summary>
     public static string Name(string store, string queue) {
         return store + "/" + queue;

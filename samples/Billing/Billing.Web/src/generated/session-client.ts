@@ -72,6 +72,11 @@ export const Permissions = {
     "retry": "jobs.retry",
     "retryMany": "jobs.retryMany",
   },
+  "jobs.queues": {
+    "list": "jobs.queues.list",
+    "pause": "jobs.queues.pause",
+    "resume": "jobs.queues.resume",
+  },
   "jobs.schedules": {
     "list": "jobs.schedules.list",
     "pause": "jobs.schedules.pause",
@@ -86,7 +91,7 @@ export const Permissions = {
     "searchTargets": "timeTracking.searchTargets",
   },
 } as const
-export type PermissionName = "clients.create" | "clients.get" | "clients.list" | "invoices.clientDunning" | "invoices.create" | "invoices.list" | "invoices.sendStatus" | "invoices.unbilledTime" | "invoicing.overdueReminderJob" | "invoicing.sendInvoiceEmail" | "jobs.cancel" | "jobs.cancelMany" | "jobs.get" | "jobs.list" | "jobs.retry" | "jobs.retryMany" | "jobs.schedules.list" | "jobs.schedules.pause" | "jobs.schedules.resume" | "jobs.schedules.runNow" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets"
+export type PermissionName = "clients.create" | "clients.get" | "clients.list" | "invoices.clientDunning" | "invoices.create" | "invoices.list" | "invoices.sendStatus" | "invoices.unbilledTime" | "invoicing.overdueReminderJob" | "invoicing.sendInvoiceEmail" | "jobs.cancel" | "jobs.cancelMany" | "jobs.get" | "jobs.list" | "jobs.queues.list" | "jobs.queues.pause" | "jobs.queues.resume" | "jobs.retry" | "jobs.retryMany" | "jobs.schedules.list" | "jobs.schedules.pause" | "jobs.schedules.resume" | "jobs.schedules.runNow" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets"
 
 /** No role vocabulary in the schema — any string is accepted. */
 export type RoleName = string

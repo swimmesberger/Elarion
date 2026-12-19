@@ -35,7 +35,8 @@ public interface ISchedules {
 
     /// <summary>
     /// Stops the schedule from enqueueing its job on every node until <see cref="ResumeAsync"/>, with a note that says why.
-    /// A run in progress goes on. Pausing a paused schedule replaces its note.
+    /// A run in progress goes on. Pausing a paused schedule replaces its note and keeps the time of its first pause, which
+    /// is when its runs stopped (<see cref="ScheduleInfo.PausedAt"/>).
     /// </summary>
     /// <param name="name">The job's name, its current or a former one.</param>
     /// <param name="note">Why the schedule is paused, shown with it; <see langword="null"/> for none.</param>

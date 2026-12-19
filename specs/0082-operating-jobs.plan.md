@@ -72,6 +72,31 @@ Each of these has a reasonable alternative. The spec is written for the first on
 - **The module's tenant rule is the one of `IJobs`:** the list and the changes by filter open the store and add the
   caller's label through the same two helpers `SqlJobs` uses.
 
+## Decided while building pull request 2
+
+- **A pause is a row of a table per store** (`elarion_job_queue_pauses`, in the catalog
+  `elarion_catalog_job_queue_pauses`; job stream version 5, catalog stream version 3). A resume deletes the row.
+- **A pause commits between two claims.** On PostgreSQL it takes the claim's lock before it writes, so once the call
+  answers no node starts a job of the queue; a claim under way starts what it had found. On SQLite the write lock
+  orders the two alike. *Rejected:* writing without the lock, which would let a claim that read before the commit start
+  jobs after the call answered.
+- **A resume wakes the nodes.** The calling node's worker is signalled, and with `WakeOtherNodes` a hint goes to the
+  others; a node without the hint starts the jobs at its next poll.
+- **A name no job of the build names is accepted,** so an operator can pause a queue before the deployment whose jobs
+  name it. *Rejected:* NotFound, which would make that impossible and would need the union of all nodes' builds.
+- **Pausing what is paused replaces the note and keeps the time of the first pause,** for queues and for schedules:
+  the time says since when the work has stood still. Schedules reset the time before this pull request.
+- **Tenants** (FR-036, FR-037). A pause is the store's. In a store that tenants share, a caller in a tenant is refused
+  for a queue's pause and resume and for a schedule's pause, resume and run-now, because both are the application's
+  there. Under a store per tenant each store has its own pauses, and there is no pause in every tenant at once. The
+  refusal has one code, `jobs.application_wide`, which names no tenant: an application without tenants must not meet
+  one in the public surface of the job store (spec 0070, FR-015), and the code is part of every host's schema.
+  *Rejected:* a pause per tenant and queue in a shared store, which the claim would have to join per row.
+- **What a pause does not do.** A job that fails meanwhile waits for its retry in the queue and uses up no attempt. A
+  schedule still enqueues into a paused queue, and its later times are covered by the run that waits. A waiting job of
+  a paused queue does not hold its key. The list's limits are the answering node's configuration.
+- **The test support's drain** skips paused queues, as a worker does.
+
 ## What it builds on
 
 - The store's indexes of waiting, running and ended jobs (plan 0068). Listing must page by key over them (SC-005);
@@ -85,9 +110,12 @@ Each of these has a reasonable alternative. The spec is written for the first on
 
 ## The claim must not get slower
 
-The claim is the store's ceiling (plan 0068, the load measurement). A queue's pause adds a read to it. The pauses are
-read with what the claim already reads, or kept per node and refreshed by the worker's poll, so that a claim sends no
-further round trip when no queue is paused. The load mode measures before and after.
+The claim is the store's ceiling (plan 0068, the load measurement). A queue's pause adds a read to it. The pause is
+read inside the statement that looks for a queue's due jobs (`NOT EXISTS` on the pause table's primary key), so a
+claim sends no further round trip, paused queue or not, and the answer is exact. A copy per node, refreshed by the
+poll, was the alternative and was not needed. The idle poll's read has the same condition; without it a paused queue
+with due jobs would turn every idle poll into a claim. The load mode has not measured before and after on PostgreSQL
+yet.
 
 ## Order: stacked pull requests
 

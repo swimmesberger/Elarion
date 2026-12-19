@@ -59,6 +59,11 @@
           "kind": "code",
           "version": "4",
           "name": "JobStateIndexMigration"
+        },
+        {
+          "kind": "code",
+          "version": "5",
+          "name": "JobQueuePausesMigration"
         }
       ]
     },
@@ -496,6 +501,40 @@
             "tenant_id",
             "name",
             "once_key"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_job_queue_pauses",
+      "stream": "Elarion.Jobs",
+      "columns": [
+        {
+          "name": "queue",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "paused_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "pause_note",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "queue"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_job_queue_pauses",
+          "columns": [
+            "queue"
           ],
           "primary": true
         }

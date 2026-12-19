@@ -10,7 +10,7 @@ namespace Elarion.Jobs.Operations;
 
 /// <summary>
 /// The Jobs module (spec 0082): the operations an operator, a script, a page and an agent's MCP client call to look at
-/// and operate the application's durable jobs and schedules. A host that references <c>Elarion.Jobs</c> and names a SQL
+/// and operate the application's durable jobs, queues and schedules. A host that references <c>Elarion.Jobs</c> and names a SQL
 /// database composes it; each operation requires the permission of its own name, which no role holds until the host
 /// grants it, alone or through the sets <c>jobs:read</c> and <c>jobs:operate</c>
 /// (<c>ElarionPermissionSets.Jobs.Read</c>, <c>ElarionPermissionSets.Jobs.Operate</c>).
@@ -19,13 +19,17 @@ namespace Elarion.Jobs.Operations;
 /// <para>
 /// The operations are on the operation wire, over connections and on MCP; never an agent's own tool. They see what
 /// <see cref="IJobs"/> and <see cref="ISchedules"/> see for the caller: in a tenant that tenant's jobs, in no tenant or the
-/// system scope every job of the store, which under a store per tenant is the tenant catalog's.
+/// system scope every job of the store, which under a store per tenant is the tenant catalog's. A queue's pause is the
+/// store's, as a schedule is; in a store that several tenants share only a caller in no tenant or the system scope pauses
+/// or resumes a queue, since it holds the jobs of every tenant, and pauses, resumes or runs a schedule, since its job runs
+/// in no tenant. The schedules stay readable in a tenant.
 /// </para>
 /// <para>
 /// A host switches the module off as one unit by naming it switchable (<c>[assembly: SwitchableModules("Jobs")]</c>) and
 /// setting <c>Modules:Jobs:Enabled</c> to <see langword="false"/>: the operations are gone, and jobs, schedules,
 /// <see cref="IJobs"/> and <see cref="ISchedules"/> work as before. In a host with an audit trail every operation that
-/// changes something is recorded with the caller, the operation and the job, the schedule or the filter it named; a
+/// changes something is recorded with the caller, the operation and the job, the queue, the schedule or the filter it
+/// named; a
 /// host without one is not refused for it.
 /// </para>
 /// </remarks>
@@ -38,15 +42,15 @@ namespace Elarion.Jobs.Operations;
 /// </example>
 [AppModule("Jobs")]
 [PermissionSet("read", "Look at jobs",
-    Description = "List the jobs and the schedules, and read one job with its stored command. Changes nothing.",
-    Permissions = [JobsModule.List, JobsModule.Get, JobsModule.ListSchedules])]
+    Description = "List the jobs, the queues and the schedules, and read one job with its stored command. Changes nothing.",
+    Permissions = [JobsModule.List, JobsModule.Get, JobsModule.ListQueues, JobsModule.ListSchedules])]
 [PermissionSet("operate", "Operate jobs",
-    Description = "Look at the jobs and the schedules, retry and cancel jobs one at a time or by a filter, and pause, "
-                  + "resume and run schedules.",
+    Description = "Look at the jobs, the queues and the schedules, retry and cancel jobs one at a time or by a filter, "
+                  + "pause and resume queues, and pause, resume and run schedules.",
     Permissions = [
         JobsModule.List, JobsModule.Get, JobsModule.Retry, JobsModule.Cancel, JobsModule.RetryMany,
-        JobsModule.CancelMany, JobsModule.ListSchedules, JobsModule.PauseSchedule, JobsModule.ResumeSchedule,
-        JobsModule.RunScheduleNow
+        JobsModule.CancelMany, JobsModule.ListQueues, JobsModule.PauseQueue, JobsModule.ResumeQueue,
+        JobsModule.ListSchedules, JobsModule.PauseSchedule, JobsModule.ResumeSchedule, JobsModule.RunScheduleNow
     ])]
 public static partial class JobsModule {
     /// <summary>
@@ -77,6 +81,15 @@ public static partial class JobsModule {
     /// <summary>The operation <c>jobs.cancelMany</c>, and its permission.</summary>
     public const string CancelMany = "jobs.cancelMany";
 
+    /// <summary>The operation <c>jobs.queues.list</c>, and its permission.</summary>
+    public const string ListQueues = "jobs.queues.list";
+
+    /// <summary>The operation <c>jobs.queues.pause</c>, and its permission.</summary>
+    public const string PauseQueue = "jobs.queues.pause";
+
+    /// <summary>The operation <c>jobs.queues.resume</c>, and its permission.</summary>
+    public const string ResumeQueue = "jobs.queues.resume";
+
     /// <summary>The operation <c>jobs.schedules.list</c>, and its permission.</summary>
     public const string ListSchedules = "jobs.schedules.list";
 
@@ -92,7 +105,7 @@ public static partial class JobsModule {
     /// <summary>The transports of the module's operations: the operation wire, connections and MCP; never an agent's tool.</summary>
     internal const HandlerTransports Transports = HandlerTransports.Rpc | HandlerTransports.Connection | HandlerTransports.Mcp;
 
-    // The longest schedule name the store keeps, and the longest pause note an operator may write.
+    // The longest schedule or queue name the store keeps, and the longest pause note an operator may write.
     internal const int MaxNameLength = 128;
     internal const int MaxNoteLength = 1_000;
 }
@@ -111,8 +124,16 @@ public static class JobsErrors {
     /// <summary>No composed job of the name has a schedule.</summary>
     public const string ScheduleNotFound = "jobs.schedule_not_found";
 
-    /// <summary>A schedule's name or a pause note that is empty or too long.</summary>
+    /// <summary>A schedule's or a queue's name that is empty or too long, or a pause note that is too long.</summary>
     public const string InvalidRequest = "jobs.invalid_request";
+
+    /// <summary>
+    /// A change that holds for the whole application, asked by a caller whose scope is narrower: a queue's pause and a
+    /// schedule are the store's, not one caller's. It happens only on a host whose tenants share one store, for a caller in
+    /// a tenant, who repeats the call in no tenant or in the system scope. Under a store per tenant each store has its own
+    /// pauses and schedules, and nothing is refused.
+    /// </summary>
+    public const string ApplicationWide = "jobs.application_wide";
 }
 
 /// <summary>

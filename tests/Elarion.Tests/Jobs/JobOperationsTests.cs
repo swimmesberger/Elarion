@@ -25,8 +25,8 @@ namespace Elarion.Tests.Jobs;
 /// and calls the operations through their pipelines, so the permission and the audit record are those of a host.
 /// </summary>
 public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTestBase(fixture) {
-    private const string Operator = "operator";
-    private const string Viewer = "viewer";
+    internal const string Operator = "operator";
+    internal const string Viewer = "viewer";
     private const string Plain = "test.plain";
     private const string Replace = "test.replace";
 
@@ -391,6 +391,49 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
             .Which.Details.Should().Contain("job", enqueued.Id.ToString());
     }
 
+    [Fact]
+    public async Task Spec0082_FR037_InAStoreTenantsShare_ATenantCannotPauseResumeOrRunASchedule_NoTenantAndTheSystemScopeCan() {
+        var (host, _) = await ScheduledHostAsync(tenants: true);
+        const string name = "test.scheduled";
+
+        var pause = await CallAsync<PauseSchedule, ScheduleInfo>(host, new PauseSchedule { Name = name, Note = "acme" },
+            tenant: "acme");
+        var resume = await CallAsync<ResumeSchedule, ScheduleInfo>(host, new ResumeSchedule { Name = name }, tenant: "acme");
+        var runNow = await CallAsync<RunScheduleNow, EnqueuedJob>(host, new RunScheduleNow { Name = name }, tenant: "acme");
+        var listedByAcme = await OkAsync(await CallAsync<ListSchedules, ScheduleList>(host, new ListSchedules(),
+            tenant: "acme"));
+        var runsAfterRefusal = await RunsAsync(host, name);
+
+        foreach (var error in new[] { pause.Error, resume.Error, runNow.Error }) {
+            error.Code.Should().Be(JobsErrors.ApplicationWide);
+            error.Kind.Should().Be(ErrorKind.Forbidden);
+        }
+
+        listedByAcme.Schedules.Single(static schedule => schedule.Name == name).PausedAt
+            .Should().BeNull("a tenant's caller changed nothing, and reads the schedules");
+        runsAfterRefusal.Should().Be(0);
+
+        var bySystem = await OkAsync(await CallAsync<PauseSchedule, ScheduleInfo>(host,
+            new PauseSchedule { Name = name, Note = "system" }, tenant: SystemCaller));
+        var byNoTenant = await OkAsync(await CallAsync<PauseSchedule, ScheduleInfo>(host,
+            new PauseSchedule { Name = name, Note = "no tenant" }));
+        var resumed = await OkAsync(await CallAsync<ResumeSchedule, ScheduleInfo>(host, new ResumeSchedule { Name = name },
+            tenant: SystemCaller));
+        var ranBySystem = await OkAsync(await CallAsync<RunScheduleNow, EnqueuedJob>(host,
+            new RunScheduleNow { Name = name }, tenant: SystemCaller));
+        var ranByNoTenant = await OkAsync(await CallAsync<RunScheduleNow, EnqueuedJob>(host,
+            new RunScheduleNow { Name = name }));
+
+        bySystem.PauseNote.Should().Be("system");
+        byNoTenant.PauseNote.Should().Be("no tenant");
+        resumed.PausedAt.Should().BeNull();
+        ranBySystem.Outcome.Should().Be(EnqueueOutcome.Created);
+        ranByNoTenant.Id.Should().NotBeEmpty();
+        (await RunsAsync(host, name)).Should().BePositive("the system scope and a caller in no tenant run the schedule");
+        _trail.Records.Where(static record => record.Action == JobsModule.PauseSchedule)
+            .Should().Contain(static record => record.Outcome == AuditOutcome.Denied);
+    }
+
     // The module as one unit (FR-004)
 
     [Fact]
@@ -438,10 +481,10 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
         services.AddSingleton(trail);
     }
 
-    private async Task<(JobTestHost Host, FakeTimeProvider Clock)> ScheduledHostAsync() {
+    private async Task<(JobTestHost Host, FakeTimeProvider Clock)> ScheduledHostAsync(bool tenants = false) {
         // A time the store keeps whole, at the start of an hour.
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 6, 1, 10, 0, 0, TimeSpan.Zero));
-        var host = await OperatorHostAsync(configure: services => {
+        var host = await OperatorHostAsync(tenants, configure: services => {
             services.AddSingleton<TimeProvider>(clock);
             ScheduleStoreTests.AddScheduled<ScheduledJob>(services, "test.scheduled", Hourly<ScheduledJob>());
             ScheduleStoreTests.AddScheduled<OtherScheduledJob>(services, "test.other-scheduled", Hourly<OtherScheduledJob>());
@@ -468,13 +511,17 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
 
     /// <summary>
     /// Calls an operation through its pipeline as a caller of <paramref name="role"/>, inside <paramref name="tenant"/>
-    /// when one is given.
+    /// when one is given, or in the system scope for <see cref="JobStoreTestBase.SystemCaller"/>.
     /// </summary>
     private static async Task<Result<TResponse>> CallAsync<TRequest, TResponse>(JobTestHost host, TRequest request,
         string role = Operator, string? tenant = null) {
         await using var scope = host.CreateScope();
         scope.Get<TestCaller>().Role = role;
-        using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
+        using var entered = tenant switch {
+            null => null,
+            SystemCaller => scope.Get<ITenantContext>().SystemScope(),
+            _ => scope.Get<ITenantContext>().Scope(tenant)
+        };
         return await scope.Get<IHandler<TRequest, Result<TResponse>>>().HandleAsync(request, Ct);
     }
 
@@ -527,7 +574,7 @@ public abstract class JobOperationsTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     /// <summary>The caller of one call: a signed-in user of the role the test names.</summary>
-    private sealed class TestCaller(Elarion.Abstractions.Authorization.IPermissionGrants grants) {
+    internal sealed class TestCaller(Elarion.Abstractions.Authorization.IPermissionGrants grants) {
         public string Role { get; set; } = Operator;
 
         public ICurrentUser User => new FakeCurrentUser {

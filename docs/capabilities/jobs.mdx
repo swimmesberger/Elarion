@@ -401,6 +401,13 @@ nodes, so a few slow jobs in a queue of their own do not hold up the others:
 The worker reads the limits at every claim, so a changed limit applies without a restart. The
 [configuration reference](/docs/reference/configuration#durable-jobs) lists every setting.
 
+A node that should run none of a queue's jobs sets the queue's `PerNode` to `0`. It still enqueues into the queue, and
+the other nodes run the jobs. This is how a few nodes take a heavy kind of work, such as OCR, while the others serve
+requests.
+
+An operator can [pause a queue](/docs/capabilities/operating-jobs#pausing-a-queue): no node starts a job of it until it
+is resumed, while enqueues are still accepted.
+
 A node that should only enqueue sets `Elarion:Jobs:RunWorker` to `false`. It still enqueues, follows, cancels and
 retries jobs.
 

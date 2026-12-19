@@ -2,10 +2,12 @@ using System.Collections.Concurrent;
 using System.Reflection;
 using System.Text.Json.Serialization.Metadata;
 using AwesomeAssertions;
+using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Generators;
 using Elarion.Hosting;
 using Elarion.Jobs;
+using Elarion.Jobs.Operations;
 using Elarion.Migrations;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -145,6 +147,32 @@ public sealed class JobCompositionTests {
         message.Should().StartWith("The host cannot start:").And.Contain(WithoutTheStore);
         message.Split(Environment.NewLine).Count(static line => line.Contains("job store", StringComparison.Ordinal))
             .Should().Be(1, "one sentence for the module, not one per operation");
+    }
+
+    [Fact]
+    public void Spec0082_FR001_EveryOperationTheModuleRegisters_RecordsThatItUsesTheJobStore() {
+        var builder = Builder(Environments.Development);
+        Compose(builder, static elarion => elarion.UseInMemory(), static elarion => {
+            ComposeJobsModule(elarion);
+            JobsPackageDefaults.Register(elarion);
+        });
+        var handlers = builder.Services
+            .Where(static descriptor => !descriptor.IsKeyedService
+                                        && descriptor.ServiceType.Namespace == typeof(JobsModule).Namespace
+                                        && descriptor.ServiceType.GetInterfaces().Any(static type =>
+                                            type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IHandler<,>)))
+            .Select(static descriptor => descriptor.ServiceType.Name)
+            .Distinct()
+            .ToList();
+
+        var uses = builder.Services
+            .Where(static descriptor => descriptor.ServiceType == typeof(Elarion.Abstractions.Hosting.ElarionCapabilityUse))
+            .Select(static descriptor => (Elarion.Abstractions.Hosting.ElarionCapabilityUse)descriptor.ImplementationInstance!)
+            .Where(static use => use.Module == "Jobs" && use.Capability == Elarion.Abstractions.Hosting.ElarionCapability.Jobs)
+            .ToList();
+
+        handlers.Should().Contain([nameof(ListQueuesHandler), nameof(PauseQueueHandler), nameof(ResumeQueueHandler)]);
+        uses.Select(static use => use.Handler).Should().BeEquivalentTo(handlers, "one use of the job store per operation");
     }
 
     [Fact]

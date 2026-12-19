@@ -107,6 +107,17 @@ internal static class JobStores {
         return Open(services, session, database, ReadsOwnStore(services));
     }
 
+    /// <summary>
+    /// Whether a change the Jobs module's operations make in the scope of <paramref name="services"/> would reach the jobs
+    /// of other tenants (spec 0082, FR-036 and FR-037): the caller is in a tenant, and the host keeps one store for every tenant. A
+    /// queue's pause and a schedule are the store's there, not the tenant's: a queue holds the jobs of every tenant, and a
+    /// schedule's job runs in no tenant. The operations that pause, resume or run them refuse such a caller; under a store
+    /// per tenant a tenant's store has its own, and nothing is refused.
+    /// </summary>
+    public static bool CrossesTenants(IServiceProvider services) {
+        return services.GetService(typeof(IStoreLoop)) is null && TenantLabel.Read(services) is not null;
+    }
+
     /// <summary>Whether the scope of <paramref name="services"/> works on the application's own store when it reads jobs.</summary>
     public static bool ReadsOwnStore(IServiceProvider services) {
         return services.GetService(typeof(IStoreLoop)) is not null && TenantLabel.Read(services) is null;

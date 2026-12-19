@@ -1,11 +1,12 @@
 ---
 title: Operating jobs
-description: The Jobs module gives a host operations to list, retry and cancel durable jobs, one at a time or by a filter, and to pause, resume and run schedules, each behind a permission the host grants.
+description: The Jobs module gives a host operations to list, retry and cancel durable jobs, one at a time or by a filter, to pause and resume queues, and to pause, resume and run schedules, each behind a permission the host grants.
 icon: Wrench
 ---
 
-A host that runs [durable jobs](/docs/capabilities/jobs) composes the **Jobs module**: operations for the jobs and
-the [schedules](/docs/capabilities/schedules-and-timers) of the application. A page, a script and an agent call the
+A host that runs [durable jobs](/docs/capabilities/jobs) composes the **Jobs module**: operations for the jobs, the
+[queues](/docs/capabilities/jobs#queues-and-limits) and the [schedules](/docs/capabilities/schedules-and-timers) of the
+application. A page, a script and an agent call the
 same operations, so an application writes no handler of its own to see what failed last night or to run it again.
 
 Nobody may call them until the host grants a permission:
@@ -26,13 +27,16 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
 | `jobs.cancel` | Cancels a waiting job, or asks a running one to stop. | |
 | `jobs.retryMany` | Retries every job that matches a filter. | |
 | `jobs.cancelMany` | Cancels every job that matches a filter. | |
+| `jobs.queues.list` | Lists the queues with their waiting and running jobs, their limits and their pause. | yes |
+| `jobs.queues.pause` | Stops every node from starting a job of a queue, with a note. | |
+| `jobs.queues.resume` | Lets the jobs of a paused queue start again. | |
 | `jobs.schedules.list` | Lists the schedules with their next time, last job and pause. | yes |
 | `jobs.schedules.pause` | Stops new runs of a schedule on every node, with a note. | |
 | `jobs.schedules.resume` | Lets a paused schedule run again. | |
 | `jobs.schedules.runNow` | Enqueues a schedule's job now, without changing the schedule. | |
 
 - **Permissions:** each operation requires the permission of its own name, such as `jobs.retryMany`. The set `Read`
-  holds the three that change nothing, `Operate` holds all ten. A role that the host grants every permission
+  holds the four that change nothing, `Operate` holds all thirteen. A role that the host grants every permission
   (`GrantAll`) holds these too.
 - **Where they are offered:** on the operation wire and over connections. They become
   [MCP tools](/docs/capabilities/transports/mcp#choosing-the-tools) when the host's tool selection names the module `Jobs`, as for every
@@ -97,17 +101,63 @@ failed: `jobs.retryMany` with the name `invoices.sendEmail`, the state `Failed` 
 - **Each job commits on its own.** A call that is cut off has changed the jobs it reached, and the next call changes
   the rest.
 
+## Pausing a queue
+
+The payment provider announces an hour of maintenance. Every job that calls it would fail and use up its attempts, so
+the operator pauses the queue those jobs wait in and resumes it afterwards:
+
+```json
+{ "name": "payments", "note": "provider maintenance until 14:00" }
+```
+
+- **`jobs.queues.pause`** stops every node from starting a job of the queue. Once the call answers, no node starts
+  one. The pause is stored, so it holds across restarts and deployments.
+- **What goes on:** a job that runs is not stopped, and an enqueue into the queue is accepted. A
+  [schedule](/docs/capabilities/schedules-and-timers) still enqueues its job, which then waits; its later times are
+  covered by that one waiting run.
+- **A job that fails meanwhile** waits for its retry in the queue and uses up no attempt while it waits.
+- **`jobs.queues.resume`** lets the due jobs start at once on the node that answers. On PostgreSQL the other nodes are
+  [woken](/docs/capabilities/jobs#waking-other-nodes) too; otherwise they start the jobs at their next poll.
+- **Pausing a paused queue** replaces the note and keeps the time of the first pause, which says since when the work
+  has stood still. A schedule's pause does the same.
+- **A name no job names is accepted,** so a queue can be paused before the deployment whose jobs name it.
+- **A paused queue is not a fault:** the worker's warning about overdue jobs leaves its jobs out.
+
+`jobs.queues.list` answers every queue that a job of the application names, that a stored job waits or runs in, or
+that is paused:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | The queue's name. |
+| `waiting`, `running` | The jobs that wait in it, due or not, and the jobs that run now on any node. |
+| `oldestOverdueAt` | The due time of the oldest waiting job whose due time has passed; empty when none is due. It says how long the queue's work has waited for a place. |
+| `perNode`, `acrossNodes` | The [limits](/docs/capabilities/jobs#queues-and-limits) as the answering node is configured; empty for none. |
+| `pausedAt`, `pauseNote` | Since when the queue is paused and why; empty when it is not paused. |
+
+A queue's limits stay configuration. No operation changes them.
+
 ## Tenants
 
 The operations see what [`IJobs`](/docs/capabilities/jobs#following-cancelling-and-retrying) sees for the caller.
 
-- **In a tenant:** that tenant's jobs and schedules. A job of another tenant is not listed, and its id answers as one
-  that does not exist.
+- **In a tenant:** that tenant's jobs. A job of another tenant is not listed, and its id answers as one that does not
+  exist. The counts of `jobs.queues.list` are that tenant's jobs.
 - **In no tenant or in the system scope:** every job of the store. Under a
   [store per tenant](/docs/capabilities/tenant-stores) that store is the tenant catalog, which keeps the
   [jobs across tenants](/docs/capabilities/jobs#jobs-across-tenants).
 
-No operation lists the jobs of all tenants' stores at once.
+A pause is the store's, for a queue and for a schedule alike, so who may change one depends on how the host keeps its
+tenants:
+
+| Host | A caller in a tenant | A caller in no tenant or the system scope |
+| --- | --- | --- |
+| One store that the tenants share | Is refused: a queue holds the jobs of every tenant, and a schedule's job runs in no tenant. Listing is allowed. | Pauses, resumes and runs for the application. |
+| A store per tenant | Changes the queues and schedules of its own store. | Changes those of the tenant catalog. |
+
+The refusal is a `Forbidden` error with the code `jobs.application_wide`: the change would hold for the whole
+application, and the caller's scope is narrower.
+
+No operation lists the jobs of all tenants' stores at once, and none pauses a queue in every tenant's store at once.
 
 ## Audit trail
 

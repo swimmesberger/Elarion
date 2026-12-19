@@ -304,3 +304,57 @@ internal sealed class JobStateIndexMigration : ICodeMigration {
             "CREATE INDEX IF NOT EXISTS ix_elarion_jobs_state ON elarion_jobs (state, id);", cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 5 of the job stream (spec 0082): <c>elarion_job_queue_pauses</c>, a row per paused queue with the time it was
+/// paused and the operator's note.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A row means the queue is paused: the claim takes no job of it (<c>NOT EXISTS</c> on the primary key, inside the
+/// claim's own statement, so a claim sends no statement more), and a resume deletes the row. The table is small, empty on
+/// almost every host, and read only by its primary key. The queue is not a reference to anything: a queue exists where a
+/// job names it, and an operator may pause one that only a later build's jobs name.
+/// </para>
+/// <para>
+/// Under a store per tenant every tenant's store has its own table, and the application's own store its
+/// <c>elarion_catalog_job_queue_pauses</c> (<see cref="Catalog.JobsCatalogQueuePausesMigration"/>).
+/// </para>
+/// </remarks>
+internal sealed class JobQueuePausesMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "5";
+
+    /// <inheritdoc />
+    public string Description => "Create the queue pause table";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(Sql(context, "elarion_job_queue_pauses"), cancellationToken);
+    }
+
+    /// <summary>The table <paramref name="table"/> on the database of <paramref name="context"/>.</summary>
+    internal static string Sql(MigrationStepContext context, string table) {
+        return StoreDatabase.PostgreSqlOrSqlite(context.Connection, JobsMigrations.StoreName) switch {
+            StoreProvider.PostgreSql =>
+                $"""
+                 CREATE TABLE IF NOT EXISTS {table} (
+                     queue character varying(128) NOT NULL,
+                     paused_on_utc timestamp with time zone NOT NULL,
+                     pause_note text,
+                     CONSTRAINT pk_{table} PRIMARY KEY (queue)
+                 );
+                 """,
+            _ =>
+                $"""
+                 CREATE TABLE IF NOT EXISTS "{table}" (
+                     "queue" TEXT NOT NULL,
+                     "paused_on_utc" TEXT NOT NULL,
+                     "pause_note" TEXT NULL,
+                     CONSTRAINT "pk_{table}" PRIMARY KEY ("queue")
+                 );
+                 """
+        };
+    }
+}

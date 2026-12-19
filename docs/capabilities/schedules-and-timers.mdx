@@ -92,7 +92,8 @@ EnqueuedJob? run = await schedules.RunNowAsync("invoices.flagOverdue", ct);
 - **`ListAsync` and `GetAsync`** answer each schedule with its definition, its next time, the time it is handled up
   to, its last job and its pause. A schedule is named by its job.
 - **`PauseAsync`** stops new runs on every node until `ResumeAsync`, and leaves a run in progress alone. A pause
-  survives restarts and deployments, and a renamed job keeps it while the former name is declared as an alias.
+  survives restarts and deployments, and a renamed job keeps it while the former name is declared as an alias. Pausing
+  a paused schedule replaces the note and keeps the time of the first pause.
 - **`ResumeAsync`** does not catch up what was missed meanwhile, and neither does switching `Enabled` on again.
 - **`RunNowAsync`** enqueues the job without changing the schedule.
 

@@ -37,18 +37,25 @@ public sealed record PauseSchedule : ICommand {
 
 /// <summary>
 /// Stops a schedule from enqueueing its job on every node until <c>jobs.schedules.resume</c>, with a note: what
-/// <see cref="ISchedules.PauseAsync"/> does. Answers the schedule as it is now.
+/// <see cref="ISchedules.PauseAsync"/> does. Pausing a paused schedule replaces its note and keeps the time of its first
+/// pause. Answers the schedule as it is now.
 /// </summary>
+/// <remarks>
+/// On a host with one database a schedule's job runs in no tenant: the schedule is the application's, not a tenant's, so
+/// a caller in a tenant is refused there (<see cref="JobsErrors.ApplicationWide"/>), and pauses it in no tenant or
+/// in the system scope. Under a store per tenant a tenant pauses the schedule of its own store.
+/// </remarks>
 [Handler(JobsModule.PauseSchedule, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Pauses a schedule on every node, with a note that says why, until it is resumed. A run in progress goes on.")]
 [ProducesError(JobsErrors.ScheduleNotFound, ErrorKind.NotFound)]
 [ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
-internal sealed class PauseScheduleHandler(ISchedules schedules, IAuditScope audit)
+[ProducesError(JobsErrors.ApplicationWide, ErrorKind.Forbidden)]
+internal sealed class PauseScheduleHandler(ISchedules schedules, IAuditScope audit, IServiceProvider services)
     : IHandler<PauseSchedule, Result<ScheduleInfo>> {
     /// <inheritdoc />
     public async ValueTask<Result<ScheduleInfo>> HandleAsync(PauseSchedule command, CancellationToken ct) {
-        if (Schedule.Refuse(command.Name) is { } refused) return refused;
+        if (Schedule.Refuse(command.Name, services) is { } refused) return refused;
         if (command.Note is { Length: > JobsModule.MaxNoteLength })
             return AppError.Validation($"A pause note has at most {JobsModule.MaxNoteLength} characters.",
                 JobsErrors.InvalidRequest);
@@ -71,18 +78,20 @@ public sealed record ResumeSchedule : ICommand {
 
 /// <summary>
 /// Lets a paused schedule enqueue its job again from its next time on: what <see cref="ISchedules.ResumeAsync"/> does.
-/// Answers the schedule as it is now.
+/// Answers the schedule as it is now. The same rule of tenants as <c>jobs.schedules.pause</c>: on a host with one
+/// database a caller in a tenant is refused (<see cref="JobsErrors.ApplicationWide"/>).
 /// </summary>
 [Handler(JobsModule.ResumeSchedule, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Resumes a paused schedule from its next time on; the times that passed during the pause are not caught up.")]
 [ProducesError(JobsErrors.ScheduleNotFound, ErrorKind.NotFound)]
 [ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
-internal sealed class ResumeScheduleHandler(ISchedules schedules, IAuditScope audit)
+[ProducesError(JobsErrors.ApplicationWide, ErrorKind.Forbidden)]
+internal sealed class ResumeScheduleHandler(ISchedules schedules, IAuditScope audit, IServiceProvider services)
     : IHandler<ResumeSchedule, Result<ScheduleInfo>> {
     /// <inheritdoc />
     public async ValueTask<Result<ScheduleInfo>> HandleAsync(ResumeSchedule command, CancellationToken ct) {
-        if (Schedule.Refuse(command.Name) is { } refused) return refused;
+        if (Schedule.Refuse(command.Name, services) is { } refused) return refused;
 
         audit.SetResourceId(command.Name);
         if (!await schedules.ResumeAsync(command.Name, ct).ConfigureAwait(false))
@@ -101,18 +110,21 @@ public sealed record RunScheduleNow : ICommand {
 
 /// <summary>
 /// Enqueues a schedule's job now, paused or not, and leaves the schedule's times as they are: what
-/// <see cref="ISchedules.RunNowAsync"/> does. Answers the enqueue's job and outcome.
+/// <see cref="ISchedules.RunNowAsync"/> does. Answers the enqueue's job and outcome. The same rule of tenants as
+/// <c>jobs.schedules.pause</c>: on a host with one database the job runs in no tenant, so a caller in a tenant is refused
+/// (<see cref="JobsErrors.ApplicationWide"/>).
 /// </summary>
 [Handler(JobsModule.RunScheduleNow, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Enqueues a schedule's job now, paused or not, without changing the schedule's times.")]
 [ProducesError(JobsErrors.ScheduleNotFound, ErrorKind.NotFound)]
 [ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
-internal sealed class RunScheduleNowHandler(ISchedules schedules, IAuditScope audit)
+[ProducesError(JobsErrors.ApplicationWide, ErrorKind.Forbidden)]
+internal sealed class RunScheduleNowHandler(ISchedules schedules, IAuditScope audit, IServiceProvider services)
     : IHandler<RunScheduleNow, Result<EnqueuedJob>> {
     /// <inheritdoc />
     public async ValueTask<Result<EnqueuedJob>> HandleAsync(RunScheduleNow command, CancellationToken ct) {
-        if (Schedule.Refuse(command.Name) is { } refused) return refused;
+        if (Schedule.Refuse(command.Name, services) is { } refused) return refused;
 
         audit.SetResourceId(command.Name);
         if (await schedules.RunNowAsync(command.Name, ct).ConfigureAwait(false) is not { } enqueued)
@@ -124,12 +136,18 @@ internal sealed class RunScheduleNowHandler(ISchedules schedules, IAuditScope au
     }
 }
 
-// What the schedule operations share: the name's check, the answer of an unknown name and the read after a change.
+// What the schedule operations share: the name's check, the rule of tenants, the answer of an unknown name and the read
+// after a change.
 internal static class Schedule {
-    public static AppError? Refuse(string name) {
-        return name.Length is 0 or > JobsModule.MaxNameLength
-            ? AppError.Validation($"A schedule's name has 1 to {JobsModule.MaxNameLength} characters.",
-                JobsErrors.InvalidRequest)
+    public static AppError? Refuse(string name, IServiceProvider services) {
+        if (name.Length is 0 or > JobsModule.MaxNameLength)
+            return AppError.Validation($"A schedule's name has 1 to {JobsModule.MaxNameLength} characters.",
+                JobsErrors.InvalidRequest);
+
+        return JobStores.CrossesTenants(services)
+            ? AppError.Forbidden(
+                $"The schedule of '{name}' is the application's: its job runs in no tenant, for every tenant of the store. "
+                + "Pause, resume or run it in no tenant or in the system scope.", JobsErrors.ApplicationWide)
             : null;
     }
 

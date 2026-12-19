@@ -1295,6 +1295,268 @@
       },
       "readOnly": true
     },
+    "jobs.queues.list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "queues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "waiting": {
+                  "type": "integer"
+                },
+                "running": {
+                  "type": "integer"
+                },
+                "oldestOverdueAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "perNode": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "acrossNodes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "pausedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "pauseNote": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "waiting",
+                "running"
+              ]
+            }
+          }
+        },
+        "required": [
+          "queues"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.queues.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "jobs.queues.pause": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name of the queue."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the queue is paused, shown with it; at most 1000 characters."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "waiting": {
+            "type": "integer"
+          },
+          "running": {
+            "type": "integer"
+          },
+          "oldestOverdueAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "perNode": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "acrossNodes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pausedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "pauseNote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "waiting",
+          "running"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.application_wide": {
+          "kind": "forbidden"
+        },
+        "jobs.invalid_request": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.queues.pause"
+        ]
+      }
+    },
+    "jobs.queues.resume": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name of the queue."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "waiting": {
+            "type": "integer"
+          },
+          "running": {
+            "type": "integer"
+          },
+          "oldestOverdueAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "perNode": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "acrossNodes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pausedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "pauseNote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "waiting",
+          "running"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.application_wide": {
+          "kind": "forbidden"
+        },
+        "jobs.invalid_request": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.queues.resume"
+        ]
+      }
+    },
     "jobs.retry": {
       "params": {
         "type": "object",
@@ -1701,6 +1963,9 @@
         "forbidden": {
           "kind": "forbidden"
         },
+        "jobs.application_wide": {
+          "kind": "forbidden"
+        },
         "jobs.invalid_request": {
           "kind": "validation"
         },
@@ -1816,6 +2081,9 @@
         "forbidden": {
           "kind": "forbidden"
         },
+        "jobs.application_wide": {
+          "kind": "forbidden"
+        },
         "jobs.invalid_request": {
           "kind": "validation"
         },
@@ -1880,6 +2148,9 @@
           "kind": "conflict"
         },
         "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.application_wide": {
           "kind": "forbidden"
         },
         "jobs.invalid_request": {
@@ -2582,6 +2853,21 @@
         "verb": "list"
       },
       {
+        "permission": "jobs.queues.list",
+        "resource": "jobs.queues",
+        "verb": "list"
+      },
+      {
+        "permission": "jobs.queues.pause",
+        "resource": "jobs.queues",
+        "verb": "pause"
+      },
+      {
+        "permission": "jobs.queues.resume",
+        "resource": "jobs.queues",
+        "verb": "resume"
+      },
+      {
         "permission": "jobs.retry",
         "resource": "jobs",
         "verb": "retry"
@@ -2643,12 +2929,15 @@
         "module": "Jobs",
         "name": "operate",
         "label": "Operate jobs",
-        "description": "Look at the jobs and the schedules, retry and cancel jobs one at a time or by a filter, and pause, resume and run schedules.",
+        "description": "Look at the jobs, the queues and the schedules, retry and cancel jobs one at a time or by a filter, pause and resume queues, and pause, resume and run schedules.",
         "permissions": [
           "jobs.cancel",
           "jobs.cancelMany",
           "jobs.get",
           "jobs.list",
+          "jobs.queues.list",
+          "jobs.queues.pause",
+          "jobs.queues.resume",
           "jobs.retry",
           "jobs.retryMany",
           "jobs.schedules.list",
@@ -2662,10 +2951,11 @@
         "module": "Jobs",
         "name": "read",
         "label": "Look at jobs",
-        "description": "List the jobs and the schedules, and read one job with its stored command. Changes nothing.",
+        "description": "List the jobs, the queues and the schedules, and read one job with its stored command. Changes nothing.",
         "permissions": [
           "jobs.get",
           "jobs.list",
+          "jobs.queues.list",
           "jobs.schedules.list"
         ]
       },

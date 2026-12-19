@@ -203,3 +203,23 @@ internal sealed class JobsCatalogStateIndexMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 3 of the catalog's job stream (spec 0082): <c>elarion_catalog_job_queue_pauses</c>, the paused queues of the
+/// application's own store, as version 5 of the job stream adds them in every other store
+/// (<see cref="JobQueuePausesMigration"/> says why).
+/// </summary>
+internal sealed class JobsCatalogQueuePausesMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "3";
+
+    /// <inheritdoc />
+    public string Description => "Create the queue pause table of the application's own store";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(JobQueuePausesMigration.Sql(context, "elarion_catalog_job_queue_pauses"),
+            cancellationToken);
+    }
+}

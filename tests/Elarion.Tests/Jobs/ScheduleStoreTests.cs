@@ -308,6 +308,23 @@ public abstract class ScheduleStoreTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
+    public async Task Spec0082_FR016_PausingAPausedSchedule_ReplacesTheNote_AndKeepsTheTimeOfTheFirstPause() {
+        var host = await ScheduledHostAsync(Every("1h"));
+        await StepAsync(host);
+        var schedules = Schedules(host);
+        var pausedAt = Now;
+        (await schedules.PauseAsync(Name, "migration", Ct)).Should().BeTrue();
+
+        _clock.Advance(TimeSpan.FromMinutes(30));
+        (await schedules.PauseAsync(Name, "migration takes longer", Ct)).Should().BeTrue();
+
+        var schedule = (await schedules.GetAsync(Name, Ct))!;
+        schedule.PauseNote.Should().Be("migration takes longer");
+        schedule.PausedAt.Should().Be(pausedAt, "paused since is when the runs stopped");
+        (await RowAsync(host)).PausedOnUtc.Should().Be(pausedAt);
+    }
+
+    [Fact]
     public async Task Spec0069_FR019_EnablingAScheduleDoesNotCatchUp() {
         _variables["on"] = "false";
         var host = await ScheduledHostAsync(Every("10m") with { Enabled = "${on}" });

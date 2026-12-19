@@ -66,6 +66,14 @@ export const rpcParamsSchemas = {
     before: z.string().nullish().optional(),
     size: z.number().int().optional(),
   }),
+  "jobs.queues.list": z.unknown(),
+  "jobs.queues.pause": z.object({
+    name: z.string(),
+    note: z.string().nullish().optional(),
+  }),
+  "jobs.queues.resume": z.object({
+    name: z.string(),
+  }),
   "jobs.retry": z.object({
     id: z.string().uuid(),
   }),
@@ -236,6 +244,38 @@ export const rpcResultSchemas = {
     endCursor: z.string().nullish().optional(),
     hasNext: z.boolean(),
     hasPrevious: z.boolean(),
+  }),
+  "jobs.queues.list": z.object({
+    queues: z.array(z.object({
+      name: z.string(),
+      waiting: z.number().int(),
+      running: z.number().int(),
+      oldestOverdueAt: z.string().nullish().optional(),
+      perNode: z.number().int().nullish().optional(),
+      acrossNodes: z.number().int().nullish().optional(),
+      pausedAt: z.string().nullish().optional(),
+      pauseNote: z.string().nullish().optional(),
+    })),
+  }),
+  "jobs.queues.pause": z.object({
+    name: z.string(),
+    waiting: z.number().int(),
+    running: z.number().int(),
+    oldestOverdueAt: z.string().nullish().optional(),
+    perNode: z.number().int().nullish().optional(),
+    acrossNodes: z.number().int().nullish().optional(),
+    pausedAt: z.string().nullish().optional(),
+    pauseNote: z.string().nullish().optional(),
+  }),
+  "jobs.queues.resume": z.object({
+    name: z.string(),
+    waiting: z.number().int(),
+    running: z.number().int(),
+    oldestOverdueAt: z.string().nullish().optional(),
+    perNode: z.number().int().nullish().optional(),
+    acrossNodes: z.number().int().nullish().optional(),
+    pausedAt: z.string().nullish().optional(),
+    pauseNote: z.string().nullish().optional(),
   }),
   "jobs.retry": z.object({
     outcome: z.enum(["Waiting", "NotRetryable", "NewerWaits", "NotFound"]),

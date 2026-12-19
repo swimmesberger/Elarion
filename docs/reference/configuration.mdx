@@ -84,7 +84,7 @@ database. The worker reads the section again at every claim, so a changed limit 
 | `Elarion:Jobs:SucceededRetention` | `7.00:00:00` | How long a job that succeeded, was cancelled or was superseded is kept. |
 | `Elarion:Jobs:FailedRetention` | `90.00:00:00` | How long a job that failed or was interrupted is kept. |
 | `Elarion:Jobs:ShutdownGrace` | `00:00:10` | How long a shutdown waits for the running jobs before it cancels their tokens. |
-| `Elarion:Jobs:Queues:{name}:PerNode` | none | How many jobs of the queue one node runs at once. |
+| `Elarion:Jobs:Queues:{name}:PerNode` | none | How many jobs of the queue one node runs at once. `0` keeps the node out of the queue. |
 | `Elarion:Jobs:Queues:{name}:AcrossNodes` | none | How many jobs of the queue run at once across all nodes. |
 
 Time spans are written as `TimeSpan` text and must be positive; counts are positive integers. A value that cannot be

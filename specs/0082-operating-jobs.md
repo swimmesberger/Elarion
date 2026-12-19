@@ -107,6 +107,8 @@ The payment provider announces an hour of maintenance.
   still paused.
 - **Given** any host, **when** an operator calls `jobs.queues.list`, **then** the answer holds each queue with its
   waiting and running jobs, its oldest overdue job, its limits and its pause.
+- **Given** a host whose tenants share one store, **when** a caller in a tenant pauses or resumes a queue, **then** the
+  call is refused and the queue is unchanged, and a caller in no tenant or in the system scope succeeds.
 
 ### An operator works on a page (P3)
 
@@ -151,16 +153,22 @@ The payment provider announces an hour of maintenance.
 
 ### Queues
 
-- **FR-013**: `jobs.queues.list` MUST answer every queue a job of the build names or a stored job waits in, with its
-  waiting and running jobs, the due time of its oldest overdue job, its limits, and its pause with note and time.
+- **FR-013**: `jobs.queues.list` MUST answer every queue a job of the build names, a stored job waits or runs in, or a
+  pause names, with its waiting and running jobs, the due time of its oldest overdue job (a waiting job whose due time
+  has passed), its limits, and its pause with note and time.
 - **FR-014**: `jobs.queues.pause` MUST stop every node from starting a job of the queue until `jobs.queues.resume`,
   across restarts and deployments, and MUST leave running jobs and enqueues alone.
-- **FR-015**: A paused queue MUST NOT count as overdue work in the worker's warnings.
+- **FR-015**: A waiting job of a paused queue MUST NOT be named by the worker's warning about overdue jobs.
+- **FR-036**: In a store that several tenants share, `jobs.queues.pause` and `jobs.queues.resume` MUST be refused for
+  a caller in a tenant, since a queue there holds the jobs of every tenant; under a store per tenant a pause MUST hold
+  for the caller's store alone.
 
 ### Schedules
 
 - **FR-016**: `jobs.schedules.list`, `jobs.schedules.pause`, `jobs.schedules.resume` and `jobs.schedules.runNow`
   MUST do what `ISchedules` does and answer what it answers.
+- **FR-037**: In a store that several tenants share, `jobs.schedules.pause`, `jobs.schedules.resume` and
+  `jobs.schedules.runNow` MUST be refused for a caller in a tenant, since a schedule's job there runs in no tenant.
 
 ### The command line
 

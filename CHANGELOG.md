@@ -118,20 +118,26 @@ minor releases may include breaking changes.
   `IEnumerable<T>`, `ICollection<T>` or `IReadOnlyCollection<T>` is refused: declare a list or a set. The build warns
   when a `[Job]` class loops over the tenants with `ITenantLoop` (`ELTEN003`). See
   [Handing work out to every tenant](https://elarion.wimmesberger.dev/docs/capabilities/jobs#handing-work-out-to-every-tenant).
-- **The Jobs module: list, retry and cancel jobs and operate schedules without writing a handler** (`Elarion.Jobs`,
+- **The Jobs module: list, retry and cancel jobs and operate queues and schedules without writing a handler** (`Elarion.Jobs`,
   `Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, ADR-0239, spec 0082). A host that references `Elarion.Jobs`
   composes the module `Jobs`, whose operations a page, a script and an agent call alike: `jobs.list` (a filter of
   name, queue, state, key and time ranges; newest first; a page by cursor), `jobs.get` (with the stored command),
   `jobs.retry`, `jobs.cancel`, `jobs.retryMany` and `jobs.cancelMany` (the list's filter, up to 1,000 jobs a call,
-  counts by outcome, an empty filter refused), and `jobs.schedules.list`, `.pause`, `.resume` and `.runNow`. Each
+  counts by outcome, an empty filter refused), `jobs.queues.list`, `.pause` and `.resume`, and `jobs.schedules.list`,
+  `.pause`, `.resume` and `.runNow`. **A paused queue** starts no job on any node until it is resumed, across restarts
+  and deployments, while running jobs go on and enqueues are accepted; the pause is read inside the claim's own
+  statement, so a claim sends no further round trip. In a store that tenants share, a caller in a tenant cannot pause
+  or resume a queue or a schedule, or run a schedule now, since both are the application's there
+  (`jobs.application_wide`). Pausing a paused queue or schedule replaces the
+  note and keeps the time of the first pause. Each
   operation requires the permission of its name, which nobody holds until the host grants it;
   `ElarionPermissionSets.Jobs.Read` and `.Operate` bundle them. **A role that holds every permission (`GrantAll`)
   holds these too.** The operations see what `IJobs` sees for the caller's tenant, are offered on the operation wire
   and over connections, become MCP tools when the host's tool selection names the module, and are recorded in the
   audit trail of a host that has one. A host that does not
   want them names `Jobs` in `[assembly: SwitchableModules]` and switches it off; a host that composes the module and
-  names no SQL database is refused at start with a sentence that says so. The job stream gets version 4 and the
-  catalog stream version 2, an index of the jobs by state; run the migrations. **`JobState`, `EnqueueOutcome`,
+  names no SQL database is refused at start with a sentence that says so. The job stream gets versions 4 and 5 and the
+  catalog stream versions 2 and 3, an index of the jobs by state and the table of paused queues; run the migrations. **`JobState`, `EnqueueOutcome`,
   `JobCancelOutcome`, `JobRetryOutcome`, `CancelWaitingOutcome` and `ErrorKind` are now written to JSON by their
   member names** (`"state": "Failed"`), also in an application's own answers that carry them; a number is still read.
   See

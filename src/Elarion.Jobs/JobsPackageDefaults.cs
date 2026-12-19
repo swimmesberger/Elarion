@@ -23,7 +23,8 @@ public sealed class JobsPackageDefaults : IElarionPackageDefaults {
     // without the store is refused before its provider is built, never at the first call.
     private static readonly Type[] Operations = [
         typeof(ListJobsHandler), typeof(GetJobHandler), typeof(RetryJobHandler), typeof(CancelJobHandler),
-        typeof(RetryJobsHandler), typeof(CancelJobsHandler), typeof(ListSchedulesHandler), typeof(PauseScheduleHandler),
+        typeof(RetryJobsHandler), typeof(CancelJobsHandler), typeof(ListQueuesHandler), typeof(PauseQueueHandler),
+        typeof(ResumeQueueHandler), typeof(ListSchedulesHandler), typeof(PauseScheduleHandler),
         typeof(ResumeScheduleHandler), typeof(RunScheduleNowHandler)
     ];
 

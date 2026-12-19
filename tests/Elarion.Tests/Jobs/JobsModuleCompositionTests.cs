@@ -13,12 +13,19 @@ namespace Elarion.Tests.Jobs;
 /// host's permission catalog.
 /// </summary>
 public sealed class JobsModuleCompositionTests {
-    private static readonly string[] Reads = [JobsModule.List, JobsModule.Get, JobsModule.ListSchedules];
+    private static readonly string[] Reads = [JobsModule.List, JobsModule.Get, JobsModule.ListQueues, JobsModule.ListSchedules];
 
     private static readonly string[] Changes = [
-        JobsModule.Retry, JobsModule.Cancel, JobsModule.RetryMany, JobsModule.CancelMany, JobsModule.PauseSchedule,
-        JobsModule.ResumeSchedule, JobsModule.RunScheduleNow
+        JobsModule.Retry, JobsModule.Cancel, JobsModule.RetryMany, JobsModule.CancelMany, JobsModule.PauseQueue,
+        JobsModule.ResumeQueue, JobsModule.PauseSchedule, JobsModule.ResumeSchedule, JobsModule.RunScheduleNow
     ];
+
+    [Fact]
+    public void Spec0082_FR013_FR014_TheQueueOperations_AreNamedAsTheSpecNamesThem() {
+        JobsModule.ListQueues.Should().Be("jobs.queues.list");
+        JobsModule.PauseQueue.Should().Be("jobs.queues.pause");
+        JobsModule.ResumeQueue.Should().Be("jobs.queues.resume");
+    }
 
     [Fact]
     public void Spec0082_FR002_FR003_TheModule_DeclaresAPermissionPerOperation_AndTheSetsReadAndOperate() {

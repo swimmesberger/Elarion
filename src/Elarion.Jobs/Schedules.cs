@@ -592,10 +592,11 @@ internal sealed class SqlSchedules(
         if (Scheduled(name) is not { } job) return false;
 
         var now = time.GetUtcNow();
+        // A paused schedule keeps the time of its first pause, when its runs stopped, and takes the new note.
         await using var store = Open();
         await ChangeAsync(store, job, (on, row) => on.ExecuteAsync(
             $"""
-             UPDATE {store.Tables.Schedules} SET paused_on_utc = {now}, pause_note = {note}
+             UPDATE {store.Tables.Schedules} SET paused_on_utc = coalesce(paused_on_utc, {now}), pause_note = {note}
              WHERE name = {row.Name} AND renamed_to IS NULL
              """,
             ct), ct).ConfigureAwait(false);

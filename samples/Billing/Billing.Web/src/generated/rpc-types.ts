@@ -295,6 +295,68 @@ export interface RpcMethods {
       "unauthorized": { kind: "unauthorized"; data: undefined }
     }
   }
+  "jobs.queues.list": {
+    params: unknown
+    result: {
+    queues: ({
+      name: string
+      waiting: number
+      running: number
+      oldestOverdueAt?: string | null | undefined
+      perNode?: number | null | undefined
+      acrossNodes?: number | null | undefined
+      pausedAt?: string | null | undefined
+      pauseNote?: string | null | undefined
+    })[]
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.queues.pause": {
+    params: {
+    name: string
+    note?: string | null | undefined
+  }
+    result: {
+    name: string
+    waiting: number
+    running: number
+    oldestOverdueAt?: string | null | undefined
+    perNode?: number | null | undefined
+    acrossNodes?: number | null | undefined
+    pausedAt?: string | null | undefined
+    pauseNote?: string | null | undefined
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.application_wide": { kind: "forbidden"; data: undefined }
+      "jobs.invalid_request": { kind: "validation"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
+  "jobs.queues.resume": {
+    params: {
+    name: string
+  }
+    result: {
+    name: string
+    waiting: number
+    running: number
+    oldestOverdueAt?: string | null | undefined
+    perNode?: number | null | undefined
+    acrossNodes?: number | null | undefined
+    pausedAt?: string | null | undefined
+    pauseNote?: string | null | undefined
+  }
+    errors: {
+      "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.application_wide": { kind: "forbidden"; data: undefined }
+      "jobs.invalid_request": { kind: "validation"; data: undefined }
+      "unauthorized": { kind: "unauthorized"; data: undefined }
+    }
+  }
   "jobs.retry": {
     params: {
     id: string
@@ -384,6 +446,7 @@ export interface RpcMethods {
       "concurrency.contended": { kind: "conflict"; data: undefined }
       "concurrency.locked": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.application_wide": { kind: "forbidden"; data: undefined }
       "jobs.invalid_request": { kind: "validation"; data: undefined }
       "jobs.schedule_not_found": { kind: "not_found"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
@@ -411,6 +474,7 @@ export interface RpcMethods {
       "concurrency.contended": { kind: "conflict"; data: undefined }
       "concurrency.locked": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.application_wide": { kind: "forbidden"; data: undefined }
       "jobs.invalid_request": { kind: "validation"; data: undefined }
       "jobs.schedule_not_found": { kind: "not_found"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }
@@ -429,6 +493,7 @@ export interface RpcMethods {
       "concurrency.contended": { kind: "conflict"; data: undefined }
       "concurrency.locked": { kind: "conflict"; data: undefined }
       "forbidden": { kind: "forbidden"; data: undefined }
+      "jobs.application_wide": { kind: "forbidden"; data: undefined }
       "jobs.invalid_request": { kind: "validation"; data: undefined }
       "jobs.schedule_not_found": { kind: "not_found"; data: undefined }
       "unauthorized": { kind: "unauthorized"; data: undefined }

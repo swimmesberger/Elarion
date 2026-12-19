@@ -234,8 +234,8 @@ internal sealed class JobStoreWorker(
 
     /// <summary>
     /// The read of an idle poll (ADR-0221): one statement outside a write transaction that says whether a claim has
-    /// anything to do. It answers yes for a due waiting job of a known name, in a queue that has room on this node, whose
-    /// key does not run; for a worker row whose lease expired or that is suspected, this worker's own included; for a
+    /// anything to do. It answers yes for a due waiting job of a known name, in a queue that has room on this node and is
+    /// not paused (spec 0082), whose key does not run; for a worker row whose lease expired or that is suspected, this worker's own included; for a
     /// running job of a known name whose worker row is gone; for a running job of this worker that none of its runs owns.
     /// It is a hint only: the claim decides again under its lock, and nothing of exclusion, limits or takeover rests on
     /// it.
@@ -261,6 +261,7 @@ internal sealed class JobStoreWorker(
                        SELECT 1 FROM {Tables.Jobs} j
                        WHERE j.state = {JobStates.Waiting} AND j.queue IN {queues} AND j.due_on_utc <= {now}
                          AND j.name IN {known} AND {queuesWithRoom.Count > 0}
+                         AND NOT EXISTS (SELECT 1 FROM {Tables.QueuePauses} p WHERE p.queue = j.queue)
                          AND (j.job_key IS NULL OR NOT EXISTS (
                              SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
                        LIMIT 1) due)
@@ -304,8 +305,8 @@ internal sealed class JobStoreWorker(
     /// <summary>
     /// One claim (FR-018 to FR-020, FR-024, FR-025, FR-033): under the claim's lock (PostgreSQL's advisory transaction
     /// lock, SQLite's write lock), renew this worker's lease, move the running jobs of this worker that none of its runs
-    /// owns, sweep, then per queue with room take due jobs of known names whose key does not run, one per key, in the
-    /// order of their due times.
+    /// owns, sweep, then per queue with room that is not paused take due jobs of known names whose key does not run, one
+    /// per key, in the order of their due times.
     /// </summary>
     /// <remarks>
     /// A running job of this worker without a run is one whose end could not be written while the database was away, or
@@ -434,13 +435,16 @@ internal sealed class JobStoreWorker(
     private async Task<List<JobRow>> ClaimQueueAsync(
         ISqlTransaction tx, string queue, int room, IReadOnlyCollection<string> known, Guid workerId,
         DateTimeOffset now, CancellationToken ct) {
-        // More candidates than room, since jobs of one key take one place between them.
+        // More candidates than room, since jobs of one key take one place between them. A paused queue (spec 0082)
+        // answers none: the pause is read in this statement, by the primary key of a table that is empty on almost every
+        // host, so it costs the claim no round trip, and it is exact, since a pause takes the claim's lock to commit.
         var limit = Math.Min(room * 4, 400);
         var candidates = await tx.QueryAsync<JobCandidate>(
                 $"""
                  SELECT j.id, j.job_key FROM {Tables.Jobs} j
                  WHERE j.state = {JobStates.Waiting} AND j.queue = {queue} AND j.due_on_utc <= {now}
                    AND j.name IN {known}
+                   AND NOT EXISTS (SELECT 1 FROM {Tables.QueuePauses} p WHERE p.queue = {queue})
                    AND (j.job_key IS NULL OR NOT EXISTS (
                        SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
                  ORDER BY j.due_on_utc, j.id
@@ -642,7 +646,10 @@ internal sealed class JobStoreWorker(
         }
     }
 
-    /// <summary>The names of waiting jobs this application does not know that are overdue (FR-020).</summary>
+    /// <summary>
+    /// The names of waiting jobs this application does not know that are overdue (FR-020). A job in a paused queue is not
+    /// overdue work (spec 0082, FR-015): it waits because an operator paused its queue.
+    /// </summary>
     public async Task<List<string>> UnknownOverdueAsync(IReadOnlyCollection<string> known, DateTimeOffset now,
         JobTimings timings, CancellationToken ct) {
         await using var scope = Scopes.CreateAsyncScope();
@@ -650,9 +657,10 @@ internal sealed class JobStoreWorker(
         var overdue = now - timings.Overdue;
         return await session.QueryValuesAsync<string>(
                 $"""
-                 SELECT DISTINCT name FROM {Tables.Jobs}
-                 WHERE state = {JobStates.Waiting} AND due_on_utc < {overdue} AND name NOT IN {known}
-                 ORDER BY name
+                 SELECT DISTINCT j.name FROM {Tables.Jobs} j
+                 WHERE j.state = {JobStates.Waiting} AND j.due_on_utc < {overdue} AND j.name NOT IN {known}
+                   AND NOT EXISTS (SELECT 1 FROM {Tables.QueuePauses} p WHERE p.queue = j.queue)
+                 ORDER BY j.name
                  LIMIT 20
                  """,
                 ct)
@@ -660,8 +668,8 @@ internal sealed class JobStoreWorker(
     }
 
     /// <summary>
-    /// The queue and name of the waiting job of a known name that is due first and whose key does not run, read outside a
-    /// write transaction; <see langword="null"/> when none is due. The test support's drain claims it next, so it runs
+    /// The queue and name of the waiting job of a known name that is due first, in a queue that is not paused, and whose
+    /// key does not run, read outside a write transaction; <see langword="null"/> when none is due. The test support's drain claims it next, so it runs
     /// the jobs of every queue in the order of their due times.
     /// </summary>
     public async Task<(string Queue, string Name)?> NextDueAsync(IReadOnlyCollection<string> known, DateTimeOffset now,
@@ -672,6 +680,7 @@ internal sealed class JobStoreWorker(
                 $"""
                  SELECT j.queue, j.name FROM {Tables.Jobs} j
                  WHERE j.state = {JobStates.Waiting} AND j.due_on_utc <= {now} AND j.name IN {known}
+                   AND NOT EXISTS (SELECT 1 FROM {Tables.QueuePauses} p WHERE p.queue = j.queue)
                    AND (j.job_key IS NULL OR NOT EXISTS (
                        SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
                  ORDER BY j.due_on_utc, j.id

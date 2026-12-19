@@ -22,6 +22,7 @@ internal sealed class JobTables {
         SqlStatement.Verbatim("elarion_job_workers"),
         SqlStatement.Verbatim("elarion_job_schedules"),
         SqlStatement.Verbatim("elarion_job_once"),
+        SqlStatement.Verbatim("elarion_job_queue_pauses"),
         JobStatements.ClaimLockText,
         isDefault: true);
 
@@ -31,12 +32,14 @@ internal sealed class JobTables {
         SqlStatement.Verbatim("elarion_catalog_job_workers"),
         SqlStatement.Verbatim("elarion_catalog_job_schedules"),
         SqlStatement.Verbatim("elarion_catalog_job_once"),
+        SqlStatement.Verbatim("elarion_catalog_job_queue_pauses"),
         AdvisoryLockKey.FrameworkText("elarion.jobs.claim", "own"),
         isDefault: false);
 
     private JobTables(SqlStatement jobs, SqlStatement workers, SqlStatement schedules, SqlStatement once,
-        string claimLock, bool isDefault) {
+        SqlStatement queuePauses, string claimLock, bool isDefault) {
         Jobs = jobs;
+        QueuePauses = queuePauses;
         ClaimLock = claimLock;
         Workers = workers;
         Schedules = schedules;
@@ -55,6 +58,9 @@ internal sealed class JobTables {
 
     /// <summary>The once-keys of enqueues.</summary>
     public SqlStatement Once { get; }
+
+    /// <summary>The paused queues (spec 0082): a row per queue no claim takes a job of until it is resumed.</summary>
+    public SqlStatement QueuePauses { get; }
 
     /// <summary>
     /// The text of the claim's advisory lock on PostgreSQL: the application's own store has a lock of its own, so its

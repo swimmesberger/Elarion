@@ -64,6 +64,7 @@ public static class JobsServiceCollectionExtensions {
         // The Jobs module's reads beyond IJobs (spec 0082), and the audit scope its changes write into: inactive, and
         // written to in vain, in a host without an audit trail.
         services.TryAddScoped<JobBrowser>();
+        services.TryAddScoped<JobQueues>();
         services.AddElarionAuditing();
         // A schedule's placeholders resolve through the source [NodeTimer] resolves through (spec 0069, FR-005).
         if (configuration is not null) services.TryAddSingleton<IVariableSource>(new ConfigurationVariableSource(configuration));
@@ -77,6 +78,7 @@ public static class JobsServiceCollectionExtensions {
             services.AddCodeMigration<JobSchedulesMigration>();
             services.AddCodeMigration<JobOnceMigration>();
             services.AddCodeMigration<JobStateIndexMigration>();
+            services.AddCodeMigration<JobQueuePausesMigration>();
         }
 
         // Spec 0070, FR-009: a host that keeps a store per tenant (its loop across stores is registered by now, as the
@@ -88,6 +90,7 @@ public static class JobsServiceCollectionExtensions {
             StoreDatabase.AddStream(services, JobsCatalogMigrations.Stream);
             services.AddCodeMigration<JobsCatalogTablesMigration>();
             services.AddCodeMigration<JobsCatalogStateIndexMigration>();
+            services.AddCodeMigration<JobsCatalogQueuePausesMigration>();
         }
 
         // Read once: whether this node runs jobs is decided when the host starts.

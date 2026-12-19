@@ -607,6 +607,16 @@ A method that repeats the work of one process in memory, on every node (`[NodeTi
 retry or history.
 _Avoid_: background job, scheduled job, local schedule
 
+**Queue**:
+The name a job waits under (`[Job(Queue = …)]`, `"default"` otherwise). A queue has limits per node and across nodes, and
+an operator can pause it: no node starts a job of a paused queue until it is resumed, while enqueues are accepted.
+_Avoid_: message queue, topic, channel, lane
+
+**Overdue job**:
+A waiting job whose due time has passed. The worker's warning names an overdue job only after a minute, and never one of
+a paused queue.
+_Avoid_: late job, stuck job
+
 **Job key**:
 A scope and a value of the command, declared with `[JobKey]`: no two running jobs share one, on any node. It promises no
 order (ADR-0221).
