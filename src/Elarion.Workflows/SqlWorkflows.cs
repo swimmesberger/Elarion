@@ -269,6 +269,147 @@ internal sealed class SqlWorkflows(
         return (WorkflowSignalOutcome.Accepted, woken > 0 ? job.Queue : null);
     }
 
+    /// <inheritdoc />
+    public ValueTask<WorkflowCancelOutcome> CancelAsync(Guid runId, bool undo, CancellationToken ct = default) {
+        RefuseOutsideTenant($"The run {runId} cannot be cancelled");
+        var tenant = TenantLabel.Read(services);
+        return CancelAsync(undo, async (on, tables, token) => await on.QueryFirstOrDefaultAsync<WorkflowLatestRun>(
+                $"""
+                 SELECT r.id, j.state FROM elarion_workflow_runs r LEFT JOIN {tables.Jobs} j ON j.id = r.id
+                 WHERE r.id = {runId}{OfTenant(tenant)}
+                 """,
+                token)
+            .ConfigureAwait(false), ct);
+    }
+
+    /// <inheritdoc />
+    public ValueTask<WorkflowCancelOutcome> CancelAsync<TWorkflow>(string key, bool undo, CancellationToken ct = default)
+        where TWorkflow : class {
+        ArgumentNullException.ThrowIfNull(key);
+        var (workflow, _) = catalog.For(typeof(TWorkflow));
+        RefuseOutsideTenant($"The run of the workflow '{workflow.Name}' with the key '{key}' cannot be cancelled");
+        string[] names = [workflow.Name, .. workflow.Aliases];
+        var tenantId = TenantLabel.Read(services) ?? "";
+        // The latest run of the key, under every name of the workflow, as a start and a signal find it.
+        return CancelAsync(undo, async (on, tables, token) => (await on.QueryAsync<WorkflowLatestRun>(
+                    $"""
+                     SELECT r.id, j.state FROM elarion_workflow_runs r LEFT JOIN {tables.Jobs} j ON j.id = r.id
+                     WHERE r.tenant_id = {tenantId} AND r.workflow IN {names} AND r.run_key = {key} AND r.latest
+                     """,
+                    token)
+                .ConfigureAwait(false))
+            .OrderByDescending(static run => WorkflowStates.IsOpen(run.State))
+            .FirstOrDefault(), ct);
+    }
+
+    // FR-028: written in the caller's transaction when there is one. The job a step runs as is cancelled, or asked to stop,
+    // first: its end wakes the run through the trigger on the jobs table, which locks the job's row before the run's, and
+    // this statement keeps that order. Then the run's job row is locked as a signal locks it, and the cancel's choice is
+    // written to the run's row: an advance reads it when it starts, and the end of an advance that waits reads it under
+    // the same lock (WorkflowWait), so a cancel racing that end is seen by it, or waits for it and finds the run waiting.
+    private async ValueTask<WorkflowCancelOutcome> CancelAsync(bool undo,
+        Func<ISqlStatementSession, JobTables, CancellationToken, Task<WorkflowLatestRun?>> find, CancellationToken ct) {
+        await using var store = JobStores.Open(services, session, database, ownStore: false);
+        var now = time.GetUtcNow();
+        Cancel cancel;
+        if (store.Session.CurrentTransaction is not null) {
+            cancel = await CancelInAsync(store.Session, store.Tables, undo, find, now, ct).ConfigureAwait(false);
+        } else {
+            await using var transaction = await store.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+            cancel = await CancelInAsync(transaction, store.Tables, undo, find, now, ct).ConfigureAwait(false);
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+        }
+
+        // The client events of what ended, and the wake-ups, once the caller committed.
+        foreach (var row in cancel.Ended) JobChangeFeed.AfterCommit(store.Session, store.Services, JobChange.Of(row, store.Key));
+        if (cancel.DueQueue is { } queue) SqlJobs.EnqueuedAfterCommit(store.Session, store.Services, store.Key, queue, now);
+        if (cancel.StopAsked && store.Services.GetService(typeof(JobWakeUp)) is JobWakeUp wakeUp)
+            SqlJobs.WakeAfterCommit(store.Session, store.Services, wakeUp);
+        return cancel.Outcome;
+    }
+
+    private static async Task<Cancel> CancelInAsync(ISqlStatementSession on, JobTables tables, bool undo,
+        Func<ISqlStatementSession, JobTables, CancellationToken, Task<WorkflowLatestRun?>> find, DateTimeOffset now,
+        CancellationToken ct) {
+        var run = await find(on, tables, ct).ConfigureAwait(false);
+        if (run is null) return new Cancel(WorkflowCancelOutcome.NotFound);
+        if (!WorkflowStates.IsOpen(run.State)) return new Cancel(WorkflowCancelOutcome.AlreadyEnded);
+
+        // The job a step runs as, or an undo: it never runs when it waits, and is asked to stop when it runs.
+        var ended = await on.QueryAsync<JobChangeRow>(
+                $"""
+                 UPDATE {tables.Jobs} SET state = {JobStates.Cancelled}, ended_on_utc = {now}
+                 WHERE parent_id = {run.Id} AND state = {JobStates.Waiting}
+                 RETURNING {JobChangeRow.Columns}
+                 """,
+                ct)
+            .ConfigureAwait(false);
+        var stepStopAsked = await on.ExecuteAsync(
+                $"""
+                 UPDATE {tables.Jobs} SET cancel_requested = {true}
+                 WHERE parent_id = {run.Id} AND state = {JobStates.Running}
+                 """,
+                ct)
+            .ConfigureAwait(false) > 0;
+
+        var provider = await JobStatements.ProviderOfAsync(on, ct).ConfigureAwait(false);
+        var job = await on.QueryFirstOrDefaultAsync<WorkflowRunJob>(
+                $"SELECT id, state, queue FROM {tables.Jobs} WHERE id = {run.Id}{JobStatements.ForUpdate(provider)}", ct)
+            .ConfigureAwait(false);
+        // The run ended between the two reads.
+        if (job is null || !WorkflowStates.IsOpen(job.State))
+            return new Cancel(WorkflowCancelOutcome.AlreadyEnded, ended, StopAsked: stepStopAsked);
+
+        var mode = undo ? WorkflowCancelModes.Undo : WorkflowCancelModes.End;
+        if (job.State == JobStates.Waiting && !undo) {
+            // Ended at once: an undo that had begun did not complete.
+            await on.ExecuteAsync(
+                    $"UPDATE elarion_workflow_runs SET cancel_mode = {mode}, undo_incomplete = undoing WHERE id = {run.Id}",
+                    ct)
+                .ConfigureAwait(false);
+            var cancelled = await on.QueryAsync<JobChangeRow>(
+                    $"""
+                     UPDATE {tables.Jobs} SET state = {JobStates.Cancelled}, ended_on_utc = {now}
+                     WHERE id = {run.Id} AND state = {JobStates.Waiting}
+                     RETURNING {JobChangeRow.Columns}
+                     """,
+                    ct)
+                .ConfigureAwait(false);
+            return new Cancel(WorkflowCancelOutcome.Cancelled, [.. ended, .. cancelled], StopAsked: stepStopAsked);
+        }
+
+        await on.ExecuteAsync($"UPDATE elarion_workflow_runs SET cancel_mode = {mode} WHERE id = {run.Id}", ct)
+            .ConfigureAwait(false);
+        if (job.State == JobStates.Waiting) {
+            // Due at once: the next advance runs the undos and ends the run as cancelled.
+            var due = await on.ExecuteAsync(
+                    $"""
+                     UPDATE {tables.Jobs} SET due_on_utc = {now}
+                     WHERE id = {run.Id} AND state = {JobStates.Waiting} AND due_on_utc > {now}
+                     """,
+                    ct)
+                .ConfigureAwait(false);
+            return new Cancel(WorkflowCancelOutcome.Undoing, ended, due > 0 ? job.Queue : null, stepStopAsked);
+        }
+
+        // An advance runs: the same request to stop as IJobs.CancelAsync writes, which the worker's lease renewal turns
+        // into the cancellation of the advance's token, and which the advance's next hold of its job row sees.
+        await on.ExecuteAsync(
+                $"UPDATE {tables.Jobs} SET cancel_requested = {true} WHERE id = {run.Id} AND state = {JobStates.Running}",
+                ct)
+            .ConfigureAwait(false);
+        return new Cancel(WorkflowCancelOutcome.StopRequested, ended, StopAsked: true);
+    }
+
+    // What a cancel did, and what it tells others after the commit.
+    private sealed record Cancel(
+        WorkflowCancelOutcome Outcome,
+        IReadOnlyList<JobChangeRow>? EndedJobs = null,
+        string? DueQueue = null,
+        bool StopAsked = false) {
+        public IReadOnlyList<JobChangeRow> Ended => EndedJobs ?? [];
+    }
+
     // The value as the store keeps it, with the metadata of the composed host, at most 1 MB like a recorded answer.
     private string Serialize<T>(Signal<T> signal, T value) where T : class {
         byte[] bytes;

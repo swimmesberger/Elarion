@@ -44,6 +44,7 @@ public static class WorkflowsServiceCollectionExtensions {
             services.AddSingleton<WorkflowsMigrationMarker>();
             services.AddCodeMigration<WorkflowTablesMigration>();
             services.AddCodeMigration<WorkflowSignalsMigration>();
+            services.AddCodeMigration<WorkflowUndoMigration>();
         }
 
         return services;

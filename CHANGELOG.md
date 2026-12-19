@@ -22,8 +22,11 @@ minor releases may include breaking changes.
   `Elarion.Jobs`, 5 of `Elarion.Jobs.Catalog`). A run waits for a signal with a required timeout
   (`public static readonly Signal<Approval> Approved = new("approval")`, `run.WaitAsync(Approved, timeout)`,
   `IWorkflows.SignalAsync(signal, key, value)`) or for a time (`DelayAsync`, `DelayUntilAsync`), holding nothing in
-  memory; a signal sent before the wait is kept. Build errors `ELWF001` to `ELWF006`.
-  Undo, stalled runs, the remaining build checks, operating and the published page follow.
+  memory; a signal sent before the wait is kept. A step takes an `undo` that makes a command from its answer; a run
+  that returns an error runs the undos last step first, each once, and says when one failed for good
+  (`WorkflowRunInfo.UndoIncomplete`). `IWorkflows.CancelAsync(run or key, undo)` ends a waiting run at once, asks a
+  running one to stop, and answers what it did. Build errors `ELWF001` to `ELWF006`.
+  Stalled runs, the remaining build checks, operating and the published page follow.
 - **Client events per tenant** (`Elarion.Abstractions`, `Elarion.ClientEvents`, `Elarion.ClientEvents.PostgreSql`,
   `Elarion.Generators`, ADR-0240, spec 0085). `[PerTenant]` on an `IClientEvent` contract (or `PerTenant()` on the
   topic options) cuts its topic per tenant: a subscriber receives what was published for its tenant

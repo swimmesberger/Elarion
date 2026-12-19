@@ -200,15 +200,18 @@ await workflows.SignalAsync(SafeDeploy.Approval, $"stack:{stackId}", new Approva
 ### Ending and undo
 
 - **FR-024**: A run MUST end as succeeded when the method returns a success, as failed when it returns an error, and
-  as cancelled when it was cancelled; a state MUST also say whether an undo is incomplete.
+  as cancelled when it was cancelled; a state MUST also say whether an undo is incomplete, for a failed and a
+  cancelled run alike.
 - **FR-025**: `StepAsync` MUST take an `undo` that makes a command from the step's answer, which is empty for a step
   that failed.
 - **FR-026**: When a run ends with an error, the undo commands of the steps that succeeded and of the one that failed
-  MUST run as steps of their own, the last step's first.
+  MUST run as steps of their own, the last step's first. A cancel with undo MUST run the same set. A broken workflow
+  rule and a replay that differs from the record run no undo, as an exception runs none.
 - **FR-027**: An undo that failed for good MUST stop the remaining undos and end the run as failed with an incomplete
   undo.
 - **FR-028**: `IWorkflows.CancelAsync(run, undo)` MUST end a waiting run at once, ask a running step to stop, and
-  run the undos when asked to.
+  run the undos when asked to, in an advance of their own that is due at once. An advance that reaches its own end
+  before it sees the cancel MUST keep that end. The answer MUST be a value that says which of these happened.
 - **FR-029**: An exception from the method MUST retry the advance as a job's attempt is retried, and MUST NOT run
   an undo.
 

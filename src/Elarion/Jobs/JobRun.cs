@@ -47,6 +47,12 @@ internal sealed class JobRun : IJobContext {
     public bool FailsForGood { get; set; }
 
     /// <summary>
+    /// Whether the error the dispatch answers ends the job as cancelled: set by a workflow run that was cancelled (spec
+    /// 0083, FR-028), once it ran the undos it was asked to run. The worker then writes the job as cancelled.
+    /// </summary>
+    public bool EndsCancelled { get; set; }
+
+    /// <summary>
     /// Whether the run is one of the test support's drain (spec 0068, FR-049), where a workflow run replays its method a
     /// second time after each advance and fails the test when the steps differ (spec 0083, FR-041).
     /// </summary>
@@ -170,11 +176,18 @@ internal sealed class JobRun : IJobContext {
     /// while the run is this attempt's: a workflow step's record (spec 0083, FR-010). Throws when another worker took the
     /// job over.
     /// </summary>
+    /// <returns>
+    /// Whether someone asked the job to stop (<c>IJobs.CancelAsync</c>, or a workflow run's cancel, FR-028): a workflow run
+    /// sends no further step then, also before the worker's lease renewal cancels its token.
+    /// </returns>
     /// <exception cref="JobTakenOverException">The job no longer belongs to this attempt.</exception>
-    public async ValueTask HoldAsync(CancellationToken ct) {
+    public async ValueTask<bool> HoldAsync(CancellationToken ct) {
         var completion = _completion ?? throw new InvalidOperationException("This scope runs no job.");
-        if (!await completion.HoldAsync(ct).ConfigureAwait(false))
-            throw new JobTakenOverException(_jobId!.Value, Attempt);
+        return await completion.HoldAsync(ct).ConfigureAwait(false) switch {
+            JobHold.TakenOver => throw new JobTakenOverException(_jobId!.Value, Attempt),
+            JobHold.StopRequested => true,
+            _ => false
+        };
     }
 
     /// <summary>Whether <paramref name="request"/> is the very command instance the worker dispatched in this scope.</summary>
@@ -287,7 +300,20 @@ internal interface IJobCompletion {
 
     /// <summary>
     /// Holds the job's row in the open transaction while this attempt owns it (a share lock on PostgreSQL, the one writer
-    /// on SQLite); <see langword="false"/> when no row of this id, worker and attempt is left.
+    /// on SQLite), and answers whether someone asked the job to stop; <see cref="JobHold.TakenOver"/> when no row of this
+    /// id, worker and attempt is left.
     /// </summary>
-    ValueTask<bool> HoldAsync(CancellationToken ct);
+    ValueTask<JobHold> HoldAsync(CancellationToken ct);
+}
+
+/// <summary>What <see cref="IJobCompletion.HoldAsync"/> found.</summary>
+internal enum JobHold {
+    /// <summary>The attempt holds its job's row.</summary>
+    Held,
+
+    /// <summary>The attempt holds its job's row, and someone asked the job to stop (its <c>cancel_requested</c>).</summary>
+    StopRequested,
+
+    /// <summary>Another worker took the job over: no row of this id, worker and attempt is left.</summary>
+    TakenOver
 }

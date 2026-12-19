@@ -70,8 +70,8 @@ public interface IWorkflowRun {
     /// </summary>
     /// <param name="name">
     /// The step's name, unique in the run and stable across deployments: a step is found by it. At most
-    /// <see cref="MaxStepNameLength"/> characters, and not starting with <c>'@'</c>, which marks the records of waits and
-    /// delays.
+    /// <see cref="MaxStepNameLength"/> characters, and not starting with <c>'@'</c>, which marks the records of waits,
+    /// delays and undos.
     /// </param>
     /// <param name="request">The command or query; its handler is resolved from the advance's scope.</param>
     /// <typeparam name="TRequest">The request type.</typeparam>
@@ -96,6 +96,64 @@ public interface IWorkflowRun {
     ValueTask<Result<TResponse>> StepAsync<TRequest, TResponse>(string name, IRequest<TRequest, TResponse> request)
         where TRequest : notnull, IRequest<TRequest, TResponse> {
         return StepAsync<TRequest, TResponse>(name, (TRequest)request);
+    }
+
+    /// <summary>
+    /// <see cref="StepAsync{TRequest,TResponse}(string, TRequest)"/> with the step's <b>undo</b> (spec 0083, FR-025): the
+    /// command that takes the step back when the run ends with an error, or is cancelled with undo.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>When the undos run.</b> When the method returns an error, the undos of the steps it asked for with an undo run as
+    /// steps of their own, the last step's first, once each (FR-026): of the steps that succeeded, with their answer, and of
+    /// the steps that failed, with <see langword="default"/>, since a failed step may still have done part of its work. An
+    /// undo whose handler is a <c>[Job]</c> runs as that job. An undo that fails for good stops the undos that remain, and
+    /// the run ends as failed with <see cref="WorkflowRunInfo.UndoIncomplete"/> (FR-027). An exception of the method is a
+    /// bug: the advance is tried again and no undo runs (FR-029); so does a broken rule of workflows, which fails the run.
+    /// </para>
+    /// <para>
+    /// <b>How an undo is made.</b> <paramref name="undo"/> is called when the undo runs, not when the step runs, and again on
+    /// every advance that replays the undos, with the step's recorded answer: make the command from that answer and from
+    /// what the method has, never from a clock. Nothing of the command is stored, so its type needs no JSON metadata
+    /// beyond its handler's own; the undo is recorded as <c>@undo:{name}</c>, with its answer, as a step is.
+    /// </para>
+    /// </remarks>
+    /// <param name="name">The step's name, unique in the run.</param>
+    /// <param name="request">The command or query; its handler is resolved from the advance's scope.</param>
+    /// <param name="undo">
+    /// Makes the undo command from the step's answer, which is <see langword="default"/> for a step that failed.
+    /// </param>
+    /// <typeparam name="TRequest">The request type.</typeparam>
+    /// <typeparam name="TResponse">The success value of the step's handler.</typeparam>
+    /// <typeparam name="TUndo">The undo command's type.</typeparam>
+    /// <typeparam name="TUndoResponse">The success value of the undo's handler; <see cref="Results.Unit"/> for one that answers <see cref="Result"/>.</typeparam>
+    /// <returns>The handler's result, or the recorded one.</returns>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty, too long or starts with <c>'@'</c>.</exception>
+    /// <exception cref="InvalidOperationException">Another step of the run has not ended: steps run one after the other.</exception>
+    ValueTask<Result<TResponse>> StepAsync<TRequest, TResponse, TUndo, TUndoResponse>(string name, TRequest request,
+        Func<TResponse?, TUndo> undo)
+        where TRequest : notnull
+        where TUndo : notnull;
+
+    /// <summary>
+    /// Fully inferred <see cref="StepAsync{TRequest,TResponse,TUndo,TUndoResponse}(string, TRequest, Func{TResponse, TUndo})"/>
+    /// for a request and an undo that implement <see cref="IRequest{TSelf,TResponse}"/>:
+    /// <c>await run.StepAsync("deploy", new DeployStack.Command { … }, undo: _ =&gt; new RestoreStack.Command { … })</c>.
+    /// </summary>
+    /// <param name="name">The step's name, unique in the run.</param>
+    /// <param name="request">The command or query.</param>
+    /// <param name="undo">Makes the undo command from the step's answer, <see langword="default"/> for a step that failed.</param>
+    /// <typeparam name="TRequest">The request type (inferred).</typeparam>
+    /// <typeparam name="TResponse">The success value type (inferred from the marker).</typeparam>
+    /// <typeparam name="TUndo">The undo command's type (inferred from what <paramref name="undo"/> returns).</typeparam>
+    /// <typeparam name="TUndoResponse">The success value of the undo's handler (inferred from its marker).</typeparam>
+    /// <returns>The handler's result, or the recorded one.</returns>
+    ValueTask<Result<TResponse>> StepAsync<TRequest, TResponse, TUndo, TUndoResponse>(string name,
+        IRequest<TRequest, TResponse> request, Func<TResponse?, IRequest<TUndo, TUndoResponse>> undo)
+        where TRequest : notnull, IRequest<TRequest, TResponse>
+        where TUndo : notnull, IRequest<TUndo, TUndoResponse> {
+        ArgumentNullException.ThrowIfNull(undo);
+        return StepAsync<TRequest, TResponse, TUndo, TUndoResponse>(name, (TRequest)request, answer => (TUndo)undo(answer));
     }
 
     /// <summary>

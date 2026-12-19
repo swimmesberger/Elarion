@@ -57,4 +57,16 @@ public static class WorkflowErrors {
     /// would ever reach the wait, so the run fails. The error names the signal and the workflow.
     /// </summary>
     public const string SignalUndeclared = "workflow.signal_undeclared";
+
+    /// <summary>
+    /// The run was cancelled (FR-028): the error a cancelled run ends with, which says whether its undos ran. Its kind is
+    /// <see cref="ErrorKind.Conflict"/>.
+    /// </summary>
+    public const string Cancelled = "workflow.cancelled";
+
+    /// <summary>
+    /// An undo failed for good (FR-027): the remaining undos did not run, the run's state says that its undo is
+    /// incomplete, and the run ends with this error, which names the undo, its error and the steps whose undo did not run.
+    /// </summary>
+    public const string UndoFailed = "workflow.undo_failed";
 }

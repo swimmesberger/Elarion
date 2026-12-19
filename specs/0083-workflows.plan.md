@@ -137,6 +137,29 @@ unique index for one open run per key, suspension by abandoning the method. Besi
 - **A timeout is required and at least zero;** zero takes a signal already sent or answers nothing. A time past year
   9999 means waiting for the signal alone. A negative timeout or delay throws in the method and retries the advance.
 
+## Decided while building pull request 4
+
+- **An undo is rebuilt on replay, never stored.** Each step that asked for one registers its function as the replay
+  answers it; the function runs only when undos run, with the recorded answer or nothing for a failed step. The
+  record stays small and the command needs no JSON metadata or type registry. *Rejected:* storing the command, which
+  makes an undo survive a change of the method but needs both.
+- **Undos are records named `@undo:{step}`,** run last step first through the path of any step: in the advance's
+  transaction, at least once for `[NoTransaction]`, or as a job. A replay answers recorded undos, so a crash in the
+  middle runs none twice. An undo that failed for good ends the run with `workflow.undo_failed`, naming the undo, the
+  undos that did not run and the method's own error, and sets the incomplete-undo flag.
+- **Cancel locks in the trigger's order:** first the run's step jobs (a waiting one is cancelled, a running one is
+  asked to stop), then the run's job row. A waiting run without undo ends at once (`Cancelled`); with undo it becomes
+  due (`Undoing`) and its next advance replays in cancel mode, stops at the first wait or new step, runs the undos and
+  ends cancelled. A running advance is asked to stop (`StopRequested`) and notices at its next hold of the run's job,
+  which now reads the stop flag; with undo, a fresh advance runs the undos. `AlreadyEnded` and `NotFound` answer the
+  rest; a cancel by key finds the latest run of the key.
+- **The end of an advance that waits compares the run's cancel mode** with the one the advance began with, under the
+  lock of the run's job row, so a cancel that races the end makes the run due at once.
+- **Edges:** a cancel during a retry's backoff acts at the next attempt; `IJobs.CancelAsync` on a running run's job
+  now ends it at the next hold, not at the next lease renewal; the flags `undoing` and `undo_incomplete` are written
+  without the hold, as the records decide the outcome. Columns `cancel_mode`, `undoing`, `undo_incomplete` on the run
+  (migration 3 of `Elarion.Workflows`); the step name widens to 134 characters for the prefix.
+
 ## Not decided yet
 
 - Whether the input and the signals' values may hold personal data, and what a run's retention then is. A run's key

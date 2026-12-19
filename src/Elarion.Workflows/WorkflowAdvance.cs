@@ -65,21 +65,73 @@ internal sealed class WorkflowAdvance(
                 + "its row was deleted. Start the workflow with IWorkflows.StartAsync.", "workflow.run_missing");
         }
 
+        // FR-028: a run cancelled without undo ends at its next advance, without its method.
+        if (run.CancelMode == WorkflowCancelModes.End)
+            return await EndCancelledAsync(workflow, runId, undone: false, wasUndoing: false).ConfigureAwait(false);
+
         var records = await session.QueryAsync<WorkflowStepRow>(
                 $"SELECT {WorkflowStepRow.Columns} FROM elarion_workflow_steps WHERE run_id = {runId} ORDER BY position",
                 ct)
             .ConfigureAwait(false);
         var context = new WorkflowRunContext(services, session, job, json, _logger, workflow, run, records, ct);
+        var mode = run.CancelMode == WorkflowCancelModes.Undo ? WorkflowRunMode.Cancel : WorkflowRunMode.Live;
 
-        var end = await DriveAsync(workflow, input, new WorkflowRun(context, WorkflowRunMode.Live)).ConfigureAwait(false);
+        var live = new WorkflowRun(context, mode);
+        var end = await DriveAsync(workflow, input, live).ConfigureAwait(false);
+        // FR-026: an error the method returns takes the steps back, last first; so does a cancel with undo (FR-028). An
+        // exception (FR-029), a broken rule of workflows and a run that no longer fits its record run no undo.
+        if (Undoes(mode, end)) {
+            if (live.HasUndos && !run.Undoing)
+                await session.ExecuteAsync($"UPDATE elarion_workflow_runs SET undoing = {true} WHERE id = {runId}", ct)
+                    .ConfigureAwait(false);
+            // Every undo done: a cancelled run ends as cancelled, any other with the method's error. An undo that failed
+            // for good ends it with an error that names the undo, and the method's error too.
+            var methodError = end.Kind == WorkflowRunEndKind.Completed && !end.Result.IsSuccess ? end.Result.Error : null;
+            end = await live.RunUndosAsync().ConfigureAwait(false) switch {
+                null => mode == WorkflowRunMode.Cancel ? WorkflowRunEnd.Cancelled : end,
+                { Kind: WorkflowRunEndKind.UndoFailed, Error: { } undoError } when methodError is not null =>
+                    WorkflowRunEnd.UndoFailed(AppError.Create(undoError.Kind,
+                        $"{undoError.Message} The run failed with: {methodError.Message}", undoError.Code)),
+                var undone => undone
+            };
+        }
+
         if (job.IsTestDrain && end.Kind is WorkflowRunEndKind.Completed or WorkflowRunEndKind.Retry or WorkflowRunEndKind.Thrown
-                or WorkflowRunEndKind.Wait) {
+                or WorkflowRunEndKind.Wait or WorkflowRunEndKind.Cancelled or WorkflowRunEndKind.UndoFailed) {
             var check = new WorkflowRun(context, WorkflowRunMode.Check);
             var checkEnd = await DriveAsync(workflow, input, check).ConfigureAwait(false);
-            if (checkEnd.Kind == WorkflowRunEndKind.Completed && check.Asked < context.Records.Count)
+            var complete = checkEnd.Kind == WorkflowRunEndKind.Completed;
+            // The undo records follow the method's: the check asks for them as the live advance did, and the record is
+            // complete when every undo answered from it.
+            if (check.HasUndos && Undoes(mode, checkEnd)) {
+                var undone = await check.RunUndosAsync().ConfigureAwait(false);
+                complete = undone is null || undone.Kind == WorkflowRunEndKind.UndoFailed;
+                if (undone is not null) checkEnd = undone;
+            }
+
+            if (complete && checkEnd.Kind != WorkflowRunEndKind.Differs && check.Asked < context.Records.Count)
                 checkEnd = WorkflowRunEnd.Differs(WorkflowRunErrors.ReplayDiffers(context, check.Asked + 1,
                     asked: null, recorded: context.Records[check.Asked].Name));
             if (checkEnd.Kind == WorkflowRunEndKind.Differs) end = checkEnd;
+        }
+
+        // A request to stop (FR-028) seen by a hold of the run's job, or the advance's token cancelled by it, which a step
+        // may answer with an exception or a failure: the cancel's choice decides; without one, the job itself was cancelled
+        // (IJobs.CancelAsync), or the node shuts down, which the worker tells apart.
+        if (end.Kind == WorkflowRunEndKind.StopRequested
+            || (end.Kind is WorkflowRunEndKind.Thrown or WorkflowRunEndKind.Retry && ct.IsCancellationRequested)) {
+            var cancel = await session.QueryValueOrDefaultAsync<string?>(
+                    $"SELECT cancel_mode FROM elarion_workflow_runs WHERE id = {runId}", CancellationToken.None)
+                .ConfigureAwait(false);
+            if (cancel == WorkflowCancelModes.Undo) {
+                // The next advance runs the undos, with a token no request cancels.
+                job.WaitFor(new JobWait(Now()));
+                return null;
+            }
+
+            if (cancel == WorkflowCancelModes.End || end.Kind == WorkflowRunEndKind.StopRequested)
+                return await EndCancelledAsync(workflow, runId, undone: false, wasUndoing: live.IsUndoing)
+                    .ConfigureAwait(false);
         }
 
         switch (end.Kind) {
@@ -88,14 +140,28 @@ internal sealed class WorkflowAdvance(
                 // The method's decision: not tried again (FR-024).
                 job.FailsForGood = true;
                 return end.Result.Error;
+            case WorkflowRunEndKind.Cancelled:
+                return await EndCancelledAsync(workflow, runId, undone: live.HasUndos, wasUndoing: false)
+                    .ConfigureAwait(false);
+            case WorkflowRunEndKind.UndoFailed:
+                // FR-027: the remaining undos do not run, and the run's state says that its undo is incomplete.
+                await session.ExecuteAsync(
+                        $"UPDATE elarion_workflow_runs SET undo_incomplete = {true} WHERE id = {runId}", CancellationToken.None)
+                    .ConfigureAwait(false);
+                if (mode == WorkflowRunMode.Cancel)
+                    job.EndsCancelled = true;
+                else
+                    job.FailsForGood = true;
+                return end.Error;
             case WorkflowRunEndKind.Thrown:
                 end.Exception!.Throw();
                 return null;
             case WorkflowRunEndKind.Retry:
                 return end.Error;
             case WorkflowRunEndKind.Wait:
-                // FR-022: the run's job waits, holding nothing, until its step's job ends, a signal arrives or its time comes.
-                job.WaitFor(end.WaitsFor!);
+                // FR-022: the run's job waits, holding nothing, until its step's job ends, a signal arrives or its time
+                // comes; or until someone cancels it otherwise than the advance knew (FR-028).
+                job.WaitFor(new WorkflowWait(end.WaitsFor!, runId, run.CancelMode));
                 return null;
             case WorkflowRunEndKind.Differs:
                 // A run that no longer fits its code is tried again until a later version stalls it (FR-030); a test
@@ -112,6 +178,42 @@ internal sealed class WorkflowAdvance(
                 job.FailsForGood = true;
                 return end.Error;
         }
+    }
+
+    // FR-026, FR-028: the undos run when the method returned an error, and in a cancelled run when the method returned or
+    // reached what the run has not done.
+    private static bool Undoes(WorkflowRunMode mode, WorkflowRunEnd end) {
+        return end.Kind switch {
+            WorkflowRunEndKind.Completed => mode == WorkflowRunMode.Cancel || !end.Result.IsSuccess,
+            WorkflowRunEndKind.Stop => mode == WorkflowRunMode.Cancel,
+            _ => false
+        };
+    }
+
+    // FR-028: the run ends as cancelled. An undo that had begun and is cut off by a cancel without undo did not complete.
+    private async ValueTask<AppError> EndCancelledAsync(WorkflowDescriptor workflow, Guid runId, bool undone,
+        bool wasUndoing) {
+        if (wasUndoing)
+            await session.ExecuteAsync($"UPDATE elarion_workflow_runs SET undo_incomplete = {true} WHERE id = {runId}",
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+        else if (!undone)
+            await session.ExecuteAsync(
+                    $"""
+                     UPDATE elarion_workflow_runs SET undo_incomplete = undoing
+                     WHERE id = {runId} AND cancel_mode = {WorkflowCancelModes.End}
+                     """,
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+        job.EndsCancelled = true;
+        return AppError.Conflict(
+            undone
+                ? $"The run {runId} of the workflow '{workflow.Name}' was cancelled; the undos of its steps ran."
+                : $"The run {runId} of the workflow '{workflow.Name}' was cancelled.", WorkflowErrors.Cancelled);
+    }
+
+    private DateTimeOffset Now() {
+        return services.GetService<TimeProvider>()?.GetUtcNow() ?? DateTimeOffset.UtcNow;
     }
 
     // Calls the method until it returns or a step suspends the run. A suspended method awaits a task that never
@@ -227,8 +329,20 @@ internal enum WorkflowRunEndKind {
     /// <summary>The method asked for steps that differ from the record.</summary>
     Differs,
 
-    /// <summary>The test host's check reached the end of the record.</summary>
+    /// <summary>
+    /// The test host's check reached the end of the record; or a cancelled run's method reached what the run has not done
+    /// (FR-028).
+    /// </summary>
     Stop,
+
+    /// <summary>A hold of the run's job found that someone asked it to stop (FR-028): no further step is sent.</summary>
+    StopRequested,
+
+    /// <summary>A cancelled run's undos completed (FR-028): the run ends as cancelled.</summary>
+    Cancelled,
+
+    /// <summary>An undo failed for good (FR-027): the remaining undos do not run, and the run ends with its undo incomplete.</summary>
+    UndoFailed,
 
     /// <summary>
     /// A step runs as a job that has not ended (FR-012), a wait has no signal yet (FR-018), or a delay has not passed
@@ -255,5 +369,11 @@ internal sealed record WorkflowRunEnd(WorkflowRunEndKind Kind, Result Result, Ap
 
     public static WorkflowRunEnd Differs(AppError error) => new(WorkflowRunEndKind.Differs, default, error, null);
 
+    public static WorkflowRunEnd UndoFailed(AppError error) => new(WorkflowRunEndKind.UndoFailed, default, error, null);
+
     public static readonly WorkflowRunEnd Stop = new(WorkflowRunEndKind.Stop, default, null, null);
+
+    public static readonly WorkflowRunEnd StopRequested = new(WorkflowRunEndKind.StopRequested, default, null, null);
+
+    public static readonly WorkflowRunEnd Cancelled = new(WorkflowRunEndKind.Cancelled, default, null, null);
 }

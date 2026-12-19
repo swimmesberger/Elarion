@@ -250,7 +250,7 @@ public sealed class JobDescriptorEndToEndTests {
             return ValueTask.FromResult(true);
         }
 
-        public ValueTask<bool> HoldAsync(CancellationToken ct) => ValueTask.FromResult(true);
+        public ValueTask<JobHold> HoldAsync(CancellationToken ct) => ValueTask.FromResult(JobHold.Held);
     }
 
     private sealed class OneUnitOfWork : IUnitOfWork {

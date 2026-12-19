@@ -21,7 +21,13 @@ internal enum WorkflowRunMode {
     Live,
 
     /// <summary>The test host's check (FR-041): every step answers its record, in order, and none runs.</summary>
-    Check
+    Check,
+
+    /// <summary>
+    /// An advance of a run cancelled with undo (FR-028): recorded steps answer their record, a step whose job ended records
+    /// its answer, and the first step, wait or delay the run has not done ends the method there; its undos then run.
+    /// </summary>
+    Cancel
 }
 
 /// <summary>
@@ -30,8 +36,16 @@ internal enum WorkflowRunMode {
 /// end before the method does.
 /// </summary>
 internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mode) : IWorkflowRun {
-    /// <summary>The first character of the records of waits and delays, which a step's name cannot start with.</summary>
+    /// <summary>The first character of the records of waits, delays and undos, which a step's name cannot start with.</summary>
     public const char RecordMark = '@';
+
+    /// <summary>The beginning of the name of an undo's record, which the step's name follows (FR-026).</summary>
+    public const string UndoMark = "@undo:";
+
+    // The undos of the steps the method asked for with one, in the order the steps ran (FR-025).
+    private readonly List<PendingUndo> _undos = [];
+    // Whether the undos run: their records are new records of a cancelled run too.
+    private bool _undoing;
 
     private readonly HashSet<string> _asked = new(StringComparer.Ordinal);
     // The waits for each signal and the delays the method asked for in this call: a wait's record is named by its place.
@@ -56,12 +70,35 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
     /// <summary>Completes when a step suspended the run.</summary>
     public Task Suspended => _suspended.Task;
 
-    /// <summary>How many steps the method asked for.</summary>
+    /// <summary>How many records the method and its undos asked for.</summary>
     public int Asked => _asked.Count;
 
+    /// <summary>Whether the method asked for a step with an undo.</summary>
+    public bool HasUndos => _undos.Count > 0;
+
+    /// <summary>Whether the undos began to run in this call.</summary>
+    public bool IsUndoing => _undoing;
+
     /// <inheritdoc />
-    public async ValueTask<Result<TResponse>> StepAsync<TRequest, TResponse>(string name, TRequest request)
+    public ValueTask<Result<TResponse>> StepAsync<TRequest, TResponse>(string name, TRequest request)
         where TRequest : notnull {
+        return StepAsync<TRequest, TResponse>(name, request, undoOf: null);
+    }
+
+    /// <inheritdoc />
+    public ValueTask<Result<TResponse>> StepAsync<TRequest, TResponse, TUndo, TUndoResponse>(string name, TRequest request,
+        Func<TResponse?, TUndo> undo)
+        where TRequest : notnull
+        where TUndo : notnull {
+        ArgumentNullException.ThrowIfNull(undo);
+        // FR-025: the undo is made when it runs, from the recorded answer, or from nothing for a step that failed.
+        return StepAsync<TRequest, TResponse>(name, request, result => new PendingUndo(name,
+            static (run, step, command) => run.UndoAsync<TUndo, TUndoResponse>(step, (TUndo)command),
+            () => undo(result.IsSuccess ? result.Value : default)));
+    }
+
+    private async ValueTask<Result<TResponse>> StepAsync<TRequest, TResponse>(string name, TRequest request,
+        Func<Result<TResponse>, PendingUndo>? undoOf) where TRequest : notnull {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(request);
         if (name.Length is 0 or > IWorkflowRun.MaxStepNameLength)
@@ -71,8 +108,8 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
 
         if (name[0] == RecordMark)
             throw new ArgumentException(
-                $"The step name '{name}' starts with '{RecordMark}', which marks the records of the run's waits and delays "
-                + "(\"@signal:approval#1\", \"@delay#1\"). Name the step without it.", nameof(name));
+                $"The step name '{name}' starts with '{RecordMark}', which marks the records of the run's waits, delays "
+                + "and undos (\"@signal:approval#1\", \"@delay#1\", \"@undo:deploy\"). Name the step without it.", nameof(name));
 
         // After a suspension nothing more runs: the method is left where it stands.
         if (Suspension is not null) return await Never<Result<TResponse>>().ConfigureAwait(false);
@@ -86,9 +123,55 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             _busy = false;
         }
 
-        if (answer.End is not { } end) return answer.Result;
+        if (answer.End is not { } end) {
+            // A step that answered has a record, which its undo takes back (FR-026).
+            if (undoOf is not null) _undos.Add(undoOf(answer.Result));
+            return answer.Result;
+        }
 
         return await SuspendAsync<Result<TResponse>>(end).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs the undos of the steps the method asked for with one, the last step's first, each as a record of its own named
+    /// <c>@undo:{step}</c> (FR-026): a recorded undo answers its record, a new one runs as a step does, and one whose
+    /// handler is a <c>[Job]</c> runs as that job. Answers <see langword="null"/> when every undo succeeded; the end of an
+    /// undo that failed for good (FR-027), which names the undos that did not run; or how the advance ends instead.
+    /// </summary>
+    public async Task<WorkflowRunEnd?> RunUndosAsync() {
+        _undoing = true;
+        for (var i = _undos.Count - 1; i >= 0; i--) {
+            var undo = _undos[i];
+            StepAnswer<Unit> answer;
+            try {
+                answer = await undo.RunAsync(this, undo.Step, undo.Make()).ConfigureAwait(false);
+            }
+            catch (Exception ex) {
+                // The method's undo function threw: a bug, tried again as an exception of the method is (FR-029).
+                return WorkflowRunEnd.Thrown(ex);
+            }
+
+            if (answer.End is { } end) return end;
+            if (answer.Result.IsSuccess) continue;
+
+            var error = answer.Result.Error;
+            var left = _undos.Take(i).Reverse().Select(static u => $"'{u.Step}'").ToList();
+            var rest = left.Count == 0 ? "No undo was left." : $"The undos of {string.Join(", ", left)} did not run.";
+            return WorkflowRunEnd.UndoFailed(AppError.Create(error.Kind,
+                $"The undo '{UndoMark}{undo.Step}' of the step '{undo.Step}' of the workflow run {RunId} failed: "
+                + $"{error.Message} {rest}", WorkflowErrors.UndoFailed));
+        }
+
+        return null;
+    }
+
+    // One undo as a step of its own, recorded under the undo mark and the step's name.
+    private async ValueTask<StepAnswer<Unit>> UndoAsync<TUndo, TUndoResponse>(string step, TUndo command)
+        where TUndo : notnull {
+        var answer = await StepCoreAsync<TUndo, TUndoResponse>(UndoMark + step, command).ConfigureAwait(false);
+        if (answer.End is { } end) return end;
+
+        return answer.Result.IsSuccess ? Result<Unit>.Success(Unit.Value) : Result<Unit>.Failure(answer.Result.Error);
     }
 
     // One step, wait or delay at a time: the method awaits each before it asks for the next.
@@ -204,12 +287,16 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             if (context.TryGetRecord(name, out var record)) {
                 _answered++;
                 if (record.State == WorkflowStepStates.Waiting)
-                    return await TakeSignalAsync<T>(signal, name, record.Position, record.UntilOnUtc!.Value, record)
-                        .ConfigureAwait(false);
+                    // A cancelled run takes no signal: it stops where it waits, and takes its steps back (FR-028).
+                    return mode == WorkflowRunMode.Cancel
+                        ? WorkflowRunEnd.Stop
+                        : await TakeSignalAsync<T>(signal, name, record.Position, record.UntilOnUtc!.Value, record)
+                            .ConfigureAwait(false);
 
                 return Replayed(SignalValue<T>(record, out var value), value);
             }
 
+            if (mode == WorkflowRunMode.Cancel) return WorkflowRunEnd.Stop;
             if (RefuseNew(name, out var position) is { } refused) return refused;
 
             return await TakeSignalAsync<T>(signal, name, position, Deadline(Now(), timeout), waiting: null)
@@ -232,7 +319,11 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
         var now = Now();
         WorkflowStepRow answered;
         await using (var scope = await context.UnitOfWork.BeginAsync(default, ct).ConfigureAwait(false)) {
-            await context.Job.HoldAsync(ct).ConfigureAwait(false);
+            if (await context.Job.HoldAsync(ct).ConfigureAwait(false)) {
+                await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                return WorkflowRunEnd.StopRequested;
+            }
+
             var taken = await session.QueryFirstOrDefaultAsync<WorkflowSignalRow>(
                     $"""
                      SELECT id, value FROM elarion_workflow_signals
@@ -290,12 +381,19 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
                 _answered++;
                 if (record.State != WorkflowStepStates.Waiting) return true;
 
+                // A cancelled run waits no longer (FR-028).
+                if (mode == WorkflowRunMode.Cancel) return WorkflowRunEnd.Stop;
+
                 var deadline = record.UntilOnUtc!.Value;
                 if (Now() < deadline) return WorkflowRunEnd.Wait(new JobWait(deadline));
 
                 var ended = record with { State = WorkflowStepStates.Succeeded, EndedOnUtc = Now() };
                 await using (var scope = await context.UnitOfWork.BeginAsync(default, context.Token).ConfigureAwait(false)) {
-                    await context.Job.HoldAsync(context.Token).ConfigureAwait(false);
+                    if (await context.Job.HoldAsync(context.Token).ConfigureAwait(false)) {
+                        await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                        return WorkflowRunEnd.StopRequested;
+                    }
+
                     await UpdateAsync(ended, context.Token).ConfigureAwait(false);
                     await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 }
@@ -304,6 +402,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
                 return true;
             }
 
+            if (mode == WorkflowRunMode.Cancel) return WorkflowRunEnd.Stop;
             if (RefuseNew(name, out var position) is { } refused) return refused;
 
             var now = Now();
@@ -321,12 +420,24 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
     // The test host's check of a wait or a delay (FR-041): the record at its place must have its name.
     private WorkflowRunEnd? CheckRecord(string name) {
         var index = _asked.Count - 1;
-        if (index >= context.Records.Count) return WorkflowRunEnd.Stop;
+        if (EndOfRecord(name, index)) return WorkflowRunEnd.Stop;
 
         var recorded = context.Records[index];
         return string.Equals(recorded.Name, name, StringComparison.Ordinal)
             ? null
             : WorkflowRunEnd.Differs(WorkflowRunErrors.ReplayDiffers(context, index + 1, name, recorded.Name));
+    }
+
+    // Whether the check reached the end of what the method recorded: the end of the record, or, before the undos, the first
+    // undo's record, which a cancelled run writes after the place its method reached. What the method asked for there has
+    // no record, so it takes no place: the undos' records follow the method's.
+    private bool EndOfRecord(string name, int index) {
+        if (index < context.Records.Count
+            && (_undoing || !context.Records[index].Name.StartsWith(UndoMark, StringComparison.Ordinal)))
+            return false;
+
+        _asked.Remove(name);
+        return true;
     }
 
     // A recorded value as the method gets it, or how the advance ends when the value cannot be read: tried again until
@@ -375,7 +486,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
 
         if (mode == WorkflowRunMode.Check) {
             var index = _asked.Count - 1;
-            if (index >= context.Records.Count) return WorkflowRunEnd.Stop;
+            if (EndOfRecord(name, index)) return WorkflowRunEnd.Stop;
 
             var recorded = context.Records[index];
             if (!string.Equals(recorded.Name, name, StringComparison.Ordinal))
@@ -407,6 +518,8 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             return context.Job.IsTestDrain ? WorkflowRunEnd.Fail(unreadable) : WorkflowRunEnd.Retry(unreadable);
         }
 
+        // A cancelled run sends no new step, only its undos (FR-028).
+        if (mode == WorkflowRunMode.Cancel && !_undoing) return WorkflowRunEnd.Stop;
         if (RefuseNew(name, out var position) is { } refused) return refused;
 
         try {
@@ -513,7 +626,12 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             try {
                 await using var scope = await unitOfWork.BeginAsync(unitOfWorkOptions, ct).ConfigureAwait(false);
                 owns = scope.OwnsTransaction;
-                await context.Job.HoldAsync(ct).ConfigureAwait(false);
+                // FR-028: a run asked to stop sends no further step, before its handler runs.
+                if (await context.Job.HoldAsync(ct).ConfigureAwait(false)) {
+                    await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                    return WorkflowRunEnd.StopRequested;
+                }
+
                 Result<TResponse> result;
                 using (context.Job.EnterStep(stepId))
                     result = await context.Sender.SendAsync<TRequest, TResponse>(request, ct).ConfigureAwait(false);
@@ -614,7 +732,11 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
         var ct = context.Token;
         EnqueuedJob enqueued;
         await using (var scope = await context.UnitOfWork.BeginAsync(default, ct).ConfigureAwait(false)) {
-            await context.Job.HoldAsync(ct).ConfigureAwait(false);
+            if (await context.Job.HoldAsync(ct).ConfigureAwait(false)) {
+                await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                return WorkflowRunEnd.StopRequested;
+            }
+
             enqueued = await SqlJobs.EnqueueInTransactionAsync(session, JobTables.Default, row, job, request, json, ct)
                 .ConfigureAwait(false);
             if (enqueued.Id != row.Id) {
@@ -657,7 +779,11 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
 
         var answered = Ended(waiting, job);
         await using (var scope = await context.UnitOfWork.BeginAsync(default, ct).ConfigureAwait(false)) {
-            await context.Job.HoldAsync(ct).ConfigureAwait(false);
+            if (await context.Job.HoldAsync(ct).ConfigureAwait(false)) {
+                await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                return WorkflowRunEnd.StopRequested;
+            }
+
             await context.Session.ExecuteAsync(
                     $"""
                      UPDATE elarion_workflow_steps
@@ -786,6 +912,8 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
     private async ValueTask WriteAsync(WorkflowStepRow record) {
         var ct = context.Token;
         await using (var scope = await context.UnitOfWork.BeginAsync(default, ct).ConfigureAwait(false)) {
+            // The record of what ran is written even when the run was asked to stop: the next hold stops it, and the
+            // record lets an undo take the step back.
             await context.Job.HoldAsync(ct).ConfigureAwait(false);
             await InsertAsync(record, ct).ConfigureAwait(false);
             await scope.CommitAsync(CancellationToken.None).ConfigureAwait(false);
@@ -821,6 +949,18 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             }
     }
 }
+
+/// <summary>
+/// The undo of a step the method asked for with one (FR-025): the step's name, the function that makes the command from
+/// the step's answer, and the call that sends it with its types.
+/// </summary>
+/// <param name="Step">The step's name.</param>
+/// <param name="RunAsync">Sends the undo command as the record <c>@undo:{step}</c>.</param>
+/// <param name="Make">Makes the undo command; called when the undo runs.</param>
+internal sealed record PendingUndo(
+    string Step,
+    Func<WorkflowRun, string, object, ValueTask<StepAnswer<Unit>>> RunAsync,
+    Func<object> Make);
 
 /// <summary>What a step answers: the handler's result for the method, or how the advance ends instead.</summary>
 internal readonly struct StepAnswer<TResponse> {

@@ -980,6 +980,7 @@ internal sealed class JobWorker : BackgroundService {
         bool completedInTransaction;
         DateTimeOffset? completedAt;
         var failsForGood = false;
+        var endsCancelled = false;
         JobWait? wait;
         string? answer;
         var scope = run.Store.Scopes.CreateAsyncScope();
@@ -1041,6 +1042,7 @@ internal sealed class JobWorker : BackgroundService {
             completedInTransaction = jobRun.CompletedInTransaction;
             completedAt = store.CompletedAt;
             failsForGood = jobRun.FailsForGood;
+            endsCancelled = jobRun.EndsCancelled;
             wait = jobRun.Wait;
             answer = jobRun.Answer;
         }
@@ -1072,12 +1074,15 @@ internal sealed class JobWorker : BackgroundService {
         }
 
         var reason = run.Reason;
-        var end = reason switch {
-            StopReason.CancelRequested => RunEnd.Cancelled,
-            StopReason.ShutDown => RunEnd.ShutDown,
-            StopReason.LeaseLost => RunEnd.Lost,
-            _ => RunEnd.Failed
-        };
+        // A workflow run that was cancelled ends as cancelled once it stopped, or ran its undos (spec 0083, FR-028).
+        var end = endsCancelled && error is not null
+            ? RunEnd.Cancelled
+            : reason switch {
+                StopReason.CancelRequested => RunEnd.Cancelled,
+                StopReason.ShutDown => RunEnd.ShutDown,
+                StopReason.LeaseLost => RunEnd.Lost,
+                _ => RunEnd.Failed
+            };
         var failure = error
                       ?? (reason == StopReason.Timeout
                           ? AppError.Internal($"The attempt ran longer than its timeout of {policy.Timeout}.", "job.timeout")

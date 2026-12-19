@@ -255,7 +255,7 @@ public sealed class JobCompletionStageTests {
 
         public List<int> OpenScopesSeen { get; } = [];
 
-        public ValueTask<bool> HoldAsync(CancellationToken ct) => ValueTask.FromResult(Matches);
+        public ValueTask<JobHold> HoldAsync(CancellationToken ct) => ValueTask.FromResult(Matches ? JobHold.Held : JobHold.TakenOver);
 
         public ValueTask<bool> CompleteAsync(string? answer, CancellationToken ct) {
             Calls++;

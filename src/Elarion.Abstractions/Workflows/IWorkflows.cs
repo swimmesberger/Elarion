@@ -137,6 +137,79 @@ public interface IWorkflows {
     /// </exception>
     ValueTask<WorkflowSignalOutcome> SignalAsync<T>(Signal<T> signal, Guid runId, T value, CancellationToken ct = default)
         where T : class;
+
+    /// <summary>
+    /// Cancels the run <paramref name="runId"/> (spec 0083, FR-028), and lets it run the undos of its steps first when
+    /// <paramref name="undo"/> is <see langword="true"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>A run that waits</b>, for a signal, a time, a step that runs as a job or its next attempt, ends as cancelled at
+    /// once (<see cref="WorkflowCancelOutcome.Cancelled"/>); with undo it is due at once instead, and its next advance runs
+    /// the undos of its recorded steps, the last step's first, and ends it as cancelled
+    /// (<see cref="WorkflowCancelOutcome.Undoing"/>). <b>A run that advances</b> is asked to stop as a running job is
+    /// (<see cref="WorkflowCancelOutcome.StopRequested"/>): its cancellation token is cancelled, and it sends no further step;
+    /// it then ends as cancelled, or runs its undos first. Either way the job a step runs as is cancelled when it waits, and
+    /// asked to stop when it runs; with undo, the run waits for that job's end before it takes the step back.
+    /// </para>
+    /// <para>
+    /// Only steps that have a record are taken back: a step that was cut off before its record was written has none. An
+    /// advance that answered the method's own end before it saw the request ends as that end, as a job that finishes
+    /// despite a request to stop does.
+    /// </para>
+    /// <para>
+    /// Inside a unit of work the cancel is written in its transaction, and changes nothing when the caller rolls back. It
+    /// locks the run's job row as a signal does, so a cancel that races the end of an advance is never lost: the end sees
+    /// it and leaves the run due, or the cancel waits for the end and finds the run waiting. A later cancel replaces the
+    /// earlier one's choice of undo while the run has not ended.
+    /// </para>
+    /// </remarks>
+    /// <param name="runId">The run's id.</param>
+    /// <param name="undo">Whether the run takes its recorded steps back before it ends.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>What the cancel did; never an exception for a run that has ended or that does not exist.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The host keeps a store per tenant, and the call is in no tenant or in the system scope.
+    /// </exception>
+    ValueTask<WorkflowCancelOutcome> CancelAsync(Guid runId, bool undo, CancellationToken ct = default);
+
+    /// <summary>
+    /// Cancels the latest run of <typeparamref name="TWorkflow"/> with <paramref name="key"/>, as
+    /// <see cref="CancelAsync(Guid, bool, CancellationToken)"/> cancels a run by its id.
+    /// </summary>
+    /// <param name="key">The key the run was started with.</param>
+    /// <param name="undo">Whether the run takes its recorded steps back before it ends.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <typeparam name="TWorkflow">The workflow, a class with <see cref="WorkflowAttribute"/>.</typeparam>
+    /// <returns>What the cancel did; <see cref="WorkflowCancelOutcome.NotFound"/> when the key has no run.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// No composed workflow is <typeparamref name="TWorkflow"/>; or the host keeps a store per tenant, and the call is in
+    /// no tenant or in the system scope.
+    /// </exception>
+    ValueTask<WorkflowCancelOutcome> CancelAsync<TWorkflow>(string key, bool undo, CancellationToken ct = default)
+        where TWorkflow : class;
+}
+
+/// <summary>What a cancel did (spec 0083, FR-028). Written to JSON by its member name.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<WorkflowCancelOutcome>))]
+public enum WorkflowCancelOutcome {
+    /// <summary>The run waited, and has ended as cancelled.</summary>
+    Cancelled,
+
+    /// <summary>The run waited, and is due to run the undos of its recorded steps; it then ends as cancelled.</summary>
+    Undoing,
+
+    /// <summary>
+    /// An advance of the run is in progress and is asked to stop; the run then ends as cancelled, after its undos when
+    /// they were asked for.
+    /// </summary>
+    StopRequested,
+
+    /// <summary>The run had already ended; nothing changed.</summary>
+    AlreadyEnded,
+
+    /// <summary>No run has the id or the key, or, called in a tenant, the run is one of another tenant; nothing changed.</summary>
+    NotFound
 }
 
 /// <summary>What a signal did (spec 0083, FR-020). Written to JSON by its member name.</summary>
@@ -225,8 +298,9 @@ public sealed record WorkflowRunInfo {
     public required WorkflowRunState State { get; init; }
 
     /// <summary>
-    /// Whether the run was cancelled, or failed, while an undo it should have run did not complete. Always
-    /// <see langword="false"/> while undo is not shipped.
+    /// Whether the run was cancelled, or failed, while an undo it should have run did not complete (FR-024, FR-027): an
+    /// undo failed for good, and the undos after it did not run; or the run was cancelled without undo while it ran its
+    /// undos. The run's <see cref="Error"/> names the undo that failed.
     /// </summary>
     public bool UndoIncomplete { get; init; }
 
@@ -251,7 +325,10 @@ public sealed record WorkflowRunInfo {
 
 /// <summary>A recorded step of a workflow run.</summary>
 public sealed record WorkflowStepInfo {
-    /// <summary>The step's name.</summary>
+    /// <summary>
+    /// The step's name; for a wait, a delay or an undo, the record's: <c>@signal:approval#1</c>, <c>@delay#1</c>,
+    /// <c>@undo:deploy</c> (the undo of the step <c>deploy</c>, FR-026).
+    /// </summary>
     public required string Name { get; init; }
 
     /// <summary>The step's place in the run, from 1.</summary>

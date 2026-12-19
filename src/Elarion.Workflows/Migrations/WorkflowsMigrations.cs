@@ -199,3 +199,49 @@ internal sealed class WorkflowSignalsMigration : ICodeMigration {
         return context.ExecuteSqlAsync(sql, cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 3 of the workflow stream (spec 0083, FR-024 to FR-028): what a run needs to take its steps back and to be
+/// cancelled, on its row, and room for the names of undo records.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <c>cancel_mode</c> is null until someone cancels the run, then <c>end</c> (end without undo) or <c>undo</c> (run the
+/// undos, then end as cancelled). It is written by the cancel, in the caller's unit of work, after it locked the run's
+/// job row, and read by every advance and by the end of an advance that waits, under the same lock, so a cancel that
+/// races the end is never lost. <c>undoing</c> is set once the run began to run its undos; <c>undo_incomplete</c> says
+/// that an undo failed for good, or that the run was cancelled without undo while it ran its undos (FR-027).
+/// </para>
+/// <para>
+/// An undo is a record of the run named <c>@undo:{step}</c>, and a step's name has up to 128 characters, so the name
+/// column grows to 134. On PostgreSQL the longer limit changes no row; SQLite has none.
+/// </para>
+/// </remarks>
+internal sealed class WorkflowUndoMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "3";
+
+    /// <inheritdoc />
+    public string Description => "Add the cancel and undo state of a run, and room for the names of undo records";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        var sql = StoreDatabase.PostgreSqlOrSqlite(context.Connection, WorkflowsMigrations.StoreName) switch {
+            StoreProvider.PostgreSql =>
+                """
+                ALTER TABLE elarion_workflow_runs ADD COLUMN IF NOT EXISTS cancel_mode character varying(8);
+                ALTER TABLE elarion_workflow_runs ADD COLUMN IF NOT EXISTS undoing boolean NOT NULL DEFAULT false;
+                ALTER TABLE elarion_workflow_runs ADD COLUMN IF NOT EXISTS undo_incomplete boolean NOT NULL DEFAULT false;
+                ALTER TABLE elarion_workflow_steps ALTER COLUMN name TYPE character varying(134);
+                """,
+            _ =>
+                """
+                ALTER TABLE "elarion_workflow_runs" ADD COLUMN "cancel_mode" TEXT NULL;
+                ALTER TABLE "elarion_workflow_runs" ADD COLUMN "undoing" INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE "elarion_workflow_runs" ADD COLUMN "undo_incomplete" INTEGER NOT NULL DEFAULT 0;
+                """
+        };
+        return context.ExecuteSqlAsync(sql, cancellationToken);
+    }
+}

@@ -28,6 +28,27 @@ internal sealed partial record WorkflowRunRow {
 
     /// <summary>When the run was started, which <see cref="IWorkflowRun.StartedAt"/> answers in every advance.</summary>
     public required DateTimeOffset StartedOnUtc { get; init; }
+
+    /// <summary>
+    /// <see langword="null"/> until the run was cancelled, then <see cref="WorkflowCancelModes.End"/> or
+    /// <see cref="WorkflowCancelModes.Undo"/> (FR-028).
+    /// </summary>
+    public string? CancelMode { get; init; }
+
+    /// <summary>Whether the run began to run its undos (FR-026).</summary>
+    public bool Undoing { get; init; }
+
+    /// <summary>Whether an undo failed for good, or the run was cancelled without undo while it ran its undos (FR-027).</summary>
+    public bool UndoIncomplete { get; init; }
+}
+
+/// <summary>How a run was cancelled (spec 0083, FR-028), as <c>elarion_workflow_runs.cancel_mode</c> keeps it.</summary>
+internal static class WorkflowCancelModes {
+    /// <summary>The run ends as cancelled without running an undo.</summary>
+    public const string End = "end";
+
+    /// <summary>The run runs the undos of its recorded steps, then ends as cancelled.</summary>
+    public const string Undo = "undo";
 }
 
 /// <summary>A recorded step as <c>elarion_workflow_steps</c> keeps it (spec 0083, FR-009).</summary>
@@ -113,9 +134,12 @@ internal sealed partial record WorkflowRunView {
     /// <summary>When the job ended.</summary>
     public DateTimeOffset? EndedOnUtc { get; init; }
 
+    /// <summary>Whether an undo of the run did not complete (FR-024, FR-027).</summary>
+    public bool UndoIncomplete { get; init; }
+
     /// <summary>The columns of a select from the runs (<c>r</c>) joined with their jobs (<c>j</c>).</summary>
     public static readonly SqlStatement JoinedColumns = SqlStatement.Verbatim(
-        "r.id, r.workflow, r.run_key, r.started_on_utc, j.state, j.attempt, j.error, j.ended_on_utc");
+        "r.id, r.workflow, r.run_key, r.started_on_utc, j.state, j.attempt, j.error, j.ended_on_utc, r.undo_incomplete");
 
     /// <summary>The run with its steps.</summary>
     public WorkflowRunInfo ToInfo(IReadOnlyList<WorkflowStepInfo> steps) {
@@ -124,6 +148,7 @@ internal sealed partial record WorkflowRunView {
             Workflow = Workflow,
             Key = RunKey,
             State = WorkflowStates.Of(State),
+            UndoIncomplete = UndoIncomplete,
             Error = JobErrorText.Read(Error),
             Advances = Attempt,
             StartedAt = StartedOnUtc,
@@ -143,7 +168,7 @@ internal sealed partial record WorkflowLatestRun {
     public string? State { get; init; }
 }
 
-/// <summary>A run a signal is sent to by its id, with the name it was stored under and its job's state.</summary>
+/// <summary>A run a signal or a cancel is sent to by its id, with the name it was stored under and its job's state.</summary>
 [SqlRecord("elarion_workflow_runs")]
 internal sealed partial record WorkflowSignalTarget {
     [SqlKey]
