@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0241: A workflow run is a job that replays its recorded steps"
 description: "A workflow run is a row of the job store whose advance runs the workflow method from its start and answers recorded steps from two tables of its own; an advance goes on through the steps it can run, a step is fenced by a hold on the job row and has an id derived from the run and its name, one open run per key rests on a partial unique index, and a suspended advance abandons the method; rejected are a stored position, an engine of its own, one step per advance and a suspension by exception."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-19T23:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0241: A workflow run is a job that replays its recorded steps
 
-- Status: Proposed
+- Status: Accepted (2026-12-19)
 - Date: 2026-12-19
 - Related: [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md) (durable jobs), [ADR-0225](0225-the-job-row-is-the-one-durable-wake-up.md)
   (the job row as the one durable wake-up), [spec 0083](../../specs/0083-workflows.md) (what it must do),
