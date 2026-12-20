@@ -1,4 +1,3 @@
-using System.Globalization;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Pipeline;
@@ -50,9 +49,7 @@ public sealed class StreamApplicationCallGuardDecorator<TRequest, TItem>(
             return inner.HandleAsync(request, ct);
 
         ApplicationCallGuard.Refuse(_logger, metadata.HandlerType);
-        var format = options?.ForbiddenMessageFormat ?? new AuthorizationOptions().ForbiddenMessageFormat;
-        return ValueTask.FromResult<Result<IAsyncEnumerable<TItem>>>(AppError.Forbidden(
-            string.Format(CultureInfo.InvariantCulture, format, ApplicationCallGuard.Requirement)));
+        return ValueTask.FromResult<Result<IAsyncEnumerable<TItem>>>(ApplicationCallGuard.Forbidden(options));
     }
 }
 

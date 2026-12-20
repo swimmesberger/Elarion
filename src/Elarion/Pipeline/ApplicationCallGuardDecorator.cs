@@ -1,9 +1,6 @@
-using System.Diagnostics;
-using System.Globalization;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Pipeline;
-using Elarion.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -49,9 +46,7 @@ public sealed class ApplicationCallGuardDecorator<TRequest, TResponse>(
             return inner.HandleAsync(request, ct);
 
         ApplicationCallGuard.Refuse(_logger, metadata.HandlerType);
-        var format = options?.ForbiddenMessageFormat ?? new AuthorizationOptions().ForbiddenMessageFormat;
-        return ValueTask.FromResult(
-            TResponse.Failure(AppError.Forbidden(string.Format(CultureInfo.InvariantCulture, format, Requirement))));
+        return ValueTask.FromResult(TResponse.Failure(ApplicationCallGuard.Forbidden(options)));
     }
 }
 
@@ -91,26 +86,29 @@ internal static class ApplicationCallGuard {
     /// <summary>The requirement a refused call names in the forbidden message.</summary>
     public const string Requirement = "an operation";
 
+    // The reason and the two ways out, in the warning and in the exception of a handler that cannot carry the refusal.
+    private const string Reason =
+        "it is no operation, so it runs only inside an application call, and it was reached outside one. Add "
+        + "[Operation] to it to let callers reach it, or send it inside an application call (ApplicationCall.Begin() in "
+        + "code of the host that serves no caller).";
+
     public static ILogger Logger(ILoggerFactory? loggerFactory) {
         return (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger(Category);
     }
 
+    /// <summary>The <c>forbidden</c> answer, the one a missing permission gives, naming <see cref="Requirement"/>.</summary>
+    public static AppError Forbidden(AuthorizationOptions? options) {
+        return AuthorizationRefusal.Forbidden(options, Requirement);
+    }
+
     /// <summary>Writes the warning, tags the activity with the denied outcome and counts the denial.</summary>
     public static void Refuse(ILogger logger, Type handlerType) {
-        logger.LogWarning(
-            "Refused {Handler}: it is no operation, so it runs only inside an application call, and it was reached "
-            + "outside one. Add [Operation] to it to let callers reach it, or send it inside an application call "
-            + "(ApplicationCall.Begin() in code of the host that serves no caller).",
-            handlerType.FullName);
-        var outcome = HandlerTelemetry.AuthorizationOutcome(ErrorKind.Forbidden);
-        Activity.Current?.SetTag("elarion.authorization.outcome", outcome);
-        HandlerTelemetry.RecordAuthorizationDenied(handlerType.Name, outcome);
+        logger.LogWarning("Refused {Handler}: " + Reason, handlerType.FullName);
+        AuthorizationRefusal.Record(handlerType, ErrorKind.Forbidden);
     }
 
     /// <summary>The message of the exception a handler that cannot carry the refusal throws.</summary>
     public static string Message(Type handlerType) {
-        return $"Refused {handlerType.FullName}: it is no operation, so it runs only inside an application call, and it "
-               + "was reached outside one. Add [Operation] to it to let callers reach it, or send it inside an "
-               + "application call (ApplicationCall.Begin() in code of the host that serves no caller).";
+        return $"Refused {handlerType.FullName}: {Reason}";
     }
 }

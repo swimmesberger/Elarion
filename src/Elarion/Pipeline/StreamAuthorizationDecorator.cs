@@ -1,8 +1,6 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Pipeline;
-using Elarion.Diagnostics;
-using System.Diagnostics;
 
 namespace Elarion.Pipeline;
 
@@ -34,40 +32,40 @@ public sealed class StreamAuthorizationDecorator<TRequest, TItem>(
     /// <inheritdoc />
     public async ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) {
         // Who may call is asked where a caller enters, never when the application sends the stream handler in process
-        // (ADR-0245, points 4 and 5): inside an application call only its record rules are evaluated.
-        var requirements = ApplicationCall.IsActive
-            ? HandlerAuthorizationRequirements.InProcess(metadata.HandlerType, ResolveResources(request))
-            : CallerRequirements(request);
-        if (!requirements.HasAny && !requirements.AllowAnonymous)
-            return await ApplicationCallStream.StartAsync(inner, request, ct).ConfigureAwait(false);
+        // (ADR-0245, points 4 and 5): inside an application call only its record rules are evaluated, and a stream
+        // handler without one starts without a call to the authorizer.
+        AuthorizationRequirements requirements;
+        if (ApplicationCall.IsActive) {
+            if (resourceBindings is not { Count: > 0 })
+                return await ApplicationCallStream.StartAsync(inner, request, ct).ConfigureAwait(false);
+
+            requirements = HandlerAuthorizationRequirements.InProcess(
+                metadata.HandlerType, ResourceRequirementBindings.Resolve(resourceBindings, request));
+        } else {
+            requirements = CallerRequirements(request);
+            if (!requirements.HasAny && !requirements.AllowAnonymous)
+                return await ApplicationCallStream.StartAsync(inner, request, ct).ConfigureAwait(false);
+        }
 
         var error = await authorizer.AuthorizeAsync(requirements, request, ct).ConfigureAwait(false);
         if (error is null)
             return await ApplicationCallStream.StartAsync(inner, request, ct).ConfigureAwait(false);
 
-        // The outcome follows the denial's kind (a global rule may answer NotFound); see HandlerTelemetry.
-        var outcome = HandlerTelemetry.AuthorizationOutcome(error.Kind);
-        Activity.Current?.SetTag("elarion.authorization.outcome", outcome);
-        HandlerTelemetry.RecordAuthorizationDenied(metadata.HandlerType.Name, outcome);
-        return error;
+        return Deny(error);
     }
 
     private AuthorizationRequirements CallerRequirements(TRequest request) {
         var requirements = HandlerAuthorizationRequirements.Resolve(
             metadata.HandlerType, operationPermission, out var declaredMemberPermissions);
         if (resourceBindings is { Count: > 0 })
-            requirements = requirements with { Resources = ResolveResources(request) };
+            requirements = requirements with { Resources = ResourceRequirementBindings.Resolve(resourceBindings, request) };
 
         return MemberPermissionBindings.Apply(
             requirements, declaredMemberPermissions, memberPermissionBindings, request);
     }
 
-    private IReadOnlyList<ResourceRequirement> ResolveResources(TRequest request) {
-        if (resourceBindings is not { Count: > 0 }) return [];
-
-        var resolved = new ResourceRequirement[resourceBindings.Count];
-        for (var i = 0; i < resourceBindings.Count; i++) resolved[i] = resourceBindings[i].Resolve(request);
-
-        return resolved;
+    private Result<IAsyncEnumerable<TItem>> Deny(AppError error) {
+        AuthorizationRefusal.Record(metadata.HandlerType, error.Kind);
+        return error;
     }
 }

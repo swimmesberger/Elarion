@@ -1,8 +1,6 @@
-using System.Diagnostics;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
-using Elarion.Diagnostics;
 
 namespace Elarion.Pipeline;
 
@@ -66,7 +64,7 @@ public sealed class AuthorizationDecorator<TRequest, TResponse>(
         // Resource ids and member-scoped permissions are per-call state, so they are resolved here from the generated
         // typed accessors (never parsed at run time) and merged into the requirements the authorizer evaluates.
         if (resourceBindings is { Count: > 0 })
-            requirements = requirements with { Resources = ResolveResources(request) };
+            requirements = requirements with { Resources = ResourceRequirementBindings.Resolve(resourceBindings, request) };
 
         requirements = MemberPermissionBindings.Apply(
             requirements, declaredMemberPermissions, memberPermissionBindings, request);
@@ -87,28 +85,18 @@ public sealed class AuthorizationDecorator<TRequest, TResponse>(
     // The record rules of a call the application makes, against the user of the scope: a scope without a user is
     // refused as unauthorized, since the list query's filter would match nothing for it (spec 0086, FR-026, FR-027).
     private async ValueTask<TResponse> HandleInProcessAsync(TRequest request, CancellationToken ct) {
-        var requirements = HandlerAuthorizationRequirements.InProcess(metadata.HandlerType, ResolveResources(request));
+        var requirements = HandlerAuthorizationRequirements.InProcess(
+            metadata.HandlerType, ResourceRequirementBindings.Resolve(resourceBindings, request));
         var error = await authorizer.AuthorizeAsync(requirements, request, ct).ConfigureAwait(false);
         if (error is not null) return Deny(error);
 
         return await inner.HandleAsync(request, ct).ConfigureAwait(false);
     }
 
-    private ResourceRequirement[] ResolveResources(TRequest request) {
-        var bindings = resourceBindings!;
-        var resolved = new ResourceRequirement[bindings.Count];
-        for (var i = 0; i < bindings.Count; i++) resolved[i] = bindings[i].Resolve(request);
-
-        return resolved;
-    }
-
     private TResponse Deny(AppError error) {
-        // Denials are a security-relevant signal: tag the handler span and count by outcome so 401/403 rates are
-        // observable per handler without logging caller identity. The outcome follows the denial's kind — a global rule
-        // may answer NotFound — and ErrorKind is a closed enum, so cardinality stays bounded.
-        var outcome = HandlerTelemetry.AuthorizationOutcome(error.Kind);
-        Activity.Current?.SetTag("elarion.authorization.outcome", outcome);
-        HandlerTelemetry.RecordAuthorizationDenied(metadata.HandlerType.Name, outcome);
+        // Denials are a security-relevant signal: tagged on the handler span and counted by outcome, so 401/403 rates
+        // are observable per handler without logging caller identity.
+        AuthorizationRefusal.Record(metadata.HandlerType, error.Kind);
         return TResponse.Failure(error);
     }
 }
