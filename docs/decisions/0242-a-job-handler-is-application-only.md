@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0242: A job's handler is application-only"
 description: "A [Job] handler, and one marked [ApplicationOnly], takes no implicit permission and is refused outside an application call; the build refuses offering it to callers, so internal steps leave the grants and the TypeScript permissions without leaving a caller unchecked."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-20T14:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0242: A job's handler is application-only
 
-- Status: Proposed
+- Status: Accepted (2026-12-20)
 - Date: 2026-12-20
 - Related: [ADR-0141](0141-an-operation-requires-its-own-permission-by-default.md) (the implicit permission),
   [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md) (durable jobs)

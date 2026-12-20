@@ -2,6 +2,7 @@
 
 ## 2026-12-20
 
+* **Update**: [ADR-0242](decisions/0242-a-job-handler-is-application-only.md) and [ADR-0243](decisions/0243-the-events-client-reads-its-stream-with-fetch.md) accepted
 * **Added**: [ADR-0243](decisions/0243-the-events-client-reads-its-stream-with-fetch.md) (proposed), the events client reads its stream with fetch so a bearer token reaches it
 * **Added**: [ADR-0242](decisions/0242-a-job-handler-is-application-only.md) (proposed), a job's handler is application-only; the authorization, jobs, testing, attributes and diagnostics pages, the client events, PWA, TypeScript client and UI packages pages for the fetch-based stream and the shell's events, and the glossary term *application-only handler*
 * **Update**: the guide to [work that runs later](concepts/background-work.mdx) points to the Billing sample's example of each layer; the [workflows](capabilities/workflows.mdx) page no longer tells the host to register what the package registers itself
