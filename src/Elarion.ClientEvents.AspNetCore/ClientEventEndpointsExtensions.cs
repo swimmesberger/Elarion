@@ -7,6 +7,7 @@ using Elarion;
 using Elarion.Abstractions.Identity;
 using Elarion.ClientEvents;
 using Elarion.ClientEvents.AspNetCore;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -32,6 +33,12 @@ namespace Microsoft.AspNetCore.Builder;
 /// declaring <c>AllowAnyResource</c> skips the authorizer — its resource segment is a routing key). User
 /// scope is always the caller's own. Delivery is at-most-once.
 /// </para>
+/// <para>
+/// The caller signs in as on every other endpoint: a cookie, or a bearer token in the <c>Authorization</c> header,
+/// which the generated events client sends because it reads the stream with <c>fetch</c>. A stream lasts no longer
+/// than the credential that opened it: it ends when the authentication's expiry passes (a token's <c>exp</c>, a
+/// cookie ticket's end), and the client connects again with the credential it holds then.
+/// </para>
 /// </remarks>
 public static class ClientEventEndpointsExtensions {
     private const string ConnectedEventType = ClientEventControlEvents.Connected;
@@ -41,6 +48,14 @@ public static class ClientEventEndpointsExtensions {
     // mirrors this keep-alive wire contract (event name + interval) and the WaitForNextAsync pattern —
     // deliberately duplicated, no shared home below ASP.NET. Change one → change the other.
     private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);
+
+    // The shortest a stream lasts, however close its credential is to its expiry: a token the authentication handler
+    // still accepts within its clock skew, already past its expiry, would otherwise end each stream it opens at once.
+    private static readonly TimeSpan MinimumStreamLifetime = TimeSpan.FromMinutes(1);
+
+    // The longest a stream's timer runs: a cancellation timer takes no more than about 49 days. A stream whose
+    // credential lasts longer ends after this and is opened again.
+    private static readonly TimeSpan MaximumStreamLifetime = TimeSpan.FromDays(30);
 
     /// <summary>
     /// Maps the SSE endpoint at <paramref name="pattern"/> (requires <c>AddElarionClientEvents</c>).
@@ -115,18 +130,41 @@ public static class ClientEventEndpointsExtensions {
         }
 
         var source = services.GetRequiredService<IClientEventSubscriptionSource>();
+        var time = services.GetService<TimeProvider>() ?? TimeProvider.System;
         return TypedResults.ServerSentEvents(
-            StreamAsync(source.Subscribe(resolution.Subscriptions), context.RequestAborted));
+            StreamAsync(source.Subscribe(resolution.Subscriptions), StreamLifetime(context, time), time,
+                context.RequestAborted));
+    }
+
+    /// <summary>
+    /// How long the stream may last: until the expiry of the authentication that signed the caller in, no shorter than
+    /// <see cref="MinimumStreamLifetime"/> and no longer than <see cref="MaximumStreamLifetime"/>; unbounded when the
+    /// authentication names no expiry (or the caller was signed in some other way).
+    /// </summary>
+    private static TimeSpan? StreamLifetime(HttpContext context, TimeProvider time) {
+        if (context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Properties?.ExpiresUtc is not
+            { } expires) return null;
+
+        var remaining = expires - time.GetUtcNow();
+        if (remaining < MinimumStreamLifetime) return MinimumStreamLifetime;
+        return remaining > MaximumStreamLifetime ? MaximumStreamLifetime : remaining;
     }
 
     /// <summary>
     /// Adapts the subscription's channel to the SSE item stream: payloads are already canonical JSON, so
     /// items are <see cref="SseItem{T}"/> of <see cref="string"/> (written as-is, never re-serialized).
-    /// Owns the handle for the connection's lifetime.
+    /// Owns the handle for the connection's lifetime, which ends when the client goes or <paramref name="lifetime"/>
+    /// passes.
     /// </summary>
     private static async IAsyncEnumerable<SseItem<string>> StreamAsync(
-        ClientEventSubscriptionHandle handle, [EnumeratorCancellation] CancellationToken ct) {
+        ClientEventSubscriptionHandle handle, TimeSpan? lifetime, TimeProvider time,
+        [EnumeratorCancellation] CancellationToken requestAborted) {
         using var subscription = handle;
+        using var expiry = lifetime is { } remaining ? new CancellationTokenSource(remaining, time) : null;
+        using var ended = expiry is null
+            ? null
+            : CancellationTokenSource.CreateLinkedTokenSource(requestAborted, expiry.Token);
+        var ct = ended?.Token ?? requestAborted;
         yield return new SseItem<string>(string.Empty, ConnectedEventType);
 
         var reader = subscription.Events;
@@ -161,7 +199,7 @@ public static class ClientEventEndpointsExtensions {
             return (await pendingRead ? StreamSignal.Event : StreamSignal.Completed, null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) {
-            // The client disconnected — the normal end of an SSE stream, not an error.
+            // The client disconnected, or the credential expired: the normal end of an SSE stream, not an error.
             return (StreamSignal.Completed, null);
         }
     }

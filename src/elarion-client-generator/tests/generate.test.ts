@@ -3443,18 +3443,11 @@ describe('client events (ADR-0043)', () => {
     expect(withEmptyEvents.clientSource).toBe(without.clientSource)
   })
 
-  it('subscribes over one EventSource, validates payloads, and dispatches to typed handlers', async () => {
+  it('subscribes over one connection, validates payloads, and dispatches to typed handlers', async () => {
     const generated = generateRpcClientFiles(eventsTestSchema())
     const eventsModule = await loadGeneratedEventsClient(generated.eventsClientSource as string)
-    const sources: FakeEventSource[] = []
-    const events = eventsModule.createElarionEvents({
-      url: '/events',
-      eventSource: (url) => {
-        const source = new FakeEventSource(url)
-        sources.push(source)
-        return source
-      },
-    })
+    const server = new FakeEventServer()
+    const events = eventsModule.createElarionEvents({url: '/events', fetch: server.fetch})
 
     const received: unknown[] = []
     let connectedCount = 0
@@ -3463,90 +3456,127 @@ describe('client events (ADR-0043)', () => {
     })
     const unsubscribe = events['invoicing']['invoiceChanged'].subscribe((payload) => received.push(payload))
 
-    await microtasks()
-    expect(sources).toHaveLength(1)
-    const decodedUrl = decodeURIComponent(sources[0].url)
+    await settle()
+    expect(server.connections).toHaveLength(1)
+    const decodedUrl = decodeURIComponent(server.connections[0].url)
     expect(decodedUrl).toContain('subscriptions=')
     expect(decodedUrl).toContain('"topic":"invoicing.invoiceChanged"')
+    expect(server.connections[0].headers.get('Accept')).toBe('text/event-stream')
+    expect(server.connections[0].init.cache).toBe('no-store')
 
-    sources[0].emit('elarion.connected', '{}')
+    await server.connections[0].emit('elarion.connected', '')
     expect(connectedCount).toBe(1)
 
-    sources[0].emit('invoicing.invoiceChanged', JSON.stringify({invoiceId: 'inv-1'}))
+    await server.connections[0].emit('invoicing.invoiceChanged', JSON.stringify({invoiceId: 'inv-1'}))
     expect(received).toEqual([{invoiceId: 'inv-1'}])
 
     // Dropping the last subscription closes the connection without opening a new one.
     unsubscribe()
-    await microtasks()
-    expect(sources[0].closed).toBe(true)
-    expect(sources).toHaveLength(1)
+    await settle()
+    expect(server.connections[0].aborted).toBe(true)
+    expect(server.connections).toHaveLength(1)
+  })
+
+  it('sends the headers on every connection, read again for each, so a refreshed bearer token goes along', async () => {
+    const generated = generateRpcClientFiles(eventsTestSchema())
+    const eventsModule = await loadGeneratedEventsClient(generated.eventsClientSource as string)
+    const server = new FakeEventServer()
+    let token = 'first'
+    const events = eventsModule.createElarionEvents({
+      url: 'https://api.example.com/events',
+      fetch: server.fetch,
+      headers: async () => ({Authorization: `Bearer ${token}`}),
+      credentials: 'include',
+      reconnectDelay: () => 0,
+    })
+    events['invoicing']['invoiceChanged'].subscribe(() => {
+    })
+    await settle()
+
+    expect(server.connections[0].headers.get('Authorization')).toBe('Bearer first')
+    expect(server.connections[0].init.credentials).toBe('include')
+    expect(server.connections[0].url).not.toContain('first')
+
+    // The server ends the stream when the token that opened it expires; the client connects again with the new one.
+    token = 'second'
+    server.connections[0].end()
+    await settle()
+
+    expect(server.connections).toHaveLength(2)
+    expect(server.connections[1].headers.get('Authorization')).toBe('Bearer second')
   })
 
   it('drops invalid payloads and reports them via onEventError', async () => {
     const generated = generateRpcClientFiles(eventsTestSchema())
     const eventsModule = await loadGeneratedEventsClient(generated.eventsClientSource as string)
-    const sources: FakeEventSource[] = []
+    const server = new FakeEventServer()
     const errors: Array<{ topic: string; error: unknown }> = []
     const events = eventsModule.createElarionEvents({
       url: '/events',
-      eventSource: (url) => {
-        const source = new FakeEventSource(url)
-        sources.push(source)
-        return source
-      },
+      fetch: server.fetch,
       onEventError: (topic, error) => errors.push({topic, error}),
     })
 
     const received: unknown[] = []
     events['invoicing']['invoiceChanged'].subscribe((payload) => received.push(payload))
-    await microtasks()
+    await settle()
 
-    sources[0].emit('invoicing.invoiceChanged', JSON.stringify({wrong: true}))
+    await server.connections[0].emit('invoicing.invoiceChanged', JSON.stringify({wrong: true}))
 
     expect(received).toEqual([])
     expect(errors).toHaveLength(1)
     expect(errors[0].topic).toBe('invoicing.invoiceChanged')
   })
 
+  it('reads the event stream format: CRLF, LF and CR line ends split across chunks, comments, multi-line data', async () => {
+    const generated = generateRpcClientFiles(eventsTestSchema())
+    const eventsModule = await loadGeneratedEventsClient(generated.eventsClientSource as string)
+    const server = new FakeEventServer()
+    const events = eventsModule.createElarionEvents({url: '/events', fetch: server.fetch, validateEvents: false})
+    const received: unknown[] = []
+    events['invoicing']['invoiceChanged'].subscribe((payload) => received.push(payload))
+    await settle()
+    const connection = server.connections[0]
+
+    await connection.write(': keep-alive comment\r\nevent: invoicing.invoiceChanged\r')
+    await connection.write('\ndata: {"invoiceId":\rdata: "inv-1"}\r')
+    await connection.write('\r')
+    expect(received).toEqual([])
+    await connection.write('event: invoicing.invoiceChanged\ndata:{"invoiceId":"inv-2"}\n\n')
+    // An event of a topic the connection did not subscribe, and one without a data line, are not handed on.
+    await connection.write('event: other.topic\ndata: {}\n\nevent: invoicing.invoiceChanged\n\n')
+
+    expect(received).toEqual([{invoiceId: 'inv-1'}, {invoiceId: 'inv-2'}])
+  })
+
   it('reconnects with the resource scope when a resource subscription is added', async () => {
     const generated = generateRpcClientFiles(eventsTestSchema())
     const eventsModule = await loadGeneratedEventsClient(generated.eventsClientSource as string)
-    const sources: FakeEventSource[] = []
-    const events = eventsModule.createElarionEvents({
-      url: '/events',
-      eventSource: (url) => {
-        const source = new FakeEventSource(url)
-        sources.push(source)
-        return source
-      },
-    })
+    const server = new FakeEventServer()
+    const events = eventsModule.createElarionEvents({url: '/events', fetch: server.fetch})
 
     events['invoicing']['invoiceChanged'].subscribe(() => {
     })
-    await microtasks()
-    expect(sources).toHaveLength(1)
+    await settle()
+    expect(server.connections).toHaveLength(1)
 
     events.$client.subscribe('invoicing.invoiceChanged', {resource: 'customer:42'}, () => {
     })
-    await microtasks()
+    await settle()
 
-    expect(sources).toHaveLength(2)
-    expect(sources[0].closed).toBe(true)
-    expect(decodeURIComponent(sources[1].url)).toContain('"resource":"customer:42"')
+    expect(server.connections).toHaveLength(2)
+    expect(server.connections[0].aborted).toBe(true)
+    expect(decodeURIComponent(server.connections[1].url)).toContain('"resource":"customer:42"')
   })
 
-  it('reopens a connection the EventSource gave up on, backing off until it connects again', async () => {
+  it('connects again after a refused connection, backing off until the server says it is connected', async () => {
     const generated = generateRpcClientFiles(eventsTestSchema())
     const eventsModule = await loadGeneratedEventsClient(generated.eventsClientSource as string)
-    const sources: FakeEventSource[] = []
+    const server = new FakeEventServer()
     const attempts: number[] = []
     const events = eventsModule.createElarionEvents({
       url: '/events',
-      eventSource: (url) => {
-        const source = new FakeEventSource(url)
-        sources.push(source)
-        return source
-      },
+      fetch: server.fetch,
       reconnectDelay: (attempt) => {
         attempts.push(attempt)
         return 0
@@ -3556,107 +3586,118 @@ describe('client events (ADR-0043)', () => {
     events.$client.onConnected(() => {
       connectedCount += 1
     })
+
+    // A 401 until a token is refreshed, then a login page: neither is an event stream.
+    server.refusals.push(
+      () => new Response(null, {status: 401}),
+      () => new Response('<html></html>', {status: 200, headers: {'Content-Type': 'text/html'}}))
     events['invoicing']['invoiceChanged'].subscribe(() => {
     })
-    await microtasks()
+    await settle()
 
-    // A 401, a login page or a 502 fails the connection for good: readyState CLOSED, no platform retry.
-    sources[0].fail()
-    await microtasks()
-    expect(sources).toHaveLength(2)
-    expect(sources[1].url).toBe(sources[0].url)
-
-    sources[1].fail()
-    await microtasks()
-    expect(sources).toHaveLength(3)
     expect(attempts).toEqual([0, 1])
+    expect(server.connections).toHaveLength(1)
 
     // Connecting again resets the backoff and tells the app to re-query.
-    sources[2].emit('elarion.connected', '{}')
+    await server.connections[0].emit('elarion.connected', '')
     expect(connectedCount).toBe(1)
-    sources[2].fail()
-    await microtasks()
+    server.connections[0].fail()
+    await settle()
     expect(attempts).toEqual([0, 1, 0])
+    expect(server.connections).toHaveLength(2)
   })
 
-  it('leaves a dropped connection the EventSource is still retrying to the EventSource', async () => {
+  it('sends the id of the last event it received when it connects again', async () => {
     const generated = generateRpcClientFiles(eventsTestSchema())
     const eventsModule = await loadGeneratedEventsClient(generated.eventsClientSource as string)
-    const sources: FakeEventSource[] = []
-    const events = eventsModule.createElarionEvents({
-      url: '/events',
-      eventSource: (url) => {
-        const source = new FakeEventSource(url)
-        sources.push(source)
-        return source
-      },
-      reconnectDelay: () => 0,
-    })
+    const server = new FakeEventServer()
+    const events = eventsModule.createElarionEvents({url: '/events', fetch: server.fetch, reconnectDelay: () => 0})
     events['invoicing']['invoiceChanged'].subscribe(() => {
     })
-    await microtasks()
+    await settle()
+    expect(server.connections[0].headers.has('Last-Event-ID')).toBe(false)
 
-    sources[0].readyState = 0
-    sources[0].emit('error', '')
-    await microtasks()
+    await server.connections[0].emit('invoicing.invoiceChanged', JSON.stringify({invoiceId: 'inv-1'}), 'event-7')
+    server.connections[0].end()
+    await settle()
 
-    expect(sources).toHaveLength(1)
-    expect(sources[0].closed).toBe(false)
+    expect(server.connections[1].headers.get('Last-Event-ID')).toBe('event-7')
   })
 
   it('cancels a pending reconnect when the client is closed', async () => {
     const generated = generateRpcClientFiles(eventsTestSchema())
     const eventsModule = await loadGeneratedEventsClient(generated.eventsClientSource as string)
-    const sources: FakeEventSource[] = []
-    const events = eventsModule.createElarionEvents({
-      url: '/events',
-      eventSource: (url) => {
-        const source = new FakeEventSource(url)
-        sources.push(source)
-        return source
-      },
-      reconnectDelay: () => 0,
-    })
+    const server = new FakeEventServer()
+    const events = eventsModule.createElarionEvents({url: '/events', fetch: server.fetch, reconnectDelay: () => 0})
     events['invoicing']['invoiceChanged'].subscribe(() => {
     })
-    await microtasks()
+    await settle()
 
-    sources[0].fail()
+    server.connections[0].fail()
     events.$client.close()
-    await microtasks()
+    await settle()
 
-    expect(sources).toHaveLength(1)
+    expect(server.connections).toHaveLength(1)
   })
 })
 
-class FakeEventSource {
-  readonly listeners = new Map<string, Array<(event: { data?: unknown }) => void>>()
-  closed = false
-  readyState = 1
+// The server side of the stream for the generated client: each fetch opens a connection the test writes events to, ends
+// or fails; the next of `refusals` answers a connection instead.
+class FakeEventServer {
+  readonly connections: FakeEventConnection[] = []
+  readonly refusals: Array<() => Response> = []
 
-  constructor(readonly url: string) {
+  readonly fetch = async (url: string, init: RequestInit): Promise<Response> => {
+    const refusal = this.refusals.shift()
+    if (refusal !== undefined) return refusal()
+    const connection = new FakeEventConnection(url, init)
+    this.connections.push(connection)
+    return connection.response
+  }
+}
+
+class FakeEventConnection {
+  readonly response: Response
+  aborted = false
+  private stream!: ReadableStreamDefaultController<Uint8Array>
+
+  constructor(readonly url: string, readonly init: RequestInit) {
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        this.stream = controller
+      },
+    })
+    this.response = new Response(body, {status: 200, headers: {'Content-Type': 'text/event-stream; charset=utf-8'}})
+    init.signal?.addEventListener('abort', () => {
+      this.aborted = true
+      this.fail()
+    })
   }
 
-  addEventListener(type: string, listener: (event: { data?: unknown }) => void): void {
-    const list = this.listeners.get(type) ?? []
-    list.push(listener)
-    this.listeners.set(type, list)
+  get headers(): Headers {
+    return new Headers(this.init.headers)
   }
 
-  close(): void {
-    this.closed = true
-    this.readyState = 2
+  async emit(type: string, data: string, id?: string): Promise<void> {
+    await this.write(`event: ${type}\ndata: ${data}\n${id === undefined ? '' : `id: ${id}\n`}\n`)
   }
 
-  // What the platform EventSource does on a non-200 or non-event-stream answer.
+  async write(text: string): Promise<void> {
+    this.stream.enqueue(new TextEncoder().encode(text))
+    await settle()
+  }
+
+  // The server ends the stream.
+  end(): void {
+    this.stream.close()
+  }
+
+  // The connection breaks: the network, or the client's own abort.
   fail(): void {
-    this.readyState = 2
-    this.emit('error', '')
-  }
-
-  emit(type: string, data: string): void {
-    for (const listener of this.listeners.get(type) ?? []) {
-      listener({data})
+    try {
+      this.stream.error(new TypeError('network error'))
+    } catch {
+      // Already closed.
     }
   }
 }
@@ -3680,7 +3721,9 @@ interface EventsClientForTests {
 interface EventsClientModule {
   createElarionEvents(options: {
     url: string
-    eventSource?: (url: string) => FakeEventSource
+    fetch?: (url: string, init: RequestInit) => Promise<Response>
+    headers?: HeadersInit | (() => HeadersInit | Promise<HeadersInit>)
+    credentials?: RequestCredentials
     validateEvents?: boolean
     onEventError?: (topic: string, error: unknown) => void
     reconnectDelay?: (attempt: number) => number
@@ -3742,8 +3785,9 @@ async function loadGeneratedEventsClient(eventsClientSource: string): Promise<Ev
   return await import(pathToFileURL(join(dir, 'events-client.mjs')).href) as EventsClientModule
 }
 
-function microtasks(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0))
+// Lets the client's reads and the reconnects it schedules with a delay of 0 run.
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
 describe('uploaded files (ADR-0105)', () => {

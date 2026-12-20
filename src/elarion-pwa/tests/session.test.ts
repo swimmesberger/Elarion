@@ -1,18 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   createSessionRenewal,
-  DEFAULT_SESSION_PROBE_INTERVAL_MS,
   DEFAULT_SESSION_RENEWAL_GUARD_MS,
   DEFAULT_SESSION_RENEWAL_STORAGE_KEY,
   isSessionExpired,
   type ReloadGuardStorage,
-  type SessionEventSource,
   type SessionRenewalOptions,
 } from '../src/index.js'
 
 // An authenticating proxy renews its session only on a full page load. Behind it, an installed app meets the expiry
-// on an API call — a login redirect a fetch cannot follow, an event stream that gives up — and a single reload lets
-// the proxy renew the session.
+// on an API call or the client-events stream — a 401, or a login redirect a fetch cannot follow — and a single reload
+// lets the proxy renew the session.
 
 const NOW = 10_000_000
 
@@ -26,21 +24,6 @@ class MemoryStorage implements ReloadGuardStorage {
   }
 }
 
-class FakeEventSource implements SessionEventSource {
-  readonly listeners = new Map<string, Array<(event: unknown) => void>>()
-  readyState = 0
-  constructor(readonly url: string) {}
-  addEventListener(type: string, listener: (event: unknown) => void): void {
-    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener])
-  }
-  close(): void {
-    this.readyState = 2
-  }
-  emit(type: string): void {
-    for (const listener of this.listeners.get(type) ?? []) listener({})
-  }
-}
-
 function opaqueRedirect(): Response {
   // The fetch spec's filtered response for redirect: 'manual' — status 0, type 'opaqueredirect'.
   return { status: 0, type: 'opaqueredirect', ok: false } as unknown as Response
@@ -50,7 +33,6 @@ interface Harness {
   reloads: number
   signedOut: number
   calls: Array<{ input: string | URL | Request; init?: RequestInit }>
-  sources: FakeEventSource[]
   storage: MemoryStorage
   clock: { now: number }
   session: ReturnType<typeof createSessionRenewal>
@@ -61,7 +43,6 @@ function harness(answer: () => Response | Promise<Response>, overrides: Partial<
     reloads: 0,
     signedOut: 0,
     calls: [] as Harness['calls'],
-    sources: [] as FakeEventSource[],
     storage: new MemoryStorage(),
     clock: { now: NOW },
   }
@@ -77,11 +58,6 @@ function harness(answer: () => Response | Promise<Response>, overrides: Partial<
     fetch: async (input, init) => {
       h.calls.push({ input, init })
       return answer()
-    },
-    createEventSource: (url) => {
-      const source = new FakeEventSource(url)
-      h.sources.push(source)
-      return source
     },
     ...overrides,
   })
@@ -197,62 +173,27 @@ describe('fetch', () => {
   })
 })
 
-describe('eventSource', () => {
-  it('probes the stream URL on an error and renews when the session expired', async () => {
+describe('fetch for the client-events stream', () => {
+  it('keeps the stream\'s Accept, and renews when the stream is answered with a 401', async () => {
     const h = harness(() => new Response(null, { status: 401 }))
-    const source = h.session.eventSource('/events?subscriptions=x')
 
-    source satisfies SessionEventSource
-    h.sources[0].emit('error')
-    await flush()
+    // What the generated client-events client sends.
+    const stream = h.session.fetch('/events?subscriptions=x', { headers: { Accept: 'text/event-stream' }, cache: 'no-store' })
 
-    expect(h.calls).toHaveLength(1)
-    expect(h.calls[0].input).toBe('/events?subscriptions=x')
+    expect(await settled(stream)).toBe('pending')
     const init = h.calls[0].init!
-    expect(new Headers(init.headers).get('X-Requested-With')).toBe('XMLHttpRequest')
     expect(new Headers(init.headers).get('Accept')).toBe('text/event-stream')
+    expect(new Headers(init.headers).get('X-Requested-With')).toBe('XMLHttpRequest')
     expect(init.redirect).toBe('manual')
-    expect(init.signal?.aborted).toBe(true)
     expect(h.reloads).toBe(1)
   })
 
-  it('leaves a stream that is still authorized to its own retries', async () => {
+  it('passes an open stream through', async () => {
     const h = harness(() => new Response('', { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))
-    h.session.eventSource('/events')
 
-    h.sources[0].emit('error')
-    await flush()
+    const answer = await settled(h.session.fetch('/events', { headers: { Accept: 'text/event-stream' } }))
 
-    expect(h.calls).toHaveLength(1)
-    expect(h.calls[0].init!.signal?.aborted).toBe(true)
+    expect(answer).not.toBe('pending')
     expect(h.reloads).toBe(0)
-  })
-
-  it('ignores a probe that fails on the network', async () => {
-    const h = harness(() => Promise.reject(new TypeError('Failed to fetch')))
-    h.session.eventSource('/events')
-
-    h.sources[0].emit('error')
-    await flush()
-
-    expect(h.reloads).toBe(0)
-    expect(h.signedOut).toBe(0)
-  })
-
-  it('probes at most once per interval however often the stream reports an error', async () => {
-    const h = harness(() => new Response(null, { status: 200 }))
-    h.session.eventSource('/events')
-
-    h.sources[0].emit('error')
-    h.sources[0].emit('error')
-    await flush()
-    h.sources[0].emit('error')
-    await flush()
-    expect(h.calls).toHaveLength(1)
-
-    h.clock.now += DEFAULT_SESSION_PROBE_INTERVAL_MS
-    h.sources[0].emit('error')
-    await flush()
-    expect(h.calls).toHaveLength(2)
   })
 })

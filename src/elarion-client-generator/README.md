@@ -118,16 +118,18 @@ issue messages by field path in the server's `ValidationErrorData.fieldErrors` n
 
 When the schema carries an `events` block (the host registers Elarion client-event topics, ADR-0043), the generator
 additionally emits `events-client.ts`: `createElarionEvents(...)` multiplexes topic-typed subscriptions over one
-`EventSource`, validates incoming payloads with the generated Zod schemas (`rpcEventPayloadSchemas`), and exposes
-`$client.onConnected(...)` — fired on connect and every reconnect — as the "you may have missed events, re-query"
-signal. The platform `EventSource` stops retrying when an answer is not a 200 event stream (a 401, a login page, a
-502 during a restart), so the client reopens such a connection itself, backing off from 1 s to 30 s
-(`reconnectDelay`). Event-free schemas produce byte-identical output with no events file.
+server-sent event stream, validates incoming payloads with the generated Zod schemas (`rpcEventPayloadSchemas`), and
+exposes `$client.onConnected(...)` — fired on connect and every reconnect — as the "you may have missed events,
+re-query" signal. It reads the stream with `fetch`, not the platform `EventSource`, so it sends `headers` (read again
+for every connection, so a refreshed bearer token goes along), `credentials` and a `fetch` of your own. A stream that
+ends, fails or is refused (a 401, a login page, a 502 during a restart) is opened again, backing off from 1 s to 30 s
+(`reconnectDelay`), with the `Last-Event-ID` of the last event received. Event-free schemas produce byte-identical
+output with no events file.
 
 ```ts
 import { createElarionEvents } from './generated/events-client'
 
-const events = createElarionEvents({ url: '/events' })
+const events = createElarionEvents({ url: '/events', headers: () => ({ Authorization: `Bearer ${getAccessToken()}` }) })
 events.invoicing.invoiceChanged.subscribe((evt) => refetch(evt.invoiceId))
 events.$client.onConnected(() => refetchAll())
 ```
