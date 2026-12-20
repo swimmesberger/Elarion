@@ -247,6 +247,13 @@ transport-neutral decorator in core, the default implementation in an opt-in pac
 strongest intended implementation.
 _Avoid_: extension point (a module-owned place others contribute to), hook, plug-in point, abstraction layer
 
+**Ambient state**:
+A value that travels on the execution flow (an `AsyncLocal`, a `ThreadLocal`, a `[ThreadStatic]` field) and not on an
+object the code holds, so no constructor and no signature shows who depends on it. The packages avoid it: a fact
+reaches code as a parameter, a field, a scoped service or the registration it resolves, and a new ambient value needs
+a decision record (`AGENTS.md`). ADR-0247, proposed, lists the ones that exist.
+_Avoid_: ambient context, call context, flow state
+
 **Provider**:
 A package that implements a seam for one concrete technology. Replacing it changes no handler attribute and no
 DTO.
@@ -285,6 +292,12 @@ stream handler need it too, and one on no transport that routes by name (`Operat
 by its type or its route. A handler without it is no operation: it has no permission and runs only inside an
 application call (ADR-0245).
 _Avoid_: RPC method, command (a kind of request), endpoint (which has a route of its own)
+
+**Way in** (proposed):
+The registration through which a caller reaches an operation, `IOperation<TRequest, TResponse>`: the operation's
+handler pipeline with the check of who may call. A transport resolves the way in and the application resolves the
+handler, so what code resolves says who is calling; a handler without `[Operation]` has none (ADR-0246).
+_Avoid_: entry point, door, endpoint
 
 **Operation wire**:
 The transport that serves each operation of a host at its own URL, `POST {prefix}/{operation}` with the request as a
