@@ -35,7 +35,7 @@ handler only mutates local (ACID) database state.
 ## Usage
 
 ```csharp
-[Idempotent]
+[Operation, Idempotent]
 public sealed class CreatePaymentHandler
     : IHandler<CreatePaymentCommand, Result<PaymentResponse>> { … }
 ```

@@ -22,7 +22,7 @@ builder.AddElarion(elarion => elarion
     // Client-event subscriptions are fail-closed and require an authenticated user, so even this open demo carries a
     // principal, read from its "sub" claim.
     .UseCurrentUser(user => user.UserIdClaimType = "sub")
-    // Every handler requires a signed-in caller holding the permission named like its operation (ADR-0141):
+    // Every operation requires a signed-in caller holding the permission named like it (ADR-0141):
     // market.quotes, market.quote. This open demo grants every permission to every signed-in caller in one line; a
     // real host grants them per role, for example grants.GrantAll("admin").
     .UseAuthorization(grants => grants.GrantAllToAuthenticated()));

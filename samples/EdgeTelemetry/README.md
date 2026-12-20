@@ -22,8 +22,8 @@ GET /devices/{id}/history/stream             direct MapGet (RDG binding) → laz
         │                                    bind → handler → Result<T> or streamed rows
         ▼
 [Operation] handlers ([AppModule] Telemetry) registered by the GENERATED module bootstrapper
-        │                                    (AddElarion) — one always-on observability decorator only;
-        │                                    gate decorators would attach per attribute
+        │                                    (AddElarion) — observability, the operation's permission
+        │                                    check, and further stages only where attributes ask
         ▼
 Elarion.Sql                    (ADR-0058)    the access half: [SqlRecord] → generated
         │                                    ISqlRowMapper<T> + injection-safe interpolation
@@ -85,8 +85,8 @@ dotnet publish samples/EdgeTelemetry/EdgeTelemetry.Api -c Release -o out
 ./out/EdgeTelemetry.Api
 ```
 
-Every call carries the device key: each handler requires a signed-in caller holding the permission named like its
-operation ([ADR-0141](../../docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md)), and the
+Every call carries the device key: each operation requires a signed-in caller holding the permission named like it
+([ADR-0141](../../docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md)), and the
 host signs a device in from the `X-Device-Key` header (`Telemetry:DeviceKey` in `appsettings.json`) with the
 `device` role, which one line in `AddElarion` grants the Telemetry module's permissions:
 `UseAuthorization(grants => grants.Grant("device", ElarionPermissions.ByModule["Telemetry"]))`. The operations of the Jobs
@@ -144,10 +144,10 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   SSE export is cold (one query per request), unbuffered, and holds its connection/reader only until the
   consumer completes or disconnects. It is intentionally unlike [LiveQuotes](../LiveQuotes), whose
   producer-owned `StreamHub` is hot, ordered, and resumable. Failures are `Result` values (`AppError.NotFound`, `AppError.Validation`),
-  not exceptions. With no functional decorator attributes only the always-on `ObservabilityDecorator` wraps the
-  handlers (ADR-0059: merged tracing + user-context enrichment — the `Elarion.Handlers` span +
-  `handler.execution.duration` metric per call, near-zero cost when nothing listens); add `[Idempotent]`
-  or `[RequirePermission]` later and only then does a gate decorator join the chain.
+  not exceptions. The always-on `ObservabilityDecorator` wraps every handler (ADR-0059: merged tracing +
+  user-context enrichment — the `Elarion.Handlers` span + `handler.execution.duration` metric per call, near-zero
+  cost when nothing listens), and the authorization decorator checks each operation's own permission (ADR-0141); a
+  stage such as `[Idempotent]` joins the chain only when its attribute is added.
 - **`Modules/Telemetry/ReadingSheetRow.cs`** and the two spreadsheet handlers — readings as
   [spreadsheet records](https://elarion.wimmesberger.dev/docs/capabilities/spreadsheets) (ADR-0108).
   `[SpreadsheetRecord]` generates the mapping both ways, so the native binary writes and reads workbooks
@@ -188,7 +188,7 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   line: bind → typed handler call → `ElarionHttpResults.ToResult` (200 / 400 / 404 ProblemDetails).
   The stream endpoint is the same RDG-visible shape: its typed `MapGet` builds the request and returns
   `ElarionHttpResults.ToStreamResult`; that lazy result owns native SSE framing and invocation lifetime,
-  while the generated stream handler owns validation and SQL.
+  while the stream operation's pipeline owns validation and SQL.
 - **`EdgeTelemetry.Tests`** — the whole slice end-to-end against real TimescaleDB (Testcontainers,
   Docker-gated skip): startup migrates (extension + hypertable included), ingest flows through the
   handler pipeline into the generated mapper, a retransmit writes zero rows, the rollup reads

@@ -408,7 +408,7 @@ See [Authorization](/docs/concepts/authorization) and
 `EnforceModuleBoundaries(o => …)` after `UsePostgreSql(…)` or `UsePostgreSqlTenantStores(…)` gives every module with a
 schema a PostgreSQL role of its own, which may read another module's schema only through its read surface
 (`[ReadSurface]`); `db migrate` creates and grants the roles, and every path that runs a module's code (a handler,
-stream handler, scheduled job, event consumer, actor, connection, code migration step, seed, and a call through another
+stream handler, job, event consumer, actor, connection, code migration step, seed, and a call through another
 module's contract) runs its statements under its module's role. A host that names SQLite throws: SQLite has no roles,
 and the build-time module checks are the guard there.
 

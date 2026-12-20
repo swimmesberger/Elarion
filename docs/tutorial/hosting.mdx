@@ -60,8 +60,8 @@ vulnerability, and with warnings treated as errors the restore fails on it
 
 <Callout type="info">
   Handler caching and resilience are opt-in packages — `Elarion.Caching` (`[Cacheable]`/`[CacheInvalidate]`)
-  and `Elarion.Resilience` (`[Resilient]` on handlers). Since ADR-0017 the Elarion core
-  no longer ships these runtimes, so reference each package only when you use it; the
+  and `Elarion.Resilience` (`[Resilient]` on handlers). The Elarion core ships neither runtime
+  ([ADR-0017](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0017-dependency-light-core.md)), so reference each package only when you use it; the
   [installation page](/docs/getting-started/installation) lists them. Referencing one is enough: the host registers
   it when a module uses it, and refuses to start when a module uses one that is not referenced.
 </Callout>
@@ -104,8 +104,8 @@ builder.AddElarion(elarion => elarion
     })
     // Transport-neutral current user, filled from the authenticated principal's claims.
     .UseCurrentUser(user => user.UserIdClaimType = "sub")
-    // Handler authorization: every handler requires a signed-in caller holding the permission named like its
-    // operation (clients.create, invoices.list, …) unless it declares otherwise. This line says who holds them.
+    // Who may call: every operation requires a signed-in caller holding the permission named like it
+    // (clients.create, invoices.list, …) unless it declares otherwise. This line says who holds them.
     .UseAuthorization(grants => grants.GrantAll("admin")));
 
 // Infrastructure capability: the concrete email sender behind the module's port. (The account-standing
@@ -170,9 +170,10 @@ return 0;
   [migration plan](/docs/capabilities/migrations) as a code step.
 </Callout>
 
-`MapElarion` maps each operation at its own URL, `POST /rpc/clients.create`, and publishes every handler that carries
-`[HttpEndpoint]` as a minimal-API REST route — the same handler, pipeline, and `Result` mapping as the operation, just
-a different projection. None of the Billing handlers opt in so far; making one RESTful is a single attribute:
+`MapElarion` maps each operation at its own URL, `POST /rpc/clients.create`, and publishes every operation that also
+carries `[HttpEndpoint]` as a minimal-API REST route — the same handler, pipeline, and `Result` mapping as the
+operation, just a different projection. `[HttpEndpoint]` on a handler without `[Operation]` is a build error
+(`ELAUTH019`). None of the Billing operations opt in so far; making one RESTful is a single attribute:
 
 ```csharp
 [HttpEndpoint("clients/{id}")]   // verb inferred from the IQuery marker → GET /clients/{id}

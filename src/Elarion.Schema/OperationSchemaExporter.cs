@@ -212,10 +212,10 @@ public static class OperationSchemaExporter {
     }
 
     /// <summary>
-    /// Builds the <c>endpoints</c> block (ADR-0219): per <c>[HttpEndpoint]</c> handler that is not an operation, by its
-    /// client name, the verb and route it is served at, its params with where each member travels, its answer, and the
+    /// Builds the <c>endpoints</c> block (ADR-0219): per <c>[HttpEndpoint]</c> operation carried by its route alone, by
+    /// its client name, the verb and route it is served at, its params with where each member travels, its answer, and the
     /// members a method has too (errors, requirements, tags). <see langword="null"/> when there is none, which keeps
-    /// the schema of a host without such handlers byte-identical.
+    /// the schema of a host without such operations byte-identical.
     /// </summary>
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
     [RequiresDynamicCode(SchemaReflectionMessage)]

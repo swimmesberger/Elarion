@@ -68,7 +68,7 @@ start, as does one that chooses by name an operation whose transports leave agen
 configuration still counts as declared. Each operation is a tool named after it (`invoices.get` becomes `invoices_get`), described by its summary
 and the JSON schema of its request.
 
-`OperationTransports.Agent` is a transport like the others and part of `All`. A handler no agent may ever call opts
+`OperationTransports.Agent` is a transport like the others and part of `All`. An operation no agent may ever call opts
 out, as it opts out of MCP:
 
 ```csharp

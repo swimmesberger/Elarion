@@ -489,7 +489,7 @@ serve: the archive is assembled per request from several stored blobs and never 
 own. An operation carried by its route builds it while it is sent: an `[Operation]` with an `[HttpEndpoint]` returns a
 [streamed file](/docs/capabilities/transports/http-endpoints#streamed-files-endpoints-off-the-operation-wire) whose writer gets the
 response body, so nothing is buffered in memory or staged in the database, and authorization and the module's
-feature gate guard it like every handler:
+feature gate guard it like every operation:
 
 ```csharp
 [Operation, HttpEndpoint("exports/{id}/bundle")]

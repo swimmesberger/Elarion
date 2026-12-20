@@ -58,7 +58,7 @@ needs no `using`. It composes in this order, once (a second call throws):
    [Modules](/docs/concepts/modules#the-start-check).
 3. The kernel services and resilience policies of every referenced assembly, never gated (see
    [Services](/docs/concepts/services#kernel-services)).
-4. The handler dispatcher, built once and shared by every transport, with the session operation.
+4. The operation dispatcher, built once and shared by every transport, with the session operation.
 5. The default of every referenced package, which reads what the modules use and what the host chose: the validator,
    the handler cache, the resilience runtime, the outbox, the idempotency store, the audit trail, actor snapshots,
    the operation wire, MCP, OpenAPI.
@@ -422,14 +422,17 @@ A module reads it through `IPublicBaseUrl` (`Elarion.Abstractions.Hosting`), a s
 registers, and builds an absolute URL from a path that starts at the application's root:
 
 ```csharp
-public sealed class ListEndpoints(IPublicBaseUrl publicBaseUrl) {
-    [Operation]
-    public Result<Endpoints> Handle(ListEndpointsRequest request) =>
-        new Endpoints { OpenAiBaseUrl = publicBaseUrl.ToAbsoluteUrl("/ai-gateway/v1") };   // https://example.com/suite/ai-gateway/v1
+[Operation]
+public sealed class ListEndpoints(IPublicBaseUrl publicBaseUrl) : IHandler<ListEndpoints.Query, Result<Endpoints>> {
+    public sealed record Query : IQuery;
+
+    public ValueTask<Result<Endpoints>> HandleAsync(Query query, CancellationToken ct) =>
+        ValueTask.FromResult<Result<Endpoints>>(
+            new Endpoints { OpenAiBaseUrl = publicBaseUrl.ToAbsoluteUrl("/ai-gateway/v1") });   // https://example.com/suite/ai-gateway/v1
 }
 ```
 
-- **The same answer everywhere.** The configured value is the answer in a request, a scheduled job and an event
+- **The same answer everywhere.** The configured value is the answer in a request, a job and an event
   consumer, and behind a proxy whose forwarded headers the host does not apply.
 - **`ToAbsoluteUrl(path)`** joins the base URL without its trailing slash and the path as given, query and fragment
   included. A path that does not start with a single `/` is an `ArgumentException`, so a module cannot pass another

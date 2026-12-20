@@ -21,8 +21,9 @@ the published documentation already use; the page that describes its behavior is
 ### Application model
 
 **Handler**:
-The framework's use-case boundary: one request in, one `Result` out, with no transport concern. Every
-transport is a projection of the same handler definition.
+The framework's use-case boundary: one request in, one `Result` out, with no transport concern. A handler is code the
+application runs; one that a caller may reach carries `[Operation]` and is an operation, and every transport is a
+projection of that one definition (ADR-0245).
 _Avoid_: endpoint, controller, command handler, use-case class
 
 **Result**:
@@ -272,8 +273,9 @@ depend on a protocol package, never the reverse.
 _Avoid_: integration package, web package
 
 **Transport**:
-A projection of handlers onto a wire: the operation wire, an `[HttpEndpoint]` route, MCP or gRPC. Transports are
-parallel and optional, and none of them carries business behavior.
+A projection of operations onto a wire: the operation wire, an `[HttpEndpoint]` route, MCP or gRPC. Transports are
+parallel and optional, and none of them carries business behavior. A transport is always a caller's entry: it leaves
+any application call it is started in (ADR-0245).
 _Avoid_: API, protocol (which names the format alone), channel
 
 **Operation**:
@@ -432,7 +434,8 @@ _Avoid_: permission snapshot, role export
 **Application call**:
 Code that runs on behalf of the application rather than of a caller (`ApplicationCall`): an operation the
 authorization check admitted (a stream operation at every step), an anonymous operation, an event's delivery, a job, a
-schedule. A handler it sends in process is not asked who may call it (its operation permission, what it declares
+schedule, a node timer, a workflow, a durable object, an actor's turn and its event relay, and host code that serves
+no caller and begins one (`ApplicationCall.Begin()`). A handler it sends in process is not asked who may call it (its operation permission, what it declares
 about its callers, the global rules, the permission ceiling); only its `[RequireResource]` is checked, against the
 scope's user. A handler that is no operation runs only inside one and is refused outside it (ADR-0245).
 
@@ -583,7 +586,8 @@ _Avoid_: single-homed flag, clustering, distribution mode
 
 **Job**:
 A command whose handler declares `[Job("name")]`, stored in the caller's unit of work and run later by a worker of any
-node, whoever enqueued it: a command, a schedule or an operator (ADR-0221).
+node, whoever enqueued it: a command, a schedule or an operator (ADR-0221). Its handler is no operation unless it also
+carries `[Operation]`, which lets callers run it now (ADR-0245).
 _Avoid_: task, background job, message, ticker
 
 **Worker lease**:
@@ -1239,7 +1243,7 @@ framework on purpose; such edges are warnings (`ELMOD028`, `ELMOD029`, the start
 _Avoid_: module sandbox, module isolation, tenant boundary (a different line)
 
 **Module code**:
-The handler, stream handler, event consumer, scheduled job, actor, connection handler, migration step, hosted service,
+The handler, stream handler, event consumer, job, node timer, actor, connection handler, migration step, hosted service,
 route a module maps itself, or contract implementation that runs now (`ModuleCode.Current`), whose module's role the SQL session takes on for its
 statements while the host enforces module boundaries; with none, the session takes on the application's role (ADR-0172,
 ADR-0181).

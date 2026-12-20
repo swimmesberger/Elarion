@@ -138,7 +138,7 @@ using MyApp.Application.Data;
 namespace MyApp.Application.Modules.Clients.Handlers;
 
 [Operation("clients.create")]
-[AllowAnonymous]   // the quickstart has no sign-in; a handler otherwise requires the permission "clients.create"
+[AllowAnonymous]   // the quickstart has no sign-in; an operation otherwise requires the permission "clients.create"
 public sealed class CreateClient(ISqlSession db)
     : IHandler<CreateClient.Command, Result<CreateClient.Response>> {
     public sealed record Command(string Name) : ICommand;
@@ -218,7 +218,7 @@ builder.Services.AddElarionMigrations(
     migrations => migrations.AddScripts(typeof(ClientsModule).Assembly, "MyApp.Application.Migrations."));
 
 // Composes every module (gated by Modules:{Name}:Enabled), contributes every enabled module's source-generated JSON
-// metadata to the canonical serializer, and builds the one handler dispatcher the operations run on. UsePostgreSql
+// metadata to the canonical serializer, and builds the one operation dispatcher the operations run on. UsePostgreSql
 // names the database: the scoped ISqlSession the handlers inject is the unit of work of every request.
 builder.AddElarion(elarion => elarion.UsePostgreSql(builder.Configuration.GetConnectionString("Default")));
 

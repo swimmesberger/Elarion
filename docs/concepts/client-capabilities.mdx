@@ -11,7 +11,8 @@ truth — the client *reflects* it, it never re-evaluates flags or re-hosts prov
 
 <Callout type="warn">
 This is a **read-only UX projection, not an enforcement boundary.** A hidden button is not a secured operation — the
-real gate is the handler's `[RequirePermission]`/`[FeatureGate]`, enforced server-side on every call. Use the snapshot
+real gate is the operation's permission (or the requirement it declares) and its `[FeatureGate]`, enforced server-side
+on every call a caller makes. Use the snapshot
 to adapt the UI; never to authorize.
 </Callout>
 

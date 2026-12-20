@@ -124,10 +124,11 @@ JSON configuration, so names and enum spellings match calls. The generated clien
 
 ### HTTP endpoints in the schema
 
-An [`[HttpEndpoint]`](/docs/capabilities/transports/http-endpoints) handler that the operation wire does not serve is
+An operation with an [`[HttpEndpoint]`](/docs/capabilities/transports/http-endpoints) route that the operation wire
+does not serve (`Transports = OperationTransports.None`, or an answer the wire cannot carry, such as a streamed file) is
 listed in `endpoints`, beside `methods`, for the
 [client of those endpoints](/docs/capabilities/transports/typescript-client#http-endpoints-off-the-operation-wire).
-It is no operation: no transport but its own route answers it.
+It is an operation carried by its route alone: its permission guards the route, and `requires` lists it.
 
 ```json
 "endpoints": {

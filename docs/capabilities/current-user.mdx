@@ -85,7 +85,7 @@ DAV host of the CalDAV and CardDAV packages does this for its group.
 ## Works across every transport
 
 `ICurrentUser` resolves identically under plain HTTP endpoints, the operation wire, and MCP — no extra
-wiring. `[HttpEndpoint]` handlers and [operations](/docs/capabilities/transports/operations) run in the request
+wiring. Operations with an `[HttpEndpoint]` route and those on the [operation wire](/docs/capabilities/transports/operations) run in the request
 scope and read the snapshot the middleware seeds. MCP runs each call in a **fresh DI child scope**, rooted at the
 session or app root, and a child scope does not inherit the request scope's scoped instances, so the snapshot the
 request middleware initialized is not the one an MCP handler would otherwise resolve.

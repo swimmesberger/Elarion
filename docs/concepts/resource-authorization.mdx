@@ -42,6 +42,7 @@ may be `internal`: a filter in a module assembly that the host cannot name is re
 handler and compose it into the query **before** paging:
 
 ```csharp
+[Operation]
 public sealed class ListContacts(AppDbContext db, ICurrentUser user, IQueryAuthorizer<Contact> access)
     : IHandler<ListContacts.Query, Result<Page<ContactDto>>> {
 
@@ -403,6 +404,7 @@ path** (per [ADR-0012](https://github.com/swimmesberger/Elarion/blob/main/docs/d
 generator validates it against the request and emits a zero-reflection accessor:
 
 ```csharp
+[Operation]
 [RequireResource(typeof(Contact), Operation = "read", Id = nameof(GetContact.Query.Id))]
 public sealed class GetContact : IHandler<GetContact.Query, Result<ContactDto>> {
     public sealed record Query : IQuery { public Guid Id { get; init; } }
@@ -410,7 +412,9 @@ public sealed class GetContact : IHandler<GetContact.Query, Result<ContactDto>> 
 }
 ```
 
-The decorator resolves the id and asks `IResourceAuthorizer`.
+The decorator resolves the id and asks `IResourceAuthorizer`. The operation's permission still applies beside it, and
+the check runs on every call of the handler, inside an application call too, against the user of the scope
+([a record rule holds on every call](/docs/concepts/authorization#a-record-rule-holds-on-every-call)).
 
 ### One rule for the list and the point check
 
@@ -420,6 +424,7 @@ one `EXISTS` for the row with that key, among the rows the rule lets the caller 
 ```csharp
 services.AddElarionResourceFilterCheck<AppDbContext, Contact, Guid>(c => c.Id);
 
+[Operation]
 [RequireResource(typeof(Contact), Operation = "update", Id = nameof(Command.Id), DenyAs = ResourceDenial.NotFound)]
 public sealed class UpdateContact : IHandler<UpdateContact.Command, Result> { /* ... */ }
 ```
@@ -451,6 +456,7 @@ A `403` tells the caller the record exists. When a list filter hides records, th
 missing record instead — otherwise ids can be probed one by one:
 
 ```csharp
+[Operation]
 [RequireResource(typeof(Contact), Id = nameof(GetContact.Query.Id), DenyAs = ResourceDenial.NotFound)]
 public sealed class GetContact : IHandler<GetContact.Query, Result<ContactDto>> { /* ... */ }
 ```

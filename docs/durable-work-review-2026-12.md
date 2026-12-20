@@ -64,6 +64,12 @@ and [spec 0086](../specs/0086-an-operation-is-the-way-in.md) with its
 existed: it takes the rename of ADR-0218 over and removes the old names without stubs (point 12). It is built on top of
 the pull request's branch, in the six slices of the plan, the rename first and alone. Breaking for every application.
 
+**Done (2026-12-20).** Built in the six slices of spec 0086: `[Operation]` is the one way in, `[ApplicationOnly]` is
+gone, a handler without `[Operation]` has no permission and is refused outside an application call, `ELJOB005` keeps
+only `[RequireResource]` and `[Idempotent]`, and durable work can send any operation without a record rule. The
+changelog names every change. Open: the points the plan's "Not verified" list keeps open, among them whether after-commit
+work should run inside the application call of the operation that queued it.
+
 ## 2. Declare on the thing, not at the call site
 
 **Observed.** ADR-0221 rejects a key that each enqueue passes: "one caller that forgets the key runs two deployments of
@@ -264,6 +270,13 @@ where the list filter matches nothing. Work that runs on behalf of a user is the
 
 **To pick it up.** Both steps are in the plan of spec 0086 (slices 3 and 4). The second is worth doing even if the
 rest waits: start with the test of an agent's tool call made while a unary operation is being served. Small alone.
+
+**Done (2026-12-20).** Both steps: the test scope sends as the application (`SendAsApplicationAsync`), and every
+transport, the operation gates and the framework's invokers leave the application call they were started in
+(`ApplicationCall.Leave()`, which a custom transport uses too); the default authorizer decides the global rules and the
+ceiling by the mark on the requirements it is given, not by the ambient flag. Open: the call is still one ambient
+boolean that a task started inside it inherits, `Begin()` still has no owner, and after-commit work runs after the
+operation's application call has ended.
 
 ## 11. Pages that no longer agree
 

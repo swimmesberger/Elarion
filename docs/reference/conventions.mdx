@@ -89,7 +89,7 @@ runtime registrations that require an owner are refused or left out: a node time
 The transport generators resolve a handler's request and response **from its `IHandler<TRequest, TResponse>`
 interface** — argument 0 is the request, argument 1 is the response, and the success type is unwrapped from
 `Result<T>`. Request and response types may be **nested or top-level**; nesting and naming carry no semantic
-weight. (The older convention of scanning for nested `Command`/`Query`/`Response` members no longer applies.)
+weight.
 
 ```csharp title="A handler with top-level request/response types"
 public sealed record GetClientQuery(Guid Id) : IQuery;

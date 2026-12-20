@@ -75,9 +75,9 @@ registration list.
     gate returns 404 so the feature name never leaks.
   </Card>
   <Card title="Declarative authorization" href="/docs/concepts/authorization">
-    Gate any handler with `[RequirePermission]`/`[RequireRole]`/`[RequireClaim]`/`[RequirePolicy]` — the
-    generator auto-attaches the decorator, so the same rules apply on the operation wire, MCP, and HTTP.
-    Opt-in deny-by-default, and no ASP.NET coupling.
+    Only an `[Operation]` is a way in, and it requires its own permission unless it declares
+    `[RequirePermission]`/`[RequireRole]`/`[RequireClaim]`/`[RequirePolicy]` instead. The check runs where a caller
+    enters, the same on the operation wire, MCP, and HTTP, and fails closed. No ASP.NET coupling.
   </Card>
   <Card title="Resource & data-level access control" href="/docs/concepts/resource-authorization">
     Point-check a resource with `[RequireResource]`, or filter whole result sets at the database with
@@ -96,13 +96,13 @@ registration list.
 
 ## Choose the right runtime shape
 
-The framework now covers several kinds of work, but they are not interchangeable. Start with the
+The framework covers several kinds of work, but they are not interchangeable. Start with the
 simplest shape whose correctness contract fits:
 
 <Cards>
   <Card title="Request or command" href="/docs/concepts/handlers">
-    Use a handler for bounded request/reply work. It is the transport-facing gate for authorization,
-    validation, transactions, idempotency, resilience, caching, and audit policy.
+    Use a handler for bounded request/reply work, and `[Operation]` on it when a caller may reach it. Its
+    pipeline applies authorization, validation, transactions, idempotency, resilience, caching, and audit policy.
   </Card>
   <Card title="Deferred response to one request" href="/docs/capabilities/transports/server-streaming">
     Use a cold stream when one request returns lazy output such as an export, token output, or tail query.

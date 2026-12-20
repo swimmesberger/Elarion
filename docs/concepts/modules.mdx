@@ -469,11 +469,11 @@ change, who authorizes a use of it, and what checks it.
 
 | Part | Declared with | Used by | How it changes | Authorization | Checked by |
 | --- | --- | --- | --- | --- | --- |
-| Operations | `[Operation]` with a transport | clients, over the operation wire, REST or MCP | the module's schema and the client generated from it change with it | the handler's permission, on every call | the schema export and the generated client's types |
+| Operations | `[Operation]`, with `[HttpEndpoint]` for a route | clients, over the operation wire, REST or MCP | the module's schema and the client generated from it change with it | the operation's permission, or what it declares, whenever a caller reaches it | the schema export and the generated client's types |
 | Module contract | `[ModuleContract]`, or the module's contract assembly | other modules, in process | its callers change with it, in the application's build | none of its own: the calling handler's | the compiler; reaching past it is `ELMOD002` |
 | Integration events | event types of the contract | consumers, after the commit, through the outbox | its consumers change with it; a message still in the outbox was written by the release before | none: a consumer is no caller | the compiler |
 | Extension points and required ports | `[ExtensionPoint]`, `[RequiredPort]` | implementations and contributions of other modules or the host | its implementations change with it, in the application's build | none of its own | the compiler; a missing required port refuses the host |
-| Read surface | `[ReadSurface]` | other modules' SQL, in the same database | no version: the owner's migration changes it and its readers change in the same change | none of its own: the reading handler's permission | `ELMOD020`–`ELMOD027`, the schema snapshot's drift check, and on PostgreSQL a [role per module](/docs/capabilities/migrations#module-roles) |
+| Read surface | `[ReadSurface]` | other modules' SQL, in the same database | no version: the owner's migration changes it and its readers change in the same change | none of its own: the reading operation's permission | `ELMOD020`–`ELMOD027`, the schema snapshot's drift check, and on PostgreSQL a [role per module](/docs/capabilities/migrations#module-roles) |
 
 Inside one application every caller, consumer, implementation and reader is known to the build, so none of the five
 carries a version: a change and the code it breaks land together, and the build says where.
@@ -513,8 +513,8 @@ its columns. The surface is held like the rest of the public API:
 - **No version suffix.** `time_tracking.booked_hours`, never `booked_hours_v1`. The owner changes the view in a
   migration, writes `db snapshot`, and the application's build fails at every reader the change breaks, which are
   fixed in the same change.
-- **No authorization of its own.** The view exposes data to modules, never to callers: the handler that reads it is
-  guarded by its own permission, and a row-level rule stays in that handler.
+- **No authorization of its own.** The view exposes data to modules, never to callers: the operation that reads it is
+  guarded by its permission, and a row-level rule stays in its handler.
 
 ### Reading it
 
@@ -611,7 +611,7 @@ GROUP BY person;
 ```
 
 For a report too slow to compute on every call, make it a materialized view and refresh it from a
-[scheduled job](/docs/capabilities/schedules-and-timers) of the module. That is a recipe, not framework machinery:
+[job with a schedule](/docs/capabilities/schedules-and-timers) of the module. That is a recipe, not framework machinery:
 
 ```sql title="Statistics/Migrations/V2__monthly_hours.sql"
 CREATE MATERIALIZED VIEW statistics.monthly_hours AS
@@ -676,8 +676,8 @@ builder.AddElarion(elarion => elarion
 ```
 
 Every module with a schema then gets a database role that owns its objects and may read only the other modules' read
-surfaces. Every path on which the framework runs a module's code (a handler, stream handler, event consumer, scheduled
-job, actor, connection, code migration step, seed, hosted service, a route the module maps in its `MapEndpoints` hook,
+surfaces. Every path on which the framework runs a module's code (a handler, stream handler, event consumer, job,
+actor, connection, code migration step, seed, hosted service, a route the module maps in its `MapEndpoints` hook,
 and a call through another module's contract) runs its statements
 under its module's role, and code in no module runs under the application's role, never as the login: it reads the read
 surfaces and the application's schema. A read of a private table fails with SQLSTATE `42501`.
@@ -697,9 +697,9 @@ one connection pool.
 
 ## Endpoints in modules
 
-A module's handlers expose themselves over a transport with `[Operation]`
-([the operation wire](/docs/capabilities/transports/operations) and [MCP](/docs/capabilities/transports/mcp)) or
-`[HttpEndpoint]` ([HTTP](/docs/capabilities/transports/http-endpoints)). A single `[Operation]` covers
+A module's handler is reached by callers only as an operation: `[Operation]` puts it on the transports that route by
+name ([the operation wire](/docs/capabilities/transports/operations) and [MCP](/docs/capabilities/transports/mcp)), and
+`[HttpEndpoint]` beside it gives it a route ([HTTP](/docs/capabilities/transports/http-endpoints)). A single `[Operation]` covers
 every name-routed transport; choose which ones with `[Operation(Transports = ...)]` (default:
 `OperationTransports.All` — the operation wire (`OperationTransports.Rpc`), MCP, [bidirectional connections](/docs/capabilities/connections)
 and agents; `OperationTransports.None` for an operation reached only by its type or its route). For MCP and agents the flag says that an operation may be a tool; the host's

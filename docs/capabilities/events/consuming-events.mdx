@@ -143,8 +143,9 @@ is not asked who may call it. A delivery has no user, so only a handler with a
 
 A consumer is a handler, no operation: it takes no permission, and a requirement, a route or `[AllowAnonymous]` on it is
 the build error `ELAUTH019`. Only the delivery runs it. Resolved by its type outside a delivery, from an endpoint or a
-test, it is [refused](/docs/concepts/authorization#handlers-that-are-no-operation); a test that runs a consumer itself
-begins an application call first.
+test, it is [refused](/docs/concepts/authorization#handlers-that-are-no-operation); a test that runs a handler-form
+consumer itself sends it with [`scope.SendAsApplicationAsync`](/docs/capabilities/testing#running-handlers-in-a-test-scope)
+or begins an application call first.
 
 <Callout type="info">
   What the `CancellationToken` *means* differs by plane. For **domain** consumers it is the originating
@@ -257,7 +258,7 @@ module's statistics current — maps onto the pieces like this:
 // must return the FIRST invoice, not create a second. The client sends an Idempotency-Key.
 // Bonus: a replayed command never re-runs, so InvoiceCreated is never published twice — the
 // entire downstream chain is protected at its source.
-[Idempotent]
+[Operation, Idempotent]
 public sealed class CreateInvoiceHandler(AppDbContext db, IIntegrationEventBus events)
     : IHandler<CreateInvoiceCommand, Result<InvoiceResponse>> { /* insert + PublishAsync + save */ }
 

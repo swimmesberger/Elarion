@@ -19,10 +19,11 @@ namespace Elarion.Abstractions.Hosting;
 /// </remarks>
 /// <example>
 /// <code>
-/// public sealed class ListEndpoints(IPublicBaseUrl publicBaseUrl) {
-///     [Operation]
-///     public Result&lt;Endpoints&gt; Handle(ListEndpointsRequest request) =&gt;
-///         new Endpoints { OpenAiBaseUrl = publicBaseUrl.ToAbsoluteUrl("/ai-gateway/v1") };   // https://example.com/suite/ai-gateway/v1
+/// [Operation]
+/// public sealed class ListEndpoints(IPublicBaseUrl publicBaseUrl) : IHandler&lt;ListEndpointsRequest, Result&lt;Endpoints&gt;&gt; {
+///     public ValueTask&lt;Result&lt;Endpoints&gt;&gt; HandleAsync(ListEndpointsRequest request, CancellationToken ct) =&gt;
+///         ValueTask.FromResult(Result&lt;Endpoints&gt;.Success(
+///             new Endpoints { OpenAiBaseUrl = publicBaseUrl.ToAbsoluteUrl("/ai-gateway/v1") }));   // https://example.com/suite/ai-gateway/v1
 /// }
 /// </code>
 /// </example>

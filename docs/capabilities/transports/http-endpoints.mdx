@@ -237,7 +237,7 @@ app.MapElarion();                                                          // ev
 ```
 
 `MapElarionHttpApi` maps the HTTP API's routes under the prefix and returns the group, so the API's policy, rate limit
-or CORS go on it; `MapElarion` no longer maps them. A module's `ConfigureEndpointGroup` hook receives the API's group
+or CORS go on it; `MapElarion` leaves them out. A module's `ConfigureEndpointGroup` hook receives the API's group
 for the module's routes in it, so a module that returns `root.MapGroup("/billing")` serves `/api/v1/billing/…`. The
 handler pipeline's authorization runs behind the group's policy as on any route, and a module switched off by
 configuration contributes no route.
@@ -245,7 +245,7 @@ configuration contributes no route.
 - A handler belongs to at most one HTTP API. Versions are separate HTTP APIs (`public-v1`, `public-v2`), which may
   repeat a route template: two HTTP APIs are mapped apart.
 - A name is letters, digits, `-`, `_` and `.` (`ELHTTP012`); `[HttpApi]` on a class that is neither a module nor an
-  `[HttpEndpoint]` handler is `ELHTTP013`.
+  `[HttpEndpoint]` operation is `ELHTTP013`.
 - The host maps each declared HTTP API once. One it leaves out fails the start, naming it and `MapElarionHttpApi`; a
   name no handler declares fails at once.
 - With [`Elarion.AspNetCore.OpenApi`](/docs/capabilities/transports/openapi#a-document-per-http-api), each HTTP API has
@@ -604,10 +604,10 @@ does not reach the host's exception-handling middleware; a request the client ab
 
 ## HTTP endpoints or operations?
 
-Both transports map the same handlers, so the choice is per-handler, not per-app. Reach for
-`[HttpEndpoint]` when you want resourceful URLs, HTTP caching/CDN semantics, raw file uploads, or
-third-party/public consumers who expect REST; reach for [`[Operation]`](/docs/capabilities/transports/operations) when one team owns both ends and
-wants an operation-shaped, end-to-end-typed contract. An operation can
+Both transports carry the same operations, so the choice is per-operation, not per-app. Give an operation a route
+with `[HttpEndpoint]` when you want resourceful URLs, HTTP caching/CDN semantics, raw file uploads, or
+third-party/public consumers who expect REST; leave it to the [operation wire](/docs/capabilities/transports/operations)
+when one team owns both ends and wants an operation-shaped, end-to-end-typed contract. An operation can
 expose both.
 
 An operation carried by its route alone has a generated TypeScript client too: the exported schema lists it with its

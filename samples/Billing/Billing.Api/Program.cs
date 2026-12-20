@@ -42,8 +42,8 @@ builder.AddElarion(elarion => elarion
         mcp.Module("Clients").Module("Invoicing");
     })
     .UseOpenApi()
-    // Who may call (ADR-0141): every handler requires a signed-in caller holding the permission named like its
-    // operation (clients.create, invoices.list, …) unless it declares otherwise — the same check on the operation wire,
+    // Who may call (ADR-0141): every operation requires a signed-in caller holding the permission named like it
+    // (clients.create, invoices.list, …) unless it declares otherwise — the same check on the operation wire,
     // MCP and HTTP. Every permission is granted to the admin role; the people who only book time get the TimeTracking
     // module's permission sets (ADR-0217), so a module version that changes what booking needs keeps them working. The
     // Jobs module's operator page shows to the roles that hold its sets: support looks, the operator also changes.

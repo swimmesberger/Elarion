@@ -34,8 +34,9 @@ public sealed record CustomerAddressBooks : ICardDavSource<CustomerAddressBooks>
     public static string SourceName => "customers";
 }
 
-// No [Handler]: called in process through the module's pipeline, no JSON-RPC operation (as calendar sources).
-[RequirePermission("customers", Verbs.Read)]
+// An operation on no transport that routes by name: reached through the DAV endpoint and the module's pipeline,
+// no operation of the operation wire (as calendar sources, spec 0086).
+[Operation(Transports = OperationTransports.None), RequirePermission("customers", Verbs.Read)]
 public sealed class ListCustomerAddressBooks : IHandler<CustomerAddressBooks, Result<CardDavSourceListing>> {
     public ValueTask<Result<CardDavSourceListing>> HandleAsync(CustomerAddressBooks query, CancellationToken ct) =>
         ValueTask.FromResult(Result<CardDavSourceListing>.Success(new CardDavSourceListing([

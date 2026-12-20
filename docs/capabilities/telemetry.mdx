@@ -140,7 +140,7 @@ transport — the operation wire, `[HttpEndpoint]`, MCP, durable jobs, and event
 knows nothing about "user": it drains whatever the registered `IHandlerContextEnricher` instances
 contribute. The framework ships one — `UserContextEnricher` — that is registered **by default when
 current-user support is added** (`AddElarionClaimsCurrentUser`, which `builder.AddElarion(…)` calls), so user
-context is on out of the box; anonymous executions (a scheduled job, after-commit delivery) contribute nothing.
+context is on out of the box; anonymous executions (a job, after-commit delivery) contribute nothing.
 
 By default it emits, from `ICurrentUser`:
 

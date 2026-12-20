@@ -65,7 +65,7 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
         };
         ActivitySource.AddActivityListener(listener);
 
-        // Every handler requires its operation's permission (ADR-0141): without the device key the caller is anonymous
+        // Every operation requires its own permission (ADR-0141): without the device key the caller is anonymous
         // and refused, with it the device role holds every permission.
         using var anonymous = host.CreateClient();
         using var refused = await anonymous.GetAsync("/devices/edge-1/history?metric=temperature&limit=1", Ct);

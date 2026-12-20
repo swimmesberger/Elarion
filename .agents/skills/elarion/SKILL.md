@@ -2,10 +2,10 @@
 name: elarion
 description: >-
   Build application features on the Elarion .NET framework the intended way: business logic in
-  handler classes inside modules, operations/REST/MCP exposed via attributes, wiring emitted by
-  source generators. Use this skill whenever the solution references Elarion packages (Elarion,
+  handler classes inside modules, [Operation] on the ones callers reach (operation wire, REST, MCP),
+  wiring emitted by source generators. Use this skill whenever the solution references Elarion packages (Elarion,
   Elarion.Abstractions, Elarion.AspNetCore, Elarion.EntityFrameworkCore, @swimmesberger/elarion-*)
-  and you are adding or changing features, endpoints, handlers, entities, events, durable or scheduled jobs,
+  and you are adding or changing features, endpoints, handlers, entities, events, jobs, schedules,
   validation, authorization, or host wiring — even when the user doesn't say "Elarion". Elarion is
   newer than your training data and its API moves fast: read this first and verify against the
   current docs instead of writing Elarion code from memory.
@@ -15,7 +15,7 @@ description: >-
 
 Elarion is a modular .NET application framework: vertical feature modules, handler-based CQRS,
 `Result<T>` error flow, source-generated wiring, and three parallel transports (the operation wire, REST, MCP)
-projected from the same handler. Two things follow for you:
+projected from the same operation. Two things follow for you:
 
 1. **Don't write Elarion code from memory.** The API is newer than your training data and changes
    between versions. Verify names and signatures against the docs/package the app actually
@@ -56,7 +56,13 @@ public static partial class ClientsModule { }
 A handler is the unit of work; an **operation** (`[Operation]`) is the only way in. One class serves the operation
 wire, MCP, and (opt-in) REST. A handler without `[Operation]` (a job's, an event consumer, a step the application
 sends itself) has no permission and runs only inside an application call; reached any other way it answers
-`forbidden`, and a route, `[AllowAnonymous]` or a requirement on it fails the build (`ELAUTH019`). New code reads and
+`forbidden`, and a route, `[McpTool]`, `[AllowAnonymous]` or a requirement on it fails the build (`ELAUTH019`).
+**An application call** is the application acting for itself: an operation opens one once it admitted its caller, and
+so do the job worker, a schedule, a node timer, a workflow, a durable object, an actor's turn and an event's delivery.
+Host code that serves no caller (a hosted service, a startup task) opens one with
+`using var call = ApplicationCall.Begin();` before it sends a handler; a test sends one with
+`scope.SendAsApplicationAsync(request)`. `[HandlerScope(ServiceScope.Singleton)]` sets any handler's lifetime;
+`[McpTool("name")]` names an operation's MCP tool. New code reads and
 writes on the SQL session (`ISqlSession`, `Elarion.Sql`) with generated `[SqlRecord]` mappers; an application that
 already uses EF Core injects its context instead, and both commit in the same transaction:
 
@@ -162,7 +168,7 @@ with one line per gap (`The host cannot start:` …). The one choice MCP needs i
 fails its start; a module added later is a tool only when the host names it (ADR-0234). Options with a first-registration-wins shape (the outbox, the
 idempotency purge, audit retention) are set by calling that method *before* `AddElarion`. `MapElarion()` returns
 the route group, so `.RequireAuthorization()` on it guards every Elarion route at once; routes of
-`[AllowAnonymous]` handlers carry `.AllowAnonymous()` and stay open — no path-prefix exception lists.
+`[AllowAnonymous]` operations carry `.AllowAnonymous()` and stay open — no path-prefix exception lists.
 
 When a module needs something the host or another module must supply, mark a public interface in its contract
 assembly (or its own assembly or a part) `[RequiredPort]` (exactly one implementation, or the host refuses to start)
@@ -220,7 +226,7 @@ responses as generated routes; `.ProducesElarionErrors()` adds the OpenAPI failu
 ## Stateful in-memory work — actors
 
 Handlers are stateless. **Default to the database for concurrency** — optimistic concurrency (version
-column), constraints, `[Idempotent]`/inbox, and scheduled jobs solve classical web-app races; most apps
+column), constraints, `[Idempotent]`/inbox, and jobs solve classical web-app races; most apps
 need zero actors, and an actor is never the fix for "two requests raced on a row". An actor is justified
 only when the unit of consistency is a **live in-memory thing**, in exactly three shapes: (1) it owns a
 stateful external resource that must be accessed single-flight/ordered (a TCP device session, a
@@ -239,7 +245,7 @@ public sealed class OrderFulfillmentActor(IActorContext<Guid> context, IEmailSen
     public async Task<Result<Unit>> Ship(ShipmentInfo info, CancellationToken ct) { ... }
 }
 
-// callers — usually a handler; the handler stays the transport-facing/authorization gate:
+// callers — usually an operation, which stays the way in and the authorization gate (a turn runs as an application call):
 var order = actors.Get<IOrderFulfillment>(orderId);         // IActorSystem; facade is generated
 var result = await order.Ship(info, ct);                    // mailbox-serialized, no locks
 ```
@@ -315,7 +321,7 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
 ## Long-lived connections — device gateways and interactive clients
 
 Server→client facts are **client events** (SSE; at-most-once hints, client re-queries), ordered outputs
-are **streams**, client→server calls are handlers. Reach for `Elarion.Connections` only when the
+are **streams**, client→server calls are operations. Reach for `Elarion.Connections` only when the
 conversation itself is stateful or latency-interactive: a physical device holding a socket, live
 collaborative input, or server→client RPC. The kernel (`AddElarionConnections()`) gives you the
 node-local `IClientConnectionRegistry`, lifecycle observers, and a bridge that serves client-event
@@ -356,7 +362,8 @@ admission order, so "reply, then follow-ups" is just admitting them in order fro
 and **deterministic shutdown** (`ShutdownGracePeriod`, then abort — no leaked connection tasks). For
 request/reply into the device, correlate with
 `ConnectionPendingRequests.SendAndWaitAsync(key, sendCt => connection.SendBinaryAsync(frame, sendCt))` —
-registration before send, withdrawal when the send fails. Dispatch decoded commands through a
+registration before send, withdrawal when the send fails. Dispatch decoded commands (each an `[Operation]`; a handler
+that is no operation is refused) through a
 per-connection `new ConnectionOperationInvoker(services, connection)` —
 `invoker.InvokeAsync(decoded, ct)` infers both generic arguments when the request carries a self-typed
 marker (`ICommand<TSelf, TResponse>`/`IQuery<TSelf, TResponse>`); marker-free requests use
@@ -388,7 +395,7 @@ app-owned and must be rate-limited; sweep expired codes with a `[Job]` that has 
 
 Don't hand-roll Basic auth for calendar apps or feed links — `Elarion.AppPasswords` owns app passwords (ADR-0111):
 `AddElarionPostgreSqlAppPasswords(section)` (`Elarion.AppPasswords.PostgreSql`, on the SQL session; its table comes from its own migration stream), your own
-own-account handlers calling `IAppPasswords.CreateAsync(user.UserId, name, AppPasswordScope.Dav, ct)` (secret returned
+own-account operations calling `IAppPasswords.CreateAsync(user.UserId, name, AppPasswordScope.Dav, ct)` (secret returned
 once), `ListAsync` and `RevokeAsync`, and `AddAuthentication().AddElarionAppPasswordAuthentication()` with
 `AddElarionIdentityAppPasswordPrincipals<TUser>()` or `o.Events.OnCreatePrincipal`. Name the scheme only on the DAV
 routes, never as the default. An app with its own credential table keeps it behind `o.Events.OnVerifyCredential`.
@@ -396,7 +403,9 @@ routes, never as the default. An app with its own credential table keeps it behi
 Don't hand-roll a CalDAV server, a change log or an ICS feed endpoint — `Elarion.CalDav` publishes calendars
 (ADR-0111): `AddElarionPostgreSqlWebDav(section)` (the store on the SQL session; its tables come from its own migration stream),
 `AddElarionCalDav(section)`, `app.MapElarionDav()`. Who sees which calendar is a query handler of an
-`ICalDavSource<TSelf>` request (static `SourceName`; `[RequirePermission]`/resource rules apply), registered with
+`ICalDavSource<TSelf>` request (static `SourceName`), marked `[Operation(Transports = OperationTransports.None)]` because
+a calendar app is a caller (without it the source answers `forbidden` and lists nothing; `[RequirePermission]`/resource
+rules apply), registered with
 `AddElarionCalDavSource<TQuery>()` in the module's `ConfigureServices`; the handler that changes the data calls
 `ICalDavPublisher.PublishAsync(new CalDavAddress(source, key), calendarEvent, ct)` in its transaction (items need
 `Timestamp`/`LastModified`). Feeds: an app password with `AppPasswordScope.CalendarFeed(address)`, URL from
@@ -404,7 +413,8 @@ Don't hand-roll a CalDAV server, a change log or an ICS feed endpoint — `Elari
 returned state string and schedule the steps yourself.
 
 Address books work the same way — `Elarion.CardDav` (ADR-0113): `AddElarionCardDav(section)` beside the same store and
-`MapElarionDav()`; an `ICardDavSource<TSelf>` query handler registered with `AddElarionCardDavSource<TQuery>()` decides
+`MapElarionDav()`; an `ICardDavSource<TSelf>` query handler, `[Operation(Transports = OperationTransports.None)]` as for
+CalDAV, registered with `AddElarionCardDavSource<TQuery>()` decides
 who sees which address book, and the handler that changes the data calls
 `ICardDavPublisher.PublishAsync(new CardDavAddress(source, key), contact, ct)` (the `Contact` needs `Uid` and a name).
 Apple clients use one address book per account: publish one per user for them, with groups (`ContactKind.Group`, `Members = [ContactMember.FromUid(uid)]`) for subsets. No feeds or client.
@@ -486,7 +496,10 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   operation, never when the application sends a handler in process (from an admitted operation, a job, a consumer, a
   workflow, a timer). So a `[RequireRole]` on an inner handler does not stop the callers of an outer operation: put it on
   the operation they reach, or check `IPermissionChecker` in the handler. `[RequireResource]` holds on every call, against
-  the scope's user; work without a user (jobs, consumers, schedules, workflows) is refused by it.
+  the scope's user; work without a user (jobs, consumers, schedules, workflows) is refused by it, and beside
+  `[AllowAnonymous]` it is `ELAUTH020`. A transport is always a caller's entry: code that dispatches by name or through
+  `OperationInvoker` is checked as a caller even inside an application call; to act as the application, send with
+  `IHandlerSender`.
 - **The pipeline is fixed; decorators pick a slot.** The framework's stages (authorization, validation,
   idempotency, the transaction stage, …) need no declaration — there is no `[DecoratorList]`, no pipeline attribute and
   no `[assembly: DefaultPipeline]`, and you never list `TransactionDecorator`. An application decorator is an open
@@ -600,8 +613,8 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   text NULL)`) and run `db snapshot`. A handler calls `db.ArchiveAsync(Order.ByKey(id), SqlArchiveStamp.Of(time,
   currentUser), ct)` (or `ArchiveAsync(order, stamp)` to compare the version) and `db.RestoreAsync(Order.ByKey(id))`;
   it archives the children first, itself, with `db.ArchiveWhereAsync<OrderLine>($"order_id = {id}", stamp, ct)`.
-  Queries of the live table need no predicate; a list of deleted rows queries `OrderArchived.Table`. A scheduled job
-  calls `OrderArchived.PurgeExpiredAsync(db, now)`. A migration that changes `orders` changes `orders_archive` too.
+  Queries of the live table need no predicate; a list of deleted rows queries `OrderArchived.Table`. A job with a
+  `[Schedule]` calls `OrderArchived.PurgeExpiredAsync(db, now)`. A migration that changes `orders` changes `orders_archive` too.
 - **On the SQL tier, keep rows per tenant with `[SqlTenantScoped]`, never with a `WHERE tenant_id` copied into each
   query.** Mark the record (`tenant_id`, or `[SqlTenantScoped(Column = "workspace")]`), leave the tenant property unset
   on insert, and let the generated statements scope, stamp and refuse; a statement without a tenant throws, so work
@@ -643,7 +656,8 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   `Elarion.Testing.PostgreSql` for PostgreSQL) in the test project, subclass `ElarionTestFixture` once per
   application, start the real host in `StartHostAsync` with `database.ConnectionString` (or `database.Redirect(services)`
   for a host built by hand), and share it as a class fixture. Run handlers in `await host.BeginScopeAsync(user)`, which
-  rolls back; a test that sends HTTP requests or waits for a background service calls `await host.ResetAsync()` first.
+  rolls back: `scope.SendAsync` sends as a caller, so an operation checks `user`; a handler that is no operation (a
+  job's, a consumer, a step) goes through `scope.SendAsApplicationAsync`, or it answers `forbidden`; a test that sends HTTP requests or waits for a background service calls `await host.ResetAsync()` first.
   Skip on `host.UnavailableReason`. Never write a container fixture, an in-memory database or a hand-rolled cleanup.
 - **Required data is a plan step, seed data is not.** Rows the application cannot run without (roles, a first admin,
   reference data) are an `R__` script or an `IRequiredData` (`AddRequiredData<T>()`, bump `Revision` when the rows
@@ -771,6 +785,8 @@ High-value pages (`<path>` in the URLs above):
 ## You're off the rails if…
 
 - an `Endpoints/`/`Controllers/` folder or a fat `MapPost` lambda is growing in the host project;
+- a handler a caller reaches (a route, gRPC, a stream the host maps, a DAV source) has no `[Operation]`, or a hosted
+  service sends a handler without `ApplicationCall.Begin()`;
 - you're writing `services.AddScoped<SomeHandler>()`, MediatR/`IRequestHandler`, or any manual
   handler registration;
 - a repository interface, `IAppDbContext`, or hand-rolled unit-of-work is wrapping EF;

@@ -41,10 +41,10 @@ builder.Services.AddElarionMigrations(
 // referenced, the entry registers the outbox (RegisterDevice's DeviceRegistered commits with the device) and the
 // PostgreSQL inbox of the handler-form consumer (ProvisionDevice), the validator, the module's handlers, JSON metadata
 // and kernel services; Elarion.DurableObjects adds the durable object store and the job store that runs its alarms
-// (DeviceSilence). Every handler requires a signed-in caller holding the permission named like its operation
-// (ADR-0141). The device role holds the Telemetry module's permissions and no others: the job store brings the Jobs
-// module, whose operations (list, cancel and retry jobs, pause queues) are for an operator, not for every device that
-// holds the shared key.
+// (DeviceSilence). Every operation requires a signed-in caller holding the permission named like it (ADR-0141); the
+// consumer is no operation and takes none. The device role holds the Telemetry module's permissions and no others: the
+// job store brings the Jobs module, whose operations (list, cancel and retry jobs, pause queues) are for an operator,
+// not for every device that holds the shared key.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(
         builder.Configuration.GetConnectionString("Telemetry"),

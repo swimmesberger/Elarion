@@ -6,12 +6,12 @@
   <img src="https://raw.githubusercontent.com/swimmesberger/Elarion/main/docs/public/brand/elarion-banner-transparent-light.svg" width="640" alt="Elarion — Application framework for .NET">
 </picture>
 
-**Module-based handler pipelines, compile-time registration, one URL per operation, MCP tools for AI agents, and scheduled
+**Module-based handler pipelines, compile-time registration, one URL per operation, MCP tools for AI agents, and durable
 jobs.**
 
 Declare intent next to your code; let source generators do the wiring. No runtime reflection scanning.
 
-**AI-native by design:** the same handlers that power your API are exposed to AI agents
+**AI-native by design:** the same operations that power your API are exposed to AI agents
 as [MCP](https://modelcontextprotocol.io) tools — generated from your code at compile time, with no separate tool
 definitions or duplicated schemas.
 
@@ -27,7 +27,7 @@ definitions or duplicated schemas.
 
 Elarion's central idea is simple: **your application assemblies define modules and handlers; your
 host assembly only wires infrastructure, transport, and deployment.** Everything that can be
-discovered from your code — handlers, services, scheduled jobs, RPC methods, validation metadata, EF Core
+discovered from your code — handlers, services, jobs and schedules, RPC methods, validation metadata, EF Core
 `DbSet`s — is emitted by source generators at compile time instead of scanned by reflection at
 startup.
 
@@ -54,22 +54,23 @@ public sealed class GetClient(AppDbContext db)
 That one class is a use case, a registered service, an operation at its own URL (`POST /rpc/clients.get`), an **MCP tool for AI agents**,
 and (optionally) a schema-exported TypeScript contract — with **no entry added to any `Program.cs`
 registration list.** The operation name is optional: `[Operation]` alone infers `{module}.{operation}` by
-convention (here `clients.get`), while an explicit name is recommended for stable public/wire contracts.
+convention (here `clients.getClient`), while an explicit name is recommended for stable public/wire contracts.
 
 ## Why Elarion
 
-- **Compile-time, not reflection** — handlers, services, modules, RPC maps, validation metadata, and
-  scheduled jobs become ordinary DI code. Startup is deterministic and AOT-friendly; missing wiring
+- **Compile-time, not reflection** — handlers, services, modules, RPC maps, validation metadata, jobs and
+  schedules become ordinary DI code. Startup is deterministic and AOT-friendly; missing wiring
   is a build error, not a runtime surprise.
 - **Modules own their surface** — a module is a namespace plus an `[AppModule]` marker. Add a handler
   under it and the module publishes it automatically.
 - **Transport-neutral results** — handlers return `Result<T>` with a transport-agnostic `AppError`;
   the host maps failures to HTTP problem details, MCP, or anything else. An unexpected exception gets one configurable answer
   on every transport, with a support reference in its own field.
-- **One bus, many surfaces** — every handler maps onto a single transport-neutral `OperationDispatcher`
+- **One bus, many surfaces** — every operation maps onto a single transport-neutral `OperationDispatcher`
   (`Elarion.Abstractions.Dispatch`); the operation wire and MCP are thin **adapters** over that one bus, each serving
-  only the operations flagged for it. Define a handler once and choose its surfaces with the `Transports`
-  flag.
+  only the operations flagged for it. Define an operation once and choose its surfaces with the `Transports`
+  flag. A handler without `[Operation]` is no way in: only the application sends it, from a job, an event delivery
+  or another handler.
 - **End-to-end operations** — mark a handler with `[Operation]`, serve it at its own URL, export a schema at build
   time, and generate a typed TypeScript + Zod client. The schema carries each method's requirements, so the UI gates an
   action with `canCall(rpcMethodInfo[method], capabilities)` instead of repeating its permissions.
@@ -79,9 +80,9 @@ convention (here `clients.get`), while an explicit name is recommended for stabl
   business rules stay in the handler, inside the transaction (ADR-0027).
 - **AI-native, no extra code** — expose the same `[Operation]` handlers to AI agents as an
   [MCP](https://modelcontextprotocol.io) server. MCP is an adapter over the shared `OperationDispatcher`, so a
-  tool is just a handler flagged `OperationTransports.Mcp`. Tool names, descriptions, and input schemas are
-  generated from your handlers and `[Description]` attributes at compile time — no separate tool layer, no
-  duplicated schemas, no runtime reflection. Choose a handler's transports with
+  tool is just an operation whose transports include `OperationTransports.Mcp`. Tool names, descriptions, and input
+  schemas are generated from your handlers and `[Description]` attributes at compile time — no separate tool layer,
+  no duplicated schemas, no runtime reflection. Choose an operation's transports with
   `[Operation(Transports = …)]` (the operation wire, MCP, or both) and rename a tool with `[McpTool]`.
 - **Feature flags & variants** — every flag is declared once with exactly one owner (a resolver class or
   the host's backend) and checked at compile time; gate any handler with `[FeatureGate]`; a generated decorator

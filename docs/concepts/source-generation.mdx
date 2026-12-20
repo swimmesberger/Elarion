@@ -61,7 +61,7 @@ The dedicated attributes that remain, `[GenerateDbSets]` (the application's `DbC
 | `ActorRegistrationGenerator` | Every assembly that references Elarion | Typed actor facades and each module's `Add{Module}Actors()` registration hook. See [Actors](/docs/concepts/actors). |
 | `AuthorizationPolicyRegistrationGenerator` | Every assembly that references Elarion | Per-module registration for named `[AuthorizationPolicy]` implementations. See [Authorization](/docs/concepts/authorization). |
 | `ClientEventRegistrationGenerator` | Every assembly that references Elarion | Per-module topic catalog/registration from `IClientEvent` contracts and their subscribe-time requirements. See [Client events](/docs/capabilities/events/client-events). |
-| `PermissionCatalogGenerator` | Every assembly that references Elarion | The typed `ElarionPermissions` catalog harvested from handler permission and role requirements. |
+| `PermissionCatalogGenerator` | Every assembly that references Elarion | The typed `ElarionPermissions` catalog harvested from the operations' own permissions and their permission and role requirements. |
 | `VariantCatalogGenerator` | Every assembly that references Elarion | The typed `ElarionVariants` catalog, grouped by module and switch. See [Feature flags](/docs/concepts/feature-flags). |
 | `FeatureFlagGenerator` | Every assembly that references Elarion | The typed `ElarionFeatureFlags` registry and per-module flag registration. See [Feature flags](/docs/concepts/feature-flags). |
 | `SettingDefinitionGenerator` | Every assembly that references Elarion | The `[SettingDefinitions]` property implementations and the aggregated `ElarionSettingDefinitions.All`. See [Settings](/docs/concepts/settings). |

@@ -18,7 +18,7 @@ pipeline, and stable error translation.
 ```
 
 Compose Elarion onto grpc-dotnet's normal server builder. ASP.NET Core authentication populates
-`HttpContext.User`; Elarion adopts that principal for every handler dispatch:
+`HttpContext.User`; Elarion adopts that principal for every dispatch:
 
 ```csharp
 using Elarion.Grpc.AspNetCore;
@@ -88,6 +88,12 @@ generated decorator chain—authorization, validation, transactions, resilience,
 identical to the other transports. `ServerCallContext.CancellationToken` is the handler cancellation
 token. A host that uses `AddElarionClaimsCurrentUser()` gets its usual `ICurrentUser` mapping from the
 captured principal.
+
+gRPC reaches operations only: the handler a service method dispatches carries `[Operation]`. A handler that is
+[no operation](/docs/concepts/authorization#handlers-that-are-no-operation) answers `forbidden` (`PermissionDenied`),
+and a stream handler without `[Operation]` is refused before its stream starts. The dispatch is always a caller's: it
+checks who may call even when the service method itself runs inside an application call
+([a transport is always a caller's entry](/docs/concepts/authorization#a-transport-is-always-a-callers-entry)).
 
 The service method remains the deliberate seam for proto-field presence, versioning, and application
 DTO choices. Do not expose generated protobuf messages in a handler and do not add a generic automatic

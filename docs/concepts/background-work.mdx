@@ -164,16 +164,16 @@ tier, a yearly export with progress, dunning per invoice as a workflow and the e
 - **Work enqueued on `IAfterCommit` that must not be lost**: it is lost when the process stops after the commit.
   Enqueue a job in the transaction instead.
 - **A node timer that sends a mail, calls another system to change something, or writes rows every node shares**: it
-  does so once per node, and a crash loses the run. It is a scheduled job.
+  does so once per node, and a crash loses the run. It is a job with a schedule.
 - **A node timer that begins with a check whether another node has already done the work**: that check is what a
   schedule does.
 - **A schedule that refreshes a field or an in-memory cache**: only the node that happened to run it is up to date.
   It is a node timer.
 - **A schedule every few seconds that looks into a table for work**: whoever writes the row knows that there is
   work. Let that code enqueue a job, and nothing polls.
-- **A scheduled job that reads the clock to decide which day it works on**: after a retry or a late start that is
+- **A job with a schedule that reads the clock to decide which day it works on**: after a retry or a late start that is
   another day. `IJobContext.PlannedFor` is the time the run was planned for.
-- **A hosted service with a loop and a delay**: it is a node timer, or a scheduled job when the work is the
+- **A hosted service with a loop and a delay**: it is a node timer, or a job with a schedule when the work is the
   application's.
 - **A lock of your own around recurring work**, so that only one node does it: a schedule enqueues once.
 
@@ -252,7 +252,7 @@ deployment at eight o'clock silently skips.
 
 ### A row at a time
 
-A scheduled job that works through many rows does not do them in one transaction. It reads the ids that are due and
+A job with a schedule that works through many rows does not do them in one transaction. It reads the ids that are due and
 enqueues a job for each. The key and `WhenWaiting.Keep` keep tomorrow's run from adding a second job for a row that
 still waits.
 
@@ -348,7 +348,7 @@ timer is meant for it.
 
 Under a [store per tenant](/docs/capabilities/tenant-stores) a job lives in its tenant's store, and the question
 becomes whose work it is. A host with one database has no list of tenants, so `ITenantLoop` and `ITenantJobs` are not
-offered there; a scheduled job runs once, in no tenant.
+offered there; a job with a schedule runs once, in no tenant.
 
 ### Work in every tenant, by the clock
 

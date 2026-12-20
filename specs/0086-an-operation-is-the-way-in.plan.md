@@ -163,11 +163,15 @@ Each is one pull request and green on its own.
   application call.
 - Settled in slice 4: a stream operation refuses a caller with a failed `Result` before its stream starts; a handler
   with `[HttpEndpoint]` that does not answer a `Result` was `ELHTTP001` already, and as an operation it is `ELRPC002`.
-- Which other attributes are statements about callers and belong in `ELAUTH019`: `[Idempotent]`, `[VisibleWith]`,
-  `[RequestPreset]`, `[ClientTag]`, `[HttpApi]` and `[Description]` were not read for this.
-- Whether `HandlerClientMetadata`, `StreamHandlerInvoker`, `StreamHandlerInvocation` and `StreamHandlerMetadata` are
-  about the operation or the handler, and so whether the rule of FR-036 renames them.
-- Whether `[Operation]` on an event consumer should build. In slice 4 it builds (choice 11).
+- Open: which other attributes are statements about callers and belong in `ELAUTH019`. `[Idempotent]`,
+  `[VisibleWith]`, `[RequestPreset]`, `[ClientTag]`, `[HttpApi]` and `[Description]` were not read for this. None of
+  them lets a caller in (`[HttpApi]` needs `[HttpEndpoint]`, which is `ELAUTH019`), so on a handler that is no
+  operation they are metadata nothing reads, not a way in.
+- Settled in slice 1: `HandlerClientMetadata`, `StreamHandlerInvoker` and `StreamHandlerInvocation` are what a
+  transport reads and became `OperationClientMetadata`, `StreamOperationInvoker` and `StreamOperationInvocation`;
+  `StreamHandlerMetadata` describes the code, like `HandlerMetadata`, and kept its name.
+- Open: whether `[Operation]` on an event consumer should build. It builds and makes the consumer an operation with a
+  permission (choice 11); nothing refuses it, and no sample or packaged module does it.
 - Whether `[RequireResource]` on a handler that only work without a user runs (an event consumer, a workflow step, a
   handler a node timer or a durable object sends) deserves a diagnostic like `ELJOB005`. Slice 5 adds none: a consumer
   could be caught by its request type, the others are ordinary handlers the generator cannot tell apart from one an
@@ -175,7 +179,12 @@ Each is one pull request and green on its own.
 - Settled in slice 6: `[AllowAnonymous]` beside `[RequireResource]` on an operation attached no authorization decorator,
   so the record rule was never evaluated, and `ClaimsAuthorizer` would have skipped it as well. No sample, fixture or
   packaged module uses the pair. It is now the build error `ELAUTH020` (choice 13, spec FR-040).
-- The cost of the guard on a handler that is sent at a high rate. Choice 7 was reasoned (a read on the request path),
-  not measured.
+- Open: the cost of the guard on a handler that is sent at a high rate. Choice 7 was reasoned (a read on the request
+  path), not measured; the benchmarks were not run for this stack.
+- Open, found in slice 6: after-commit work (`IAfterCommit`) runs in `AfterCommitDecorator`, outside the authorization
+  decorator, so after the application call an admitted operation opened has ended. A handler that is no operation sent
+  from it is refused, and an operation sent from it checks the request's caller, unless the work begins an application
+  call itself, as the Persistence page now shows. Whether the work should run inside the application call of the
+  operation that queued it was not decided; no test covers it.
 - Settled in slice 4: the registration read `[Operation]` on the class itself, so the attribute now sets
   `Inherited = false` to say the same to reflection.

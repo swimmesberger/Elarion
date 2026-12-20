@@ -38,7 +38,7 @@ The unit of application logic is an `IHandler<TRequest, TResponse>`, not a contr
 or a service method.
 
 **Why:** a handler is a single named use case with one entry point. It is transport-agnostic — it does
-not know whether it was called at its operation URL, over MCP, HTTP, a scheduled job, or a test — which makes it
+not know whether it was called at its operation URL, over MCP, HTTP, by a job, or by a test — which makes it
 trivial to test and to reuse across transports. Cross-cutting behavior lives in
 [decorators](/docs/concepts/decorator-pipelines) wrapped around it in a deterministic order, so the
 handler body stays focused on business orchestration.
@@ -55,7 +55,9 @@ expressed the same way and enforced the same way: a generated decorator in the
 
 **Why:** a gate that lives in the pipeline runs **identically on the operation wire, MCP, and HTTP**, because
 all three call the same handler. There is no per-transport policy to keep in sync, and the gate is
-visible right next to the use case it guards. A denied authorization fails closed with
+visible right next to the use case it guards. Only an `[Operation]` is a way in, and who may call is checked where a
+caller enters it; what the application then sends in process, or runs as a job or an event delivery, is an
+[application call](/docs/concepts/authorization#on-whose-behalf-the-application-acts) and is not asked again. A denied authorization fails closed with
 `AppError.Unauthorized`/`Forbidden` (401/403); a **closed feature gate short-circuits to
 `AppError.NotFound` (404)** — a gated-off operation is indistinguishable from one that doesn't exist, so
 the feature name is never leaked (MS-MVC-style hide-the-roadmap). Module flags decide *whether a feature
@@ -142,15 +144,16 @@ bookkeeping is infrastructure, even when it shares the same database.
 ## Operations for internal APIs
 
 When you need a network transport, the operation wire is offered as a first-class (but optional) one
-because it exposes **operations, not resources**: each handler is served at its own URL, named after the
+because it exposes **operations, not resources**: each operation is served at its own URL, named after the
 operation (`POST /rpc/clients.create`).
 
 **Why:** it removes an entire category of REST design work (paths, verbs, status-code mapping, resource
 modeling), while the envelope stays plain HTTP that logs, traces, proxies and rate limits read. The
 generated, typed client makes a frontend call feel like invoking the handler directly, so the iteration
 loop is just *add handler → regenerate client → call it*. That fits internal, first-party APIs where one
-team controls both ends. It is deliberately optional and outside the core package, and modules can expose
-`[HttpEndpoint]` or Minimal API endpoints instead when REST semantics are what you need.
+team controls both ends. It is deliberately optional and outside the core package: an operation carries
+`[HttpEndpoint]` for a REST route when REST semantics are what you need, and
+`[Operation(Transports = OperationTransports.None)]` keeps it off the operation wire, MCP, connections and agents.
 
 → [Why operations](/docs/capabilities/transports/operations#why-operations)
 
@@ -204,7 +207,7 @@ principles above, viewed against idiomatic ASP.NET Core.
 | Data access | EF Core with hand-written `DbSet<T>` and `ApplyConfigurationsFromAssembly(…)`, or Dapper with reflection mapping. | Generated SQL tier: `[SqlRecord]` row mappers and key statements at build time, interpolated SQL that cannot be injected, one SQL session as the unit of work, and a build that checks records and statements against the schema snapshot. EF Core stays available: `[GenerateDbSets]` on the concrete `DbContext` joins the same unit of work. |
 | Background work | Individual `BackgroundService` loops own their timers, overlap, logging, and cancellation. | A durable job is a command handler that runs later, stored in the application's database; a schedule enqueues it once across all nodes, and a node timer repeats a method in every process. All run through the pipeline, with `TimeProvider` and telemetry. |
 | Error model | Exceptions, `ProblemDetails`, action results, or ad-hoc DTOs. | Handlers return `Result<T>` with transport-agnostic `AppError`; the host maps errors per transport. |
-| Transport | HTTP REST is the default API. | HTTP endpoints, the operation wire, and MCP are parallel first-class optional transports over the same handlers; all three live outside the core package. |
+| Transport | HTTP REST is the default API. | HTTP endpoints, the operation wire, and MCP are parallel first-class optional transports over the same operations; all three live outside the core package. |
 | Client contracts | Frontends hand-write DTOs or ad-hoc REST helpers. | Frontends consume generated TypeScript/Zod artifacts and a portable fetch client from the schema. |
 
 ## Is Elarion for me?

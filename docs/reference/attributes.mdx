@@ -474,7 +474,7 @@ See [One job per key](/docs/capabilities/jobs#one-job-per-key).
 
 - Every value takes a configuration placeholder, such as `"${Reports:Cron}"`. A changed value applies without a
   restart, and the host refuses to start with a value the build would have rejected.
-- A scheduled job without a `[JobKey]` gets its own name as key, so no two of its runs overlap.
+- A job with a schedule and without a `[JobKey]` gets its own name as key, so no two of its runs overlap.
 - A local time that a clock change skips runs at the end of the gap, unless the expression runs every hour; one that
   the clock repeats runs once.
 - Only on a `[Job]` handler (`ELJOB008`) whose command can be created without a value (`ELJOB010`); a value that cannot
@@ -518,14 +518,6 @@ A node timer runs in every process; work of the application is a [`[Schedule]`](
 - Each run is a span and a failed run is counted, under the source and meter `Elarion.NodeTimers`.
 - Diagnostic: `ELJOB011`.
 
-### `[ScheduledJob]` (removed)
-
-- **Package:** `Elarion.Abstractions` · **Applies to:** method
-- The attribute and the in-memory scheduler behind it are removed: a use no longer compiles.
-- Work the application does once, whatever the number of nodes, is a [`[Job]`](#job) with [`[Schedule]`](#schedule).
-  Work each process does for itself is a [`[NodeTimer]`](#nodetimer). The changelog has the table of every former
-  setting and what replaces it.
-
 See [Schedules and node timers](/docs/capabilities/schedules-and-timers) and
 [Work that runs later](/docs/concepts/background-work).
 
@@ -537,6 +529,7 @@ See [Schedules and node timers](/docs/capabilities/schedules-and-timers) and
 - **Triggers:** marks an event consumer, discovered by the event-consumer generator and registered as an `EventSubscriptionDescriptor`.
   - **Handler form (preferred):** on a class implementing `IHandler<TEvent>` (sugar over `IHandler<TEvent, Result<Unit>>`) whose request type *is* the event; runs through the full decorator pipeline. Always a fan-out subscriber — the event bus is pub/sub-only. A non-`Unit` `Result<T>` return is rejected (`ELEVT005`).
   - **Method form:** on a method of a `[Service]` class (no pipeline); plane taken from the message type marker (`IDomainEvent`/`IIntegrationEvent`). Always a fan-out subscriber, returning `void`/`Task`/`ValueTask` or the non-generic `Result`/`Task<Result>`/`ValueTask<Result>` (a failed `Result` → `EventConsumerFailedException`). A `Result<T>` with a value is request/reply and is rejected.
+  - **No operation:** the delivery of the event runs a consumer of either form as an application call. A consumer takes no permission; a handler-form consumer declares nothing about its callers (`ELAUTH019`) and, resolved by its type outside a delivery, is refused ([application calls](/docs/concepts/authorization#on-whose-behalf-the-application-acts)).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -937,7 +930,7 @@ Operation requirements are class attributes the handler-registration generator r
 ### `[RequirePermission]`
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (`AllowMultiple`, inherited)
-- **Triggers:** requires the principal to hold a permission to perform a verb on a resource — the Kubernetes-RBAC `(resource, verb)` shape — in place of the operation's own permission (its name) that a handler which declares no requirement takes. The check asks `IPermissionChecker`: a host grant or a claim of `PermissionClaimType` with the value `{resource}.{verb}`. Surfaced into the generated permission catalog (see [Assembly opt-ins](#assembly-opt-ins)).
+- **Triggers:** requires the principal to hold a permission to perform a verb on a resource — the Kubernetes-RBAC `(resource, verb)` shape — in place of the operation's own permission (its name) that an operation which declares no requirement takes. The check asks `IPermissionChecker`: a host grant or a claim of `PermissionClaimType` with the value `{resource}.{verb}`. Surfaced into the generated permission catalog (see [Assembly opt-ins](#assembly-opt-ins)).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -1043,7 +1036,7 @@ Operation requirements are class attributes the handler-registration generator r
 ### `[RequireAuthenticated]`
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (single, inherited)
-- **Triggers:** requires an authenticated caller and nothing else, in place of the operation's own permission that a handler which declares no requirement takes (ADR-0141). Marker only — no parameters.
+- **Triggers:** requires an authenticated caller and nothing else, in place of the operation's own permission that an operation which declares no requirement takes (ADR-0141). Marker only — no parameters.
 
 ### `[AuthorizationPolicy]`
 
@@ -1230,7 +1223,7 @@ table (`ELSQL032`–`ELSQL034`), and a [`[SqlForeignKey]`](#sqlforeignkey) colum
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `archiveTable` | `string?` (ctor) | `null` | The archive table, or `null` for the record's table with `_archive` appended to its last part (`sales.orders` → `sales.orders_archive`). |
-| `RetentionDays` | `int` (init) | `0` | Days an archived row is kept; when set, `{Type}Archived.Retention` and `{Type}Archived.PurgeExpiredAsync(session, now)` are generated for a scheduled job to call. `0` keeps archived rows until deleted by hand. |
+| `RetentionDays` | `int` (init) | `0` | Days an archived row is kept; when set, `{Type}Archived.Retention` and `{Type}Archived.PurgeExpiredAsync(session, now)` are generated for a job with a schedule to call. `0` keeps archived rows until deleted by hand. |
 
 ### `[SqlGenerated]`
 

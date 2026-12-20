@@ -35,7 +35,7 @@ namespace Elarion.Testing.Sql;
 /// public async Task PlacingAnOrder_SendsTheConfirmation() {
 ///     await host.ResetAsync();
 ///     await host.RunInScopeAsync((services, ct) =&gt; services.GetRequiredService&lt;IHandlerSender&gt;()
-///         .SendAsync(new PlaceOrder.Command("book"), ct).AsTask());
+///         .SendAsync(new PlaceOrder.Command("book"), ct).AsTask(), admin);   // a caller the operation admits
 ///
 ///     var mails = await host.Jobs.EnqueuedAsync&lt;SendConfirmation.Command&gt;();
 ///     mails.Should().ContainSingle(job =&gt; job.Command.Title == "book");

@@ -1,6 +1,6 @@
 ---
 title: Device gateways
-description: Keepalives, codec conversation helpers, and the full device-gateway loop — connections as the carrier, actors as the concurrency gate, handlers as the authorization gate.
+description: Keepalives, codec conversation helpers, and the full device-gateway loop — connections as the carrier, actors as the concurrency gate, operations as the authorization gate.
 ---
 
 ## Keepalives and conversations
@@ -53,7 +53,7 @@ internal sealed class DeviceCodec(TcpClientConnection connection) : IClientConne
 ## Putting it together — the device-gateway loop
 
 Connections are deliberately **not a fourth invocation model** — they're a carrier with identity.
-Actors stay the concurrency gate for device state, handlers stay the authorization gate for anything
+Actors stay the concurrency gate for device state, operations stay the authorization gate for anything
 command-shaped, client events stay the one fan-out. The whole loop, end to end:
 
 **Connect/disconnect → the twin.** An observer (the one piece of hand-written glue) routes lifecycle
@@ -92,6 +92,7 @@ var invoker = new ConnectionOperationInvoker(services, connection);
 
 // A request with a self-typed marker (StartCommand : ICommand<StartCommand, StartAck>) infers both
 // generic arguments; marker-free requests use the explicit InvokeAsync<StartCommand, StartAck> form.
+// The call is a caller's: its handler carries [Operation], and one without it answers forbidden.
 var result = await invoker.InvokeAsync(decoded, ct);
 // encode the result back over the sink — your framing; a failed Result stays a value
 

@@ -226,8 +226,8 @@ A developer, or a coding agent, upgrades an application that uses the old names.
 - **FR-017**: A handler reached inside an application call MUST run, subject to FR-027.
 - **FR-018**: An operation that admitted its caller, a stream operation included, MUST run as an application call.
 - **FR-019**: The framework MUST run a handler for the application inside an application call wherever it does so: the
-  job worker, a schedule, a node timer, a workflow, a durable object, an actor's relay, and the delivery of a domain
-  event and of an integration event, for a consumer of either form.
+  job worker, a schedule, a node timer, a workflow, a durable object, an actor's relay, an actor's activation, and the
+  delivery of a domain event and of an integration event, for a consumer of either form.
 - **FR-020**: An event consumer that is reached outside an application call MUST be refused as FR-014 says.
 
 ### Who may call
@@ -243,8 +243,9 @@ A developer, or a coding agent, upgrades an application that uses the old names.
 ### A transport is a caller's entry
 
 - **FR-024**: The dispatch of an operation by name, on the operation wire, MCP, a connection and for an agent, and the
-  framework's calls by type (`OperationInvoker`, the gRPC and connection invokers, a generated route and
-  `ElarionHttpResults`) MUST evaluate FR-021 for every call, also when they are started inside an application call.
+  framework's calls by type (`OperationInvoker`, the gRPC and connection invokers, a generated route,
+  `ElarionHttpResults`, the Web Push endpoints and the CalDAV and CardDAV sources) MUST evaluate FR-021 for every call,
+  also when they are started inside an application call.
 - **FR-025**: An agent's tool call MUST be checked against the permissions of the turn's user while the operation that
   runs the agent is being served.
 

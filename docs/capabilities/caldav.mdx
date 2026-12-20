@@ -87,7 +87,7 @@ scheme's `FeedTokenReader` to `AppPasswordFeedPaths.CreateReader(prefix)`.
 ## Calendar sources: who sees which calendar
 
 A module declares a **calendar source**: a query request implementing `ICalDavSource<TSelf>`, whose static
-`SourceName` names it, and an ordinary handler that returns the calendars of the source the current user may see.
+`SourceName` names it, and an operation that returns the calendars of the source the current user may see.
 
 ```csharp
 public sealed record MyShiftCalendars : ICalDavSource<MyShiftCalendars> {
@@ -116,8 +116,9 @@ exactly as they decide what the application shows. A source that answers not-fou
 unauthorized shows no calendars; any other failure answers `500`. A calendar no source returns, and a principal or home
 of another user, answer `404`, never `403`. A calendar app is a caller, so a source's handler is an operation: give it
 `[Operation(Transports = OperationTransports.None)]`, which keeps it off the operation wire, or name a transport if you
-also want it there. A handler without `[Operation]` is no way in: the source is refused, and so is a `[RequirePermission]`
-on it (`ELAUTH019`).
+also want it there. A handler without `[Operation]` is
+[no way in](/docs/concepts/authorization#handlers-that-are-no-operation): it builds, answers `forbidden`, and its source
+shows no calendars; a `[RequirePermission]` on it is the build error `ELAUTH019`.
 
 A source name and a key are 1 to 64 ASCII letters, digits, `-` and `_`; a calendar's URL segment is `{source}.{key}`
 unless `PublishedCalendarInfo.Segment` names another (1 to 128 ASCII letters, digits, `-`, `_`, `.`, `~` or `@`, not

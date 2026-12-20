@@ -37,8 +37,9 @@ public sealed record MyShiftCalendars : ICalDavSource<MyShiftCalendars> {
     public static string SourceName => "shifts";
 }
 
-// No [Handler]: the source is called in process, through the module's pipeline, and is no JSON-RPC operation.
-[RequirePermission("shifts", Verbs.Read)]
+// An operation on no transport that routes by name: a calendar app reaches it through the DAV endpoint, through the
+// module's pipeline, and it is no operation of the operation wire (spec 0086).
+[Operation(Transports = OperationTransports.None), RequirePermission("shifts", Verbs.Read)]
 public sealed class ListMyShiftCalendars(ICurrentUser user)
     : IHandler<MyShiftCalendars, Result<CalDavSourceListing>> {
     public ValueTask<Result<CalDavSourceListing>> HandleAsync(MyShiftCalendars query, CancellationToken ct) =>
@@ -352,8 +353,8 @@ As built after review:
 - **A source without a handler fails the start**: `AddElarionCalDavSource<TQuery>()` records the handler service it
   needs, and an options validator run on start (`ValidateOnStart` on `CalDavOptions`) refuses a source whose
   `IHandler<TQuery, Result<CalDavSourceListing>>` is not registered, naming the source. Before, the first DAV request
-  answered `500`. A test also proves that a source handler without `[Handler]` is registered in its module behind the
-  authorization decorator, so its `[RequirePermission]` applies (FR-011).
+  answered `500`. A test also proves that a source handler with `[Operation(Transports = OperationTransports.None)]` is
+  registered in its module behind the authorization decorator, so its `[RequirePermission]` applies (FR-011).
 
 ## Adopting existing app passwords
 

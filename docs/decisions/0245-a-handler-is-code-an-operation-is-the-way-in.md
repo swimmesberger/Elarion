@@ -7,7 +7,7 @@ status: stable
 ---
 # ADR-0245: A handler is code; an operation is the way in
 
-- Status: Accepted (2026-12-20; not built yet)
+- Status: Accepted (2026-12-20)
 - Date: 2026-12-20
 - Related: [ADR-0009](0009-authorization-building-blocks.md) (the authorization building blocks),
   [ADR-0161](0161-the-operation-wire.md) (the operation wire),
@@ -118,8 +118,8 @@ public sealed class WriteExportPage(ISqlSession db) : IHandler<…> { … }   //
    (`forbidden`), a warning that names the handler and the two ways out, the denied outcome on the activity and the
    denial counter. A handler whose response is not a `Result` cannot carry that answer and throws. Whoever runs a
    handler for the application begins the application call: the job worker, a schedule, a node timer, a workflow, a
-   durable object, an actor's relay, the delivery of an event (in place of the consumer's own pipeline), the test
-   scope, and `ApplicationCall.Begin()` in code of the host that serves no caller.
+   durable object, an actor's relay, an actor's activation, the delivery of an event (in place of the consumer's own
+   pipeline), the test scope, and `ApplicationCall.Begin()` in code of the host that serves no caller.
 
    | | A caller reaches it | The application sends it |
    |---|---|---|
@@ -178,7 +178,7 @@ It ships as one breaking change before 1.0.
 - **Every consuming application breaks at compile time**, at every operation. Most of it is a replacement of text:
   `[Handler` and `HandlerTransports`. By hand: an attribute that sets `Scope` becomes two, a handler with only
   `[HttpEndpoint]` gets `[Operation]` (`ELAUTH019` names it), and `[ApplicationOnly]` is deleted.
-- **Three changes do not fail the build**, and the changelog has to put them first:
+- **Changes that do not fail the build** have to come first in the changelog; these three are the largest:
   - A handler that a caller reaches by its type, and a stream handler the host maps, are refused until they carry
     `[Operation]`. The warning names the fix. The name is inferred as before, so grants keep working.
   - **A declared requirement no longer protects a handler on an in-process call.** An application that put

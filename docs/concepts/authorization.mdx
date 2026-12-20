@@ -64,12 +64,13 @@ An operation does not take the implicit requirement when
 - it is **`[AllowAnonymous]`**: public, no authorization at all.
 
 An operation answers a `Result` (`ELRPC002`), so it can always refuse a caller. A handler without `[Operation]` takes
-no permission: an event consumer, a job's handler and any handler only the application sends.
+no permission: an event consumer, a job's handler without `[Operation]`, and any handler only the application sends.
 
-A singleton handler that takes the requirement is a build error (`ELSG013`), because the check reads the scoped
+A singleton operation that takes the requirement is a build error (`ELSG013`), because the check reads the scoped
 current user: make it `[AllowAnonymous]` or give it a scoped lifetime. Because `Require*` and `[AllowAnonymous]` are
 `Inherited = true`, a requirement declared on a **base** handler class applies to a derived handler, and an
-`[AllowAnonymous]` on the derived handler wins over an inherited base requirement.
+`[AllowAnonymous]` on the derived handler wins over an inherited base requirement. `[Operation]` is not inherited: a
+derived handler is an operation only when it carries `[Operation]` itself.
 
 ## Declaring requirements
 
@@ -123,7 +124,7 @@ to a format containing `{0}` (e.g. `"Missing required permission: {0}"`).
 
 A caller who may not call an operation never learns its parameter requirements. When a transport that binds a wire
 payload itself (the operation wire, MCP tool calls, the generated HTTP endpoints) **fails to bind** the request, it
-first asks the handler's *admission gate* (`IOperationGate`, registered by the generator for every handler with an
+first asks the operation's *admission gate* (`IOperationGate`, registered by the generator for every operation with an
 authorization decorator) and answers with the authentication/authorization error — `401` (MCP: `-32005`) for an
 unauthenticated caller, `403` (MCP: `-32003`) for one missing a declared permission, role or claim — instead of `400`
 (MCP: `-32602`). An admitted caller still gets the payload error.
@@ -247,7 +248,7 @@ await sender.SendAsync(new PurgeExpired.Command(), ct);
 An application call covers what the application sends **in process**. A transport never runs inside one: the dispatch
 of an operation by name (the operation wire, MCP, a connection, an agent's tool call), the operation gates and the
 framework's calls by type (`OperationInvoker`, `StreamOperationInvoker`, the gRPC and connection invokers, a generated
-route) leave the application call they were started in. The operation checks who may call, the operation permission
+route, the web push endpoints, the CalDAV and CardDAV sources) leave the application call they were started in. The operation checks who may call, the operation permission
 and the [permission ceiling](#permission-ceiling) included, against the user of the call's scope, as
 for a request that arrived on the wire. Once the dispatched call returns, the code that made it runs as the application
 again; inside the dispatched operation, what it sends in process after it admitted its caller is the application's, as
@@ -588,7 +589,7 @@ module, a constant per set, across referenced module assemblies):
 - A set id in a permission claim grants nothing: sets are what a host grants, never what a token carries. The session
   snapshot and the client's `can(…)` see the expanded permissions, never a set.
 - A module that declares sets should put every permission in one (`ELAUTH014`), so a host never needs to know the
-  module's operations. A module's handler that requires a role is a warning (`ELAUTH015`): a module cannot know the
+  module's operations. A module's operation that requires a role is a warning (`ELAUTH015`): a module cannot know the
   application's roles.
 
 `IPermissionCatalog.PermissionSets` lists every enabled module's sets with their label, description and permissions,
@@ -614,7 +615,7 @@ a `GrantAll` role lists every catalog permission. It never lists a set id.
 
 ## Permission catalog
 
-A handler's permission is its operation's name by default (`invoices.create`), or one it declares as a
+An operation's permission is its name by default (`invoices.create`), or one it declares as a
 **(resource, verb)** pair — the Kubernetes-RBAC shape — `[RequirePermission("properties", Verbs.Read)]`, enforced
 as the composed `properties.read`. Either way it is `{resource}.{verb}`: an operation's name is its resource and its
 verb. No central registry to edit. But the **set of all permissions** is still needed: to **grant** them to roles, to list

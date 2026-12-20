@@ -56,7 +56,8 @@ for when each would graduate to its own assembly.
   attribute saying so; a query's `[Cacheable]` caches under its resource. The host grants every permission
   to the `admin` role in one line inside `AddElarion`, `UseAuthorization(grants => grants.GrantAll("admin"))`.
 - **Every transport from one definition** — `[Operation]` handlers map onto one shared `OperationDispatcher`,
-  with the operation wire **and** MCP as thin adapters over it (each surface chosen via the handler's `Transports` flag).
+  with the operation wire **and** MCP as thin adapters over it (each surface chosen via the operation's `Transports` flag). The handlers only the application sends, the
+  jobs' handlers, the export's page step and the event consumers, carry no `[Operation]` and are no way in.
 - **Real persistence on the SQL tier** — PostgreSQL, provisioned by Aspire, through `[SqlRecord]` SQL records and the
   SQL session: key statements (`FindAsync`, `UpdateAsync` of single columns, `UpdateManyAsync`), SQL with
   interpolated parameters, and a unique index answered as the declared error `ClientEmailTaken` (`[SqlUnique]`)
@@ -174,7 +175,7 @@ Billing.Web/src/
   module, with its kit bound to `MergeVocabularies<[its vocabulary, TimeTracking's]>`.
 - **Routes are module-owned TanStack Router subtrees** with lazy pages. Each factory's top route guards with
   `redirectUnless` of `createRouteFactoryGuards`, the same `when` clause shape as its sidebar item, so a deep link into
-  a hidden module bounces home; hiding is UX only, every handler still enforces its permission and `[FeatureGate]`.
+  a hidden module bounces home; hiding is UX only, every operation still enforces its permission and `[FeatureGate]`.
   A page with params gets them as typed props from its route (`ClientDetailPage clientId`).
 - **A packaged UI module beside them** ([ADR-0165](../../docs/decisions/0165-ui-module-discovery-and-route-factories.md)):
   `Billing.Web/module-packages/help` (`@billing-sample/help`) is built like a published package, and the suite's

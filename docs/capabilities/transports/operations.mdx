@@ -11,8 +11,8 @@ handler to a generated TypeScript client, with no hand-written DTO in between.
 ## Why operations
 
 Elarion's application model is a set of **handlers**: named use cases that take a request and return a `Result<T>`.
-The operation wire exposes them as they are, as **operations**, not resources. The operation `clients.create` is one
-handler, and its URL is its name.
+A handler that carries `[Operation]` is an **operation**, a way in for a caller, and the operation wire serves
+operations as they are, not as resources. The operation `clients.create` is one handler, and its URL is its name.
 
 That removes a category of API design work. With REST you decide, for every endpoint:
 
@@ -67,8 +67,8 @@ The operation wire is not a dispatcher of its own. The transport-neutral core is
 name to a handler and invokes it through the full decorator pipeline. It owns no serialization or wire format.
 
 The operation wire is an adapter over that bus: it serves the operations flagged `OperationTransports.Rpc`, one endpoint
-each. MCP is a second adapter over the *same* bus. The generator builds one registry of handlers (`RegisterHandlers`)
-and every adapter resolves it, so a handler is *defined once, its surfaces chosen by the `Transports` flag*, never
+each. MCP is a second adapter over the *same* bus. The generator builds one registry of operations (`RegisterHandlers`)
+and every adapter resolves it, so an operation is *defined once, its surfaces chosen by the `Transports` flag*, never
 registered separately per transport.
 
 ## The end-to-end pipeline
@@ -120,6 +120,9 @@ public sealed class CreateClient
 The handler generator reads the request and response types from the `IHandler<TRequest, Result<TResponse>>`
 implementation. Nesting the DTOs inside the handler (as above) is a convention, not a requirement: request and response
 types may be nested or top-level, and their names carry no semantic weight.
+
+A handler without `[Operation]` is [no operation](/docs/concepts/authorization#handlers-that-are-no-operation): no
+transport carries it, and it runs only when the application sends it.
 
 ### The operation name is optional
 

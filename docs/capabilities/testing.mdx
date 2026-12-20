@@ -107,9 +107,10 @@ same transaction and is rolled back with it. A host whose unit of work cannot ro
 is refused.
 
 `scope.SendAsync` sends as the caller, so it reaches operations only: a handler that is
-[no operation](/docs/concepts/authorization#handlers-that-are-no-operation) (a job's handler, an event consumer, a step
-only the application sends) answers `forbidden`. `scope.SendAsApplicationAsync` sends it as the application, inside an
-application call, as the job worker or an event's delivery would:
+[no operation](/docs/concepts/authorization#handlers-that-are-no-operation) (a job's handler without `[Operation]`, an
+event consumer, a step only the application sends) answers `forbidden`. `scope.SendAsApplicationAsync` sends it as the
+application, inside an application call, as the job worker or an event's delivery would. Such a call is not asked who
+may call, as for any handler the application sends; only a `[RequireResource]` is checked, against the scope's user:
 
 ```csharp
 var page = await scope.SendAsApplicationAsync<WriteExportPage.Command, Unit>(new WriteExportPage.Command(exportId, 1));
@@ -302,7 +303,7 @@ the calling test, so a test neither starts a worker nor waits for one:
 
 ```csharp
 await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IHandlerSender>()
-    .SendAsync(new PlaceOrder.Command("book"), ct).AsTask());
+    .SendAsync(new PlaceOrder.Command("book"), ct).AsTask(), Users.Admin);   // a caller: the operation checks who may call
 
 var mails = await host.Jobs.EnqueuedAsync<SendConfirmation.Command>();
 mails.Should().ContainSingle(job => job.Command.Title == "book");
@@ -311,8 +312,8 @@ var runs = await host.Jobs.RunDueAsync();
 runs.Should().OnlyContain(run => run.Succeeded);
 ```
 
-- A job's handler is [no operation](/docs/concepts/authorization#handlers-that-are-no-operation): a test that sends
-  its command directly gets `forbidden`. Enqueue the job and run it with `RunDueAsync()`, send it with
+- A job's handler without `[Operation]` is [no operation](/docs/concepts/authorization#handlers-that-are-no-operation):
+  a test that sends its command directly gets `forbidden`. Enqueue the job and run it with `RunDueAsync()`, send it with
   `scope.SendAsApplicationAsync`, or send it inside `using var call = ApplicationCall.Begin();`.
 - Turn the host's own worker off (`Elarion:Jobs:RunWorker` set to `false`). With the worker on, `RunDueAsync` throws,
   because the worker would race the test for the jobs.

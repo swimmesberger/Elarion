@@ -101,7 +101,7 @@ minor releases may include breaking changes.
   `schedule_name` on `elarion_jobs`).
   - **Once, and not lost:** a time enqueues the job once, however many nodes run. Times missed while no node ran lead
     to one run. A schedule seen for the first time starts at its next cron time, or at once with `Every`.
-  - **No pile-up:** a scheduled job without a `[JobKey]` gets its own name as key, so no two of its runs overlap. A
+  - **No pile-up:** a job with a schedule and without a `[JobKey]` gets its own name as key, so no two of its runs overlap. A
     run that still waits covers the times that come due meanwhile; one that waits for a retry ends as failed
     (`job.overtaken`) when the next time comes, and a new run takes its place.
   - **How late:** `IJobContext.PlannedFor` is the time the run was planned for, and for a run that covers several
@@ -120,8 +120,8 @@ minor releases may include breaking changes.
   - **Retention:** the last twenty succeeded runs of a schedule are kept, whatever the retention of other jobs.
 
   New diagnostics: `ELJOB008` (`[Schedule]` without `[Job]`), `ELJOB009` (a schedule that cannot be used) and
-  `ELJOB010` (a command that cannot be created without a value). `[ScheduledJob]` works as before beside it; the
-  published page on schedules follows with its removal.
+  `ELJOB010` (a command that cannot be created without a value). They replace `[ScheduledJob]` (see Removed). See
+  [Schedules and node timers](https://elarion.wimmesberger.dev/docs/capabilities/schedules-and-timers).
 - **Node timers: a method that every process repeats for itself** (`Elarion.Abstractions`, `Elarion`,
   `Elarion.Generators`, spec 0069). `[NodeTimer("5m")]` on a method of a module's service runs it in memory on every
   node: at the start, or after `InitialDelay`, and again when the interval has passed since the end of the run before.
@@ -136,7 +136,7 @@ minor releases may include breaking changes.
   - **The build:** `ELJOB011` rejects a method the timer cannot call, a value it cannot read and a timer in no
     module, and points to `[Schedule]` when the interval is a cron expression.
 
-  `[ScheduledJob(Placement = JobPlacement.EveryNode)]` works as before beside it until `[ScheduledJob]` is removed.
+  It replaces `[ScheduledJob(Placement = JobPlacement.EveryNode)]` (see Removed).
 - **Jobs: enqueue once, and find or cancel the waiting job of a key** (`Elarion.Jobs`, `Elarion.Abstractions`,
   `Elarion.Generators`, ADR-0225, spec 0073).
   - **Once:** `JobOptions.OnceKey` adds at most one job for the same job, tenant and key, also when several nodes
@@ -343,14 +343,15 @@ minor releases may include breaking changes.
   server's or the multipart form's default when the declared limit is higher. No ASP.NET reference is needed, so it
   replaces a `[ModuleEndpoints]` hook that added `RequestSizeLimitAttribute`. The schema and the generated client carry
   `maxRequestBytes`; `ELHTTP010` and `ELHTTP011` report a declaration that limits nothing.
-- **A typed client for HTTP endpoints that are not operations** (`Elarion.Abstractions`, `Elarion.AspNetCore`,
+- **A typed client for operations carried by their route alone** (`Elarion.Abstractions`, `Elarion.AspNetCore`,
   `Elarion.Schema`, `Elarion.AspNetCore.SchemaGeneration`, `@swimmesberger/elarion-client-generator`, ADR-0219, spec
-  0065). The exported schema lists `[HttpEndpoint]` handlers without `[Handler]` in an `endpoints` block, with their
-  request, limits, declared errors, requirements and the route the application maps, and the generator writes
-  `http-client.ts`: `createHttpApi().banking.exportStatements({ ids, format })` answers a `File`. They stay uncallable
-  over the operation wire, MCP and connections. Regenerate the schema and the client to get the file; a schema without
+  0065). The exported schema lists the `[HttpEndpoint]` operations the operation wire does not carry
+  (`[Operation(Transports = OperationTransports.None)]`, or one that answers a file) in an `endpoints` block, with
+  their request, limits, declared errors, requirements and the route the application maps, and the generator writes
+  `http-client.ts`: `createHttpApi().banking.exportStatements({ ids, format })` answers a `File`. The operation wire,
+  MCP and connections do not carry them. Regenerate the schema and the client to get the file; a schema without
   such endpoints does not change. An export in code passes `HttpEndpoints = HttpEndpointContracts.Read(app)`. Two such
-  handlers with one client name are reported as `ELHTTP009`.
+  operations with one client name are reported as `ELHTTP009`.
 - **`ELAUTH011`: a rule that cannot be inverted is reported at build time** (`Elarion.Abstractions`, spec 0061). A rule
   passed to `WhereAuthorizedFor` or `WhereAuthorizedForAll` that contains `QueryAuthorizers.From`,
   `QueryAuthorizers.When` or an authorizer type without `IPrincipalQueryAuthorizer<T>` is a warning on the call,
@@ -474,8 +475,8 @@ minor releases may include breaking changes.
 - **Agents** (`Elarion.Abstractions`, `Elarion`, `Elarion.JsonRpc`, `Elarion.AspNetCore.Mcp`, new `Elarion.Agents`,
   ADR-0207, spec 0058). An application can offer the signed-in user an agent: a model behind a model endpoint that
   calls the application's own operations as that user, through the same pipeline as every other transport, so
-  authorization, validation, tenancy, idempotency and audit apply unchanged. `HandlerTransports.Agent` is a new
-  transport, included in `All`; a handler opts out with `Transports = HandlerTransports.All & ~HandlerTransports.Agent`,
+  authorization, validation, tenancy, idempotency and audit apply unchanged. `OperationTransports.Agent` is a new
+  transport, included in `All`; an operation opts out with `Transports = OperationTransports.All & ~OperationTransports.Agent`,
   as it opts out of MCP, and an assembly built before this release offers agents nothing. `UseAgents` defines each
   agent: its instructions, the operations it may call (chosen by module, tag or name, minus exclusions; an agent that
   chooses none gets none), the tools of remote MCP servers, skill folders and a model. A query runs without asking, a
@@ -1344,10 +1345,11 @@ minor releases may include breaking changes.
   [Granting permissions](https://elarion.wimmesberger.dev/docs/concepts/authorization#granting-permissions).
 - **`[RequireAuthenticated]`** (`Elarion.Abstractions`): any signed-in caller, in place of the operation's own
   permission.
-- **`ApplicationCall`** (`Elarion`): marks code that runs on behalf of the application. An admitted handler, an event
-  consumer, an `[AllowAnonymous]` handler, an actor event relay and a scheduled job run as one, and a handler called
-  in process from it is checked against its declared requirements only. `ApplicationCall.Begin()` starts one at an
-  application's own entry point that serves no caller. See
+- **`ApplicationCall`** (`Elarion`): marks code that runs on behalf of the application. An operation that admitted its
+  caller, the delivery of an event, a job, a schedule, a node timer, a workflow, a durable object, an actor and an
+  actor event relay run as one, and a handler sent in process from it is not asked who may call, only which record
+  (`[RequireResource]`). `ApplicationCall.Begin()` starts one at an application's own entry point that serves no
+  caller; `ApplicationCall.Leave()` leaves one around a call a custom transport makes for a caller. See
   [On whose behalf the application acts](https://elarion.wimmesberger.dev/docs/concepts/authorization#on-whose-behalf-the-application-acts).
 - **`Queries` and `Commands` permission groups**: `ElarionPermissions.Queries`/`.Commands`, the same two on each
   resource's accessor class (`ElarionPermissions.Invoices.Commands`), on `IPermissionCatalog` and on
@@ -1395,11 +1397,9 @@ minor releases may include breaking changes.
   (`Elarion.Abstractions`, `Elarion.Sql`), with default implementations: the seams a repeated run needs. A scope says
   whether it began the transaction or joined one; only the owner runs a transaction again. `ResetAsync` discards what
   a failed run left in the scope; the EF Core participant clears the change tracker of its context.
-- **`Elarion.Idempotency.PostgreSql` and `Elarion.Scheduling.PostgreSql`** (ADR-0145, spec 0018): the durable
-  idempotency store with the event inbox (`AddElarionPostgreSqlIdempotency()`) and the scheduling claims
-  (`AddElarionPostgreSqlSchedulerClaims()`), written once against the SQL session, so they work in an EF Core host and
-  in an EF-free NativeAOT host alike. See [Idempotency](https://elarion.wimmesberger.dev/docs/concepts/idempotency) and
-  [Multi-node scheduling](https://elarion.wimmesberger.dev/docs/capabilities/scheduling/multi-node).
+- **`Elarion.Idempotency.PostgreSql`** (ADR-0145, spec 0018): the durable idempotency store with the event inbox
+  (`AddElarionPostgreSqlIdempotency()`), written once against the SQL session, so it works in an EF Core host and in an
+  EF-free NativeAOT host alike. See [Idempotency](https://elarion.wimmesberger.dev/docs/concepts/idempotency).
 - **The framework's stores bring migration streams of their own** (ADR-0145): `Elarion.Outbox`
   (`elarion_outbox_schema_history`), `Elarion.Idempotency` (`elarion_idempotency_schema_history`) and
   `Elarion.Scheduling` (`elarion_scheduler_schema_history`), registered by the store's registration call and applied
@@ -1472,22 +1472,30 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
-- **What a caller reaches is named for the operation** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
-  `Elarion.Grpc`, ADR-0245, spec 0086) **[BREAKING]**. A handler is the code the application runs; an operation is the
-  way a caller reaches it, so the attribute that makes a handler an operation and the types a transport uses say
-  "operation". The old names are removed, with no obsolete type standing in for them. `IHandler`, `IStreamHandler`,
-  `IHandlerSender`, the handler pipeline, `[HandlerDecorator]`, `[HandlerTelemetry]`, `HandlerMetadata` and
-  `StreamHandlerMetadata` keep their names. Nothing on a wire changes: operation names (inferred ones included), URLs,
-  permissions, MCP tool names, the exported schema and the generated client stay as they are. What users must do:
-  rename as below. `[Handler(Scope = ServiceScope.Singleton)]` becomes `[Operation, HandlerScope(ServiceScope.Singleton)]`
-  (or `[HandlerScope(ServiceScope.Singleton)]` alone on a handler that is no operation): `[HandlerScope]` sets the
-  lifetime of any handler, under the same checks `ELSG011` to `ELSG013`, and `[Operation]` has no `Scope`.
+- **A handler is code; an operation is the way in** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
+  `Elarion.Grpc`, `Elarion.AspNetCore`, `Elarion.Actors`, `Elarion.WebDav`, `Elarion.WebPush.AspNetCore`,
+  `Elarion.Testing.Sql`, ADR-0245, spec 0086) **[BREAKING]**. `[Operation]`, the new name of `[Handler]`, is the one
+  declaration that lets a caller reach a handler: on the operation wire, MCP, connections and agents, under a route with
+  `[HttpEndpoint]`, through the host's mapping of a stream, and by type through gRPC, a custom transport or an endpoint
+  of the host. Only an operation has a permission. A handler without it (a job's, an event consumer, a step a job sends)
+  is code the application runs: it needs no attribute, has no permission and runs only inside an application call. Who
+  may call is checked where a caller enters, never when the application sends a handler in process; `[RequireResource]`
+  holds on every call. A transport is always a caller's entry. Nothing on a wire changes for what was an operation:
+  operation names (inferred ones included), URLs, permissions, MCP tool names, the exported schema and the generated
+  client stay, and a handler that had only `[HttpEndpoint]`, or a stream handler, keeps its name and permission when it
+  gets `[Operation]`. The old names are removed, with no obsolete type standing in for them. `IHandler`,
+  `IStreamHandler`, `IHandlerSender`, the handler pipeline, `[HandlerDecorator]`, `[HandlerTelemetry]`,
+  `HandlerMetadata` and `StreamHandlerMetadata` keep their names: they are about the code. See
+  [On whose behalf the application acts](https://elarion.wimmesberger.dev/docs/concepts/authorization#on-whose-behalf-the-application-acts)
+  and [Handlers that are no operation](https://elarion.wimmesberger.dev/docs/concepts/authorization#handlers-that-are-no-operation).
+
+  **What fails the build, and what to write instead:**
 
   | Before | Now |
   | --- | --- |
-  | `[Handler]`, `HandlerAttribute` | `[Operation]`, `OperationAttribute`: the same optional name, inference and `Transports` |
-  | `HandlerTransports` | `OperationTransports`, with the same members and values |
-  | `[Handler(Scope = …)]` | `[HandlerScope(…)]`, on any handler |
+  | `[Handler]`, `HandlerAttribute` | `[Operation]`, `OperationAttribute`: the same optional name, inference and `Transports`; read on the class that declares it (`Inherited = false`) |
+  | `HandlerTransports` | `OperationTransports`, with the same members and values, and `None` (= 0) for an operation that no transport routing by name carries |
+  | `[Handler(Scope = ServiceScope.Singleton)]` | `[Operation, HandlerScope(ServiceScope.Singleton)]`; `[HandlerScope(…)]` alone on a handler that is no operation, under the same checks `ELSG011` to `ELSG013` |
   | `[McpHandler]`, `McpHandlerAttribute` | `[McpTool]`, `McpToolAttribute` |
   | `HandlerDispatcher`, `HandlerRoute` | `OperationDispatcher`, `OperationRoute` |
   | `HandlerClientMetadata` | `OperationClientMetadata` |
@@ -1495,75 +1503,79 @@ minor releases may include breaking changes.
   | `HandlerInvoker`, `StreamHandlerInvoker`, `StreamHandlerInvocation<TItem>` | `OperationInvoker`, `StreamOperationInvoker`, `StreamOperationInvocation<TItem>` |
   | `ConnectionHandlerInvoker`, `ConnectionHandlerInvokerOptions` | `ConnectionOperationInvoker`, `ConnectionOperationInvokerOptions` |
   | `GrpcHandlerInvoker`, `GrpcStreamHandlerInvoker` | `GrpcOperationInvoker`, `GrpcStreamOperationInvoker` |
-- **A transport carries what it can, and `OperationTransports.None`** (`Elarion.Abstractions`, `Elarion.Generators`,
-  ADR-0245, spec 0086). `Transports` says which transports that route by name (the operation wire, MCP, connections,
-  agents) may carry an operation; `OperationTransports.None` (= 0) names none of them. Such an operation keeps its name,
-  its permission and its audit action, is reached by its type (gRPC, a connection adapter, a custom transport, an
-  endpoint of the host, its route with `[HttpEndpoint]`), and is in no name-routed surface and not in the exported
-  schema's methods. Until now `Transports = 0` was mapped on the operation wire, against what the JSON check took it for. An `[Operation]` that answers `ElarionStreamedFile`, and `[Operation]` on a stream
-  handler, now build without a `Transports` argument and are carried by their route or the host's mapping alone;
-  `ELRPC005` is reported only for a `Transports` argument that names a transport routing by name, and is titled "A
-  transport that routes by name cannot carry this operation". A stream operation no longer reports `ELRPC002`, and takes
-  an explicit `[Operation("…")]` name for its permission. Nothing changes for an operation without these.
-- **A transport is always a caller's entry, and an event is delivered as the application** (`Elarion.Abstractions`,
-  `Elarion`, `Elarion.AspNetCore`, `Elarion.Actors`, `Elarion.Generators`, ADR-0245, spec 0086) **[BREAKING]**. The
-  dispatch of an operation by name (the operation wire, MCP, a connection, an agent's tool call), the operation gates,
-  `OperationInvoker`, `StreamOperationInvoker` (its start and every step of the stream), the connection and gRPC invokers
-  and the generated HTTP routes now check who may call, the operation permission and the permission ceiling included,
-  also when they are started inside an application call; until now such a dispatch inherited the application call and
-  skipped both. The code that made the call is the application again once it returns. An agent's tool call is checked
-  against the turn's user whatever the turn runs in. `ApplicationCall.Leave()` is new, for a custom transport that
-  resolves a handler itself. The delivery of every event, domain and integration, to a consumer of either form and to an
-  actor's relay, now begins the application call, and so does every turn of an actor: what a `[ConsumeEvent]` method of
-  a service sends in process is the application's, and an operation it sends is no longer refused for want of a user (it
-  was, unless the event was published inside an admitted operation), while a requirement the sent handler declares still
-  applies. A request that arrives on a transport pays a read of the mark, no write. What users must do: code of the
-  application that dispatches an operation through a transport's dispatcher or invoker to act as the application sends
-  it with `IHandlerSender` instead.
-- **A handler without `[Operation]` is no way in** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
-  `Elarion.WebDav`, `Elarion.WebPush.AspNetCore`, `Elarion.Testing.Sql`, ADR-0243, ADR-0245, spec 0086)
-  **[BREAKING]**. `[Operation]` is the one declaration that lets a caller in, and only an operation has a permission. A
-  handler without it (a job's, an event consumer, a step the application sends itself) takes no permission, so it is in
-  no grants file, permission catalog or TypeScript `Permissions`, and it runs only inside an application call: reached
-  outside one (gRPC by type, a custom transport, a typed connection call, an endpoint of the host, a test) it answers
-  `forbidden`, with a warning in the log category `Elarion.Authorization` that names it and both ways out, a denied
-  outcome on its activity and the denial counter; one that does not answer a `Result` throws instead, and a stream
-  handler is refused before its stream starts. The guard needs no authorizer and no setting. Every admitted operation
-  now runs as an application call, an anonymous one and a stream operation at every step included, and an event
-  consumer's own pipeline no longer marks the call (the delivery does). The build refuses, as `ELAUTH019`, a handler
-  without `[Operation]` that carries or inherits `[HttpEndpoint]`, `[McpTool]`, `[RequirePermission]`,
-  `[RequirePermissionFor]`, `[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]`, `[RequireAuthenticated]` or
-  `[AllowAnonymous]`; `[RequireResource]` stays allowed. `ELRPC002` (an operation that does not answer a `Result`) is
-  an error, `ELMCP003` also reports `[McpTool]` on an
-  operation that answers a streamed file or is a stream, and `[Operation]` is no longer inherited by a derived class.
-  `ElarionTestScope.SendAsApplicationAsync` sends a handler as the application in a test. The `[ApplicationOnly]`
-  attribute, the `ApplicationOnlyDecorator` and the diagnostics `ELAUTH017` and `ELAUTH018` that this release had
-  added are gone again. What users must do: put `[Operation]` beside every `[HttpEndpoint]`
-  (`[Operation(Transports = OperationTransports.None)]` keeps it off the operation wire) and on every stream handler a
-  caller reaches; delete `[ApplicationOnly]`; remove `[HttpEndpoint]`, `[AllowAnonymous]` or a requirement from a
-  `[Job]`'s handler that is no operation and from an event consumer, and give callers an operation that enqueues the job
-  or make the job's handler an operation as well (see the next entry); where
-  the host sends a handler that is no operation itself, begin an application call (`ApplicationCall.Begin()`) or make
-  it an operation; a CalDAV or CardDAV source handler needs `[Operation(Transports = OperationTransports.None)]`; in
-  tests, run a job with `host.Jobs.RunDueAsync()` or send it with `scope.SendAsApplicationAsync`.
-- **Who may call is checked at the entry only** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, ADR-0245,
-  spec 0086) **[BREAKING]**, a change the build does not report. When the application sends a handler in process,
-  inside an application call (from an admitted operation, a job, a schedule, an event consumer, a workflow step, a node
-  timer, a durable object), the pipeline no longer evaluates what the handler says about its callers: not the
-  operation permission, `[RequirePermission]`, `[RequirePermissionFor]`, `[RequireRole]`, `[RequireClaim]`,
-  `[RequirePolicy]` or `[RequireAuthenticated]`, not the global rules (`IGlobalAuthorizationRule`) and not the
-  permission ceiling. A caller who reaches the operation is checked exactly as before. Only `[RequireResource]` holds on
-  every call, operation or not, against the user of the scope, and answers `unauthorized` in a scope without one. An
-  `IAuthorizer` is then given the record rules alone, marked with the new `AuthorizationRequirements.InProcess`; the
-  default authorizer runs no global rule and no ceiling for them, and decides the ceiling by that mark instead of by
-  `ApplicationCall.IsActive`. A handler without a record rule is not passed to the authorizer in process. `[Job]` beside
-  `[Operation]` now builds: its callers are checked as at any operation, and the worker's run is not. `ELJOB005` reports
-  `[Idempotent]` and `[RequireResource]` on a `[Job]`'s handler and nothing else; a requirement of who may call on a
-  job's handler without `[Operation]` is `ELAUTH019`. What users must do: an application that put a requirement on an
-  inner handler to stop the callers of an outer operation puts it on the operation they reach, or checks in the handler
-  with `ICurrentUser` or `IPermissionChecker`; a policy that decides by the record becomes a `[RequireResource]` rule or a
-  check in the handler; a global rule that must also hold for work the application starts by itself becomes a check in
-  that handler or in the code that starts the work.
+  | `[HttpEndpoint]` on a handler without `[Handler]` | `[Operation]` beside it, else `ELAUTH019`. `[Operation(Transports = OperationTransports.None)]` keeps it off the transports that route by name; any other `Transports` puts the operation on the operation wire too |
+  | `[RequirePermission]`, `[RequirePermissionFor]`, `[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]`, `[RequireAuthenticated]`, `[AllowAnonymous]`, `[HttpEndpoint]` or `[McpTool]` on a handler without `[Operation]`, carried or inherited: an event consumer, a job's handler, a base class | the error `ELAUTH019`: add `[Operation]` to let callers reach the handler, or remove the attribute. A job that callers may start gets an operation that enqueues it, or `[Operation]` beside `[Job]`. `[RequireResource]` needs neither |
+  | `[Operation]` on a handler whose response is not a `Result` (the warning `ELRPC002`) | the error `ELRPC002`: answer a `Result` |
+  | `[McpTool]` on an operation that answers `ElarionStreamedFile` or is a stream | the warning `ELMCP003`: remove `[McpTool]` |
+  | `[AllowAnonymous]` beside `[RequireResource]` | the error `ELAUTH020` (see Fixed) |
+  | A member of `ElarionPermissions`, an entry of a `[PermissionSet]` or of the TypeScript `Permissions` that names the permission of a handler without `[Operation]` | gone: the handler has no permission (`ELAUTH012` for a set). Delete the reference, or add `[Operation]` if callers should reach the handler; the permission comes back with its name |
+
+  `Transports` says which transports that route by name may carry an operation. An operation that answers
+  `ElarionStreamedFile`, and a stream operation, are not carried by them and need no `Transports` to say so; `ELRPC005`
+  ("A transport that routes by name cannot carry this operation") is reported only for a `Transports` argument that
+  names one. Such an operation, and one with `OperationTransports.None`, is listed in the exported schema's `endpoints`
+  block when it has a route, and is in no name-routed surface. `[Job]` beside `[Operation]` builds: a caller is checked
+  as at any operation, the worker's run is not, and `ELJOB005` reports only `[RequireResource]` and `[Idempotent]` on a
+  job's handler. `ApplicationCall.Leave()`, `AuthorizationRequirements.InProcess` and
+  `ElarionTestScope.SendAsApplicationAsync` are new.
+
+  **What does not fail the build, and what to do.** These change what runs; check each against the application.
+
+  - **A handler without `[Operation]` is refused outside an application call.** Reached from gRPC by type, a custom
+    transport, a typed connection call, an endpoint of the host (a minimal API endpoint that injects the handler or
+    sends it with `IHandlerSender`), a hosted service, after-commit work (`IAfterCommit`, which runs after the operation
+    that queued it has returned), or a test that sends it directly, it answers `forbidden` with the configured message,
+    logs a warning in the category `Elarion.Authorization` that names the handler and both ways out, and counts as a
+    denial. One whose response is not a `Result` throws an `InvalidOperationException` instead. A stream handler the
+    host maps without `[Operation]` is refused before its stream starts, and an event consumer resolved by its type
+    outside a delivery is refused too. What to do: put `[Operation]` on what a caller reaches
+    (`Transports = OperationTransports.None` keeps it off the transports that route by name), which gives it the
+    permission it had, so grants keep working; in host code that serves no caller, send inside
+    `using var call = ApplicationCall.Begin();`; in a test, send with `scope.SendAsApplicationAsync`, or enqueue the job
+    and run it with `host.Jobs.RunDueAsync()`.
+  - **A CalDAV or CardDAV source handler and a Web Push handler need `[Operation]`.** The DAV sources and the
+    `MapElarionWebPush()` endpoints serve a caller over HTTP, as a transport does. A source handler without
+    `[Operation(Transports = OperationTransports.None)]` builds, answers `forbidden` and lists no calendars or address
+    books; a Web Push handler without `[Operation]` answers `403`. One that declares `[RequirePermission]` without
+    `[Operation]` fails the build with `ELAUTH019`. What to do: add the attribute.
+  - **A handler without `[Operation]` has no permission.** Its permission leaves the catalog, the manifest, the grants
+    file, the exported schema and the TypeScript `Permissions`. A grant that names it as text (`Grant(role, "…")`, a
+    permission claim an identity provider issues, the scope of an API token) grants nothing and is not reported; a grant
+    snapshot test names what each role lost. What to do: delete those grants, or add `[Operation]` where a caller should
+    reach the handler.
+  - **A requirement an operation declares no longer protects it on an in-process call.** Inside an application call
+    (what an admitted operation, a job, a schedule, an event consumer, a workflow step, a node timer, a durable object
+    or an actor sends in process) the pipeline evaluates none of the operation permission, `[RequirePermission]`,
+    `[RequirePermissionFor]`, `[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]` and `[RequireAuthenticated]`, nor
+    the global rules (`IGlobalAuthorizationRule`, which now run once for a call that enters) or the permission ceiling.
+    Only `[RequireResource]` is, against the user of the scope, answering `unauthorized` in a scope without one. An
+    `IAuthorizer` of the host's own is given those record rules alone, marked `AuthorizationRequirements.InProcess`, and
+    is not asked for a handler without one. A caller who enters is checked as before. This fails open, and no analyzer
+    sees it. What to do: put a requirement meant to stop the callers of an outer operation on that operation, or check
+    in the handler with `ICurrentUser` or `IPermissionChecker` (which the ceiling still cuts); make a policy that
+    decides by the record a `[RequireResource]` rule or a check in the handler; move a global rule that must also hold
+    for work the application starts by itself into that handler or the code that starts the work.
+  - **A stream operation runs as an application call**, at its start and at every step, like every admitted operation
+    (an `[AllowAnonymous]` one included). What its handler sends in process was checked against its caller and is not
+    any more, by the rule above. What to do: as above.
+  - **A dispatch started inside an application call is checked as a caller's.** The dispatch by name
+    (`OperationDispatcher`: the operation wire, JSON-RPC, MCP, a connection, an agent's tool call), the operation gates,
+    `OperationInvoker`, `StreamOperationInvoker`, the gRPC and connection invokers, the generated HTTP routes and
+    `ElarionHttpResults` leave the application call they are started in, so application code that dispatched through
+    them to act as the application is now checked against the user of the scope, and refused in a job or a consumer,
+    which has none. The code that dispatched is the application again once the call returns. What to do: send the
+    handler with `IHandlerSender`; a custom transport that resolves a handler itself wraps that call in
+    `using var caller = ApplicationCall.Leave();`.
+  - **An event's delivery, an actor's relay and an actor's activation run as the application.** The delivery of every
+    domain and integration event begins the application call, for a handler-form consumer and a `[ConsumeEvent]`
+    method alike; a consumer's own pipeline no longer does. What a `[ConsumeEvent]` method sends in process ran outside
+    any application call and was refused for want of a user, unless the event was published inside an admitted
+    operation; it now runs. An actor's turn ran as the application only when the code that activated the actor did; now
+    every turn does, so what it sends in process is not checked against whoever activated it. What to do: nothing,
+    unless code relied on that check; then check in the handler.
+  - **`Transports = 0` means no transport.** `(HandlerTransports)0` was mapped on the operation wire, while the JSON
+    check took it for in-process only; `OperationTransports.None` is on none of the transports that route by name, and
+    is reached by its route and by type only. What to do: name the transports the operation is meant for.
 - **The events client reads its stream with `fetch`** (`@swimmesberger/elarion-client-generator`, `Elarion.AspNetCore`,
   ADR-0244) **[BREAKING]**, so it can send a bearer token: `createElarionEvents({ url, headers, credentials, fetch })`; `headers`
   as a function is read on every connect. It reconnects after a stream that ends, fails or is refused, with a backoff,
@@ -1588,10 +1600,10 @@ minor releases may include breaking changes.
   the queue of the highest priority first, then the due time, so a test of priority needs no real worker.
 - **A cron time that a clock change skips now runs at the end of the gap** (`Elarion.Abstractions`, spec 0069
   FR-011). `CronExpression.GetNextOccurrence` used to drop a local time that does not exist on the night the clock goes
-  forward, so `[ScheduledJob(Cron = "0 30 2 * * *", TimeZone = "Europe/Vienna")]` did not run that day. It now runs at
+  forward, so a schedule of `Cron = "0 30 2 * * *"` in `Europe/Vienna` did not run that day. It now runs at
   the first valid instant after the gap, 03:00 in that example; several skipped times lead to one run. An expression
   whose hour field names every hour still skips such times, since the hours after the gap have times of their own. A
-  local time that the clock repeats occurs once, as before. This holds for `[ScheduledJob]` and for `[Schedule]`.
+  local time that the clock repeats occurs once, as before. `[Schedule]` reads it.
 - **BREAKING: one build-time export writes the schema and the OpenAPI documents** (`Elarion.AspNetCore.SchemaGeneration`,
   `Elarion.AspNetCore.OpenApi`, `Elarion.AspNetCore`, `Elarion`, `Elarion.Schema`, ADR-0236, spec 0080). A build wrote
   `rpc-schema.json` with Elarion's export, which starts the host without its hosted services, and the OpenAPI document
@@ -1622,7 +1634,7 @@ minor releases may include breaking changes.
   of a packaged module added tools without a line changing in the host. The MCP server now lists and runs only the
   operations the host chooses with the tool selection agents have: `UseMcp(mcp => mcp.Module("Billing").Tag("assistant")
   .Operations("clients.search").Except("invoices.purge"))`. An operation not chosen is neither listed nor callable.
-  `HandlerTransports.Mcp` keeps its value and says only that an operation may be a tool; the default of `Transports`
+  `OperationTransports.Mcp` keeps its value and says only that an operation may be a tool; the default of `Transports`
   stays `All`. A host that serves MCP without a selection fails its start with a message that names `UseMcp`, and so
   does a selection, of MCP or of an agent, that names a module, client tag or operation the composition does not
   declare (a module switched off by configuration counts as declared) or chooses by name an operation whose transports
@@ -1925,7 +1937,8 @@ minor releases may include breaking changes.
   ADR-0161), inert: no server, no hosted service but the web host's own. Code between `Build()` and `Run()` now runs
   under the export; move work that needs a database or another service into a hosted service.
 - **BREAKING: `HandlerTransports.JsonRpc` and `ElarionCapability.JsonRpc` are `Rpc`** (ADR-0161), with no alias. A
-  `[Handler(Transports = …)]` or a capability check that named them uses the new name.
+  `Transports` argument or a capability check that named them uses `OperationTransports.Rpc` and
+  `ElarionCapability.Rpc`.
 - **`ELRPC003` no longer reports two modules declaring one operation**: that is `ELMOD019` (ADR-0162).
 - **`SqlColumns` is a reserved member name on a `[SqlRecord]`** (`ELSQL011`, ADR-0159): the generator writes the
   record's column tokens there. Rename a member of that name; a mapped column keeps its SQL name with
@@ -2170,18 +2183,18 @@ minor releases may include breaking changes.
   `DeleteHistoryRowAsync`, `MarkHistoryRowAppliedAsync`) and gains `GetHistory(MigrationHistoryLocation)`,
   which returns an `IMigrationHistory`; a provider outside the framework moves its history code there. The
   `MigrationRunner` constructor takes the registered streams as an optional last parameter.
-- **BREAKING: every handler requires its operation's permission by default** (ADR-0141, spec 0014). A handler that
-  declares no requirement now requires an authenticated caller holding the permission named like its operation
-  (`[Handler("invoices.create")]` requires `invoices.create`; a bare `[Handler]` its inferred
+- **BREAKING: every operation requires its own permission by default** (ADR-0141, spec 0014). An operation that
+  declares no requirement now requires an authenticated caller holding the permission named like it
+  (`[Operation("invoices.create")]` requires `invoices.create`; a bare `[Operation]` its inferred
   `{module}.{operation}`). A declared `[RequirePermission]`, `[RequirePermissionFor]`, `[RequireRole]`,
   `[RequireClaim]`, `[RequirePolicy]` or `[RequireAuthenticated]` replaces it; `[RequireResource]` adds to it;
-  `[AllowAnonymous]`, event consumers and handlers that do not answer a `Result` take none. The permission joins the
+  `[AllowAnonymous]` takes none, and a handler without `[Operation]` has no permission. The permission joins the
   catalog, the schema's `requires` and the generated client, and every such operation declares the `unauthorized`
-  and `forbidden` errors. A singleton handler that takes it is `ELSG013`.
+  and `forbidden` errors. A singleton operation that takes it is `ELSG013`.
   **Migration:** add a grant line to every host, usually
   `AddElarionAuthorization(grants => grants.GrantAll("admin"))` or `grants.GrantAllToAuthenticated()` (or
   `GrantFromClaims()` when the identity provider issues the operation names as permission claims); mark public
-  operations (sign-in, health, public reads) `[AllowAnonymous]`; make a singleton handler `[AllowAnonymous]` or
+  operations (sign-in, health, public reads) `[AllowAnonymous]`; make a singleton operation `[AllowAnonymous]` or
   scoped; replace `[assembly: ElarionAuthorizationDefaults]` by nothing, or by `[RequireAuthenticated]` on the
   handlers that need only a signed-in caller. Role grants and seeded claims that list `{resource}.read` and
   `{resource}.write` switch to the operation names, or to the catalog's `Queries`/`Commands` groups.
@@ -2288,7 +2301,7 @@ minor releases may include breaking changes.
   | a loop with one transaction per row (`RunEachInTransactionAsync`) | a job per row with `[JobKey]` and `WhenWaiting.Keep`, or `[NoTransaction]` on the job that keeps the loop |
   | a loop across tenants (`ITenantLoop`) under a store per tenant | nothing: the schedule runs once in each tenant. Work of the whole application is `[AcrossTenants]` with `ITenantJobs.EnqueueInEachAsync` |
 
-  A scheduled job is a command handler, so it runs in the command's transaction unless it declares `[NoTransaction]`,
+  A job a schedule starts is a command handler, so it runs in the command's transaction unless it declares `[NoTransaction]`,
   and its command has no required member. A schedule needs the job store, which a host with a SQL database and
   `Elarion.Jobs` has; a host without a database keeps node timers only. To upgrade: remove the package reference and
   the call `AddElarionPostgreSqlSchedulerClaims()`, and remove `SchedulerTelemetry` from the OpenTelemetry
@@ -2309,15 +2322,8 @@ minor releases may include breaking changes.
   `Result`. The caller replaces `scheduler.EnqueueAsync<TJob, TPayload>(payload, options, ct)` with
   `jobs.EnqueueAsync(command, ct)`, inside its handler and without `IAfterCommit`, since the job commits with the
   caller's writes. A resilience policy that was passed in `ScheduledJobOptions` goes to `[Job(Retry = …)]`, a delay to
-  `JobOptions.Delay` or `DueAt`, and `GetJob` and `CancelJobAsync` to `IJobs.GetAsync` and `CancelAsync`. Recurring and
-  startup jobs (`[ScheduledJob]` on a method), `CancelRunAsync` and `GetSnapshot` stay. With the removal:
-  `[ScheduledJob]` applies to methods only; `ScheduledJobDescriptor.Schedule` is required and `JobType`, `PayloadType`
-  and `SupportsRuntimeScheduling` are gone; `ScheduledJobInvokeDelegate` has no payload parameter;
-  `ScheduledJobDescriptorInfo.ScheduleKind` is required; `IsRuntimeScheduled` and `SupportsRuntimeScheduling` left the
-  snapshot records; `InMemoryScheduler` takes no `IResiliencePolicyCatalog`; `AddElarionScheduler` no longer registers
-  the policy catalog, which `AddElarionResilience` does; and the scheduler's spans lost the tags `scheduler.job.id`,
-  `scheduler.job.attempt`, `scheduler.job.max_attempts`, `scheduler.job.runtime_scheduled` and
-  `scheduler.correlation_id`.
+  `JobOptions.Delay` or `DueAt`, and `GetJob` and `CancelJobAsync` to `IJobs.GetAsync` and `CancelAsync`. The rest of
+  the in-memory scheduler goes with `[ScheduledJob]` (the entry above).
 - **BREAKING: JSON-RPC over HTTP** (`Elarion.AspNetCore`, `Elarion.JsonRpc`, ADR-0161): `MapElarionJsonRpc`,
   `AddElarionJsonRpc`, `JsonRpcOptions`, the batch, `MaxBatchSize`, `IBatchExecutionStrategy`, the key at
   `params._meta.idempotencyKey` on HTTP, and the client's `batch`. A caller of `POST /rpc` moves to

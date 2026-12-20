@@ -360,13 +360,19 @@ transaction has committed, so the handler you send is the outermost one of its r
 transaction on the same `DbContext`, commits it on success, and rolls back only its own writes on failure. The request's
 current user and tenant stay in place, because it runs in the same scope.
 
+The work runs after the operation that enqueued it has returned, so outside its
+[application call](/docs/concepts/authorization#on-whose-behalf-the-application-acts): an operation the work sends checks
+the request's caller, and a handler that is no operation is refused unless the work begins an application call.
+
 ```csharp
 afterCommit.Enqueue(async stopping => {
+    // The application decided to render, so it sends the handler as the application.
+    using var call = ApplicationCall.Begin();
     // A failure rolls back the render's writes and nothing else; the answer has already been decided.
     await sender.SendAsync(new RenderInvoiceDocuments.Command(invoice.Id), stopping);
 });
 
-// No transport attribute: an in-process handler, reachable only through IHandlerSender.
+// No [Operation]: a handler that is no operation, which only the application sends.
 public sealed class RenderInvoiceDocuments(AppDbContext db, InvoiceDocuments documents)
     : IHandler<RenderInvoiceDocuments.Command, Result<Unit>> {
     public sealed record Command(Guid InvoiceId) : ICommand;

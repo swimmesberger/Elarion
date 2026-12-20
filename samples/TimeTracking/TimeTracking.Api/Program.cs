@@ -19,8 +19,8 @@ builder.Services.AddElarionMigrations();
 // its switch; the kernel services of every assembly, among them StaffDirectory, the host's implementation of
 // TimeTracking's required port (ADR-0153). The database enforces the module boundaries the build checks (ADR-0172):
 // each module with a schema gets a role of its own that may read the other modules' read surfaces and nothing else of
-// their schemas, and every handler's statements run under its module's role. Every handler requires a signed-in caller
-// holding the permission named like its operation (ADR-0141); the admin role holds them all.
+// their schemas, and every handler's statements run under its module's role. Every operation requires a signed-in caller
+// holding the permission named like it (ADR-0141); the admin role holds them all.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("TimeTracking"))
     .EnforceModuleBoundaries()

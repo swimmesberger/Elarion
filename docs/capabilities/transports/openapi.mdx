@@ -153,7 +153,7 @@ Each operation gets the security requirement that decides who may call it
 | The route | Its `security` |
 | --- | --- |
 | allows anonymous callers (`[AllowAnonymous]` on the handler, `.AllowAnonymous()` on the route) | `[]`: open |
-| carries authorization metadata (a policy, a group's `RequireAuthorization()`, the host's fallback policy), or its handler requires a caller (`[RequirePermission]`, `[RequireRole]`, or the operation permission every undeclared handler has) | one alternative per authentication scheme of the route |
+| carries authorization metadata (a policy, a group's `RequireAuthorization()`, the host's fallback policy), or its handler requires a caller (`[RequirePermission]`, `[RequireRole]`, or the operation permission of an operation that declares nothing) | one alternative per authentication scheme of the route |
 | neither | none |
 
 A route's schemes are the ones its authorization metadata names (`policy.AddAuthenticationSchemes(...)`), or the
@@ -250,7 +250,7 @@ between `builder.Build()` and `app.Run()`.
 
 An OpenAPI document works with the whole client-generation ecosystem: for third parties, other languages and the
 endpoints you map yourself, pick the off-the-shelf tool that fits your stack. Your own TypeScript application needs none
-of them for `[HttpEndpoint]` handlers; the
+of them for `[HttpEndpoint]` operations; the
 [generated client](/docs/capabilities/transports/typescript-client#http-endpoints-off-the-operation-wire) covers
 those.
 
@@ -497,8 +497,8 @@ instrumentation — see
 
 ## HTTP endpoints or operations?
 
-Both remain first-class — the choice is [per-handler](/docs/capabilities/transports/http-endpoints#http-endpoints-or-operations),
-and a handler can expose both. Reach for `[HttpEndpoint]` when you serve third-party or public consumers who expect
+Both remain first-class — the choice is [per-operation](/docs/capabilities/transports/http-endpoints#http-endpoints-or-operations),
+and an operation can expose both. Reach for `[HttpEndpoint]` when you serve third-party or public consumers who expect
 resource-shaped REST routes; reach for the operation wire and its generated client when one team owns both ends and
 wants an operation-shaped, end-to-end-typed contract. The OpenAPI document describes both, so neither is the "typed"
 one and the other the "loose" one — both carry a machine-readable contract.

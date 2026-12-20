@@ -188,7 +188,7 @@ public sealed class ClientNumberGenerator(ISqlSession db) : IClientNumberGenerat
 user, invalidates the clients cache on success, and is served as an operation at `/rpc/clients.create`. Its result
 names the declared error `ClientEmailTaken` as a case, `Result<Response, ClientEmailTaken>`, so the operation's
 contract says that this call can answer it.
-None of that needs an attribute: the operation is `clients.create`, so its **resource** is `clients`, the prefix
+None of that needs another attribute: the operation is `clients.create`, so its **resource** is `clients`, the prefix
 of its name. A caller needs the `clients.create` permission, enforced in the handler pipeline — transport-neutral,
 so the same gate protects the operation wire and MCP alike ([Authorization](/docs/concepts/authorization)) —
 and a success evicts the cache of `clients`. `[Auditable]` records the compliance audit trail automatically under

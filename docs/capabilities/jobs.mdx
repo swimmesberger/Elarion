@@ -64,7 +64,7 @@ public sealed class SendInvoiceEmail(ISqlSession db, IInvoiceEmailSender email)
 }
 ```
 
-A job's handler is a handler, no operation: it is
+A job's handler without `[Operation]` is no operation: it is
 [no way in](/docs/concepts/authorization#handlers-that-are-no-operation), so it has no permission and a call from
 outside the application is refused. A route, a requirement of who may call or `[AllowAnonymous]` on it is `ELAUTH019`.
 A user who should start the work gets an operation that enqueues the job, or the handler is an operation as well (see
@@ -731,7 +731,7 @@ the test for the jobs.
 public async Task PlacingAnOrder_SendsTheConfirmation() {
     await host.ResetAsync();
     await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IHandlerSender>()
-        .SendAsync(new PlaceOrder.Command("book"), ct).AsTask());
+        .SendAsync(new PlaceOrder.Command("book"), ct).AsTask(), Users.Admin);   // a caller: the operation checks who may call
 
     var mails = await host.Jobs.EnqueuedAsync<SendConfirmation.Command>();
     mails.Should().ContainSingle(job => job.Command.Title == "book");

@@ -117,6 +117,7 @@ global data.
 ## Reading and writing
 
 ```csharp
+[Operation]
 public sealed class SendEmailHandler(ISettingsManager settings) : IHandler<SendEmail, Result<Unit>> {
     public async ValueTask<Result<Unit>> HandleAsync(SendEmail request, CancellationToken ct) {
         var smtp = await settings.GetAsync(AppSettings.Smtp, cancellationToken: ct);
