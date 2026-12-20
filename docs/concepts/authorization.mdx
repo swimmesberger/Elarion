@@ -192,7 +192,9 @@ process is not cut by it ([application calls](#on-whose-behalf-the-application-a
 Who may call is checked where a caller **enters** the application, and only there. Once a caller is admitted, the
 operation runs as an **application call**, a stream operation at every step, an `[AllowAnonymous]` one included: a
 handler it sends in process (through `IHandlerSender`, a module contract or an injected handler) runs, and an operation
-it sends is not asked who may call it. The application, not the caller, decided to make the nested call.
+it sends is not asked who may call it. The application, not the caller, decided to make the nested call. The
+operation's [after-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit) runs as the
+application too, although it runs after the operation has returned.
 
 | | A caller reaches it | The application sends it, inside an application call |
 |---|---|---|

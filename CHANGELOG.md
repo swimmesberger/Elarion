@@ -1523,8 +1523,7 @@ minor releases may include breaking changes.
 
   - **A handler without `[Operation]` is refused outside an application call.** Reached from gRPC by type, a custom
     transport, a typed connection call, an endpoint of the host (a minimal API endpoint that injects the handler or
-    sends it with `IHandlerSender`), a hosted service, after-commit work (`IAfterCommit`, which runs after the operation
-    that queued it has returned), or a test that sends it directly, it answers `forbidden` with the configured message,
+    sends it with `IHandlerSender`), a hosted service, or a test that sends it directly, it answers `forbidden` with the configured message,
     logs a warning in the category `Elarion.Authorization` that names the handler and both ways out, and counts as a
     denial. One whose response is not a `Result` throws an `InvalidOperationException` instead. A stream handler the
     host maps without `[Operation]` is refused before its stream starts, and an event consumer resolved by its type
@@ -1573,6 +1572,12 @@ minor releases may include breaking changes.
     operation; it now runs. An actor's turn ran as the application only when the code that activated the actor did; now
     every turn does, so what it sends in process is not checked against whoever activated it. What to do: nothing,
     unless code relied on that check; then check in the handler.
+  - **After-commit work runs as the application.** Work a handler enqueues on `IAfterCommit` runs inside an
+    application call, although the after-commit stage runs it after the operation's own call has ended: a handler that
+    is no operation, which the work sends, runs, and an operation it sends with `IHandlerSender` is not checked against
+    the request's caller any more, by the rule above. A dispatch by name or `OperationInvoker` from the work is still a
+    caller's. Work that a decorator in the outer slot enqueues, outside authorization, runs as that decorator ran. What
+    to do: nothing, unless the work relied on the caller's check; then check in the handler it sends.
   - **`Transports = 0` means no transport.** `(HandlerTransports)0` was mapped on the operation wire, while the JSON
     check took it for in-process only; `OperationTransports.None` is on none of the transports that route by name, and
     is reached by its route and by type only. What to do: name the transports the operation is meant for.

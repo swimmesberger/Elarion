@@ -17,6 +17,12 @@ namespace Elarion.Abstractions.Pipeline;
 /// is logged and never changes the handler's answer.
 /// </para>
 /// <para>
+/// The work runs as the code that enqueued it ran: work a handler enqueues runs on behalf of the application, as the
+/// handler did, although it runs after the handler's own application call has ended. A handler that is no operation,
+/// which the work sends, runs; a dispatch by name from the work is still checked against the request's caller (ADR-0245,
+/// spec 0086, FR-019).
+/// </para>
+/// <para>
 /// This is <b>best-effort, in-process</b> work: it is lost if the process stops between the commit and the work. Work
 /// that must happen is written in the transaction as durable work instead (an outbox message or a leased-work item).
 /// </para>

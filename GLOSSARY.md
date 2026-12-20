@@ -434,8 +434,8 @@ _Avoid_: permission snapshot, role export
 **Application call**:
 Code that runs on behalf of the application rather than of a caller (`ApplicationCall`): an operation the
 authorization check admitted (a stream operation at every step), an anonymous operation, an event's delivery, a job, a
-schedule, a node timer, a workflow, a durable object, an actor's turn and its event relay, and host code that serves
-no caller and begins one (`ApplicationCall.Begin()`). A handler it sends in process is not asked who may call it (its operation permission, what it declares
+schedule, a node timer, a workflow, a durable object, an actor's turn and its event relay, the after-commit work a
+handler enqueued inside one, and host code that serves no caller and begins one (`ApplicationCall.Begin()`). A handler it sends in process is not asked who may call it (its operation permission, what it declares
 about its callers, the global rules, the permission ceiling); only its `[RequireResource]` is checked, against the
 scope's user. A handler that is no operation runs only inside one and is refused outside it (ADR-0245).
 

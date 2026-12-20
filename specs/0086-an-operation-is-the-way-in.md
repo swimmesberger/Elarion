@@ -101,6 +101,9 @@ An operation requires a role. Another operation sends it in process, and so does
   runs once.
 - **Given** a stream operation whose handler sends an operation in process, **when** a caller it admitted is served,
   **then** the inner operation's permission is not asked for.
+- **Given** an operation whose handler enqueues after-commit work that sends a handler that is no operation, **when** a
+  caller it admitted is served, **then** the handler runs once the operation committed; **when** the caller is refused
+  or the operation fails, **then** no work runs.
 
 ### A transport is always a caller's entry (P1)
 
@@ -227,7 +230,9 @@ A developer, or a coding agent, upgrades an application that uses the old names.
 - **FR-018**: An operation that admitted its caller, a stream operation included, MUST run as an application call.
 - **FR-019**: The framework MUST run a handler for the application inside an application call wherever it does so: the
   job worker, a schedule, a node timer, a workflow, a durable object, an actor's relay, an actor's activation, and the
-  delivery of a domain event and of an integration event, for a consumer of either form.
+  delivery of a domain event and of an integration event, for a consumer of either form. It MUST run the after-commit
+  work that code enqueued inside an application call inside one too, although the work runs after that call has ended;
+  work enqueued outside one runs outside one.
 - **FR-020**: An event consumer that is reached outside an application call MUST be refused as FR-014 says.
 
 ### Who may call

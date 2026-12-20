@@ -58,7 +58,8 @@ wire, MCP, and (opt-in) REST. A handler without `[Operation]` (a job's, an event
 sends itself) has no permission and runs only inside an application call; reached any other way it answers
 `forbidden`, and a route, `[McpTool]`, `[AllowAnonymous]` or a requirement on it fails the build (`ELAUTH019`).
 **An application call** is the application acting for itself: an operation opens one once it admitted its caller, and
-so do the job worker, a schedule, a node timer, a workflow, a durable object, an actor's turn and an event's delivery.
+so do the job worker, a schedule, a node timer, a workflow, a durable object, an actor's turn and an event's delivery;
+the after-commit work a handler enqueues runs inside one too.
 Host code that serves no caller (a hosted service, a startup task) opens one with
 `using var call = ApplicationCall.Begin();` before it sends a handler; a test sends one with
 `scope.SendAsApplicationAsync(request)`. `[HandlerScope(ServiceScope.Singleton)]` sets any handler's lifetime;

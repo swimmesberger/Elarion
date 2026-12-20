@@ -107,6 +107,17 @@ exist only there. Type names in this plan are today's unless a slice says otherw
     registration both call it. It reports at the `[RequireResource]` the handler declares, else its `[AllowAnonymous]`,
     else the handler. Revisable: evaluating the rule on an anonymous operation was rejected because it answers
     `unauthorized` without a user, which would make "everyone" mean "signed-in owners" without a word.
+14. **After-commit work runs as the application** (spec FR-019, revisable). `AfterCommitWork.Enqueue` reads
+    `ApplicationCall.IsActive` and wraps the work of code inside an application call in one, so the work runs as the
+    code that enqueued it ran: a handler's work as the application, a nested handler's too (it joins the outermost
+    queue with the mark it was enqueued under), and work enqueued outside one, by a decorator in the outer slot, as it
+    was. A dispatch by name or `OperationInvoker` from the work leaves the call as from any other code. Rejected:
+    leaving it to the work (`ApplicationCall.Begin()` inside it, what slice 6 documented), a trap that fails at run
+    time, in code that runs after the answer is decided; and beginning the call around the whole queue in the
+    after-commit stage, which would run work an outer-slot decorator queued for a call it answered without the
+    operation (a cache) as the application for a caller nobody admitted. The cost is one delegate per item enqueued
+    inside an application call; the queue's element type stays a `Func`, so the workflow runner that drains the same
+    queue needed no change.
 
 ## Slices
 
@@ -181,10 +192,18 @@ Each is one pull request and green on its own.
   packaged module uses the pair. It is now the build error `ELAUTH020` (choice 13, spec FR-040).
 - Open: the cost of the guard on a handler that is sent at a high rate. Choice 7 was reasoned (a read on the request
   path), not measured; the benchmarks were not run for this stack.
-- Open, found in slice 6: after-commit work (`IAfterCommit`) runs in `AfterCommitDecorator`, outside the authorization
-  decorator, so after the application call an admitted operation opened has ended. A handler that is no operation sent
-  from it is refused, and an operation sent from it checks the request's caller, unless the work begins an application
-  call itself, as the Persistence page now shows. Whether the work should run inside the application call of the
-  operation that queued it was not decided; no test covers it.
+- Settled after slice 6: after-commit work (`IAfterCommit`) runs in `AfterCommitDecorator`, outside the authorization
+  decorator, so after the application call an admitted operation opened had ended: a handler that is no operation sent
+  from it was refused, and an operation sent from it checked the request's caller. The work now runs as the code that
+  enqueued it ran (choice 14). Work is queued only while a handler of the scope runs, and dropped when the outermost
+  handler fails, throws or answers no `Result`, when a nested one fails (its share), on a rolled-back preview and on an
+  idempotent replay; a refused call answers a failure, so no work of it runs. The one code outside the authorization
+  slot that can queue work and still see it run is an application's decorator in the outer slot whose call answers
+  a success: one that answers without calling the operation, as a cache would, ran for a caller nobody
+  admitted. The other runners of the same queue were already inside an application call: a workflow step's work runs
+  in the run's advance (`WorkflowRun.RunAfterCommitAsync`, inside `WorkflowAdvance`'s call), a job's and a durable
+  object alarm's in the worker's dispatch, which begins the call around the whole pipeline. A stream handler has no
+  after-commit stage, and on host shutdown the stage skips the remaining work and runs nothing. Tests:
+  `AfterCommitApplicationCallTests`.
 - Settled in slice 4: the registration read `[Operation]` on the class itself, so the attribute now sets
   `Inherited = false` to say the same to reflection.

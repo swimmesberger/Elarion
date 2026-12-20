@@ -14,7 +14,8 @@ namespace Elarion.Pipeline;
 /// <para>
 /// The framework begins an application call around the handler an authorization decorator admitted, around every
 /// anonymous handler, around the delivery of every event (domain and integration, to a consumer of either form), around
-/// a job's, a node timer's, a workflow's and a durable object alarm's run, and around every turn of an actor.
+/// a job's, a node timer's, a workflow's and a durable object alarm's run, around every turn of an actor, and around
+/// the after-commit work a handler enqueued inside one (<see cref="Elarion.Abstractions.Pipeline.IAfterCommit"/>).
 /// Application code begins one only at
 /// an entry point of its own that is not a caller: a hosted service that sends commands, for example. Never begin one
 /// around code that serves a caller (a minimal-API endpoint that invokes a handler), or that caller skips the

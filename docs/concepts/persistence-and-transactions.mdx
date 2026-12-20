@@ -360,14 +360,13 @@ transaction has committed, so the handler you send is the outermost one of its r
 transaction on the same `DbContext`, commits it on success, and rolls back only its own writes on failure. The request's
 current user and tenant stay in place, because it runs in the same scope.
 
-The work runs after the operation that enqueued it has returned, so outside its
-[application call](/docs/concepts/authorization#on-whose-behalf-the-application-acts): an operation the work sends checks
-the request's caller, and a handler that is no operation is refused unless the work begins an application call.
+The work runs as the application: it is code of the handler that enqueued it, which ran as an
+[application call](/docs/concepts/authorization#on-whose-behalf-the-application-acts), so a handler that is no operation,
+which the work sends, runs, and an operation it sends is not asked who may call it. Work that code outside the handler
+enqueued (a decorator in the outer slot, which runs for every caller) runs as that code ran.
 
 ```csharp
 afterCommit.Enqueue(async stopping => {
-    // The application decided to render, so it sends the handler as the application.
-    using var call = ApplicationCall.Begin();
     // A failure rolls back the render's writes and nothing else; the answer has already been decided.
     await sender.SendAsync(new RenderInvoiceDocuments.Command(invoice.Id), stopping);
 });

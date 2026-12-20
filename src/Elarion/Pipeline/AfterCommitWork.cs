@@ -9,10 +9,18 @@ namespace Elarion.Pipeline;
 /// the outermost handler of a scope opens, and runs once that handler succeeded (ADR-0123).
 /// </summary>
 /// <remarks>
+/// <para>
 /// The queue that is open is an <see cref="AsyncLocal{T}"/> frame naming the instance that opened it. A frame flows
 /// into the handlers a running handler dispatches, but not between sibling tasks, so two messages dispatched
 /// concurrently on one reused connection scope keep separate queues; and a handler dispatched into another scope opens
 /// its own, because its transaction is its own.
+/// </para>
+/// <para>
+/// Work runs as the code that enqueued it ran (spec 0086, FR-019). Work enqueued inside an
+/// <see cref="ApplicationCall"/> (the code of a handler, which runs only inside one) runs inside one, although the
+/// after-commit stage runs it after the authorization slot that began the call has returned; work enqueued outside one
+/// (by a decorator in the outer slot, which runs for every caller, a refused one included) runs as it was enqueued.
+/// </para>
 /// </remarks>
 public sealed class AfterCommitWork : IAfterCommit {
     private static readonly AsyncLocal<Frame?> CurrentFrame = new();
@@ -24,7 +32,16 @@ public sealed class AfterCommitWork : IAfterCommit {
             "After-commit work can only be enqueued while a handler of this scope runs. Work that runs outside a " +
             "handler, or from inside other after-commit work, has nothing that would run it: dispatch a handler, or " +
             "write durable work (an outbox message or a leased-work item).");
-        frame.Add(work);
+        frame.Add(ApplicationCall.IsActive ? AsApplication(work) : work);
+    }
+
+    // The work of a handler runs on behalf of the application, as the handler did: the application call that the
+    // authorization slot began has ended by the time the after-commit stage runs the queue.
+    private static Func<CancellationToken, ValueTask> AsApplication(Func<CancellationToken, ValueTask> work) {
+        return async ct => {
+            using var call = ApplicationCall.Begin();
+            await work(ct).ConfigureAwait(false);
+        };
     }
 
     /// <summary>The frame this instance opened and that flows to the caller, or <see langword="null"/>.</summary>

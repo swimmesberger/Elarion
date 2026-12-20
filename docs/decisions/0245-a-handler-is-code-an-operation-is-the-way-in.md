@@ -119,7 +119,8 @@ public sealed class WriteExportPage(ISqlSession db) : IHandler<…> { … }   //
    denial counter. A handler whose response is not a `Result` cannot carry that answer and throws. Whoever runs a
    handler for the application begins the application call: the job worker, a schedule, a node timer, a workflow, a
    durable object, an actor's relay, an actor's activation, the delivery of an event (in place of the consumer's own
-   pipeline), the test scope, and `ApplicationCall.Begin()` in code of the host that serves no caller.
+   pipeline), the after-commit work a handler enqueued, the test scope, and `ApplicationCall.Begin()` in code of the host
+   that serves no caller.
 
    | | A caller reaches it | The application sends it |
    |---|---|---|

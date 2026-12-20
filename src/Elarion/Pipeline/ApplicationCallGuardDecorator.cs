@@ -11,8 +11,9 @@ namespace Elarion.Pipeline;
 
 /// <summary>
 /// Guards a handler that is no operation (it carries no <c>[Operation]</c>, ADR-0245): it runs only inside an
-/// <see cref="ApplicationCall"/> — sent in process by an operation that admitted its caller, run by the job worker, a
-/// schedule, a node timer, a workflow, a durable object, an actor's relay or the delivery of an event — and is refused
+/// <see cref="ApplicationCall"/> — sent in process by an operation that admitted its caller or by its after-commit work,
+/// run by the job worker, a schedule, a node timer, a workflow, a durable object, an actor's relay or the delivery of an
+/// event — and is refused
 /// with <see cref="AppError.Forbidden(string, string, object)"/> anywhere else. Such a handler has no permission, so
 /// without this guard a caller that reaches it by its type (gRPC, a connection adapter, a custom transport, an endpoint
 /// of the host) would run it unchecked. The generator attaches it in the authorization slot of every handler that is no
