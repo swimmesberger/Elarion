@@ -3307,8 +3307,8 @@ function generatedSources(schema: RpcSchema): Record<string, string> {
 }
 
 // One schema that reaches every optional part of the output: events, decisions, files, uploads with their limits,
-// limits with their messages, permission-scoped members, requirements, presets, sort keys, constants, capabilities and
-// the session client.
+// limits with their messages, permission-scoped members, requirements, presets, sort keys and their families, constants,
+// capabilities and the session client.
 function everySurfaceSchema(): RpcSchema {
   const parts = [decisionTestSchema(), fileClientTestSchema(), uploadClientTestSchema(), sessionSchema()]
   const documents: RpcSchema['methods'] = {
@@ -3352,6 +3352,7 @@ function everySurfaceSchema(): RpcSchema {
         {key: 'number', direction: 'ascending'},
       ],
       maxSortLevels: 2,
+      sortKeyFamilies: [{prefix: 'field:', direction: 'ascending'}],
     },
     'documents.upload': {
       params: {
@@ -4197,6 +4198,10 @@ describe('client exports (ADR-0100)', () => {
             {key: 'number', direction: 'ascending'},
           ],
           maxSortLevels: 3,
+          sortKeyFamilies: [
+            {prefix: 'field:', direction: 'descending'},
+            {prefix: 'measure:', direction: 'ascending'},
+          ],
         },
         'documents.upload': {
           params: {
@@ -4335,6 +4340,27 @@ describe('client exports (ADR-0100)', () => {
       '  "invoices.list": 3,',
       '} as const',
     ].join('\n'))
+    // Spec 0087, FR-013: the families of the sort map, after the level cap, for the methods that declare one.
+    expect(generated.schemasSource).toContain([
+      'export const rpcSortKeyFamilies = {',
+      '  "invoices.list": [',
+      '    {',
+      '      prefix: "field:",',
+      '      direction: "descending",',
+      '    },',
+      '    {',
+      '      prefix: "measure:",',
+      '      direction: "ascending",',
+      '    },',
+      '  ],',
+      '} as const',
+      '',
+      'export type RpcSortKeyFamilies = typeof rpcSortKeyFamilies',
+    ].join('\n'))
+    expect(generated.schemasSource.indexOf('export const rpcMaxSortLevels'))
+      .toBeLessThan(generated.schemasSource.indexOf('export const rpcSortKeyFamilies'))
+    expect(generated.schemasSource.indexOf('export const rpcSortKeyFamilies'))
+      .toBeLessThan(generated.schemasSource.indexOf('export const rpcConstants'))
     expect(generated.schemasSource).toContain([
       'export const rpcConstants = {',
       '  archive: {',
@@ -4529,6 +4555,31 @@ describe('client exports (ADR-0100)', () => {
     })).toEqual([])
   })
 
+  it('spec 0087, FR-013: types the sort key families as literals under NodeNext', () => {
+    const generated = generateRpcClientFiles(exportsSchema())
+    const usage = [
+      "import { rpcSortKeyFamilies, type RpcSortKeyFamilies } from './rpc-schemas.js'",
+      '',
+      "export const prefix: 'field:' = rpcSortKeyFamilies['invoices.list'][0].prefix",
+      "export const direction: 'ascending' = rpcSortKeyFamilies['invoices.list'][1].direction",
+      "export const prefixes: readonly string[] = rpcSortKeyFamilies['invoices.list'].map((family) => family.prefix)",
+      "export type Prefix = RpcSortKeyFamilies['invoices.list'][number]['prefix']",
+      "export const both: Prefix[] = ['field:', 'measure:']",
+      '// @ts-expect-error a prefix the method does not declare',
+      "export const other: Prefix = 'custom:'",
+      '// @ts-expect-error a method without a family',
+      "export const none = rpcSortKeyFamilies['math.ping']",
+      '',
+    ].join('\n')
+
+    expect(typeCheck({
+      'rpc-types.ts': generated.typesSource,
+      'rpc-schemas.ts': generated.schemasSource,
+      'rpc-client.ts': generated.clientSource,
+      'usage.ts': usage,
+    })).toEqual([])
+  }, 120_000)
+
   it('leaves the types and the client byte-identical, and emits no block for a schema without any', () => {
     const declared = generateRpcClientFiles(exportsSchema())
     const plain = exportsSchema()
@@ -4536,6 +4587,7 @@ describe('client exports (ADR-0100)', () => {
       delete method.presets
       delete method.sortKeys
       delete method.maxSortLevels
+      delete method.sortKeyFamilies
     }
     delete plain.constants
     const statement = plain.methods['documents.upload'].params.properties?.statement as JsonSchema
@@ -4548,6 +4600,7 @@ describe('client exports (ADR-0100)', () => {
     expect(undeclared.schemasSource).not.toContain('rpcPresets')
     expect(undeclared.schemasSource).not.toContain('rpcSortKeys')
     expect(undeclared.schemasSource).not.toContain('rpcMaxSortLevels')
+    expect(undeclared.schemasSource).not.toContain('rpcSortKeyFamilies')
     expect(undeclared.schemasSource).not.toContain('rpcConstants')
     expect(undeclared.schemasSource).toContain('statement: z.union([z.instanceof(Blob), z.string()]),')
 
@@ -4715,6 +4768,23 @@ describe('a polymorphic record as a discriminated union (spec 0087)', () => {
     expect(() => generateRpcClientFiles(schema)).toThrow(UnsupportedJsonSchemaError)
   })
 
+  it('FR-022: generates the committed clients of a schema with neither const nor sort key families unchanged', async () => {
+    const billing = generateFromCommittedSample('Billing.Web', 'Billing sample (rpc-schema.json)')
+    const timeTracking = generateFromCommittedSample('suite/time-tracking/web', 'TimeTracking module (rpc-schema.json)', 'rpc-schema.json')
+    for (const schemaPath of ['../../../samples/Billing/rpc-schema.json', '../../../samples/Billing/suite/time-tracking/web/rpc-schema.json']) {
+      const text = readFileSync(new URL(schemaPath, import.meta.url), 'utf-8')
+      expect(text).not.toContain('"const"')
+      expect(text).not.toContain('"sortKeyFamilies"')
+    }
+
+    expect(billing.generated.typesSource).toBe(billing.committed('rpc-types.ts'))
+    expect(billing.generated.schemasSource).toBe(billing.committed('rpc-schemas.ts'))
+    expect(billing.generated.clientSource).toBe(billing.committed('rpc-client.ts'))
+    expect(billing.generated.schemasSource).not.toContain('rpcSortKeyFamilies')
+    await expect(timeTracking.generated.typesSource).toMatchFileSnapshot('__snapshots__/time-tracking/rpc-types.ts')
+    await expect(timeTracking.generated.schemasSource).toMatchFileSnapshot('__snapshots__/time-tracking/rpc-schemas.ts')
+    await expect(timeTracking.generated.clientSource).toMatchFileSnapshot('__snapshots__/time-tracking/rpc-client.ts')
+  })
 })
 
 interface ZodLikeSchema {

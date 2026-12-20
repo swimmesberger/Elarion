@@ -830,8 +830,8 @@ the same default, so a schema without declarations does not change.
 
 ## Limits, presets, sort keys and constants
 
-Four more exports at the end of `rpc-schemas.ts` carry values the server declares, so a page shows or sends them
-instead of copying them. Each is emitted only when the schema has an entry for it; `rpc-types.ts` and
+The exports at the end of `rpc-schemas.ts` carry values the server declares, so a page shows or sends them instead
+of copying them. Each is emitted only when the schema has an entry for it; `rpc-types.ts` and
 `rpc-client.ts` never change. (`rpcUploadLimits`, emitted whenever params take an uploaded file, is described under
 [upload limits](#upload-limits-in-the-users-language).)
 
@@ -841,10 +841,13 @@ instead of copying them. Each is emitted only when the schema has an entry for i
 | `rpcPresets` | Named request values per method, each typed as the method's params. | [`[RequestPreset]`](/docs/reference/attributes#requestpreset) on the handler |
 | `rpcSortKeys` | The keys the handler's sort map allows, in declaration order, with the direction a bare key applies and which one is the default. | The handler's [`SortMap` or `SqlSortMap`](/docs/capabilities/pagination#offset-pagination) |
 | `rpcMaxSortLevels` | How many of those keys one sort may combine (`+city,-name`), per method in `rpcSortKeys`. | The same sort map (`MaxLevels`) |
+| `rpcSortKeyFamilies` | The sort key families of the sort map, in declaration order, each a `prefix` and the `direction` a bare key applies. A key `<prefix><name>` sorts by a value whose names the server knows only per request (a field defined at run time); it combines with the declared keys under the same cap, and the server refuses a name it does not know. Typed as `RpcSortKeyFamilies`. | The same sort map (`AddFamily`) |
 | `rpcConstants` | Each module's exported constants, as literal types. | [`[ClientConstants]`](/docs/reference/attributes#clientconstants) |
 
 ```ts
-import { rpcConstants, rpcLimits, rpcMaxSortLevels, rpcPresets, rpcSortKeys } from './generated/rpc-schemas'
+import {
+  rpcConstants, rpcLimits, rpcMaxSortLevels, rpcPresets, rpcSortKeyFamilies, rpcSortKeys,
+} from './generated/rpc-schemas'
 
 // "up to 10 receipts" and the disabled button read the server's [MaxLength(10)], typed as 10.
 const maxReceipts = rpcLimits['documents.upload'].receipts.maxItems
@@ -857,6 +860,9 @@ const page = await rpc.invoices.list({ ...rpcPresets['invoices.list'].toTransfer
 const sortable = rpcSortKeys['invoices.list'].map((sortKey) => sortKey.key)
 // Shift-click adds a sort level until the handler's cap (3 unless its SortMap sets MaxLevels).
 const maxSortLevels = rpcMaxSortLevels['invoices.list']
+// A column of a field defined at run time sorts by its family key: "field:<id>", from the definitions the page shows.
+const [fields] = rpcSortKeyFamilies['invoices.list']                 // { prefix: "field:", direction: "ascending" }
+const fieldSortKeys = definitions.map((definition) => `${fields.prefix}${definition.id}`)
 
 const currencies = rpcConstants.billing.currencies   // readonly ["EUR", "CHF"]
 ```
