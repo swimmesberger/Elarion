@@ -7,6 +7,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Results;
 using Elarion.Abstractions.Workflows;
 using Elarion.Jobs;
 using Elarion.Pipeline;
@@ -30,6 +31,12 @@ public sealed record OnceStep(string Tag, int Number = 0) : ICommand<OnceStep, S
 
 /// <summary>A query: it runs at least once, without a transaction.</summary>
 public sealed record ReadStep(string Tag, int Number = 0) : IRequest<ReadStep, StepValue>;
+
+/// <summary>
+/// A command that answers nothing: a plain <see cref="ICommand"/>, whose handler is an <see cref="IHandler{T}"/> that runs in
+/// the command transaction, writes a business row of its tag and answers <see cref="Result"/>.
+/// </summary>
+public sealed record PlainStep(string Tag, int Number = 0) : ICommand;
 
 /// <summary>A command whose handler is a <c>[Job]</c> that runs in the command transaction: a step that runs as that job.</summary>
 public sealed record JobStep(string Tag, int Number = 0) : ICommand<JobStep, StepValue>, IJobStepCommand;
@@ -175,6 +182,7 @@ internal static class WorkflowTestRegistration {
         AddStep<WriteStep, WriteStepHandler>(services, transactional: true);
         AddStep<OnceStep, OnceStepHandler>(services, transactional: false);
         AddStep<ReadStep, ReadStepHandler>(services, transactional: false);
+        AddPlainStep(services);
         AddJobStep<JobStep>(services, StepJob, transactional: true, static d => d with {
             Queue = StepQueue, Key = static c => "step:" + ((JobStep)c).Tag, RetryPolicy = JobStoreRegistration.QuickRetry
         });
@@ -233,6 +241,20 @@ internal static class WorkflowTestRegistration {
                 loggerFactory: sp.GetService<ILoggerFactory>(),
                 declaration: new TransactionDeclaration(Retries: 0));
         });
+    }
+
+    // A handler of IHandler<T>, registered as the generator registers one: as IHandler<T, Result<Unit>>, in the transaction.
+    private static void AddPlainStep(IServiceCollection services) {
+        services.TryAddScoped<PlainStepHandler>();
+        services.Add(ServiceDescriptor.KeyedSingleton(typeof(PlainStep),
+            new HandlerMetadata(typeof(PlainStepHandler), typeof(PlainStep), typeof(Result<Unit>))));
+        services.AddScoped<IHandler<PlainStep, Result<Unit>>>(sp => new TransactionDecorator<PlainStep, Result<Unit>>(
+            sp.GetRequiredService<PlainStepHandler>(),
+            sp.GetRequiredService<IUnitOfWork>(),
+            sp.GetServices<IUnitOfWorkFailureTranslator>(),
+            sp.GetServices<IConcurrencyFailureClassifier>(),
+            loggerFactory: sp.GetService<ILoggerFactory>(),
+            declaration: new TransactionDeclaration(Retries: 0)));
     }
 
     // A step whose handler is a [Job], registered as the generator registers one: the descriptor, with the answer a step's
@@ -339,5 +361,16 @@ internal sealed class OnceStepHandler(StepScript script, IServiceProvider servic
 internal sealed class ReadStepHandler(StepScript script, IServiceProvider services) : IHandler<ReadStep, Result<StepValue>> {
     public async ValueTask<Result<StepValue>> HandleAsync(ReadStep request, CancellationToken ct) {
         return await script.RunAsync(StepCalls.Of(request, request.Tag, request.Number, services));
+    }
+}
+
+/// <summary>Writes a business row of its tag in the command transaction, then does what the script says, and answers no value.</summary>
+internal sealed class PlainStepHandler(StepScript script, ISqlSession session, IServiceProvider services)
+    : IHandler<PlainStep> {
+    public async ValueTask<Result> HandleAsync(PlainStep request, CancellationToken ct) {
+        var id = Guid.NewGuid().ToString("N");
+        await session.ExecuteAsync($"INSERT INTO store_demo_rows (id, tag) VALUES ({id}, {request.Tag})", ct);
+        var answer = await script.RunAsync(StepCalls.Of(request, request.Tag, request.Number, services));
+        return answer.IsSuccess ? Result.Success() : answer.Error;
     }
 }

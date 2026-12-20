@@ -60,8 +60,19 @@ public sealed class WorkflowMethodAnalyzerTests {
                 }
             }
 
+            // A command that answers nothing: a plain ICommand, handled by an IHandler<T>.
+            public static class NotifyOwner {
+                public sealed record Command : ICommand { public Guid StackId { get; init; } }
+                public sealed class Handler : IHandler<Command> {
+                    public ValueTask<Result> HandleAsync(Command command, CancellationToken ct) => ValueTask.FromResult(Result.Success());
+                }
+            }
+
             // A command no class handles.
             public sealed record Orphan(string Tag) : ICommand<Orphan, Unit>;
+
+            // A plain command no class handles.
+            public sealed record PlainOrphan(string Tag) : ICommand;
 
             public static class Remote {
                 public static Task<int> CallAsync() => Task.FromResult(1);
@@ -339,6 +350,25 @@ public sealed class WorkflowMethodAnalyzerTests {
             ("ELWF013", "new Orphan(\"a\")"), ("ELWF013", "_ => new Orphan(\"b\")"));
         diagnostics[0].GetMessage(CultureInfo.InvariantCulture).Should().Contain("'Sample.Deploys.Orphan' as the step 'orphan'");
         diagnostics[1].GetMessage(CultureInfo.InvariantCulture).Should().Contain("as the undo of the step 'deploy'");
+    }
+
+    [Fact]
+    public async Task Spec0083_FR038_AStepOfAPlainCommand_AndAPlainUndo_AreSeen_AndReportedWithoutAHandler() {
+        var diagnostics = await AnalyzeAsync(Workflow(
+            """
+            Result notified = await run.StepAsync("notify", new NotifyOwner.Command());
+            Result orphaned = await run.StepAsync("orphan", new PlainOrphan("a"));
+            Result<BackUpStack.Archive> backup = await run.StepAsync("backup", new BackUpStack.Command(), undo: _ => new PlainOrphan("b"));
+            Result plainUndo = await run.StepAsync("notify-2", new NotifyOwner.Command(), undo: _ => new PlainOrphan("c"));
+            Result typedUndo = await run.StepAsync("notify-3", new NotifyOwner.Command(), undo: _ => new Orphan("d"));
+            await run.StepAsync("notify-4", new NotifyOwner.Command(), undo: _ => new NotifyOwner.Command());
+            """));
+
+        diagnostics.Select(static d => (d.Id, Text(d))).Should().Equal(
+            ("ELWF013", "new PlainOrphan(\"a\")"), ("ELWF013", "_ => new PlainOrphan(\"b\")"),
+            ("ELWF013", "_ => new PlainOrphan(\"c\")"), ("ELWF013", "_ => new Orphan(\"d\")"));
+        diagnostics[0].GetMessage(CultureInfo.InvariantCulture).Should().Contain("'Sample.Deploys.PlainOrphan' as the step 'orphan'");
+        diagnostics[3].GetMessage(CultureInfo.InvariantCulture).Should().Contain("as the undo of the step 'notify-3'");
     }
 
     [Fact]

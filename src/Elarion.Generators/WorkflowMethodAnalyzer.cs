@@ -228,12 +228,13 @@ public sealed class WorkflowMethodAnalyzer : DiagnosticAnalyzer {
                             site.NameLocation = argument.Value.Syntax.GetLocation();
                             site.ConstantName = argument.Value.ConstantValue is { HasValue: true, Value: string name } ? name : null;
                             break;
-                        case "request" when target.TypeArguments.Length > 0:
+                        // "command" for a step of a plain ICommand, whose overloads take no response type.
+                        case "request" or "command" when target.TypeArguments.Length > 0:
                             site.Request = target.TypeArguments[0];
                             site.RequestLocation = argument.Value.Syntax.GetLocation();
                             break;
-                        case "undo" when target.TypeArguments.Length > 2:
-                            site.Undo = target.TypeArguments[2];
+                        case "undo" when UndoType(target) is { } undo:
+                            site.Undo = undo;
                             site.UndoLocation = argument.Value.Syntax.GetLocation();
                             break;
                     }
@@ -251,6 +252,16 @@ public sealed class WorkflowMethodAnalyzer : DiagnosticAnalyzer {
             facts.Calls.Add(new UnitCall(owner, callee, invocation.Syntax.GetLocation(), inLoop, scope));
             if (target.MethodKind != MethodKind.LocalFunction) facts.References.Add(callee);
         }
+    }
+
+    // The undo's request type of a step: the type argument of TUndo, wherever the overload puts it.
+    private static ITypeSymbol? UndoType(IMethodSymbol target) {
+        var parameters = target.OriginalDefinition.TypeParameters;
+        for (var index = 0; index < parameters.Length && index < target.TypeArguments.Length; index++)
+            if (parameters[index].Name == "TUndo")
+                return target.TypeArguments[index];
+
+        return null;
     }
 
     private static bool IsOwnMethod(IMethodSymbol method, INamedTypeSymbol type) {

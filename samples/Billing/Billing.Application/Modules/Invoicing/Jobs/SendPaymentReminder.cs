@@ -3,15 +3,13 @@ using Billing.Application.Modules.Invoicing.Services;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
-using Elarion.Abstractions.Results;
 using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Jobs;
 
 /// <summary>
 /// Sends one payment reminder of an overdue invoice: a step of <see cref="Workflows.InvoiceDunning"/>, which runs it as
-/// this job, with its retries. The command answers nothing (<see cref="Unit"/>), which lets the workflow's step infer its
-/// types.
+/// this job, with its retries. The command answers nothing: the step answers the handler's <see cref="Result"/>.
 /// </summary>
 [Job("invoicing.sendPaymentReminder", Retry = InvoiceEmailPolicy.Name)]
 // The mail leaves the database, where no rollback reaches it: the job runs at least once. The reminder's row, written
@@ -21,7 +19,7 @@ public sealed class SendPaymentReminder(ISqlSession db, IInvoiceEmailSender emai
     : IHandler<SendPaymentReminder.Command> {
     /// <param name="InvoiceId">The overdue invoice.</param>
     /// <param name="Reminder">Which reminder: 1 for the first.</param>
-    public sealed record Command(Guid InvoiceId, int Reminder) : ICommand<Command, Unit>;
+    public sealed record Command(Guid InvoiceId, int Reminder) : ICommand;
 
     public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
         var invoice = await db.FindAsync(Invoice.ByKey(command.InvoiceId), ct);

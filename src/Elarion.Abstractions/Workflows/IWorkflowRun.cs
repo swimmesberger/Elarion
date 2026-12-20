@@ -1,3 +1,6 @@
+using System.Runtime.CompilerServices;
+using Elarion.Abstractions.Results;
+
 namespace Elarion.Abstractions.Workflows;
 
 /// <summary>
@@ -99,6 +102,28 @@ public interface IWorkflowRun {
     }
 
     /// <summary>
+    /// The step of a command that answers nothing: a plain <see cref="ICommand"/>, handled by an
+    /// <see cref="IHandler{T}"/> that answers <see cref="Result"/>. <c>await run.StepAsync("remind", new SendReminder.Command(id))</c>
+    /// needs no type arguments and no response type on the command. The step runs, is recorded and replays as
+    /// <see cref="StepAsync{TRequest,TResponse}(string, TRequest)"/> of <see cref="Unit"/> does: the same record, so a run
+    /// recorded by either form replays under the other.
+    /// </summary>
+    /// <remarks>
+    /// A command that declares its response with <see cref="IRequest{TSelf,TResponse}"/> (<c>ICommand&lt;TSelf, TResponse&gt;</c>)
+    /// takes the overload of that marker, which answers its value: this one has the lower priority.
+    /// </remarks>
+    /// <param name="name">The step's name, unique in the run.</param>
+    /// <param name="command">The command; its handler is resolved from the advance's scope.</param>
+    /// <typeparam name="TCommand">The command type (inferred).</typeparam>
+    /// <returns>The handler's result, or the recorded one.</returns>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty, too long or starts with <c>'@'</c>.</exception>
+    /// <exception cref="InvalidOperationException">Another step of the run has not ended: steps run one after the other.</exception>
+    [OverloadResolutionPriority(-1)]
+    ValueTask<Result> StepAsync<TCommand>(string name, TCommand command) where TCommand : notnull, ICommand {
+        return Plain(StepAsync<TCommand, Unit>(name, command));
+    }
+
+    /// <summary>
     /// <see cref="StepAsync{TRequest,TResponse}(string, TRequest)"/> with the step's <b>undo</b> (spec 0083, FR-025): the
     /// command that takes the step back when the run ends with an error, or is cancelled with undo.
     /// </summary>
@@ -154,6 +179,68 @@ public interface IWorkflowRun {
         where TUndo : notnull, IRequest<TUndo, TUndoResponse> {
         ArgumentNullException.ThrowIfNull(undo);
         return StepAsync<TRequest, TResponse, TUndo, TUndoResponse>(name, (TRequest)request, answer => (TUndo)undo(answer));
+    }
+
+    /// <summary>
+    /// The step of a request that declares its response, with an undo that is a command answering nothing (a plain
+    /// <see cref="ICommand"/>): <c>await run.StepAsync("deploy", new DeployStack.Command { … }, undo: _ =&gt; new RestoreStack.Command { … })</c>.
+    /// The undo runs as in <see cref="StepAsync{TRequest,TResponse,TUndo,TUndoResponse}(string, TRequest, Func{TResponse, TUndo})"/>
+    /// of <see cref="Unit"/>, with the same records.
+    /// </summary>
+    /// <param name="name">The step's name, unique in the run.</param>
+    /// <param name="request">The command or query.</param>
+    /// <param name="undo">Makes the undo command from the step's answer, <see langword="default"/> for a step that failed.</param>
+    /// <typeparam name="TRequest">The request type (inferred).</typeparam>
+    /// <typeparam name="TResponse">The success value type (inferred from the marker).</typeparam>
+    /// <typeparam name="TUndo">The undo command's type (inferred from what <paramref name="undo"/> returns).</typeparam>
+    /// <returns>The handler's result, or the recorded one.</returns>
+    [OverloadResolutionPriority(-1)]
+    ValueTask<Result<TResponse>> StepAsync<TRequest, TResponse, TUndo>(string name, IRequest<TRequest, TResponse> request,
+        Func<TResponse?, TUndo> undo)
+        where TRequest : notnull, IRequest<TRequest, TResponse>
+        where TUndo : notnull, ICommand {
+        return StepAsync<TRequest, TResponse, TUndo, Unit>(name, (TRequest)request, undo);
+    }
+
+    /// <summary>
+    /// The step of a command that answers nothing (a plain <see cref="ICommand"/>), with an undo whose request declares its
+    /// response (<see cref="IRequest{TSelf,TResponse}"/>). A plain step has no answer to make the undo from: the undo is
+    /// made from the method's own values, <c>undo: _ =&gt; new ReleaseSeat.Command(input.SeatId)</c>.
+    /// </summary>
+    /// <param name="name">The step's name, unique in the run.</param>
+    /// <param name="command">The command.</param>
+    /// <param name="undo">Makes the undo command; its argument carries nothing.</param>
+    /// <typeparam name="TCommand">The command type (inferred).</typeparam>
+    /// <typeparam name="TUndo">The undo command's type (inferred from what <paramref name="undo"/> returns).</typeparam>
+    /// <typeparam name="TUndoResponse">The success value of the undo's handler (inferred from its marker).</typeparam>
+    /// <returns>The handler's result, or the recorded one.</returns>
+    [OverloadResolutionPriority(-1)]
+    ValueTask<Result> StepAsync<TCommand, TUndo, TUndoResponse>(string name, TCommand command,
+        Func<Unit, IRequest<TUndo, TUndoResponse>> undo)
+        where TCommand : notnull, ICommand
+        where TUndo : notnull, IRequest<TUndo, TUndoResponse> {
+        ArgumentNullException.ThrowIfNull(undo);
+        return Plain(StepAsync<TCommand, Unit, TUndo, TUndoResponse>(name, command, answer => (TUndo)undo(answer)));
+    }
+
+    /// <summary>
+    /// The step of a command that answers nothing, with an undo that answers nothing too (both plain
+    /// <see cref="ICommand"/>s): <c>await run.StepAsync("reserve", new ReserveSeat.Command(id), undo: _ =&gt; new ReleaseSeat.Command(id))</c>.
+    /// A plain step has no answer to make the undo from: the undo is made from the method's own values.
+    /// </summary>
+    /// <param name="name">The step's name, unique in the run.</param>
+    /// <param name="command">The command.</param>
+    /// <param name="undo">Makes the undo command; its argument carries nothing.</param>
+    /// <typeparam name="TCommand">The command type (inferred).</typeparam>
+    /// <typeparam name="TUndo">The undo command's type (inferred from what <paramref name="undo"/> returns).</typeparam>
+    /// <returns>The handler's result, or the recorded one.</returns>
+    // Below the overload of an undo that declares its response, which a plain undo cannot take: an undo that declares
+    // one goes there, and its handler is found by that response.
+    [OverloadResolutionPriority(-2)]
+    ValueTask<Result> StepAsync<TCommand, TUndo>(string name, TCommand command, Func<Unit, TUndo> undo)
+        where TCommand : notnull, ICommand
+        where TUndo : notnull, ICommand {
+        return Plain(StepAsync<TCommand, Unit, TUndo, Unit>(name, command, undo));
     }
 
     /// <summary>
@@ -213,4 +300,17 @@ public interface IWorkflowRun {
     /// <param name="until">When the run goes on.</param>
     /// <exception cref="InvalidOperationException">Another step of the run has not ended: steps run one after the other.</exception>
     ValueTask DelayUntilAsync(DateTimeOffset until);
+
+    // The answer of a step of Unit as the Result its handler answered: completed at once on a replay, so no state machine.
+    private static ValueTask<Result> Plain(ValueTask<Result<Unit>> step) {
+        return step.IsCompletedSuccessfully ? new ValueTask<Result>(Of(step.Result)) : Awaited(step);
+
+        static async ValueTask<Result> Awaited(ValueTask<Result<Unit>> step) {
+            return Of(await step.ConfigureAwait(false));
+        }
+
+        static Result Of(Result<Unit> result) {
+            return result.IsSuccess ? Result.Success() : Result.Failure(result.Error);
+        }
+    }
 }

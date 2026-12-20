@@ -3,7 +3,6 @@ using Billing.Application.Modules.Invoicing.Services;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
-using Elarion.Abstractions.Results;
 using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Jobs;
@@ -18,7 +17,7 @@ namespace Billing.Application.Modules.Invoicing.Jobs;
 [NoTransaction]
 public sealed class HandOverInvoice(IJobContext job, ISqlSession db, ICollectionsAgency agency)
     : IHandler<HandOverInvoice.Command> {
-    public sealed record Command(Guid InvoiceId) : ICommand<Command, Unit>;
+    public sealed record Command(Guid InvoiceId) : ICommand;
 
     public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
         var invoice = await db.FindAsync(Invoice.ByKey(command.InvoiceId), ct);
