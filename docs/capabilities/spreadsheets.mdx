@@ -211,13 +211,13 @@ on a task; it also takes worksheet options, and a [run-time worksheet](#columns-
 
 ### A large file, streamed
 
-An `ElarionFile` is held in memory. For an export that can be large, an HTTP-only handler returns a
-[streamed file](/docs/capabilities/transports/http-endpoints#streamed-files-http-only-endpoints): the workbook is
+An `ElarionFile` is held in memory. For an export that can be large, an operation carried by its route returns a
+[streamed file](/docs/capabilities/transports/http-endpoints#streamed-files-endpoints-off-the-operation-wire): the workbook is
 written to the response body while the records come. The writer holds only the first 200 records, which it measures
 for the column widths, so the server's memory does not grow with the number of rows.
 
 ```csharp
-[HttpEndpoint("devices/{deviceId}/readings.xlsx")]
+[Operation, HttpEndpoint("devices/{deviceId}/readings.xlsx")]
 public sealed class ExportReadings(ISqlSession db) : IHandler<ExportReadings.Query, Result<ElarionStreamedFile>> {
     public sealed record Query(string DeviceId) : IQuery;
 

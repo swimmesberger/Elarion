@@ -277,9 +277,11 @@ parallel and optional, and none of them carries business behavior.
 _Avoid_: API, protocol (which names the format alone), channel
 
 **Operation**:
-A handler exposed under a name (`invoices.create`) that the operation wire, MCP, connections and agents share. Declared
-with `[Operation]`; a handler without it is no operation. ADR-0245 (accepted, not built yet) makes it the only
-declaration that lets a caller in: a handler with a route and a stream handler need it too.
+A handler a caller may reach, exposed under a name (`invoices.create`) that the operation wire, MCP, connections and
+agents share. Declared with `[Operation]`, the only declaration that lets a caller in: a handler with a route and a
+stream handler need it too, and one on no transport that routes by name (`OperationTransports.None`) is still reached
+by its type or its route. A handler without it is no operation: it has no permission and runs only inside an
+application call (ADR-0245).
 _Avoid_: RPC method, command (a kind of request), endpoint (which has a route of its own)
 
 **Operation wire**:
@@ -294,12 +296,6 @@ chooses, minus the ones it excludes, among the operations whose transports allow
 flag says that an operation may be a tool, the selection that it is. Without one an agent gets no tool, and a host that
 serves MCP fails its start.
 _Avoid_: tool filter, allow list, exposure (which the transport flag decides)
-
-**HTTP-only endpoint**:
-An `[HttpEndpoint]` handler that the operation wire does not serve, typically because it answers a file. It has the name
-it would have as an operation, for its permission and its generated client function, and is called at its own route only
-(ADR-0219). ADR-0245 (accepted, not built yet) makes it an operation carried by its route, so this term goes.
-_Avoid_: REST operation, non-RPC handler, raw endpoint
 
 **HTTP API**:
 A named set of `[HttpEndpoint]` routes, declared by their handlers or their module with `[HttpApi("name")]`, that the host
@@ -381,9 +377,9 @@ the transport and whatever the provider.
 _Avoid_: policy (an ASP.NET host concept), guard, permission check
 
 **Operation permission**:
-The permission a handler that declares no requirement takes: an authenticated caller must hold the permission named
-like its operation (`invoices.create`). A declared requirement replaces it, `[AllowAnonymous]` removes it, and an
-event consumer does not take it. With ADR-0245 (accepted, not built yet) only an operation has it.
+The permission an operation that declares no requirement takes: an authenticated caller must hold the permission named
+like its operation (`invoices.create`). A declared requirement replaces it and `[AllowAnonymous]` removes it. Only an
+operation has it; a handler that is no operation, a job's or an event consumer's, has none (ADR-0245).
 _Avoid_: default permission, implicit role, derived verb (`invoices.write`)
 
 **Permission grant**:
@@ -433,16 +429,10 @@ differs, naming what each role gained and lost, so a module update that widens a
 _Avoid_: permission snapshot, role export
 
 **Application call**:
-Code that runs on behalf of the application rather than of a caller (`ApplicationCall`): a handler the authorization
-check admitted, an event consumer, a scheduled job. A handler it calls in process is checked against what it declares
-only, never against its operation permission. With ADR-0245 (accepted, not built yet) such a handler is checked
-against its `[RequireResource]` rules only.
-
-**Application-only handler**:
-A handler that only the application sends, in process: a `[Job]` handler, or one marked `[ApplicationOnly]`. It has no
-permission and runs only inside an application call; a call from outside one is refused (ADR-0243). With ADR-0245
-(accepted, not built yet) every handler that is no operation is one, so the marker and this term go.
-_Avoid_: system call, internal call, trusted call
+Code that runs on behalf of the application rather than of a caller (`ApplicationCall`): an operation the
+authorization check admitted (a stream operation at every step), an anonymous operation, an event's delivery, a job, a
+schedule. A handler it sends in process is checked against what it declares only, never against its operation
+permission; a handler that is no operation runs only inside one and is refused outside it (ADR-0245).
 
 **Resource (invalidation)**:
 What an operation reads (a query, `[Reads]`) or writes (a command, `[Writes]`), as a plain lower-case string; by default
@@ -1097,7 +1087,7 @@ accepts.
 _Avoid_: upload target (the generated client's method and member pair), upload profile, staging route
 
 **Streamed file**:
-The file response of an HTTP-only handler (`ElarionStreamedFile`): content written to the response body after
+The file response of an operation carried by its route (`ElarionStreamedFile`): content written to the response body after
 the handler pipeline has run, never buffered. A deferred streamed file decides after the pipeline, before its first
 byte, which file it is or that it is refused. Only HTTP carries it; JSON surfaces use an ElarionFile or a
 pending blob.

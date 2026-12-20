@@ -764,6 +764,59 @@ public sealed class EventConsumerRegistrationGeneratorTests {
         ApplicationCall.IsActive.Should().BeFalse("the application call ends with the delivery");
     }
 
+    // Spec 0086, FR-020: the consumer's own pipeline no longer marks the call; the delivery does (FR-019). Resolved by its
+    // type from outside a delivery, the consumer is refused like any handler that is no operation.
+    [Fact]
+    public async Task Spec0086_FR020_AConsumerResolvedOutsideADelivery_IsRefused_AndRunsWhenDelivered() {
+        var assembly = CompileRunnable(CreateSource("""
+            namespace Sample.Events {
+                public sealed record Touched(int Id) : Elarion.Abstractions.Messaging.IIntegrationEvent;
+
+                public sealed class Outcome { public int Runs { get; set; } }
+
+                [Elarion.Abstractions.Messaging.ConsumeEvent]
+                public sealed class CountTouches(Outcome outcome) : Elarion.Abstractions.IHandler<Touched> {
+                    public System.Threading.Tasks.ValueTask<Elarion.Abstractions.Result> HandleAsync(
+                        Touched request, System.Threading.CancellationToken ct) {
+                        outcome.Runs++;
+                        return System.Threading.Tasks.ValueTask.FromResult(Elarion.Abstractions.Result.Success());
+                    }
+                }
+            }
+            """));
+        var outcomeType = assembly.GetType("Sample.Events.Outcome")!;
+        var outcome = Activator.CreateInstance(outcomeType)!;
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton(outcomeType, outcome);
+        assembly.GetType("Sample.Events.GeneratedTestModuleElarionModuleServices")!
+            .GetMethod("ConfigureDefaultServices", BindingFlags.Public | BindingFlags.Static)!
+            .Invoke(null, [services]);
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        var eventType = assembly.GetType("Sample.Events.Touched")!;
+        var @event = Activator.CreateInstance(eventType, 1)!;
+        var runs = outcomeType.GetProperty("Runs")!;
+
+        await using (var scope = provider.CreateAsyncScope()) {
+            var handlerType = typeof(Elarion.Abstractions.IHandler<,>).MakeGenericType(
+                eventType, typeof(Elarion.Abstractions.Result<Elarion.Abstractions.Results.Unit>));
+            // Keyed by the consumer's identity (ADR-0046), as the delivery resolves it.
+            var consumer = scope.ServiceProvider.GetRequiredKeyedService(handlerType, "global::Sample.Events.CountTouches");
+            var call = (System.Threading.Tasks.ValueTask<Elarion.Abstractions.Result<Elarion.Abstractions.Results.Unit>>)handlerType.GetMethod("HandleAsync")!
+                .Invoke(consumer, [@event, TestContext.Current.CancellationToken])!;
+            var refused = await call;
+
+            refused.Error!.Kind.Should().Be(Elarion.Abstractions.ErrorKind.Forbidden);
+            runs.GetValue(outcome).Should().Be(0);
+        }
+
+        var descriptor = provider.GetServices<EventSubscriptionDescriptor>().Single(static d => d.EventType.Name == "Touched");
+        await using (var scope = provider.CreateAsyncScope())
+            await descriptor.InvokeAsync!(scope.ServiceProvider, @event, new TestEventContext(@event),
+                TestContext.Current.CancellationToken);
+
+        runs.GetValue(outcome).Should().Be(1);
+    }
+
     private sealed class TestEventContext(object message) : IEventContext {
         public Guid CorrelationId { get; } = Guid.CreateVersion7();
 

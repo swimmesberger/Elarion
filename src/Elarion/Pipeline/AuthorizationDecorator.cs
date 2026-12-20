@@ -58,9 +58,11 @@ public sealed class AuthorizationDecorator<TRequest, TResponse>(
             requirements, declaredMemberPermissions, memberPermissionBindings, request);
 
         // An in-process call of an operation that declares nothing: the call that entered was authorized (global rules
-        // included), so there is nothing left to decide.
-        if (!requirements.HasAny && !requirements.AllowAnonymous)
+        // included), so there is nothing left to decide, and the code already runs as the application.
+        if (!requirements.HasAny && !requirements.AllowAnonymous) {
+            using var inProcess = ApplicationCall.Begin();
             return await inner.HandleAsync(request, ct).ConfigureAwait(false);
+        }
 
         var error = await authorizer.AuthorizeAsync(requirements, request, ct).ConfigureAwait(false);
         if (error is not null) {

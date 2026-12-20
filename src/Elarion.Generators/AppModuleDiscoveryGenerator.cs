@@ -311,7 +311,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             })
             .WithTrackingName("BootstrapperRpcErrorScopes");
 
-        // The client contracts of the HTTP-only endpoints (ADR-0219) are completed by the same two stages.
+        // The client contracts of the endpoints off the operation wire (ADR-0219) are completed by the same two stages.
         var scopedHttpEndpoints = currentHttpEndpoints
             .Combine(scannedModules)
             .Combine(decorators)
@@ -860,7 +860,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         return string.Join("\u001f", entry.EndpointName, entry.RequestTypeFqn, entry.ResponseTypeFqn, entry.Verb, entry.Route);
     }
 
-    // The schema names an HTTP-only endpoint like the operation it would be (ADR-0219), so two handler classes of one
+    // The schema names an endpoint off the operation wire like its operation (ADR-0219), so two handler classes of one
     // module with one name collide there although their routes differ.
     private static void ReportDuplicateClientNames(
         Dictionary<string, List<HttpEndpointEmission.Model>> httpByModule,

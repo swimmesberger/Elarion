@@ -2,16 +2,27 @@ namespace Elarion.Abstractions;
 
 /// <summary>
 /// Declares a handler class as a <b>named operation</b>: something a caller may do, with a name, a permission named like
-/// it and an audit action. The class implements <see cref="IHandler{TRequest, TResponse}"/>, or
-/// <see cref="IStreamHandler{TRequest, TItem}"/> for a stream operation the host maps.
+/// it and an audit action. The class implements <see cref="IHandler{TRequest, TResponse}"/> with a <c>Result</c>
+/// response (otherwise <c>ELRPC002</c>), or <see cref="IStreamHandler{TRequest, TItem}"/> for a stream operation the
+/// host maps.
 /// </summary>
 /// <remarks>
+/// <para>
+/// It is the one declaration that lets a caller reach a handler (ADR-0245): a route, a stream the host maps, gRPC and
+/// any other transport by type all need it. A handler without it is code the application runs: it has no permission,
+/// and outside an application call it is refused. A statement about callers on such a handler (<c>[HttpEndpoint]</c>,
+/// <see cref="McpToolAttribute"/>, a requirement of who may call, <c>[AllowAnonymous]</c>) is the build error
+/// <c>ELAUTH019</c>. The attribute is read on the class that declares it: a derived handler is an operation only when it
+/// carries it itself.
+/// </para>
+/// <para>
 /// The operation name is transport-neutral — declared once and shared by every name-routed transport. It is
 /// <b>optional</b>: when omitted, the generator infers it by convention from the module and the handler/request
 /// type name (e.g. module <c>Clients</c> + <c>CreateClient</c> → <c>clients.createClient</c>). Specify an
 /// explicit name for stable public contracts. Use <see cref="Transports"/> to choose which transports that route by
 /// name may carry it. A route is a separate opt-in via <c>[HttpEndpoint]</c>. The handler's lifetime is not the operation's
 /// concern: <see cref="HandlerScopeAttribute"/> sets it, on any handler.
+/// </para>
 /// </remarks>
 /// <example>
 /// <code>
@@ -25,7 +36,7 @@ namespace Elarion.Abstractions;
 /// public sealed class GetQuote(...) : IHandler&lt;GetQuote.Query, Result&lt;GetQuote.Response&gt;&gt; { ... }
 /// </code>
 /// </example>
-[AttributeUsage(AttributeTargets.Class)]
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class OperationAttribute : Attribute {
     /// <summary>Creates the attribute with an inferred operation name.</summary>
     public OperationAttribute() {

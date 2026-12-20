@@ -27,13 +27,16 @@ internal static class RpcMethodEmission {
         DiagnosticSeverity.Warning,
         true);
 
+    // An operation can refuse (ADR-0245, point 8): its check of who may call answers a Result, so an [Operation] whose
+    // response is not one would be a way in that cannot be guarded.
     public static readonly DiagnosticDescriptor MissingHandlerShape = new(
         "ELRPC002",
-        "Handler has no resolvable request/response shape",
+        "An operation does not answer a Result",
         "Handler '{0}' is annotated with [Operation] but does not implement IHandler<TRequest, TResponse> with a "
-        + "Result<T> response; no operation will be generated",
+        + "Result<T> response, so it could not refuse a caller; answer a Result, or remove [Operation] and send it in "
+        + "process only",
         "Elarion.Operations",
-        DiagnosticSeverity.Warning,
+        DiagnosticSeverity.Error,
         true);
 
     public static readonly DiagnosticDescriptor DuplicateOperationName = new(
@@ -48,8 +51,7 @@ internal static class RpcMethodEmission {
     public static readonly DiagnosticDescriptor McpCustomizationIgnored = new(
         "ELMCP003",
         "MCP customization is ignored",
-        "Handler '{0}' uses [McpTool] but its [Operation] transports exclude MCP; remove [McpTool] or include "
-        + "OperationTransports.Mcp for operation '{1}'",
+        "Handler '{0}' uses [McpTool] but MCP does not carry operation '{1}': {2}",
         "Elarion.Mcp",
         DiagnosticSeverity.Warning,
         true);
@@ -423,6 +425,13 @@ internal static class RpcMethodEmission {
         // A streamed file and a stream cannot cross a JSON surface: such an operation is carried by its route or by the
         // host's mapping, and is no operation of the transports that route by name.
         if (WhyNotCarriedByName(type) is { } why) {
+            if (ReadMcpMethod(type, mcpMethodType).HasMcpMethod)
+                report?.Invoke(DiagnosticInfo.Create(
+                    McpCustomizationIgnored,
+                    (Location?)null,
+                    type.ToDisplayString(),
+                    operationName,
+                    $"it {why}, which MCP cannot carry; remove [McpTool]"));
             if (TransportsArgument(attr) is { } written && (written & AllTransports) != 0)
                 report?.Invoke(DiagnosticInfo.Create(
                     NotCarriedByName,
@@ -450,7 +459,8 @@ internal static class RpcMethodEmission {
                 McpCustomizationIgnored,
                 (Location?)null,
                 type.ToDisplayString(),
-                operationName));
+                operationName,
+                "its [Operation] transports exclude MCP; remove [McpTool] or include OperationTransports.Mcp"));
 
         var description = GetDescription(type, descriptionType);
         var parameters = CollectParameterDescriptions(requestType, descriptionType);

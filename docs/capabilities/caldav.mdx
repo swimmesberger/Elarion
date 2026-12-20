@@ -94,7 +94,7 @@ public sealed record MyShiftCalendars : ICalDavSource<MyShiftCalendars> {
     public static string SourceName => "shifts";
 }
 
-[RequirePermission("shifts", Verbs.Read)]
+[Operation(Transports = OperationTransports.None), RequirePermission("shifts", Verbs.Read)]
 public sealed class ListMyShiftCalendars(ICurrentUser user) : IHandler<MyShiftCalendars, Result<CalDavSourceListing>> {
     public ValueTask<Result<CalDavSourceListing>> HandleAsync(MyShiftCalendars query, CancellationToken ct) =>
         ValueTask.FromResult(Result<CalDavSourceListing>.Success(new CalDavSourceListing([
@@ -114,8 +114,10 @@ Every DAV request invokes every registered source's handler through the handler 
 `[RequirePermission]`, resource rules with `WhereAuthorized` and `[FeatureGate]` decide what a calendar app shows
 exactly as they decide what the application shows. A source that answers not-found (a closed feature gate), forbidden or
 unauthorized shows no calendars; any other failure answers `500`. A calendar no source returns, and a principal or home
-of another user, answer `404`, never `403`. Leave `[Operation]` off a source's handler unless you also want it on the operation wire:
-it is invoked in process.
+of another user, answer `404`, never `403`. A calendar app is a caller, so a source's handler is an operation: give it
+`[Operation(Transports = OperationTransports.None)]`, which keeps it off the operation wire, or name a transport if you
+also want it there. A handler without `[Operation]` is no way in: the source is refused, and so is a `[RequirePermission]`
+on it (`ELAUTH019`).
 
 A source name and a key are 1 to 64 ASCII letters, digits, `-` and `_`; a calendar's URL segment is `{source}.{key}`
 unless `PublishedCalendarInfo.Segment` names another (1 to 128 ASCII letters, digits, `-`, `_`, `.`, `~` or `@`, not

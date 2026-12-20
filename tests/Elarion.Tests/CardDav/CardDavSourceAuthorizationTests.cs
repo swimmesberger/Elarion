@@ -18,9 +18,10 @@ using Xunit;
 namespace Elarion.Tests.CardDav;
 
 /// <summary>
-/// A source handler's <c>[RequirePermission]</c> is enforced by the handler pipeline although the handler carries no
-/// <c>[Operation]</c> (spec 0007 FR-012): the module registration wraps every handler of the module in its decorators,
-/// and the CardDAV protocol resolves that registration, so the authorization a source declares is the one that runs.
+/// A source handler is an operation on no transport that routes by name (<c>[Operation(Transports =
+/// OperationTransports.None)]</c>, ADR-0245), and its <c>[RequirePermission]</c> is enforced by the handler pipeline
+/// (spec 0007 FR-012): the module registration wraps every handler of the module in its decorators, and the CardDAV
+/// protocol resolves that registration, so the authorization a source declares is the one that runs.
 /// </summary>
 public sealed class CardDavSourceAuthorizationTests {
     private const string ModuleSource =
@@ -41,6 +42,7 @@ public sealed class CardDavSourceAuthorizationTests {
                 public static string SourceName => "customers";
             }
 
+            [Operation(Transports = OperationTransports.None)]
             [RequirePermission("customers", "read")]
             public sealed class ListCustomerAddressBooks : IHandler<CustomerAddressBooks, Result<CardDavSourceListing>> {
                 public ValueTask<Result<CardDavSourceListing>> HandleAsync(CustomerAddressBooks query, CancellationToken ct) =>
@@ -50,7 +52,7 @@ public sealed class CardDavSourceAuthorizationTests {
         """;
 
     [Fact]
-    public void SourceHandlerWithoutOperationAttribute_IsRegisteredInItsModuleBehindItsAuthorization() {
+    public void Spec0086_ASourceHandler_IsAnOperationOnNoTransport_RegisteredInItsModuleBehindItsAuthorization() {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var compilation = CSharpCompilation.Create(
             "CardDavSourceModule",
@@ -69,8 +71,8 @@ public sealed class CardDavSourceAuthorizationTests {
 
         diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         output.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
-        // Transport exposure is decided by [Operation] and [HttpEndpoint] alone (covered by the generator's own tests);
-        // a source handler carries neither and is reached only through this registration.
+        // Transport exposure is decided by [Operation]'s transports and [HttpEndpoint] (covered by the generator's own
+        // tests); a source handler is on no transport and is reached only through this registration.
         var trees = driver.GetRunResult().GeneratedTrees.ToDictionary(t => Path.GetFileName(t.FilePath), t => t.GetText().ToString());
 
         var registration = trees["Sample_Customers_ListCustomerAddressBooks.g.cs"];
@@ -118,6 +120,7 @@ public sealed class CardDavSourceAuthorizationTests {
         [.. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator).Select(SharedMetadataReferences.FromFile)];
 
     /// <summary>A source that checks nothing itself: only the pipeline's authorization keeps it from a user.</summary>
+    [Operation(Transports = OperationTransports.None)]
     [RequirePermission("customers", "read")]
     private sealed class UncheckedCustomerSource(ICurrentUser user) : IHandler<CustomerAddressBooks, Result<CardDavSourceListing>> {
         public ValueTask<Result<CardDavSourceListing>> HandleAsync(CustomerAddressBooks request, CancellationToken ct) =>

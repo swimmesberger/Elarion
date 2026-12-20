@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text;
 using Billing.Application.Domain;
 using Elarion.Abstractions;
-using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Jobs;
 using Elarion.Sql;
 
@@ -11,10 +10,9 @@ namespace Billing.Application.Modules.Invoicing.Exports;
 /// <summary>
 /// Writes the next page of an export and saves the export job's cursor, in one transaction: the page and the cursor that
 /// says it was written commit together, or neither does. Only <see cref="ExportInvoices"/> sends it, in process, so it is
-/// <c>[ApplicationOnly]</c>: it has no permission, and a caller that reaches it by type from outside the application
+/// a handler and no operation: it has no permission, and a caller that reaches it by type from outside the application
 /// (gRPC, a custom transport, an endpoint of the host) is refused.
 /// </summary>
-[ApplicationOnly]
 public sealed partial class WriteExportPage(ISqlSession db, IJobContext job)
     : IHandler<WriteExportPage.Command, Result<WriteExportPage.Response>> {
     /// <summary>The invoices on a page.</summary>

@@ -94,16 +94,14 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                     .Select(static binding => new ResourceBinding(binding.ResourceTypeFqn, binding.Operation,
                         binding.IdPath, binding.ResourceTypeName, binding.DenyAsNotFound))
                     .ToImmutableArray().ToEquatableArray();
-            // A stream is answered to a caller as it is produced; nothing runs one on behalf of the application alone.
-            if (OperationDefaults.IsApplicationOnly(type))
-                diagnostics.Add(DiagnosticInfo.Create(
-                    HandlerRegistrationGenerator.ApplicationOnlyCannotBeUsedDescriptor,
-                    classDeclaration?.Identifier.GetLocation() ?? type.Locations.FirstOrDefault(),
-                    type.ToDisplayString(format), HandlerRegistrationGenerator.ApplicationOnlyReason(type),
-                    "it is a stream handler, whose items a transport streams to a caller; mark the handler of a "
-                    + "request instead"));
-            var hasAuthorization = ParseAuthorization(type, request, modules, out var operationPermission);
-            var memberPermissions = hasAuthorization
+            // A stream handler that a caller reaches is a stream operation (ADR-0245): without [Operation] it is code the
+            // application runs, its guard refuses a caller, and a statement about callers on it is ELAUTH019.
+            var isOperation = OperationDefaults.IsOperation(type);
+            HandlerRegistrationGenerator.CheckCallerStatements(
+                type, classDeclaration?.Identifier.GetLocation() ?? type.Locations.FirstOrDefault(),
+                type.ToDisplayString(format), diagnostics.Add);
+            var hasAuthorization = ParseAuthorization(type, request, modules, isOperation, out var operationPermission);
+            var memberPermissions = hasAuthorization && isOperation
                 ? HandlerRegistrationGenerator.ReadMemberPermissions(type, request, compilation, rootNamespace,
                     diagnostics)
                 : EquatableArray<MemberPermissionDiscovery.Requirement>.Empty;
@@ -118,6 +116,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                 ParseFeatureGates(type, diagnostics),
                 validationWalk is not null && ValidatableTypeWalker.IsValidatable(request, validationWalk),
                 ResolveEmitObservability(type, compilation, modules),
+                isOperation,
                 diagnostics.ToImmutable().ToEquatableArray()));
         }
 
@@ -142,12 +141,16 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         return resources;
     }
 
-    // Keep the attachment decision aligned with the unary ParseAuthorization path (ADR-0141): AllowAnonymous is
-    // inherited and wins; a stream that declares no caller requirement takes the implicit one, the permission named
-    // like its operation. A stream always responds with a Result, so it can always refuse a call.
+    // Keep the attachment decision aligned with the unary ParseAuthorization path (ADR-0141, ADR-0245): AllowAnonymous is
+    // inherited and wins; a stream operation that declares no caller requirement takes the implicit one, the permission
+    // named like its operation. A stream always responds with a Result, so it can always refuse a call. A stream handler
+    // that is no operation says nothing about callers (ELAUTH019): the decorator attaches only for its [RequireResource].
     private static bool ParseAuthorization(INamedTypeSymbol type, ITypeSymbol request,
-        EquatableArray<ModuleScanner.Module> modules, out string? operationPermission) {
+        EquatableArray<ModuleScanner.Module> modules, bool isOperation, out string? operationPermission) {
         operationPermission = null;
+        if (!isOperation)
+            return HasAttribute(type, "Elarion.Abstractions.Authorization.RequireResourceAttribute");
+
         if (OperationDefaults.IsAnonymous(type))
             return false;
 
@@ -415,6 +418,21 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                 "        steps?.Add(new(typeof(global::Elarion.Pipeline.StreamAuthorizationDecorator<,>), false));");
         }
 
+        if (handler.IsOperation && !handler.HasAuthorization) {
+            // An [AllowAnonymous] stream operation serves its caller as an application call (ADR-0245, FR-018).
+            sb.AppendLine(
+                $"        handler = new global::Elarion.Pipeline.StreamApplicationCallDecorator<{handler.RequestFqn}, {handler.ItemFqn}>(handler);");
+            sb.AppendLine(
+                "        steps?.Add(new(typeof(global::Elarion.Pipeline.StreamApplicationCallDecorator<,>), false));");
+        }
+        else if (!handler.IsOperation) {
+            // A stream handler that is no operation runs only inside an application call (ADR-0245, point 6).
+            sb.AppendLine(
+                $"        handler = new global::Elarion.Pipeline.StreamApplicationCallGuardDecorator<{handler.RequestFqn}, {handler.ItemFqn}>(handler, __metadata, sp.GetService<global::Elarion.Abstractions.Authorization.AuthorizationOptions>(), sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
+            sb.AppendLine(
+                "        steps?.Add(new(typeof(global::Elarion.Pipeline.StreamApplicationCallGuardDecorator<,>), false));");
+        }
+
         AppendSlot(sb, handler, HandlerDecoratorDiscovery.SlotOuter);
 
         // The module code (ADR-0172): startup and every step of the sequence run as the handler's module, so the SQL
@@ -515,6 +533,8 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         // The effective leveled [HandlerTelemetry] resolution (ADR-0066); false skips the stream
         // observability decorator entirely.
         bool EmitObservability,
+        // The stream handler carries [Operation] (ADR-0245); one that does not gets the guard.
+        bool IsOperation,
         EquatableArray<DiagnosticInfo> Diagnostics);
 
     private sealed record Decorator(

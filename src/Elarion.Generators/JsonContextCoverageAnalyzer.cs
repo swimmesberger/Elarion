@@ -62,7 +62,7 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
     /// a module part.</summary>
     public const string ModuleTypeProperty = "ModuleType";
 
-    private const string OperationAttributeMetadataName = "Elarion.Abstractions.OperationAttribute";
+    private const string OperationAttributeMetadataName = OperationDefaults.OperationAttribute;
 
     private const string JsonDerivedTypeMetadataName =
         "System.Text.Json.Serialization.JsonDerivedTypeAttribute";

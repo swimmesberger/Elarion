@@ -18,9 +18,10 @@ using Xunit;
 namespace Elarion.Tests.CalDav;
 
 /// <summary>
-/// A source handler's <c>[RequirePermission]</c> is enforced by the handler pipeline although the handler carries no
-/// <c>[Operation]</c> (spec 0006 FR-011): the module registration wraps every handler of the module in its decorators,
-/// and the CalDAV dispatcher resolves that registration, so the authorization a source declares is the one that runs.
+/// A source handler is an operation on no transport that routes by name (<c>[Operation(Transports =
+/// OperationTransports.None)]</c>, ADR-0245), and its <c>[RequirePermission]</c> is enforced by the handler pipeline
+/// (spec 0006 FR-011): the module registration wraps every handler of the module in its decorators, and the CalDAV
+/// dispatcher resolves that registration, so the authorization a source declares is the one that runs.
 /// </summary>
 public sealed class CalDavSourceAuthorizationTests {
     private const string ModuleSource =
@@ -41,6 +42,7 @@ public sealed class CalDavSourceAuthorizationTests {
                 public static string SourceName => "shifts";
             }
 
+            [Operation(Transports = OperationTransports.None)]
             [RequirePermission("shifts", "read")]
             public sealed class ListMyShiftCalendars : IHandler<MyShiftCalendars, Result<CalDavSourceListing>> {
                 public ValueTask<Result<CalDavSourceListing>> HandleAsync(MyShiftCalendars query, CancellationToken ct) =>
@@ -50,7 +52,7 @@ public sealed class CalDavSourceAuthorizationTests {
         """;
 
     [Fact]
-    public void SourceHandlerWithoutOperationAttribute_IsRegisteredInItsModuleBehindItsAuthorization() {
+    public void Spec0086_ASourceHandler_IsAnOperationOnNoTransport_RegisteredInItsModuleBehindItsAuthorization() {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var compilation = CSharpCompilation.Create(
             "CalDavSourceModule",
@@ -69,8 +71,8 @@ public sealed class CalDavSourceAuthorizationTests {
 
         diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         output.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
-        // Transport exposure is decided by [Operation] and [HttpEndpoint] alone (covered by the generator's own tests);
-        // a source handler carries neither and is reached only through this registration.
+        // Transport exposure is decided by [Operation]'s transports and [HttpEndpoint] (covered by the generator's own
+        // tests); a source handler is on no transport and is reached only through this registration.
         var trees = driver.GetRunResult().GeneratedTrees.ToDictionary(t => Path.GetFileName(t.FilePath), t => t.GetText().ToString());
 
         var registration = trees["Sample_Shifts_ListMyShiftCalendars.g.cs"];
@@ -118,6 +120,7 @@ public sealed class CalDavSourceAuthorizationTests {
         [.. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator).Select(SharedMetadataReferences.FromFile)];
 
     /// <summary>A source that checks nothing itself: only the pipeline's authorization keeps it from a user.</summary>
+    [Operation(Transports = OperationTransports.None)]
     [RequirePermission("shifts", "read")]
     private sealed class UncheckedShiftSource(ICurrentUser user) : IHandler<MyShiftCalendars, Result<CalDavSourceListing>> {
         public ValueTask<Result<CalDavSourceListing>> HandleAsync(MyShiftCalendars request, CancellationToken ct) =>

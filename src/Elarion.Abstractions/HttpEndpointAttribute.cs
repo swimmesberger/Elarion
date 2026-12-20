@@ -30,18 +30,19 @@ public enum HttpVerb {
 /// the request's CQRS marker: <see cref="ICommand"/> maps to <see cref="HttpVerb.Post"/> and <see cref="IQuery"/>
 /// maps to <see cref="HttpVerb.Get"/>. A request that implements neither marker must be given an explicit verb.
 /// This type lives in <c>Elarion.Abstractions</c> and intentionally carries no ASP.NET Core dependency — it is
-/// pure declarative metadata. A handler may carry both this attribute and <see cref="OperationAttribute"/> to be
-/// exposed over both transports.
+/// pure declarative metadata. A route is a way in, so it goes on an operation: the handler carries
+/// <see cref="OperationAttribute"/> beside it (ADR-0245; without it the route is the build error <c>ELAUTH019</c>), and
+/// the route and the transports the operation's <see cref="OperationAttribute.Transports"/> name both serve it.
 /// </remarks>
 /// <example>
 /// <code>
-/// [HttpEndpoint("clients/{id}")]                       // verb inferred from IQuery -> GET
+/// [Operation, HttpEndpoint("clients/{id}")]            // verb inferred from IQuery -> GET
 /// public sealed class GetClient : IHandler&lt;GetClient.Query, Result&lt;GetClient.Response&gt;&gt; {
 ///     public sealed record Query : IQuery { public required Guid Id { get; init; } }
 ///     // ...
 /// }
 ///
-/// [HttpEndpoint(HttpVerb.Delete, "clients/{id}")]      // verb explicit; request needs no marker
+/// [Operation, HttpEndpoint(HttpVerb.Delete, "clients/{id}")]   // verb explicit; request needs no marker
 /// public sealed class DeleteClient : IHandler&lt;DeleteClient.Command, Result&lt;DeleteClient.Response&gt;&gt; { ... }
 /// </code>
 /// </example>

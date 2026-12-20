@@ -17,7 +17,7 @@ namespace Elarion.Generators;
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ServiceSelfRegistrationAnalyzer : DiagnosticAnalyzer {
-    private const string OperationAttributeMetadataName = "Elarion.Abstractions.OperationAttribute";
+    private const string OperationAttributeMetadataName = OperationDefaults.OperationAttribute;
     private const string HandlerInterfaceMetadataName = "Elarion.Abstractions.IHandler`2";
 
     private static readonly DiagnosticDescriptor InjectedServiceNotRegisteredAsSelf = new(

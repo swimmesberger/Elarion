@@ -53,7 +53,10 @@ namespace MyApp.Application.Modules.Clients;
 public static partial class ClientsModule { }
 ```
 
-A handler is the unit of work. One class serves the operation wire, MCP, and (opt-in) REST. New code reads and
+A handler is the unit of work; an **operation** (`[Operation]`) is the only way in. One class serves the operation
+wire, MCP, and (opt-in) REST. A handler without `[Operation]` (a job's, an event consumer, a step the application
+sends itself) has no permission and runs only inside an application call; reached any other way it answers
+`forbidden`, and a route, `[AllowAnonymous]` or a requirement on it fails the build (`ELAUTH019`). New code reads and
 writes on the SQL session (`ISqlSession`, `Elarion.Sql`) with generated `[SqlRecord]` mappers; an application that
 already uses EF Core injects its context instead, and both commit in the same transaction:
 
@@ -199,7 +202,8 @@ public static partial class ClientsModule {
         endpoints.MapGroup("").RequireAuthorization();
 
     // Hand-written minimal-API routes. Keep the lambda thin: resolve the handler, call it,
-    // translate the Result — the logic itself still lives in the handler.
+    // translate the Result — the logic itself still lives in the handler, which carries [Operation]
+    // (Transports = OperationTransports.None keeps it off the operation wire).
     public static void MapEndpoints(IEndpointRouteBuilder endpoints) {
         endpoints.MapPost("clients/{id}/archive", async (
             Guid id,
@@ -463,11 +467,11 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   supported (schema `anyOf`, TypeScript/Zod unions, validation of the active case), but a union with two or more
   object cases needs `[JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]` and a distinguishing
   property per case, or System.Text.Json cannot deserialize it; no `ElarionFile` inside a union.
-- **Authorization is on by default and sits on the handler** (ADR-0141). A handler that declares nothing requires a
+- **Authorization is on by default and sits on the operation** (ADR-0141). An operation that declares nothing requires a
   signed-in caller holding the permission named like its operation (`[Operation("invoices.create")]` requires
   `invoices.create`; a bare `[Operation]` its inferred name), and a permission nobody was granted refuses every caller.
   The host says who holds permissions in one line (`UseAuthorization(grants => grants.GrantAll("admin"))`,
-  `GrantAllToAuthenticated()`, …). Annotate only what differs: `[AllowAnonymous]` opens a handler,
+  `GrantAllToAuthenticated()`, …). Annotate only what differs: `[AllowAnonymous]` opens an operation,
   `[RequireAuthenticated]` is any signed-in caller, and `[RequirePermission("resource", "verb")]`, `[RequireRole]`,
   `[RequirePolicy]`, `[FeatureGate]` replace the default — class-level, enforced identically on every
   transport. There is no `[ElarionAuthorizationDefaults]`. When the permission depends on a request member (one handler serving several record kinds), use
@@ -668,8 +672,9 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   on `IAfterCommit` and never write a queue table or a background service for it. `[JobKey("stack",
   nameof(Command.StackId))]` runs one job per key at a time; `WhenWaiting.Keep`/`Replace`/`Merge` leave one waiting
   job per key. A transactional job's database work takes effect once; a `[NoTransaction]` job runs at least once, so
-  pass `IJobContext.JobId` to the other system as the idempotency key. A job has no user: no `[RequirePermission]`, no
-  `[Idempotent]` on its handler (`ELJOB005`). One piece of work with one handler → job; a fact several modules react
+  pass `IJobContext.JobId` to the other system as the idempotency key. A job has no user and is no operation: no `[RequirePermission]`, no
+  `[Idempotent]`, no `[Operation]` on its handler (`ELJOB005`); a user who should start the work gets an operation that
+  enqueues the job. Send a job's handler in a test with `scope.SendAsApplicationAsync`. One piece of work with one handler → job; a fact several modules react
   to → integration event. In tests: `host.Jobs.EnqueuedAsync<TCommand>()` and
   `host.Jobs.RunDueAsync()`, with `Elarion:Jobs:RunWorker` off.
 - **Work on a clock is a schedule or a node timer, never `[ScheduledJob]`** (removed; a use fails the build). Work
@@ -688,7 +693,8 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
 - **Frontend calls the generated client.** `rpc-schema.json` (exported at build by `Elarion.AspNetCore.SchemaGeneration`
   with `<ElarionGenerateSchema>true</ElarionGenerateSchema>`; in code `OperationSchemaExporter` from `Elarion.Schema`) →
   `npx elarion-client-generator` (`@swimmesberger/elarion-client-generator`) → typed client with Zod validation. Don't
-  hand-write fetch wrappers for operations, nor for `[HttpEndpoint]` handlers without `[Operation]` (file downloads):
+  hand-write fetch wrappers for operations, nor for `[HttpEndpoint]` operations off the operation wire
+  (`[Operation(Transports = OperationTransports.None)]`, file downloads):
   the same run writes `http-client.ts` for them (`createHttpApi()`, ADR-0219). The old names (`JsonRpcSchemaExporter`, `ElarionJsonRpcGenerateSchema`,
   `@swimmesberger/elarion-jsonrpc-client-generator`) are gone (ADR-0169).
 - **The operation wire is plain HTTP, not JSON-RPC** (ADR-0161). Each operation (`OperationTransports.Rpc`) has its own

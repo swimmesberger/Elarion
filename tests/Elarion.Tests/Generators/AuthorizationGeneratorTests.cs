@@ -30,6 +30,7 @@ public sealed class AuthorizationGeneratorTests {
                                   public sealed record DoThingCommand(int Id) : ICommand;
                                   public sealed record DoThingResponse(string Name);
 
+                                  [Operation]
                                   [RequirePermission("tenants", "write")]
                                   public sealed class GuardedHandler : IHandler<DoThingCommand, Result<DoThingResponse>> {
                                       public ValueTask<Result<DoThingResponse>> HandleAsync(DoThingCommand request, CancellationToken ct) =>
@@ -59,8 +60,8 @@ public sealed class AuthorizationGeneratorTests {
 
     [Fact]
     public void RequiresTheOperationsOwnPermission_WhenTheHandlerDeclaresNone() {
-        // ADR-0141: every handler is authorized; one that declares nothing requires an authenticated caller holding
-        // the permission named like its operation — here inferred, "{module}.{operation}".
+        // ADR-0141, ADR-0245: every operation is authorized; one that declares nothing requires an authenticated caller
+        // holding the permission named like the operation — here inferred, "{module}.{operation}".
         const string source = Preamble +
                               """
 
@@ -71,6 +72,7 @@ public sealed class AuthorizationGeneratorTests {
                                   public sealed record ReadThingQuery(int Id) : IQuery;
                                   public sealed record ReadThingResponse(string Name);
 
+                                  [Operation]
                                   public sealed class ReadThingHandler : IHandler<ReadThingQuery, Result<ReadThingResponse>> {
                                       public ValueTask<Result<ReadThingResponse>> HandleAsync(ReadThingQuery request, CancellationToken ct) =>
                                           ValueTask.FromResult(Result<ReadThingResponse>.Success(new ReadThingResponse("x")));
@@ -139,7 +141,7 @@ public sealed class AuthorizationGeneratorTests {
         diagnostics.Should().NotContain(d => d.Severity >= DiagnosticSeverity.Warning);
         generated.Should().Contain("global::Elarion.Abstractions.IHandler<global::Sample.App.GetQuoteQuery, global::Elarion.Abstractions.Result<int>>")
             .And.Contain("operationPermission: \"quotes.get\"")
-            .And.NotContain("ApplicationOnlyDecorator");
+            .And.NotContain("ApplicationCallGuardDecorator");
         AssertCompiles(source, generated);
     }
 
@@ -158,12 +160,14 @@ public sealed class AuthorizationGeneratorTests {
                                   public sealed record EditThingCommand(int Id) : ICommand;
                                   public sealed record ShowProfileQuery : IQuery;
 
+                                  [Operation]
                                   [RequireResource(typeof(Thing), Id = nameof(EditThingCommand.Id))]
                                   public sealed class EditThingHandler : IHandler<EditThingCommand, Result<int>> {
                                       public ValueTask<Result<int>> HandleAsync(EditThingCommand request, CancellationToken ct) =>
                                           ValueTask.FromResult(Result<int>.Success(1));
                                   }
 
+                                  [Operation]
                                   [RequireAuthenticated]
                                   public sealed class ShowProfileHandler : IHandler<ShowProfileQuery, Result<int>> {
                                       public ValueTask<Result<int>> HandleAsync(ShowProfileQuery request, CancellationToken ct) =>
@@ -192,6 +196,7 @@ public sealed class AuthorizationGeneratorTests {
 
                                   public sealed record PublicQuery(int Id) : IQuery;
 
+                                  [Operation]
                                   [AllowAnonymous]
                                   public sealed class PublicHandler : IHandler<PublicQuery, Result<int>> {
                                       public ValueTask<Result<int>> HandleAsync(PublicQuery request, CancellationToken ct) =>
@@ -211,7 +216,8 @@ public sealed class AuthorizationGeneratorTests {
 
     [Fact]
     public void AHandlerThatCannotRefuseACall_TakesNoRequirement() {
-        // A response that is not a Result is dispatched by no transport, so only application code reaches it.
+        // A response that is not a Result is dispatched by no transport, so only application code reaches it: it is no
+        // operation, and its guard throws outside an application call (spec 0086, FR-016).
         const string source = Preamble +
                               """
 
@@ -229,7 +235,8 @@ public sealed class AuthorizationGeneratorTests {
 
         var (result, diagnostics) = Run(source);
 
-        GetGenerated(result, "Sample_App_PlainHandler.g.cs").Should().NotContain("AuthorizationDecorator");
+        GetGenerated(result, "Sample_App_PlainHandler.g.cs").Should().NotContain("AuthorizationDecorator")
+            .And.Contain("global::Elarion.Pipeline.ApplicationCallThrowingGuardDecorator<global::Sample.App.PlainQuery, int>");
         diagnostics.Should().NotContain(d => d.Id == "ELAUTH001");
     }
 
@@ -271,6 +278,7 @@ public sealed class AuthorizationGeneratorTests {
                                   public sealed record PlainResponse(string Name);
 
                                   // Bare (non-Result) response: authorization cannot short-circuit -> ELAUTH001.
+                                  [Operation]
                                   [RequirePermission("x", "read")]
                                   public sealed class PlainHandler : IHandler<PlainQuery, PlainResponse> {
                                       public ValueTask<PlainResponse> HandleAsync(PlainQuery request, CancellationToken ct) =>
@@ -304,6 +312,7 @@ public sealed class AuthorizationGeneratorTests {
                                       public abstract ValueTask<Result<DoThingResponse>> HandleAsync(DoThingCommand request, CancellationToken ct);
                                   }
 
+                                  [Operation]
                                   public sealed class DerivedHandler : GuardedBase {
                                       public override ValueTask<Result<DoThingResponse>> HandleAsync(DoThingCommand request, CancellationToken ct) =>
                                           ValueTask.FromResult(Result<DoThingResponse>.Success(new DoThingResponse("x")));
@@ -337,6 +346,7 @@ public sealed class AuthorizationGeneratorTests {
                                       public abstract ValueTask<Result<DoThingResponse>> HandleAsync(DoThingCommand request, CancellationToken ct);
                                   }
 
+                                  [Operation]
                                   [AllowAnonymous]
                                   public sealed class OpenDerivedHandler : GuardedBase {
                                       public override ValueTask<Result<DoThingResponse>> HandleAsync(DoThingCommand request, CancellationToken ct) =>
@@ -350,9 +360,10 @@ public sealed class AuthorizationGeneratorTests {
     }
 
     [Fact]
-    public void AnEventConsumerTakesNoRequirement_AndRunsAsAnApplicationCall() {
-        // An event consumer acts on behalf of the application (ADR-0141): its delivery scope has no caller, so the
-        // implicit requirement would fail every delivery. The handlers it calls in process skip theirs too.
+    public void Spec0086_FR020_AnEventConsumer_IsNoOperation_TakesNoRequirement_AndIsRefusedOutsideADelivery() {
+        // An event consumer acts on behalf of the application (ADR-0141): its delivery begins the application call
+        // (spec 0086, FR-019), so its own pipeline no longer marks one; reached by its type from outside a delivery,
+        // its guard refuses it.
         const string source =
             """
             using System;
@@ -379,14 +390,14 @@ public sealed class AuthorizationGeneratorTests {
 
         var (result, _) = Run(source);
         var consumer = GetGenerated(result, "Sample_App_OrderPlacedConsumer.g.cs");
-        consumer.Should().NotContain("AuthorizationDecorator");
-        consumer.Should().Contain("global::Elarion.Pipeline.ApplicationCallDecorator<");
+        consumer.Should().NotContain("AuthorizationDecorator").And.NotContain("ApplicationCallDecorator<");
+        consumer.Should().Contain("global::Elarion.Pipeline.ApplicationCallGuardDecorator<");
     }
 
     [Fact]
-    public void AnExplicitRequirementStillAttachesToAnEventConsumer() {
-        // An EXPLICIT [Require*] on an event consumer is a deliberate app choice and must still attach, even though
-        // the implicit requirement does not.
+    public void Spec0086_FR013_ARequirementOnAnEventConsumer_IsReported() {
+        // A requirement says who may call an operation; an event consumer is no operation, so the delivery, which has no
+        // caller, would have refused every event.
         const string source =
             """
             using System;
@@ -412,12 +423,13 @@ public sealed class AuthorizationGeneratorTests {
             }
             """;
 
-        var (result, _) = Run(source);
-        GetGenerated(result, "Sample_App_OrderPlacedConsumer.g.cs").Should().Contain("AuthorizationDecorator");
+        var (_, diagnostics) = Run(source);
+
+        diagnostics.Should().ContainSingle(d => d.Severity == DiagnosticSeverity.Error).Which.Id.Should().Be("ELAUTH019");
     }
 
     [Fact]
-    public void AnApplicationOnlyHandler_TakesNoPermission_AndIsRefusedOutsideAnApplicationCall() {
+    public void Spec0086_FR001_FR014_AHandlerWithoutOperation_TakesNoPermission_AndIsRefusedOutsideAnApplicationCall() {
         const string source = Preamble +
                               """
 
@@ -427,7 +439,6 @@ public sealed class AuthorizationGeneratorTests {
 
                                   public sealed record WritePageCommand(int Page) : ICommand;
 
-                                  [ApplicationOnly]
                                   public sealed class WritePageHandler : IHandler<WritePageCommand, Result<int>> {
                                       public ValueTask<Result<int>> HandleAsync(WritePageCommand request, CancellationToken ct) =>
                                           ValueTask.FromResult(Result<int>.Success(1));
@@ -438,109 +449,177 @@ public sealed class AuthorizationGeneratorTests {
         var (result, diagnostics) = Run(source);
         var generated = GetGenerated(result, "Sample_App_WritePageHandler.g.cs");
 
-        diagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
-        generated.Should().Contain("global::Elarion.Pipeline.ApplicationOnlyDecorator<global::Sample.App.WritePageCommand, ");
+        diagnostics.Should().NotContain(d => d.Severity >= DiagnosticSeverity.Warning);
+        generated.Should().Contain(
+            "global::Elarion.Pipeline.ApplicationCallGuardDecorator<global::Sample.App.WritePageCommand, ");
         generated.Should().NotContain("AuthorizationDecorator").And.NotContain("operationPermission")
-            .And.NotContain("IOperationGate").And.NotContain("ApplicationCallDecorator");
+            .And.NotContain("IOperationGate").And.NotContain("ApplicationCallDecorator<");
         AssertCompiles(source, generated);
     }
 
-    [Theory]
-    [InlineData("[Operation]", "ELAUTH017", "[Operation] offers it to callers outside the application")]
-    [InlineData("[Operation(Transports = OperationTransports.Connection)]", "ELAUTH017", "[Operation] offers it")]
-    [InlineData("[HttpEndpoint(\"pages\")]", "ELAUTH017", "[HttpEndpoint] offers it")]
-    [InlineData("[RequirePermission(\"pages\", \"write\")]", "ELAUTH018", "it declares [RequirePermission]")]
-    [InlineData("[RequireAuthenticated]", "ELAUTH018", "it declares [RequireAuthenticated]")]
-    [InlineData("[AllowAnonymous]", "ELAUTH018", "it is [AllowAnonymous]")]
-    public void AnApplicationOnlyHandler_OfferedToCallers_OrDeclaringWhoMayCallIt_IsReported(
-        string attribute, string id, string reason) {
-        var source = Preamble +
-                     $$"""
-
-                       namespace Sample.App {
-                           [AppModule("App")]
-                           public static class AppModule { }
-
-                           public sealed record WritePageCommand(int Page) : ICommand;
-
-                           [ApplicationOnly]
-                           {{attribute}}
-                           public sealed class WritePageHandler : IHandler<WritePageCommand, Result<int>> {
-                               public ValueTask<Result<int>> HandleAsync(WritePageCommand request, CancellationToken ct) =>
-                                   ValueTask.FromResult(Result<int>.Success(1));
-                           }
-                       }
-                       """;
-
-        var (_, diagnostics) = Run(source);
-
-        var diagnostic = diagnostics.Should().ContainSingle(d => d.Severity == DiagnosticSeverity.Error).Which;
-        diagnostic.Id.Should().Be(id);
-        diagnostic.GetMessage().Should().Contain("is application-only ([ApplicationOnly])").And.Contain(reason);
-    }
-
-    [Theory]
-    [InlineData(
-        "public sealed record Changed(int Id) : Elarion.Abstractions.Messaging.IDomainEvent;",
-        "IHandler<Changed> { public ValueTask<Result> HandleAsync(Changed request, CancellationToken ct) => ValueTask.FromResult(Result.Success()); }",
-        "it consumes an event")]
-    [InlineData(
-        "public sealed record PlainQuery(int Id) : IQuery;",
-        "IHandler<PlainQuery, int> { public ValueTask<int> HandleAsync(PlainQuery request, CancellationToken ct) => ValueTask.FromResult(1); }",
-        "its response 'int' cannot carry the refusal")]
-    public void AnApplicationOnlyEventConsumer_OrHandlerThatCannotRefuse_IsReported(
-        string request, string handler, string reason) {
-        var source = Preamble +
-                     $$"""
-
-                       namespace Sample.App {
-                           [AppModule("App")]
-                           public static class AppModule { }
-
-                           {{request}}
-
-                           [ApplicationOnly]
-                           public sealed class SubjectHandler : {{handler}}
-                       }
-                       """;
-
-        var (_, diagnostics) = Run(source);
-
-        diagnostics.Should().ContainSingle(d => d.Id == "ELAUTH018").Which.GetMessage().Should().Contain(reason);
-    }
-
     [Fact]
-    public void AnApplicationOnlyStreamHandler_IsReported() {
+    public void Spec0086_FR012_ARequireResourceOnAHandlerWithoutOperation_Builds_WithoutAPermission_InsideTheGuard() {
         const string source = Preamble +
                               """
 
                               namespace Sample.App {
-                                  using System.Collections.Generic;
-
                                   [AppModule("App")]
                                   public static class AppModule { }
 
-                                  public sealed record TailQuery(int Id) : IQuery;
+                                  public sealed record Thing;
+                                  public sealed record EditThingCommand(int Id) : ICommand;
 
-                                  [ApplicationOnly]
-                                  public sealed class TailHandler : IStreamHandler<TailQuery, int> {
-                                      public ValueTask<Result<IAsyncEnumerable<int>>> HandleAsync(TailQuery request, CancellationToken ct) =>
-                                          throw new NotSupportedException();
+                                  [RequireResource(typeof(Thing), Id = nameof(EditThingCommand.Id))]
+                                  public sealed class EditThingHandler : IHandler<EditThingCommand, Result<int>> {
+                                      public ValueTask<Result<int>> HandleAsync(EditThingCommand request, CancellationToken ct) =>
+                                          ValueTask.FromResult(Result<int>.Success(1));
                                   }
                               }
                               """;
 
+        var (result, diagnostics) = Run(source);
+        var generated = GetGenerated(result, "Sample_App_EditThingHandler.g.cs");
+
+        diagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
+        generated.Should().Contain("global::Elarion.Pipeline.AuthorizationDecorator<")
+            .And.Contain("global::Elarion.Pipeline.ApplicationCallGuardDecorator<")
+            .And.NotContain("operationPermission");
+        // The guard sits outside the resource check: a call from outside the application is refused before it.
+        generated.IndexOf("ApplicationCallGuardDecorator<", StringComparison.Ordinal)
+            .Should().BeGreaterThan(generated.IndexOf("AuthorizationDecorator<", StringComparison.Ordinal));
+        AssertCompiles(source, generated);
+    }
+
+    public static TheoryData<string, string> CallerStatements => new() {
+        { "[HttpEndpoint(\"pages\")]", "[HttpEndpoint]" },
+        { "[McpTool]", "[McpTool]" },
+        { "[RequirePermission(\"pages\", \"write\")]", "[RequirePermission]" },
+        { "[RequirePermissionFor(nameof(WritePageCommand.Kind), \"write\")]", "[RequirePermissionFor]" },
+        { "[RequireRole(\"admin\")]", "[RequireRole]" },
+        { "[RequireClaim(\"scope\", \"pages\")]", "[RequireClaim]" },
+        { "[RequirePolicy(\"pages\")]", "[RequirePolicy]" },
+        { "[RequireAuthenticated]", "[RequireAuthenticated]" },
+        { "[AllowAnonymous]", "[AllowAnonymous]" }
+    };
+
+    [Theory]
+    [MemberData(nameof(CallerStatements))]
+    public void Spec0086_FR009_FR010_AStatementAboutCallers_OnAHandlerWithoutOperation_IsReported(
+        string attribute, string name) {
+        var diagnostic = CallerStatementDiagnostic($$"""
+                                                    {{attribute}}
+                                                    public sealed class WritePageHandler : IHandler<WritePageCommand, Result<int>> {
+                                                        public ValueTask<Result<int>> HandleAsync(WritePageCommand request, CancellationToken ct) =>
+                                                            ValueTask.FromResult(Result<int>.Success(1));
+                                                    }
+                                                    """);
+
+        diagnostic.GetMessage().Should().Contain("WritePageHandler").And.Contain($"carries {name}")
+            .And.Contain("add [Operation]").And.Contain($"remove {name}");
+    }
+
+    [Theory]
+    [MemberData(nameof(CallerStatements))]
+    public void Spec0086_FR009_FR010_AStatementAboutCallers_InheritedByAHandlerWithoutOperation_IsReported(
+        string attribute, string name) {
+        var diagnostic = CallerStatementDiagnostic($$"""
+                                                    {{attribute}}
+                                                    public abstract class PageHandlerBase : IHandler<WritePageCommand, Result<int>> {
+                                                        public abstract ValueTask<Result<int>> HandleAsync(WritePageCommand request, CancellationToken ct);
+                                                    }
+
+                                                    public sealed class WritePageHandler : PageHandlerBase {
+                                                        public override ValueTask<Result<int>> HandleAsync(WritePageCommand request, CancellationToken ct) =>
+                                                            ValueTask.FromResult(Result<int>.Success(1));
+                                                    }
+                                                    """);
+
+        diagnostic.GetMessage().Should().Contain("WritePageHandler").And.Contain($"carries {name}");
+    }
+
+    [Theory]
+    [MemberData(nameof(CallerStatements))]
+    public void Spec0086_FR009_AStatementAboutCallers_OnAnOperation_IsNotReported(string attribute, string name) {
+        var source = CallerStatementSource($$"""
+                                            [Operation]
+                                            {{attribute}}
+                                            public sealed class WritePageHandler : IHandler<WritePageCommand, Result<int>> {
+                                                public ValueTask<Result<int>> HandleAsync(WritePageCommand request, CancellationToken ct) =>
+                                                    ValueTask.FromResult(Result<int>.Success(1));
+                                            }
+                                            """);
+
+        var (_, diagnostics) = Run(source);
+
+        diagnostics.Should().NotContain(d => d.Id == "ELAUTH019", name);
+    }
+
+    [Fact]
+    public void Spec0086_FR009_FR014_AStreamHandlerWithoutOperation_IsGuarded_AndAStatementAboutItsCallersIsReported() {
+        const string bare = Preamble +
+                            """
+
+                            namespace Sample.App {
+                                using System.Collections.Generic;
+
+                                [AppModule("App")]
+                                public static class AppModule { }
+
+                                public sealed record TailQuery(int Id) : IQuery;
+
+                                public sealed class TailHandler : IStreamHandler<TailQuery, int> {
+                                    public ValueTask<Result<IAsyncEnumerable<int>>> HandleAsync(TailQuery request, CancellationToken ct) =>
+                                        throw new NotSupportedException();
+                                }
+
+                                [RequireAuthenticated]
+                                public sealed class FollowHandler : IStreamHandler<FollowQuery, int> {
+                                    public ValueTask<Result<IAsyncEnumerable<int>>> HandleAsync(FollowQuery request, CancellationToken ct) =>
+                                        throw new NotSupportedException();
+                                }
+
+                                public sealed record FollowQuery(int Id) : IQuery;
+                            }
+                            """;
+
         var ct = TestContext.Current.CancellationToken;
         var compilation = CSharpCompilation.Create(
             "AuthorizationGeneratorStreams",
-            [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Preview), cancellationToken: ct)],
+            [CSharpSyntaxTree.ParseText(bare, new CSharpParseOptions(LanguageVersion.Preview), cancellationToken: ct)],
             CreateMetadataReferences(),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        var diagnostics = CSharpGeneratorDriver.Create(new StreamHandlerRegistrationGenerator())
-            .RunGenerators(compilation, ct).GetRunResult().Diagnostics;
+        var run = CSharpGeneratorDriver.Create(new StreamHandlerRegistrationGenerator())
+            .RunGenerators(compilation, ct).GetRunResult();
 
-        diagnostics.Should().ContainSingle(d => d.Id == "ELAUTH018").Which.GetMessage().Should()
-            .Contain("it is a stream handler");
+        run.Diagnostics.Should().ContainSingle(d => d.Id == "ELAUTH019").Which.GetMessage().Should()
+            .Contain("FollowHandler").And.Contain("[RequireAuthenticated]");
+        var tail = GetGenerated(run, "Sample_App_TailHandler.stream.g.cs");
+        tail.Should().Contain("global::Elarion.Pipeline.StreamApplicationCallGuardDecorator<")
+            .And.NotContain("StreamAuthorizationDecorator").And.NotContain("operationPermission");
+    }
+
+    private static Diagnostic CallerStatementDiagnostic(string handler) {
+        var (_, diagnostics) = Run(CallerStatementSource(handler));
+        var diagnostic = diagnostics.Should().ContainSingle(d => d.Severity == DiagnosticSeverity.Error).Which;
+        diagnostic.Id.Should().Be("ELAUTH019");
+        return diagnostic;
+    }
+
+    private static string CallerStatementSource(string handler) {
+        return Preamble +
+               $$"""
+
+                 namespace Sample.App {
+                     [AppModule("App")]
+                     public static class AppModule { }
+
+                     public enum PageKind { [PermissionResource("pages")] Draft }
+
+                     public sealed record WritePageCommand(int Page, PageKind Kind) : ICommand;
+
+                     {{handler}}
+                 }
+                 """;
     }
 
     [Fact]
@@ -555,6 +634,7 @@ public sealed class AuthorizationGeneratorTests {
                                   public sealed record DoThingCommand(int Id) : ICommand;
                                   public sealed record DoThingResponse(string Name);
 
+                                  [Operation]
                                   [RequirePermission("tenants", "write")]
                                   public sealed class GuardedHandler : IHandler<DoThingCommand, Result<DoThingResponse>> {
                                       public ValueTask<Result<DoThingResponse>> HandleAsync(DoThingCommand request, CancellationToken ct) =>

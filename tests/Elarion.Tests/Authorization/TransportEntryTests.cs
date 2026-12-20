@@ -169,8 +169,9 @@ public sealed class TransportEntryTests {
                 ApplicationCall.IsActive.Should().BeTrue("the enumerating code is the application between steps");
             }
 
-            // A stream operation opens no application call of its own (yet), so each of its steps serves the caller.
-            steps.Should().Equal(false, false, false);
+            // The stream invoker leaves the enumerating code's application call for every step, so the caller is checked;
+            // the admitted stream operation then runs each step as an application call of its own (FR-018).
+            steps.Should().Equal(true, true, true);
             ApplicationCall.IsActive.Should().BeTrue();
         }
     }

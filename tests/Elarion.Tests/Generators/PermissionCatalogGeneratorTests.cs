@@ -111,6 +111,7 @@ public sealed class PermissionCatalogGeneratorTests {
                               }
 
                               namespace Sample.Outside {
+                                  [Operation]
                                   [RequirePermission("orphan", "read")]
                                   public sealed class OrphanHandler { }
                               }
@@ -216,6 +217,7 @@ public sealed class PermissionCatalogGeneratorTests {
                                                public sealed record PingQuery : IQuery;
                                                public sealed record ArchiveCommand : ICommand;
 
+                                               [Operation]
                                                public sealed class ListInvoices : IHandler<ListInvoicesQuery, Result<int>> {
                                                    public ValueTask<Result<int>> HandleAsync(ListInvoicesQuery request, CancellationToken ct) => default;
                                                }
@@ -229,24 +231,31 @@ public sealed class PermissionCatalogGeneratorTests {
                                                    public ValueTask<Result<int, CreditRefused>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) => default;
                                                }
 
+                                               [Operation]
                                                [AllowAnonymous]
                                                public sealed class Ping : IHandler<PingQuery, Result<int>> {
                                                    public ValueTask<Result<int>> HandleAsync(PingQuery request, CancellationToken ct) => default;
                                                }
 
+                                               [Operation]
                                                [RequirePermission("archive", "run")]
                                                public sealed class Archive : IHandler<ArchiveCommand, Result<int>> {
                                                    public ValueTask<Result<int>> HandleAsync(ArchiveCommand request, CancellationToken ct) => default;
                                                }
 
-                                               // Application-only: no caller outside the application runs them, so they
-                                               // have no permission and are in no catalog.
+                                               // No operations: no caller outside the application runs them, so they
+                                               // have no permission and are in no catalog (ADR-0245).
                                                public sealed record WritePageCommand : ICommand;
                                                public sealed record SendMailCommand : ICommand;
+                                               public sealed record TailPagesQuery : IQuery;
 
-                                               [ApplicationOnly]
                                                public sealed class WritePage : IHandler<WritePageCommand, Result<int>> {
                                                    public ValueTask<Result<int>> HandleAsync(WritePageCommand request, CancellationToken ct) => default;
+                                               }
+
+                                               public sealed class TailPages : IStreamHandler<TailPagesQuery, int> {
+                                                   public ValueTask<Result<System.Collections.Generic.IAsyncEnumerable<int>>> HandleAsync(
+                                                       TailPagesQuery request, CancellationToken ct) => default;
                                                }
 
                                                [Elarion.Abstractions.Jobs.Job("invoicing.sendMail")]
@@ -258,8 +267,8 @@ public sealed class PermissionCatalogGeneratorTests {
 
     [Fact]
     public void TheOperationsOwnPermissionsJoinTheCatalog() {
-        // ADR-0141: a handler that declares no requirement requires the permission named like its operation, so the
-        // catalog lists it; an anonymous one requires none.
+        // ADR-0141: an operation that declares no requirement requires the permission named like it, so the catalog
+        // lists it; an anonymous one requires none.
         var result = Generate(OperationSource);
         var permissions = GetGenerated(result, "ElarionPermissions.g.cs");
 
@@ -272,14 +281,15 @@ public sealed class PermissionCatalogGeneratorTests {
     }
 
     [Fact]
-    public void AnApplicationOnlyHandler_HasNoPermission_InTheCatalog() {
-        // [ApplicationOnly] and a [Job]'s handler run only when the application sends them, so no caller is ever checked
-        // against a permission of theirs, and an administrator is shown none.
+    public void Spec0086_FR001_FR002_AHandlerWithoutOperation_HasNoPermission_InTheCatalog() {
+        // A handler without [Operation], a stream handler without one and a [Job]'s handler run only when the application
+        // sends them, so no caller is ever checked against a permission of theirs, and an administrator is shown none.
         var result = Generate(OperationSource);
 
-        GetGenerated(result, "ElarionPermissions.g.cs").Should().NotContain("writePage").And.NotContain("sendMail");
+        GetGenerated(result, "ElarionPermissions.g.cs").Should().NotContain("writePage").And.NotContain("sendMail")
+            .And.NotContain("tailPages");
         GetGenerated(result, "InvoicingPermissionCatalogExtensions.g.cs").Should().NotContain("writePage")
-            .And.NotContain("sendMail");
+            .And.NotContain("sendMail").And.NotContain("tailPages");
     }
 
     [Fact]

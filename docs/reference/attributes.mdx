@@ -188,8 +188,10 @@ See [Decorator pipelines](/docs/concepts/decorator-pipelines).
 
 ### `[Operation]`
 
-- **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** marks a handler as a named operation on the transport-neutral request/reply bus (the handler implements `IHandler<TRequest, TResponse>`, or `IStreamHandler<TRequest, TItem>` for a stream operation the host maps). The operation name is declared once and shared by every transport that routes by name; `Transports` says which of them may carry it: the operation wire, MCP, connections, agents, any combination, or none. Each is a thin adapter over the one bus, so a handler is "define once, choose surfaces via the `Transports` flag". A route is a separate opt-in via `[HttpEndpoint]`, and gRPC, a connection adapter, a custom transport and an endpoint of the host reach an operation by its type, whatever its `Transports`.
+- **Package:** `Elarion.Abstractions` · **Applies to:** class (single, not inherited)
+- **Triggers:** makes a handler an operation, the only way in: a handler without it has no permission and runs only
+  inside an application call ([handlers that are no operation](/docs/concepts/authorization#handlers-that-are-no-operation)).
+  It marks a handler as a named operation on the transport-neutral request/reply bus (the handler implements `IHandler<TRequest, TResponse>`, or `IStreamHandler<TRequest, TItem>` for a stream operation the host maps). The operation name is declared once and shared by every transport that routes by name; `Transports` says which of them may carry it: the operation wire, MCP, connections, agents, any combination, or none. Each is a thin adapter over the one bus, so a handler is "define once, choose surfaces via the `Transports` flag". A route is a separate opt-in via `[HttpEndpoint]`, and gRPC, a connection adapter, a custom transport and an endpoint of the host reach an operation by its type, whatever its `Transports`.
 
 The operation name is **optional**: `[Operation]` alone is valid. When omitted, the name is inferred by convention as `{module}.{operation}`, where `operation` is the handler type name minus a `Handler`/`Command`/`Query`/`Request` suffix, camelCased (e.g. module `Clients` + `CreateClient` → `clients.createClient`). Supply an explicit name for stable public/wire contracts: on the operation wire the name is the URL (`POST /rpc/clients.create`). Two modules that declare one name are the build error [`ELMOD019`](/docs/reference/diagnostics#elmod--module-boundaries).
 
@@ -201,6 +203,10 @@ The operation name is **optional**: `[Operation]` alone is valid. When omitted, 
 **`OperationTransports`:** `None` (= 0, no transport that routes by name: the operation keeps its name, permission and audit action and is reached by its type, or by its route when it has `[HttpEndpoint]`), `Rpc` (= 1, the [operation wire](/docs/capabilities/transports/operations); a query is served under `QUERY` as well as `POST`), `Mcp` (= 2), `Connection` (= 4, bidirectional connection dispatch), `Agent` (= 8, [agents](/docs/capabilities/agents)), `All` (= `Rpc \| Mcp \| Connection \| Agent`).
 
 **A transport carries what it can.** An operation that answers `ElarionStreamedFile`, and a stream operation, are carried by none of these transports, whatever the default says: the first by its route, the second by the host's mapping. They need no `Transports`; `OperationTransports.None` on them is allowed, and any other flag is the build error [`ELRPC005`](/docs/reference/diagnostics#elrpc--operation-generation).
+
+An operation answers a `Result` (`IHandler<TRequest, Result<TResponse>>`, the `IHandler<T>` sugar, or a stream handler),
+so it can refuse a caller; any other response is the build error [`ELRPC002`](/docs/reference/diagnostics#elrpc--operation-generation).
+The attribute is read on the class that declares it: a derived handler that should be an operation carries its own.
 
 See [Operation wire](/docs/capabilities/transports/operations) and [MCP](/docs/capabilities/transports/mcp).
 
@@ -318,7 +324,7 @@ No parameters.
 ### `[McpTool]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** optional MCP tool-name customization for a handler already on the MCP surface (its `[Operation]` `Transports` includes `Mcp`). Purely additive — carries no enable/disable flag. Tool/parameter descriptions come from `System.ComponentModel.DescriptionAttribute`, not this attribute.
+- **Triggers:** optional MCP tool-name customization for an operation MCP carries (its `[Operation]` `Transports` includes `Mcp`). On an operation MCP does not carry it is the warning `ELMCP003`; on a handler without `[Operation]` the error `ELAUTH019`. Purely additive — carries no enable/disable flag. Tool/parameter descriptions come from `System.ComponentModel.DescriptionAttribute`, not this attribute.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -357,7 +363,7 @@ See [HTTP APIs](/docs/capabilities/transports/http-endpoints#http-apis).
 ### `[HttpEndpoint]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** marks a handler as an HTTP/REST endpoint; `AppModuleDiscoveryGenerator` emits the matching `MapGet`/`MapPost`/… registration as an AOT-safe `RequestDelegate` with generator-owned binding (ADR-0071). The handler must implement `IHandler<TRequest, Result<TResponse>>`. With no explicit verb the verb is inferred from the request's CQRS marker (`ICommand` → POST, `IQuery` → GET); a request with neither marker requires an explicit verb (else `ELHTTP004`). Carries no ASP.NET Core dependency; a handler may carry both this and `[Operation]`.
+- **Triggers:** marks a handler as an HTTP/REST endpoint; `AppModuleDiscoveryGenerator` emits the matching `MapGet`/`MapPost`/… registration as an AOT-safe `RequestDelegate` with generator-owned binding (ADR-0071). The handler must implement `IHandler<TRequest, Result<TResponse>>`. With no explicit verb the verb is inferred from the request's CQRS marker (`ICommand` → POST, `IQuery` → GET); a request with neither marker requires an explicit verb (else `ELHTTP004`). Carries no ASP.NET Core dependency. The handler needs `[Operation]` beside it, else `ELAUTH019`: `[Operation(Transports = OperationTransports.None)]` keeps it off the operation wire, any other `Transports` puts it there too.
 
 The attribute has two constructors:
 
@@ -376,14 +382,14 @@ Read-only properties:
 
 **`HttpVerb`:** `Get`, `Post`, `Put`, `Patch`, `Delete`.
 
-A handler with this attribute and no `[Operation]` is in the exported schema's `endpoints` block, so the generated
-TypeScript client covers it
-([HTTP endpoints that are not operations](/docs/capabilities/transports/typescript-client#http-endpoints-that-are-not-operations)).
+An operation carried by its route alone (on no transport that routes by name) is in the exported schema's `endpoints`
+block, so the generated TypeScript client covers it
+([HTTP endpoints off the operation wire](/docs/capabilities/transports/typescript-client#http-endpoints-off-the-operation-wire)).
 
 A handler responding with `Result<ElarionFile>` (the in-memory small-file payload — content bytes +
 content type + file name, in `Elarion.Abstractions`) is mapped as a **file download** instead of JSON; the
-same handler may also carry `[Operation]`, where the payload rides the canonical base64 envelope on
-the operation wire and MCP (and the generated TypeScript client maps it to a native `File`). Large files use the
+payload rides the canonical base64 envelope on the operation wire and MCP where the operation's `Transports` include
+them (and the generated TypeScript client maps it to a native `File`). Large files use the
 staged-blob tier instead (ADR-0039). See
 [Files](/docs/capabilities/transports/http-endpoints#files-downloads-and-uploads) and
 [File payloads](/docs/capabilities/transports/operations#file-payloads).
@@ -410,9 +416,9 @@ work or an integration event.
 
 - **Package:** `Elarion.Abstractions` (Jobs) · **Applies to:** class (single, not inherited)
 - **Triggers:** makes the command of this handler a durable job: `IJobs.EnqueueAsync` stores the command in the
-  caller's unit of work, and a worker of any node runs it later through the handler's whole pipeline. The handler
-  needs neither `[Operation]` nor a route, and may have neither: it is application-only, like
-  [`[ApplicationOnly]`](#applicationonly) (`ELAUTH017`). Running the job needs the package `Elarion.Jobs` and a SQL
+  caller's unit of work, and a worker of any node runs it later through the handler's whole pipeline. The handler is
+  no operation ([no way in](/docs/concepts/authorization#handlers-that-are-no-operation)): `[Operation]` on it is
+  `ELJOB005`, a route or `[AllowAnonymous]` is `ELAUTH019`. Running the job needs the package `Elarion.Jobs` and a SQL
   database in the host.
 
 | Parameter | Type | Default | Meaning |
@@ -922,7 +928,7 @@ No parameters.
 
 ## Authorization
 
-Handler requirements are class attributes the handler-registration generator reads to auto-attach the `AuthorizationDecorator` (the outermost functional gate, just inside the observability decorator's handler span). Different attribute *kinds* AND together; multiple of one kind AND; OR lives inside a single `[RequireClaim]`. All are transport-neutral (identical on the operation wire, MCP, and HTTP) and evaluate against `ICurrentUser` — an unauthenticated caller yields `AppError.Unauthorized` (401), authenticated-but-denied yields `AppError.Forbidden` (403). The gated handler's response must be able to represent failure (`Result<T>`/`Result`) or `ELAUTH001` is reported.
+Operation requirements are class attributes the handler-registration generator reads to auto-attach the `AuthorizationDecorator` (the outermost functional gate, just inside the observability decorator's handler span). Different attribute *kinds* AND together; multiple of one kind AND; OR lives inside a single `[RequireClaim]`. All are transport-neutral (identical on the operation wire, MCP, and HTTP) and evaluate against `ICurrentUser` — an unauthenticated caller yields `AppError.Unauthorized` (401), authenticated-but-denied yields `AppError.Forbidden` (403). The gated handler's response must be able to represent failure (`Result<T>`/`Result`) or `ELAUTH001` is reported. On a handler without `[Operation]` every one of them but `[RequireResource]` is `ELAUTH019`, carried or inherited.
 
 ### `[RequirePermission]`
 
@@ -1028,16 +1034,7 @@ Handler requirements are class attributes the handler-registration generator rea
 ### `[AllowAnonymous]`
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (single, inherited)
-- **Triggers:** marks a handler as public; authorization is skipped entirely, the operation's own permission included, and wins over any `Require*` attribute. Its in-process calls run as application calls. Marker only — no parameters.
-
-### `[ApplicationOnly]`
-
-- **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (single, inherited)
-- **Triggers:** marks a handler that only the application sends, in process: it takes no permission and is in no
-  catalog, and a call from outside an application call is refused with `forbidden`. A `[Job]` handler is
-  application-only without it. Offering the handler on a transport or a route is `ELAUTH017`; `[AllowAnonymous]`, a
-  declared requirement, an event, a response that is not a `Result` or a stream handler is `ELAUTH018`. Marker only —
-  no parameters.
+- **Triggers:** marks an operation as public; authorization is skipped entirely, the operation's own permission included, and wins over any `Require*` attribute. Its in-process calls run as application calls. Marker only — no parameters.
 
 ### `[RequireAuthenticated]`
 

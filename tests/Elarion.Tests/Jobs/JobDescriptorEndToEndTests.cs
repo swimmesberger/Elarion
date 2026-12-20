@@ -157,7 +157,7 @@ public sealed class JobDescriptorEndToEndTests {
 
     [Fact]
     public async Task AJobsHandler_SentOutsideAnApplicationCall_IsRefused_WhileTheWorkersDispatchRunsIt() {
-        // A job's handler is application-only: the worker's dispatch runs it as an application call, and a caller that
+        // A job's handler is no operation: the worker's dispatch runs it as an application call, and a caller that
         // reaches it by type from outside the application (gRPC, a custom transport, an endpoint) is refused.
         var (assembly, provider) = Compose();
         await using var _ = provider;

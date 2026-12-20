@@ -64,10 +64,10 @@ public sealed class SendInvoiceEmail(ISqlSession db, IInvoiceEmailSender email)
 }
 ```
 
-The handler needs neither `[Operation]` nor a route to be a job, and may have neither: a job's handler is
-[application-only](/docs/concepts/authorization#handlers-only-the-application-sends), so it has no permission and a
-call from outside the application is refused (offering it on a transport is `ELAUTH017`). A user who should start the
-work gets an operation that enqueues the job. The command is stored as JSON until the job is deleted, so keep it small and name what to work on, not the data
+A job's handler is a handler, no operation: it is
+[no way in](/docs/concepts/authorization#handlers-that-are-no-operation), so it has no permission and a call from
+outside the application is refused. `[Operation]` on it is `ELJOB005`, a route or `[AllowAnonymous]` is `ELAUTH019`. A
+user who should start the work gets an operation that enqueues the job. The command is stored as JSON until the job is deleted, so keep it small and name what to work on, not the data
 itself.
 
 The name is a stored contract, because the store keeps it with every job. To rename a job, list the former name in
@@ -88,8 +88,8 @@ The name is a stored contract, because the store keeps it with every job. To ren
 | `OnInterrupted` | `Retry` | What happens to a run that a dead process or a shutdown cut off. See [Crashes and shutdown](#crashes-and-shutdown). |
 
 A job runs as an application call without a user. A requirement declared on the handler (`[RequirePermission]` and
-the others) would refuse every run, and `[Idempotent]` has no caller whose key it could read; both are a build error
-(`ELJOB005`). The [diagnostics reference](/docs/reference/diagnostics#eljob--durable-jobs) lists every check.
+the others) would refuse every run, `[Idempotent]` has no caller whose key it could read, and `[Operation]` would let a
+caller reach it; all three are a build error (`ELJOB005`). The [diagnostics reference](/docs/reference/diagnostics#eljob--durable-jobs) lists every check.
 
 ## Enqueueing
 
@@ -598,7 +598,7 @@ public sealed record ExportCursor(int Page);
 ```
 
 ```csharp
-[ApplicationOnly] // only the export sends it
+// No [Operation]: only the export sends it, inside its application call
 public sealed class WriteExportPage(IJobContext job, ISqlSession sql) : IHandler<WriteExportPage.Command> {
     public sealed record Command(Guid ExportId, int Page);
 

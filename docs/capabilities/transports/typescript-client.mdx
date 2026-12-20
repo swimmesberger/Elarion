@@ -24,7 +24,7 @@ It always emits the three core files, plus conditional outputs when the schema c
 | `rpc-client.ts` | Typed fetch client, one request per call, with typed errors read from problem details. |
 | `session-client.ts` | Client-capability snapshot client and OpenFeature provider — emitted **only** when the schema exposes the `elarion.session` operation (rename it with `--session-client <file>`). |
 | `events-client.ts` | Topic-typed [client-event subscription client](#client-event-subscriptions) — emitted **only** when the schema declares client-event topics. |
-| `http-client.ts` | Typed client for the [`[HttpEndpoint]` handlers that are not operations](#http-endpoints-that-are-not-operations) — emitted **only** when the schema lists some (rename it with `--http-client <file>`). |
+| `http-client.ts` | Typed client for the [`[HttpEndpoint]` operations off the operation wire](#http-endpoints-off-the-operation-wire) — emitted **only** when the schema lists some (rename it with `--http-client <file>`). |
 | `vocabulary.ts` | A module's capability vocabulary and `ModuleVocabulary` — emitted **only** for a [schema exported for one module](#one-modules-client) (rename it with `--vocabulary <file>`). |
 
 An opt-in [`start-adapter.ts`](#tanstack-start) joins them under `--framework tanstack-start`. A schema
@@ -938,17 +938,17 @@ dynamic `headers`. The adapter above is the only Elarion-specific piece — wire
 [HTTP client](/docs/capabilities/transports/openapi#trace-client-requests-with-opentelemetry), and see
 [Telemetry & observability](/docs/capabilities/telemetry) for the server side.
 
-## HTTP endpoints that are not operations
+## HTTP endpoints off the operation wire
 
-A handler with [`[HttpEndpoint]`](/docs/capabilities/transports/http-endpoints) and no `[Operation]` is not on the
-operation wire: a file download, a resource-shaped route, a link answered without a session. The exported schema lists
+An operation carried by its [`[HttpEndpoint]`](/docs/capabilities/transports/http-endpoints) alone,
+`[Operation(Transports = OperationTransports.None)]`, is not on the operation wire: a file download, a resource-shaped route, a link answered without a session. The exported schema lists
 it in its [`endpoints` block](/docs/capabilities/transports/schema-generation#http-endpoints-in-the-schema), and the
 generator writes `http-client.ts` from that block: the request type, its limits, its declared errors and its route, read
 from the same handler as everything else
 ([ADR-0219](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0219-the-first-party-client-covers-http-only-endpoints.md)).
 
 ```csharp
-[HttpEndpoint(HttpVerb.Post, "statements/export")]
+[Operation(Transports = OperationTransports.None), HttpEndpoint(HttpVerb.Post, "statements/export")]
 public sealed class ExportStatements : IHandler<ExportStatements.Query, Result<ElarionFile>> {
     public sealed record Query : IQuery {
         [Length(1, 1000)] public required int[] Ids { get; init; }

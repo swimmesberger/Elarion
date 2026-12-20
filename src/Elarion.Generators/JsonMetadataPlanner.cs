@@ -85,7 +85,7 @@ internal sealed class JsonMetadataPlanner {
         _settingDefinitions =
             compilation.GetTypeByMetadataName("Elarion.Abstractions.Settings.SettingDefinitionsAttribute");
         _settingDefinition1 = compilation.GetTypeByMetadataName("Elarion.Abstractions.Settings.SettingDefinition`1");
-        _handlerAttribute = compilation.GetTypeByMetadataName("Elarion.Abstractions.OperationAttribute");
+        _handlerAttribute = compilation.GetTypeByMetadataName(OperationDefaults.OperationAttribute);
         _jobAttribute = compilation.GetTypeByMetadataName(HandlerRegistrationGenerator.JobAttributeMetadataName);
         _workflowAttribute = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.WorkflowAttributeMetadataName);
         _workflow1 = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.WorkflowInterfaceMetadataName);

@@ -102,8 +102,9 @@ public sealed class GetClient : IHandler<GetClientQuery, Result<ClientResponse>>
 }
 ```
 
-A handler annotated with `[Operation]`/`[HttpEndpoint]` that does not implement `IHandler<,>` with a
-`Result<T>` response generates no endpoint and reports `ELRPC002` / `ELHTTP001`. For HTTP, when no explicit
+An `[Operation]` that does not implement `IHandler<,>` with a `Result<T>` response is the build error `ELRPC002`; an
+`[HttpEndpoint]` on one generates no endpoint and reports `ELHTTP001`. An `[HttpEndpoint]` needs an `[Operation]` beside
+it (`ELAUTH019`). For HTTP, when no explicit
 verb is given, the verb is inferred from the request's CQRS marker (`ICommand` → POST, `IQuery` → GET);
 neither marker present without an explicit verb reports `ELHTTP004`. A `Result<ElarionFile>` response maps
 as a [file download](/docs/capabilities/transports/http-endpoints#files-downloads-and-uploads) over HTTP and

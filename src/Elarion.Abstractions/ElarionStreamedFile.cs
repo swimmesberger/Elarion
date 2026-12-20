@@ -15,7 +15,7 @@ public enum FileDisposition {
 }
 
 /// <summary>
-/// A streamed file response of an HTTP-only <c>[HttpEndpoint]</c> handler: content that is written to the response
+/// A streamed file response of an operation carried by its <c>[HttpEndpoint]</c>: content that is written to the response
 /// body after the handler pipeline has run, so it is never buffered — a stored blob, or an archive built on the fly.
 /// It keeps what a host-mapped route loses: authorization, the module's feature gate, validation and the declared
 /// error contract all apply before a byte is written.

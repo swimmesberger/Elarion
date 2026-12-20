@@ -128,7 +128,7 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
                     source.Left.Left.Right.Right, source.Left.Right, source.Right, ct))
             .WithTrackingName("ManifestRpcErrorScopes");
 
-        // The client contracts of the HTTP-only endpoints (ADR-0219) are completed by the same stages.
+        // The client contracts of the endpoints off the operation wire (ADR-0219) are completed by the same stages.
         var scopedHttpEndpoints = httpEndpoints
             .Combine(ModuleProviders.CollectModules(context))
             .Combine(HandlerDecoratorDiscovery.Collect(context)

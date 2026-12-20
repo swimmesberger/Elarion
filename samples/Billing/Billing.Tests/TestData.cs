@@ -10,8 +10,8 @@ internal static class TestData {
     public const string Owner = "test-admin";
 
     /// <summary>
-    /// Sends a job's command as the job worker runs it: as an application call. A job's handler is application-only, so
-    /// sent from anywhere else (a test, an endpoint) it is refused with <c>Forbidden</c>.
+    /// Sends a job's command as the job worker runs it: as an application call. A job's handler is no operation, so sent
+    /// from anywhere else (a test, an endpoint) it is refused with <c>Forbidden</c>.
     /// </summary>
     public static async Task<Result<TResponse>> RunJobAsync<TCommand, TResponse>(IHandlerSender sender, TCommand command,
         CancellationToken ct) where TCommand : notnull {

@@ -14,6 +14,11 @@
     <InternalsVisibleTo Include="Elarion.Connections"/>
     <!-- The actor cell runs every turn as an application call (ApplicationCallMark), and does not reference Elarion. -->
     <InternalsVisibleTo Include="Elarion.Actors"/>
+    <!-- The Web Push endpoints and the DAV sources resolve the application's operations from the request's scope, a
+         caller's entry: they leave the application call (ApplicationCallMark) like every transport (ADR-0245), and
+         reference these contracts only. -->
+    <InternalsVisibleTo Include="Elarion.WebDav"/>
+    <InternalsVisibleTo Include="Elarion.WebPush.AspNetCore"/>
   </ItemGroup>
 
   <!-- The contracts generator, which writes what a [DeclaredError] type says about itself (ADR-0210), is bundled into

@@ -15,8 +15,6 @@ minor releases may include breaking changes.
   takes an `ICommand` and answers a `Result`, so a step's command no longer needs `ICommand<TCommand, Unit>`; undo works
   in every combination of plain and typed steps. It is recorded as the step of `Unit`, so a run recorded by either form
   replays under the other.
-- **`[ApplicationOnly]`** (`Elarion.Abstractions`, ADR-0243): marks a handler that only the application sends. See the
-  breaking change to `[Job]` handlers below.
 - **`AddElarionPostgreSqlClientEvents()` without a connection string** (`Elarion.ClientEvents.PostgreSql`): the
   fan-out across nodes on the host's own `NpgsqlDataSource`.
 - **Durable objects: the runtime** (`Elarion.DurableObjects`, new; `Elarion.Abstractions`): a class marked
@@ -1502,8 +1500,7 @@ minor releases may include breaking changes.
   agents) may carry an operation; `OperationTransports.None` (= 0) names none of them. Such an operation keeps its name,
   its permission and its audit action, is reached by its type (gRPC, a connection adapter, a custom transport, an
   endpoint of the host, its route with `[HttpEndpoint]`), and is in no name-routed surface and not in the exported
-  schema's methods. Until now `Transports = 0` was mapped on the operation wire, against what the JSON check and the
-  application-only check took it for. An `[Operation]` that answers `ElarionStreamedFile`, and `[Operation]` on a stream
+  schema's methods. Until now `Transports = 0` was mapped on the operation wire, against what the JSON check took it for. An `[Operation]` that answers `ElarionStreamedFile`, and `[Operation]` on a stream
   handler, now build without a `Transports` argument and are carried by their route or the host's mapping alone;
   `ELRPC005` is reported only for a `Transports` argument that names a transport routing by name, and is titled "A
   transport that routes by name cannot carry this operation". A stream operation no longer reports `ELRPC002`, and takes
@@ -1523,15 +1520,31 @@ minor releases may include breaking changes.
   applies. A request that arrives on a transport pays a read of the mark, no write. What users must do: code of the
   application that dispatches an operation through a transport's dispatcher or invoker to act as the application sends
   it with `IHandlerSender` instead.
-- **A job's handler is application-only** (`Elarion.Generators`, `Elarion`, ADR-0243) **[BREAKING]**. A `[Job]` handler,
-  and one marked `[ApplicationOnly]`, takes no permission of its own name, so internal steps leave the grants file, the
-  permission catalog and the TypeScript `Permissions`; a call from outside an application call (gRPC by type, a custom
-  transport, a typed connection call, an endpoint of the host, a test) is refused with `forbidden` and a logged
-  warning. The build refuses offering one on a transport or a route (`ELAUTH017`) and making it `[AllowAnonymous]`,
-  declaring a requirement on `[ApplicationOnly]`, an event, a response that is not a `Result` or a stream handler
-  (`ELAUTH018`). What users must do: remove `[Handler]`, `[HttpEndpoint]` or `[AllowAnonymous]` from a `[Job]` handler
-  and give callers an operation that enqueues the job; in tests, run a job with `host.Jobs.RunDueAsync()` or send its
-  command inside `ApplicationCall.Begin()`.
+- **A handler without `[Operation]` is no way in** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
+  `Elarion.WebDav`, `Elarion.WebPush.AspNetCore`, `Elarion.Testing.Sql`, ADR-0243, ADR-0245, spec 0086)
+  **[BREAKING]**. `[Operation]` is the one declaration that lets a caller in, and only an operation has a permission. A
+  handler without it (a job's, an event consumer, a step the application sends itself) takes no permission, so it is in
+  no grants file, permission catalog or TypeScript `Permissions`, and it runs only inside an application call: reached
+  outside one (gRPC by type, a custom transport, a typed connection call, an endpoint of the host, a test) it answers
+  `forbidden`, with a warning in the log category `Elarion.Authorization` that names it and both ways out, a denied
+  outcome on its activity and the denial counter; one that does not answer a `Result` throws instead, and a stream
+  handler is refused before its stream starts. The guard needs no authorizer and no setting. Every admitted operation
+  now runs as an application call, an anonymous one and a stream operation at every step included, and an event
+  consumer's own pipeline no longer marks the call (the delivery does). The build refuses, as `ELAUTH019`, a handler
+  without `[Operation]` that carries or inherits `[HttpEndpoint]`, `[McpTool]`, `[RequirePermission]`,
+  `[RequirePermissionFor]`, `[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]`, `[RequireAuthenticated]` or
+  `[AllowAnonymous]`; `[RequireResource]` stays allowed. `ELRPC002` (an operation that does not answer a `Result`) is
+  an error, `ELJOB005` also refuses `[Operation]` on a `[Job]`'s handler, `ELMCP003` also reports `[McpTool]` on an
+  operation that answers a streamed file or is a stream, and `[Operation]` is no longer inherited by a derived class.
+  `ElarionTestScope.SendAsApplicationAsync` sends a handler as the application in a test. The `[ApplicationOnly]`
+  attribute, the `ApplicationOnlyDecorator` and the diagnostics `ELAUTH017` and `ELAUTH018` that this release had
+  added are gone again. What users must do: put `[Operation]` beside every `[HttpEndpoint]`
+  (`[Operation(Transports = OperationTransports.None)]` keeps it off the operation wire) and on every stream handler a
+  caller reaches; delete `[ApplicationOnly]`; remove `[Operation]`, `[HttpEndpoint]`, `[AllowAnonymous]` or a
+  requirement from a `[Job]`'s handler and an event consumer and give callers an operation that enqueues the job; where
+  the host sends a handler that is no operation itself, begin an application call (`ApplicationCall.Begin()`) or make
+  it an operation; a CalDAV or CardDAV source handler needs `[Operation(Transports = OperationTransports.None)]`; in
+  tests, run a job with `host.Jobs.RunDueAsync()` or send it with `scope.SendAsApplicationAsync`.
 - **The events client reads its stream with `fetch`** (`@swimmesberger/elarion-client-generator`, `Elarion.AspNetCore`,
   ADR-0244) **[BREAKING]**, so it can send a bearer token: `createElarionEvents({ url, headers, credentials, fetch })`; `headers`
   as a function is read on every connect. It reconnects after a stream that ends, fails or is refused, with a backoff,

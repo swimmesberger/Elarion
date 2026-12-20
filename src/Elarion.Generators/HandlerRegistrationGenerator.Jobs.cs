@@ -216,6 +216,16 @@ public sealed partial class HandlerRegistrationGenerator {
             valid = false;
         }
 
+        // A job's handler is no operation yet (spec 0086, slice 5 lets [Job] stand beside [Operation]): the worker runs it,
+        // and a caller would run it as an operation.
+        if (OperationDefaults.IsOperation(classSymbol)) {
+            diagnostics.Add(DiagnosticInfo.Create(
+                JobWithCallerDescriptor, location, handlerFqn, "[Operation]",
+                "a caller would reach it as an operation; give the callers an operation of their own that enqueues the "
+                + "job or sends the handler in process"));
+            valid = false;
+        }
+
         if (DeclaredRequirement(classSymbol) is { } requirement) {
             diagnostics.Add(DiagnosticInfo.Create(
                 JobWithCallerDescriptor, location, handlerFqn, requirement,

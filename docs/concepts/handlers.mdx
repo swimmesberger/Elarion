@@ -92,7 +92,12 @@ The generators discover and wire handlers from their shape and location:
   nesting them (as `Command`/`Query`/`Response`) is an organizational convention, **not** a
   requirement. See [Operation wire](/docs/capabilities/transports/operations).
 
-A handler exposes itself over the dispatcher transports with `[Operation]`. The operation name is
+A handler is code; an **operation** is the way in. `[Operation]` makes a handler one: a caller reaches it over the
+dispatcher transports its `Transports` name, its route, or by its type, and it requires the
+[operation's own permission](/docs/concepts/authorization#the-default-the-operations-own-permission) unless it declares
+another requirement. A handler without `[Operation]` has no permission and runs only inside an application call, the
+way the job worker, an event's delivery or an admitted operation sends it
+([handlers that are no operation](/docs/concepts/authorization#handlers-that-are-no-operation)). The operation name is
 **optional**: with `[Operation("clients.get")]` you name it explicitly; with a bare `[Operation]` the name
 is inferred by convention as `{module}.{operation}`, where `operation` is the handler type name with a
 trailing `Handler`/`Command`/`Query`/`Request` suffix removed and the rest camelCased — so a
@@ -115,8 +120,8 @@ unit-of-work-per-message shape. Two opt-in declarations tune the hot path (ADR-0
   the framework knows its own service lifetimes and reads `[Service(Scope = …)]` declarations in the
   compilation; anything unverifiable is an error, deliberately without an escape hatch), and the pipeline
   must not attach scope-dependent features such as transactions, idempotency, authorization, validation,
-  caching, or auditing (`ELSG013`). Authorization includes the operation's own permission, which every handler
-  that declares no requirement takes, so a singleton handler is `[AllowAnonymous]`
+  caching, or auditing (`ELSG013`). Authorization includes the operation's own permission, which every operation
+  that declares no requirement takes, so a singleton operation is `[AllowAnonymous]`
   ([Authorization](/docs/concepts/authorization#the-default-the-operations-own-permission)). Per-caller log enrichment is definitionally unavailable on a singleton
   handler; its span and execution metric remain. `[Resilient]` composes fine.
 - `[HandlerTelemetry(HandlerTelemetryMode.None)]` — on the handler, the module class, or the assembly
@@ -130,7 +135,8 @@ defaults. See [the low-allocation dispatch profile](/docs/capabilities/connectio
 ## Request-driven server streams
 
 A **cold, request-driven** operation with a deferred response implements `IStreamHandler<TRequest, TItem>`, not
-`IHandler`. Its upfront `Result<IAsyncEnumerable<TItem>>` accepts or rejects before a transport commits its
+`IHandler`, and carries `[Operation]` like every handler a caller reaches; an admitted stream operation runs every
+step as an application call. Its upfront `Result<IAsyncEnumerable<TItem>>` accepts or rejects before a transport commits its
 response; thereafter items remain lazy and completion, cancellation, and faults belong to the enumerator. Use it
 when one request owns one response sequence; see [request-driven server streaming](/docs/capabilities/transports/server-streaming)
 for the full choice between this contract, client events, actor-owned `StreamHub`, and connections.

@@ -39,6 +39,7 @@ A stream handler is a distinct shape, rather than a widened unary handler:
 ```csharp
 using System.Runtime.CompilerServices;
 
+[Operation]
 public sealed class ExportRows(AppDbContext db)
     : IStreamHandler<ExportRows.Query, ExportRows.Row> {
     public sealed record Query : IQuery {
@@ -71,9 +72,14 @@ the `IAsyncEnumerable<TItem>` remains lazy: completion, cancellation, and faults
 enumeration. The generator discovers the handler under its module and gives it a separate, module-gated
 stream pipeline.
 
+A caller reaches a stream handler only as a **stream operation**: without `[Operation]` it is code the application
+enumerates itself, has no permission, and is [refused](/docs/concepts/authorization#handlers-that-are-no-operation)
+before its stream starts when it is reached outside an application call. An admitted stream operation runs every step,
+each `MoveNextAsync`, as an application call, so what a step sends in process is the application's.
+
 <Callout type="info">
   A stream handler is not carried by the operation wire, MCP, connections or agents, and it is not a generated
-  <code>[HttpEndpoint]</code> route. <code>[Operation]</code> on it names its operation and permission and needs no
+  <code>[HttpEndpoint]</code> route. <code>[Operation]</code> on it makes it a way in, names its operation and permission, and needs no
   <code>Transports</code>; one that names such a transport is error <code>ELRPC005</code>. The operation wire and MCP
   remain single-response. HTTP/SSE and gRPC expose this contract explicitly.
 </Callout>

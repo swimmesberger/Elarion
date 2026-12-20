@@ -97,10 +97,6 @@ public sealed partial class HandlerRegistrationGenerator {
         // The member-scoped permissions ([RequirePermissionFor], ADR-0121), emitted as bindings the authorization
         // decorator resolves per call; their AnyOf expressions already name this compilation's catalog.
         EquatableArray<MemberPermissionDiscovery.Requirement> MemberPermissions = default,
-        // The handler admits every caller it is reached by without an authorization decorator — an event consumer or
-        // an [AllowAnonymous] handler — so it marks its call as an application call (ADR-0141): the handlers it calls
-        // in process skip their implicit requirement, as they do inside an authorized operation.
-        bool RunsAsApplicationCall = false,
         // The command's unit of work is the transaction stage's (ADR-0146): a command, or an integration-event consumer
         // that opted out of the inbox, unless [NoTransaction] or the idempotency stage owns it.
         bool HasTransaction = false,
@@ -122,9 +118,14 @@ public sealed partial class HandlerRegistrationGenerator {
         // The handler's [Job] (ADR-0221): a descriptor in its module's registration and, when it runs in a transaction,
         // the completion stage; null for every other handler.
         JobInfo? Job = null,
-        // The handler is application-only ([ApplicationOnly], or a [Job]'s handler): it has no implicit permission, and
-        // the application-only decorator refuses it outside an application call.
-        bool IsApplicationOnly = false
+        // The handler carries [Operation] (ADR-0245): a caller may reach it, so the authorization slot holds the check of
+        // who may call, or, for an operation without one ([AllowAnonymous]), the decorator that opens the application call.
+        // A handler that is no operation gets the guard that refuses it outside an application call instead, as an event
+        // consumer and a generated actor relay do.
+        bool IsOperation = false,
+        // The response can carry a refusal (IResultFailureFactory<TResponse>): the guard of a handler that is no
+        // operation answers forbidden; one whose response cannot throws instead.
+        bool CanRefuse = true
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.

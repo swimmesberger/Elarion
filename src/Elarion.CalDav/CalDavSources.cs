@@ -5,9 +5,11 @@ namespace Elarion.CalDav;
 
 /// <summary>
 /// A calendar source (ADR-0111, spec 0006 FR-010): a query request whose handler returns the calendars of the source
-/// the current user may see. The handler is an ordinary handler, so <c>[RequirePermission]</c>, resource rules,
-/// feature gates and module enablement decide what a calendar app shows exactly as they decide what the application
-/// shows. Register it with <c>AddElarionCalDavSource&lt;TSelf&gt;()</c> in the module's <c>ConfigureServices</c>.
+/// the current user may see. The handler is an operation off the operation wire (<c>[Operation(Transports =
+/// OperationTransports.None)]</c>, ADR-0245), since a calendar app is a caller, so <c>[RequirePermission]</c>, resource
+/// rules, feature gates and module enablement decide what a calendar app shows exactly as they decide what the
+/// application shows. Register it with <c>AddElarionCalDavSource&lt;TSelf&gt;()</c> in the module's
+/// <c>ConfigureServices</c>.
 /// </summary>
 /// <typeparam name="TSelf">The request type itself.</typeparam>
 /// <example>
@@ -16,7 +18,7 @@ namespace Elarion.CalDav;
 ///     public static string SourceName => "shifts";
 /// }
 ///
-/// [RequirePermission("shifts", Verbs.Read)]
+/// [Operation(Transports = OperationTransports.None), RequirePermission("shifts", Verbs.Read)]
 /// public sealed class ListMyShiftCalendars(ICurrentUser user) : IHandler&lt;MyShiftCalendars, Result&lt;CalDavSourceListing&gt;&gt; {
 ///     public ValueTask&lt;Result&lt;CalDavSourceListing&gt;&gt; HandleAsync(MyShiftCalendars query, CancellationToken ct) =&gt;
 ///         ValueTask.FromResult(Result&lt;CalDavSourceListing&gt;.Success(new CalDavSourceListing([

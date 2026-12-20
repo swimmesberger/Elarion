@@ -329,28 +329,36 @@ public sealed class JobGeneratorTests {
     }
 
     [Fact]
-    public void AJobsHandler_IsApplicationOnly_WithoutAPermission_AndRefusedOutsideAnApplicationCall() {
+    public void Spec0086_FR001_FR014_AJobsHandler_IsNoOperation_WithoutAPermission_AndRefusedOutsideAnApplicationCall() {
         var handler = Generated(Run(Handler("[Job(\"stacks.deploy\")]")));
 
-        handler.Should().Contain("new global::Elarion.Pipeline.ApplicationOnlyDecorator<global::Sample.App.Deploy, ")
+        handler.Should().Contain("new global::Elarion.Pipeline.ApplicationCallGuardDecorator<global::Sample.App.Deploy, ")
             .And.NotContain("AuthorizationDecorator")
             .And.NotContain("operationPermission")
             .And.NotContain("IOperationGate");
     }
 
     [Theory]
-    [InlineData("[Job(\"x\"), Operation(\"stacks.deploy\")]", "ELAUTH017", "[Operation] offers it to callers")]
-    [InlineData("[Job(\"x\"), Operation(\"stacks.deploy\", Transports = OperationTransports.Mcp)]", "ELAUTH017", "[Operation] offers it")]
-    [InlineData("[Job(\"x\"), HttpEndpoint(\"stacks\")]", "ELAUTH017", "[HttpEndpoint] offers it")]
-    [InlineData("[Job(\"x\"), AllowAnonymous]", "ELAUTH018", "it is [AllowAnonymous]")]
-    public void AJobOfferedToCallers_OrOpenedToEveryone_IsReported_AsApplicationOnly(
-        string attributes, string id, string reason) {
+    [InlineData("[Job(\"x\"), Operation(\"stacks.deploy\")]")]
+    [InlineData("[Job(\"x\"), Operation(\"stacks.deploy\", Transports = OperationTransports.None)]")]
+    public void Spec0086_FR011_AJobThatIsAnOperation_IsReported(string attributes) {
         var result = Run(Handler(attributes), expectErrors: true);
 
         var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
-        diagnostic.Id.Should().Be(id);
-        diagnostic.GetMessage().Should().Contain("is application-only ([Job]: the job worker runs it)")
-            .And.Contain(reason);
+        diagnostic.Id.Should().Be("ELJOB005");
+        diagnostic.GetMessage().Should().Contain("[Operation]").And.Contain("a caller would reach it as an operation");
+        Generated(result).Should().NotContain("__JobDescriptor");
+    }
+
+    [Theory]
+    [InlineData("[Job(\"x\"), HttpEndpoint(\"stacks\")]", "[HttpEndpoint]")]
+    [InlineData("[Job(\"x\"), AllowAnonymous]", "[AllowAnonymous]")]
+    public void Spec0086_FR009_AJobWithAStatementAboutCallers_IsReported(string attributes, string named) {
+        var result = Run(Handler(attributes), expectErrors: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELAUTH019");
+        diagnostic.GetMessage().Should().Contain($"carries {named}").And.Contain("add [Operation]");
     }
 
     [Theory]

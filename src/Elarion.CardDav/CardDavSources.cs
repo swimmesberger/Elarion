@@ -5,10 +5,11 @@ namespace Elarion.CardDav;
 
 /// <summary>
 /// An address-book source (ADR-0113, spec 0007 FR-011): a query request whose handler returns the address books of the
-/// source the current user may see. The handler is an ordinary handler, so <c>[RequirePermission]</c>, resource rules,
-/// feature gates and module enablement decide what a contacts app shows exactly as they decide what the application
-/// shows. Register it with <c>AddElarionCardDavSource&lt;TSelf&gt;()</c> in the module's <c>ConfigureServices</c>; its
-/// handler needs no <c>[Operation]</c>, since it is called in process and is no JSON-RPC operation.
+/// source the current user may see. The handler is an operation off the operation wire (<c>[Operation(Transports =
+/// OperationTransports.None)]</c>, ADR-0245), since a contacts app is a caller, so <c>[RequirePermission]</c>, resource
+/// rules, feature gates and module enablement decide what a contacts app shows exactly as they decide what the
+/// application shows. Register it with <c>AddElarionCardDavSource&lt;TSelf&gt;()</c> in the module's
+/// <c>ConfigureServices</c>.
 /// </summary>
 /// <typeparam name="TSelf">The request type itself.</typeparam>
 /// <example>
@@ -17,7 +18,7 @@ namespace Elarion.CardDav;
 ///     public static string SourceName => "customers";
 /// }
 ///
-/// [RequirePermission("customers", Verbs.Read)]
+/// [Operation(Transports = OperationTransports.None), RequirePermission("customers", Verbs.Read)]
 /// public sealed class ListCustomerAddressBooks : IHandler&lt;CustomerAddressBooks, Result&lt;CardDavSourceListing&gt;&gt; {
 ///     public ValueTask&lt;Result&lt;CardDavSourceListing&gt;&gt; HandleAsync(CustomerAddressBooks query, CancellationToken ct) =&gt;
 ///         ValueTask.FromResult(Result&lt;CardDavSourceListing&gt;.Success(new CardDavSourceListing([

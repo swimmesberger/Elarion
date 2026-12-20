@@ -3,15 +3,19 @@ using Microsoft.CodeAnalysis;
 namespace Elarion.Generators;
 
 /// <summary>
-/// The defaults an operation takes from its name (ADR-0141), decided in one place for every generator that needs them:
-/// the handler registration (which attaches the authorization decorator and passes the implicit permission), the stream
-/// registration, the client metadata of the schema, and the permission catalog and manifest. Keeping the rule here means
-/// the permission a pipeline enforces is the permission the catalog lists and the schema exports.
+/// Whether a handler is an operation (spec 0086, FR-001), and the defaults an operation takes from its name (ADR-0141),
+/// decided in one place for every generator and analyzer that needs them: the handler registration (which attaches the
+/// authorization decorator or the guard of a handler that is no operation, and passes the implicit permission), the
+/// stream registration, the client metadata of the schema, the error contracts, and the permission catalog and manifest.
+/// Keeping the rule here means the permission a pipeline enforces is the permission the catalog lists and the schema
+/// exports, and that a handler without <c>[Operation]</c> has none of them (ADR-0245).
 /// </summary>
 internal static class OperationDefaults {
     public const string AllowAnonymousAttribute = "Elarion.Abstractions.Authorization.AllowAnonymousAttribute";
     public const string RequireAuthenticatedAttribute = "Elarion.Abstractions.Authorization.RequireAuthenticatedAttribute";
-    public const string ApplicationOnlyAttribute = "Elarion.Abstractions.Authorization.ApplicationOnlyAttribute";
+    /// <summary>The metadata name of <c>[Operation]</c>, the one declaration that lets a caller reach a handler.</summary>
+    public const string OperationAttribute = RpcMethodEmission.OperationAttributeMetadataName;
+
     private const string JobAttribute = "Elarion.Abstractions.Jobs.JobAttribute";
     private const string QueryMarker = "Elarion.Abstractions.IQuery";
     private const string DomainEventMarker = "Elarion.Abstractions.Messaging.IDomainEvent";
@@ -29,6 +33,23 @@ internal static class OperationDefaults {
         "Elarion.Abstractions.Authorization.RequirePolicyAttribute",
         RequireAuthenticatedAttribute
     };
+
+    /// <summary>
+    /// The attributes that make a statement about the callers of a handler, or offer it to them (ADR-0245, point 3). On a
+    /// handler without <c>[Operation]</c> each one is the build error <c>ELAUTH019</c>; <c>[RequireResource]</c> and
+    /// <c>[HandlerScope]</c> are about the handler's code and are not among them.
+    /// </summary>
+    private static readonly string[] CallerStatementAttributes = [
+        HttpEndpointEmission.HttpEndpointAttributeMetadataName,
+        RpcMethodEmission.McpToolAttributeMetadataName,
+        "Elarion.Abstractions.Authorization.RequirePermissionAttribute",
+        "Elarion.Abstractions.Authorization.RequirePermissionForAttribute",
+        "Elarion.Abstractions.Authorization.RequireRoleAttribute",
+        "Elarion.Abstractions.Authorization.RequireClaimAttribute",
+        "Elarion.Abstractions.Authorization.RequirePolicyAttribute",
+        RequireAuthenticatedAttribute,
+        AllowAnonymousAttribute
+    ];
 
     /// <summary>The kind of an operation, by its request: a query reads, anything else writes.</summary>
     public enum Kind {
@@ -86,12 +107,42 @@ internal static class OperationDefaults {
     }
 
     /// <summary>
-    /// Whether the handler is application-only: it carries <c>[ApplicationOnly]</c> (or a base type does), or it is a
-    /// job's handler (<c>[Job]</c>), which the job worker runs. Such a handler has no implicit permission and is refused
-    /// outside an application call.
+    /// Whether the handler or stream handler is an operation: it carries <c>[Operation]</c> itself (spec 0086, FR-001).
+    /// The attribute is read where it is declared, as the registration of the transports that route by name reads it, so
+    /// a derived handler is an operation only when it says so. A handler that is no operation has no permission, no
+    /// catalog entry, no schema entry and no client function, and its guard refuses it outside an application call.
     /// </summary>
-    public static bool IsApplicationOnly(INamedTypeSymbol type) {
-        return HasInherited(type, static name => name == ApplicationOnlyAttribute) || IsJob(type);
+    public static bool IsOperation(INamedTypeSymbol type) {
+        foreach (var attribute in type.GetAttributes())
+            if (attribute.AttributeClass?.ToDisplayString() == OperationAttribute)
+                return true;
+
+        return false;
+    }
+
+    /// <summary>
+    /// The first attribute of <see cref="CallerStatementAttributes"/> the handler carries or inherits, as
+    /// <c>[Name]</c>, or <see langword="null"/>. <paramref name="skipRequirements"/> leaves out the requirements of who
+    /// may call, which a job's handler reports as <c>ELJOB005</c>.
+    /// </summary>
+    public static string? CallerStatement(INamedTypeSymbol type, bool skipRequirements = false) {
+        for (var current = type; current is not null; current = current.BaseType)
+            foreach (var attribute in current.GetAttributes()) {
+                if (attribute.AttributeClass is not { } attributeClass)
+                    continue;
+
+                var name = attributeClass.ToDisplayString();
+                if (Array.IndexOf(CallerStatementAttributes, name) < 0)
+                    continue;
+                if (skipRequirements && CallerRequirementAttributes.Contains(name))
+                    continue;
+
+                return "[" + (attributeClass.Name.EndsWith("Attribute", StringComparison.Ordinal)
+                    ? attributeClass.Name.Substring(0, attributeClass.Name.Length - "Attribute".Length)
+                    : attributeClass.Name) + "]";
+            }
+
+        return null;
     }
 
     /// <summary>Whether the handler itself carries <c>[Job]</c> (the attribute is not inherited).</summary>
@@ -125,14 +176,12 @@ internal static class OperationDefaults {
 
     /// <summary>
     /// Whether the handler takes the implicit requirement: an authenticated caller who holds the permission named like
-    /// the operation. It does unless it is anonymous, declares who may call it, is an event consumer (which acts on
-    /// behalf of the application), is application-only (which no caller from outside the application runs), or cannot
-    /// refuse a call (a response that is not a <c>Result</c>, which no transport dispatches, so only application code
-    /// reaches it).
+    /// the operation. Only an operation does (ADR-0245): a handler that is no operation has no permission anywhere. An
+    /// operation does unless it is anonymous, declares who may call it, or cannot refuse a call (a response that is not a
+    /// <c>Result</c>, which is the build error <c>ELRPC002</c>).
     /// </summary>
     public static bool TakesImplicitRequirement(INamedTypeSymbol type, ITypeSymbol requestType, bool canRefuse) {
-        return canRefuse && !IsEventConsumer(requestType) && !IsAnonymous(type) && !DeclaresCallerRequirement(type)
-               && !IsApplicationOnly(type);
+        return canRefuse && IsOperation(type) && !IsAnonymous(type) && !DeclaresCallerRequirement(type);
     }
 
     private static bool HasInherited(INamedTypeSymbol type, Func<string, bool> match) {

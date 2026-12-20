@@ -697,59 +697,62 @@ public sealed partial class HandlerRegistrationGenerator {
     }
 
     private static void AppendAuthorizationDecorator(StringBuilder sb, HandlerInfo handler) {
-        // An application-only handler runs only inside an application call; outside one it is refused. It has no
-        // implicit permission and declares no requirement (ELJOB005, ELAUTH018), so it has no authorization decorator.
-        if (handler.IsApplicationOnly) {
-            sb.AppendLine(
-                $"                handler = new global::Elarion.Pipeline.ApplicationOnlyDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
-            sb.AppendLine("                    handler,");
-            sb.AppendLine("                    __handlerMetadata,");
-            sb.AppendLine(
-                "                    sp.GetService<global::Elarion.Abstractions.Authorization.AuthorizationOptions>(),");
-            sb.AppendLine(
-                "                    sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
-            AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.ApplicationOnlyDecorator<,>", false);
-            return;
-        }
-
-        // A handler reached without authorization — an event consumer, an [AllowAnonymous] handler — marks its call
-        // as an application call, as the authorization decorator does for an admitted one (ADR-0141).
-        if (handler.RunsAsApplicationCall) {
+        // An operation that admits its caller without a check of its own ([AllowAnonymous]) opens the application call
+        // for what it sends in process, as the authorization decorator does for an admitted caller (ADR-0245, FR-018).
+        if (handler.IsOperation && !handler.HasAuthorization) {
             sb.AppendLine(
                 $"                handler = new global::Elarion.Pipeline.ApplicationCallDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(handler);");
             AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.ApplicationCallDecorator<,>", false);
             return;
         }
 
-        if (!handler.HasAuthorization)
+        if (handler.HasAuthorization) {
+            sb.AppendLine(
+                $"                handler = new global::Elarion.Pipeline.AuthorizationDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
+            sb.AppendLine("                    handler,");
+            sb.AppendLine("                    __handlerMetadata,");
+            sb.Append(
+                "                    sp.GetRequiredService<global::Elarion.Abstractions.Authorization.IAuthorizer>()");
+            if (handler.OperationPermission is { } operationPermission) {
+                sb.Append(",");
+                sb.AppendLine();
+                sb.Append($"                    operationPermission: {FormatStringLiteral(operationPermission)}");
+            }
+
+            if (!handler.ResourceBindings.IsEmpty) {
+                sb.Append(",");
+                sb.AppendLine();
+                sb.Append("                    resourceBindings: __resourceBindings");
+            }
+
+            if (!handler.MemberPermissions.IsEmpty) {
+                sb.Append(",");
+                sb.AppendLine();
+                sb.Append("                    memberPermissionBindings: __memberPermissionBindings");
+            }
+
+            sb.AppendLine(");");
+            AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.AuthorizationDecorator<,>", false);
+        }
+
+        if (handler.IsOperation)
             return;
 
-        sb.AppendLine(
-            $"                handler = new global::Elarion.Pipeline.AuthorizationDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
+        // A handler that is no operation runs only inside an application call (ADR-0245, point 6); its record rules
+        // ([RequireResource]) are checked inside the guard. The guard is attached whatever the host registers, since
+        // it needs no authorizer: a handler that cannot carry the refusal throws instead.
+        var guard = handler.CanRefuse
+            ? "global::Elarion.Pipeline.ApplicationCallGuardDecorator"
+            : "global::Elarion.Pipeline.ApplicationCallThrowingGuardDecorator";
+        sb.AppendLine($"                handler = new {guard}<{handler.RequestFqn}, {handler.ResponseFqn}>(");
         sb.AppendLine("                    handler,");
         sb.AppendLine("                    __handlerMetadata,");
-        sb.Append(
-            "                    sp.GetRequiredService<global::Elarion.Abstractions.Authorization.IAuthorizer>()");
-        if (handler.OperationPermission is { } operationPermission) {
-            sb.Append(",");
-            sb.AppendLine();
-            sb.Append($"                    operationPermission: {FormatStringLiteral(operationPermission)}");
-        }
-
-        if (!handler.ResourceBindings.IsEmpty) {
-            sb.Append(",");
-            sb.AppendLine();
-            sb.Append("                    resourceBindings: __resourceBindings");
-        }
-
-        if (!handler.MemberPermissions.IsEmpty) {
-            sb.Append(",");
-            sb.AppendLine();
-            sb.Append("                    memberPermissionBindings: __memberPermissionBindings");
-        }
-
-        sb.AppendLine(");");
-        AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.AuthorizationDecorator<,>", false);
+        if (handler.CanRefuse)
+            sb.AppendLine(
+                "                    sp.GetService<global::Elarion.Abstractions.Authorization.AuthorizationOptions>(),");
+        sb.AppendLine(
+            "                    sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
+        AppendPipelineStep(sb, "                ", guard + "<,>", false);
     }
 
     private static void AppendValidationDecorator(StringBuilder sb, HandlerInfo handler) {

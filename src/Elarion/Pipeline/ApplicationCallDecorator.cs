@@ -3,9 +3,10 @@ using Elarion.Abstractions;
 namespace Elarion.Pipeline;
 
 /// <summary>
-/// Runs a handler that has no authorization decorator — an event consumer or an <c>[AllowAnonymous]</c> handler — as an
-/// <see cref="ApplicationCall"/>, so the handlers it calls in process run on behalf of the application, exactly like the
-/// handlers an admitted call calls (ADR-0141). The generator attaches it in the authorization decorator's place.
+/// Runs an operation that admits its caller without a check of its own (<c>[AllowAnonymous]</c>) as an
+/// <see cref="ApplicationCall"/>, so the handlers it sends in process run on behalf of the application, exactly like the
+/// handlers an operation that <see cref="AuthorizationDecorator{TRequest,TResponse}"/> admitted sends (ADR-0245,
+/// FR-018). The generator attaches it in the authorization decorator's place.
 /// </summary>
 /// <typeparam name="TRequest">The request type.</typeparam>
 /// <typeparam name="TResponse">The response type.</typeparam>

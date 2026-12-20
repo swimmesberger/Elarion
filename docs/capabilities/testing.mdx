@@ -106,6 +106,15 @@ validation, the unit of work. An EF Core context registered on the session (`Add
 same transaction and is rolled back with it. A host whose unit of work cannot roll back (no SQL session registered)
 is refused.
 
+`scope.SendAsync` sends as the caller, so it reaches operations only: a handler that is
+[no operation](/docs/concepts/authorization#handlers-that-are-no-operation) (a job's handler, an event consumer, a step
+only the application sends) answers `forbidden`. `scope.SendAsApplicationAsync` sends it as the application, inside an
+application call, as the job worker or an event's delivery would:
+
+```csharp
+var page = await scope.SendAsApplicationAsync<WriteExportPage.Command, Unit>(new WriteExportPage.Command(exportId, 1));
+```
+
 ## Tests whose code commits
 
 A rolled-back transaction cannot cover code that commits on a connection of its own: an HTTP request, a background
@@ -302,9 +311,9 @@ var runs = await host.Jobs.RunDueAsync();
 runs.Should().OnlyContain(run => run.Succeeded);
 ```
 
-- A job's handler is [application-only](/docs/concepts/authorization#handlers-only-the-application-sends): a test that
-  sends its command directly gets `forbidden`. Enqueue the job and run it with `RunDueAsync()`, or send it inside
-  `using var call = ApplicationCall.Begin();`.
+- A job's handler is [no operation](/docs/concepts/authorization#handlers-that-are-no-operation): a test that sends
+  its command directly gets `forbidden`. Enqueue the job and run it with `RunDueAsync()`, send it with
+  `scope.SendAsApplicationAsync`, or send it inside `using var call = ApplicationCall.Begin();`.
 - Turn the host's own worker off (`Elarion:Jobs:RunWorker` set to `false`). With the worker on, `RunDueAsync` throws,
   because the worker would race the test for the jobs.
 - `EnqueuedAsync<TCommand>()` lists the committed jobs of a command, oldest first, whatever their state, each with its

@@ -138,7 +138,12 @@ The delivery runs a consumer of either form as an
 [application call](/docs/concepts/authorization#on-whose-behalf-the-application-acts): what a method-form consumer
 sends in process through `IHandlerSender` is the application's, like a handler consumer's, and an operation it sends
 is checked only against what it declares, not against its operation permission. A delivery has no user, so a
-requirement the sent handler declares still refuses it.
+requirement the sent operation declares still refuses it.
+
+A consumer is a handler, no operation: it takes no permission, and a requirement, a route or `[AllowAnonymous]` on it is
+the build error `ELAUTH019`. Only the delivery runs it. Resolved by its type outside a delivery, from an endpoint or a
+test, it is [refused](/docs/concepts/authorization#handlers-that-are-no-operation); a test that runs a consumer itself
+begins an application call first.
 
 <Callout type="info">
   What the `CancellationToken` *means* differs by plane. For **domain** consumers it is the originating

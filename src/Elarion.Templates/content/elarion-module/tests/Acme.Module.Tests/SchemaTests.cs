@@ -17,7 +17,7 @@ public sealed class SchemaTests {
     [Fact]
     public async Task TheUiPackagesSchema_IsTheModulesSchema() {
         await using var host = ReferenceHost.Compose("Host=unused").Build();
-        // Mapped, not started: an [HttpEndpoint] that is not an operation is exported from its route.
+        // Mapped, not started: an [HttpEndpoint] off the operation wire is exported from its route.
         host.UseElarion();
         host.MapElarion();
         // LF and a final line feed on every operating system, so two runs write the same bytes.

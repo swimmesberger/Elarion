@@ -274,7 +274,7 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                               namespace Sample.App {
                                   [AppModule("App")] public static class AppModule { }
                                   [RequirePermission("reports", "read")] public abstract class SecuredBase { }
-                                  [AllowAnonymous] [FeatureGate(Negate = true)]
+                                  [Operation] [AllowAnonymous] [FeatureGate(Negate = true)]
                                   public sealed class ExportHandler : SecuredBase, IStreamHandler<Request, string> {
                                       public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(Request request, CancellationToken ct) =>
                                           ValueTask.FromResult(Result<IAsyncEnumerable<string>>.Success(Values()));
@@ -292,15 +292,18 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
 
     [Fact]
     public void AStreamThatDeclaresNoRequirement_RequiresItsOperationsPermission() {
-        // ADR-0141, aligned with the unary path: the permission named like the operation, "{module}.{operation}".
+        // ADR-0141, aligned with the unary path: the permission named like the operation, "{module}.{operation}". Spec
+        // 0086, FR-007: a stream handler takes it with [Operation].
         const string source = """
                               using System.Collections.Generic; using System.Threading; using System.Threading.Tasks;
                               using Elarion.Abstractions; using Elarion.Abstractions.Authorization; using Elarion.Abstractions.Modules;
                               namespace Sample.App {
                                   [AppModule("Reports")] public static class ReportsModule { }
                                   public sealed record Request;
+                                  [Operation]
                                   public sealed class ExportRowsHandler : IStreamHandler<Request, string> {
                                       public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(Request r, CancellationToken ct) => throw null!; }
+                                  [Operation]
                                   [RequireAuthenticated]
                                   public sealed class ExportOwnRowsHandler : IStreamHandler<Request, string> {
                                       public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(Request r, CancellationToken ct) => throw null!; }
@@ -517,6 +520,7 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                      public sealed record Request([property: StringLength(20)] string Name);
                      public sealed record UnaryRequest(string Name);
 
+                     [Operation]
                      {{handlerAttribute}}
                      public sealed class ReadHandler : IStreamHandler<Request, string>, IHandler<UnaryRequest, Result<string>> {
                          public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(Request request, CancellationToken ct) =>
@@ -614,6 +618,7 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
 
                                                public sealed record UnaryRequest(int Id);
                                                public sealed record StreamRequest(int Id);
+                                               [Operation]
                                                [AllowAnonymous]
                                                public sealed class DualHandler : IHandler<UnaryRequest, Result<string>>, IStreamHandler<StreamRequest, string> {
                                                    public static int Instances;

@@ -134,7 +134,8 @@ var handler = scope.ServiceProvider.GetRequiredService<IHandler<CreateClientComm
 var result = await handler.HandleAsync(command, ct);
 ```
 
-Outside an application call `Leave()` writes nothing. To send a handler as the application, use `IHandlerSender`, not
+Outside an application call `Leave()` writes nothing. A handler without `[Operation]` is no way in: an adapter that
+resolves one by its type gets `forbidden` (or an exception, for a response that is not a `Result`). To send a handler as the application, use `IHandlerSender`, not
 a transport's invoker: see [Authorization](/docs/concepts/authorization#a-transport-is-always-a-callers-entry).
 
 ## Invoke a server-streaming handler

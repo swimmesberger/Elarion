@@ -19,10 +19,10 @@ exist only there. Type names in this plan are today's unless a slice says otherw
 | `OperationAttribute`, `OperationTransports` with `None`, `McpToolAttribute`, `HandlerScopeAttribute`; `HandlerAttribute`, `HandlerTransports`, `McpHandlerAttribute` and `ApplicationOnlyAttribute` deleted | `Elarion.Abstractions` |
 | the transport-facing types renamed (spec FR-036) | `Elarion.Abstractions/Dispatch`, `Elarion`, `Elarion.Grpc` |
 | `OperationDefaults.IsOperation(type)` replaces `IsApplicationOnly`; `TakesImplicitRequirement` asks for an operation | `Elarion.Generators/OperationDefaults.cs`, the one rule the registration, the stream registration, the schema's client metadata, the catalog and the manifest read |
-| the guard on every handler that is no operation; the authorization decorator on operations and on any handler with `[RequireResource]`; `ELAUTH019`; `ELAUTH017` and `ELAUTH018` deleted; `ELJOB005` narrowed; `[Job]` beside `[Operation]` allowed; `ELRPC002` an error | `HandlerRegistrationGenerator.ApplicationOnly.cs`, `.Discovery.cs`, `.Emit.cs`, `.Jobs.cs` |
+| the guard on every handler that is no operation; the authorization decorator on operations and on any handler with `[RequireResource]`; `ELAUTH019`; `ELAUTH017` and `ELAUTH018` deleted; `ELJOB005` narrowed; `[Job]` beside `[Operation]` allowed; `ELRPC002` an error | `HandlerRegistrationGenerator.WayIn.cs` (was `.ApplicationOnly.cs`), `.Discovery.cs`, `.Emit.cs`, `.Jobs.cs` |
 | `[HttpEndpoint]` and the stream registration require `[Operation]` | the HTTP endpoint generator, `StreamHandlerRegistrationGenerator.cs` |
 | inside an application call, only the record rules are evaluated; a stream operation opens an application call after it admitted | `Elarion/Pipeline/AuthorizationDecorator.cs`, `HandlerAuthorizationRequirements.cs`, `StreamAuthorizationDecorator.cs` |
-| the refusal names both ways out; a second guard without the `Result` constraint that throws | `Elarion/Pipeline/ApplicationOnlyDecorator.cs`, renamed with its subject |
+| the refusal names both ways out; a second guard without the `Result` constraint that throws | `Elarion/Pipeline/ApplicationCallGuardDecorator.cs` (`ApplicationCallGuardDecorator`, `ApplicationCallThrowingGuardDecorator`), replacing `ApplicationOnlyDecorator.cs`; `StreamApplicationCallDecorator.cs` (`StreamApplicationCallGuardDecorator`) |
 | a way to leave an application call, used by the dispatcher and the invokers | `Elarion/Pipeline/ApplicationCall.cs`, `HandlerDispatcher`, `HandlerInvoker`, `ConnectionHandlerInvoker`, the gRPC invokers, `RpcToolInvoker`, the generated routes, `ElarionHttpResults` |
 | the generated consumer delegate begins the application call, for the handler form and the method form; a consumer's pipeline no longer does | `EventConsumerRegistrationGenerator.cs`, `HandlerRegistrationGenerator.Discovery.cs` (`runsAsApplicationCall`) |
 | an operation that answers a file, and a stream operation, are left out of the transports that route by name; `ELRPC005` only for a `Transports` argument that names one | `RpcMethodEmission`, `McpMetadataEmission`, the connection routes, the agent tools |
@@ -71,6 +71,20 @@ exist only there. Type names in this plan are today's unless a slice says otherw
 10. **"May" and "can" for `Transports`.** The generator reads whether `Transports` was written. An operation that
     answers a file, or a stream operation, with no `Transports` argument is left out of the transports that route by
     name; with an argument that names one it is `ELRPC005`.
+11. **As built in slice 4.** The guard reads `ApplicationCall.IsActive` and nothing else: no authorizer, provider or
+    setting. A stream handler that is no operation is refused before its stream starts, as a failed `Result`, like any
+    other refusal of a stream operation. Every admitted operation opens the application call around its inner handler
+    (`AuthorizationDecorator` on both paths; `ApplicationCallDecorator` only on an anonymous operation, the only
+    operation without the authorization decorator); a stream operation opens it for its start, the enumerator's
+    creation, every `MoveNextAsync` and the final dispose, and closes it between them. `[Operation]` sets
+    `Inherited = false`, so the predicate reads the attribute on the class itself, which is what the registration did
+    already; a requirement or a route inherited by a handler that is no operation is `ELAUTH019`. `[Operation]` on an
+    event consumer builds and makes it an operation with its permission; nothing refuses it yet. `[Job]` beside
+    `[Operation]` stays refused in this slice, as `ELJOB005` with the message that a caller would reach the job; slice 5
+    decides whether it becomes allowed. `ELMCP003` also reports `[McpTool]` on an operation that MCP cannot carry (a
+    streamed file, a stream). Two host endpoints that resolved a handler by type, the WebPush endpoints and the DAV
+    sources, leave the application call like a transport (they serve a caller over HTTP), so their handlers must be
+    operations: a CalDAV or CardDAV source handler is `[Operation(Transports = OperationTransports.None)]`.
 
 ## Slices
 
@@ -125,14 +139,14 @@ Each is one pull request and green on its own.
   resolve it themselves. An agent's turn starts inside the run's stream enumeration and carries its user as data
   (`AgentTurn.User`), which `AgentToolInvoker` seeds into the tool call's scope; a test runs a turn inside an
   application call.
-- How a stream operation refuses a caller, and whether a handler with `[HttpEndpoint]` may answer something other
-  than a `Result` today.
+- Settled in slice 4: a stream operation refuses a caller with a failed `Result` before its stream starts; a handler
+  with `[HttpEndpoint]` that does not answer a `Result` was `ELHTTP001` already, and as an operation it is `ELRPC002`.
 - Which other attributes are statements about callers and belong in `ELAUTH019`: `[Idempotent]`, `[VisibleWith]`,
   `[RequestPreset]`, `[ClientTag]`, `[HttpApi]` and `[Description]` were not read for this.
 - Whether `HandlerClientMetadata`, `StreamHandlerInvoker`, `StreamHandlerInvocation` and `StreamHandlerMetadata` are
   about the operation or the handler, and so whether the rule of FR-036 renames them.
-- Whether `[Operation]` on an event consumer should build.
+- Whether `[Operation]` on an event consumer should build. In slice 4 it builds (choice 11).
 - The cost of the guard on a handler that is sent at a high rate. Choice 7 was reasoned (a read on the request path),
   not measured.
-- `[Handler]` does not set `Inherited = false`, so a derived handler class inherits it by reflection. Whether the
-  generator reads inherited attributes for it was not checked; the predicate has to follow what the registration does.
+- Settled in slice 4: the registration read `[Operation]` on the class itself, so the attribute now sets
+  `Inherited = false` to say the same to reflection.

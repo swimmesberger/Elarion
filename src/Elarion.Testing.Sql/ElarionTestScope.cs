@@ -44,7 +44,11 @@ public sealed class ElarionTestScope : IAsyncDisposable {
         return Services.GetRequiredService<T>();
     }
 
-    /// <summary>Sends <paramref name="request"/> to its handler in this scope, through the handler's decorators.</summary>
+    /// <summary>
+    /// Sends <paramref name="request"/> to its handler in this scope, through the handler's decorators, as a caller with
+    /// the scope's user: an operation checks who may call, and a handler that is no operation is refused (send it with
+    /// <see cref="SendAsApplicationAsync{TRequest,TResponse}(TRequest,CancellationToken)"/>).
+    /// </summary>
     /// <typeparam name="TRequest">The request type.</typeparam>
     /// <typeparam name="TResponse">The success value type.</typeparam>
     /// <param name="request">The request.</param>
@@ -64,6 +68,39 @@ public sealed class ElarionTestScope : IAsyncDisposable {
         CancellationToken cancellationToken = default)
         where TRequest : notnull, IRequest<TRequest, TResponse> {
         return GetRequiredService<IHandlerSender>().SendAsync(request, cancellationToken);
+    }
+
+    /// <summary>
+    /// Sends <paramref name="request"/> to its handler in this scope as the application does, inside an
+    /// <see cref="Elarion.Pipeline.ApplicationCall"/>: the way to test a handler that is no operation (a step a job
+    /// sends, a job's handler, an event consumer), which <see cref="SendAsync{TRequest,TResponse}(TRequest,CancellationToken)"/>
+    /// sends as a caller and its guard therefore refuses (ADR-0245). An operation sent this way skips what it says about
+    /// its callers, as when another handler sends it in process.
+    /// </summary>
+    /// <typeparam name="TRequest">The request type.</typeparam>
+    /// <typeparam name="TResponse">The success value type.</typeparam>
+    /// <param name="request">The request.</param>
+    /// <param name="cancellationToken">Cancels the handler.</param>
+    public async ValueTask<Result<TResponse>> SendAsApplicationAsync<TRequest, TResponse>(TRequest request,
+        CancellationToken cancellationToken = default)
+        where TRequest : notnull {
+        using var call = Elarion.Pipeline.ApplicationCall.Begin();
+        return await SendAsync<TRequest, TResponse>(request, cancellationToken);
+    }
+
+    /// <summary>
+    /// Sends <paramref name="request"/> to its handler in this scope as the application does; both type arguments are
+    /// inferred. See <see cref="SendAsApplicationAsync{TRequest,TResponse}(TRequest,CancellationToken)"/>.
+    /// </summary>
+    /// <typeparam name="TRequest">The request type (inferred).</typeparam>
+    /// <typeparam name="TResponse">The success value type (inferred from the marker).</typeparam>
+    /// <param name="request">The request.</param>
+    /// <param name="cancellationToken">Cancels the handler.</param>
+    public async ValueTask<Result<TResponse>> SendAsApplicationAsync<TRequest, TResponse>(
+        IRequest<TRequest, TResponse> request, CancellationToken cancellationToken = default)
+        where TRequest : notnull, IRequest<TRequest, TResponse> {
+        using var call = Elarion.Pipeline.ApplicationCall.Begin();
+        return await SendAsync(request, cancellationToken);
     }
 
     /// <summary>Rolls the transaction back, with everything the scope wrote, and disposes the scope.</summary>

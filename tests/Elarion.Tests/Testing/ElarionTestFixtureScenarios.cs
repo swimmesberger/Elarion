@@ -1,7 +1,9 @@
 using System.Data.Common;
 using AwesomeAssertions;
+using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Migrations;
+using Elarion.Pipeline;
 using Elarion.Sql;
 using Elarion.Testing.Sql;
 using Elarion.Tests.Migrations;
@@ -14,7 +16,8 @@ namespace Elarion.Tests.Testing;
 /// The SQL test fixture (ADR-0154, spec 0027) on every provider: the database is leased and migrated, a test scope
 /// rolls back what its handlers committed, a reset empties the tables and writes the required data again, a test scope
 /// after a committing test starts from a reset, the pool hands a database back clean, a host on another database is
-/// refused, and the statement log reports a statement run many times on one session.
+/// refused, the statement log reports a statement run many times on one session, and a test scope sends a handler that is
+/// no operation as the application.
 /// </summary>
 public abstract class ElarionTestFixtureScenarios {
     protected static CancellationToken TestToken => TestContext.Current.CancellationToken;
@@ -60,6 +63,21 @@ public abstract class ElarionTestFixtureScenarios {
         }
 
         (await CountAsync(host, "SELECT count(*) FROM orders")).Should().Be(0);
+    }
+
+    // Spec 0086, FR-038: a handler that is no operation runs only inside an application call; the test scope sends it as
+    // the application, as the job worker or an event's delivery would.
+    [Fact]
+    public async Task Spec0086_FR038_ATestScope_SendsAHandlerThatIsNoOperation_AsTheApplication() {
+        await using var host = await StartAsync();
+        await using var scope = await host.BeginScopeAsync(cancellationToken: TestToken);
+
+        var asACaller = await scope.SendAsync<CountOrders, long>(new CountOrders(), TestToken);
+        var asTheApplication = await scope.SendAsApplicationAsync<CountOrders, long>(new CountOrders(), TestToken);
+
+        asACaller.Error!.Kind.Should().Be(ErrorKind.Forbidden);
+        asTheApplication.Value.Should().Be(0);
+        ApplicationCall.IsActive.Should().BeFalse("the application call ends with the send");
     }
 
     [Fact]
@@ -227,6 +245,14 @@ public abstract class ElarionTestFixtureScenarios {
             });
             services.AddRequiredData<OrderStatuses>();
             services.AddSeedData<DemoOrders>();
+            // A handler that is no operation, behind the guard its generated pipeline carries.
+            services.AddElarionHandlerSender();
+            services.AddScoped<IHandler<CountOrders, Result<long>>>(static provider =>
+                new ApplicationCallGuardDecorator<CountOrders, Result<long>>(
+                    new CountOrdersHandler(provider.GetRequiredService<ISqlSession>()),
+                    new HandlerMetadata(typeof(CountOrdersHandler), typeof(CountOrders), typeof(Result<long>)),
+                    null,
+                    null));
             if (redirect) database.Redirect(services);
             _provider = services.BuildServiceProvider();
             return ValueTask.FromResult<IServiceProvider>(_provider);
@@ -235,6 +261,14 @@ public abstract class ElarionTestFixtureScenarios {
         protected override async ValueTask StopHostAsync() {
             Stopped = true;
             if (_provider is not null) await _provider.DisposeAsync();
+        }
+    }
+
+    private sealed record CountOrders : IQuery;
+
+    private sealed class CountOrdersHandler(ISqlSession session) : IHandler<CountOrders, Result<long>> {
+        public async ValueTask<Result<long>> HandleAsync(CountOrders request, CancellationToken ct) {
+            return await session.QueryValueAsync<long>($"SELECT count(*) FROM orders", ct);
         }
     }
 

@@ -486,13 +486,13 @@ once, streamed, over the download endpoint.
 
 "Download all of these as one file" is the one export shape the single-blob download endpoint cannot
 serve: the archive is assembled per request from several stored blobs and never exists as a blob of its
-own. An HTTP-only handler builds it while it is sent: an `[HttpEndpoint]` without `[Operation]` returns a
-[streamed file](/docs/capabilities/transports/http-endpoints#streamed-files-http-only-endpoints) whose writer gets the
+own. An operation carried by its route builds it while it is sent: an `[Operation]` with an `[HttpEndpoint]` returns a
+[streamed file](/docs/capabilities/transports/http-endpoints#streamed-files-endpoints-off-the-operation-wire) whose writer gets the
 response body, so nothing is buffered in memory or staged in the database, and authorization and the module's
 feature gate guard it like every handler:
 
 ```csharp
-[HttpEndpoint("exports/{id}/bundle")]
+[Operation, HttpEndpoint("exports/{id}/bundle")]
 [RequirePermission("exports", "read")]
 public sealed class DownloadBundle(IExportParts parts, IBlobStore blobs, ILogger<DownloadBundle> logger)
     : IHandler<DownloadBundle.Query, Result<ElarionStreamedFile>> {

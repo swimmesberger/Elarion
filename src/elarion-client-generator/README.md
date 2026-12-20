@@ -26,8 +26,8 @@ The generated files are:
 | `rpc-schemas.ts` | `rpcParamsSchemas` and `rpcResultSchemas` Zod maps for runtime params/result validation, plus `rpcLimits` (with `rpcLimitsOf` for one member's), `rpcUploadLimits`, `rpcPresets`, `rpcSortKeys`, `rpcMaxSortLevels` and `rpcConstants` when the schema declares them. |
 | `rpc-client.ts`  | Browser/Node.js fetch client with typed calls (one request per operation), headers, `AbortSignal`, typed errors from problem details, and Zod-backed params/result validation. |
 
-A schema with HTTP endpoints that are not operations (an `[HttpEndpoint]` handler without `[Operation]`, such as a file
-download) also gives `http-client.ts` (`--http-client <file>` renames it):
+A schema with HTTP endpoints off the operation wire (an `[HttpEndpoint]` operation with
+`Transports = OperationTransports.None`, such as a file download) also gives `http-client.ts` (`--http-client <file>` renames it):
 
 ```ts
 import { createHttpApi } from './generated/http-client'

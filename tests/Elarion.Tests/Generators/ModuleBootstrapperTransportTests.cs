@@ -26,6 +26,7 @@ public sealed class ModuleBootstrapperTransportTests {
             [AppModule("Billing")]
             public static class BillingModule { }
 
+            [Operation(Transports = OperationTransports.None)]
             [HttpEndpoint("invoices/{id}")]
             public sealed class GetInvoice : IHandler<GetInvoice.Query, Result<GetInvoice.Response>> {
                 public sealed record Query : IQuery { public required System.Guid Id { get; init; } }
@@ -95,6 +96,7 @@ public sealed class ModuleBootstrapperTransportTests {
             [AppModule("Shipping")]
             public static class ShippingModule { }
 
+            [Operation(Transports = OperationTransports.None)]
             [HttpEndpoint("shipments")]
             public sealed class CreateShipment : IHandler<CreateShipment.Command, Result<CreateShipment.Response>> {
                 public sealed record Command : ICommand { public required string Address { get; init; } }
@@ -198,8 +200,9 @@ public sealed class ModuleBootstrapperTransportTests {
             .Should().Be(System.Text.RegularExpressions.Regex.Count(generated, "var __handler = "));
     }
 
-    // Spec 0065 (ADR-0219): an [HttpEndpoint] that is not an operation carries its client contract as inert metadata,
-    // under the name it would have as one; a handler the client calls as an operation carries none.
+    // Spec 0065 (ADR-0219): an [HttpEndpoint] off the operation wire carries its client contract as inert metadata, under
+    // its operation's name; a handler the client calls as an operation carries none. Since ADR-0245 such an endpoint is an
+    // operation on no transport that routes by name (OperationTransports.None).
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -217,6 +220,7 @@ public sealed class ModuleBootstrapperTransportTests {
 
                 public sealed record Response(int Count);
 
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("invoices/{id:int}")]
                 public sealed class CountInvoices : IHandler<CountInvoices.Query, Result<Response>> {
                     public sealed record Query(int Id) : IQuery;
@@ -255,7 +259,8 @@ public sealed class ModuleBootstrapperTransportTests {
         generated.Should().Contain("HttpEndpointContract { Name = \"drafts.create\"")
             .And.Contain("RequestIsBody = true");
         generated.Should().NotContain("HttpEndpointContract { Name = \"operations.create\"");
-        generated.Should().NotContain("(\"billing.countInvoices\", ", "the contract registers no operation");
+        generated.Should().Contain("(\"billing.countInvoices\", global::Elarion.Abstractions.OperationTransports.None,",
+            "no transport that routes by name carries it");
     }
 
     [Fact]
@@ -336,7 +341,7 @@ public sealed class ModuleBootstrapperTransportTests {
         var client = Argument(generated, "(\"seats.book\", global::Elarion.Abstractions.OperationTransports.All, ", "client: ");
         client.Should().Contain("RequiresAuthentication = true");
         generated.Should().Contain($".WithMetadata({client})");
-        // An HTTP-only endpoint carries its handler's requirement too.
+        // An endpoint off the operation wire carries its handler's requirement too.
         generated.Should().Contain(
             ".WithMetadata(new global::Elarion.Abstractions.Dispatch.OperationClientMetadata { Module = \"Seats\", AllowAnonymous = true })");
     }
@@ -359,12 +364,14 @@ public sealed class ModuleBootstrapperTransportTests {
 
             public sealed record Response(int Count);
 
+            [Operation(Transports = OperationTransports.None)]
             [HttpEndpoint("invoices/{id}")]
             public sealed class GetInvoice : IHandler<GetInvoice.Query, Result<Response>> {
                 public sealed record Query(int Id) : IQuery;
                 public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
             }
 
+            [Operation(Transports = OperationTransports.None)]
             [HttpEndpoint("invoices")]
             [HttpApi("partner")]
             public sealed class ListInvoices : IHandler<ListInvoices.Query, Result<Response>> {
@@ -372,6 +379,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
             }
 
+            [Operation(Transports = OperationTransports.None)]
             [HttpEndpoint("invoices/import")]
             [HttpApi("partner")]
             [RequestLimits(MaxBytes = 1024)]
@@ -388,12 +396,14 @@ public sealed class ModuleBootstrapperTransportTests {
             public sealed record Response(int Count);
 
             // The route template of ListInvoices, in no HTTP API: no duplicate, since the two are mapped apart.
+            [Operation(Transports = OperationTransports.None)]
             [HttpEndpoint("invoices")]
             public sealed class ListShipments : IHandler<ListShipments.Query, Result<Response>> {
                 public sealed record Query : IQuery;
                 public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
             }
 
+            [Operation(Transports = OperationTransports.None)]
             [HttpEndpoint("parcels")]
             [HttpApi("public")]
             public sealed class ListParcels : IHandler<ListParcels.Query, Result<Response>> {
@@ -480,6 +490,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 public ValueTask<Result<Response>> HandleAsync(Command request, CancellationToken ct) => default;
             }
 
+            [Operation(Transports = OperationTransports.None)]
             [HttpEndpoint("seats/count")]
             [AllowAnonymous]
             public sealed class CountSeats : IHandler<CountSeats.Query, Result<Response>> {
@@ -551,6 +562,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 public sealed record Response(int Count);
             }
             namespace Sample.Billing.Invoices {
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("invoices/export")]
                 public sealed class Export : IHandler<Export.Query, Result<Response>> {
                     public sealed record Query : IQuery;
@@ -558,6 +570,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 }
             }
             namespace Sample.Billing.Offers {
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("offers/export")]
                 public sealed class Export : IHandler<Export.Query, Result<Response>> {
                     public sealed record Query : IQuery;
@@ -588,6 +601,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("Payments")]
                 public static class PaymentsModule { }
 
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("payments")]
                 [Idempotent]
                 public sealed class CreatePayment : IHandler<CreatePayment.Command, Result<CreatePayment.Response>> {
@@ -597,6 +611,7 @@ public sealed class ModuleBootstrapperTransportTests {
                         ValueTask.FromResult<Result<Response>>(new Response(System.Guid.Empty));
                 }
 
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("payments/{id}")]
                 public sealed class GetPayment : IHandler<GetPayment.Query, Result<GetPayment.Response>> {
                     public sealed record Query : IQuery { public required System.Guid Id { get; init; } }
@@ -637,6 +652,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("Portal")]
                 public static class PortalModule { }
 
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("public/status")]
                 [AllowAnonymous]
                 public sealed class GetStatus : IHandler<GetStatus.Query, Result<GetStatus.Response>> {
@@ -651,6 +667,7 @@ public sealed class ModuleBootstrapperTransportTests {
                     public abstract ValueTask<Result<TResponse>> HandleAsync(TRequest request, CancellationToken ct);
                 }
 
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("public/terms")]
                 public sealed class GetTerms : PublicHandler<GetTerms.Query, GetTerms.Response> {
                     public sealed record Query : IQuery;
@@ -659,6 +676,7 @@ public sealed class ModuleBootstrapperTransportTests {
                         ValueTask.FromResult<Result<Response>>(new Response("terms"));
                 }
 
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("accounts/me")]
                 [RequirePermission("accounts", "read")]
                 public sealed class GetAccount : IHandler<GetAccount.Query, Result<GetAccount.Response>> {
@@ -859,6 +877,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("Catalog")]
                 public static class CatalogModule { }
 
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("products")]
                 public sealed class SearchProducts : IHandler<SearchProducts.Query, Result<SearchProducts.Response>> {
                     public sealed record Query : IQuery {
@@ -1201,6 +1220,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("Files")]
                 public static class FilesModule { }
 
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("files/{id}")]
                 public sealed class DownloadFile : IHandler<DownloadFile.Query, Result<ElarionFile>> {
                     public sealed record Query : IQuery { public required System.Guid Id { get; init; } }
@@ -1241,6 +1261,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("Files")]
                 public static class FilesModule { }
 
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("files/{id}/content")]
                 public sealed class StreamFile : IHandler<StreamFile.Query, Result<ElarionStreamedFile>> {
                     public sealed record Query : IQuery { public required System.Guid Id { get; init; } }
@@ -1279,6 +1300,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("Clients")]
                 public static class ClientsModule { }
 
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("clients")]
                 public sealed class CreateClient : IHandler<CreateClient.Command, Result<ElarionCreated<CreateClient.Response>>> {
                     public sealed record Command : ICommand { public required string Name { get; init; } }
@@ -1321,6 +1343,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("Exports")]
                 public static class ExportsModule { }
 
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("exports/{id}")]
                 public sealed class GetExport : IHandler<GetExport.Query, Result<GetExport.Response>> {
                     public sealed record Query : IQuery { public required System.Guid Id { get; init; } }
@@ -1332,6 +1355,7 @@ public sealed class ModuleBootstrapperTransportTests {
                         ValueTask.FromResult<Result<Response>>(new Response("x"));
                 }
 
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("exports")]
                 public sealed class ListExports : IHandler<ListExports.Query, Result<ListExports.Response>> {
                     public sealed record Query : IQuery;
@@ -1409,6 +1433,7 @@ public sealed class ModuleBootstrapperTransportTests {
                     public static IEndpointRouteBuilder ConfigureEndpointGroup(IEndpointRouteBuilder root) => root;
                 }
 
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("invoices/{id}")]
                 public sealed class GetInvoice : IHandler<GetInvoice.Query, Result<GetInvoice.Response>> {
                     public sealed record Query : IQuery { public required System.Guid Id { get; init; } }
@@ -1524,6 +1549,7 @@ public sealed class ModuleBootstrapperTransportTests {
                     public static IEndpointRouteBuilder ConfigureEndpointGroup(IEndpointRouteBuilder root) => root;
                 }
 
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("invoices/{id}")]
                 public sealed class GetInvoice : IHandler<GetInvoice.Query, Result<GetInvoice.Response>> {
                     public sealed record Query : IQuery { public required System.Guid Id { get; init; } }
@@ -1539,6 +1565,7 @@ public sealed class ModuleBootstrapperTransportTests {
                     public static IEndpointRouteBuilder ConfigureEndpointGroup(IEndpointRouteBuilder root) => root;
                 }
 
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("shipments")]
                 public sealed class CreateShipment : IHandler<CreateShipment.Command, Result<CreateShipment.Response>> {
                     public sealed record Command : ICommand { public required string Address { get; init; } }
@@ -1805,6 +1832,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("Shipping")]
                 public static class ShippingModule { }
 
+                [Operation(Transports = OperationTransports.None)]
                 [HttpEndpoint("shipments")]
                 public sealed class CreateShipment : IHandler<CreateShipment.Command, Result<CreateShipment.Response>> {
                     public sealed record Command : ICommand { public required string Address { get; init; } }

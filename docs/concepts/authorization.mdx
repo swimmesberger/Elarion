@@ -3,9 +3,9 @@ title: Authorization
 description: Declarative, transport-neutral handler authorization — claims, roles, permissions, and named policies — independent of the authentication provider.
 ---
 
-Authorization in Elarion is **declarative, transport-neutral and on by default**. A handler that declares nothing
-requires an authenticated caller who holds the permission named like its operation; you annotate a handler only when
-it differs. A generated decorator enforces it before the handler runs, under every transport (the operation wire, MCP, HTTP)
+Authorization in Elarion is **declarative, transport-neutral and on by default**. Only an operation is a way in, and
+an operation that declares nothing requires an authenticated caller who holds the permission named like it; you
+annotate an operation only when it differs. A generated decorator enforces it before the handler runs, under every transport (the operation wire, MCP, HTTP)
 identically. It depends only on the claims of the current user — never on the authentication
 provider or an `HttpContext` — so ASP.NET Core Identity, Entra ID, or any OIDC/JWT setup all work with
 the same attributes.
@@ -32,7 +32,9 @@ requirements and asks an `IAuthorizer` to evaluate them against that snapshot.
 
 ## The default: the operation's own permission
 
-Every handler requires an authenticated caller who holds **the permission named like its operation**:
+Only an **operation**, a handler that carries `[Operation]`, is a way in: a caller reaches nothing else
+([handlers that are no operation](#handlers-that-are-no-operation)). Every operation requires an authenticated caller
+who holds **the permission named like it**:
 
 ```csharp
 [Operation("invoices.create")]            // requires the permission "invoices.create"
@@ -43,7 +45,8 @@ public sealed class CreateInvoice(AppDbContext db)
 The name is the explicit `[Operation("…")]` name, or, for a bare `[Operation]`, the inferred one with the camel-cased
 module in front (`invoicing.createInvoice`), the same name the RPC method has. The check **fails closed**: a caller
 without the permission gets `Forbidden`, an anonymous caller `Unauthorized`, and a permission nobody was granted
-refuses every caller. So a handler you forgot to annotate is closed, not open.
+refuses every caller. So an operation you forgot to annotate is closed, not open, and a handler you forgot to make an
+operation is no way in at all.
 
 The host says in one line who holds permissions ([granting permissions](#granting-permissions)):
 
@@ -53,18 +56,15 @@ builder.AddElarion(elarion => elarion
     .UseAuthorization(grants => grants.GrantAll("admin")));
 ```
 
-A handler does not take the implicit requirement when
+An operation does not take the implicit requirement when
 
 - it **declares who may call it** with one of the attributes below: what it declares replaces the default.
   `[RequireAuthenticated]` is "any signed-in caller". `[RequireResource]` says *which record*, not *who*, so the
   operation's permission still applies next to it;
-- it is **`[AllowAnonymous]`**: public, no authorization at all;
-- it **consumes an event**: it acts on behalf of the application ([below](#on-whose-behalf-the-application-acts));
-- it is **application-only**: a `[Job]` handler, or one marked `[ApplicationOnly]`. Only the application sends it, so
-  it has no permission, and a call from outside the application is refused
-  ([below](#handlers-only-the-application-sends));
-- its response is **not a `Result`**: no transport dispatches such a handler, so only application code reaches it,
-  and it has no way to answer a refusal.
+- it is **`[AllowAnonymous]`**: public, no authorization at all.
+
+An operation answers a `Result` (`ELRPC002`), so it can always refuse a caller. A handler without `[Operation]` takes
+no permission: an event consumer, a job's handler and any handler only the application sends.
 
 A singleton handler that takes the requirement is a build error (`ELSG013`), because the check reads the scoped
 current user: make it `[AllowAnonymous]` or give it a scoped lifetime. Because `Require*` and `[AllowAnonymous]` are
@@ -187,9 +187,10 @@ always.
 
 ## On whose behalf the application acts
 
-The default guards the call that **enters** the application. Once a caller is admitted, the handler runs as an
-**application call**: a handler it calls in process (through `IHandlerSender`, a module contract or an injected
-handler) is checked only against what that handler **declares**. The application, not the caller, decided to make
+The default guards the call that **enters** the application. Once a caller is admitted, the operation runs as an
+**application call**, a stream operation at every step, an `[AllowAnonymous]` one included: a handler it calls in
+process (through `IHandlerSender`, a module contract or an injected handler) runs, and an operation it calls is checked
+only against what that operation **declares**. The application, not the caller, decided to make
 the nested call, so the caller does not also need the nested operation's permission.
 
 Some code serves no caller at all and runs as an application call from the start:
@@ -197,14 +198,15 @@ Some code serves no caller at all and runs as an application call from the start
 - **Event consumers**, of both forms: a handler whose request implements `IDomainEvent` or `IIntegrationEvent`, and a
   `[ConsumeEvent]` method of a service. The delivery of the event begins the application call, whichever bus delivers
   it. A domain event was raised by a command whose caller was admitted; an integration event was published by a system
-  the application trusts to publish it. A consumer takes no implicit requirement, and what it sends in process is the
-  application's. A requirement a handler declares still applies, and on a delivery scope there is no caller to satisfy
-  it.
-- **Jobs**, **workflows**, **durable objects**, **node timers**, **actors** (every turn, whoever activated the actor),
-  **actor event relays** and **`[AllowAnonymous]` handlers**.
+  the application trusts to publish it. A consumer is no operation, so it takes no permission and declares no
+  requirement (`ELAUTH019`), and what it sends in process is the application's. Resolved by its type outside a
+  delivery, it is refused.
+- **Jobs**, **schedules**, **workflows**, **durable objects**, **node timers**, **actors** (every turn, whoever
+  activated the actor) and **actor event relays**.
 
 Start one yourself only at an entry point of your own that serves no caller, such as a hosted service that sends
-commands, never around code that serves a caller:
+commands, never around code that serves a caller. A test sends as the application the same way, or with
+[`SendAsApplicationAsync`](/docs/capabilities/testing):
 
 ```csharp
 using var call = ApplicationCall.Begin();
@@ -229,26 +231,33 @@ every step, since a step runs in the context of the code that reads the stream.
 A custom transport that resolves a handler from its scope itself, rather than through one of these, leaves the
 application call around that call with `ApplicationCall.Leave()`.
 
-### Handlers only the application sends
+### Handlers that are no operation
 
-A [job](/docs/capabilities/jobs)'s handler is run by the job worker, never by a caller. It is **application-only**: it
-takes no permission, so it appears in no grants file, catalog or TypeScript `Permissions`, and it runs only inside an
-application call. A call that reaches it from outside one is refused with `forbidden` and a warning in the log that
-names the handler: gRPC by type, a custom transport, a typed connection call, an endpoint of the host, a test that
-sends it directly. Without that refusal, dropping the permission would leave such a caller unchecked.
-
-Mark any other handler that only the application sends `[ApplicationOnly]`, such as the step a job sends for each page
-it writes:
+A handler without `[Operation]` is code of the application, no way in. A [job](/docs/capabilities/jobs)'s handler, an
+event consumer, the step a job sends for each page it writes: none takes a permission, so none appears in a grants
+file, the catalog, the exported schema or the TypeScript `Permissions`. It keeps its name for telemetry, audit and
+caching. It runs only inside an application call:
 
 ```csharp
-[ApplicationOnly]
+// No [Operation]: only the export job sends it, once for each page.
 public sealed class WriteExportPage(IJobContext job, ISqlSession sql) : IHandler<WriteExportPage.Command> { /* … */ }
 ```
 
-The build refuses what would contradict it: offering an application-only handler on a transport or a route
-(`ELAUTH017`), and making it `[AllowAnonymous]`, declaring a requirement on an `[ApplicationOnly]` handler, a consumer,
-a response that is not a `Result`, or a stream handler (`ELAUTH018`). A user who should start the work gets an
-operation of their own that enqueues the job or sends the command. Why: [ADR-0243](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0243-a-job-handler-is-application-only.md).
+A call that reaches it from outside one is refused with `forbidden` and the configured forbidden message: gRPC by type,
+a custom transport, a typed connection call, an endpoint of the host, a test that sends it directly. The refusal writes
+a warning in the category `Elarion.Authorization` that names the handler and both ways out, adding `[Operation]` to let
+callers reach it or sending it inside an application call; it sets the denied outcome on the activity and counts in
+`handler.authorization.denied.count`. A handler whose response is not a `Result` cannot answer a refusal and throws an
+`InvalidOperationException` that says the same. A stream handler without `[Operation]` is refused before its stream
+starts. The guard needs no authorizer, no user and no setting, so it holds in a host that registers none.
+
+A statement about callers on such a handler would be a way in without a permission, so the build refuses it,
+carried or inherited (`ELAUTH019`): `[HttpEndpoint]`, `[McpTool]`, `[RequirePermission]`, `[RequirePermissionFor]`,
+`[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]`, `[RequireAuthenticated]` and `[AllowAnonymous]`.
+`[RequireResource]` says which record, not who, and still applies inside the application call. A `[Job]` that is also an
+`[Operation]` is `ELJOB005`. A user who should start the work gets an operation of their own that enqueues the job or
+sends the command. Why: [ADR-0243](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0243-a-job-handler-is-application-only.md)
+and [ADR-0245](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0245-a-handler-is-code-an-operation-is-the-way-in.md).
 
 ## The authorizer seam
 
@@ -345,11 +354,10 @@ public sealed class ViewAsRule(IViewAsSession session) : IGlobalAuthorizationRul
 Named policies receive the same `HandlerType`.
 
 <Callout type="warn">
-A rule runs for every call that **enters** the application through a handler that is authorized: every handler
-except `[AllowAnonymous]` ones, event consumers and handlers whose response is not a `Result`. It does not run again
-for an in-process call of a handler that declares nothing ([application calls](#on-whose-behalf-the-application-acts)):
-the call that entered already passed the rules. A consumer carrying an **explicit** `Require*` is rejected as
-unauthenticated on its delivery scope, before any rule is consulted.
+A rule runs for every call that **enters** the application through an operation that is authorized: every operation
+except `[AllowAnonymous]` ones. It does not run again for an in-process call of an operation that declares nothing
+([application calls](#on-whose-behalf-the-application-acts)), nor for a handler that is no operation: the call that
+entered already passed the rules.
 
 Rules always run **behind the authentication gate**: a handler that declares any requirement rejects an
 unauthenticated caller with `Unauthorized` before rules are reached, so a rule never has to defend against a

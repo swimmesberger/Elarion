@@ -50,6 +50,7 @@ public sealed class HttpEndpointContractTests {
             public sealed record MissingStatements(IReadOnlyList<int> Ids);
 
             // The typical case: up to 1,000 ids and options in a POST body, answered by a download.
+            [Operation(Transports = OperationTransports.None)]
             [AllowAnonymous]
             [HttpEndpoint(HttpVerb.Post, "statements/export")]
             [ProducesError("statements.missing", ErrorKind.NotFound, typeof(MissingStatements))]
@@ -66,6 +67,7 @@ public sealed class HttpEndpointContractTests {
             }
 
             // Declares no requirement, so it requires the permission named like it (ADR-0141).
+            [Operation(Transports = OperationTransports.None)]
             [HttpEndpoint("statements/{accountId:int}")]
             public sealed class FindStatements : IHandler<FindStatements.Query, Result<FindStatements.Response>> {
                 public sealed record Query : IQuery {
@@ -79,6 +81,7 @@ public sealed class HttpEndpointContractTests {
                     ValueTask.FromResult<Result<Response>>(new Response(1));
             }
 
+            [Operation(Transports = OperationTransports.None)]
             [AllowAnonymous]
             [Idempotent]
             [HttpEndpoint(HttpVerb.Post, "statements")]
@@ -120,7 +123,7 @@ public sealed class HttpEndpointContractTests {
     }
 
     [Fact]
-    public async Task Spec0065_FR001_AnHttpOnlyHandler_IsInTheSchemasEndpoints_WithRequestLimitsAndRoute() {
+    public async Task Spec0065_FR001_AnEndpointOffTheOperationWire_IsInTheSchemasEndpoints_WithRequestLimitsAndRoute() {
         await using var app = Build();
 
         var schema = Export(app);
@@ -168,12 +171,15 @@ public sealed class HttpEndpointContractTests {
     }
 
     [Fact]
-    public async Task Spec0065_FR003_AnHttpOnlyHandler_IsNotAnOperation() {
+    public async Task Spec0065_FR003_AnEndpointOffTheOperationWire_IsOnNoTransportThatRoutesByName() {
         await using var app = Build();
         await app.StartAsync(Ct);
 
-        app.Services.GetRequiredService<OperationDispatcher>().AllRoutes.Select(static route => route.Name)
-            .Should().NotContain("banking.exportStatements").And.Contain("banking.getBalance");
+        // Spec 0086 (ADR-0245): such an endpoint is an operation on no transport that routes by name, so it keeps its
+        // permission and OperationInvoker finds it; the dispatch by name does not.
+        var routes = app.Services.GetRequiredService<OperationDispatcher>().AllRoutes.ToDictionary(static route => route.Name);
+        routes["banking.exportStatements"].Transports.Should().Be(OperationTransports.None);
+        routes.Should().ContainKey("banking.getBalance");
         var schema = Export(app);
         schema["methods"]!.AsObject().Should().NotContainKey("banking.exportStatements");
         schema["endpoints"]!.AsObject().Should().NotContainKey("banking.getBalance", "the operation serves the client");

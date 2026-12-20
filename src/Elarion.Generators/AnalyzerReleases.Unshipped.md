@@ -39,7 +39,7 @@
  ELEVT003   | Elarion.Generators                 | Warning  | Event consumer is not in any module
  ELEVT005   | Elarion.Generators                 | Error    | Invalid handler-form event consumer
  ELEVT006   | Elarion.Generators                 | Error    | Event consumers have the same durable identity
- ELMCP003   | Elarion.Mcp                        | Warning  | MCP customization is ignored when the handler excludes MCP
+ ELMCP003   | Elarion.Mcp                        | Warning  | MCP customization is ignored when MCP does not carry the operation
  ELHTTP001  | Elarion.Http                       | Warning  | HTTP endpoint handler has no resolvable request/response shape
  ELHTTP002  | Elarion.Http                       | Warning  | Duplicate HTTP endpoint route
  ELHTTP003  | Elarion.Http                       | Warning  | HTTP endpoint handler is not in any module
@@ -90,7 +90,7 @@
  ELAPI003   | Elarion.Modules                    | Warning  | Module API interface is not in any module
  ELAPI004   | Elarion.Modules                    | Error    | Duplicate module API method
  ELRPC001   | Elarion.Operations                 | Warning  | RPC method handler is not in any module
- ELRPC002   | Elarion.Operations                 | Warning  | RPC handler has no resolvable request/response shape
+ ELRPC002   | Elarion.Operations                 | Error    | An operation does not answer a Result
  ELRPC003   | Elarion.Operations                 | Warning  | Duplicate operation name across the handler bus
  ELRPC004   | Elarion.Operations                 | Error    | Response member is omitted from the wire contract
  ELRPC005   | Elarion.Operations                 | Error    | A transport that routes by name cannot carry this operation
@@ -130,8 +130,7 @@
  ELAUTH014  | Elarion.Abstractions.Authorization | Warning  | Permission is in none of its module's permission sets
  ELAUTH015  | Elarion.Abstractions.Authorization | Warning  | Handler in a module requires a role
  ELAUTH016  | Elarion.Abstractions.Authorization | Error    | Permission name contains a colon
- ELAUTH017  | Elarion.Abstractions.Authorization | Error    | An application-only handler is offered to callers
- ELAUTH018  | Elarion.Abstractions.Authorization | Error    | An application-only handler cannot be used
+ ELAUTH019  | Elarion.Abstractions.Authorization | Error    | A statement about callers needs an operation
  ELPOL001   | Elarion.Abstractions.Authorization | Error    | [AuthorizationPolicy] must be on an IAuthorizationPolicy
  ELPOL002   | Elarion.Abstractions.Authorization | Warning  | Authorization policy is not in any module
  ELPERM001  | Elarion.Abstractions.Authorization | Warning  | Authorization requirement is not in any module

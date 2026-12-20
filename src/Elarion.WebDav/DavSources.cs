@@ -1,4 +1,5 @@
 using Elarion.Abstractions;
+using Elarion.Abstractions.Dispatch;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -76,8 +77,12 @@ internal static class DavSources {
                 throw new InvalidOperationException($"Two {kind.Noun}s are named '{name}'; {typeof(TQuery).Name} must use another name.");
 
         services.AddSingleton(new DavSourceRegistration<TListing>(name, typeof(TQuery), typeof(IHandler<TQuery, Result<TListing>>),
-            static (provider, cancellationToken) =>
-                provider.GetRequiredService<IHandler<TQuery, Result<TListing>>>().HandleAsync(new TQuery(), cancellationToken)));
+            static (provider, cancellationToken) => {
+                // A DAV client is a caller (ADR-0245): its source's operation checks it, even when the host serves the
+                // request from inside an application call; a handler that is no operation is refused.
+                using var caller = ApplicationCallMark.Leave();
+                return provider.GetRequiredService<IHandler<TQuery, Result<TListing>>>().HandleAsync(new TQuery(), cancellationToken);
+            }));
     }
 
     /// <summary>

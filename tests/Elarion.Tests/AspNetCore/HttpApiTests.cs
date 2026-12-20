@@ -39,6 +39,7 @@ public sealed class HttpApiTests {
 
             public sealed record Invoice(int Id);
 
+            [Operation(Transports = OperationTransports.None)]
             [HttpEndpoint("invoices/{id}")]
             [RequireAuthenticated]
             public sealed class GetInvoice : IHandler<GetInvoice.Query, Result<Invoice>> {
@@ -48,6 +49,7 @@ public sealed class HttpApiTests {
             }
 
             // Requires the permission named like it, which no caller of these tests holds.
+            [Operation(Transports = OperationTransports.None)]
             [HttpEndpoint("invoices")]
             public sealed class ListInvoices : IHandler<ListInvoices.Query, Result<Invoice>> {
                 public sealed record Query : IQuery;
@@ -65,6 +67,7 @@ public sealed class HttpApiTests {
 
             public sealed record Parcel(string Code);
 
+            [Operation(Transports = OperationTransports.None)]
             [HttpEndpoint("parcels")]
             [RequireAuthenticated]
             public sealed class ListParcels : IHandler<ListParcels.Query, Result<Parcel>> {
@@ -80,6 +83,7 @@ public sealed class HttpApiTests {
 
             public sealed record Product(string Name);
 
+            [Operation(Transports = OperationTransports.None)]
             [HttpEndpoint("products")]
             [AllowAnonymous]
             public sealed class ListProducts : IHandler<ListProducts.Query, Result<Product>> {
@@ -88,6 +92,7 @@ public sealed class HttpApiTests {
                     ValueTask.FromResult<Result<Product>>(new Product("all"));
             }
 
+            [Operation(Transports = OperationTransports.None)]
             [HttpEndpoint("products/featured")]
             [HttpApi("public")]
             [RequireAuthenticated]

@@ -41,6 +41,7 @@ public sealed class ValidationDecoratorGeneratorTests {
 
                                   public sealed record CreateThingResponse(string Name);
 
+                                  [Operation]
                                   [RequirePermission("things", "write")]
                                   [FeatureGate("new-things")]
                                   public sealed class CreateThingHandler : IHandler<CreateThingCommand, Result<CreateThingResponse>> {

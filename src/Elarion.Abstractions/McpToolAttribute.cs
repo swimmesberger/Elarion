@@ -6,7 +6,8 @@ namespace Elarion.Abstractions;
 /// when absent, the handler is exposed as an MCP tool with a name derived from its operation name.
 /// Tool/parameter descriptions come from <see cref="System.ComponentModel.DescriptionAttribute"/>, not from
 /// this attribute. To keep a handler off the MCP surface, set
-/// <c>[Operation(..., Transports = OperationTransports.Rpc)]</c>.
+/// <c>[Operation(..., Transports = OperationTransports.Rpc)]</c>. On a handler without <see cref="OperationAttribute"/> it
+/// is the build error <c>ELAUTH019</c>; on an operation that MCP does not carry it is the warning <c>ELMCP003</c>.
 /// </summary>
 /// <example>
 /// <code>
