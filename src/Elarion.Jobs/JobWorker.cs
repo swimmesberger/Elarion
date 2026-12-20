@@ -526,8 +526,9 @@ internal sealed class JobWorker : BackgroundService {
     }
 
     /// <summary>
-    /// Runs the due jobs of one store on the caller's behalf, one at a time in the order of their due times, through the
-    /// hosted loop's own claim, run and end (FR-049): the drain of the test support, on a host whose own worker is off.
+    /// Runs the due jobs of one store on the caller's behalf, one at a time in the order the claim takes them (the queues'
+    /// priorities, then the due times, spec 0084), through the hosted loop's own claim, run and end (FR-049): the drain of
+    /// the test support, on a host whose own worker is off.
     /// Registers a worker row of its own for the drain and removes it before it returns, so the next test finds none.
     /// </summary>
     /// <param name="scopes">The store's scopes.</param>
@@ -556,7 +557,11 @@ internal sealed class JobWorker : BackgroundService {
         try {
             var empty = 0;
             while (true) {
-                var next = await store.NextDueAsync(kind.Known, _time.GetUtcNow(), ct).ConfigureAwait(false);
+                // Spec 0084: the queues' priorities as the claim reads them, at every claim.
+                var queues = _options.CurrentValue.Queues;
+                var next = await store.NextDueAsync(kind.Known, _time.GetUtcNow(),
+                        queue => queues.TryGetValue(queue, out var options) ? options.Priority : 0, ct)
+                    .ConfigureAwait(false);
                 if (next is not { } due) return reports;
 
                 if (reports.Count >= maxRuns) {

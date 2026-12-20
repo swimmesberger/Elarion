@@ -687,27 +687,45 @@ internal sealed class JobStoreWorker(
     }
 
     /// <summary>
-    /// The queue and name of the waiting job of a known name that is due first, in a queue that is not paused, and whose
-    /// key does not run, read outside a write transaction; <see langword="null"/> when none is due. The test support's drain claims it next, so it runs
-    /// the jobs of every queue in the order of their due times.
+    /// The queue and name of the waiting job of a known name that the claim would start next, in a queue that is not
+    /// paused, and whose key does not run, read outside a write transaction; <see langword="null"/> when none is due. The
+    /// test support's drain claims it next, so it runs the jobs as the claim orders them (spec 0084): the queue of the
+    /// highest <paramref name="priority"/> that has a due job first, and inside it, and between queues of one priority,
+    /// the job due first. Where the claim lets queues of one priority take turns, the drain takes the earlier due time,
+    /// so what a test sees does not depend on the turn.
     /// </summary>
+    /// <param name="known">The names and former names this application knows.</param>
+    /// <param name="now">The application's clock.</param>
+    /// <param name="priority">The priority of a queue, as the claim reads it.</param>
+    /// <param name="ct">Cancels the read.</param>
     public async Task<(string Queue, string Name)?> NextDueAsync(IReadOnlyCollection<string> known, DateTimeOffset now,
-        CancellationToken ct) {
+        Func<string, int> priority, CancellationToken ct) {
         await using var scope = Scopes.CreateAsyncScope();
         var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
-        var next = await session.QueryAsync<JobQueueName>(
+        // The first due job of each queue: a host has few queues, and the priorities are the options', not the store's.
+        var firsts = await session.QueryAsync<JobQueueName>(
                 $"""
-                 SELECT j.queue, j.name FROM {Tables.Jobs} j
-                 WHERE j.state = {JobStates.Waiting} AND j.due_on_utc <= {now} AND j.name IN {known}
-                   AND NOT EXISTS (SELECT 1 FROM {Tables.QueuePauses} p WHERE p.queue = j.queue)
-                   AND (j.job_key IS NULL OR NOT EXISTS (
-                       SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
-                 ORDER BY j.due_on_utc, j.id
-                 LIMIT 1
+                 SELECT d.queue, d.name, d.due_on_utc FROM (
+                     SELECT j.queue, j.name, j.due_on_utc,
+                            ROW_NUMBER() OVER (PARTITION BY j.queue ORDER BY j.due_on_utc, j.id) AS place
+                     FROM {Tables.Jobs} j
+                     WHERE j.state = {JobStates.Waiting} AND j.due_on_utc <= {now} AND j.name IN {known}
+                       AND NOT EXISTS (SELECT 1 FROM {Tables.QueuePauses} p WHERE p.queue = j.queue)
+                       AND (j.job_key IS NULL OR NOT EXISTS (
+                           SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
+                 ) d
+                 WHERE d.place = 1
                  """,
                 ct)
             .ConfigureAwait(false);
-        return next is [var first] ? (first.Queue, first.Name) : null;
+        if (firsts.Count == 0) return null;
+
+        var next = firsts
+            .OrderByDescending(first => priority(first.Queue))
+            .ThenBy(static first => first.DueOnUtc)
+            .ThenBy(static first => first.Queue, StringComparer.Ordinal)
+            .First();
+        return (next.Queue, next.Name);
     }
 
     /// <summary>
@@ -834,12 +852,14 @@ internal sealed partial record JobCandidate {
     public string? JobKey { get; init; }
 }
 
-/// <summary>The queue and the stored name of the job the drain of the test support claims next.</summary>
+/// <summary>The queue, the stored name and the due time of the first due job of a queue, for the drain of the test support.</summary>
 [SqlRecord("elarion_jobs")]
 internal sealed partial record JobQueueName {
     public required string Queue { get; init; }
 
     public required string Name { get; init; }
+
+    public required DateTimeOffset DueOnUtc { get; init; }
 }
 
 /// <summary>How many jobs of a stored name wait.</summary>

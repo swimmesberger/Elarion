@@ -229,6 +229,31 @@ public abstract class JobTestSupportScenarios {
     }
 
     [Fact]
+    public async Task Spec0084_FR049_TheDueJobs_RunInTheOrderTheClaimTakesThem_TheQueueOfTheHighestPriorityFirst() {
+        await using var host = await StartAsync(new JobsHost(this, configure: static services =>
+            services.Configure<JobsOptions>(static options =>
+                options.Queues["reports"] = new JobQueueOptions { Priority = 10 })));
+        var tag = Tag();
+        var order = new List<string>();
+        _script.Default = call => {
+            lock (order) order.Add(call.Command.GetType().Name);
+            return Task.FromResult(Result.Success());
+        };
+        await EnqueueAsync(host, new PlainJob(tag), TimeSpan.FromMinutes(1));
+        await EnqueueAsync(host, new NoTransactionJob(tag), TimeSpan.FromMinutes(2));
+        await EnqueueAsync(host, new ReportJob(tag), TimeSpan.FromMinutes(3));
+        await EnqueueAsync(host, new ReportJob(tag), TimeSpan.FromMinutes(4));
+        _clock.Advance(TimeSpan.FromMinutes(5));
+
+        var runs = await host.Jobs.RunDueAsync(Ct);
+
+        runs.Select(static run => run.Job.Name).Should()
+            .Equal(["test.report", "test.report", "test.plain", "test.no-transaction"],
+                "the queue 'reports' has the higher priority, so its jobs go first, each queue's in the order of its due times");
+        order.Should().Equal(nameof(ReportJob), nameof(ReportJob), nameof(PlainJob), nameof(NoTransactionJob));
+    }
+
+    [Fact]
     public async Task Spec0068_FR049_ATestScope_ListsWhatItsTransactionEnqueued_WhichTheFixtureDoesNotSee() {
         await using var host = await StartAsync(new JobsHost(this));
         var tag = Tag();
@@ -407,7 +432,8 @@ public abstract class JobTestSupportScenarios {
     }
 
     /// <summary>A host built by hand on the test database, with the store, the test jobs and the test's clock.</summary>
-    private sealed class JobsHost(JobTestSupportScenarios scenarios, bool runWorker = false)
+    private sealed class JobsHost(JobTestSupportScenarios scenarios, bool runWorker = false,
+        Action<IServiceCollection>? configure = null)
         : ElarionTestFixture(scenarios.Server) {
         private ServiceProvider? _provider;
 
@@ -419,6 +445,7 @@ public abstract class JobTestSupportScenarios {
             scenarios.AddDatabase(services, database);
             services.AddElarionMigrations(options => options.ApplyOnStartup = false);
             scenarios.AddJobs(services, runWorker);
+            configure?.Invoke(services);
             _provider = services.BuildServiceProvider();
             return ValueTask.FromResult<IServiceProvider>(_provider);
         }

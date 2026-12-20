@@ -32,8 +32,8 @@ internal interface IJobTestSupport {
     Task<string?> ReadStateAsync(IServiceProvider services, Guid jobId, CancellationToken ct);
 
     /// <summary>
-    /// Runs the due jobs of a store one at a time, in the order of their due times, through the worker's claim, scope,
-    /// pipeline and end, until none is due by the host's clock.
+    /// Runs the due jobs of a store one at a time, in the order the claim takes them (the queues' priorities, then the due
+    /// times), through the worker's claim, scope, pipeline and end, until none is due by the host's clock.
     /// </summary>
     /// <param name="scopes">The store's scopes: the application's, or one tenant's under a store per tenant.</param>
     /// <param name="maxRuns">How many runs one call makes before it gives up on a job that keeps enqueueing itself.</param>

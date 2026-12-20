@@ -1,9 +1,7 @@
-using System.Collections.Concurrent;
 using AwesomeAssertions;
 using Billing.Application.Domain;
 using Billing.Application.Modules.Clients.Handlers;
 using Billing.Application.Modules.Invoicing.Receipts;
-using Billing.Application.Modules.Invoicing.Services;
 using Elarion.Abstractions;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,12 +11,10 @@ namespace Billing.Tests;
 
 /// <summary>
 /// Receipt scans wait in a queue chosen by the client's tier when the receipt is uploaded (<see cref="UploadReceipt"/>),
-/// and the host serves the premium queue first. Against real PostgreSQL; the tests skip without a container runtime.
+/// and the worker serves the premium queue first. Against real PostgreSQL; the tests skip without a container runtime.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class ReceiptScanTests(BillingHost host) : IClassFixture<BillingHost> {
-    private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(30);
-
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -44,25 +40,25 @@ public sealed class ReceiptScanTests(BillingHost host) : IClassFixture<BillingHo
     public async Task APremiumClientsScan_StartsBeforeAFreeClientsScan_ThatWaitedLonger() {
         host.SkipWhenUnavailable();
         await host.ResetAsync(Ct);
-        await host.RunInScopeAsync(async (services, ct) => {
+        var (freeScan, premiumScan) = await host.RunInScopeAsync(async (services, ct) => {
             var db = services.GetRequiredService<ISqlSession>();
             var now = DateTimeOffset.UtcNow;
             var free = await TestData.InsertClientAsync(db, "C-000001", ClientTier.Free, now, ct);
             var premium = await TestData.InsertClientAsync(db, "C-000002", ClientTier.Premium, now, ct);
             var handlers = services.GetRequiredService<IHandlerSender>();
-            await handlers.SendAsync<UploadReceipt.Command, UploadReceipt.Response>(Receipt(free, "free.jpg"), ct);
-            await handlers.SendAsync<UploadReceipt.Command, UploadReceipt.Response>(Receipt(premium, "premium.jpg"), ct);
+            var freeUpload = await handlers.SendAsync<UploadReceipt.Command, UploadReceipt.Response>(Receipt(free, "free.jpg"), ct);
+            var premiumUpload = await handlers.SendAsync<UploadReceipt.Command, UploadReceipt.Response>(
+                Receipt(premium, "premium.jpg"), ct);
+            return (freeUpload.Value.ScanJobId, premiumUpload.Value.ScanJobId);
         }, BillingHost.Admin, Ct);
 
-        // A node with one place: whichever scan it claims first runs alone.
-        var reader = new RecordingReceiptReader();
-        await using var node = host.CreateHost(runWorker: true,
-            services => services.AddSingleton<IReceiptReader>(reader),
-            new Dictionary<string, string> { ["Elarion:Jobs:MaxConcurrentJobs"] = "1" });
-        _ = node.Services; // starts the host and its worker
-        await reader.WaitForAsync(2, WaitTimeout, Ct);
+        // The test support takes the due jobs in the order the worker's claim does: the queue of the highest priority
+        // first (appsettings.json gives "ocr-premium" 10), then the due times.
+        var runs = await host.Jobs.RunDueAsync(Ct);
 
-        reader.Read.Should().Equal("premium.jpg", "free.jpg");
+        runs.Where(static run => run.Command is ScanReceipt.Command).Select(static run => run.Job.Id).Should()
+            .Equal(premiumScan, freeScan);
+        runs.Should().OnlyContain(static run => run.Succeeded);
     }
 
     private static async Task<Guid> UploadAsync(Elarion.Testing.Sql.ElarionTestScope scope, Guid client, string fileName) {
@@ -73,22 +69,5 @@ public sealed class ReceiptScanTests(BillingHost host) : IClassFixture<BillingHo
 
     private static UploadReceipt.Command Receipt(Guid client, string fileName) {
         return new UploadReceipt.Command { ClientId = client, FileName = fileName, Content = [0x25, 0x50, 0x44, 0x46] };
-    }
-
-    private sealed class RecordingReceiptReader : IReceiptReader {
-        private readonly ConcurrentQueue<string> _read = new();
-
-        public IReadOnlyList<string> Read => [.. _read];
-
-        public Task<ReceiptText> ReadAsync(string fileName, ReadOnlyMemory<byte> content, CancellationToken ct) {
-            _read.Enqueue(fileName);
-            return Task.FromResult(new ReceiptText { Merchant = "Test", TotalCents = 100 });
-        }
-
-        public async Task WaitForAsync(int count, TimeSpan timeout, CancellationToken ct) {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(timeout);
-            while (_read.Count < count) await Task.Delay(TimeSpan.FromMilliseconds(20), deadline.Token);
-        }
     }
 }

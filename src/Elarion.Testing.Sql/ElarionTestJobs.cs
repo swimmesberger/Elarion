@@ -99,8 +99,10 @@ public sealed class ElarionTestJobs {
     }
 
     /// <summary>
-    /// Runs the due jobs on the calling test until none is due, one at a time in the order of their due times, through
-    /// the job worker's own claim, scope, tenant, pipeline and end, and returns every attempt with how it ended. A
+    /// Runs the due jobs on the calling test until none is due, one at a time in the order the job worker's claim takes
+    /// them: the queue of the highest priority that has a due job first (<c>JobQueueOptions.Priority</c>, spec 0084), and
+    /// inside it, and between queues of one priority, the job due first. Each runs through the job worker's own claim,
+    /// scope, tenant, pipeline and end, and the call returns every attempt with how it ended. A
     /// handler's failure does not throw: it is an attempt with an <see cref="TestJobRun.Error"/>, and its job waits for a
     /// retry or ended as failed by its retry rules. Due is by the host's <see cref="TimeProvider"/>: a test that moves
     /// that clock makes a delayed job or a retry due, and a retry ten seconds away is not due before.
