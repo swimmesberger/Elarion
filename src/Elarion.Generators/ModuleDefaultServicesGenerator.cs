@@ -40,6 +40,7 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
         public const string JsonContexts = "ModuleDefaultsJsonContexts";
         public const string JsonFillers = "ModuleDefaultsJsonFillers";
         public const string JsonMetadata = "ModuleDefaultsJsonMetadata";
+        public const string JobStates = "ModuleDefaultsJobStates";
     }
 
     /// <param name="Namespace">The module type's namespace, or empty for the global namespace.</param>
@@ -100,10 +101,29 @@ public sealed class ModuleDefaultServicesGenerator : IIncrementalGenerator {
         //
         // An assembly that asks for shared metadata ([assembly: SharedJsonMetadata], ADR-0180) also gets one class for
         // its shared-kernel types, which the modules of this and every referencing assembly leave out of their own.
+        //
+        // A job's saved state (spec 0082) is stored as JSON too, and its type is named only where a method body calls
+        // IJobContext.SaveAsync<T> or LoadAsync<T>: those calls are found by their syntax, and the types they name are
+        // roots of the module the call is written in. Sorted and without repeats, so moving a call changes nothing.
+        var jobStates = context.SyntaxProvider
+            .CreateSyntaxProvider(
+                static (node, _) => JobStateDiscovery.IsCandidate(node),
+                static (ctx, ct) => JobStateDiscovery.Read(ctx, ct))
+            .Where(static use => use is not null)
+            .Select(static (use, _) => use!)
+            .Collect()
+            .Select(static (uses, _) => uses.Distinct()
+                .OrderBy(static use => use.Namespace, StringComparer.Ordinal)
+                .ThenBy(static use => use.TypeId, StringComparer.Ordinal)
+                .ToEquatableArray())
+            .WithTrackingName(TrackingNames.JobStates);
+
         var metadata = moduleList
             .Combine(ModuleProviders.RootNamespace(context))
+            .Combine(jobStates)
             .Combine(context.CompilationProvider)
-            .Select(static (pair, _) => JsonMetadataEmitter.Build(pair.Right, pair.Left.Left, pair.Left.Right))
+            .Select(static (pair, _) => JsonMetadataEmitter.Build(
+                pair.Right, pair.Left.Left.Left, pair.Left.Left.Right, pair.Left.Right))
             .WithTrackingName(TrackingNames.JsonMetadata);
 
         context.RegisterSourceOutput(metadata, static (spc, plan) => {

@@ -329,6 +329,76 @@ public sealed class ModuleDefaultServicesGeneratorTests {
         metadata.Should().NotContain("typeof(global::System.DateOnly)");
     }
 
+    // A module whose jobs save and load their state through IJobContext (spec 0082): the state types are named only at
+    // the calls, written in every way a handler writes them.
+    private const string JobStates =
+        """
+        namespace Sample.Modules {
+            [Elarion.Abstractions.Modules.AppModule("Exports")]
+            public static class ExportsModule { }
+
+            public sealed record ExportCursor(int Page, Window Window);
+
+            public sealed record Window(System.DateOnly From, System.DateOnly To);
+
+            public sealed record Checkpoint(string Key);
+
+            public sealed record Marker(int Step);
+
+            public sealed record Export(System.Guid Id) : Elarion.Abstractions.ICommand;
+
+            [Elarion.Abstractions.Jobs.Job("exports.run")]
+            public sealed class ExportHandler(Elarion.Abstractions.Jobs.IJobContext job)
+                : Elarion.Abstractions.IHandler<Export> {
+                public async System.Threading.Tasks.ValueTask<Elarion.Abstractions.Result> HandleAsync(
+                    Export command, System.Threading.CancellationToken ct) {
+                    var cursor = await job.LoadAsync<ExportCursor>(ct);
+                    await job.SaveAsync(new Checkpoint("a"), ct);
+                    System.Func<System.Threading.Tasks.ValueTask> later = () => job.SaveAsync<Marker>(new Marker(1), ct);
+                    await later();
+                    await Save(job, new ExportCursor(1, new Window(default, default)), ct);
+                    return Elarion.Abstractions.Result.Success();
+                }
+
+                // Generic over the state: the build cannot know the type here (ELJOB014), and the call above names it.
+                private static System.Threading.Tasks.ValueTask Save<TState>(
+                    Elarion.Abstractions.Jobs.IJobContext job, TState state, System.Threading.CancellationToken ct)
+                    where TState : class => job.SaveAsync(state, ct);
+            }
+        }
+
+        namespace Sample.Elsewhere {
+            public sealed record Outside(int Value);
+
+            // Under no module: no module's metadata describes its state.
+            public static class Helper {
+                public static System.Threading.Tasks.ValueTask Keep(Elarion.Abstractions.Jobs.IJobContext? job) =>
+                    job?.SaveAsync(new Outside(1)) ?? default;
+            }
+        }
+        """;
+
+    [Fact]
+    public void Metadata_DescribesTheStateTypesTheModulesJobsSaveAndLoad() {
+        var metadata = Run(JobStates).GeneratedTrees.Select(tree => tree.GetText().ToString())
+            .Should().ContainSingle(text => text.Contains("class ExportsModuleElarionJsonMetadata")).Subject;
+
+        foreach (var type in new[] {
+                     "global::Sample.Modules.ExportCursor", "global::Sample.Modules.Window", "global::Sample.Modules.Checkpoint",
+                     "global::Sample.Modules.Marker",
+                 })
+            metadata.Should().Contain($"if (type == typeof({type}))");
+        metadata.Should().NotContain("Sample.Elsewhere.Outside", "a call under no module adds to no module's metadata");
+        metadata.Should().NotContain("TState");
+    }
+
+    [Theory]
+    [InlineData("ModuleDefaultsJobStates")]
+    [InlineData("ModuleDefaultsJsonMetadata")]
+    public void Generator_ReusesOutputs_AfterIrrelevantEdit_WithJobStates(string trackingName) {
+        GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(new ModuleDefaultServicesGenerator(), JobStates, trackingName);
+    }
+
     [Theory]
     [InlineData("ModuleDefaultsModules")]
     [InlineData("ModuleDefaultsJsonFillers")]

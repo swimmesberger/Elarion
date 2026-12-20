@@ -382,6 +382,42 @@ public sealed class JobGeneratorTests {
     }
 
     [Fact]
+    public async Task Spec0082_ASavedStateWhoseTypeIsATypeParameter_IsReportedAtTheCall_AConcreteOneIsNot() {
+        var diagnostics = await AnalyzeAsync(Handler("[Job(\"stacks.deploy\")]") +
+            """
+
+            namespace Sample.State {
+                using System.Collections.Generic;
+                using System.Threading;
+                using System.Threading.Tasks;
+                using Elarion.Abstractions.Jobs;
+
+                public sealed record Cursor(int Page);
+
+                public static class Steps {
+                    public static async Task RunAsync(IJobContext job, CancellationToken ct) {
+                        await job.SaveAsync(new Cursor(1), ct);
+                        await job.LoadAsync<List<Cursor>>(ct);
+                    }
+
+                    public static ValueTask Keep<TState>(IJobContext job, TState state) where TState : class =>
+                        job.SaveAsync(state);
+
+                    public static ValueTask<List<TState>?> Read<TState>(IJobContext job) => job.LoadAsync<List<TState>>();
+                }
+            }
+            """);
+
+        diagnostics.Select(static d => d.Id).Should().Equal("ELJOB014", "ELJOB014");
+        var save = diagnostics.Single(d => d.GetMessage().Contains("SaveAsync"));
+        save.GetMessage().Should().Contain("IJobContext.SaveAsync stores or reads the job's state as 'TState'")
+            .And.Contain("call SaveAsync with the concrete type");
+        save.Location.SourceTree!.ToString().Substring(save.Location.SourceSpan.Start, save.Location.SourceSpan.Length)
+            .Should().Be("job.SaveAsync(state)");
+        diagnostics.Should().Contain(d => d.GetMessage().Contains("List<TState>'"));
+    }
+
+    [Fact]
     public async Task Spec0068_FR005_AnEnqueueOfACommandWhoseHandlerHasNoJob_IsReportedAtTheCall() {
         var diagnostics = await AnalyzeAsync(Handler("") + Enqueuer("jobs.EnqueueAsync(new Deploy(), ct)"));
 

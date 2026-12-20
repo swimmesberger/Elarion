@@ -9,8 +9,9 @@ namespace Elarion.Generators;
 /// <summary>
 /// Reports an enqueue of a command whose handler in the same compilation declares no <c>[Job]</c> (<c>ELJOB004</c>,
 /// ADR-0221), an enqueue into a queue its job does not declare (<c>ELJOB013</c>, spec 0084, FR-004), and a search or a
-/// cancel by key of a waiting job that a key does not name (<c>ELJOB012</c>, spec 0073, FR-008), at the call, so the
-/// mistake shows where it is made and not when the job would have run.
+/// cancel by key of a waiting job that a key does not name (<c>ELJOB012</c>, spec 0073, FR-008), and a job's saved state
+/// whose type the build cannot know (<c>ELJOB014</c>, spec 0082), at the call, so the mistake shows where it is made and
+/// not when the job would have run.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -29,6 +30,12 @@ namespace Elarion.Generators;
 /// A key names one waiting job only of a job under <c>WhenWaiting.Keep</c>, <c>Replace</c> or <c>Merge</c> whose
 /// <c>[JobKey]</c> names a member, and only by a value of that member's type: <c>string</c>, <c>Guid</c>, or <c>long</c>
 /// for an integral or enum member. Anything else is <c>ELJOB012</c>.
+/// </para>
+/// <para>
+/// The <c>T</c> of <c>IJobContext.SaveAsync&lt;T&gt;</c> and <c>LoadAsync&lt;T&gt;</c> is a root of the JSON metadata the
+/// generator writes for the module the call is in, so a job needs no context of its own for its state. A <c>T</c> that is
+/// or contains a type parameter, such as in a helper generic over the state, names no type the generator could describe,
+/// and the first save would fail; that is <c>ELJOB014</c>.
 /// </para>
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -68,8 +75,19 @@ public sealed class JobEnqueueAnalyzer : DiagnosticAnalyzer {
         DiagnosticSeverity.Error,
         true);
 
+    private static readonly DiagnosticDescriptor OpenStateDescriptor = new(
+        "ELJOB014",
+        "A job's saved state has a type the build cannot know",
+        "IJobContext.{0} stores or reads the job's state as '{1}', which is or contains a type parameter, so the build cannot add "
+        + "the state's type to its module's JSON metadata and the call would fail at run time; call {0} with the concrete "
+        + "type, such as from the job's handler",
+        "Elarion.Generators",
+        DiagnosticSeverity.Error,
+        true);
+
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedDiagnosticsArray =
-        ImmutableArray.Create(EnqueueWithoutJobDescriptor, WaitingKeyDescriptor, UndeclaredQueueDescriptor);
+        ImmutableArray.Create(EnqueueWithoutJobDescriptor, WaitingKeyDescriptor, UndeclaredQueueDescriptor,
+            OpenStateDescriptor);
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => SupportedDiagnosticsArray;
@@ -97,6 +115,13 @@ public sealed class JobEnqueueAnalyzer : DiagnosticAnalyzer {
         Lazy<ConcurrentDictionary<ITypeSymbol, Handlers>> handlers) {
         var invocation = (IInvocationOperation)context.Operation;
         var method = invocation.TargetMethod;
+        if (JsonMetadataPlanner.JobStateType(method) is { } state) {
+            if (JsonMetadataPlanner.IsOpen(state))
+                context.ReportDiagnostic(Diagnostic.Create(OpenStateDescriptor, invocation.Syntax.GetLocation(),
+                    method.Name, state.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)));
+            return;
+        }
+
         var byKey = method.Name is FindWaitingMethodName or CancelWaitingMethodName;
         if ((method.Name != EnqueueMethodName && !byKey) || method.TypeArguments.Length != 1
                                                          || !IsJobs(method.ContainingType, jobs))

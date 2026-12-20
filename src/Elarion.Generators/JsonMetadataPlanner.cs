@@ -16,7 +16,10 @@ namespace Elarion.Generators;
 /// actor of it takes, the state behind the <c>IDurableObjectContext&lt;TKey, TState&gt;</c> of each durable object of
 /// it, each <c>[SqlJson]</c> property of its <c>[SqlRecord]</c> types, and the value type of each
 /// <c>SettingDefinition&lt;T&gt;</c> its <c>[SettingDefinitions]</c> containers declare, which the settings manager
-/// stores as JSON.
+/// stores as JSON. A job's saved state is a root too: the <c>T</c> of each <c>IJobContext.SaveAsync&lt;T&gt;</c> and
+/// <c>LoadAsync&lt;T&gt;</c> call written in the module (spec 0082). A call is in a method body, not a declaration, so
+/// <see cref="RootsOf"/> does not see it: the generator finds the calls through a syntax provider and the coverage
+/// analyzer through their operations, and both take the type from <see cref="JobStateType"/>.
 /// </para>
 /// <para>
 /// A root is described when every type it reaches is: the shapes System.Text.Json's own generator describes the same
@@ -109,6 +112,44 @@ internal sealed class JsonMetadataPlanner {
     /// <param name="Site">The declaration a diagnostic about it is reported on.</param>
     /// <param name="Checked">Whether <c>ELRPC016</c> checks it: false for a handler dispatched in process only.</param>
     public sealed record Root(ITypeSymbol Type, string Role, ISymbol Site, bool Checked);
+
+    /// <summary>The metadata name of the job context, whose <c>SaveAsync&lt;T&gt;</c> and <c>LoadAsync&lt;T&gt;</c> store
+    /// and read a job's state as JSON (spec 0082).</summary>
+    public const string JobContextMetadataName = "Elarion.Abstractions.Jobs.IJobContext";
+
+    /// <summary>The role of a job's saved state, as <c>ELRPC016</c> names it.</summary>
+    public const string JobStateRole = "job state";
+
+    /// <summary>
+    /// The state type a call of <c>IJobContext.SaveAsync&lt;T&gt;</c> or <c>LoadAsync&lt;T&gt;</c> stores or reads as
+    /// JSON, its <c>T</c>, which may be a type parameter; <see langword="null"/> for any other call.
+    /// </summary>
+    /// <param name="method">The method a call binds to.</param>
+    public static ITypeSymbol? JobStateType(IMethodSymbol method) {
+        if (method is not { Name: "SaveAsync" or "LoadAsync", TypeArguments.Length: 1, ContainingType: { } owner }
+            || owner.OriginalDefinition.ToDisplayString() != JobContextMetadataName)
+            return null;
+
+        return method.TypeArguments[0];
+    }
+
+    /// <summary>Whether <paramref name="type"/> is or contains a type parameter, so the build cannot know the type.</summary>
+    public static bool IsOpen(ITypeSymbol type) {
+        switch (type) {
+            case ITypeParameterSymbol:
+                return true;
+            case IArrayTypeSymbol array:
+                return IsOpen(array.ElementType);
+            case INamedTypeSymbol named:
+                for (var current = named; current is not null; current = current.ContainingType)
+                    foreach (var argument in current.TypeArguments)
+                        if (IsOpen(argument))
+                            return true;
+                return false;
+            default:
+                return false;
+        }
+    }
 
     /// <summary>The roots <paramref name="type"/> contributes to its module.</summary>
     public IEnumerable<Root> RootsOf(INamedTypeSymbol type) {

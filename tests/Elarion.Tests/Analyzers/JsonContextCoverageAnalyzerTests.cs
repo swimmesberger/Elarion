@@ -451,6 +451,45 @@ public sealed class JsonContextCoverageAnalyzerTests {
             .Which.GetMessage().Should().Contain("request type 'Deploy'");
     }
 
+    [Fact]
+    public async Task Spec0082_AJobsSavedState_IsChecked_AtTheCall_WhereTheGeneratorCannotDescribeIt() {
+        // A job's state is stored as JSON at SaveAsync<T> (spec 0082): the generator describes the state of the module's
+        // calls, so a describable type needs no context, and one it cannot describe is reported at the call that names it.
+        var diagnostics = await AnalyzeAsync(Usings +
+            """
+            namespace Sample {
+                [AppModule("Exports")]
+                public static class ExportsModule;
+
+                public sealed record Cursor(int Page);
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Strict(int Page);
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Listed(int Page);
+
+                public sealed record Export(int Id) : ICommand;
+
+                [Elarion.Abstractions.Jobs.Job("exports.run")]
+                public sealed class ExportHandler(Elarion.Abstractions.Jobs.IJobContext job) : IHandler<Export> {
+                    public async ValueTask<Result> HandleAsync(Export request, CancellationToken ct) {
+                        await job.SaveAsync(new Cursor(1), ct);
+                        await job.LoadAsync<Strict>(ct);
+                        await job.SaveAsync(new Listed(1), ct);
+                        return Result.Success();
+                    }
+                }
+
+                [JsonSerializable(typeof(Listed))]
+                public sealed partial class ExportsJsonContext : JsonSerializerContext;
+            }
+            """);
+
+        var reported = diagnostics.Where(d => d.Id == "ELRPC016").Should().ContainSingle().Subject;
+        reported.GetMessage().Should().Contain("'ExportHandler' has the job state type 'Strict'")
+            .And.Contain("[JsonUnmappedMemberHandling]");
+        reported.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(reported.Location.SourceSpan)
+            .Should().Be("job.LoadAsync<Strict>(ct)");
+        reported.Properties[JsonContextCoverageAnalyzer.ContextProperty].Should().Be("Sample.ExportsJsonContext");
+    }
+
     private static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(
         string source, params MetadataReference[] references) {
         var compilation = CSharpCompilation.Create(

@@ -153,8 +153,10 @@ public interface IJobContext {
     /// place across a crash; save inside the step's command to commit the state with the step's work.
     /// </para>
     /// <para>
-    /// The state is stored as JSON through the application's source-generated metadata, as a command is: list
-    /// <typeparamref name="T"/> in a <c>JsonSerializerContext</c> the module contributes. It is not part of
+    /// The state is stored as JSON through the application's source-generated metadata, as a command is: the generator
+    /// adds the <typeparamref name="T"/> of every call written in a module to that module's JSON metadata, so no
+    /// <c>JsonSerializerContext</c> is needed. A <typeparamref name="T"/> the build cannot know, a type parameter of a
+    /// generic helper, is <c>ELJOB014</c>; a shape the generator leaves to a context is <c>ELRPC016</c>. It is not part of
     /// <see cref="JobInfo"/>, nor of a list of jobs; the operation <c>jobs.get</c> answers it. Saving replaces the state;
     /// there is no call that clears it, save a value that means "from the start" instead. A new command under
     /// <see cref="WhenWaiting.Replace"/> or <see cref="WhenWaiting.Merge"/> clears it, since it belongs to the old
@@ -163,7 +165,7 @@ public interface IJobContext {
     /// </remarks>
     /// <param name="state">The state: a cursor, at most <see cref="MaxStateBytes"/> bytes as JSON.</param>
     /// <param name="ct">Cancels the write.</param>
-    /// <typeparam name="T">The state's type, with JSON metadata in the application's resolvers.</typeparam>
+    /// <typeparam name="T">The state's type: a concrete type, which the module's generated JSON metadata describes.</typeparam>
     /// <exception cref="ArgumentNullException"><paramref name="state"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">
     /// The state is larger than <see cref="MaxStateBytes"/> as JSON; the message names its size, and nothing is stored.
