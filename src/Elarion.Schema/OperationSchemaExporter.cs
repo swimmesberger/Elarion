@@ -953,6 +953,13 @@ public static class OperationSchemaExporter {
         obj.Remove("required");
 
         var required = new JsonArray();
+        // A case of a polymorphic record ([JsonPolymorphic], ADR-0122) carries the type discriminator as a constant. It
+        // is no member of the case's metadata, but the serializer always writes it and needs it to read the case, so it
+        // stays required: a client tells the cases apart by it.
+        if (ctx.BaseTypeInfo?.PolymorphismOptions?.TypeDiscriminatorPropertyName is { } discriminator
+            && properties.ContainsKey(discriminator))
+            required.Add((JsonNode?)JsonValue.Create(discriminator));
+
         var typeMarked = direction == SchemaDirection.Request
                          && ctx.TypeInfo.Type.IsDefined(typeof(PresenceRequiredAttribute), inherit: false);
         foreach (var property in ctx.TypeInfo.Properties) {
