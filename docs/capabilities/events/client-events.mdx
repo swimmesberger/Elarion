@@ -239,6 +239,11 @@ public sealed class QuoteSubscriptionObserver(IActorSystem actors) : IClientEven
 }
 ```
 
+An observer is the application's reaction to a subscription the topic's requirements admitted. Its callbacks run as the
+[application](/docs/concepts/authorization#on-whose-behalf-the-application-acts), in a scope of their own, whoever
+subscribed: a handler without `[Operation]` that it sends runs, and an operation it sends is not asked who may call.
+What the subscriber may see is decided by the topic's requirements, before the observer runs.
+
 Callbacks run detached from the subscribe path (a slow observer never delays the stream) on a fresh DI
 scope, on the node holding the subscription — which for actor-fed topics is the producer's node, because
 the recommended topology routes the live prefixes (including the events endpoint) to the actor home.

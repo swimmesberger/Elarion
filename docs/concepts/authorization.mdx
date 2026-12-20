@@ -193,8 +193,10 @@ Who may call is checked where a caller **enters** the application, and only ther
 operation runs as an **application call**, a stream operation at every step, an `[AllowAnonymous]` one included: a
 handler it sends in process (through `IHandlerSender`, a module contract or an injected handler) runs, and an operation
 it sends is not asked who may call it. The application, not the caller, decided to make the nested call. The
-operation's [after-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit) runs as the
-application too, although it runs after the operation has returned.
+operation's [after-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit), and the content of a
+[streamed file](/docs/capabilities/transports/http-endpoints) it answers (the writer, and a deferred file's open), run as
+the application too, although they run after the operation has returned: work handed to the framework runs as the code
+that created it ran.
 
 | | A caller reaches it | The application sends it, inside an application call |
 |---|---|---|
@@ -235,6 +237,15 @@ Some code serves no caller at all and runs as an application call from the start
   delivery, it is refused.
 - **Jobs**, **schedules**, **workflows**, **durable objects**, **node timers**, **actors** (every turn, whoever
   activated the actor) and **actor event relays**.
+- **Application code the framework runs by itself**, whoever created what runs it: the flush of a write-behind buffer,
+  the publish of a conflater and the write of a staged batch ([data-rate shaping](/docs/capabilities/data-rate-shaping)),
+  a client-event subscription observer, a connection observer, a session snapshot contributor (once the session endpoint
+  admitted its caller), a seed, a code migration and required data ([migrations](/docs/capabilities/migrations)).
+
+Two kinds of code run before a caller is admitted, and therefore outside an application call: what decides admission
+(an `IResourceAuthorizer`, an `IAuthorizationPolicy`, a global rule, an upload policy), and a decorator in a slot
+outside authorization, which runs for every caller, a refused one included. A handler without `[Operation]` sent from
+there is refused, and an operation sent from there is checked against the caller.
 
 Start one yourself only at an entry point of your own that serves no caller, such as a hosted service that sends
 commands, never around code that serves a caller. A test sends as the application the same way, or with

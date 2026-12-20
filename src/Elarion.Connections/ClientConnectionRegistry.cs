@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Security.Claims;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Modules;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Connections.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -14,7 +15,8 @@ namespace Elarion.Connections;
 /// The node-local registry default: a concurrent index of this instance's live connections, doubling as the
 /// lifecycle broker — observers are notified after the index mutation (a connect observer already sees the
 /// connection in lookups, a disconnect observer no longer does), and an observer failure is logged, never
-/// propagated, so one faulty observer can neither tear down a connection nor starve its peers.
+/// propagated, so one faulty observer can neither tear down a connection nor starve its peers. Observers run as the
+/// application (an <see cref="ApplicationCall"/>), whoever registers the connection (spec 0086, FR-042).
 /// </summary>
 internal sealed class ClientConnectionRegistry(
     IEnumerable<IClientConnectionObserver> observers,
@@ -158,6 +160,7 @@ internal sealed class ClientConnectionRegistry(
         IClientConnectionSink connection,
         string connectionId,
         CancellationToken ct) {
+        using var call = ApplicationCall.Begin();
         foreach (var observer in _observers)
             try {
                 using (AsObserver(observer)) await observer.OnConnectedAsync(connection, ct);
@@ -174,6 +177,7 @@ internal sealed class ClientConnectionRegistry(
 
     private async ValueTask NotifyDisconnectedAsync(ClientConnection connection, string connectionId,
         CancellationToken ct) {
+        using var call = ApplicationCall.Begin();
         foreach (var observer in _observers)
             try {
                 using (AsObserver(observer)) await observer.OnDisconnectedAsync(connection, ct);
@@ -193,6 +197,7 @@ internal sealed class ClientConnectionRegistry(
         ClientConnection current,
         string connectionId,
         CancellationToken ct) {
+        using var call = ApplicationCall.Begin();
         foreach (var observer in _observers)
             try {
                 using (AsObserver(observer)) await observer.OnIdentityPromotedAsync(previous, current, ct);
@@ -208,7 +213,8 @@ internal sealed class ClientConnectionRegistry(
     }
 
     // An observer runs as the code of its own module (ADR-0172), not as the connection's handler that registers the
-    // connection, when the host tracks module code.
+    // connection, when the host tracks module code. It is the application's reaction to the connection, so every
+    // notification runs inside an application call, whoever registers the connection (spec 0086, FR-042).
     private ModuleCode.Scope AsObserver(IClientConnectionObserver observer) {
         return moduleCode is null ? default : ModuleCode.Enter(observer.GetType());
     }

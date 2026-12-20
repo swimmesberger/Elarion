@@ -221,7 +221,10 @@ public sealed class DemoCustomers : ISeedData {
 builder.Services.AddSeedData<DemoCustomers>();
 ```
 
-Each seed runs in a scope of its own, in registration order. `db seed` refuses a database with a pending step, and
+Each seed runs in a scope of its own, in registration order, as the
+[application](/docs/concepts/authorization#on-whose-behalf-the-application-acts): a handler without `[Operation]` that
+it sends through `IHandlerSender` runs, and one with `[RequireResource]` is refused, as a seed has no user. A code step
+and required data run the same way. `db seed` refuses a database with a pending step, and
 runs in the Development environment only unless `--force`. A test loads it with the fixture's `SeedAsync`.
 
 ## EF Core migrations as steps

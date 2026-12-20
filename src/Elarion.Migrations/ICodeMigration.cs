@@ -15,7 +15,9 @@ namespace Elarion.Migrations;
 /// <c>[GenerateContractSetRegistration(typeof(ICodeMigration))]</c> method (ADR-0070), or
 /// <see cref="MigrationServiceCollectionExtensions.AddCodeMigration{T}"/> — and must not inject scoped
 /// services. Everything the step needs (a <c>DbContext</c>, an <c>ISqlSession</c>, a handler) is resolved from
-/// <see cref="MigrationStepContext.Services"/>, a fresh scope per step.
+/// <see cref="MigrationStepContext.Services"/>, a fresh scope per step. The check and the step run inside an
+/// application call (<c>ApplicationCall</c>, spec 0086, FR-042): a handler they send is not asked who may call, and one
+/// that is no operation runs.
 /// </para>
 /// <para>
 /// A step is recorded only after it completes. By default it runs in the plan's transaction on the plan's

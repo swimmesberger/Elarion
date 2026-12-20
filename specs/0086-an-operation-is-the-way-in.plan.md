@@ -143,6 +143,25 @@ exist only there. Type names in this plan are today's unless a slice says otherw
     blob endpoints' delegates and `MapElarionStream`'s subscribe belong to the host and serve a caller, not to an
     operation. Rejected: beginning the call in `ElarionStreamedFileHttpResult`, which would run a file that an
     outer-slot decorator answered for a refused caller as the application.
+17. **Application code the framework runs by itself runs as the application** (spec FR-042, revisable). Each site begins
+    the call around the application's delegate itself, always, so it does not inherit the mark of whoever created the
+    component or added to it: the buffers' `_flush`, `_publish` and the staged flusher's loop
+    (`src/Elarion/Buffering/`), `ClientEventSubscriptionLifecycle.DispatchAsync`, the three notifications of
+    `ClientConnectionRegistry`, `SessionHandler.BuildSectionsAsync`, `SeedAsync`, `CodeMigrationStep` and
+    `RequiredDataStep`. The timers and the loop these start (the buffer's interval, a key's window, the linger, the
+    flusher's `Task.Run`) are created through `OwnFlow.Start` (`src/Shared/OwnFlow/`, compiled into `Elarion` and
+    `Elarion.ClientEvents`), which suppresses the flow of the execution context as
+    `Elarion.Jobs` does, so neither the mark nor an activity, a tenant or an after-commit queue of the creator reaches
+    them. Read for the same shape and left as they are: the actor cell (it begins the call for its whole activation
+    already), the node timers, the job worker, workflows and durable objects (they begin it already); the outbox and
+    the in-memory bus (the generated delivery delegate begins it); `ModuleHostedService` and an application's own
+    `IElarionCommand` (an entry point of the application's own, which begins the call itself, as the hosted service of
+    `ApplicationCall`'s example does; the framework's `db seed` runs the seeds through `SeedAsync`); `ISqlHintListener`
+    (a synchronous notification on the listening connection's reads, which cannot send a handler); the TCP outbound
+    writer, the agent run's expiry, the tenant directory's refresh and the periodic purge services (framework code that
+    runs no application delegate). Rejected: capturing the creator's mark, as for after-commit work (choice 14), since
+    a buffer created at start-up and one created inside an operation would then run the same delegate differently; and
+    leaving it to the delegate, the trap choice 14 rejected.
 
 ## Slices
 

@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Pipeline;
+
 namespace Elarion.Migrations;
 
 /// <summary>An <see cref="ICodeMigration"/> adapted to a plan step.</summary>
@@ -16,13 +18,16 @@ internal sealed class CodeMigrationStep(ICodeMigration migration) : MigrationSte
 
     public override bool UseTransaction => migration.UseTransaction;
 
-    public override ValueTask<bool> IsAlreadySatisfiedAsync(MigrationStepContext context,
+    // The step is the application's own code with no caller, so it runs as the application (spec 0086, FR-042).
+    public override async ValueTask<bool> IsAlreadySatisfiedAsync(MigrationStepContext context,
         CancellationToken cancellationToken) {
-        return migration.IsAlreadySatisfiedAsync(context, cancellationToken);
+        using var call = ApplicationCall.Begin();
+        return await migration.IsAlreadySatisfiedAsync(context, cancellationToken).ConfigureAwait(false);
     }
 
-    public override Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
-        return migration.ExecuteAsync(context, cancellationToken);
+    public override async Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        using var call = ApplicationCall.Begin();
+        await migration.ExecuteAsync(context, cancellationToken).ConfigureAwait(false);
     }
 }
 

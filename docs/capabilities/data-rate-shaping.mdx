@@ -24,6 +24,12 @@ whole family is **loss-tolerant by contract**: a crash, a full queue, or a faile
 recent in-flight data. Data that must not be lost belongs in a handler transaction and
 [the outbox](/docs/capabilities/events/backends), never in these primitives.
 
+The flush of a `WriteBehindBuffer`, the publish of a `KeyedConflater` and the write of a `StagedBatchFlusher` are the
+application's own code, run for every producer's items, so they run as the
+[application](/docs/concepts/authorization#on-whose-behalf-the-application-acts), whoever created the helper or added
+to it: a handler without `[Operation]` that the delegate sends runs, and an operation it sends is not asked who may
+call. The helpers' timers and loops do not take on the execution context of the code that created them.
+
 ## `WriteBehindBuffer<T>` — batch samples to the database
 
 ```csharp

@@ -158,7 +158,10 @@ push topic would call the same `refresh()` when it lands.
 The snapshot's fixed shape — user, modules, flags, variants — is framework-owned. Application bootstrap data that
 a frontend would otherwise fetch with a second round trip (the current tenant, branding, a server clock, an
 onboarding state) rides along as a **named section**. Implement `IClientSnapshotContributor`, declare its payload
-in a source-generated context, and register both together:
+in a source-generated context, and register both together. A contributor runs as the
+[application](/docs/concepts/authorization#on-whose-behalf-the-application-acts) once the session endpoint admitted its
+caller: a handler without `[Operation]` that it sends runs, so decide what the caller may see from the current user in
+the contributor itself.
 
 ```csharp
 public sealed record TenantSection {

@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Migrations;
@@ -14,7 +15,8 @@ namespace Elarion.Migrations;
 /// Write it idempotently (<c>INSERT … ON CONFLICT DO NOTHING</c> or <c>DO UPDATE</c>): it runs on a database that
 /// already holds the rows whenever its revision changes, and the test fixture runs it again after it empties the
 /// tables. It runs on <see cref="MigrationStepContext.Connection"/> in <see cref="MigrationStepContext.Transaction"/>,
-/// so a failure rolls its writes back with its history row and the next start runs it again.
+/// so a failure rolls its writes back with its history row and the next start runs it again. It runs inside an
+/// application call (<c>ApplicationCall</c>, spec 0086, FR-042), as a code migration does.
 /// </para>
 /// <para>
 /// Implementations are stateless singletons, registered with
@@ -68,8 +70,10 @@ internal sealed class RequiredDataStep(IRequiredData data) : MigrationStep {
 
     public override string Checksum => data.Revision;
 
-    public override Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
-        return data.ExecuteAsync(context, cancellationToken);
+    // The step is the application's own code with no caller, so it runs as the application (spec 0086, FR-042).
+    public override async Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        using var call = ApplicationCall.Begin();
+        await data.ExecuteAsync(context, cancellationToken).ConfigureAwait(false);
     }
 }
 

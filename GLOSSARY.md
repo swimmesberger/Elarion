@@ -432,10 +432,13 @@ differs, naming what each role gained and lost, so a module update that widens a
 _Avoid_: permission snapshot, role export
 
 **Application call**:
-Code that runs on behalf of the application rather than of a caller (`ApplicationCall`): an operation the
-authorization check admitted (a stream operation at every step), an anonymous operation, an event's delivery, a job, a
-schedule, a node timer, a workflow, a durable object, an actor's turn and its event relay, the after-commit work a
-handler enqueued inside one, and host code that serves no caller and begins one (`ApplicationCall.Begin()`). A handler it sends in process is not asked who may call it (its operation permission, what it declares
+Code that runs on behalf of the application rather than of a caller (`ApplicationCall`, a contract of
+`Elarion.Abstractions`): an operation the authorization check admitted (a stream operation at every step), an anonymous
+operation, an event's delivery, a job, a schedule, a node timer, a workflow, a durable object, an actor's turn and its
+event relay, what code inside one hands the framework to run later (after-commit work, a streamed file's writer or
+open), application code the framework runs by itself (a buffer's flush, a subscription or connection observer, a
+snapshot contributor, a seed, a code migration), and host code that serves no caller and begins one
+(`ApplicationCall.Begin()`). A transport always leaves it (`ApplicationCall.Leave()`). A handler it sends in process is not asked who may call it (its operation permission, what it declares
 about its callers, the global rules, the permission ceiling); only its `[RequireResource]` is checked, against the
 scope's user. A handler that is no operation runs only inside one and is refused outside it (ADR-0245).
 

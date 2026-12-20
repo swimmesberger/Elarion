@@ -106,6 +106,10 @@ An operation requires a role. Another operation sends it in process, and so does
   or the operation fails, **then** no work runs.
 - **Given** an operation that answers a streamed file whose writer, or a deferred file whose open, sends a handler that
   is no operation, **when** a caller it admitted is served, **then** the handler runs while the response is written.
+- **Given** a write-behind buffer, a conflater, a staged batch flusher, a subscription or connection observer, a
+  snapshot contributor, a seed or a code migration whose code sends a handler that is no operation, **when** the
+  framework runs that code, **then** the handler runs, whether the thing that runs it was created at start-up or inside
+  an operation.
 
 ### A transport is always a caller's entry (P1)
 
@@ -240,6 +244,14 @@ A developer, or a coding agent, upgrades an application that uses the old names.
   it ran: inside an application call when it was created inside one, outside one otherwise. This holds for after-commit
   work (FR-019), for the writer of `ElarionStreamedFile.FromWriter` and for the open of `ElarionStreamedFile.Deferred`,
   and for a copy of such a file.
+- **FR-042**: The framework MUST run inside an application call the application's code that it runs by itself, whoever
+  created or touched what runs it: the flush of a `WriteBehindBuffer`, the publish of a `KeyedConflater` and the write
+  of a `StagedBatchFlusher`, the callbacks of an `IClientEventSubscriptionObserver` and of an
+  `IClientConnectionObserver`, an `IClientSnapshotContributor`, an `ISeedData`, and the check and the run of an
+  `ICodeMigration` and of an `IRequiredData`. A timer or a task the framework starts for such code MUST NOT take on the
+  execution context of the code that created it. Code that decides admission (an `IResourceAuthorizer`, an
+  `IAuthorizationPolicy`, a global rule) and a decorator in a slot outside authorization run before a caller is
+  admitted, outside an application call; this requirement does not change them.
 
 ### Who may call
 

@@ -1,4 +1,5 @@
 using Elarion.Abstractions.Modules;
+using Elarion.Abstractions.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Migrations;
@@ -12,7 +13,9 @@ namespace Elarion.Migrations;
 /// <remarks>
 /// <para>
 /// A seed runs through the application's own services: a fresh scope per seed, from which it resolves the SQL session,
-/// an EF Core context or the handler sender, so that it writes rows the way the application does. Its writes commit as
+/// an EF Core context or the handler sender, so that it writes rows the way the application does. It runs inside an
+/// application call (<c>ApplicationCall</c>, spec 0086, FR-042): a handler it sends is not asked who may call, and one
+/// that is no operation runs; a <c>[RequireResource]</c> handler is refused, as the scope has no user. Its writes commit as
 /// those services commit them; nothing is recorded, and <c>db seed</c> runs every seed every time, so write it to be
 /// run on a database that already holds its rows, or run it after <c>db reset</c>.
 /// </para>
@@ -50,6 +53,9 @@ public static class SeedDataServiceProviderExtensions {
             // A seed runs as the code of its module (ADR-0172), so the SQL session takes on the module's database role
             // when the host enforces module boundaries.
             using var code = ModuleCode.EnterIfTracked(scope.ServiceProvider, seed.GetType());
+            // A seed is the application's own code with no caller, so it runs as the application: a handler it sends
+            // through the handler sender runs (spec 0086, FR-042).
+            using var call = ApplicationCall.Begin();
             await seed.SeedAsync(scope.ServiceProvider, cancellationToken);
         }
 

@@ -1,10 +1,12 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
 using Elarion.Abstractions.ClientEvents;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Elarion.Threading;
 
 namespace Elarion.ClientEvents;
 
@@ -21,6 +23,11 @@ namespace Elarion.ClientEvents;
 /// transition is always observed before the greeting that follows it, and a linger-elapsed <c>inactive</c>
 /// is always observed before the <c>active</c> of a resubscribe that raced it — the observer's last
 /// callback always reflects the current interest. Exceptions are logged, never surfaced to the client.
+/// <para>
+/// An observer is the application's reaction to a subscription the topic's requirements admitted, so every callback
+/// runs inside an <see cref="ApplicationCall"/>, whoever subscribed, and the linger's timer does not capture the
+/// execution context of the subscriber that left last (spec 0086, FR-042).
+/// </para>
 /// </remarks>
 internal sealed class ClientEventSubscriptionLifecycle(
     ClientEventTopicCatalog catalog,
@@ -87,9 +94,9 @@ internal sealed class ClientEventSubscriptionLifecycle(
 
             // The reload-debounce: report inactive only if nobody resubscribed within the linger.
             state.LingerTimer?.Dispose();
-            state.LingerTimer = _timeProvider.CreateTimer(
+            state.LingerTimer = OwnFlow.Start(() => _timeProvider.CreateTimer(
                 _ => OnLingerElapsed(subscription, observerType),
-                null, topic.InterestLinger, Timeout.InfiniteTimeSpan);
+                null, topic.InterestLinger, Timeout.InfiniteTimeSpan));
         }
     }
 
@@ -162,7 +169,9 @@ internal sealed class ClientEventSubscriptionLifecycle(
             var observer = (IClientEventSubscriptionObserver)ActivatorUtilities.GetServiceOrCreateInstance(
                 scope.ServiceProvider, observerType);
             // Callbacks are short-lived and detached from the (already-returned) subscribe call, so there is
-            // no caller-scoped token to thread; observers cancel via their own dependencies' lifetimes.
+            // no caller-scoped token to thread; observers cancel via their own dependencies' lifetimes. The
+            // callback is the application's reaction, not the subscriber's call (spec 0086, FR-042).
+            using var call = ApplicationCall.Begin();
             await callback(observer, CancellationToken.None);
         }
         catch (Exception exception) {

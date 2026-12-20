@@ -1586,6 +1586,17 @@ minor releases may include breaking changes.
     work does; created outside one, as they were. The writers of `SpreadsheetWorkbook`, `CalendarWriter` and
     `ContactWriter` that answer a streamed file are writers of the same kind. What to do: nothing, unless the writer
     relied on the caller's check; then check in the handler it sends.
+  - **Application code the framework runs by itself runs as the application.** The flush of a `WriteBehindBuffer`,
+    the publish of a `KeyedConflater`, the write of a `StagedBatchFlusher`, an `IClientEventSubscriptionObserver`, an
+    `IClientConnectionObserver`, an `IClientSnapshotContributor`, an `ISeedData`, an `ICodeMigration` and an
+    `IRequiredData` ran inside an application call or not depending on the code that happened to create the buffer,
+    subscribe, connect, or start the run: the same delegate was refused when created at start-up and ran unchecked for
+    other callers' items when created inside an operation, and a seed that sent a handler without `[Operation]`
+    through `IHandlerSender`, as its documentation said, was refused. Each now runs inside one, always, and the timers
+    and loops these helpers start no longer take on their creator's execution context. What to do: nothing, unless such
+    code relied on a caller's check; then check in the handler it sends. An `IResourceAuthorizer`, an
+    `IAuthorizationPolicy`, a global rule and a decorator in a slot outside authorization still run before the caller
+    is admitted, outside an application call.
   - **`Transports = 0` means no transport.** `(HandlerTransports)0` was mapped on the operation wire, while the JSON
     check took it for in-process only; `OperationTransports.None` is on none of the transports that route by name, and
     is reached by its route and by type only. What to do: name the transports the operation is meant for.

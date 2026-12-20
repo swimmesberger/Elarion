@@ -1,3 +1,6 @@
+using Elarion.Abstractions.Pipeline;
+using Elarion.Threading;
+
 namespace Elarion.Buffering;
 
 /// <summary>
@@ -31,6 +34,11 @@ namespace Elarion.Buffering;
 /// bounds its own work. Write failures go to the optional <c>onFlushError</c> callback (supply it to
 /// log/count — without it they are swallowed, by the loss-tolerance contract) and never tear down the
 /// loop or leak ownership.
+/// </para>
+/// <para>
+/// <b>The write runs as the application.</b> The writer loop is the flusher's own, started without the creator's
+/// execution context, and the delegate and both callbacks run inside an <see cref="ApplicationCall"/> (spec 0086,
+/// FR-042): whoever created the flusher, the write is the application's.
 /// </para>
 /// <para>
 /// <b>Shutdown drains.</b> <see cref="DisposeAsync"/> lets any in-flight write run to completion,
@@ -84,7 +92,8 @@ public sealed class StagedBatchFlusher<TBatch> : IAsyncDisposable where TBatch :
         _reset = reset;
         _disposeTimeout = options.DisposeTimeout;
         _timeProvider = options.TimeProvider;
-        _loop = Task.Run(RunAsync);
+        // The loop is the flusher's own: it must not run in the context of whatever code created the flusher.
+        _loop = OwnFlow.Start(this, static flusher => Task.Run(flusher.RunAsync));
     }
 
     /// <summary>
@@ -172,6 +181,8 @@ public sealed class StagedBatchFlusher<TBatch> : IAsyncDisposable where TBatch :
     // Never faults: the write delegate and both callbacks are guarded, so the loop task is
     // deliberately observed-by-construction.
     private async Task RunAsync() {
+        // The write of every staged batch is the application's own (spec 0086, FR-042).
+        using var call = ApplicationCall.Begin();
         while (true) {
             await _signal.WaitAsync().ConfigureAwait(false);
             var batch = Interlocked.Exchange(ref _pending, null);
