@@ -60,9 +60,18 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   consistently from registration, validation, HTTP, the operation wire, and MCP when disabled. A host still declares a
   core module even if it has no feature modules.
 - In-process request/reply is always typed: inject `IHandler<TRequest, Result<TResponse>>`, use
-  `IHandlerSender`, `OperationInvoker`, or a typed generated module API. The named `OperationDispatcher` is a
-  transport seam for dynamic wire names, not a normal application mediator. Event buses are pub/sub only and
-  never implement request/reply.
+  `IHandlerSender` or a typed generated module API. `OperationInvoker` and the named `OperationDispatcher` are
+  transport seams (by type, and by wire name), not an application mediator: they serve a caller. Event buses are
+  pub/sub only and never implement request/reply.
+- The application call (`ApplicationCall`, `Elarion.Abstractions.Pipeline`, ADR-0245) has two invariants. A transport,
+  and every framework path that serves a caller (a dispatcher, an invoker, a host endpoint, a DAV source, the Web
+  Push endpoints), leaves the application call before it reaches a handler, so a caller is checked even when the host
+  serves it from inside one. The framework begins an application call around application code it runs by itself, with
+  no caller (a job, a timer, an event's delivery, a buffer's flush, an observer, a snapshot contributor, a seed, a code
+  migration), always, never inheriting the mark of whoever created what runs it; work an operation hands over to run
+  later (after-commit work, a streamed file's content) keeps the standing of the code that created it. A timer or a
+  loop the framework starts for itself is started with the execution context's flow suppressed (`OwnFlow`). Code that
+  decides admission and a decorator outside the authorization slot run before a caller is admitted, outside one.
 - HTTP handlers resolve the typed handler directly and translate `Result` through framework HTTP helpers.
   Keep endpoint conventions in the host; do not infer host authorization policy from handler attributes.
 - Small, in-memory files use `ElarionFile`; large exports/uploads use the staged-blob tier, where a handler takes an

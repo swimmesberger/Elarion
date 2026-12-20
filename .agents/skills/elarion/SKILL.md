@@ -58,10 +58,13 @@ wire, MCP, and (opt-in) REST. A handler without `[Operation]` (a job's, an event
 sends itself) has no permission and runs only inside an application call; reached any other way it answers
 `forbidden`, and a route, `[McpTool]`, `[AllowAnonymous]` or a requirement on it fails the build (`ELAUTH019`).
 **An application call** is the application acting for itself: an operation opens one once it admitted its caller, and
-so do the job worker, a schedule, a node timer, a workflow, a durable object, an actor's turn and an event's delivery;
-the after-commit work a handler enqueues runs inside one too.
+so do the job worker, a schedule, a node timer, a workflow, a durable object, an actor's turn and an event's delivery,
+and the framework around application code it runs by itself (a write-behind buffer's flush, a client-event or
+connection observer, a session snapshot contributor, a seed, a code migration). The after-commit work a handler enqueues,
+and a streamed file it answers, run as the code that created them. A DAV source or Web Push handler without
+`[Operation]` stops the host from starting; an event consumer may carry `[Operation]` when a caller should reach it too.
 Host code that serves no caller (a hosted service, a startup task) opens one with
-`using var call = ApplicationCall.Begin();` before it sends a handler; a test sends one with
+`using var call = ApplicationCall.Begin();` (`using Elarion.Abstractions.Pipeline;`) before it sends a handler; a test sends one with
 `scope.SendAsApplicationAsync(request)`. `[HandlerScope(ServiceScope.Singleton)]` sets any handler's lifetime;
 `[McpTool("name")]` names an operation's MCP tool. New code reads and
 writes on the SQL session (`ISqlSession`, `Elarion.Sql`) with generated `[SqlRecord]` mappers; an application that

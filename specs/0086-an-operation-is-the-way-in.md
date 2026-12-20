@@ -243,7 +243,8 @@ A developer, or a coding agent, upgrades an application that uses the old names.
   job worker, a schedule, a node timer, a workflow, a durable object, an actor's relay, an actor's activation, and the
   delivery of a domain event and of an integration event, for a consumer of either form. It MUST run the after-commit
   work that code enqueued inside an application call inside one too, although the work runs after that call has ended;
-  work enqueued outside one runs outside one.
+  work enqueued outside one runs outside one (FR-041). The application's code that the framework runs by itself, with
+  no handler of its own, runs inside one as FR-042 says.
 - **FR-020**: An event consumer that is no operation and is reached outside an application call MUST be refused as
   FR-014 says.
 - **FR-041**: Code an operation hands the framework to run after its handler returned MUST run as the code that created
