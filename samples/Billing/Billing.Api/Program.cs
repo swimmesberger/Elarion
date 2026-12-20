@@ -106,19 +106,23 @@ var app = builder.Build();
 app.UseCors(DevCorsPolicy);
 app.UseAuthentication();
 
-// Development-only: stamp a stable dev principal so ICurrentUser resolves without an external issuer. It
-// carries the admin role, which the grant above gives every permission, so the authorization checks pass
-// locally; a real issuer would mint the user's roles.
+// Development-only: stamp a stable dev principal so ICurrentUser resolves without an external issuer. Its role is the
+// X-Dev-Role header's (X-Dev-Role: operator), admin when the request sends none, so a developer or a test acts as a
+// narrower role by sending one header; the grants above decide what that role may do. A real issuer would mint the
+// user's roles. Outside Development the middleware is not added, and the header means nothing.
 if (app.Environment.IsDevelopment())
     app.Use(async (context, next) => {
-        if (context.User.Identity?.IsAuthenticated != true)
+        if (context.User.Identity?.IsAuthenticated != true) {
+            var role = context.Request.Headers["X-Dev-Role"].ToString();
             context.User = new ClaimsPrincipal(
                 new ClaimsIdentity(
                     [
                         new Claim("sub", "dev-user"),
-                        new Claim(ClaimTypes.Role, "admin")
+                        new Claim(ClaimTypes.Role, role.Length > 0 ? role : "admin")
                     ],
                     "Development"));
+        }
+
         await next();
     });
 

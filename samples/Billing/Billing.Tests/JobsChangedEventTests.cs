@@ -1,9 +1,6 @@
-using System.Security.Claims;
 using AwesomeAssertions;
 using Billing.Application.Modules.Invoicing.Receipts;
 using Elarion.Abstractions.Jobs;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -20,17 +17,15 @@ public sealed class JobsChangedEventTests(BillingHost host) : IClassFixture<Bill
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    /// <summary>An operator: the role the host grants the Jobs module's <c>operate</c> set, <c>jobs.get</c> among it.</summary>
-    private static ClaimsPrincipal Operator { get; } =
-        new(new ClaimsIdentity([new Claim("sub", "test-operator"), new Claim(ClaimTypes.Role, "operator")], "Test"));
-
     [Fact]
     public async Task AJobEnqueuedOnOneNode_ReachesTheOpenJobsPageOfAnOperator_OnAnother() {
         host.SkipWhenUnavailable();
         await host.ResetAsync(Ct);
-        await using var pageNode = host.CreateHost(runWorker: false,
-            services => services.AddSingleton<IStartupFilter>(new SignInAs(Operator)));
+        await using var pageNode = host.CreateHost(runWorker: false);
         using var page = pageNode.CreateClient();
+        // An operator, the role the host grants the Jobs module's operate set, jobs.get among it: the development
+        // principal takes its role from the header.
+        page.DefaultRequestHeaders.Add("X-Dev-Role", "operator");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(WaitTimeout);
         using var response = await page.GetAsync(
@@ -54,18 +49,5 @@ public sealed class JobsChangedEventTests(BillingHost host) : IClassFixture<Bill
             if (read == line) return;
 
         throw new InvalidOperationException($"The stream ended before '{line}'.");
-    }
-
-    // Signs every request in as the principal before the host's own middleware runs, as a real issuer's token would.
-    private sealed class SignInAs(ClaimsPrincipal user) : IStartupFilter {
-        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) {
-            return app => {
-                app.Use((context, nextMiddleware) => {
-                    context.User = user;
-                    return nextMiddleware(context);
-                });
-                next(app);
-            };
-        }
     }
 }
