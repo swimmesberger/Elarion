@@ -56,7 +56,7 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _sqlJson;
     private readonly INamedTypeSymbol? _settingDefinitions;
     private readonly INamedTypeSymbol? _settingDefinition1;
-    private readonly INamedTypeSymbol? _handlerAttribute;
+    private readonly INamedTypeSymbol? _operationAttribute;
     private readonly INamedTypeSymbol? _jobAttribute;
     private readonly INamedTypeSymbol? _workflowAttribute;
     private readonly INamedTypeSymbol? _workflow1;
@@ -85,7 +85,7 @@ internal sealed class JsonMetadataPlanner {
         _settingDefinitions =
             compilation.GetTypeByMetadataName("Elarion.Abstractions.Settings.SettingDefinitionsAttribute");
         _settingDefinition1 = compilation.GetTypeByMetadataName("Elarion.Abstractions.Settings.SettingDefinition`1");
-        _handlerAttribute = compilation.GetTypeByMetadataName(OperationDefaults.OperationAttribute);
+        _operationAttribute = compilation.GetTypeByMetadataName(OperationDefaults.OperationAttribute);
         _jobAttribute = compilation.GetTypeByMetadataName(HandlerRegistrationGenerator.JobAttributeMetadataName);
         _workflowAttribute = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.WorkflowAttributeMetadataName);
         _workflow1 = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.WorkflowInterfaceMetadataName);
@@ -250,7 +250,7 @@ internal sealed class JsonMetadataPlanner {
     // them (OperationTransports.None), nor one they cannot carry (a streamed file, a stream), by the generators' rule.
     private bool IsOnATransport(INamedTypeSymbol type) {
         foreach (var attribute in type.GetAttributes())
-            if (Is(attribute.AttributeClass, _handlerAttribute))
+            if (Is(attribute.AttributeClass, _operationAttribute))
                 return RpcMethodEmission.CarriedTransports(attribute, type) != 0;
 
         return false;

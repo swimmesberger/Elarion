@@ -103,7 +103,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
             HandlerRegistrationGenerator.CheckAnonymousRecordRule(
                 type, classDeclaration?.Identifier.GetLocation() ?? type.Locations.FirstOrDefault(),
                 type.ToDisplayString(format), diagnostics.Add);
-            var hasAuthorization = ParseAuthorization(type, request, modules, isOperation, out var operationPermission);
+            var hasAuthorization = ParseAuthorization(type, modules, isOperation, out var operationPermission);
             var memberPermissions = hasAuthorization && isOperation
                 ? HandlerRegistrationGenerator.ReadMemberPermissions(type, request, compilation, rootNamespace,
                     diagnostics)
@@ -148,7 +148,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
     // inherited and wins; a stream operation that declares no caller requirement takes the implicit one, the permission
     // named like its operation. A stream always responds with a Result, so it can always refuse a call. A stream handler
     // that is no operation says nothing about callers (ELAUTH019): the decorator attaches only for its [RequireResource].
-    private static bool ParseAuthorization(INamedTypeSymbol type, ITypeSymbol request,
+    private static bool ParseAuthorization(INamedTypeSymbol type,
         EquatableArray<ModuleScanner.Module> modules, bool isOperation, out string? operationPermission) {
         operationPermission = null;
         if (!isOperation)
@@ -157,18 +157,12 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         if (OperationDefaults.IsAnonymous(type))
             return false;
 
-        if (OperationDefaults.TakesImplicitRequirement(type, request, canRefuse: true))
+        if (OperationDefaults.TakesImplicitRequirement(type, canRefuse: true))
             operationPermission = OperationDefaults.OperationName(
                 type, ModuleScanner.FindBest(type.ContainingNamespace.ToDisplayString(), modules.AsImmutableArray)?.Name);
 
-        return operationPermission is not null || HasAttribute(type,
-            "Elarion.Abstractions.Authorization.RequirePermissionAttribute",
-            "Elarion.Abstractions.Authorization.RequireRoleAttribute",
-            "Elarion.Abstractions.Authorization.RequireClaimAttribute",
-            "Elarion.Abstractions.Authorization.RequirePolicyAttribute",
-            "Elarion.Abstractions.Authorization.RequireResourceAttribute",
-            OperationDefaults.RequireAuthenticatedAttribute,
-            MemberPermissionDiscovery.AttributeMetadataName);
+        return operationPermission is not null || OperationDefaults.DeclaresCallerRequirement(type)
+               || HasAttribute(type, "Elarion.Abstractions.Authorization.RequireResourceAttribute");
     }
 
     // The leveled [HandlerTelemetry] resolution (ADR-0066), aligned with the unary generator: the stream

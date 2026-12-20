@@ -319,7 +319,7 @@ internal static class RpcMethodEmission {
             .Select(static requirement => new ClientMemberPermission(requirement.Member, requirement.Values, requirement.AnyOf))
             .ToEquatableArray();
         // An [Operation] responds with Result<T>, so it can always refuse a call.
-        var takesOperationPermission = OperationDefaults.TakesImplicitRequirement(type, requestType, canRefuse: true);
+        var takesOperationPermission = OperationDefaults.TakesImplicitRequirement(type, canRefuse: true);
         return new ClientMetadata(
             false,
             takesOperationPermission || permissions.Count > 0 || roles.Count > 0 || hasServerChecks
@@ -431,14 +431,14 @@ internal static class RpcMethodEmission {
                     (Location?)null,
                     type.ToDisplayString(),
                     operationName,
-                    $"it {why}, which MCP cannot carry; remove [McpTool]"));
+                    $"it {Describe(why)}, which MCP cannot carry; remove [McpTool]"));
             if (TransportsArgument(attr) is { } written && (written & AllTransports) != 0)
                 report?.Invoke(DiagnosticInfo.Create(
                     NotCarriedByName,
                     attr.ApplicationSyntaxReference?.GetSyntax(ct).GetLocation() ?? type.Locations.FirstOrDefault(),
                     type.ToDisplayString(),
-                    why,
-                    why == StreamedFileReason
+                    Describe(why),
+                    why == NotCarriedReason.StreamedFile
                         ? ". To offer it there, respond with ElarionFile (small files) or a pending blob the client downloads "
                           + "(large files)"
                         : string.Empty));
@@ -633,7 +633,19 @@ internal static class RpcMethodEmission {
     // correct: that compilation never opted into them.
     internal const int AllTransports = 1 | 2 | 4 | 8;
 
-    private const string StreamedFileReason = "responds with ElarionStreamedFile";
+    /// <summary>Why no transport that routes by name can carry a handler (<see cref="WhyNotCarriedByName"/>).</summary>
+    internal enum NotCarriedReason {
+        /// <summary>It answers <c>ElarionStreamedFile</c>.</summary>
+        StreamedFile,
+
+        /// <summary>It is a stream handler.</summary>
+        Stream
+    }
+
+    /// <summary>The reason as ELRPC005 and the ignored-MCP warning say it, after "it".</summary>
+    internal static string Describe(NotCarriedReason reason) {
+        return reason == NotCarriedReason.StreamedFile ? "responds with ElarionStreamedFile" : "is a stream handler";
+    }
 
     /// <summary>The <c>Transports</c> argument written on an <c>[Operation]</c>, or <see langword="null"/> when none is.</summary>
     internal static int? TransportsArgument(AttributeData attr) {
@@ -645,17 +657,17 @@ internal static class RpcMethodEmission {
     }
 
     /// <summary>
-    /// Why no transport that routes by name can carry the handler, as ELRPC005 says it: it answers
-    /// <c>ElarionStreamedFile</c>, or it is a stream handler. <see langword="null"/> for a handler they can carry.
+    /// Why no transport that routes by name can carry the handler (<see cref="Describe"/> says it as ELRPC005 does): it
+    /// answers <c>ElarionStreamedFile</c>, or it is a stream handler. <see langword="null"/> for a handler they can carry.
     /// </summary>
-    internal static string? WhyNotCarriedByName(INamedTypeSymbol type) {
+    internal static NotCarriedReason? WhyNotCarriedByName(INamedTypeSymbol type) {
         if (HandlerShape.FindHandlerInterface(type) is null)
-            return HandlerShape.FindStreamHandlerInterface(type) is null ? null : "is a stream handler";
+            return HandlerShape.FindStreamHandlerInterface(type) is null ? null : NotCarriedReason.Stream;
 
         return HandlerShape.TryResolve(type, out _, out var responseInner, out _)
                && responseInner.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
                == ElarionGeneratorConventions.StreamedFileResponseTypeFqn
-            ? StreamedFileReason
+            ? NotCarriedReason.StreamedFile
             : null;
     }
 

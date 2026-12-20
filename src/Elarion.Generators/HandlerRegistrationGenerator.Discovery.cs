@@ -811,7 +811,7 @@ public sealed partial class HandlerRegistrationGenerator {
             return (false, null, noBindings, noMemberPermissions);
 
         var canRefuse = ResponseSupportsFailure(responseType, compilation);
-        var operationPermission = OperationDefaults.TakesImplicitRequirement(classSymbol, requestType, canRefuse)
+        var operationPermission = OperationDefaults.TakesImplicitRequirement(classSymbol, canRefuse)
             ? operationName
             : null;
         if (!hasExplicit && operationPermission is null)

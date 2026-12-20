@@ -57,15 +57,7 @@ public sealed partial class HandlerRegistrationGenerator {
         if (!OperationDefaults.IsOperation(classSymbol) || !OperationDefaults.IsAnonymous(classSymbol))
             return;
 
-        AttributeData? resource = null;
-        for (var current = classSymbol; current is not null && resource is null; current = current.BaseType)
-            foreach (var attribute in current.GetAttributes())
-                if (attribute.AttributeClass?.ToDisplayString() == RequireResourceAttributeMetadataName) {
-                    resource = attribute;
-                    break;
-                }
-
-        if (resource is null)
+        if (OperationDefaults.FirstInherited(classSymbol, RequireResourceAttributeMetadataName) is null)
             return;
 
         var own = classSymbol.GetAttributes();
