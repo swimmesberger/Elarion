@@ -271,11 +271,39 @@ public sealed class JsonMemberTests {
             .And.Contain("JsonMember.Number needs PostgreSQL");
     }
 
+    [Theory]
+    [InlineData("json")]
+    [InlineData("text")]
+    public void PostgreSqlColumnThatIsNotJsonb_ReadingItWithAJsonMember_ThrowsNamingTheColumnType(string columnType) {
+        // Translating a query opens no connection, so this needs no database. EF Core keeps one model per context type
+        // and service provider, so each column type gets a provider of its own.
+        using var context = new JsonMemberOtherColumnContext(columnType,
+            new DbContextOptionsBuilder<JsonMemberOtherColumnContext>()
+                .UseNpgsql("Host=localhost;Database=none")
+                .UseElarionJsonMembers()
+                .EnableServiceProviderCaching(false)
+                .Options);
+
+        var read = () => context.Rows.OrderBy(row => JsonMember.Text(row.Json, "a")).ToQueryString();
+
+        read.Should().Throw<InvalidOperationException>()
+            .Which.Message.Should().Contain($"'{columnType}'").And.Contain("HasColumnType(\"jsonb\")");
+    }
+
     private static JsonMemberRow Row(int position, string? json) {
         return new JsonMemberRow { Id = Guid.CreateVersion7(), Group = "memory", Position = position, Json = json };
     }
 
     private sealed class JsonMemberSqliteContext(DbContextOptions<JsonMemberSqliteContext> options) : DbContext(options) {
         public DbSet<JsonMemberRow> Rows => Set<JsonMemberRow>();
+    }
+
+    private sealed class JsonMemberOtherColumnContext(
+        string columnType, DbContextOptions<JsonMemberOtherColumnContext> options) : DbContext(options) {
+        public DbSet<JsonMemberRow> Rows => Set<JsonMemberRow>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder) {
+            modelBuilder.Entity<JsonMemberRow>().Property(row => row.Json).HasColumnType(columnType);
+        }
     }
 }
