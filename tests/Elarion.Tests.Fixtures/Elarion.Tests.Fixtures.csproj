@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Modules the test suite runs as an application's assembly is built: with Elarion's generators applied, so a test
+       calls the code they write, not text it compiled at run time. Elarion.Tests itself does not run the generators
+       (its own handlers and modules are fixtures of other kinds), so code that needs them lives here, one folder and
+       one module per subsystem. The benchmarks use the same modules. -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- A module needs the contracts only, as an application's module does: the runtimes (Elarion.DurableObjects) are the
+         host's, which the test suite is. -->
+    <ProjectReference Include="../../src/Elarion/Elarion.csproj"/>
+  </ItemGroup>
+
+  <!-- Building from source, the generators are referenced as analyzers; from NuGet they ship inside their packages. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Elarion.Generators/Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+    <InternalsVisibleTo Include="Elarion.Benchmarks"/>
+  </ItemGroup>
+
+  <!-- A package consumer gets this from the package's buildTransitive folder; from source it is imported. -->
+  <Import Project="../../src/Elarion/buildTransitive/Elarion.targets"/>
+
+</Project>

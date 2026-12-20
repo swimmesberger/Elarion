@@ -25,7 +25,8 @@ public sealed class ElarionCapabilityTests {
                 [ElarionCapability.Rpc] = 8,
                 [ElarionCapability.ProtectedColumns] = 9,
                 [ElarionCapability.Jobs] = 10,
-                [ElarionCapability.Workflows] = 11
+                [ElarionCapability.Workflows] = 11,
+                [ElarionCapability.DurableObjects] = 12
             });
     }
 }

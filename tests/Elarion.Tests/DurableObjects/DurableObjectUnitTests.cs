@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.DurableObjects;
+using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Jobs;
 using Elarion.DurableObjects;
 using Elarion.Hosting;
@@ -40,9 +41,9 @@ public sealed class DurableObjectUnitTests {
 
     [Fact]
     public void Spec0074_FR005_AHandleOfTheWrongKeyType_IsRefused_NamingTheKeyType() {
-        var catalog = new DurableObjectCatalog([CounterHandle.Descriptor, PairingHandle.Descriptor]);
+        var catalog = new DurableObjectCatalog([CounterDurableObjectHandle.Descriptor, PairingDurableObjectHandle.Descriptor]);
 
-        catalog.ForInterface(typeof(IPairing)).Should().BeSameAs(PairingHandle.Descriptor);
+        catalog.ForInterface(typeof(IPairing)).Should().BeSameAs(PairingDurableObjectHandle.Descriptor);
         var unknown = () => catalog.ForInterface(typeof(IDisposable));
         unknown.Should().Throw<InvalidOperationException>().WithMessage("*'System.IDisposable'*[DurableObject*");
     }
@@ -67,7 +68,7 @@ public sealed class DurableObjectUnitTests {
 
     [Fact]
     public void Spec0074_FR013_AReadsOnlyCallsContext_RefusesEveryChange_NamingTheMethod() {
-        var context = new DurableObjectContext<Guid, Pending>(PairingHandle.Descriptor, Guid.NewGuid(), null, null,
+        var context = new DurableObjectContext<Guid, Pending>(PairingDurableObjectHandle.Descriptor, Guid.NewGuid(), null, null,
             "AlarmAtAsync");
 
         Action[] changes = [
@@ -83,7 +84,7 @@ public sealed class DurableObjectUnitTests {
 
     [Fact]
     public void Spec0074_FR027_AnAlarmInAClassWithoutIDurableAlarm_Throws() {
-        var context = new DurableObjectContext<string, CounterState>(CounterHandle.Descriptor, "k", null, null, null);
+        var context = new DurableObjectContext<string, CounterState>(CounterDurableObjectHandle.Descriptor, "k", null, null, null);
 
         var act = () => context.SetAlarm(DateTimeOffset.UtcNow);
 
@@ -92,7 +93,7 @@ public sealed class DurableObjectUnitTests {
 
     [Fact]
     public void Spec0074_FR022_SetAndClear_AreRecorded_AndTheContextEndsWithItsCall() {
-        var context = new DurableObjectContext<Guid, Pending>(PairingHandle.Descriptor, Guid.NewGuid(), null,
+        var context = new DurableObjectContext<Guid, Pending>(PairingDurableObjectHandle.Descriptor, Guid.NewGuid(), null,
             DateTimeOffset.UnixEpoch, null);
         var at = new DateTimeOffset(2027, 1, 1, 12, 0, 0, TimeSpan.FromHours(2));
 
@@ -112,14 +113,14 @@ public sealed class DurableObjectUnitTests {
 
     [Fact]
     public void Spec0074_FR026_AClassWithAnAlarm_HasOneJob_KeptWaiting_InTheTransactionOfItsRun() {
-        var catalog = new DurableObjectCatalog([CounterHandle.Descriptor, PairingHandle.Descriptor]);
+        var catalog = new DurableObjectCatalog([CounterDurableObjectHandle.Descriptor, PairingDurableObjectHandle.Descriptor]);
 
         var job = catalog.Descriptors.Should().ContainSingle().Subject;
         job.Name.Should().Be("tests.pairing.alarm");
         job.WhenWaiting.Should().Be(WhenWaiting.Keep);
         job.RunsInTransaction.Should().BeTrue();
         job.Module.Should().Be("DurableObjectTests");
-        catalog.AlarmJob(PairingHandle.Descriptor).Should().BeSameAs(job);
+        catalog.AlarmJob(PairingDurableObjectHandle.Descriptor).Should().BeSameAs(job);
         var command = new DurableAlarmCommand("acme", "k:1");
         job.Key!(command).Should().Be("tests.pairing:4:acme:k:1", "the key names the class and the tenant");
         job.Key!(new DurableAlarmCommand("", "k:1")).Should().NotBe(job.Key!(command));
@@ -141,7 +142,7 @@ public sealed class DurableObjectUnitTests {
             CreateHandle = static (_, _) => new object()
         };
 
-        var act = () => new DurableObjectCatalog([CounterHandle.Descriptor, twin]);
+        var act = () => new DurableObjectCatalog([CounterDurableObjectHandle.Descriptor, twin]);
 
         act.Should().Throw<InvalidOperationException>().WithMessage($"*share the name '{Counter.Name}'*");
     }
@@ -159,7 +160,7 @@ public sealed class DurableObjectUnitTests {
         builder.Services.AddLogging();
         ElarionComposition.Compose(builder, elarion => elarion.UseSqlite($"Data Source={path}"),
             static elarion => {
-                elarion.Services.AddSingleton<DurableObjectDescriptor>(CounterHandle.Descriptor);
+                elarion.Services.AddSingleton<DurableObjectDescriptor>(CounterDurableObjectHandle.Descriptor);
                 DurableObjectsPackageDefaults.Register(elarion);
             },
             static (services, validate) =>
@@ -174,9 +175,47 @@ public sealed class DurableObjectUnitTests {
     }
 
     [Fact]
+    public void Spec0074_FR028_AHostWithAModulesObjects_ButWithoutTheRuntime_RefusesToBuild_NamingTheClassAndThePackage() {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = "Production" });
+        ElarionComposition.Compose(builder,
+            static elarion => elarion.UseDatabase(new ElarionDatabase {
+                Kind = ElarionDatabaseKind.PostgreSql, ConnectionString = "Host=unused"
+            }),
+            // The module's generated registration, which records the use of the capability for each of its objects.
+            static elarion => DurableObjectTestsModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services),
+            static (services, validate) =>
+                services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
+
+        var act = () => builder.Build();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            "The host cannot start:*Class Counter of module DurableObjectTests (and 2 more) is a durable object, and no "
+            + "IDurableObjects is registered: reference Elarion.DurableObjects, and run the host on PostgreSQL (UsePostgreSql).*");
+    }
+
+    [Theory]
+    [InlineData(ElarionDatabaseKind.Sqlite, "SQLite")]
+    [InlineData(ElarionDatabaseKind.InMemory, "no SQL database (UseInMemory)")]
+    public void Spec0074_FR028_AHostWithAModulesObjects_NotOnPostgreSql_RefusesToBuild_NamingTheClassAndTheDatabase(
+        ElarionDatabaseKind kind, string database) {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = "Production" });
+        ElarionComposition.Compose(builder,
+            elarion => elarion.UseDatabase(new ElarionDatabase { Kind = kind, ConnectionString = "Data Source=unused" }),
+            static elarion => DurableObjectTestsModuleElarionModuleServices.ConfigureDefaultServices(elarion.Services),
+            static (services, validate) =>
+                services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
+
+        var act = () => builder.Build();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            $"*Class Counter of module DurableObjectTests (and 2 more) is a durable object, which needs PostgreSQL, but the "
+            + $"host runs on {database}:*Run the host on PostgreSQL (UsePostgreSql)*");
+    }
+
+    [Fact]
     public void Spec0074_FR028_AHostWithoutADurableObject_IsNotRefused() {
         DurableObjectsPackageDefaults.Refusal([], "SQLite").Should().BeNull();
-        DurableObjectsPackageDefaults.Refusal([CounterHandle.Descriptor, PairingHandle.Descriptor], "no database")
+        DurableObjectsPackageDefaults.Refusal([CounterDurableObjectHandle.Descriptor, PairingDurableObjectHandle.Descriptor], "no database")
             .Should().Contain("(and 1 more)").And.Contain("runs on no database");
     }
 }

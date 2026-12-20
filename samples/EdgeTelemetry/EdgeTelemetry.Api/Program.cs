@@ -40,8 +40,11 @@ builder.Services.AddElarionMigrations(
 // EnableParameterLogging is set, here in development only. Because the database is SQL and the packages are
 // referenced, the entry registers the outbox (RegisterDevice's DeviceRegistered commits with the device) and the
 // PostgreSQL inbox of the handler-form consumer (ProvisionDevice), the validator, the module's handlers, JSON metadata
-// and kernel services. Every handler requires a signed-in caller holding the permission named like its operation
-// (ADR-0141); the device role holds them all.
+// and kernel services; Elarion.DurableObjects adds the durable object store and the job store that runs its alarms
+// (DeviceSilence). Every handler requires a signed-in caller holding the permission named like its operation
+// (ADR-0141). The device role holds the Telemetry module's permissions and no others: the job store brings the Jobs
+// module, whose operations (list, cancel and retry jobs, pause queues) are for an operator, not for every device that
+// holds the shared key.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(
         builder.Configuration.GetConnectionString("Telemetry"),
@@ -49,7 +52,8 @@ builder.AddElarion(elarion => elarion
             if (builder.Environment.IsDevelopment()) db.EnableParameterLogging();
         })
     .UseCurrentUser(user => user.UserIdClaimType = "sub")
-    .UseAuthorization(grants => grants.GrantAll(DeviceKeyAuthenticationHandler.DeviceRole)));
+    .UseAuthorization(grants => grants.Grant(DeviceKeyAuthenticationHandler.DeviceRole,
+        ElarionPermissions.ByModule["Telemetry"])));
 
 // A device signs in with the shared device key (the Telemetry:DeviceKey setting) and gets the device role. A request
 // without the key is refused with 401.

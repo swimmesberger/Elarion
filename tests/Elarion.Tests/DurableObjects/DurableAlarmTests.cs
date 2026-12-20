@@ -77,6 +77,35 @@ public sealed class DurableAlarmTests(PostgreSqlJobStoreFixture fixture)
     }
 
     [Fact]
+    public async Task Spec0074_FR022_AnAlarmSetLaterOnEveryCall_LeavesItsWaitingJobUnwritten() {
+        var host = await ObjectHostAsync();
+        var key = Guid.NewGuid();
+        await SetAlarmAsync(host, key, Start.AddMinutes(10));
+        var version = await WaitingJobVersionAsync(host);
+
+        for (var i = 1; i <= 3; i++) await SetAlarmAsync(host, key, Start.AddMinutes(10 + i));
+
+        (await WaitingJobVersionAsync(host)).Should()
+            .Be(version, "a job that already waits early enough is not written again (ADR-0231, point 4)");
+        (await WaitingJobDueAsync(host)).Should().Be(Start.AddMinutes(10), "the job waits for the earliest time");
+        (await AlarmAtAsync(host, key)).Should().Be(Start.AddMinutes(13));
+    }
+
+    [Fact]
+    public async Task Spec0074_FR022_AnAlarmSetEarlier_MovesItsWaitingJob() {
+        var host = await ObjectHostAsync();
+        var key = Guid.NewGuid();
+        await SetAlarmAsync(host, key, Start.AddMinutes(10));
+        var version = await WaitingJobVersionAsync(host);
+
+        await SetAlarmAsync(host, key, Start.AddMinutes(5));
+
+        (await WaitingJobVersionAsync(host)).Should().NotBe(version);
+        (await WaitingJobDueAsync(host)).Should().Be(Start.AddMinutes(5));
+        (await AlarmJobsAsync(host, Pairing.Name)).Should().Be(1);
+    }
+
+    [Fact]
     public async Task Spec0074_FR022_AClearedAlarm_DoesNotRun() {
         var host = await ObjectHostAsync();
         var key = Guid.NewGuid();
@@ -308,6 +337,17 @@ public sealed class DurableAlarmTests(PostgreSqlJobStoreFixture fixture)
             call.Self.SetAlarm(at);
             return ValueTask.FromResult(Result.Success());
         }, Ct).AsTask());
+    }
+
+    // The row version of the alarm's waiting job: xmin changes with every write of the row.
+    private static Task<string> WaitingJobVersionAsync(JobTestHost host) {
+        return host.ValueAsync<string>(
+            $"SELECT xmin::text FROM elarion_jobs WHERE name = {Pairing.Name + ".alarm"} AND state = {"waiting"}");
+    }
+
+    private static Task<DateTimeOffset> WaitingJobDueAsync(JobTestHost host) {
+        return host.ValueAsync<DateTimeOffset>(
+            $"SELECT due_on_utc FROM elarion_jobs WHERE name = {Pairing.Name + ".alarm"} AND state = {"waiting"}");
     }
 
     private static async Task<DateTimeOffset?> AlarmAtAsync(JobTestHost host, Guid key) {

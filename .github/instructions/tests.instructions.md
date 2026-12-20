@@ -7,6 +7,9 @@ applyTo: 'tests/**'
 
 The rules for everything under `tests/`. This file is their source; `AGENTS.md` points here.
 
+- A test that needs code the generators write for an application (a module's registration, a durable object's handle)
+  puts that module in `tests/Elarion.Tests.Fixtures`, which `Elarion.Generators` builds as an application's assembly.
+  `Elarion.Tests` itself is no application: running the generators on it would report its hand-written registrations.
 - Add a regression test for every bug fix. Follow nearby naming/capitalization and avoid
   `Arrange`/`Act`/`Assert` comments.
 - Keep tests deterministic. Timing-sensitive tests are appropriate only when concurrency, scheduling, or a

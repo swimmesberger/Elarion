@@ -28,6 +28,9 @@ it survives a crash, and how often it happens when several nodes run.
   entry of this process.
 - "Do this, then wait for that, then do the next thing, and take it all back if it fails": a **workflow** (see
   [Workflow or a job that enqueues a job](#workflow-or-a-job-that-enqueues-a-job)).
+- "This thing has a key and rules between its calls, and it acts by itself when its time comes", such as a pairing
+  code that expires or a device that falls silent: a [**durable object**](/docs/capabilities/durable-objects) with an
+  alarm.
 
 **2. Must it happen even when the process dies?** Then it is a job, a schedule or an event. A node timer and
 after-commit work are lost with the process, which is right for what the process holds in memory and wrong for

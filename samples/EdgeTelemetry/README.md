@@ -6,6 +6,12 @@ is **cold-start speed and footprint** — edge boxes, scale-to-zero deployments,
 lifetimes — and the business logic lives in **`[Handler]` classes like every Elarion app**: dropping
 EF for this tier does not mean dropping the programming model.
 
+Each ingested batch also tells every device in it of its latest reading through a
+[durable object](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects), `DeviceSilence`, one per device. Its
+alarm marks the device silent when no newer reading comes within fifteen minutes. The calls of one device run one at a
+time on every node, in the batch's transaction, and the handler calls the devices in the order of their ids so that two
+batches never wait for each other in a circle.
+
 Recent history has two deliberately different read shapes: `/history` buffers a bounded JSON array for
 ordinary UI queries, while `/history/stream` is a finite, cold SSE export. The latter keeps its PostgreSQL
 reader open and emits each row as it is enumerated, so its memory use stays O(1) with respect to result size.
@@ -50,6 +56,7 @@ claim that a specialized workload is a *recipe over the one PostgreSQL*, never a
 | --- | --- |
 | Publish output | **21 MB** self-contained native executable, **zero** trim/AOT warnings (17 MB without the OpenTelemetry pipeline) |
 | Publish output with spreadsheets (.NET 11, osx-arm64, 2026-11) | **26 MB** with the spreadsheet records, their reader and validation added, still **zero** trim/AOT warnings; CI publishes it on Linux and fails on any IL2xxx/IL3xxx warning |
+| Publish output with a durable object (.NET 11, osx-arm64, 2026-12) | **36 MB** with `DeviceSilence` and the job store that runs its alarm, still **zero** trim/AOT warnings. Most of the growth is the job store and the Jobs module, whose operator page's static files are published as well although this host serves no static files |
 | Cold start, fresh database | **≈630 ms** to the first `200 /healthz` — dominated by the one-time `CREATE EXTENSION timescaledb` + `create_hypertable`; the runner, lock, and history bookkeeping are noise |
 | Warm restarts (schema current) | **≈115–160 ms** to first response, migration validation and handler registration included — the handler pipeline costs nothing measurable |
 
@@ -81,7 +88,9 @@ dotnet publish samples/EdgeTelemetry/EdgeTelemetry.Api -c Release -o out
 Every call carries the device key: each handler requires a signed-in caller holding the permission named like its
 operation ([ADR-0141](../../docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md)), and the
 host signs a device in from the `X-Device-Key` header (`Telemetry:DeviceKey` in `appsettings.json`) with the
-`device` role, which one line in `AddElarion` grants every permission: `UseAuthorization(grants => grants.GrantAll("device"))`.
+`device` role, which one line in `AddElarion` grants the Telemetry module's permissions:
+`UseAuthorization(grants => grants.Grant("device", ElarionPermissions.ByModule["Telemetry"]))`. The operations of the Jobs
+module, which comes with the job store that runs the alarms, stay refused to a device.
 
 ```bash
 alias curl='curl -H "X-Device-Key: local-development-key"'

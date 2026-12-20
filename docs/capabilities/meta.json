@@ -17,6 +17,7 @@
     "schedules-and-timers",
     "operating-jobs",
     "workflows",
+    "durable-objects",
     "events",
     "coordination",
     "connections",

@@ -474,7 +474,7 @@ public sealed class DurableObjectTests(PostgreSqlJobStoreFixture fixture)
         await using var transaction = await scope.UnitOfWork.BeginAsync(default, Ct);
         try {
             await scope.Session.QueryValueAsync<int>(
-                $"SELECT count(*)::int FROM elarion_durable_objects WHERE name = {Counter.Name} AND key = {key} FOR UPDATE NOWAIT",
+                $"SELECT count(*)::int FROM (SELECT 1 FROM elarion_durable_objects WHERE name = {Counter.Name} AND key = {key} FOR UPDATE NOWAIT) AS locked",
                 Ct);
             return true;
         }

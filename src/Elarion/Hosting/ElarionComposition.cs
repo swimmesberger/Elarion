@@ -4,6 +4,7 @@ using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Features;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Idempotency;
+using Elarion.Abstractions.DurableObjects;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Workflows;
 using Elarion.Abstractions.Pipeline;
@@ -194,6 +195,9 @@ public static class ElarionComposition {
             // Elarion.Workflows registers IWorkflows only on a SQL database, on the job store (spec 0083, FR-002).
             ElarionCapability.Workflows => (typeof(IWorkflows),
                 "reference Elarion.Workflows, and name a SQL database with UsePostgreSql or UseSqlite"),
+            // Elarion.DurableObjects registers IDurableObjects on PostgreSQL only (spec 0074, FR-028).
+            ElarionCapability.DurableObjects => (typeof(IDurableObjects),
+                "reference Elarion.DurableObjects, and run the host on PostgreSQL (UsePostgreSql)"),
             _ => null
         };
     }
@@ -210,6 +214,7 @@ public static class ElarionComposition {
             ElarionCapability.ProtectedColumns => "protects columns",
             ElarionCapability.Jobs => "is a job",
             ElarionCapability.Workflows => "is a workflow",
+            ElarionCapability.DurableObjects => "is a durable object",
             _ => "uses " + capability
         };
     }

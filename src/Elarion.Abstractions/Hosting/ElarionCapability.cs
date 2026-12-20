@@ -53,7 +53,14 @@ public enum ElarionCapability {
     /// A class is a workflow (<c>[Workflow]</c>, spec 0083): <c>IWorkflows</c>, which <c>Elarion.Workflows</c> registers on
     /// a SQL database, on the job store. The use names the workflow's class in <see cref="ElarionCapabilityUse.Handler"/>.
     /// </summary>
-    Workflows = 11
+    Workflows = 11,
+
+    /// <summary>
+    /// A class is a durable object (<c>[DurableObject]</c>, spec 0074): <c>IDurableObjects</c>, which
+    /// <c>Elarion.DurableObjects</c> registers on PostgreSQL, on the job store. The use names the object's class in
+    /// <see cref="ElarionCapabilityUse.Handler"/>.
+    /// </summary>
+    DurableObjects = 12
 }
 
 /// <summary>

@@ -83,8 +83,9 @@ public sealed class DurableStateTests(PostgreSqlJobStoreFixture fixture)
 
 /// <summary>The state's text without a database (spec 0074, FR-019 to FR-021).</summary>
 public sealed class DurableStateTextTests {
-    private static readonly JsonSerializerOptions Options = new(DurableObjectTestsJson.Default.Options) {
-        TypeInfoResolver = DurableObjectTestsJson.Default
+    // The JSON metadata the build writes for the states of the test objects' module.
+    private static readonly JsonSerializerOptions Options = new() {
+        TypeInfoResolver = DurableObjectTestsModuleElarionJsonMetadata.Default
     };
 
     private static JsonTypeInfo<T> Info<T>() {

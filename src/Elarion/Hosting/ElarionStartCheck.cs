@@ -55,12 +55,17 @@ internal sealed class ElarionStartCheck(
                 continue;
             }
 
+            if (group.Key == ElarionCapability.DurableObjects && database is { Kind: not ElarionDatabaseKind.PostgreSql }) {
+                gaps.Add(DurableObjectsOffPostgreSql(group.ToList(), database));
+                continue;
+            }
+
             var first = group.First();
             var more = group.Sum(static r => r.Handlers.Count) - 1;
             // A protected column's use names the type that injects the protector, a handler or a service; a workflow's its class.
             var kind = group.Key switch {
                 ElarionCapability.ProtectedColumns => "Type",
-                ElarionCapability.Workflows => "Class",
+                ElarionCapability.Workflows or ElarionCapability.DurableObjects => "Class",
                 _ => "Handler"
             };
             gaps.Add(
@@ -99,6 +104,22 @@ internal sealed class ElarionStartCheck(
         gaps.AddRange(WorkflowConflicts(jobs, workflows));
 
         return gaps;
+    }
+
+    // A durable object on a host that is not on PostgreSQL (spec 0074, FR-028): Elarion.DurableObjects registers nothing
+    // there, and referencing it would not help, so the sentence names the database instead of the package.
+    private static string DurableObjectsOffPostgreSql(List<ElarionHostRequirement> uses, ElarionDatabase database) {
+        var first = uses[0];
+        var more = uses.Sum(static r => r.Handlers.Count) - 1;
+        var name = database.Kind switch {
+            ElarionDatabaseKind.Sqlite => "SQLite",
+            ElarionDatabaseKind.InMemory => "no SQL database (UseInMemory)",
+            _ => database.Kind.ToString()
+        };
+        return $"Class {first.Handlers[0]} of module {first.Module}{(more > 0 ? $" (and {more} more)" : string.Empty)} is a "
+               + $"durable object, which needs PostgreSQL, but the host runs on {name}: durable objects keep their state and "
+               + "lock their rows on PostgreSQL only (spec 0074, FR-028). Run the host on PostgreSQL (UsePostgreSql), or "
+               + "leave the object's module out of this host.";
     }
 
     private static List<string> WorkflowConflicts(List<JobDescriptor> jobs, List<WorkflowDescriptor> workflows) {

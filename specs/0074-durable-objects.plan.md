@@ -116,6 +116,38 @@ on a job, a scope per turn and the store of an actor's state belong to the spec 
 - **The test support needed nothing new:** alarms are jobs, so `RunDueAsync` runs them with the test's clock.
 - **A host with descriptors but without the package** is not caught yet; the generator's pull request adds the check.
 
+## Decided while building pull request 2: the generator
+
+- **Names:** the interface is `I{Class}` with the class's accessibility; the handle is the internal
+  `{Class}DurableObjectHandle`. A method without a token gets `CancellationToken cancellationToken = default` in the
+  interface, passed only to the runtime. *Rejected:* `{Class}Handle`, which may collide with the application's types.
+- **Overloads are refused** (ELDUR002): the method's name is its identity in the descriptor, the span and the metric.
+- **"Values that can cross a module's contract" (FR-004)** had no check to reuse, so the generator defines one: a
+  parameter or answer may not be a delegate, a task, a stream or async sequence, `object`, `dynamic`, a pointer, a
+  type parameter, a ref struct, a service provider or an object's context, nor hold a `CancellationToken`; type
+  arguments and arrays are checked inside.
+- **Shape in the generator, bodies in an analyzer:** ELDUR001 to ELDUR003 in the generator, ELDUR004 and ELDUR005 in
+  `DurableObjectMethodAnalyzer`, as the workflows split them. ELDUR004 follows helper methods of the same class, lambdas
+  and method groups, not a context handed to another type. A key of another type is ELDUR001. Two classes with one
+  name are both refused. A name is at most 122 characters even without an alarm, so that one can be added later.
+- **ELDUR003** flags fields that are not `readonly` and properties with a setter that is not `init`, statics too; not a
+  `readonly` field of a mutable type, which would flag every injected service. It is a warning, and the object is
+  registered.
+- **The host references the package, a module does not.** `Elarion.DurableObjects` brings `Elarion.Jobs` and its
+  module, which a module's assembly may not reference (ELMOD018). Every contract a module needs is in
+  `Elarion.Abstractions`.
+- **The start check** uses the capability `ElarionCapability.DurableObjects`: a host whose modules declare objects but
+  that has no `IDurableObjects` is refused, naming the class and the package; off PostgreSQL the message names the
+  database instead, because the package alone would not help.
+- **Generated test objects live in `tests/Elarion.Tests.Fixtures`,** a project the generators build as an
+  application's assembly. Running them on `Elarion.Tests` reports its hand-written registrations. A test's code runs
+  in a call as a registered body under a `Guid`, because a method cannot take a delegate.
+- **The AOT smoke test is the EdgeTelemetry sample** (a device that falls silent), because the in-memory Notebook
+  sample that CI runs refuses objects. CI publishes it under NativeAOT without trim or AOT warnings; it does not run
+  the binary, so no call runs under AOT.
+- **A set alarm writes the job only when it changes it:** the update of a waiting job has a condition (an earlier time,
+  or attempts to give back), so a countdown moved on every call writes nothing in the job store (ADR-0231, point 4).
+
 ## Not checked yet
 
 The review's model ran on raw SQL and raw Npgsql, with an advisory lock in most of its runs. The row lock with its

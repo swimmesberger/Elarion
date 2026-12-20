@@ -444,6 +444,9 @@ internal sealed class DurableObjectRuntime(
     // Plan, "The alarm": the one job of the object waits for the alarm. A waiting job is moved to the earlier of its time
     // and the alarm's; a set alarm also gives a job that waits for a retry its attempts back (FR-026). Without a waiting
     // job, one is inserted. A job that runs, or that failed for good or was cancelled, is not touched.
+    // The update writes only when it changes the job (ADR-0231, point 4): a countdown moved later on every event finds its
+    // job waiting early enough and leaves the row as it is. RETURNING then gives no row: a job already waits, so there is
+    // nothing to announce and no worker to wake.
     private async Task EnsureAlarmAsync(DurableObjectDescriptor descriptor, DurableObjectId id, DateTimeOffset at,
         bool resetAttempts, CancellationToken ct) {
         var job = catalog.AlarmJob(descriptor);
@@ -451,7 +454,7 @@ internal sealed class DurableObjectRuntime(
             enqueuedBy: null, tenantId: TenantLabel.Read(services));
         await using var store = JobStores.Open(services, session, database, ownStore: false, refuseIn: job);
         var update = resetAttempts ? DurableAlarmStatements.MoveAndReset : DurableAlarmStatements.Move;
-        var jobId = await store.Session.QueryValueAsync<Guid>(
+        var jobId = await store.Session.QueryValueOrDefaultAsync<Guid?>(
                 $"""
                  {store.Tables.Insert(row)}
                  {JobStatements.SingleWaitingConflict}
@@ -460,8 +463,11 @@ internal sealed class DurableObjectRuntime(
                  """,
                 ct)
             .ConfigureAwait(false);
+        if (jobId is not { } changed) return;
+
+        // Inserted, or a waiting job moved earlier or given its attempts back: wake the worker for it.
         SqlJobs.EnqueuedAfterCommit(store.Session, store.Services, store.Key, row.Queue, at);
-        if (jobId == row.Id) JobChangeFeed.AfterCommit(store.Session, store.Services, JobChange.Of(row, store.Key));
+        if (changed == row.Id) JobChangeFeed.AfterCommit(store.Session, store.Services, JobChange.Of(row, store.Key));
     }
 
     private bool IsLocked(Exception exception) {
@@ -526,13 +532,21 @@ internal sealed class DurableObjectRuntime(
     }
 }
 
-/// <summary>The updates of an alarm's job that waits, when its object's alarm is set or its own run enqueues it again.</summary>
+/// <summary>
+/// The updates of an alarm's job that waits, when its object's alarm is set or its own run enqueues it again. Each carries
+/// the WHERE that keeps it from writing a new row version when it would change nothing (ADR-0231, point 4).
+/// </summary>
 internal static class DurableAlarmStatements {
-    /// <summary>The earlier time of the two.</summary>
+    /// <summary>The earlier time of the two, written only when the alarm's is earlier.</summary>
     public static readonly SqlStatement Move = SqlStatement.Verbatim(
-        "due_on_utc = LEAST(elarion_jobs.due_on_utc, excluded.due_on_utc)");
+        "due_on_utc = excluded.due_on_utc WHERE excluded.due_on_utc < elarion_jobs.due_on_utc");
 
-    /// <summary>The earlier time of the two, and fresh attempts: a set alarm is a new alarm (FR-026).</summary>
+    /// <summary>
+    /// The earlier time of the two, and fresh attempts: a set alarm is a new alarm (FR-026). Written only when the alarm's
+    /// time is earlier or the job waits for a retry.
+    /// </summary>
     public static readonly SqlStatement MoveAndReset = SqlStatement.Verbatim(
-        "due_on_utc = LEAST(elarion_jobs.due_on_utc, excluded.due_on_utc), failures = 0, losses = 0, error = NULL");
+        "due_on_utc = LEAST(elarion_jobs.due_on_utc, excluded.due_on_utc), failures = 0, losses = 0, error = NULL "
+        + "WHERE excluded.due_on_utc < elarion_jobs.due_on_utc OR elarion_jobs.failures > 0 OR elarion_jobs.losses > 0 "
+        + "OR elarion_jobs.error IS NOT NULL");
 }

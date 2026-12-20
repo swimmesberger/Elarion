@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-20
+
+* **Update**: published [Durable objects](capabilities/durable-objects.mdx), which opens with the choice between a table, a durable object, an actor, a job and a workflow and compares objects with actors and Orleans grains; the actor page and the guide to work that runs later point to it
+
 ## 2026-12-19
 
 * **Update**: [Workflows](capabilities/workflows.mdx) published for spec 0083, and [Work that runs later](concepts/background-work.mdx) says when a workflow is the right choice and when a job that enqueues a job is enough

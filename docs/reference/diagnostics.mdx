@@ -502,6 +502,19 @@ with a later part of the feature.
 | ELWF013 | Error | A step's request, or its undo command, is declared in the workflow's own project and no handler of it is declared there. A request from a referenced assembly is not checked, because a module's handlers live in parts the workflow's project does not reference. | Declare a handler of the request, or move the request to the module's contract assembly. |
 | ELWF014 | Error | A workflow declares `[Schedule]`, but its input cannot be created without a value: it is abstract, has no constructor without parameters, or has a `required` member. A schedule starts every run with the same input, made with `new()`. | Give the input a constructor without parameters and no required members, or start the workflow with its values from a scheduled job that calls `IWorkflows.StartAsync`. |
 
+## ELDUR — Durable objects
+
+The declaration of a durable object (`Elarion.DurableObjects`, spec 0074). ELDUR001 to ELDUR003 are reported by the
+generator, ELDUR004 and ELDUR005 by an analyzer that reads the methods' bodies.
+
+| Id | Severity | Meaning | Fix |
+| --- | --- | --- | --- |
+| ELDUR001 | Error | A `[DurableObject]` cannot be used: its name is empty, breaks a job name's rules, is longer than 122 characters (so that `{name}.alarm` fits) or is used by another class, which is refused too; or the class is nested, generic, abstract or static, has not exactly one public constructor, takes no `IDurableObjectContext<TKey, TState>` or more than one, has a key that is not a string, a `Guid` or an integral type, or is outside every `[AppModule]`. The message names the reason. | Give the class a unique, valid name and the shape the message names. |
+| ELDUR002 | Error | A public method cannot be called through the object's interface: it does not return a `ValueTask` or `Task` of a `Result` or `Result<T>`, is generic, overloads another public method, takes a `ref` parameter or more than one `CancellationToken`, or takes or answers something that is no value: a delegate, a task, a stream, `object`, a service provider, an object's context. | Return a `Result`, give each method its own name, and pass values that cross a module's contract. |
+| ELDUR003 | Warning | A field or property can change after construction. Each call creates the instance anew, so what it keeps there is lost. | Keep what the object remembers in `IDurableObjectContext.State`, and make the member `readonly` or `init`. |
+| ELDUR004 | Error | A `[ReadsOnly]` method assigns the state or calls `Clear`, `SetAlarm` or `ClearAlarm`, itself or through a method of the same class that it calls. A `[ReadsOnly]` call saves nothing, so the change would be lost. | Remove `[ReadsOnly]`, or make the change in a method without it. |
+| ELDUR005 | Error | The object sets an alarm but does not implement `IDurableAlarm`, so nothing would run when it is due. | Implement `IDurableAlarm.OnAlarmAsync`, or do not set the alarm. |
+
 ## ELCEV — Client events
 
 Generated client-event topic registration for `IClientEvent` contracts. See

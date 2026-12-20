@@ -13,7 +13,8 @@ namespace Elarion.Generators;
 /// The roots of a module are the types the framework serializes for it: the request and response of each handler
 /// (<c>Result&lt;T&gt;</c> unwrapped), the request and item of each stream handler, every
 /// <c>IIntegrationEvent</c> and <c>IClientEvent</c> it declares, the state behind each <c>IActorState&lt;T&gt;</c> an
-/// actor of it takes, each <c>[SqlJson]</c> property of its <c>[SqlRecord]</c> types, and the value type of each
+/// actor of it takes, the state behind the <c>IDurableObjectContext&lt;TKey, TState&gt;</c> of each durable object of
+/// it, each <c>[SqlJson]</c> property of its <c>[SqlRecord]</c> types, and the value type of each
 /// <c>SettingDefinition&lt;T&gt;</c> its <c>[SettingDefinitions]</c> containers declare, which the settings manager
 /// stores as JSON.
 /// </para>
@@ -57,6 +58,8 @@ internal sealed class JsonMetadataPlanner {
     private readonly INamedTypeSymbol? _workflowAttribute;
     private readonly INamedTypeSymbol? _workflow1;
     private readonly INamedTypeSymbol? _signal1;
+    private readonly INamedTypeSymbol? _durableObjectAttribute;
+    private readonly INamedTypeSymbol? _durableContext2;
     private readonly INamedTypeSymbol? _converter;
     private readonly bool _hasUnsafeAccessor;
     private readonly Dictionary<ITypeSymbol, TypeShape> _shapes = new(SymbolEqualityComparer.Default);
@@ -84,6 +87,9 @@ internal sealed class JsonMetadataPlanner {
         _workflowAttribute = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.WorkflowAttributeMetadataName);
         _workflow1 = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.WorkflowInterfaceMetadataName);
         _signal1 = compilation.GetTypeByMetadataName(WorkflowRegistrationGenerator.SignalMetadataName);
+        _durableObjectAttribute =
+            compilation.GetTypeByMetadataName(DurableObjectRegistrationGenerator.DurableObjectAttributeMetadataName);
+        _durableContext2 = compilation.GetTypeByMetadataName(DurableObjectRegistrationGenerator.ContextMetadataName);
         _converter = compilation.GetTypeByMetadataName("System.Text.Json.Serialization.JsonConverter");
         _hasUnsafeAccessor =
             compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.UnsafeAccessorAttribute") is not null;
@@ -150,6 +156,14 @@ internal sealed class JsonMetadataPlanner {
                     if (parameter.Type is INamedTypeSymbol { TypeArguments.Length: 1 } state
                         && Is(state.OriginalDefinition, _actorState1))
                         yield return new Root(state.TypeArguments[0], "actor state", type, true);
+
+            // A durable object's state is stored as JSON between its calls (spec 0074), so it is checked like an actor's.
+            if (_durableObjectAttribute is not null && _durableContext2 is not null && HasAttribute(type, _durableObjectAttribute))
+                foreach (var constructor in type.InstanceConstructors)
+                    foreach (var parameter in constructor.Parameters)
+                        if (parameter.Type is INamedTypeSymbol { TypeArguments.Length: 2 } context
+                            && Is(context.OriginalDefinition, _durableContext2))
+                            yield return new Root(context.TypeArguments[1], "durable object state", type, true);
         }
 
         if (type.TypeKind is TypeKind.Class or TypeKind.Struct && !type.IsAbstract) {

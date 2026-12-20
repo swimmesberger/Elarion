@@ -14,8 +14,9 @@ here or in a pattern rule, never in a router, a mirror or a pointer file.
 - `src/`: the packages. `Elarion.Abstractions` (contracts), `Elarion` (core), provider, protocol and host
   packages, the `*.Generators` projects bundled by them, and the npm packages (`src/elarion-*`), members of the
   npm workspace the root `package.json` declares.
-- `tests/`: `Elarion.Tests` (the one test project), `Elarion.Benchmarks`, and `Elarion.Benchmarks.WebApp`, the
-  idiomatic application its end-to-end web benchmark runs.
+- `tests/`: `Elarion.Tests` (the one test project), `Elarion.Tests.Fixtures` (modules that `Elarion.Generators`
+  builds as an application's assembly, for the tests and the benchmarks that need generated code), `Elarion.Benchmarks`,
+  and `Elarion.Benchmarks.WebApp`, the idiomatic application its end-to-end web benchmark runs.
 - `samples/`: applications that show the intended use of the framework.
 - `docs/`: project knowledge beyond the code, and the content source of the documentation website. Two kinds
   of pages, told apart by extension: `.mdx` pages are published and describe shipped behavior; `.md` pages

@@ -385,6 +385,7 @@ public static class ElarionHostRequirements {
             ElarionCapability.ProtectedColumns => "types that protect columns",
             ElarionCapability.Jobs => "jobs",
             ElarionCapability.Workflows => "workflows",
+            ElarionCapability.DurableObjects => "durable objects",
             _ => $"handlers that use {capability}"
         };
     }

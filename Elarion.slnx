@@ -144,5 +144,6 @@
     <Project Path="tests/Elarion.Benchmarks/Elarion.Benchmarks.csproj"/>
     <Project Path="tests/Elarion.Benchmarks.WebApp/Elarion.Benchmarks.WebApp.csproj"/>
     <Project Path="tests/Elarion.Tests/Elarion.Tests.csproj"/>
+    <Project Path="tests/Elarion.Tests.Fixtures/Elarion.Tests.Fixtures.csproj"/>
   </Folder>
 </Solution>

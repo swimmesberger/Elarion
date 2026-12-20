@@ -232,3 +232,8 @@ ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a
  ELWF012    | Elarion.Generators                 | Error    | A step, wait or delay inside using, try … finally or lock
  ELWF013    | Elarion.Generators                 | Error    | A step's request has no handler
  ELWF014    | Elarion.Generators                 | Error    | A scheduled workflow's input cannot be created
+ ELDUR001   | Elarion.Generators                 | Error    | [DurableObject] cannot be used
+ ELDUR002   | Elarion.Generators                 | Error    | A durable object's method cannot be called through its interface
+ ELDUR003   | Elarion.Generators                 | Warning  | A durable object keeps nothing in its fields
+ ELDUR004   | Elarion.Generators                 | Error    | A [ReadsOnly] method of a durable object changes it
+ ELDUR005   | Elarion.Generators                 | Error    | A durable object sets an alarm without IDurableAlarm

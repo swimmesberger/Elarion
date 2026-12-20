@@ -15,8 +15,13 @@ minor releases may include breaking changes.
   fails. `IDurableObjects.Get<TInterface>(key)` answers a handle; `IDurableObjectContext<TKey, TState>` offers the key,
   the state, `Clear()` and one alarm (`SetAlarm`, `ClearAlarm`, `AlarmAt`) that calls `IDurableAlarm.OnAlarmAsync`
   through a job. PostgreSQL only: a host on SQLite with a durable object refuses to start. Traced and timed under
-  `DurableObjectTelemetry` (source and meter `Elarion.DurableObjects`). The generator that writes an object's
-  interface and handle follows; until then they are written by hand.
+  `DurableObjectTelemetry` (source and meter `Elarion.DurableObjects`). `Elarion.Generators` writes each object's
+  interface (`I{Class}`) and handle and registers it with its module; the build refuses an unusable object or method
+  (`ELDUR001`, `ELDUR002`, `ELDUR004`, `ELDUR005`) and warns on a field that can change (`ELDUR003`). A host whose
+  modules declare durable objects but that does not reference `Elarion.DurableObjects`, or does not run on
+  PostgreSQL, refuses to start and names the object. The host references the package, not a module's assembly,
+  because it brings the Jobs module. The EdgeTelemetry sample detects a silent device with one. See
+  [Durable objects](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects).
 - **Workflows: a process of several commands as one method** (`Elarion.Workflows`, `Elarion.Abstractions`,
   `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0241, spec 0083, first part). `[Workflow("stacks.safeDeploy")]` on
   a class that implements `IWorkflow<TInput>` declares a workflow; its `RunAsync` sends handlers as named steps with
