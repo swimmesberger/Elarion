@@ -10,7 +10,12 @@ using Npgsql;
 // ReSharper disable once CheckNamespace
 namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>Registers the PostgreSQL <c>LISTEN/NOTIFY</c> broadcaster for Elarion client events.</summary>
+/// <summary>
+/// Registers the PostgreSQL <c>LISTEN/NOTIFY</c> broadcaster for Elarion client events. A host that names PostgreSQL
+/// in its composition entry gets it from the package's default registration, on its own data source
+/// (<see cref="Elarion.ClientEvents.PostgreSql.PostgreSqlClientEventsPackageDefaults"/>); these calls are for a host
+/// that registers it itself (its own channel or options, another database).
+/// </summary>
 public static class ClientEventsPostgreSqlServiceCollectionExtensions {
     /// <summary>
     /// Replaces the in-process client-event broadcaster with the cross-node PostgreSQL <c>LISTEN/NOTIFY</c>
@@ -43,6 +48,31 @@ public static class ClientEventsPostgreSqlServiceCollectionExtensions {
             provider => new PostgreSqlClientEventBroadcaster(
                 NpgsqlDataSource.Create(connectionString),
                 true,
+                provider.GetRequiredService<PostgreSqlClientEventOptions>(),
+                provider.GetRequiredService<ILogger<PostgreSqlClientEventBroadcaster>>()));
+    }
+
+    /// <summary>
+    /// The overload on the host's own <see cref="NpgsqlDataSource"/>, the one its composition registers when it names
+    /// PostgreSQL (<c>UsePostgreSql</c>, or <c>UsePostgreSqlTenantStores</c>, where it is the tenant catalog's): what
+    /// the package's default registration calls, so a host that names PostgreSQL needs no call. The broadcaster borrows
+    /// the data source and does not dispose it; the data source is resolved with the broadcaster, not here, so a host
+    /// built without a connection string (the schema export) builds.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configure">Optional configuration of <see cref="PostgreSqlClientEventOptions"/>.</param>
+    /// <returns>The same service collection for chaining.</returns>
+    public static IServiceCollection AddElarionPostgreSqlClientEvents(
+        this IServiceCollection services,
+        Action<PostgreSqlClientEventOptions>? configure = null) {
+        ArgumentNullException.ThrowIfNull(services);
+
+        return AddCore(
+            services,
+            configure,
+            provider => new PostgreSqlClientEventBroadcaster(
+                provider.GetRequiredService<NpgsqlDataSource>(),
+                false,
                 provider.GetRequiredService<PostgreSqlClientEventOptions>(),
                 provider.GetRequiredService<ILogger<PostgreSqlClientEventBroadcaster>>()));
     }
@@ -81,11 +111,13 @@ public static class ClientEventsPostgreSqlServiceCollectionExtensions {
         configure?.Invoke(options);
 
         services.AddElarionClientEvents();
-        services.TryAddSingleton(options);
-        services.TryAddSingleton(broadcasterFactory);
-
-        // Replace (not TryAdd) the broadcaster seam so this call is authoritative regardless of whether
-        // AddElarionClientEvents ran first.
+        // Replace (not TryAdd) the options, the broadcaster and its seam, so the last call is authoritative: whether
+        // AddElarionClientEvents ran first, and over the package's default registration when the host calls this after
+        // AddElarion.
+        services.RemoveAll<PostgreSqlClientEventOptions>();
+        services.AddSingleton(options);
+        services.RemoveAll<PostgreSqlClientEventBroadcaster>();
+        services.AddSingleton(broadcasterFactory);
         services.RemoveAll<IClientEventBroadcaster>();
         services.AddSingleton<IClientEventBroadcaster>(static provider =>
             provider.GetRequiredService<PostgreSqlClientEventBroadcaster>());

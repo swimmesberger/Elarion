@@ -28,11 +28,12 @@ builder.Services.AddElarionMigrations(
 // what the composed modules use: the transactional outbox for integration events, the durable job store with its worker
 // for the invoice email, the morning's overdue run, the receipt scans and the exports, the workflow store of the invoices'
 // dunning runs, the durable objects of the clients' dunning, the audit trail of the [Auditable] handlers (CreateClient,
-// CreateInvoice), the client events the Jobs page follows, the handler cache with its PostgreSQL
-// second level, the resilience runtime and the generated policies, the validator, and every module's and
-// assembly's services. MCP and OpenAPI are served because their packages are referenced. MCP serves the operations the
-// host chooses (ADR-0234): the clients and invoices an assistant works with, and not the packaged TimeTracking module,
-// whose operations become tools only if this host names it.
+// CreateInvoice), the client events the Jobs page follows, across the nodes through PostgreSQL LISTEN/NOTIFY on the
+// same database (a job's change on the node that runs it reaches the Jobs page open on any node), the handler cache
+// with its PostgreSQL second level, the resilience runtime and the generated policies, the validator, and every
+// module's and assembly's services. MCP and OpenAPI are served because their packages are referenced. MCP serves the
+// operations the host chooses (ADR-0234): the clients and invoices an assistant works with, and not the packaged
+// TimeTracking module, whose operations become tools only if this host names it.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("billing"))
     .UseMcp(mcp => {
@@ -60,12 +61,6 @@ builder.AddElarion(elarion => elarion
 builder.Services.AddScoped<IInvoiceEmailSender, SmtpInvoiceEmailSender>();
 builder.Services.AddScoped<ICollectionsAgency, LoggingCollectionsAgency>();
 builder.Services.AddSingleton<IReceiptReader, FakeReceiptReader>();
-
-// Client events across nodes: a job's change on the node that runs it reaches the Jobs page open on any node, through
-// PostgreSQL LISTEN/NOTIFY on the application's own database. One node alone needs no line: its events stay in the
-// process. The schema export builds the host without a connection string, so the line is skipped then.
-if (builder.Configuration.GetConnectionString("billing") is { Length: > 0 } billingDatabase)
-    builder.Services.AddElarionPostgreSqlClientEvents(billingDatabase);
 
 // Authentication: a JWT bearer issuer of your choice (Entra, Auth0, Keycloak, …). Locally, the
 // Development-only middleware below stamps a dev principal so the sample runs without an issuer.
@@ -136,7 +131,8 @@ app.MapElarion().RequireAuthorization();
 
 // The client-event stream (server-sent events) the web app subscribes to: the Jobs page follows jobs.changed through it,
 // so a job's state and progress show without a refresh. A subscriber must be signed in and hold the topic's permission
-// (jobs.get); everyone else is refused by the endpoint itself.
+// (jobs.get); everyone else is refused by the endpoint itself. The web app's events client sends the same bearer token
+// as its operation client, and a stream ends when the token that opened it expires.
 app.MapElarionClientEvents("/events");
 
 await app.RunAsync();

@@ -4,6 +4,8 @@ using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Serialization;
 using Elarion.ClientEvents;
 using Elarion.ClientEvents.PostgreSql;
+using Elarion.Abstractions.Hosting;
+using Elarion.Hosting;
 using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -109,6 +111,20 @@ public sealed partial class PostgreSqlClientEventsIntegrationTests(PostgreSqlCli
         onB.Payload.Should().Contain(invoiceId.ToString());
         onA.Id.Should().Be(onB.Id);
         onA.Payload.Should().Be(onB.Payload);
+    }
+
+    [Fact]
+    public async Task ThePackageDefault_CarriesAPublishAcrossNodes_OnEachHostsOwnDataSource() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        await using var nodeA = await EventNode.StartComposedAsync(fixture.ConnectionString, Ct);
+        await using var nodeB = await EventNode.StartComposedAsync(fixture.ConnectionString, Ct);
+        using var remote = nodeB.Source.Subscribe([Subscription("test.invoiceChanged", ClientEventScope.Global)]);
+
+        var invoiceId = Guid.CreateVersion7();
+        await nodeA.Publisher.PublishAsync(new InvoiceChanged { InvoiceId = invoiceId }, ClientEventScope.Global, Ct);
+
+        var onB = await remote.Events.ReadAsync(Ct).AsTask().WaitAsync(DeliveryTimeout, Ct);
+        onB.Payload.Should().Contain(invoiceId.ToString());
     }
 
     [Fact]
@@ -287,11 +303,11 @@ public sealed partial class PostgreSqlClientEventsIntegrationTests(PostgreSqlCli
 
     /// <summary>One "node": a full client-event runtime with its running listener over its own data source.</summary>
     private sealed class EventNode : IAsyncDisposable {
-        private readonly ServiceProvider _provider;
+        private readonly IAsyncDisposable _owner;
         private readonly PostgreSqlClientEventListener _listener;
 
-        private EventNode(ServiceProvider provider, PostgreSqlClientEventListener listener) {
-            _provider = provider;
+        private EventNode(IServiceProvider provider, IAsyncDisposable owner, PostgreSqlClientEventListener listener) {
+            _owner = owner;
             _listener = listener;
             Source = provider.GetRequiredService<IClientEventSubscriptionSource>();
             Publisher = provider.GetRequiredService<IClientEventPublisher>();
@@ -308,23 +324,60 @@ public sealed partial class PostgreSqlClientEventsIntegrationTests(PostgreSqlCli
             var services = new ServiceCollection();
             services.AddLogging();
             services.ConfigureElarionJson(o => o.TypeInfoResolvers.Add(PostgreSqlClientEventTestContext.Default));
+            AddTopics(services);
+            services.AddElarionPostgreSqlClientEvents(connectionString);
+
+            var provider = services.BuildServiceProvider();
+            return await ListenAsync(provider, provider, cancellationToken);
+        }
+
+        /// <summary>
+        /// A node as a host composes it: the database named once (<c>UsePostgreSql</c>), the topics a module's
+        /// generated registration declares, and the package's default registration, which puts the broadcaster on the
+        /// host's data source.
+        /// </summary>
+        public static async Task<EventNode> StartComposedAsync(string connectionString, CancellationToken cancellationToken) {
+            var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings {
+                EnvironmentName = Environments.Production
+            });
+            builder.Services.AddLogging();
+            builder.Services.ConfigureElarionJson(o => o.TypeInfoResolvers.Add(PostgreSqlClientEventTestContext.Default));
+            ElarionComposition.Compose(builder, elarion => elarion.UsePostgreSql(connectionString), static elarion => {
+                AddTopics(elarion.Services);
+                PostgreSqlClientEventsPackageDefaults.Register(elarion);
+            }, static (services, validate) => services.BuildServiceProvider(
+                new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
+
+            var host = builder.Build();
+            return await ListenAsync(host.Services, new HostOwner(host), cancellationToken);
+        }
+
+        private static void AddTopics(IServiceCollection services) {
             services.AddElarionClientEvents(events => events
                 .AddTopic<InvoiceChanged>("test.invoiceChanged")
                 .AddTopic<NoisyChanged>("test.noisyChanged")
                 .AddTopic<TenantInvoiceChanged>("test.tenantInvoiceChanged", t => t.PerTenant()));
-            services.AddElarionPostgreSqlClientEvents(connectionString);
+        }
 
-            var provider = services.BuildServiceProvider();
+        private static async Task<EventNode> ListenAsync(
+            IServiceProvider provider, IAsyncDisposable owner, CancellationToken cancellationToken) {
             var listener = provider.GetServices<IHostedService>().OfType<PostgreSqlClientEventListener>().Single();
             await listener.StartAsync(cancellationToken);
             await listener.Listening.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
-            return new EventNode(provider, listener);
+            return new EventNode(provider, owner, listener);
         }
 
         public async ValueTask DisposeAsync() {
             await _listener.StopAsync(CancellationToken.None);
             _listener.Dispose();
-            await _provider.DisposeAsync();
+            await _owner.DisposeAsync();
+        }
+
+        private sealed class HostOwner(IHost host) : IAsyncDisposable {
+            public ValueTask DisposeAsync() {
+                host.Dispose();
+                return ValueTask.CompletedTask;
+            }
         }
     }
 }
@@ -355,6 +408,82 @@ public sealed class PostgreSqlClientEventsRegistrationTests {
 
         using var provider = services.BuildServiceProvider();
         provider.GetRequiredService<IClientEventBroadcaster>().Should().BeOfType<PostgreSqlClientEventBroadcaster>();
+    }
+
+    [Fact]
+    public void ThePackageDefault_OnAHostThatNamesPostgreSql_PutsTheBroadcasterOnTheHostsDataSource() {
+        using var host = Compose(elarion => elarion.UsePostgreSql(ConnectionString));
+
+        var broadcaster = host.Services.GetRequiredService<IClientEventBroadcaster>()
+            .Should().BeOfType<PostgreSqlClientEventBroadcaster>().Subject;
+        broadcaster.DataSource.Should().BeSameAs(host.Services.GetRequiredService<NpgsqlDataSource>());
+        host.Services.GetServices<IHostedService>()
+            .Should().ContainSingle(service => service is PostgreSqlClientEventListener);
+    }
+
+    [Fact]
+    public void ThePackageDefault_OnAHostWithoutItsConnectionString_Builds() {
+        // The schema export builds the host without the connection string and never starts it: no guard in the host.
+        using var host = Compose(elarion => elarion.UsePostgreSql(null));
+
+        host.Services.GetRequiredService<PostgreSqlClientEventOptions>().ChannelName.Should().Be("elarion_client_events");
+    }
+
+    [Fact]
+    public void ThePackageDefault_OnAHostWithoutPostgreSql_KeepsTheInProcessFanOut() {
+        using var host = Compose(elarion => elarion.UseInMemory());
+
+        host.Services.GetRequiredService<IClientEventBroadcaster>()
+            .Should().NotBeOfType<PostgreSqlClientEventBroadcaster>();
+        host.Services.GetServices<IHostedService>().Should().NotContain(service => service is PostgreSqlClientEventListener);
+    }
+
+    [Fact]
+    public void AnExplicitCall_AfterThePackageDefault_Wins() {
+        using var host = Compose(
+            elarion => elarion.UsePostgreSql(ConnectionString),
+            services => services.AddElarionPostgreSqlClientEvents(ConnectionString, o => o.ChannelName = "own_channel"));
+
+        host.Services.GetRequiredService<PostgreSqlClientEventOptions>().ChannelName.Should().Be("own_channel");
+        host.Services.GetRequiredService<PostgreSqlClientEventBroadcaster>().DataSource
+            .Should().NotBeSameAs(host.Services.GetRequiredService<NpgsqlDataSource>());
+        host.Services.GetServices<IHostedService>()
+            .Should().ContainSingle(service => service is PostgreSqlClientEventListener);
+    }
+
+    [Fact]
+    public void ABroadcasterTheHostRegisteredBeforehand_IsKept() {
+        var own = new RecordingBroadcaster();
+        using var host = Compose(
+            elarion => {
+                elarion.Services.AddSingleton<IClientEventBroadcaster>(own);
+                elarion.UsePostgreSql(ConnectionString);
+            });
+
+        host.Services.GetRequiredService<IClientEventBroadcaster>().Should().BeSameAs(own);
+        host.Services.GetServices<IHostedService>().Should().NotContain(service => service is PostgreSqlClientEventListener);
+    }
+
+    // A host composed as the generated AddElarion composes it: the database it names, the client-event runtime a module's
+    // generated registration adds, this package's default registration, then what the host registers after AddElarion.
+    private static IHost Compose(Action<IElarionBuilder> configure, Action<IServiceCollection>? after = null) {
+        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings {
+            EnvironmentName = Environments.Production
+        });
+        builder.Services.AddLogging();
+        ElarionComposition.Compose(builder, configure, static elarion => {
+            elarion.Services.AddElarionClientEvents();
+            PostgreSqlClientEventsPackageDefaults.Register(elarion);
+        }, static (services, validate) => services.BuildServiceProvider(
+            new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
+        after?.Invoke(builder.Services);
+        return builder.Build();
+    }
+
+    private sealed class RecordingBroadcaster : IClientEventBroadcaster {
+        public ValueTask BroadcastAsync(ClientEventEnvelope envelope, CancellationToken ct = default) {
+            return ValueTask.CompletedTask;
+        }
     }
 }
 
