@@ -328,11 +328,29 @@ public sealed class JobGeneratorTests {
         Generated(result).Should().NotContain("__JobDescriptor");
     }
 
+    [Fact]
+    public void AJobsHandler_IsApplicationOnly_WithoutAPermission_AndRefusedOutsideAnApplicationCall() {
+        var handler = Generated(Run(Handler("[Job(\"stacks.deploy\")]")));
+
+        handler.Should().Contain("new global::Elarion.Pipeline.ApplicationOnlyDecorator<global::Sample.App.Deploy, ")
+            .And.NotContain("AuthorizationDecorator")
+            .And.NotContain("operationPermission")
+            .And.NotContain("IHandlerGate");
+    }
+
     [Theory]
-    [InlineData("[Job(\"x\"), AllowAnonymous]")]
-    [InlineData("[Job(\"x\"), Handler(\"stacks.deploy\")]")]
-    public void Spec0068_FR007_AJobThatAUserMayAlsoCall_ByItsOperationsOwnPermission_IsNotReported(string attributes) {
-        Run(Handler(attributes)).Diagnostics.Should().BeEmpty();
+    [InlineData("[Job(\"x\"), Handler(\"stacks.deploy\")]", "ELAUTH017", "[Handler] offers it to callers")]
+    [InlineData("[Job(\"x\"), Handler(\"stacks.deploy\", Transports = HandlerTransports.Mcp)]", "ELAUTH017", "[Handler] offers it")]
+    [InlineData("[Job(\"x\"), HttpEndpoint(\"stacks\")]", "ELAUTH017", "[HttpEndpoint] offers it")]
+    [InlineData("[Job(\"x\"), AllowAnonymous]", "ELAUTH018", "it is [AllowAnonymous]")]
+    public void AJobOfferedToCallers_OrOpenedToEveryone_IsReported_AsApplicationOnly(
+        string attributes, string id, string reason) {
+        var result = Run(Handler(attributes), expectErrors: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be(id);
+        diagnostic.GetMessage().Should().Contain("is application-only ([Job]: the job worker runs it)")
+            .And.Contain(reason);
     }
 
     [Theory]

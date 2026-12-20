@@ -156,6 +156,36 @@ public sealed class JobDescriptorEndToEndTests {
     }
 
     [Fact]
+    public async Task AJobsHandler_SentOutsideAnApplicationCall_IsRefused_WhileTheWorkersDispatchRunsIt() {
+        // A job's handler is application-only: the worker's dispatch runs it as an application call, and a caller that
+        // reaches it by type from outside the application (gRPC, a custom transport, an endpoint) is refused.
+        var (assembly, provider) = Compose();
+        await using var _ = provider;
+        var commandType = assembly.GetType("Sample.App.SendReminder")!;
+        var reminder = provider.GetRequiredService<JobCatalog>().For(commandType);
+        var command = Command(assembly, Guid.CreateVersion7(), "outside@example.com", 0);
+
+        using (var scope = provider.CreateScope()) {
+            var handler = scope.ServiceProvider.GetRequiredService(
+                typeof(IHandler<,>).MakeGenericType(commandType, typeof(Result<string>)));
+            var handle = handler.GetType().GetMethod("HandleAsync")!;
+            var outside = await (ValueTask<Result<string>>)handle.Invoke(handler, [command, Ct])!;
+
+            outside.IsSuccess.Should().BeFalse();
+            outside.Error.Kind.Should().Be(ErrorKind.Forbidden);
+            Static(assembly, "LastRecipient").Should().NotBe("outside@example.com");
+        }
+
+        using (var scope = provider.CreateScope()) {
+            scope.ServiceProvider.GetRequiredService<JobRun>()
+                .Begin(command, Guid.CreateVersion7(), 1, new FakeCompletion());
+
+            (await reminder.DispatchAsync(scope.ServiceProvider, command, Ct)).Should().BeNull();
+            Static(assembly, "LastRecipient").Should().Be("outside@example.com");
+        }
+    }
+
+    [Fact]
     public async Task Spec0068_FR022_ANoTransactionJob_RunsWithoutTheCompletionStage() {
         var (assembly, provider) = Compose();
         await using var _ = provider;

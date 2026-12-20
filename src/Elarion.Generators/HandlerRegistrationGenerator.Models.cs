@@ -121,7 +121,10 @@ public sealed partial class HandlerRegistrationGenerator {
         bool HasOptionalSources = false,
         // The handler's [Job] (ADR-0221): a descriptor in its module's registration and, when it runs in a transaction,
         // the completion stage; null for every other handler.
-        JobInfo? Job = null
+        JobInfo? Job = null,
+        // The handler is application-only ([ApplicationOnly], or a [Job]'s handler): it has no implicit permission, and
+        // the application-only decorator refuses it outside an application call.
+        bool IsApplicationOnly = false
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.

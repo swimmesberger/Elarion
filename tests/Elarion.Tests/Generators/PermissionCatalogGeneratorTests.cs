@@ -238,6 +238,21 @@ public sealed class PermissionCatalogGeneratorTests {
                                                public sealed class Archive : IHandler<ArchiveCommand, Result<int>> {
                                                    public ValueTask<Result<int>> HandleAsync(ArchiveCommand request, CancellationToken ct) => default;
                                                }
+
+                                               // Application-only: no caller outside the application runs them, so they
+                                               // have no permission and are in no catalog.
+                                               public sealed record WritePageCommand : ICommand;
+                                               public sealed record SendMailCommand : ICommand;
+
+                                               [ApplicationOnly]
+                                               public sealed class WritePage : IHandler<WritePageCommand, Result<int>> {
+                                                   public ValueTask<Result<int>> HandleAsync(WritePageCommand request, CancellationToken ct) => default;
+                                               }
+
+                                               [Elarion.Abstractions.Jobs.Job("invoicing.sendMail")]
+                                               public sealed class SendMail : IHandler<SendMailCommand, Result<int>> {
+                                                   public ValueTask<Result<int>> HandleAsync(SendMailCommand request, CancellationToken ct) => default;
+                                               }
                                            }
                                            """;
 
@@ -254,6 +269,17 @@ public sealed class PermissionCatalogGeneratorTests {
         permissions.Should().Contain("public const string ListInvoices = \"invoicing.listInvoices\";");
         permissions.Should().NotContain("ping");
         RunForDiagnostics(OperationSource).Should().NotContain(d => d.Id == "ELPERM001");
+    }
+
+    [Fact]
+    public void AnApplicationOnlyHandler_HasNoPermission_InTheCatalog() {
+        // [ApplicationOnly] and a [Job]'s handler run only when the application sends them, so no caller is ever checked
+        // against a permission of theirs, and an administrator is shown none.
+        var result = Generate(OperationSource);
+
+        GetGenerated(result, "ElarionPermissions.g.cs").Should().NotContain("writePage").And.NotContain("sendMail");
+        GetGenerated(result, "InvoicingPermissionCatalogExtensions.g.cs").Should().NotContain("writePage")
+            .And.NotContain("sendMail");
     }
 
     [Fact]

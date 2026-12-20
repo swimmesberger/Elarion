@@ -175,6 +175,10 @@ public sealed partial class HandlerRegistrationGenerator {
         var resiliencePolicyName = ParseResilient(classDecl, classSymbol, requestType, compilation, diagnostics);
         diagnostics.AddRange(ValidateCacheMetadata(classSymbol, cacheable, cacheInvalidation));
 
+        // An application-only handler ([ApplicationOnly], [Job]) has no implicit permission; its own decorator refuses it
+        // outside an application call. What contradicts it is ELAUTH017/ELAUTH018.
+        var isApplicationOnly = CheckApplicationOnly(
+            classDecl, classSymbol, responseType, compilation, isEventConsumer, handlerFqn, diagnostics);
         var (hasAuthorization, operationPermission, resourceBindings, memberPermissions) = ParseAuthorization(
             classDecl, classSymbol, requestType, responseType, compilation, isEventConsumer, operationName,
             rootNamespace, diagnostics);
@@ -317,7 +321,8 @@ public sealed partial class HandlerRegistrationGenerator {
             exclusive,
             errorUnion,
             hasOptionalSources,
-            job);
+            job,
+            isApplicationOnly);
     }
 
     private const string OptionalSourceAttributeMetadataName = "Elarion.Abstractions.Modules.OptionalSourceAttribute";

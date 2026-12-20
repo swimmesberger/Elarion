@@ -14,10 +14,12 @@ namespace Elarion.Abstractions.Jobs;
 /// the commit is after-commit work (<c>IAfterCommit</c>).
 /// </para>
 /// <para>
-/// The handler needs neither <c>[Handler]</c> nor a route to be a job, and may have both: a user and a job then run the
-/// same code. A job runs as an application call without a user, so a requirement declared on the handler
-/// (<c>[RequirePermission]</c> and the others) would refuse every run, and <c>[Idempotent]</c> has no caller whose key
-/// it could read; both are the build error <c>ELJOB005</c>. A job handler that runs in the command transaction is
+/// A job's handler is application-only (<c>ApplicationOnlyAttribute</c>): the job worker runs it, as an application call
+/// without a user, so it has no permission of its own and is refused outside an application call. Offering it to callers
+/// as well, with <c>[Handler]</c> or a route, is the build error <c>ELAUTH017</c>; an operation that callers call sends
+/// or enqueues the job's command instead. A requirement declared on the handler (<c>[RequirePermission]</c> and the
+/// others) would refuse every run, and <c>[Idempotent]</c> has no caller whose key it could read; both are the build
+/// error <c>ELJOB005</c>. A job handler that runs in the command transaction is
 /// marked done in that transaction, so its database work takes effect once; a <c>[NoTransaction]</c> job runs at
 /// least once, with the same <see cref="IJobContext.JobId"/> in every attempt.
 /// </para>

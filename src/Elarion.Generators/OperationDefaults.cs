@@ -11,6 +11,8 @@ namespace Elarion.Generators;
 internal static class OperationDefaults {
     public const string AllowAnonymousAttribute = "Elarion.Abstractions.Authorization.AllowAnonymousAttribute";
     public const string RequireAuthenticatedAttribute = "Elarion.Abstractions.Authorization.RequireAuthenticatedAttribute";
+    public const string ApplicationOnlyAttribute = "Elarion.Abstractions.Authorization.ApplicationOnlyAttribute";
+    private const string JobAttribute = "Elarion.Abstractions.Jobs.JobAttribute";
     private const string QueryMarker = "Elarion.Abstractions.IQuery";
     private const string DomainEventMarker = "Elarion.Abstractions.Messaging.IDomainEvent";
     private const string IntegrationEventMarker = "Elarion.Abstractions.Messaging.IIntegrationEvent";
@@ -83,6 +85,24 @@ internal static class OperationDefaults {
         return HasInherited(type, static name => name == AllowAnonymousAttribute);
     }
 
+    /// <summary>
+    /// Whether the handler is application-only: it carries <c>[ApplicationOnly]</c> (or a base type does), or it is a
+    /// job's handler (<c>[Job]</c>), which the job worker runs. Such a handler has no implicit permission and is refused
+    /// outside an application call.
+    /// </summary>
+    public static bool IsApplicationOnly(INamedTypeSymbol type) {
+        return HasInherited(type, static name => name == ApplicationOnlyAttribute) || IsJob(type);
+    }
+
+    /// <summary>Whether the handler itself carries <c>[Job]</c> (the attribute is not inherited).</summary>
+    public static bool IsJob(INamedTypeSymbol type) {
+        foreach (var attribute in type.GetAttributes())
+            if (attribute.AttributeClass?.ToDisplayString() == JobAttribute)
+                return true;
+
+        return false;
+    }
+
     /// <summary>Whether the handler or a base type declares who may call it (see <see cref="CallerRequirementAttributes"/>).</summary>
     public static bool DeclaresCallerRequirement(INamedTypeSymbol type) {
         return HasInherited(type, static name => CallerRequirementAttributes.Contains(name));
@@ -106,11 +126,13 @@ internal static class OperationDefaults {
     /// <summary>
     /// Whether the handler takes the implicit requirement: an authenticated caller who holds the permission named like
     /// the operation. It does unless it is anonymous, declares who may call it, is an event consumer (which acts on
-    /// behalf of the application), or cannot refuse a call (a response that is not a <c>Result</c>, which no transport
-    /// dispatches, so only application code reaches it).
+    /// behalf of the application), is application-only (which no caller from outside the application runs), or cannot
+    /// refuse a call (a response that is not a <c>Result</c>, which no transport dispatches, so only application code
+    /// reaches it).
     /// </summary>
     public static bool TakesImplicitRequirement(INamedTypeSymbol type, ITypeSymbol requestType, bool canRefuse) {
-        return canRefuse && !IsEventConsumer(requestType) && !IsAnonymous(type) && !DeclaresCallerRequirement(type);
+        return canRefuse && !IsEventConsumer(requestType) && !IsAnonymous(type) && !DeclaresCallerRequirement(type)
+               && !IsApplicationOnly(type);
     }
 
     private static bool HasInherited(INamedTypeSymbol type, Func<string, bool> match) {

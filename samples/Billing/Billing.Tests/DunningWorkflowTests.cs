@@ -80,8 +80,8 @@ public sealed class DunningWorkflowTests(BillingHostOnATestClock host) : IClassF
 
         // As a second attempt would, after a crash between the mail and the end of the first.
         for (var attempt = 0; attempt < 2; attempt++)
-            await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IHandlerSender>()
-                .SendAsync<SendPaymentReminder.Command, Unit>(new SendPaymentReminder.Command(invoice, 1), ct).AsTask(),
+            await host.RunInScopeAsync((services, ct) => TestData.RunJobAsync<SendPaymentReminder.Command, Unit>(
+                services.GetRequiredService<IHandlerSender>(), new SendPaymentReminder.Command(invoice, 1), ct),
                 BillingHost.Admin, Ct);
 
         RemindersOf("I-000003").Should().Equal(1);
@@ -97,8 +97,8 @@ public sealed class DunningWorkflowTests(BillingHostOnATestClock host) : IClassF
             return await TestData.InsertInvoiceAsync(db, client, number, InvoiceStatus.Sent,
                 DateOnly.FromDateTime(now.UtcDateTime).AddDays(-1), now, ct);
         }, BillingHost.Admin, Ct);
-        var flagged = await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IHandlerSender>()
-            .SendAsync<OverdueReminderJob.Command, Unit>(new OverdueReminderJob.Command(), ct).AsTask(), BillingHost.Admin, Ct);
+        var flagged = await host.RunInScopeAsync((services, ct) => TestData.RunJobAsync<OverdueReminderJob.Command, Unit>(
+            services.GetRequiredService<IHandlerSender>(), new OverdueReminderJob.Command(), ct), BillingHost.Admin, Ct);
         flagged.IsSuccess.Should().BeTrue();
         return invoice;
     }

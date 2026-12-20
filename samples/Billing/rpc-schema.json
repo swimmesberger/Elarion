@@ -4296,46 +4296,6 @@
         "verb": "unbilledTime"
       },
       {
-        "permission": "invoicing.escalateClient",
-        "resource": "invoicing",
-        "verb": "escalateClient"
-      },
-      {
-        "permission": "invoicing.exportInvoices",
-        "resource": "invoicing",
-        "verb": "exportInvoices"
-      },
-      {
-        "permission": "invoicing.handOverInvoice",
-        "resource": "invoicing",
-        "verb": "handOverInvoice"
-      },
-      {
-        "permission": "invoicing.overdueReminderJob",
-        "resource": "invoicing",
-        "verb": "overdueReminderJob"
-      },
-      {
-        "permission": "invoicing.scanReceipt",
-        "resource": "invoicing",
-        "verb": "scanReceipt"
-      },
-      {
-        "permission": "invoicing.sendInvoiceEmail",
-        "resource": "invoicing",
-        "verb": "sendInvoiceEmail"
-      },
-      {
-        "permission": "invoicing.sendPaymentReminder",
-        "resource": "invoicing",
-        "verb": "sendPaymentReminder"
-      },
-      {
-        "permission": "invoicing.writeExportPage",
-        "resource": "invoicing",
-        "verb": "writeExportPage"
-      },
-      {
         "permission": "jobs.cancel",
         "resource": "jobs",
         "verb": "cancel"

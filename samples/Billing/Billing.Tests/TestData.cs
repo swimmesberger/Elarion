@@ -1,4 +1,6 @@
 using Billing.Application.Domain;
+using Elarion.Abstractions;
+using Elarion.Pipeline;
 using Elarion.Sql;
 
 namespace Billing.Tests;
@@ -6,6 +8,16 @@ namespace Billing.Tests;
 /// <summary>Rows the tests arrange, owned by the caller <see cref="BillingHost.Admin"/> stands for.</summary>
 internal static class TestData {
     public const string Owner = "test-admin";
+
+    /// <summary>
+    /// Sends a job's command as the job worker runs it: as an application call. A job's handler is application-only, so
+    /// sent from anywhere else (a test, an endpoint) it is refused with <c>Forbidden</c>.
+    /// </summary>
+    public static async Task<Result<TResponse>> RunJobAsync<TCommand, TResponse>(IHandlerSender sender, TCommand command,
+        CancellationToken ct) where TCommand : notnull {
+        using var call = ApplicationCall.Begin();
+        return await sender.SendAsync<TCommand, TResponse>(command, ct);
+    }
 
     public static async Task<Guid> InsertClientAsync(ISqlSession db, string number, ClientTier tier, DateTimeOffset now,
         CancellationToken ct) {

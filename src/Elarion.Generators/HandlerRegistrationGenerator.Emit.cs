@@ -697,6 +697,21 @@ public sealed partial class HandlerRegistrationGenerator {
     }
 
     private static void AppendAuthorizationDecorator(StringBuilder sb, HandlerInfo handler) {
+        // An application-only handler runs only inside an application call; outside one it is refused. It has no
+        // implicit permission and declares no requirement (ELJOB005, ELAUTH018), so it has no authorization decorator.
+        if (handler.IsApplicationOnly) {
+            sb.AppendLine(
+                $"                handler = new global::Elarion.Pipeline.ApplicationOnlyDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
+            sb.AppendLine("                    handler,");
+            sb.AppendLine("                    __handlerMetadata,");
+            sb.AppendLine(
+                "                    sp.GetService<global::Elarion.Abstractions.Authorization.AuthorizationOptions>(),");
+            sb.AppendLine(
+                "                    sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
+            AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.ApplicationOnlyDecorator<,>", false);
+            return;
+        }
+
         // A handler reached without authorization — an event consumer, an [AllowAnonymous] handler — marks its call
         // as an application call, as the authorization decorator does for an admitted one (ADR-0141).
         if (handler.RunsAsApplicationCall) {

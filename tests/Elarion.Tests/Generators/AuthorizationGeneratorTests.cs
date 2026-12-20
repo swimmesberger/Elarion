@@ -386,6 +386,133 @@ public sealed class AuthorizationGeneratorTests {
     }
 
     [Fact]
+    public void AnApplicationOnlyHandler_TakesNoPermission_AndIsRefusedOutsideAnApplicationCall() {
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.App {
+                                  [AppModule("App")]
+                                  public static class AppModule { }
+
+                                  public sealed record WritePageCommand(int Page) : ICommand;
+
+                                  [ApplicationOnly]
+                                  public sealed class WritePageHandler : IHandler<WritePageCommand, Result<int>> {
+                                      public ValueTask<Result<int>> HandleAsync(WritePageCommand request, CancellationToken ct) =>
+                                          ValueTask.FromResult(Result<int>.Success(1));
+                                  }
+                              }
+                              """;
+
+        var (result, diagnostics) = Run(source);
+        var generated = GetGenerated(result, "Sample_App_WritePageHandler.g.cs");
+
+        diagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
+        generated.Should().Contain("global::Elarion.Pipeline.ApplicationOnlyDecorator<global::Sample.App.WritePageCommand, ");
+        generated.Should().NotContain("AuthorizationDecorator").And.NotContain("operationPermission")
+            .And.NotContain("IHandlerGate").And.NotContain("ApplicationCallDecorator");
+        AssertCompiles(source, generated);
+    }
+
+    [Theory]
+    [InlineData("[Handler]", "ELAUTH017", "[Handler] offers it to callers outside the application")]
+    [InlineData("[Handler(Transports = HandlerTransports.Connection)]", "ELAUTH017", "[Handler] offers it")]
+    [InlineData("[HttpEndpoint(\"pages\")]", "ELAUTH017", "[HttpEndpoint] offers it")]
+    [InlineData("[RequirePermission(\"pages\", \"write\")]", "ELAUTH018", "it declares [RequirePermission]")]
+    [InlineData("[RequireAuthenticated]", "ELAUTH018", "it declares [RequireAuthenticated]")]
+    [InlineData("[AllowAnonymous]", "ELAUTH018", "it is [AllowAnonymous]")]
+    public void AnApplicationOnlyHandler_OfferedToCallers_OrDeclaringWhoMayCallIt_IsReported(
+        string attribute, string id, string reason) {
+        var source = Preamble +
+                     $$"""
+
+                       namespace Sample.App {
+                           [AppModule("App")]
+                           public static class AppModule { }
+
+                           public sealed record WritePageCommand(int Page) : ICommand;
+
+                           [ApplicationOnly]
+                           {{attribute}}
+                           public sealed class WritePageHandler : IHandler<WritePageCommand, Result<int>> {
+                               public ValueTask<Result<int>> HandleAsync(WritePageCommand request, CancellationToken ct) =>
+                                   ValueTask.FromResult(Result<int>.Success(1));
+                           }
+                       }
+                       """;
+
+        var (_, diagnostics) = Run(source);
+
+        var diagnostic = diagnostics.Should().ContainSingle(d => d.Severity == DiagnosticSeverity.Error).Which;
+        diagnostic.Id.Should().Be(id);
+        diagnostic.GetMessage().Should().Contain("is application-only ([ApplicationOnly])").And.Contain(reason);
+    }
+
+    [Theory]
+    [InlineData(
+        "public sealed record Changed(int Id) : Elarion.Abstractions.Messaging.IDomainEvent;",
+        "IHandler<Changed> { public ValueTask<Result> HandleAsync(Changed request, CancellationToken ct) => ValueTask.FromResult(Result.Success()); }",
+        "it consumes an event")]
+    [InlineData(
+        "public sealed record PlainQuery(int Id) : IQuery;",
+        "IHandler<PlainQuery, int> { public ValueTask<int> HandleAsync(PlainQuery request, CancellationToken ct) => ValueTask.FromResult(1); }",
+        "its response 'int' cannot carry the refusal")]
+    public void AnApplicationOnlyEventConsumer_OrHandlerThatCannotRefuse_IsReported(
+        string request, string handler, string reason) {
+        var source = Preamble +
+                     $$"""
+
+                       namespace Sample.App {
+                           [AppModule("App")]
+                           public static class AppModule { }
+
+                           {{request}}
+
+                           [ApplicationOnly]
+                           public sealed class SubjectHandler : {{handler}}
+                       }
+                       """;
+
+        var (_, diagnostics) = Run(source);
+
+        diagnostics.Should().ContainSingle(d => d.Id == "ELAUTH018").Which.GetMessage().Should().Contain(reason);
+    }
+
+    [Fact]
+    public void AnApplicationOnlyStreamHandler_IsReported() {
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.App {
+                                  using System.Collections.Generic;
+
+                                  [AppModule("App")]
+                                  public static class AppModule { }
+
+                                  public sealed record TailQuery(int Id) : IQuery;
+
+                                  [ApplicationOnly]
+                                  public sealed class TailHandler : IStreamHandler<TailQuery, int> {
+                                      public ValueTask<Result<IAsyncEnumerable<int>>> HandleAsync(TailQuery request, CancellationToken ct) =>
+                                          throw new NotSupportedException();
+                                  }
+                              }
+                              """;
+
+        var ct = TestContext.Current.CancellationToken;
+        var compilation = CSharpCompilation.Create(
+            "AuthorizationGeneratorStreams",
+            [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Preview), cancellationToken: ct)],
+            CreateMetadataReferences(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostics = CSharpGeneratorDriver.Create(new StreamHandlerRegistrationGenerator())
+            .RunGenerators(compilation, ct).GetRunResult().Diagnostics;
+
+        diagnostics.Should().ContainSingle(d => d.Id == "ELAUTH018").Which.GetMessage().Should()
+            .Contain("it is a stream handler");
+    }
+
+    [Fact]
     public void IrrelevantEditReusesPipeline() {
         const string source = Preamble +
                               """

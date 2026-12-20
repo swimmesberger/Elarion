@@ -94,6 +94,14 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                     .Select(static binding => new ResourceBinding(binding.ResourceTypeFqn, binding.Operation,
                         binding.IdPath, binding.ResourceTypeName, binding.DenyAsNotFound))
                     .ToImmutableArray().ToEquatableArray();
+            // A stream is answered to a caller as it is produced; nothing runs one on behalf of the application alone.
+            if (OperationDefaults.IsApplicationOnly(type))
+                diagnostics.Add(DiagnosticInfo.Create(
+                    HandlerRegistrationGenerator.ApplicationOnlyCannotBeUsedDescriptor,
+                    classDeclaration?.Identifier.GetLocation() ?? type.Locations.FirstOrDefault(),
+                    type.ToDisplayString(format), HandlerRegistrationGenerator.ApplicationOnlyReason(type),
+                    "it is a stream handler, whose items a transport streams to a caller; mark the handler of a "
+                    + "request instead"));
             var hasAuthorization = ParseAuthorization(type, request, modules, out var operationPermission);
             var memberPermissions = hasAuthorization
                 ? HandlerRegistrationGenerator.ReadMemberPermissions(type, request, compilation, rootNamespace,
