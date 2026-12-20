@@ -315,9 +315,11 @@ command. Existing specs move into its layout in one change.
   `.claude/rules/`. `.github/copilot-instructions.md` is a pointer for Copilot surfaces that do not read this
   file. Copilot code review reads the pattern rules but not this file, so a rule that must reach code review
   belongs in a pattern rule.
-- Procedures: `.agents/skills/*/SKILL.md`. `elarion` is the skill for building on the framework; `adr`, `spec`
-  and `verify` are this repository's own; the others are installed by `apm.yml` and pinned in `apm.lock.yaml`.
-  Never run `apm compile`: it would generate this file, which is written by hand.
+- Procedures: `.agents/skills/*/SKILL.md`. `elarion` is the skill for building on the framework. It ships in the
+  `Elarion` package (ADR-0242), so it is written for a reader without this repository: link a sample, a page or an
+  ADR by its URL, and change the skill with the behavior it describes. `adr`, `spec` and `verify`
+  are this repository's own; the others are installed by `apm.yml` and pinned in `apm.lock.yaml`. Never run
+  `apm compile`: it would generate this file, which is written by hand.
 - Tool servers: none today. When one is needed it goes into `.mcp.json` under `mcpServers`, with
   `.cursor/mcp.json` as a symlink to it; `make check` requires both together.
 - Tracker: GitHub issues and pull requests of `swimmesberger/Elarion`.
