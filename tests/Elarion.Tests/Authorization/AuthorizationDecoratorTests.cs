@@ -489,4 +489,72 @@ public sealed class AuthorizationDecoratorTests {
 
         result.Error.Kind.Should().Be(ErrorKind.Forbidden);
     }
+    // A decorator built by hand on a handler that declares nothing, with no operation permission and no record rule, has
+    // nothing to decide. The generator never builds one; built by hand, it must not admit everyone (spec 0086, FR-021).
+    [Fact]
+    public async Task Spec0086_FR021_ADecoratorWithNothingToDecide_RefusesTheCaller_AndNeverAsksTheAuthorizer() {
+        var inner = new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok"));
+        var authorizer = new CountingAuthorizer();
+        var decorator = new AuthorizationDecorator<GuardedCommand, Result<string>>(
+            inner, new HandlerMetadata(typeof(NoAttributesHandler), typeof(GuardedCommand), typeof(Result<string>)),
+            authorizer);
+
+        var result = await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
+
+        result.Error!.Kind.Should().Be(ErrorKind.Forbidden);
+        result.Error.Message.Should().Be(new AuthorizationOptions().ForbiddenMessageFormat);
+        inner.WasInvoked.Should().BeFalse();
+        authorizer.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Spec0086_FR021_AStreamDecoratorWithNothingToDecide_RefusesTheCallerBeforeTheStreamStarts() {
+        var authorizer = new CountingAuthorizer();
+        var started = false;
+        var decorator = new StreamAuthorizationDecorator<GuardedCommand, string>(
+            new StartProbe(() => started = true),
+            new StreamHandlerMetadata(typeof(NoAttributesHandler), typeof(GuardedCommand), typeof(string)),
+            authorizer);
+
+        var result = await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
+
+        result.Error!.Kind.Should().Be(ErrorKind.Forbidden);
+        started.Should().BeFalse();
+        authorizer.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Spec0086_FR022_ADecoratorWithNothingToDecide_StillRunsInsideAnApplicationCall() {
+        var inner = new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok"));
+        var decorator = new AuthorizationDecorator<GuardedCommand, Result<string>>(
+            inner, new HandlerMetadata(typeof(NoAttributesHandler), typeof(GuardedCommand), typeof(Result<string>)),
+            new CountingAuthorizer());
+
+        using var call = ApplicationCall.Begin();
+        var result = await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
+
+        result.IsSuccess.Should().BeTrue("who may call is not asked of a call the application makes");
+    }
+
+    private sealed class CountingAuthorizer : IAuthorizer {
+        public int Calls { get; private set; }
+
+        public ValueTask<AppError?> AuthorizeAsync(
+            AuthorizationRequirements requirements, object? resource, CancellationToken ct) {
+            Calls++;
+            return ValueTask.FromResult<AppError?>(null);
+        }
+
+        public ValueTask<AppError?> AuthorizeGateAsync(AuthorizationRequirements requirements, CancellationToken ct) {
+            Calls++;
+            return ValueTask.FromResult<AppError?>(null);
+        }
+    }
+
+    private sealed class StartProbe(Action started) : IStreamHandler<GuardedCommand, string> {
+        public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(GuardedCommand request, CancellationToken ct) {
+            started();
+            return ValueTask.FromResult(Result<IAsyncEnumerable<string>>.Success(AsyncEnumerable.Empty<string>()));
+        }
+    }
 }

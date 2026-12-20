@@ -19,7 +19,9 @@ namespace Elarion.Pipeline;
 /// <para>
 /// Who may call guards the call that enters the application (ADR-0245, point 4): the operation permission or the
 /// declared caller requirements, the global rules and the permission ceiling are evaluated when a caller reaches the
-/// operation. An admitted handler runs as an <see cref="ApplicationCall"/>.
+/// operation. An admitted handler runs as an <see cref="ApplicationCall"/>. A decorator built with nothing to decide (no
+/// operation permission, no requirement on the handler, no record rule), which the generator never builds, refuses every
+/// caller with <c>forbidden</c> rather than admit them.
 /// </para>
 /// <para>
 /// Inside an application call the application, not a caller, decided to make the call, so none of that is asked.
@@ -69,11 +71,10 @@ public sealed class AuthorizationDecorator<TRequest, TResponse>(
         requirements = MemberPermissionBindings.Apply(
             requirements, declaredMemberPermissions, memberPermissionBindings, request);
 
-        // A handler wired with nothing to decide (the generator never does so): there is no requirement to evaluate.
-        if (!requirements.HasAny && !requirements.AllowAnonymous) {
-            using var admitted = ApplicationCall.Begin();
-            return await inner.HandleAsync(request, ct).ConfigureAwait(false);
-        }
+        // A decorator built with nothing to decide (no operation permission, no requirement on the handler, no record
+        // rule) refuses: the generator never builds one, and one built by hand must not admit every caller.
+        if (!requirements.HasAny && !requirements.AllowAnonymous)
+            return Deny(AuthorizationRefusal.Forbidden(null, AuthorizationRefusal.NothingToDecide));
 
         var error = await authorizer.AuthorizeAsync(requirements, request, ct).ConfigureAwait(false);
         if (error is not null) return Deny(error);

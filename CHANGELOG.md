@@ -2359,6 +2359,13 @@ minor releases may include breaking changes.
   and on a stream handler. What users must do: remove `[AllowAnonymous]` so the operation requires a user, or check the
   record in the handler and remove `[RequireResource]`. See
   [A record rule holds on every call](https://elarion.wimmesberger.dev/docs/concepts/authorization#a-record-rule-holds-on-every-call).
+- **An authorization decorator with nothing to decide refuses the caller** (`Elarion`, spec 0086). An
+  `AuthorizationDecorator` or `StreamAuthorizationDecorator` built with no operation permission, on a handler that
+  declares no requirement and with no record rule, admitted every caller and ran the handler as the application. The
+  generator never builds one, but both types are public, and one built by hand on a handler without attributes was a way
+  in for everyone. It now answers `forbidden` before the handler or the stream starts, without asking the authorizer,
+  and counts the denial. Inside an application call it still runs, as who may call is not asked there. What to do: pass
+  the operation permission, or the requirement the handler is meant to have.
 - **The outbox no longer sorts its whole backlog for every claim** (`Elarion.Messaging.Outbox`). The claim takes the
   oldest pending groups in the order of `occurred_on_utc, id`, but the only index for pending rows started with
   `target_role`, so PostgreSQL read every pending row and sorted them for each batch of 100: 0.1 ms with 100 rows

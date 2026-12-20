@@ -12,6 +12,8 @@ namespace Elarion.Pipeline;
 /// the application (ADR-0245, FR-018). Inside an application call, who may call is not asked: only the handler's
 /// <c>[RequireResource]</c> is evaluated, marked <see cref="AuthorizationRequirements.InProcess"/>, and a stream handler
 /// without one starts without a call to the authorizer, as <see cref="AuthorizationDecorator{TRequest,TResponse}"/> does.
+/// A decorator built with nothing to decide (no operation permission, no requirement on the handler, no record rule),
+/// which the generator never builds, refuses every caller with <c>forbidden</c> before the stream starts.
 /// </summary>
 /// <param name="inner">The next stream handler in the pipeline.</param>
 /// <param name="metadata">The stream handler's compile-time facts.</param>
@@ -43,8 +45,10 @@ public sealed class StreamAuthorizationDecorator<TRequest, TItem>(
                 metadata.HandlerType, ResourceRequirementBindings.Resolve(resourceBindings, request));
         } else {
             requirements = CallerRequirements(request);
+
+            // Built with nothing to decide (the generator never does so), it refuses rather than admit every caller.
             if (!requirements.HasAny && !requirements.AllowAnonymous)
-                return await ApplicationCallStream.StartAsync(inner, request, ct).ConfigureAwait(false);
+                return Deny(AuthorizationRefusal.Forbidden(null, AuthorizationRefusal.NothingToDecide));
         }
 
         var error = await authorizer.AuthorizeAsync(requirements, request, ct).ConfigureAwait(false);
