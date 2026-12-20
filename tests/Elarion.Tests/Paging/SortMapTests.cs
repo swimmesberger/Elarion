@@ -275,4 +275,275 @@ public sealed class SortMapTests {
         ids.Should().Equal(1, 2, 3, 4, 5);
         watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(1));
     }
+
+    // ---- Spec 0087: sort key families (ADR-0122) -----------------------------------------------------
+
+    private sealed record Listing(int Id, string Name, decimal? Built, decimal? Area);
+
+    private static readonly Listing[] Listings = [
+        new(1, "cleo", 1990m, 80m),
+        new(2, "ada", null, 120m),
+        new(3, "bob", 1975m, null),
+        new(4, "bob", 1990m, 95m),
+        new(5, "dan", null, 60m),
+        new(6, "bob", 1990m, 70m)
+    ];
+
+    // The family's tiebreaker is Id descending and name's Id ascending, so a test sees whose tiebreakers apply.
+    private static readonly SortMap<Listing> ListingSort = SortMap<Listing>
+        .CreateBuilder("name", l => l.Name).ThenBy(l => l.Id)
+        .AddFamily("field:").ThenBy(l => l.Id, SortDirection.Descending)
+        .Build();
+
+    private static SortMap<Listing> BoundListingSort(List<string>? asked = null) {
+        return ListingSort.WithFamily("field:", name => {
+            asked?.Add(name);
+            return name switch {
+                "built" => SortKeySelector<Listing>.By(l => l.Built),
+                "area" => SortKeySelector<Listing>.By(l => l.Area),
+                _ => null
+            };
+        });
+    }
+
+    private static int[] Ids(SortMap<Listing> map, string? sort) {
+        return map.Apply(Listings.AsQueryable(), sort).Select(static l => l.Id).ToArray();
+    }
+
+    // A refused sort's SortRefusal, read through the message hook.
+    private static (AppError? Error, SortRefusal? Refusal) Refusal(SortKeySet map, string sort) {
+        SortRefusal? refusal = null;
+        var error = map.Validate(sort, message: r => {
+            refusal = r;
+            return "refused";
+        });
+        return (error, refusal);
+    }
+
+    [Fact]
+    public void FamilyKey_OrdersByTheResolvedValue_InTheFamilysDirection_ThenTheFamilysTiebreakers() {
+        // Built ascending (LINQ to objects puts nulls first): none 5, 2; 1975 3; 1990 6, 4, 1 (Id descending).
+        Ids(BoundListingSort(), "field:built").Should().Equal(5, 2, 3, 6, 4, 1);
+        BoundListingSort().Validate("field:built").Should().BeNull();
+    }
+
+    [Fact]
+    public void FamilyKeyDescending_FlipsTheValue_AndTheTiebreakersKeepTheirDirection() {
+        Ids(BoundListingSort(), "-field:built").Should().Equal(6, 4, 1, 3, 5, 2);
+    }
+
+    [Fact]
+    public void FamilyKeyAsTheLastKey_BringsTheFamilysTiebreakers() {
+        // ada; bob by built descending (1990: 6, 4 by the family's Id descending, then 1975: 3); cleo; dan.
+        Ids(BoundListingSort(), "+name,-field:built").Should().Equal(2, 6, 4, 3, 1, 5);
+    }
+
+    [Fact]
+    public void FamilyKeyBeforeADeclaredKey_TakesTheTiebreakersOfTheDeclaredKey() {
+        // Built ascending, then name, then name's tiebreaker Id ascending: none ada 2, dan 5; 1975 3; 1990 bob 4, 6, cleo 1.
+        Ids(BoundListingSort(), "field:built,name").Should().Equal(2, 5, 3, 4, 6, 1);
+    }
+
+    [Fact]
+    public void SelectorWithNullsLast_PutsRowsWithoutAValueAfterEveryRow_InBothDirections() {
+        var map = ListingSort.WithFamily("field:", name =>
+            name == "built" ? SortKeySelector<Listing>.By(l => l.Built, SortNulls.Last) : null);
+
+        Ids(map, "field:built").Should().Equal(3, 6, 4, 1, 5, 2);
+        Ids(map, "-field:built").Should().Equal(6, 4, 1, 3, 5, 2);
+    }
+
+    [Fact]
+    public void SelectorWithNullsFirst_PutsRowsWithoutAValueBeforeEveryRow_InBothDirections() {
+        var map = ListingSort.WithFamily("field:", name =>
+            name == "built" ? SortKeySelector<Listing>.By(l => l.Built, SortNulls.First) : null);
+
+        Ids(map, "field:built").Should().Equal(5, 2, 3, 6, 4, 1);
+        Ids(map, "-field:built").Should().Equal(5, 2, 6, 4, 1, 3);
+    }
+
+    [Fact]
+    public void SelectorOfAValueThatIsNeverNull_RefusesToPlaceNulls() {
+        var act = () => SortKeySelector<Listing>.By(l => l.Id, SortNulls.Last);
+
+        act.Should().Throw<ArgumentException>().WithParameterName("nulls");
+        SortKeySelector<Listing>.By(l => l.Id).Nulls.Should().Be(SortNulls.Default);
+    }
+
+    [Fact]
+    public void FamilyKeyTheResolverDoesNotKnow_IsRefusedAsAnUnknownKey_AndApplyOrdersByTheDefault() {
+        var map = BoundListingSort();
+
+        var (error, refusal) = Refusal(map, "field:unknown");
+
+        error!.Kind.Should().Be(ErrorKind.Validation);
+        error.Code.Should().Be(PagingErrorCodes.SortKeyUnknown);
+        refusal!.Reason.Should().Be(SortRefusalReason.UnknownKey);
+        refusal.Key.Should().Be("field:unknown");
+        // The default key: name, then Id ascending.
+        Ids(map, "field:unknown").Should().Equal(2, 3, 4, 6, 1, 5);
+    }
+
+    [Fact]
+    public void FamilyKeyOfAMapWithoutABoundResolver_IsRefusedTheSameWay() {
+        var (error, refusal) = Refusal(ListingSort, "field:built");
+
+        error!.Code.Should().Be(PagingErrorCodes.SortKeyUnknown);
+        refusal!.Reason.Should().Be(SortRefusalReason.UnknownKey);
+        refusal.Key.Should().Be("field:built");
+        Ids(ListingSort, "field:built").Should().Equal(2, 3, 4, 6, 1, 5);
+    }
+
+    [Fact]
+    public void FamilyKeyWithoutAName_IsRefusedAsAnUnknownKey() {
+        var asked = new List<string>();
+
+        var (_, refusal) = Refusal(BoundListingSort(asked), "field:");
+
+        refusal!.Reason.Should().Be(SortRefusalReason.UnknownKey);
+        refusal.Key.Should().Be("field:");
+        asked.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void FamilyKeyNamedTwice_InAnotherCase_IsRefusedAsARepeatedKey() {
+        var (_, refusal) = Refusal(BoundListingSort(), "field:built,field:BUILT");
+
+        refusal!.Reason.Should().Be(SortRefusalReason.RepeatedKey);
+        refusal.Key.Should().Be("field:BUILT");
+        // Two keys of the family with different names are no repetition.
+        BoundListingSort().Validate("field:built,-field:area").Should().BeNull();
+    }
+
+    [Fact]
+    public void FamilyKeysAboveTheLevelCap_AreRefusedForTooManyKeys_WithoutAskingTheResolver() {
+        var asked = new List<string>();
+
+        var (_, refusal) = Refusal(BoundListingSort(asked), "field:built,name,field:area,-field:other");
+        var ids = Ids(BoundListingSort(asked), "field:built,name,field:area,-field:other");
+
+        refusal!.Reason.Should().Be(SortRefusalReason.TooManyKeys);
+        asked.Should().BeEmpty();
+        ids.Should().Equal(2, 3, 4, 6, 1, 5);
+    }
+
+    [Fact]
+    public void Refusal_WithoutAMessageHook_NamesTheAllowedKeysAndEachFamilysPrefix() {
+        var map = SortMap<Listing>
+            .CreateBuilder("name", l => l.Name)
+            .AddFamily("field:")
+            .AddFamily("calc:")
+            .Build();
+
+        map.Validate("field:built")!.Message.Should().Be("Unknown sort key 'field:built'. Allowed keys: name, field:*, calc:*.");
+        Refusal(map, "zip").Refusal!.KeyFamilies.Select(static f => f.Prefix).Should().Equal("field:", "calc:");
+    }
+
+    [Fact]
+    public void FamilyKey_ReachesTheResolverWithItsNameAsTheRequestWroteIt() {
+        var asked = new List<string>();
+
+        BoundListingSort(asked).Validate(" -FIELD:Built ");
+
+        asked.Should().Equal("Built");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("field,")]
+    [InlineData("my field:")]
+    [InlineData("field:\t")]
+    [InlineData("+field:")]
+    [InlineData("-field:")]
+    public void Family_WithAPrefixThatCannotBeRead_IsRefusedWhenDeclared(string prefix) {
+        var builder = SortMap<Listing>.CreateBuilder("name", l => l.Name);
+
+        var act = () => builder.AddFamily(prefix);
+
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Map_WithADeclaredKeyThatStartsWithAFamilysPrefix_IsRefusedWhenBuilt(bool keyFirst) {
+        var builder = SortMap<Listing>.CreateBuilder("name", l => l.Name);
+        if (keyFirst) builder.Add("fieldOrder", l => l.Id).AddFamily("FIELD");
+        else builder.AddFamily("FIELD").Add("fieldOrder", l => l.Id);
+
+        var act = () => builder.Build();
+
+        act.Should().Throw<ArgumentException>().WithMessage("*fieldOrder*FIELD*");
+    }
+
+    [Fact]
+    public void Map_WithAFamilyWhosePrefixStartsWithAnothers_IsRefusedWhenBuilt() {
+        var act = () => SortMap<Listing>.CreateBuilder("name", l => l.Name).AddFamily("field:").AddFamily("field:x:").Build();
+
+        act.Should().Throw<ArgumentException>().WithMessage("*field:x:*field:*");
+    }
+
+    [Fact]
+    public void WithFamily_ForAPrefixTheMapDoesNotDeclare_Throws() {
+        var act = () => ListingSort.WithFamily("calc:", _ => null);
+
+        act.Should().Throw<ArgumentException>().WithParameterName("prefix");
+    }
+
+    [Fact]
+    public void WithFamily_ReturnsAMapWithTheSameDeclarations_AndLeavesTheMapItIsCalledOnUnbound() {
+        var bound = ListingSort.WithFamily("FIELD:", _ => SortKeySelector<Listing>.By(l => l.Built));
+
+        bound.Should().NotBeSameAs(ListingSort);
+        bound.Keys.Should().BeSameAs(ListingSort.Keys);
+        bound.KeyFamilies.Should().Equal(new SortKeyFamily("field:", SortDirection.Ascending));
+        bound.MaxLevels.Should().Be(ListingSort.MaxLevels);
+        Ids(bound, null).Should().Equal(Ids(ListingSort, null));
+        bound.Validate("field:built").Should().BeNull();
+        ListingSort.Validate("field:built").Should().NotBeNull();
+    }
+
+    [Fact]
+    public void KeyFamilies_ListEachFamilyInDeclarationOrder_AndAReAddedPrefixKeepsItsPosition() {
+        var map = SortMap<Listing>
+            .CreateBuilder("name", l => l.Name)
+            .AddFamily("field:", SortDirection.Descending)
+            .AddFamily("calc:")
+            .AddFamily("Field:")
+            .Build();
+
+        map.KeyFamilies.Should().Equal(
+            new SortKeyFamily("Field:", SortDirection.Ascending),
+            new SortKeyFamily("calc:", SortDirection.Ascending));
+        ContactSort.KeyFamilies.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void FamilyDeclaredDescending_AppliesItsDirectionToABareKey() {
+        var map = SortMap<Listing>
+            .CreateBuilder("name", l => l.Name)
+            .AddFamily("field:", SortDirection.Descending).ThenBy(l => l.Id)
+            .Build()
+            .WithFamily("field:", name => name == "area" ? SortKeySelector<Listing>.By(l => l.Area, SortNulls.Last) : null);
+
+        Ids(map, "field:area").Should().Equal(2, 4, 1, 6, 5, 3);
+        Ids(map, "+field:area").Should().Equal(5, 6, 1, 4, 2, 3);
+    }
+
+    [Fact]
+    public void TwoFamilies_EachBound_CombineInOneSort() {
+        var map = SortMap<Listing>
+            .CreateBuilder("name", l => l.Name)
+            .AddFamily("field:").ThenBy(l => l.Id, SortDirection.Descending)
+            .AddFamily("calc:").ThenBy(l => l.Id)
+            .Build()
+            .WithFamily("field:", name => name == "built" ? SortKeySelector<Listing>.By(l => l.Built) : null)
+            .WithFamily("calc:", name => name == "size" ? SortKeySelector<Listing>.By(l => l.Area, SortNulls.Last) : null);
+
+        // Built ascending (nulls first): ada 120, dan 60 by size descending; 1975 bob; 1990 by size descending 95, 80, 70.
+        Ids(map, "field:built,-calc:size").Should().Equal(2, 5, 3, 4, 1, 6);
+        map.Validate("field:built,-calc:size").Should().BeNull();
+        map.Validate("calc:built").Should().NotBeNull();
+    }
 }
