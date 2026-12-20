@@ -3,7 +3,8 @@ namespace Elarion.Abstractions.Authorization;
 /// <summary>
 /// The authorization requirements resolved for a handler: the requirements its attributes declare plus
 /// whether a default-authorization policy applies. Built by
-/// <c>AuthorizationDecorator&lt;TRequest, TResponse&gt;</c> and evaluated by an <see cref="IAuthorizer"/>.
+/// <c>AuthorizationDecorator&lt;TRequest, TResponse&gt;</c> and evaluated by an <see cref="IAuthorizer"/>. For a call
+/// the application makes in process they hold the record rules only, marked <see cref="InProcess"/>.
 /// </summary>
 /// <param name="AllowAnonymous">When <see langword="true"/>, authorization is skipped entirely.</param>
 /// <param name="RequireAuthenticated">When <see langword="true"/>, the principal must be authenticated.</param>
@@ -44,6 +45,17 @@ public readonly record struct AuthorizationRequirements(
         get => field ?? [];
         init;
     }
+
+    /// <summary>
+    /// Whether these are the requirements of a call the application makes in process, inside an application call, rather
+    /// than of a caller who enters (ADR-0245, points 4 and 5). Who may call is asked only where a caller enters, so the
+    /// pipeline then passes the handler's record rules (<see cref="Resources"/>) and nothing else: no permission, role,
+    /// claim, policy or member permission. An <see cref="IAuthorizer"/> evaluates them against the user of the scope and
+    /// runs no <see cref="IGlobalAuthorizationRule"/> and no permission ceiling for them, since both concern the caller.
+    /// An authorizer that ignores the mark evaluates what it is given, which is only the record rules. It is context, not
+    /// a requirement, so <see cref="HasAny"/> ignores it.
+    /// </summary>
+    public bool InProcess { get; init; }
 
     /// <summary>Whether any requirement beyond "anonymous" is present.</summary>
     public bool HasAny =>

@@ -315,10 +315,10 @@ public sealed class JobGeneratorTests {
 
     [Theory]
     [InlineData("[Job(\"x\"), Idempotent]", "[Idempotent]")]
-    [InlineData("[Job(\"x\"), RequirePermission(\"stacks\", \"deploy\")]", "[RequirePermission]")]
-    [InlineData("[Job(\"x\"), RequireRole(\"admin\")]", "[RequireRole]")]
-    [InlineData("[Job(\"x\"), RequireAuthenticated]", "[RequireAuthenticated]")]
-    public void Spec0068_FR007_JobWithIdempotentOrADeclaredRequirement_IsReported_SayingAJobHasNoCaller(
+    [InlineData("[Job(\"x\"), RequireResource(typeof(Deploy), Id = nameof(Deploy.StackId))]", "[RequireResource]")]
+    [InlineData("[Job(\"x\"), Operation(\"stacks.deploy\"), RequireResource(typeof(Deploy), Id = nameof(Deploy.StackId))]",
+        "[RequireResource]")]
+    public void Spec0068_FR007_Spec0086_FR031_JobWithIdempotentOrARecordRule_IsReported_SayingAJobHasNoCaller(
         string attributes, string named) {
         var result = Run(Handler(attributes), expectErrors: true);
 
@@ -326,6 +326,31 @@ public sealed class JobGeneratorTests {
         diagnostic.Id.Should().Be("ELJOB005");
         diagnostic.GetMessage().Should().Contain(named).And.Contain("a job runs as an application call without a user");
         Generated(result).Should().NotContain("__JobDescriptor");
+    }
+
+    [Theory]
+    [InlineData("[Job(\"x\"), Operation(\"stacks.deploy\")]")]
+    [InlineData("[Job(\"x\"), Operation(\"stacks.deploy\", Transports = OperationTransports.None)]")]
+    [InlineData("[Job(\"x\"), Operation(\"stacks.deploy\"), RequirePermission(\"stacks\", \"deploy\")]")]
+    [InlineData("[Job(\"x\"), Operation(\"stacks.deploy\"), RequireRole(\"admin\")]")]
+    [InlineData("[Job(\"x\"), Operation(\"stacks.deploy\"), RequireAuthenticated]")]
+    [InlineData("[Job(\"x\"), Operation(\"stacks.deploy\"), AllowAnonymous]")]
+    public void Spec0086_FR031_FR032_AJobThatIsAnOperation_AndSaysWhoMayCallIt_Builds(string attributes) {
+        var result = Run(Handler(attributes));
+
+        result.Diagnostics.Should().BeEmpty();
+        var handler = Generated(result);
+        handler.Should().Contain("__JobDescriptor")
+            .And.NotContain("ApplicationCallGuardDecorator", "an operation is a way in, and needs no guard");
+    }
+
+    [Fact]
+    public void Spec0086_FR032_AJobThatIsAnOperation_HasItsPermission_AndTheWorkerRunsItAsTheApplication() {
+        var handler = Generated(Run(Handler("[Job(\"x\"), Operation(\"stacks.deploy\")]")));
+
+        handler.Should().Contain("new global::Elarion.Pipeline.AuthorizationDecorator<global::Sample.App.Deploy, ")
+            .And.Contain("operationPermission: \"stacks.deploy\"")
+            .And.Contain("using var __applicationCall = global::Elarion.Pipeline.ApplicationCall.Begin();");
     }
 
     [Fact]
@@ -339,21 +364,12 @@ public sealed class JobGeneratorTests {
     }
 
     [Theory]
-    [InlineData("[Job(\"x\"), Operation(\"stacks.deploy\")]")]
-    [InlineData("[Job(\"x\"), Operation(\"stacks.deploy\", Transports = OperationTransports.None)]")]
-    public void Spec0086_FR011_AJobThatIsAnOperation_IsReported(string attributes) {
-        var result = Run(Handler(attributes), expectErrors: true);
-
-        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
-        diagnostic.Id.Should().Be("ELJOB005");
-        diagnostic.GetMessage().Should().Contain("[Operation]").And.Contain("a caller would reach it as an operation");
-        Generated(result).Should().NotContain("__JobDescriptor");
-    }
-
-    [Theory]
     [InlineData("[Job(\"x\"), HttpEndpoint(\"stacks\")]", "[HttpEndpoint]")]
     [InlineData("[Job(\"x\"), AllowAnonymous]", "[AllowAnonymous]")]
-    public void Spec0086_FR009_AJobWithAStatementAboutCallers_IsReported(string attributes, string named) {
+    [InlineData("[Job(\"x\"), RequirePermission(\"stacks\", \"deploy\")]", "[RequirePermission]")]
+    [InlineData("[Job(\"x\"), RequireRole(\"admin\")]", "[RequireRole]")]
+    [InlineData("[Job(\"x\"), RequireAuthenticated]", "[RequireAuthenticated]")]
+    public void Spec0086_FR009_FR031_AJobThatIsNoOperation_WithAStatementAboutCallers_IsReported(string attributes, string named) {
         var result = Run(Handler(attributes), expectErrors: true);
 
         var diagnostic = result.Diagnostics.Should().ContainSingle().Which;

@@ -207,8 +207,10 @@ public sealed partial class HandlerRegistrationGenerator {
                     break;
             }
 
-        // ELJOB005: a requirement the handler declares is checked even in an application call (ADR-0141), and a job has
-        // no user, so it would refuse every run; [Idempotent] reads a key only a caller sends.
+        // ELJOB005: a job's run has no caller and no user. [Idempotent] reads a key only a caller sends, and a record rule
+        // ([RequireResource]) is checked on every call against the user of the scope, so it would refuse every run. What
+        // an operation says about who may call concerns its callers only, and the worker's run evaluates none of it, so
+        // [Job] stands beside [Operation] (ADR-0245, point 9).
         if (FindAttribute(classSymbol, IdempotentAttributeMetadataName) is not null) {
             diagnostics.Add(DiagnosticInfo.Create(
                 JobWithCallerDescriptor, location, handlerFqn, "[Idempotent]",
@@ -216,20 +218,11 @@ public sealed partial class HandlerRegistrationGenerator {
             valid = false;
         }
 
-        // A job's handler is no operation yet (spec 0086, slice 5 lets [Job] stand beside [Operation]): the worker runs it,
-        // and a caller would run it as an operation.
-        if (OperationDefaults.IsOperation(classSymbol)) {
+        if (HasInheritedAttribute(classSymbol, RequireResourceAttributeMetadataName)) {
             diagnostics.Add(DiagnosticInfo.Create(
-                JobWithCallerDescriptor, location, handlerFqn, "[Operation]",
-                "a caller would reach it as an operation; give the callers an operation of their own that enqueues the "
-                + "job or sends the handler in process"));
-            valid = false;
-        }
-
-        if (DeclaredRequirement(classSymbol) is { } requirement) {
-            diagnostics.Add(DiagnosticInfo.Create(
-                JobWithCallerDescriptor, location, handlerFqn, requirement,
-                "the requirement would refuse every run; the command that enqueued the job was authorized"));
+                JobWithCallerDescriptor, location, handlerFqn, "[RequireResource]",
+                "a record rule is checked on every call against the user of the scope, so it would refuse every run; "
+                + "check the record in the operation that enqueues the job, or in the handler"));
             valid = false;
         }
 
@@ -398,26 +391,14 @@ public sealed partial class HandlerRegistrationGenerator {
         return false;
     }
 
-    // The first authorization requirement the handler declares (ADR-0141), the way the authorization stage reads them; an
-    // [AllowAnonymous] handler checks none.
-    private static string? DeclaredRequirement(INamedTypeSymbol classSymbol) {
-        if (OperationDefaults.IsAnonymous(classSymbol))
-            return null;
-
+    // Whether the handler or a base type carries the attribute; the authorization attributes are inherited, as the
+    // authorization stage reads them.
+    private static bool HasInheritedAttribute(INamedTypeSymbol classSymbol, string metadataName) {
         foreach (var attribute in EnumerateInheritedAttributes(classSymbol))
-            switch (attribute.AttributeClass?.ToDisplayString()) {
-                case RequireClaimAttributeMetadataName:
-                case RequirePermissionAttributeMetadataName:
-                case RequireRoleAttributeMetadataName:
-                case RequirePolicyAttributeMetadataName:
-                case RequireResourceAttributeMetadataName:
-                case MemberPermissionDiscovery.AttributeMetadataName:
-                case OperationDefaults.RequireAuthenticatedAttribute:
-                    return "[" + attribute.AttributeClass!.Name.Substring(
-                        0, attribute.AttributeClass.Name.Length - "Attribute".Length) + "]";
-            }
+            if (attribute.AttributeClass?.ToDisplayString() == metadataName)
+                return true;
 
-        return null;
+        return false;
     }
 
     private static AttributeData? FindAttribute(INamedTypeSymbol classSymbol, string metadataName) {
@@ -625,8 +606,8 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine(
             "        global::System.IServiceProvider services, object command, global::System.Threading.CancellationToken ct)");
         sb.AppendLine("    {");
-        // A job runs on behalf of the application, without a user (ADR-0141): only a requirement the handler declares is
-        // checked, and the generator refuses those (ELJOB005).
+        // A job runs on behalf of the application, without a user: who may call is not asked (ADR-0245), and a record rule,
+        // which would refuse a run without a user, is refused by the generator (ELJOB005).
         sb.AppendLine("        using var __applicationCall = global::Elarion.Pipeline.ApplicationCall.Begin();");
         sb.AppendLine(
             $"        var response = await services.GetRequiredService<global::Elarion.Abstractions.IHandler<{command}, {handler.ResponseFqn}>>()");

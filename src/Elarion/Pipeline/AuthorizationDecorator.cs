@@ -18,9 +18,17 @@ namespace Elarion.Pipeline;
 /// <see cref="AppError.Forbidden(string, string, object)"/>.
 /// </summary>
 /// <remarks>
-/// The implicit requirement guards the call that enters the application. An admitted handler runs as an
-/// <see cref="ApplicationCall"/>, so a handler it calls in process is checked against its declared requirements only:
-/// the application, not the caller, decided to make that call.
+/// <para>
+/// Who may call guards the call that enters the application (ADR-0245, point 4): the operation permission or the
+/// declared caller requirements, the global rules and the permission ceiling are evaluated when a caller reaches the
+/// operation. An admitted handler runs as an <see cref="ApplicationCall"/>.
+/// </para>
+/// <para>
+/// Inside an application call the application, not a caller, decided to make the call, so none of that is asked.
+/// Only <c>[RequireResource]</c>, which says which record, holds on every call (point 5): the authorizer is given the
+/// record rules alone, marked <see cref="AuthorizationRequirements.InProcess"/>, and evaluates them against the user of
+/// the scope. A handler without a record rule runs without a call to the authorizer.
+/// </para>
 /// </remarks>
 /// <param name="inner">The next handler in the pipeline.</param>
 /// <param name="metadata">The handler's compile-time facts.</param>
@@ -41,42 +49,66 @@ public sealed class AuthorizationDecorator<TRequest, TResponse>(
 ) : IHandler<TRequest, TResponse>
     where TResponse : IResultFailureFactory<TResponse> {
     /// <inheritdoc />
-    public async ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
+    public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
+        // Who may call is asked where a caller enters, never when the application sends the handler in process
+        // (ADR-0245, points 4 and 5): inside an application call only the record rules are evaluated, and a handler
+        // without one goes straight in, without a call to the authorizer.
+        if (ApplicationCall.IsActive)
+            return resourceBindings is { Count: > 0 } ? HandleInProcessAsync(request, ct) : inner.HandleAsync(request, ct);
+
+        return HandleCallerAsync(request, ct);
+    }
+
+    private async ValueTask<TResponse> HandleCallerAsync(TRequest request, CancellationToken ct) {
         var requirements = HandlerAuthorizationRequirements.Resolve(
             metadata.HandlerType, operationPermission, out var declaredMemberPermissions);
 
         // Resource ids and member-scoped permissions are per-call state, so they are resolved here from the generated
         // typed accessors (never parsed at run time) and merged into the requirements the authorizer evaluates.
-        if (resourceBindings is { Count: > 0 }) {
-            var resolved = new ResourceRequirement[resourceBindings.Count];
-            for (var i = 0; i < resourceBindings.Count; i++) resolved[i] = resourceBindings[i].Resolve(request);
-
-            requirements = requirements with { Resources = resolved };
-        }
+        if (resourceBindings is { Count: > 0 })
+            requirements = requirements with { Resources = ResolveResources(request) };
 
         requirements = MemberPermissionBindings.Apply(
             requirements, declaredMemberPermissions, memberPermissionBindings, request);
 
-        // An in-process call of an operation that declares nothing: the call that entered was authorized (global rules
-        // included), so there is nothing left to decide, and the code already runs as the application.
+        // A handler wired with nothing to decide (the generator never does so): there is no requirement to evaluate.
         if (!requirements.HasAny && !requirements.AllowAnonymous) {
-            using var inProcess = ApplicationCall.Begin();
+            using var admitted = ApplicationCall.Begin();
             return await inner.HandleAsync(request, ct).ConfigureAwait(false);
         }
 
         var error = await authorizer.AuthorizeAsync(requirements, request, ct).ConfigureAwait(false);
-        if (error is not null) {
-            // Denials are a security-relevant signal: tag the handler span and count by outcome so
-            // 401/403 rates are observable per handler without logging caller identity. The outcome follows
-            // the denial's kind — a global rule may answer NotFound — and ErrorKind is a closed enum, so
-            // cardinality stays bounded.
-            var outcome = HandlerTelemetry.AuthorizationOutcome(error.Kind);
-            Activity.Current?.SetTag("elarion.authorization.outcome", outcome);
-            HandlerTelemetry.RecordAuthorizationDenied(metadata.HandlerType.Name, outcome);
-            return TResponse.Failure(error);
-        }
+        if (error is not null) return Deny(error);
 
         using var call = ApplicationCall.Begin();
         return await inner.HandleAsync(request, ct).ConfigureAwait(false);
+    }
+
+    // The record rules of a call the application makes, against the user of the scope: a scope without a user is
+    // refused as unauthorized, since the list query's filter would match nothing for it (spec 0086, FR-026, FR-027).
+    private async ValueTask<TResponse> HandleInProcessAsync(TRequest request, CancellationToken ct) {
+        var requirements = HandlerAuthorizationRequirements.InProcess(metadata.HandlerType, ResolveResources(request));
+        var error = await authorizer.AuthorizeAsync(requirements, request, ct).ConfigureAwait(false);
+        if (error is not null) return Deny(error);
+
+        return await inner.HandleAsync(request, ct).ConfigureAwait(false);
+    }
+
+    private ResourceRequirement[] ResolveResources(TRequest request) {
+        var bindings = resourceBindings!;
+        var resolved = new ResourceRequirement[bindings.Count];
+        for (var i = 0; i < bindings.Count; i++) resolved[i] = bindings[i].Resolve(request);
+
+        return resolved;
+    }
+
+    private TResponse Deny(AppError error) {
+        // Denials are a security-relevant signal: tag the handler span and count by outcome so 401/403 rates are
+        // observable per handler without logging caller identity. The outcome follows the denial's kind — a global rule
+        // may answer NotFound — and ErrorKind is a closed enum, so cardinality stays bounded.
+        var outcome = HandlerTelemetry.AuthorizationOutcome(error.Kind);
+        Activity.Current?.SetTag("elarion.authorization.outcome", outcome);
+        HandlerTelemetry.RecordAuthorizationDenied(metadata.HandlerType.Name, outcome);
+        return TResponse.Failure(error);
     }
 }

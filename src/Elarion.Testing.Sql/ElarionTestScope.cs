@@ -74,8 +74,9 @@ public sealed class ElarionTestScope : IAsyncDisposable {
     /// Sends <paramref name="request"/> to its handler in this scope as the application does, inside an
     /// <see cref="Elarion.Pipeline.ApplicationCall"/>: the way to test a handler that is no operation (a step a job
     /// sends, a job's handler, an event consumer), which <see cref="SendAsync{TRequest,TResponse}(TRequest,CancellationToken)"/>
-    /// sends as a caller and its guard therefore refuses (ADR-0245). An operation sent this way skips what it says about
-    /// its callers, as when another handler sends it in process.
+    /// sends as a caller and its guard therefore refuses (ADR-0245). A handler sent this way is not asked who may call it,
+    /// as when another handler sends it in process: no operation permission, no declared caller requirement, no global
+    /// rule and no permission ceiling. Its <c>[RequireResource]</c> is checked against the scope's user.
     /// </summary>
     /// <typeparam name="TRequest">The request type.</typeparam>
     /// <typeparam name="TResponse">The success value type.</typeparam>

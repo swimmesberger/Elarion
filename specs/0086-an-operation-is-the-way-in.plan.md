@@ -81,10 +81,26 @@ exist only there. Type names in this plan are today's unless a slice says otherw
     already; a requirement or a route inherited by a handler that is no operation is `ELAUTH019`. `[Operation]` on an
     event consumer builds and makes it an operation with its permission; nothing refuses it yet. `[Job]` beside
     `[Operation]` stays refused in this slice, as `ELJOB005` with the message that a caller would reach the job; slice 5
-    decides whether it becomes allowed. `ELMCP003` also reports `[McpTool]` on an operation that MCP cannot carry (a
+    allows it (choice 12). `ELMCP003` also reports `[McpTool]` on an operation that MCP cannot carry (a
     streamed file, a stream). Two host endpoints that resolved a handler by type, the WebPush endpoints and the DAV
     sources, leave the application call like a transport (they serve a caller over HTTP), so their handlers must be
     operations: a CalDAV or CardDAV source handler is `[Operation(Transports = OperationTransports.None)]`.
+12. **As built in slice 5.** The decorators branch on `ApplicationCall.IsActive` themselves: outside an application
+    call they resolve and pass every requirement as before; inside one they pass
+    `HandlerAuthorizationRequirements.InProcess` (the resolved `[RequireResource]` ids, nothing else, `InProcess = true`)
+    when the handler has resource bindings, and go straight to the inner handler without one; the stream decorator does
+    the same and starts its stream through `ApplicationCallStream` on both paths. Two readers of the mark that choice 5
+    did not name changed with it. `HandlerAuthorizationRequirements.Resolve` no longer reads it: only the decorators'
+    caller path and the operation gate call it, and the gate always runs as a caller (`OperationGates` leaves the
+    application call), so the operation permission is always part of what it resolves. `ClaimsAuthorizer` skips the
+    global rules and the ceiling by `requirements.InProcess`, not by `ApplicationCall.IsActive`: requirements without the
+    mark are a caller's wherever they are evaluated (a client-event subscription is one), and the decision is a function
+    of what the authorizer is given. `ELJOB005` keeps `[Idempotent]` and reports `[RequireResource]`, carried or
+    inherited, also on a job that is an operation; a requirement of who may call on a job's handler without
+    `[Operation]` is `ELAUTH019` like on any handler that is no operation, so `CallerStatement` lost its
+    `skipRequirements` switch and `OperationDefaults.IsJob` went with it. None of the framework's own code registers an
+    `IGlobalAuthorizationRule` or an `IAuthorizationPolicy`, so no built-in rule lost a protection on in-process calls;
+    the ceiling still cuts `IPermissionChecker` in handler code, through `CeilingPermissionChecker`.
 
 ## Slices
 
@@ -146,6 +162,12 @@ Each is one pull request and green on its own.
 - Whether `HandlerClientMetadata`, `StreamHandlerInvoker`, `StreamHandlerInvocation` and `StreamHandlerMetadata` are
   about the operation or the handler, and so whether the rule of FR-036 renames them.
 - Whether `[Operation]` on an event consumer should build. In slice 4 it builds (choice 11).
+- Whether `[RequireResource]` on a handler that only work without a user runs (an event consumer, a workflow step, a
+  handler a node timer or a durable object sends) deserves a diagnostic like `ELJOB005`. Slice 5 adds none: a consumer
+  could be caught by its request type, the others are ordinary handlers the generator cannot tell apart from one an
+  admitted operation sends. They answer `unauthorized` at run time, as before this change.
+- `[AllowAnonymous]` beside `[RequireResource]` on an operation attaches no authorization decorator, so the record rule is
+  never evaluated, as before this change. FR-023 and FR-026 disagree on that combination; nothing reports it.
 - The cost of the guard on a handler that is sent at a high rate. Choice 7 was reasoned (a read on the request path),
   not measured.
 - Settled in slice 4: the registration read `[Operation]` on the class itself, so the attribute now sets

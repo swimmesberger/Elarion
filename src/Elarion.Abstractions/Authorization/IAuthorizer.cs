@@ -11,6 +11,12 @@ public interface IAuthorizer {
     /// first failed requirement — <see cref="AppError.Unauthorized(string, string, object)"/> when the principal is
     /// unauthenticated, <see cref="AppError.Forbidden(string, string, object)"/> when authenticated but lacking a requirement.
     /// </summary>
+    /// <remarks>
+    /// For a call the application makes in process the pipeline passes the handler's record rules only, marked
+    /// <see cref="AuthorizationRequirements.InProcess"/>: evaluate them against the user of the scope (a scope without an
+    /// authenticated user answers <see cref="AppError.Unauthorized(string, string, object)"/>), and run no global rule
+    /// and no permission ceiling for them. A handler without a record rule is not passed to the authorizer at all then.
+    /// </remarks>
     /// <param name="requirements">The requirements to satisfy.</param>
     /// <param name="resource">The handler request, supplied to named policies as the resource.</param>
     /// <param name="ct">A cancellation token.</param>

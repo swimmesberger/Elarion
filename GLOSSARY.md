@@ -392,7 +392,8 @@ _Avoid_: role mapping, permission seed (seeding writes claims to a store)
 **Permission ceiling**:
 The permissions and permission sets a principal names in `elarion:permission-ceiling` claims, beyond which it holds
 nothing: a caller with a ceiling holds a permission only when its user holds it and the ceiling names it, and passes
-only operations that require a permission. An API token sets one (ADR-0237).
+only operations that require a permission. It cuts a caller only, never a handler the application sends in process.
+An API token sets one (ADR-0237, ADR-0245).
 _Avoid_: scope (the app password's), token permissions, permission filter, restriction
 
 **Permission set**:
@@ -431,8 +432,9 @@ _Avoid_: permission snapshot, role export
 **Application call**:
 Code that runs on behalf of the application rather than of a caller (`ApplicationCall`): an operation the
 authorization check admitted (a stream operation at every step), an anonymous operation, an event's delivery, a job, a
-schedule. A handler it sends in process is checked against what it declares only, never against its operation
-permission; a handler that is no operation runs only inside one and is refused outside it (ADR-0245).
+schedule. A handler it sends in process is not asked who may call it (its operation permission, what it declares
+about its callers, the global rules, the permission ceiling); only its `[RequireResource]` is checked, against the
+scope's user. A handler that is no operation runs only inside one and is refused outside it (ADR-0245).
 
 **Resource (invalidation)**:
 What an operation reads (a query, `[Reads]`) or writes (a command, `[Writes]`), as a plain lower-case string; by default

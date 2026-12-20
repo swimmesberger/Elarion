@@ -415,9 +415,9 @@ public sealed class AuthorizationDecoratorTests {
     }
 
     [Fact]
-    public async Task OperationPermission_IsSkippedForAnApplicationCall_ButADeclaredRequirementIsNot() {
+    public async Task OperationPermission_AndADeclaredRequirement_AreSkippedForAnApplicationCall() {
         // Inside an admitted operation, an event consumer or a job, the application acts: a handler it calls in
-        // process is not re-checked against the caller's permissions — but what a handler declares still holds.
+        // process is not asked who may call it, neither its operation permission nor what it declares (ADR-0245).
         var anonymous = new FakeCurrentUser();
         using (ApplicationCall.Begin()) {
             var implicitOnly = await Decorate(typeof(NoAttributesHandler), anonymous, "guarded.run")
@@ -426,7 +426,7 @@ public sealed class AuthorizationDecoratorTests {
 
             var declared = await Decorate(typeof(RequirePermissionHandler), anonymous)
                 .HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
-            declared.Error.Kind.Should().Be(ErrorKind.Unauthorized);
+            declared.IsSuccess.Should().BeTrue();
         }
 
         ApplicationCall.IsActive.Should().BeFalse();

@@ -481,6 +481,12 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   session snapshot — there is no `[ClientFeatures]`. ASP.NET `[Authorize]`/policies are host-level extras (middleware or
   `ConfigureEndpointGroup`), never the business gate. A cross-cutting rule that keys off a handler marker is an
   `IGlobalAuthorizationRule` reading `context.GetHandlerAttribute<T>()`, not an app decorator.
+- **Who may call is checked at the entry only** (ADR-0245). The operation permission, every `[Require*]` but
+  `[RequireResource]`, the global rules and an API token's permission ceiling are evaluated when a caller reaches the
+  operation, never when the application sends a handler in process (from an admitted operation, a job, a consumer, a
+  workflow, a timer). So a `[RequireRole]` on an inner handler does not stop the callers of an outer operation: put it on
+  the operation they reach, or check `IPermissionChecker` in the handler. `[RequireResource]` holds on every call, against
+  the scope's user; work without a user (jobs, consumers, schedules, workflows) is refused by it.
 - **The pipeline is fixed; decorators pick a slot.** The framework's stages (authorization, validation,
   idempotency, the transaction stage, …) need no declaration — there is no `[DecoratorList]`, no pipeline attribute and
   no `[assembly: DefaultPipeline]`, and you never list `TransactionDecorator`. An application decorator is an open
@@ -672,9 +678,10 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   on `IAfterCommit` and never write a queue table or a background service for it. `[JobKey("stack",
   nameof(Command.StackId))]` runs one job per key at a time; `WhenWaiting.Keep`/`Replace`/`Merge` leave one waiting
   job per key. A transactional job's database work takes effect once; a `[NoTransaction]` job runs at least once, so
-  pass `IJobContext.JobId` to the other system as the idempotency key. A job has no user and is no operation: no `[RequirePermission]`, no
-  `[Idempotent]`, no `[Operation]` on its handler (`ELJOB005`); a user who should start the work gets an operation that
-  enqueues the job. Send a job's handler in a test with `scope.SendAsApplicationAsync`. One piece of work with one handler → job; a fact several modules react
+  pass `IJobContext.JobId` to the other system as the idempotency key. A job has no user: no `[RequireResource]`, no
+  `[Idempotent]` on its handler (`ELJOB005`). Without `[Operation]` its handler is no way in, and a `[Require*]` on it is
+  `ELAUTH019`; a user who should start the work gets an operation that enqueues the job, or `[Operation]` beside `[Job]`
+  lets callers run it now (checked as at any operation) while the worker runs it later (not asked who may call). Send a job's handler in a test with `scope.SendAsApplicationAsync`. One piece of work with one handler → job; a fact several modules react
   to → integration event. In tests: `host.Jobs.EnqueuedAsync<TCommand>()` and
   `host.Jobs.RunDueAsync()`, with `Elarion:Jobs:RunWorker` off.
 - **Work on a clock is a schedule or a node timer, never `[ScheduledJob]`** (removed; a use fails the build). Work

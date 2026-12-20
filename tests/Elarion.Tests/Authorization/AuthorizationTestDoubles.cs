@@ -90,6 +90,9 @@ internal sealed class RequireRoleHandler;
 [RequirePermission("b", "read")]
 internal sealed class RequireBothPermissionsHandler;
 
+[RequireAuthenticated]
+internal sealed class RequireAuthenticatedHandler;
+
 [RequireClaim("scope", "read", "write")]
 internal sealed class RequireClaimOrHandler;
 

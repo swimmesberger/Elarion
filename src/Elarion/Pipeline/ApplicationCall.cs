@@ -4,9 +4,11 @@ namespace Elarion.Pipeline;
 
 /// <summary>
 /// Marks the code that runs on behalf of the application rather than of a caller: the handler an authorized call
-/// entered, an event consumer, a job, a node timer. A handler that this code calls in process carries no implicit
-/// requirement (ADR-0141): the call that entered the application was authorized, and what the application does
-/// in consequence is its own decision. A requirement the called handler declares is still checked.
+/// entered, an event consumer, a job, a node timer. A handler that this code sends in process is not asked who may
+/// call it (ADR-0245): not its operation permission, not what it declares about its callers, no global rule and not the
+/// permission ceiling. The call that entered the application was authorized, and what the application does in
+/// consequence is its own decision. Only <c>[RequireResource]</c>, which says which record, is still checked, against
+/// the user of the scope; a scope without one is refused as unauthorized.
 /// </summary>
 /// <remarks>
 /// <para>

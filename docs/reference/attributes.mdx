@@ -416,10 +416,13 @@ work or an integration event.
 
 - **Package:** `Elarion.Abstractions` (Jobs) · **Applies to:** class (single, not inherited)
 - **Triggers:** makes the command of this handler a durable job: `IJobs.EnqueueAsync` stores the command in the
-  caller's unit of work, and a worker of any node runs it later through the handler's whole pipeline. The handler is
-  no operation ([no way in](/docs/concepts/authorization#handlers-that-are-no-operation)): `[Operation]` on it is
-  `ELJOB005`, a route or `[AllowAnonymous]` is `ELAUTH019`. Running the job needs the package `Elarion.Jobs` and a SQL
-  database in the host.
+  caller's unit of work, and a worker of any node runs it later through the handler's whole pipeline, inside an
+  application call, where who may call is not asked. Without `[Operation]` the handler is no operation
+  ([no way in](/docs/concepts/authorization#handlers-that-are-no-operation)), and a route, a requirement of who may
+  call or `[AllowAnonymous]` on it is `ELAUTH019`. Beside `[Operation]` it is an operation as well: its callers are
+  checked as at any operation, and the worker's run is not
+  ([a job that is also an operation](/docs/capabilities/jobs#a-job-that-is-also-an-operation)). Running the job needs
+  the package `Elarion.Jobs` and a SQL database in the host.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -436,7 +439,8 @@ work or an integration event.
 **`OnInterrupted`:** `Retry` (the job waits again, and ends as interrupted after its process died three times), `Fail`
 (the job ends as interrupted and runs again only through `IJobs.RetryAsync`).
 
-- Not together with `[Idempotent]` or an authorization requirement (`ELJOB005`). Diagnostics: `ELJOB001` to `ELJOB007`.
+- Not together with `[Idempotent]` or `[RequireResource]` (`ELJOB005`): a job's run has no caller and no user.
+  Diagnostics: `ELJOB001` to `ELJOB007`.
 
 See [Durable jobs](/docs/capabilities/jobs).
 
@@ -928,7 +932,7 @@ No parameters.
 
 ## Authorization
 
-Operation requirements are class attributes the handler-registration generator reads to auto-attach the `AuthorizationDecorator` (the outermost functional gate, just inside the observability decorator's handler span). Different attribute *kinds* AND together; multiple of one kind AND; OR lives inside a single `[RequireClaim]`. All are transport-neutral (identical on the operation wire, MCP, and HTTP) and evaluate against `ICurrentUser` — an unauthenticated caller yields `AppError.Unauthorized` (401), authenticated-but-denied yields `AppError.Forbidden` (403). The gated handler's response must be able to represent failure (`Result<T>`/`Result`) or `ELAUTH001` is reported. On a handler without `[Operation]` every one of them but `[RequireResource]` is `ELAUTH019`, carried or inherited.
+Operation requirements are class attributes the handler-registration generator reads to auto-attach the `AuthorizationDecorator` (the outermost functional gate, just inside the observability decorator's handler span). Different attribute *kinds* AND together; multiple of one kind AND; OR lives inside a single `[RequireClaim]`. All are transport-neutral (identical on the operation wire, MCP, and HTTP) and evaluate against `ICurrentUser` — an unauthenticated caller yields `AppError.Unauthorized` (401), authenticated-but-denied yields `AppError.Forbidden` (403). The gated handler's response must be able to represent failure (`Result<T>`/`Result`) or `ELAUTH001` is reported. On a handler without `[Operation]` every one of them but `[RequireResource]` is `ELAUTH019`, carried or inherited. Every one but `[RequireResource]` says who may call, and is evaluated when a caller reaches the operation, never when the application sends the handler in process ([application calls](/docs/concepts/authorization#on-whose-behalf-the-application-acts)); `[RequireResource]` holds on every call.
 
 ### `[RequirePermission]`
 
@@ -1054,6 +1058,10 @@ Operation requirements are class attributes the handler-registration generator r
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (`AllowMultiple`, inherited)
 - **Triggers:** the per-resource point check (the BOLA-class "may I touch *this* one?" gate). The decorator reads the resource id from the request by a **compile-checked path** (no reflection) and calls the `IResourceAuthorizer` seam. A resource type with a registered filter check (`AddElarionResourceFilterCheck`) is checked through its `IQueryAuthorizer<T>` — the same rule as the list filter, for the declared `Operation`; every other type is authorized from the grants table, and the check **fails closed** when no backend is registered. An unresolvable `Id` path is `ELAUTH002`.
+- **Every call:** on an operation and on a handler that is no operation alike, and inside an application call too, where
+  it is the only requirement evaluated, against the user of the scope; a scope without an authenticated user answers
+  `unauthorized` ([a record rule holds on every call](/docs/concepts/authorization#a-record-rule-holds-on-every-call)).
+  On a `[Job]`'s handler it is `ELJOB005`, because a job's run has no user.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |

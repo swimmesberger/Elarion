@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using AwesomeAssertions;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
@@ -28,6 +29,7 @@ public sealed class JobDescriptorEndToEndTests {
         using System.Threading;
         using System.Threading.Tasks;
         using Elarion.Abstractions;
+        using Elarion.Abstractions.Authorization;
         using Elarion.Abstractions.Jobs;
         using Elarion.Abstractions.Modules;
         using Elarion.Abstractions.Pipeline;
@@ -65,6 +67,19 @@ public sealed class JobDescriptorEndToEndTests {
             public sealed class CleanupHandler : IHandler<Cleanup> {
                 public ValueTask<Result> HandleAsync(Cleanup request, CancellationToken ct) => ValueTask.FromResult(Result.Success());
             }
+
+            public sealed record SendNotice(string Text) : ICommand;
+
+            // An operation and a job: an admin may send the notice now, and the worker sends it later.
+            [Job("notices.send"), NoTransaction, Operation("notices.send"), RequireRole("Admin")]
+            public sealed class SendNoticeHandler : IHandler<SendNotice, Result<string>> {
+                public static string? LastText;
+
+                public ValueTask<Result<string>> HandleAsync(SendNotice request, CancellationToken ct) {
+                    LastText = request.Text;
+                    return ValueTask.FromResult(Result<string>.Success("sent"));
+                }
+            }
         }
         """;
 
@@ -85,7 +100,7 @@ public sealed class JobDescriptorEndToEndTests {
 
         var jobs = provider.GetServices<JobDescriptor>().OrderBy(static job => job.Name).ToList();
 
-        jobs.Select(static job => job.Name).Should().Equal("invoices.sendReminder", "maintenance.cleanup");
+        jobs.Select(static job => job.Name).Should().Equal("invoices.sendReminder", "maintenance.cleanup", "notices.send");
         var reminder = jobs[0];
         reminder.Aliases.Should().Equal("invoices.remind");
         reminder.Module.Should().Be("App");
@@ -185,6 +200,48 @@ public sealed class JobDescriptorEndToEndTests {
         }
     }
 
+    [Theory]
+    [InlineData(null, ErrorKind.Unauthorized)]
+    [InlineData("Clerk", ErrorKind.Forbidden)]
+    [InlineData("Admin", null)]
+    public async Task Spec0086_FR032_AJobThatIsAnOperation_ChecksItsCaller_AsAnyOperation(string? role, ErrorKind? refusal) {
+        ICurrentUser user = role is null ? new NoUser() : new SignedIn(role);
+        var (assembly, provider) = Compose(user);
+        await using var _ = provider;
+        var commandType = assembly.GetType("Sample.App.SendNotice")!;
+        var text = "caller " + role;
+
+        using var scope = provider.CreateScope();
+        var handler = scope.ServiceProvider.GetRequiredService(
+            typeof(IHandler<,>).MakeGenericType(commandType, typeof(Result<string>)));
+        var answer = await (ValueTask<Result<string>>)handler.GetType().GetMethod("HandleAsync")!
+            .Invoke(handler, [Activator.CreateInstance(commandType, text)!, Ct])!;
+
+        if (refusal is null) {
+            answer.Value.Should().Be("sent");
+            Notice(assembly).Should().Be(text);
+        }
+        else {
+            answer.Error.Kind.Should().Be(refusal.Value);
+            Notice(assembly).Should().NotBe(text);
+        }
+    }
+
+    [Fact]
+    public async Task Spec0086_FR032_AJobThatIsAnOperation_IsRunByTheWorker_WithoutAskingWhoMayCall() {
+        var (assembly, provider) = Compose();
+        await using var _ = provider;
+        var commandType = assembly.GetType("Sample.App.SendNotice")!;
+        var notice = provider.GetRequiredService<JobCatalog>().For(commandType);
+        var command = Activator.CreateInstance(commandType, "from the worker")!;
+
+        using var scope = provider.CreateScope();
+        scope.ServiceProvider.GetRequiredService<JobRun>().Begin(command, Guid.CreateVersion7(), 1, new FakeCompletion());
+
+        (await notice.DispatchAsync(scope.ServiceProvider, command, Ct)).Should().BeNull("the role concerns callers");
+        Notice(assembly).Should().Be("from the worker");
+    }
+
     [Fact]
     public async Task Spec0068_FR022_ANoTransactionJob_RunsWithoutTheCompletionStage() {
         var (assembly, provider) = Compose();
@@ -224,14 +281,18 @@ public sealed class JobDescriptorEndToEndTests {
         return assembly.GetType("Sample.App.SendReminderHandler")!.GetField(field)!.GetValue(null);
     }
 
-    private static (Assembly Assembly, ServiceProvider Provider) Compose() {
+    private static object? Notice(Assembly assembly) {
+        return assembly.GetType("Sample.App.SendNoticeHandler")!.GetField("LastText")!.GetValue(null);
+    }
+
+    private static (Assembly Assembly, ServiceProvider Provider) Compose(ICurrentUser? user = null) {
         var assembly = CompileAndLoad();
         var services = new ServiceCollection();
         services.AddSingleton<IUnitOfWork>(new OneUnitOfWork());
         services.AddElarionJobContext();
         services.AddLogging();
         services.AddElarionAuthorization();
-        services.AddSingleton<Elarion.Abstractions.Identity.ICurrentUser>(new NoUser());
+        services.AddSingleton(user ?? new NoUser());
         assembly.GetType("Sample.App.AppModuleElarionModuleServices")!
             .GetMethod("ConfigureDefaultServices", BindingFlags.Public | BindingFlags.Static)!
             .Invoke(null, [services]);
@@ -264,12 +325,20 @@ public sealed class JobDescriptorEndToEndTests {
     }
 
     // A worker's scope has no user.
-    private sealed class NoUser : Elarion.Abstractions.Identity.ICurrentUser {
+    private sealed class NoUser : ICurrentUser {
         public string UserId => "";
         public string? Email => null;
         public IReadOnlyList<string> Roles => [];
         public bool IsAuthenticated => false;
         public bool IsInRole(string role) => false;
+    }
+
+    private sealed class SignedIn(string role) : ICurrentUser {
+        public string UserId => "user-1";
+        public string? Email => null;
+        public IReadOnlyList<string> Roles => [role];
+        public bool IsAuthenticated => true;
+        public bool IsInRole(string candidate) => candidate == role;
     }
 
     private sealed class FakeCompletion : IJobCompletion {

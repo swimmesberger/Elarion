@@ -182,16 +182,40 @@ that grants more still grants nothing the ceiling does not name.
 
 A caller with a ceiling also passes only an operation that requires a permission. An operation guarded only by
 `[RequireAuthenticated]`, a role, a claim, a policy or a resource answers it `403`, because none of these can be cut to
-the ceiling. `[AllowAnonymous]` operations stay open, and a call the application makes on its own is checked as
-always.
+the ceiling. `[AllowAnonymous]` operations stay open. The ceiling cuts a caller, so a handler the application sends in
+process is not cut by it ([application calls](#on-whose-behalf-the-application-acts)).
 
 ## On whose behalf the application acts
 
-The default guards the call that **enters** the application. Once a caller is admitted, the operation runs as an
-**application call**, a stream operation at every step, an `[AllowAnonymous]` one included: a handler it calls in
-process (through `IHandlerSender`, a module contract or an injected handler) runs, and an operation it calls is checked
-only against what that operation **declares**. The application, not the caller, decided to make
-the nested call, so the caller does not also need the nested operation's permission.
+Who may call is checked where a caller **enters** the application, and only there. Once a caller is admitted, the
+operation runs as an **application call**, a stream operation at every step, an `[AllowAnonymous]` one included: a
+handler it sends in process (through `IHandlerSender`, a module contract or an injected handler) runs, and an operation
+it sends is not asked who may call it. The application, not the caller, decided to make the nested call.
+
+| | A caller reaches it | The application sends it, inside an application call |
+|---|---|---|
+| Operation | who may call (the operation permission or what it declares), the global rules, the ceiling; then its record rules | its record rules |
+| Handler that is no operation | refused | its record rules |
+
+So inside an application call the pipeline evaluates none of the operation permission, `[RequirePermission]`,
+`[RequirePermissionFor]`, `[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]`, `[RequireAuthenticated]`, the
+[global rules](#global-rules--one-condition-across-every-handler) and the [permission ceiling](#permission-ceiling).
+A requirement on an inner handler therefore does not protect it from the callers of an outer operation: put the
+requirement on the operation the caller reaches, or check in the handler with `ICurrentUser` or
+[`IPermissionChecker`](#checking-a-permission-in-code).
+
+### A record rule holds on every call
+
+`[RequireResource]` says which record, not who: it is the [list filter](/docs/concepts/resource-authorization) asked
+about one record, and that filter holds wherever the record is read. It is evaluated on **every** call of a handler
+that declares it, operation or not, inside an application call too, against the user of the scope, with the answer it
+gives a caller (`forbidden`, or `not_found` with `DenyAs = ResourceDenial.NotFound`). An operation that sends such a
+handler for each id its caller named is refused for a record the caller may not touch.
+
+Inside an application call, a scope **without an authenticated user** answers `unauthorized`, because the filter would
+match nothing for it. Event delivery, jobs, schedules, node timers, workflows and durable objects have no user, so a
+handler they run that declares `[RequireResource]` is refused; the build reports the job's case (`ELJOB005`). Check the
+record in the operation that starts the work, or in the handler.
 
 Some code serves no caller at all and runs as an application call from the start:
 
@@ -254,10 +278,10 @@ starts. The guard needs no authorizer, no user and no setting, so it holds in a 
 A statement about callers on such a handler would be a way in without a permission, so the build refuses it,
 carried or inherited (`ELAUTH019`): `[HttpEndpoint]`, `[McpTool]`, `[RequirePermission]`, `[RequirePermissionFor]`,
 `[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]`, `[RequireAuthenticated]` and `[AllowAnonymous]`.
-`[RequireResource]` says which record, not who, and still applies inside the application call. A `[Job]` that is also an
-`[Operation]` is `ELJOB005`. A user who should start the work gets an operation of their own that enqueues the job or
-sends the command. Why: [ADR-0243](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0243-a-job-handler-is-application-only.md)
-and [ADR-0245](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0245-a-handler-is-code-an-operation-is-the-way-in.md).
+`[RequireResource]` says which record, not who, and [holds on every call](#a-record-rule-holds-on-every-call). A job's
+handler that callers may also reach is an operation as well: `[Job]` beside `[Operation]` builds, a caller is checked as
+at any operation, and the worker's run is not asked who may call. Why:
+[ADR-0245](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0245-a-handler-is-code-an-operation-is-the-way-in.md).
 
 ## The authorizer seam
 
@@ -277,6 +301,12 @@ public interface IAuthorizer {
 
 The `resource` is the **handler request** — a typed domain object, which is what named policies authorize
 against (no digging route values out of an `HttpContext`).
+
+For a handler the application sends in process, the decorator passes the handler's record rules only, in
+`Resources`, and sets `AuthorizationRequirements.InProcess`: evaluate them against the user of the scope (no
+authenticated user answers `Unauthorized`), and run no global rule and no permission ceiling. An authorizer that ignores
+the mark evaluates what it is given, which is only the record rules. A handler without a record rule is not passed to
+the authorizer at all inside an application call.
 
 ### Named policies
 
@@ -309,8 +339,8 @@ services.AddElarionAuthorizationPolicy("AtLeast21", (ctx, ct) => ...); // inline
 
 A named policy answers "does *this* handler's declared requirement hold". Some conditions are not per-handler at
 all: a suspended tenant, a lapsed subscription, a read-only maintenance window. Register an
-`IGlobalAuthorizationRule` and it runs for **every** authorized invocation — after the authenticated gate, before
-the declared permission/role/claim/policy/resource checks:
+`IGlobalAuthorizationRule` and it runs for **every** caller who reaches an authorized operation — after the
+authenticated gate, before the declared permission/role/claim/policy/resource checks:
 
 ```csharp
 public sealed class ActiveSubscriptionRule(ITenantContext tenant, ITenantDirectory directory) : IGlobalAuthorizationRule {
@@ -355,9 +385,11 @@ Named policies receive the same `HandlerType`.
 
 <Callout type="warn">
 A rule runs for every call that **enters** the application through an operation that is authorized: every operation
-except `[AllowAnonymous]` ones. It does not run again for an in-process call of an operation that declares nothing
-([application calls](#on-whose-behalf-the-application-acts)), nor for a handler that is no operation: the call that
-entered already passed the rules.
+except `[AllowAnonymous]` ones. It never runs for a handler the application sends in process
+([application calls](#on-whose-behalf-the-application-acts)), whatever that handler declares: the call that entered
+already passed the rules, and work the application starts itself (an event consumer, a job, a schedule, a timer, a
+workflow step) has no caller. A condition that must also hold for that work belongs in the handler or in the code
+that starts it.
 
 Rules always run **behind the authentication gate**: a handler that declares any requirement rejects an
 unauthenticated caller with `Unauthorized` before rules are reached, so a rule never has to defend against a

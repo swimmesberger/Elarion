@@ -16,7 +16,6 @@ internal static class OperationDefaults {
     /// <summary>The metadata name of <c>[Operation]</c>, the one declaration that lets a caller reach a handler.</summary>
     public const string OperationAttribute = RpcMethodEmission.OperationAttributeMetadataName;
 
-    private const string JobAttribute = "Elarion.Abstractions.Jobs.JobAttribute";
     private const string QueryMarker = "Elarion.Abstractions.IQuery";
     private const string DomainEventMarker = "Elarion.Abstractions.Messaging.IDomainEvent";
     private const string IntegrationEventMarker = "Elarion.Abstractions.Messaging.IIntegrationEvent";
@@ -122,10 +121,9 @@ internal static class OperationDefaults {
 
     /// <summary>
     /// The first attribute of <see cref="CallerStatementAttributes"/> the handler carries or inherits, as
-    /// <c>[Name]</c>, or <see langword="null"/>. <paramref name="skipRequirements"/> leaves out the requirements of who
-    /// may call, which a job's handler reports as <c>ELJOB005</c>.
+    /// <c>[Name]</c>, or <see langword="null"/>.
     /// </summary>
-    public static string? CallerStatement(INamedTypeSymbol type, bool skipRequirements = false) {
+    public static string? CallerStatement(INamedTypeSymbol type) {
         for (var current = type; current is not null; current = current.BaseType)
             foreach (var attribute in current.GetAttributes()) {
                 if (attribute.AttributeClass is not { } attributeClass)
@@ -134,8 +132,6 @@ internal static class OperationDefaults {
                 var name = attributeClass.ToDisplayString();
                 if (Array.IndexOf(CallerStatementAttributes, name) < 0)
                     continue;
-                if (skipRequirements && CallerRequirementAttributes.Contains(name))
-                    continue;
 
                 return "[" + (attributeClass.Name.EndsWith("Attribute", StringComparison.Ordinal)
                     ? attributeClass.Name.Substring(0, attributeClass.Name.Length - "Attribute".Length)
@@ -143,15 +139,6 @@ internal static class OperationDefaults {
             }
 
         return null;
-    }
-
-    /// <summary>Whether the handler itself carries <c>[Job]</c> (the attribute is not inherited).</summary>
-    public static bool IsJob(INamedTypeSymbol type) {
-        foreach (var attribute in type.GetAttributes())
-            if (attribute.AttributeClass?.ToDisplayString() == JobAttribute)
-                return true;
-
-        return false;
     }
 
     /// <summary>Whether the handler or a base type declares who may call it (see <see cref="CallerRequirementAttributes"/>).</summary>

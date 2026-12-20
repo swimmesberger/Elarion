@@ -16,8 +16,8 @@ public sealed partial class HandlerRegistrationGenerator {
         true);
 
     /// <summary>
-    /// Reports <c>ELAUTH019</c> for a handler that is no operation and carries or inherits a statement about its callers.
-    /// A requirement on a job's handler is <c>ELJOB005</c>'s, so it is not reported twice.
+    /// Reports <c>ELAUTH019</c> for a handler that is no operation and carries or inherits a statement about its callers,
+    /// a job's handler included: a job's handler that callers may reach is an operation as well (ADR-0245, point 9).
     /// </summary>
     internal static void CheckCallerStatements(
         INamedTypeSymbol classSymbol,
@@ -27,8 +27,7 @@ public sealed partial class HandlerRegistrationGenerator {
         if (OperationDefaults.IsOperation(classSymbol))
             return;
 
-        if (OperationDefaults.CallerStatement(classSymbol, skipRequirements: OperationDefaults.IsJob(classSymbol)) is
-            { } statement)
+        if (OperationDefaults.CallerStatement(classSymbol) is { } statement)
             report(DiagnosticInfo.Create(CallerStatementWithoutOperationDescriptor, location, handlerFqn, statement));
     }
 }

@@ -1534,17 +1534,36 @@ minor releases may include breaking changes.
   without `[Operation]` that carries or inherits `[HttpEndpoint]`, `[McpTool]`, `[RequirePermission]`,
   `[RequirePermissionFor]`, `[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]`, `[RequireAuthenticated]` or
   `[AllowAnonymous]`; `[RequireResource]` stays allowed. `ELRPC002` (an operation that does not answer a `Result`) is
-  an error, `ELJOB005` also refuses `[Operation]` on a `[Job]`'s handler, `ELMCP003` also reports `[McpTool]` on an
+  an error, `ELMCP003` also reports `[McpTool]` on an
   operation that answers a streamed file or is a stream, and `[Operation]` is no longer inherited by a derived class.
   `ElarionTestScope.SendAsApplicationAsync` sends a handler as the application in a test. The `[ApplicationOnly]`
   attribute, the `ApplicationOnlyDecorator` and the diagnostics `ELAUTH017` and `ELAUTH018` that this release had
   added are gone again. What users must do: put `[Operation]` beside every `[HttpEndpoint]`
   (`[Operation(Transports = OperationTransports.None)]` keeps it off the operation wire) and on every stream handler a
-  caller reaches; delete `[ApplicationOnly]`; remove `[Operation]`, `[HttpEndpoint]`, `[AllowAnonymous]` or a
-  requirement from a `[Job]`'s handler and an event consumer and give callers an operation that enqueues the job; where
+  caller reaches; delete `[ApplicationOnly]`; remove `[HttpEndpoint]`, `[AllowAnonymous]` or a requirement from a
+  `[Job]`'s handler that is no operation and from an event consumer, and give callers an operation that enqueues the job
+  or make the job's handler an operation as well (see the next entry); where
   the host sends a handler that is no operation itself, begin an application call (`ApplicationCall.Begin()`) or make
   it an operation; a CalDAV or CardDAV source handler needs `[Operation(Transports = OperationTransports.None)]`; in
   tests, run a job with `host.Jobs.RunDueAsync()` or send it with `scope.SendAsApplicationAsync`.
+- **Who may call is checked at the entry only** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, ADR-0245,
+  spec 0086) **[BREAKING]**, a change the build does not report. When the application sends a handler in process,
+  inside an application call (from an admitted operation, a job, a schedule, an event consumer, a workflow step, a node
+  timer, a durable object), the pipeline no longer evaluates what the handler says about its callers: not the
+  operation permission, `[RequirePermission]`, `[RequirePermissionFor]`, `[RequireRole]`, `[RequireClaim]`,
+  `[RequirePolicy]` or `[RequireAuthenticated]`, not the global rules (`IGlobalAuthorizationRule`) and not the
+  permission ceiling. A caller who reaches the operation is checked exactly as before. Only `[RequireResource]` holds on
+  every call, operation or not, against the user of the scope, and answers `unauthorized` in a scope without one. An
+  `IAuthorizer` is then given the record rules alone, marked with the new `AuthorizationRequirements.InProcess`; the
+  default authorizer runs no global rule and no ceiling for them, and decides the ceiling by that mark instead of by
+  `ApplicationCall.IsActive`. A handler without a record rule is not passed to the authorizer in process. `[Job]` beside
+  `[Operation]` now builds: its callers are checked as at any operation, and the worker's run is not. `ELJOB005` reports
+  `[Idempotent]` and `[RequireResource]` on a `[Job]`'s handler and nothing else; a requirement of who may call on a
+  job's handler without `[Operation]` is `ELAUTH019`. What users must do: an application that put a requirement on an
+  inner handler to stop the callers of an outer operation puts it on the operation they reach, or checks in the handler
+  with `ICurrentUser` or `IPermissionChecker`; a policy that decides by the record becomes a `[RequireResource]` rule or a
+  check in the handler; a global rule that must also hold for work the application starts by itself becomes a check in
+  that handler or in the code that starts the work.
 - **The events client reads its stream with `fetch`** (`@swimmesberger/elarion-client-generator`, `Elarion.AspNetCore`,
   ADR-0244) **[BREAKING]**, so it can send a bearer token: `createElarionEvents({ url, headers, credentials, fetch })`; `headers`
   as a function is read on every connect. It reconnects after a stream that ends, fails or is refused, with a backoff,

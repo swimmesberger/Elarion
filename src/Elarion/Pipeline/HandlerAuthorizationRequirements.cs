@@ -10,7 +10,8 @@ namespace Elarion.Pipeline;
 /// <c>[RequireClaim]</c>, <c>[RequirePolicy]</c>, <c>[RequireAuthenticated]</c>, <c>[AllowAnonymous]</c>) off its
 /// concrete type, once per type, and adds the operation's implicit requirement (ADR-0141). Shared by
 /// <see cref="AuthorizationDecorator{TRequest,TResponse}"/>, <see cref="StreamAuthorizationDecorator{TRequest,TItem}"/>
-/// and <see cref="AuthorizationGate"/> so all of them evaluate the same requirements.
+/// and <see cref="AuthorizationGate"/> so all of them evaluate the same requirements for a caller. A call the
+/// application makes in process is asked its record rules only (<see cref="InProcess"/>, ADR-0245).
 /// </summary>
 internal static class HandlerAuthorizationRequirements {
     // Parsed-from-attributes requirements are cached per concrete handler type, and so is the variant with the
@@ -18,9 +19,8 @@ internal static class HandlerAuthorizationRequirements {
     private static readonly ConditionalWeakTable<Type, RequirementsBox> Cache = new();
 
     /// <summary>
-    /// The requirements of the handler <paramref name="metadata"/> describes: what it declares, plus the implicit
-    /// requirement when <paramref name="operationPermission"/> is set and the code does not run on behalf of the
-    /// application (<see cref="ApplicationCall"/>).
+    /// The requirements a caller of the handler <paramref name="metadata"/> describes must meet: what it declares, plus
+    /// the implicit requirement when <paramref name="operationPermission"/> is set.
     /// </summary>
     public static AuthorizationRequirements Resolve(HandlerMetadata metadata, string? operationPermission) {
         return Resolve(metadata.HandlerType, operationPermission, out _);
@@ -44,13 +44,27 @@ internal static class HandlerAuthorizationRequirements {
             Parse(type), type.GetCustomAttributes<RequirePermissionForAttribute>(true).Count()));
         memberPermissionCount = box.MemberPermissionCount;
         var parsed = box.Value;
-        if (operationPermission is null || parsed.AllowAnonymous || ApplicationCall.IsActive)
+        if (operationPermission is null || parsed.AllowAnonymous)
             return parsed;
 
         // A box belongs to one handler type, and its registration passes one permission, so the first one is kept.
         return box.WithOperation ??= parsed with {
             RequireAuthenticated = true,
             Permissions = [..parsed.Permissions, operationPermission]
+        };
+    }
+
+    /// <summary>
+    /// The requirements of a call the application makes in process, inside an <see cref="ApplicationCall"/>: the
+    /// handler's record rules and nothing else, marked <see cref="AuthorizationRequirements.InProcess"/>. Who may call
+    /// was asked where the caller entered, or there is no caller (ADR-0245, points 4 and 5).
+    /// </summary>
+    /// <param name="handlerType">The concrete handler type, passed on as context.</param>
+    /// <param name="resources">The record rules, resolved from the request.</param>
+    public static AuthorizationRequirements InProcess(Type handlerType, IReadOnlyList<ResourceRequirement> resources) {
+        return new AuthorizationRequirements(false, false, [], [], [], [], resources) {
+            HandlerType = handlerType,
+            InProcess = true
         };
     }
 

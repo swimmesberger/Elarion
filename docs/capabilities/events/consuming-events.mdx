@@ -137,8 +137,9 @@ reported (`ELEVT005`/`ELEVT001`); an invalid signature is `ELEVT002`.
 The delivery runs a consumer of either form as an
 [application call](/docs/concepts/authorization#on-whose-behalf-the-application-acts): what a method-form consumer
 sends in process through `IHandlerSender` is the application's, like a handler consumer's, and an operation it sends
-is checked only against what it declares, not against its operation permission. A delivery has no user, so a
-requirement the sent operation declares still refuses it.
+is not asked who may call it. A delivery has no user, so only a handler with a
+[record rule](/docs/concepts/authorization#a-record-rule-holds-on-every-call) (`[RequireResource]`) refuses it, as
+`unauthorized`.
 
 A consumer is a handler, no operation: it takes no permission, and a requirement, a route or `[AllowAnonymous]` on it is
 the build error `ELAUTH019`. Only the delivery runs it. Resolved by its type outside a delivery, from an endpoint or a
