@@ -511,8 +511,7 @@ A node timer runs in every process; work of the application is a [`[Schedule]`](
 ### `[ScheduledJob]` (removed)
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** method
-- The attribute is obsolete and fails the build wherever it is used; the type stays for one release, so that the
-  error can name its replacements. The in-memory scheduler behind it is removed.
+- The attribute and the in-memory scheduler behind it are removed: a use no longer compiles.
 - Work the application does once, whatever the number of nodes, is a [`[Job]`](#job) with [`[Schedule]`](#schedule).
   Work each process does for itself is a [`[NodeTimer]`](#nodetimer). The changelog has the table of every former
   setting and what replaces it.

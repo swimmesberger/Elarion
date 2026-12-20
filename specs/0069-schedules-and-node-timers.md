@@ -157,8 +157,8 @@ public ValueTask RefreshAsync(CancellationToken ct) { … }
 - **FR-031**: Tests MUST be able to move the clock and start what became due, and a schedule MUST NOT start by itself
   in a test host.
 - **FR-032**: `[ScheduledJob]`, `IJobScheduler`, `IJobSchedulerInspector`, the occurrence coordinator and the package
-  `Elarion.Scheduling.PostgreSql` MUST be removed, and the build MUST name the replacement where `[ScheduledJob]` is
-  still used.
+  `Elarion.Scheduling.PostgreSql` MUST be removed. The changelog and the attribute reference MUST name what replaces
+  `[ScheduledJob]`; no type stays behind to name it in the build.
 
 ### Choosing
 

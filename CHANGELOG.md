@@ -2234,8 +2234,8 @@ minor releases may include breaking changes.
   `ElarionCapability.Scheduling` (its value 7 is not reused, and the other members keep theirs),
   `AdvisoryLockKey.Scopes.SchedulerJob`, the diagnostics `ELSG004` and `ELSG007` to `ELSG010`, and the package
   `Elarion.Scheduling.PostgreSql` with `AddElarionPostgreSqlSchedulerClaims()` and the migration stream
-  `Elarion.Scheduling`. `ScheduledJobAttribute` stays for one release as an obsolete type: a use fails the build with
-  one error that names both replacements. `[Resilient]` applies to classes only, since nothing reads it on a method
+  `Elarion.Scheduling`. `ScheduledJobAttribute` is removed with them: a use no longer compiles, and the table below
+  says what to write instead. `[Resilient]` applies to classes only, since nothing reads it on a method
   any more.
 
   | Before | Now |

@@ -117,8 +117,9 @@ instant. The change is in the shared type and gets its own tests for Vienna, New
   parameters without a default.
 - `NodeTimerGenerator` replaces `SchedulerRegistrationGenerator`: it emits a descriptor per method with a direct call,
   and reports `ELJOB011`. Timers are module content like jobs were, behind the module's switch.
-- `ELSG004` to `ELSG009` are retired. `ScheduledJobAttribute` stays for one release as an obsolete type that fails the
-  build and names both replacements, as replaced hosting calls did (ADR-0152).
+- `ELSG004` to `ELSG009` are retired. `ScheduledJobAttribute` is deleted with the scheduler: a replaced API is removed,
+  not kept as an obsolete type for its message (`AGENTS.md`, "Remove, do not deprecate"). The changelog's table and the
+  attribute reference name both replacements.
 
 ## Node timers (FR-025 to FR-030)
 
@@ -181,9 +182,8 @@ The helper's documentation and its error text name the scheduled job as the plac
 
 **Decided while removing.**
 
-- `ScheduledJobAttribute` keeps its constructor and the members of plain types, so an old use reports one error
-  (CS0619) with the message and not a second one about an argument. The members whose types are gone (`Overlap`,
-  `MisfirePolicy`, `Placement`) are not kept; a use that sets one of them gets a second error.
+- `ScheduledJobAttribute` was first kept as an obsolete type whose error named both replacements. It is deleted: an old
+  use reports an unknown attribute, and the changelog's table says what to write for each former setting.
 - `ElarionCapability.Scheduling` goes, and the members after it keep their numbers. A module's generated registration
   holds the values as compiled constants, so a module built against an earlier version would otherwise report another
   capability on a newer host. A test pins the values.
