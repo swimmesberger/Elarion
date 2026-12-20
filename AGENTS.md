@@ -159,6 +159,10 @@ instead of weakening a guarantee silently. What SQLite does support must be corr
   exist, choose the simplest coherent one, implement it, and record the choice and the rejected alternatives in
   the ADR as revisable. A pre-1.0 decision can be revisited; an unshipped feature helps nobody. Defer only when
   no answer makes sense yet, or when the choice would be unsafe (a default that fails open).
+- Remove, do not deprecate. A replaced attribute, type, option or diagnostic is deleted in the change that replaces
+  it. `CHANGELOG.md` names what went and what to write instead, and the published page shows the new form: a person
+  or an agent migrates from those. No `[Obsolete]` stub, transitional warning or compatibility switch stays behind
+  for the hint.
 - Prefer compile-time generation over runtime reflection scanning. Framework paths must preserve trimming
   and AOT friendliness; a reflection fallback is an explicit, isolated opt-in, not a quiet default.
 
