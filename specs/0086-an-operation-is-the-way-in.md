@@ -104,6 +104,8 @@ An operation requires a role. Another operation sends it in process, and so does
 - **Given** an operation whose handler enqueues after-commit work that sends a handler that is no operation, **when** a
   caller it admitted is served, **then** the handler runs once the operation committed; **when** the caller is refused
   or the operation fails, **then** no work runs.
+- **Given** an operation that answers a streamed file whose writer, or a deferred file whose open, sends a handler that
+  is no operation, **when** a caller it admitted is served, **then** the handler runs while the response is written.
 
 ### A transport is always a caller's entry (P1)
 
@@ -234,6 +236,10 @@ A developer, or a coding agent, upgrades an application that uses the old names.
   work that code enqueued inside an application call inside one too, although the work runs after that call has ended;
   work enqueued outside one runs outside one.
 - **FR-020**: An event consumer that is reached outside an application call MUST be refused as FR-014 says.
+- **FR-041**: Code an operation hands the framework to run after its handler returned MUST run as the code that created
+  it ran: inside an application call when it was created inside one, outside one otherwise. This holds for after-commit
+  work (FR-019), for the writer of `ElarionStreamedFile.FromWriter` and for the open of `ElarionStreamedFile.Deferred`,
+  and for a copy of such a file.
 
 ### Who may call
 

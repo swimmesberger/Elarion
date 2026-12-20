@@ -1,3 +1,5 @@
+using Elarion.Abstractions.Pipeline;
+
 namespace Elarion.Abstractions;
 
 /// <summary>How a client presents a file response: saved as a download, or shown in place.</summary>
@@ -33,6 +35,13 @@ public enum FileDisposition {
 /// a missing record can still answer <c>404</c>, and write the bytes in the content. Once the first byte is sent a
 /// failure can no longer change the status, so the HTTP layer aborts the connection instead of completing a truncated
 /// file.
+/// </para>
+/// <para>
+/// The writer of <see cref="FromWriter"/> and the open of <see cref="Deferred"/> run as the code that created the file
+/// ran (spec 0086, FR-041): created by a handler, which runs inside an application call, they run inside one, although
+/// the HTTP layer runs them after the handler's own application call has ended. A handler that is no operation, which
+/// the writer sends, runs; a dispatch by name from it is still a caller's. Created outside one (by a decorator in the
+/// outer slot), they run outside one. A content stream and an owner are not application code and run as they are.
 /// </para>
 /// <para>
 /// When only reading the content can tell whether the file exists, or what its name and type are — an attachment found
@@ -84,6 +93,9 @@ public sealed record ElarionStreamedFile : IAsyncDisposable {
     private readonly IAsyncDisposable? _owner;
     private readonly Func<Stream, CancellationToken, Task>? _writer;
     private readonly Func<CancellationToken, ValueTask<Result<ElarionStreamedFile>>>? _open;
+    // Whether the code that created the file ran as the application; the writer and the open then run as it, after the
+    // handler's own application call has ended. A copy (`with`) keeps it.
+    private readonly bool _asApplication;
     private int _disposed;
 
     private ElarionStreamedFile(
@@ -99,6 +111,7 @@ public sealed record ElarionStreamedFile : IAsyncDisposable {
         _owner = owner;
         _writer = writer;
         _open = open;
+        _asApplication = ApplicationCall.IsActive;
     }
 
     /// <summary>
@@ -168,7 +181,10 @@ public sealed record ElarionStreamedFile : IAsyncDisposable {
     public async ValueTask<Result<ElarionStreamedFile>> OpenAsync(CancellationToken cancellationToken) {
         if (_open is null) return this;
 
-        var opened = await _open(cancellationToken).ConfigureAwait(false);
+        Result<ElarionStreamedFile> opened;
+        using (_asApplication ? ApplicationCall.Begin() : default)
+            opened = await _open(cancellationToken).ConfigureAwait(false);
+
         if (opened.IsSuccess && opened.Value.IsDeferred) {
             await opened.Value.DisposeAsync().ConfigureAwait(false);
             throw new InvalidOperationException("A deferred file's open answered another deferred file; answer the file.");
@@ -250,9 +266,17 @@ public sealed record ElarionStreamedFile : IAsyncDisposable {
         if (_open is not null)
             throw new InvalidOperationException("A deferred file has no content of its own; write the file OpenAsync answers.");
 
-        return _writer is not null
-            ? _writer(destination, cancellationToken)
-            : _content!.CopyToAsync(destination, cancellationToken);
+        if (_writer is null) return _content!.CopyToAsync(destination, cancellationToken);
+
+        return _asApplication && !ApplicationCall.IsActive
+            ? WriteAsApplicationAsync(_writer, destination, cancellationToken)
+            : _writer(destination, cancellationToken);
+    }
+
+    private static async Task WriteAsApplicationAsync(
+        Func<Stream, CancellationToken, Task> writer, Stream destination, CancellationToken cancellationToken) {
+        using var call = ApplicationCall.Begin();
+        await writer(destination, cancellationToken).ConfigureAwait(false);
     }
 
     // RFC 9110 etagc without obs-text: '!' and '#' to '~'.

@@ -1579,6 +1579,13 @@ minor releases may include breaking changes.
     the request's caller any more, by the rule above. A dispatch by name or `OperationInvoker` from the work is still a
     caller's. Work that a decorator in the outer slot enqueues, outside authorization, runs as that decorator ran. What
     to do: nothing, unless the work relied on the caller's check; then check in the handler it sends.
+  - **A streamed file's content runs as the application.** The writer of `ElarionStreamedFile.FromWriter` and the open
+    of `ElarionStreamedFile.Deferred` run after the handler returned, outside the operation's application call, so a
+    handler without `[Operation]` that they sent was refused, and an operation sent with `IHandlerSender` was checked
+    against the caller. Created inside an application call (by a handler), they now run inside one, as after-commit
+    work does; created outside one, as they were. The writers of `SpreadsheetWorkbook`, `CalendarWriter` and
+    `ContactWriter` that answer a streamed file are writers of the same kind. What to do: nothing, unless the writer
+    relied on the caller's check; then check in the handler it sends.
   - **`Transports = 0` means no transport.** `(HandlerTransports)0` was mapped on the operation wire, while the JSON
     check took it for in-process only; `OperationTransports.None` is on none of the transports that route by name, and
     is reached by its route and by type only. What to do: name the transports the operation is meant for.

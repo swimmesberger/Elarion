@@ -131,6 +131,19 @@ exist only there. Type names in this plan are today's unless a slice says otherw
     suspends leaves its starter outside it, an invocation that leaves the call and suspends leaves its starter inside
     it, and a stream step likewise (`ApplicationCallContractTests`).
 
+16. **A streamed file's content runs as the code that created it** (spec FR-041, revisable). `ElarionStreamedFile`
+    reads `ApplicationCall.IsActive` when it is created and keeps it in a private field that a `with` copy carries;
+    `WriteToAsync` runs the writer, and `OpenAsync` the open, inside `ApplicationCall.Begin()` when it was set, the shape
+    of choice 14. It sits in the file, not in the HTTP result, so a test or a module API that writes the file in process
+    gets the same answer, and the writers of the format packages, which build on `FromWriter`, need no change. A content
+    stream and an owner are I/O objects and are not wrapped. The other delegates an operation can hand the framework
+    were read for the same shape: after-commit work (choice 14) and the stream of a stream operation
+    (`ApplicationCallStream`, choice 11) already run as the application; `IHandlerCache`'s factory and
+    `IResiliencePipelineRunner`'s action run inside the call that passed them; `UploadPolicy.Authorize`, the TUS and
+    blob endpoints' delegates and `MapElarionStream`'s subscribe belong to the host and serve a caller, not to an
+    operation. Rejected: beginning the call in `ElarionStreamedFileHttpResult`, which would run a file that an
+    outer-slot decorator answered for a refused caller as the application.
+
 ## Slices
 
 Each is one pull request and green on its own.
