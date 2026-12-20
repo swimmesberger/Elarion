@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-20
+
+* **Creation**: [ADR-0242](decisions/0242-an-agent-skill-ships-in-the-elarion-package.md) (accepted): the `elarion` skill ships in the `Elarion` NuGet package, after Microsoft described the convention for skills in packages
+
 ## 2026-12-18
 
 * **Update**: [ADR-0237](decisions/0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md) and [spec 0081](../specs/0081-api-tokens.md) describe the API token scheme in the OpenAPI document of [ADR-0238](decisions/0238-the-openapi-document-says-how-each-operation-authenticates.md), now that both are on one branch (FR-013)

@@ -94,7 +94,8 @@ only then does `Modules:{Name}:Enabled` switch it off.
 its assembly names: `[assembly: ModuleContracts("TimeTracking")]` on a contract assembly (every public type there is
 the module's contract; it references `Elarion.Abstractions` only) and `[assembly: ModulePart("TimeTracking")]` on a
 provider assembly (its services register and are switched with the module). The host adds a reference and nothing
-else (`samples/TimeTracking` is that shape; `dotnet new elarion-module` creates it). **Dependencies are derived**: a
+else ([TimeTracking](https://github.com/swimmesberger/Elarion/tree/main/samples/TimeTracking) is that shape;
+`dotnet new elarion-module` creates it). **Dependencies are derived**: a
 module that injects another module's contract depends on it; there is no `DependsOn`. The bootstrapper orders modules
 by what they inject, and the host refuses to start when an enabled module depends on one that is switched off.
 
@@ -131,8 +132,10 @@ names have evolved before). Referencing `Elarion` turns generation on, with no a
 that is no test project gets the bootstrapper (`ElarionBootstrapper=true|false` overrides,
 `ElarionGeneration=false` turns generation off). Project layout is your choice: the bootstrapper
 discovers handlers from referenced module assemblies **and from the host compilation itself**, so a tiny
-app can be one project (`Program.cs` + modules — `samples/LiveQuotes` is that shape); prefer the
-host + application split (`samples/Billing`) as the app grows:
+app can be one project (`Program.cs` + modules —
+[LiveQuotes](https://github.com/swimmesberger/Elarion/tree/main/samples/LiveQuotes) is that shape); prefer the
+host + application split ([Billing](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing))
+as the app grows:
 
 ```csharp
 builder.Services.AddElarionMigrations(o => o.AddScripts(typeof(Program).Assembly, "MyApp.Migrations."));
@@ -684,21 +687,29 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
 Before writing or reviewing Elarion code:
 
 1. **Pin the version.** Check `Directory.Packages.props` / the `.csproj` for the referenced
-   Elarion package versions.
-2. **Read the docs — they are LLM-friendly.**
+   Elarion package versions. This skill ships inside the `Elarion` package, so it describes the version it was
+   copied from. If `.dotnet-package-skills.json` beside the skill's folder records another version than the app
+   references, the copy is stale: say so and suggest running `dotnet-package-skills install` again.
+2. **Read the docs of that version.** Every release is tagged `v<version>`, and a page of the table below is
+   `https://raw.githubusercontent.com/swimmesberger/Elarion/v<version>/docs/<path>.mdx`
+   (`/index.mdx` for a path that ends in `/`).
+3. **Use the website to find a page, or for a preview version, which has no tag.** It describes `main`, which may be
+   ahead of the app's packages.
    - Index of all pages: <https://elarion.wimmesberger.dev/llms.txt>
    - Whole docs in one file: <https://elarion.wimmesberger.dev/llms-full.txt>
    - Single page as raw markdown: `https://elarion.wimmesberger.dev/llms.mdx/docs/<path>/content.md`,
      e.g. `/llms.mdx/docs/concepts/handlers/content.md`
-   - Source of truth is `docs/` in <https://github.com/swimmesberger/Elarion> (ADRs under
-     `docs/decisions/` explain the *why*); a local checkout may exist — worth a quick look.
-3. **Read the shipped XML docs for the exact referenced version** when the site might be ahead:
-   `ls ~/.nuget/packages | grep -i elarion`, then the `.xml` beside the dll.
-4. **Build early and trust the diagnostics.** `dotnet build` surfaces `EL*` diagnostics (ELHTTP*,
+4. **Let the installed package decide.** Where a page disagrees with it, the XML docs of the exact referenced version
+   are right: `<package id in lower case>/<version>/lib/net11.0/*.xml` in the NuGet packages folder
+   (`dotnet nuget locals global-packages --list`, `~/.nuget/packages` by default).
+5. **Build early and trust the diagnostics.** `dotnet build` surfaces `EL*` diagnostics (ELHTTP*,
    ELRPC*, ELVAL*, ELAUTH*, ELMOD002, …) — the generators enforcing these conventions. Look the id
    up in `reference/diagnostics` and fix the cause; never suppress.
 
-High-value pages (paths under `/docs/`, same layout in the repo's `docs/`):
+The ADR numbers in this skill say *why* something is the way it is; the records are in
+<https://github.com/swimmesberger/Elarion/tree/main/docs/decisions>.
+
+High-value pages (`<path>` in the URLs above):
 
 | Topic | Page |
 | --- | --- |

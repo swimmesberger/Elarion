@@ -140,6 +140,29 @@ npx elarion-client-generator --schema rpc-schema.json --out src/generated
 The generated client imports `zod`, so install it as a runtime dependency. See
 [TypeScript client](/docs/capabilities/transports/typescript-client) for usage.
 
+## Optional: the skill for coding agents
+
+The `Elarion` package carries an [agent skill](https://agentskills.io), `skills/elarion/SKILL.md`, that teaches a coding
+agent to build on Elarion: where code goes, what the generators already write, and where to look up the API. It is
+packed with every version, so it describes the version your application references.
+
+Restoring the package puts the skill into the NuGet packages folder, where agents do not look. Microsoft's
+[`dotnet-package-skills`](https://www.nuget.org/packages/dotnet-package-skills) tool, a prerelease, copies it into your
+repository. Run it after a restore, from the repository root:
+
+```bash
+dotnet tool install --global dotnet-package-skills --prerelease
+dotnet-package-skills install
+```
+
+The skill is copied to `.agents/skills/elarion`. For an agent that reads another folder, name it, for example
+`--destination .claude/skills` for Claude Code. The tool reads direct references only, so one project must reference
+`Elarion` itself, as the projects above do. Run `install` again after you upgrade Elarion: it replaces the copied
+skill, including any change you made to it.
+
+Without the tool, copy the folder `elarion/<version>/skills/elarion` from the NuGet packages folder
+(`dotnet nuget locals global-packages --list` prints where it is).
+
 ## Building from source
 
 To build the framework itself rather than consume the published packages:
