@@ -284,7 +284,7 @@ public sealed partial class HandlerRegistrationGenerator {
 
         foreach (var attribute in classSymbol.GetAttributes())
             if (attribute.AttributeClass?.ToDisplayString() == RpcMethodEmission.OperationAttributeMetadataName
-                && RpcMethodEmission.ReadTransports(attribute).OnRpc) {
+                && RpcMethodEmission.ReadTransports(attribute, classSymbol).OnRpc) {
                 diagnostics.Add(DiagnosticInfo.Create(
                     AmbiguousSortMapDescriptor,
                     classDecl.Identifier.GetLocation(),

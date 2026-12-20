@@ -13,7 +13,7 @@ namespace Elarion.Generators;
 /// <remarks>
 /// <para>
 /// The roots are those of <see cref="JsonMetadataPlanner"/>: the request and response of a handler on a transport (a
-/// <c>[Operation]</c> without <c>Transports = 0</c>), the request and item of a stream handler, an integration or client
+/// <c>[Operation]</c> whose <c>Transports</c> is not <c>OperationTransports.None</c>), the request and item of a stream handler, an integration or client
 /// event, an actor's state, a <c>[SqlJson]</c> property, and a job's saved state at its <c>IJobContext.SaveAsync&lt;T&gt;</c>
 /// or <c>LoadAsync&lt;T&gt;</c> call, of a module of this assembly (by namespace, or the whole assembly for a
 /// <c>[assembly: ModulePart]</c>). A root is checked when it, or a type argument or array element of
@@ -286,7 +286,7 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
         if (!scope.Value.RootsByType.TryGetValue(type, out var roots) || scope.Value.ModuleOf(type) is not { } module)
             return;
 
-        // A handler on no transport (Transports = 0) is dispatched in process only: its types are described when
+        // A handler on no transport (OperationTransports.None) is reached by its type only: its types are described when
         // they can be, and not checked.
         foreach (var root in roots)
             if (root.Checked)

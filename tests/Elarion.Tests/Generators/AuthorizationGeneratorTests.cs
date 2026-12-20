@@ -113,6 +113,37 @@ public sealed class AuthorizationGeneratorTests {
     }
 
     [Fact]
+    public void Spec0086_FR006_AnOperationOnNoTransport_IsReachedByItsType_WithItsPermission() {
+        // gRPC, a host endpoint and OperationInvoker resolve the handler by its type: the registration and the
+        // operation's permission do not depend on Transports.
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.App {
+                                  [AppModule("App")]
+                                  public static class AppModule { }
+
+                                  public sealed record GetQuoteQuery(int Id) : IQuery;
+
+                                  [Operation("quotes.get", Transports = OperationTransports.None)]
+                                  public sealed class GetQuoteHandler : IHandler<GetQuoteQuery, Result<int>> {
+                                      public ValueTask<Result<int>> HandleAsync(GetQuoteQuery request, CancellationToken ct) =>
+                                          ValueTask.FromResult(Result<int>.Success(1));
+                                  }
+                              }
+                              """;
+
+        var (result, diagnostics) = Run(source);
+        var generated = GetGenerated(result, "Sample_App_GetQuoteHandler.g.cs");
+
+        diagnostics.Should().NotContain(d => d.Severity >= DiagnosticSeverity.Warning);
+        generated.Should().Contain("global::Elarion.Abstractions.IHandler<global::Sample.App.GetQuoteQuery, global::Elarion.Abstractions.Result<int>>")
+            .And.Contain("operationPermission: \"quotes.get\"")
+            .And.NotContain("ApplicationOnlyDecorator");
+        AssertCompiles(source, generated);
+    }
+
+    [Fact]
     public void ARequireResourceKeepsTheOperationsPermission_ARequireAuthenticatedReplacesIt() {
         // [RequireResource] says which record, not who: the operation's own permission still applies.
         // [RequireAuthenticated] says who — any signed-in caller — and replaces it.

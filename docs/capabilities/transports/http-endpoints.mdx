@@ -542,9 +542,11 @@ What happens around the bytes:
 - **Inline disposition.** Show in place only content types the browser renders safely (PDF, raster images). A
   user-supplied `text/html` or `image/svg+xml` served inline from your origin runs as part of it; `nosniff` does not
   change that.
-- **Only HTTP carries it.** The JSON surfaces and the replaying decorators need a payload that serializes: a
-  `[Operation]` responding with `ElarionStreamedFile` is error `ELRPC005`, an `[Idempotent]` or `[Cacheable]` one
-  `ELHTTP007`. A file the generated operation client must receive stays an `ElarionFile` or a pending blob.
+- **Only HTTP carries it.** The JSON surfaces and the replaying decorators need a payload that serializes. An
+  `[Operation]` responding with `ElarionStreamedFile` is carried by its route alone: the operation wire, MCP,
+  connections and agents leave it out without a `Transports` argument, and one that names any of them is error
+  `ELRPC005`. An `[Idempotent]` or `[Cacheable]` one is `ELHTTP007`. A file the operation wire must carry stays an
+  `ElarionFile` or a pending blob.
 
 ### Large files: the staged-blob tier
 

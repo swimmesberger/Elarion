@@ -1497,6 +1497,17 @@ minor releases may include breaking changes.
   | `HandlerInvoker`, `StreamHandlerInvoker`, `StreamHandlerInvocation<TItem>` | `OperationInvoker`, `StreamOperationInvoker`, `StreamOperationInvocation<TItem>` |
   | `ConnectionHandlerInvoker`, `ConnectionHandlerInvokerOptions` | `ConnectionOperationInvoker`, `ConnectionOperationInvokerOptions` |
   | `GrpcHandlerInvoker`, `GrpcStreamHandlerInvoker` | `GrpcOperationInvoker`, `GrpcStreamOperationInvoker` |
+- **A transport carries what it can, and `OperationTransports.None`** (`Elarion.Abstractions`, `Elarion.Generators`,
+  ADR-0245, spec 0086). `Transports` says which transports that route by name (the operation wire, MCP, connections,
+  agents) may carry an operation; `OperationTransports.None` (= 0) names none of them. Such an operation keeps its name,
+  its permission and its audit action, is reached by its type (gRPC, a connection adapter, a custom transport, an
+  endpoint of the host, its route with `[HttpEndpoint]`), and is in no name-routed surface and not in the exported
+  schema's methods. Until now `Transports = 0` was mapped on the operation wire, against what the JSON check and the
+  application-only check took it for. An `[Operation]` that answers `ElarionStreamedFile`, and `[Operation]` on a stream
+  handler, now build without a `Transports` argument and are carried by their route or the host's mapping alone;
+  `ELRPC005` is reported only for a `Transports` argument that names a transport routing by name, and is titled "A
+  transport that routes by name cannot carry this operation". A stream operation no longer reports `ELRPC002`, and takes
+  an explicit `[Operation("…")]` name for its permission. Nothing changes for an operation without these.
 - **A job's handler is application-only** (`Elarion.Generators`, `Elarion`, ADR-0243) **[BREAKING]**. A `[Job]` handler,
   and one marked `[ApplicationOnly]`, takes no permission of its own name, so internal steps leave the grants file, the
   permission catalog and the TypeScript `Permissions`; a call from outside an application call (gRPC by type, a custom

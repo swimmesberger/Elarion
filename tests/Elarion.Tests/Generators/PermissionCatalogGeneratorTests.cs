@@ -283,6 +283,51 @@ public sealed class PermissionCatalogGeneratorTests {
     }
 
     [Fact]
+    public void Spec0086_AnOperationCarriedByNoTransportThatRoutesByName_KeepsItsPermission() {
+        // FR-006, FR-008: Transports chooses how an operation is carried, never whether it is one. An operation on no
+        // named transport, one that answers a streamed file and a stream operation keep their permissions.
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.App {
+                                  using System.Collections.Generic;
+                                  using System.Threading;
+                                  using System.Threading.Tasks;
+
+                                  [AppModule("Quotes")]
+                                  public static partial class QuotesModule { }
+
+                                  public sealed record GetQuoteQuery : IQuery;
+                                  public sealed record ExportQuotesQuery : IQuery;
+                                  public sealed record TailQuotesQuery : IQuery;
+
+                                  [Operation("quotes.get", Transports = OperationTransports.None)]
+                                  public sealed class GetQuote : IHandler<GetQuoteQuery, Result<int>> {
+                                      public ValueTask<Result<int>> HandleAsync(GetQuoteQuery request, CancellationToken ct) => default;
+                                  }
+
+                                  [Operation("quotes.export"), HttpEndpoint("quotes/export")]
+                                  public sealed class ExportQuotes : IHandler<ExportQuotesQuery, Result<ElarionStreamedFile>> {
+                                      public ValueTask<Result<ElarionStreamedFile>> HandleAsync(ExportQuotesQuery request, CancellationToken ct) => default;
+                                  }
+
+                                  [Operation("quotes.tail")]
+                                  public sealed class TailQuotes : IStreamHandler<TailQuotesQuery, int> {
+                                      public ValueTask<Result<IAsyncEnumerable<int>>> HandleAsync(TailQuotesQuery request, CancellationToken ct) => default;
+                                  }
+                              }
+                              """;
+
+        var result = Generate(source);
+
+        GetGenerated(result, "ElarionPermissions.g.cs").Should().Contain(
+            "public static global::System.Collections.Generic.IReadOnlyList<string> All { get; } = new string[] { \"quotes.export\", \"quotes.get\", \"quotes.tail\" };");
+        GetGenerated(result, "QuotesPermissionCatalogExtensions.g.cs").Should()
+            .Contain("Permission = \"quotes.get\"").And.Contain("Permission = \"quotes.export\"")
+            .And.Contain("Permission = \"quotes.tail\"");
+    }
+
+    [Fact]
     public void PermissionsAreGroupedByQueryAndCommand() {
         var result = Generate(OperationSource);
         var permissions = GetGenerated(result, "ElarionPermissions.g.cs");

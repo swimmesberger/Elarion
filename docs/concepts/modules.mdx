@@ -702,7 +702,7 @@ A module's handlers expose themselves over a transport with `[Operation]`
 `[HttpEndpoint]` ([HTTP](/docs/capabilities/transports/http-endpoints)). A single `[Operation]` covers
 every name-routed transport; choose which ones with `[Operation(Transports = ...)]` (default:
 `OperationTransports.All` — the operation wire (`OperationTransports.Rpc`), MCP, [bidirectional connections](/docs/capabilities/connections)
-and agents). For MCP and agents the flag says that an operation may be a tool; the host's
+and agents; `OperationTransports.None` for an operation reached only by its type or its route). For MCP and agents the flag says that an operation may be a tool; the host's
 [tool selection](/docs/capabilities/transports/mcp#choosing-the-tools) says which ones are. The generated bootstrapper associates each handler with the module it [belongs to](#which-module-a-type-belongs-to) and
 maps its operation/tool only when the module is enabled — the same switch that governs the
 module's services.

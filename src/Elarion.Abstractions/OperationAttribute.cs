@@ -1,16 +1,16 @@
 namespace Elarion.Abstractions;
 
 /// <summary>
-/// Exposes a handler class as a <b>named operation</b> on the name-routed transports (the operation wire, MCP, connections),
-/// dispatched through the transport-neutral handler dispatcher. The class must also implement
-/// <see cref="IHandler{TRequest, TResponse}"/>.
+/// Declares a handler class as a <b>named operation</b>: something a caller may do, with a name, a permission named like
+/// it and an audit action. The class implements <see cref="IHandler{TRequest, TResponse}"/>, or
+/// <see cref="IStreamHandler{TRequest, TItem}"/> for a stream operation the host maps.
 /// </summary>
 /// <remarks>
 /// The operation name is transport-neutral — declared once and shared by every name-routed transport. It is
 /// <b>optional</b>: when omitted, the generator infers it by convention from the module and the handler/request
 /// type name (e.g. module <c>Clients</c> + <c>CreateClient</c> → <c>clients.createClient</c>). Specify an
-/// explicit name for stable public contracts. Use <see cref="Transports"/> to choose which transports expose
-/// the handler. REST is a separate opt-in via <c>[HttpEndpoint]</c>. The handler's lifetime is not the operation's
+/// explicit name for stable public contracts. Use <see cref="Transports"/> to choose which transports that route by
+/// name may carry it. A route is a separate opt-in via <c>[HttpEndpoint]</c>. The handler's lifetime is not the operation's
 /// concern: <see cref="HandlerScopeAttribute"/> sets it, on any handler.
 /// </remarks>
 /// <example>
@@ -20,6 +20,9 @@ namespace Elarion.Abstractions;
 ///
 /// [Operation("clients.list", Transports = OperationTransports.Rpc)]  // explicit name, operation wire only
 /// public sealed class ListClients(...) : IHandler&lt;ListClients.Query, Result&lt;ListClients.Response&gt;&gt; { ... }
+///
+/// [Operation(Transports = OperationTransports.None)]                 // reached by its type only, e.g. through gRPC
+/// public sealed class GetQuote(...) : IHandler&lt;GetQuote.Query, Result&lt;GetQuote.Response&gt;&gt; { ... }
 /// </code>
 /// </example>
 [AttributeUsage(AttributeTargets.Class)]
@@ -39,8 +42,14 @@ public sealed class OperationAttribute : Attribute {
     public string? Name { get; }
 
     /// <summary>
-    /// The name-routed transports that expose this handler. Defaults to <see cref="OperationTransports.All"/>
-    /// (the operation wire, MCP, and connections).
+    /// The transports that route by name and may carry this operation. Defaults to <see cref="OperationTransports.All"/>
+    /// (the operation wire, MCP, connections and agents); <see cref="OperationTransports.None"/> leaves the operation to
+    /// the transports that reach it by its type.
     /// </summary>
+    /// <remarks>
+    /// A transport carries what it can: an operation that answers <see cref="ElarionStreamedFile"/>, and a stream
+    /// operation, are carried by none of them whatever the default says, and setting a flag other than
+    /// <see cref="OperationTransports.None"/> on one is the build error <c>ELRPC005</c>.
+    /// </remarks>
     public OperationTransports Transports { get; init; } = OperationTransports.All;
 }

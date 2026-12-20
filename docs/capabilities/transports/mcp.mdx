@@ -138,8 +138,8 @@ initializer is listed as required; give it a constructor default or make it null
 
 A handler declares its operation once with `[Operation]` (the name is optional — see
 [name inference](/docs/capabilities/transports/operations#the-operation-name-is-optional)) and selects the
-adapter surfaces that may expose it with the `OperationTransports` flags (`Rpc`, `Mcp`, `Connection`, `Agent`, or
-`All`). The default is `All`. For MCP the flag says that an operation *may* be a tool; the host's
+adapter surfaces that may expose it with the `OperationTransports` flags (`Rpc`, `Mcp`, `Connection`, `Agent`, `All`,
+or `None`). The default is `All`. For MCP the flag says that an operation *may* be a tool; the host's
 [selection](#choosing-the-tools) says which ones are, and no selection brings back an operation whose flag leaves MCP
 out:
 

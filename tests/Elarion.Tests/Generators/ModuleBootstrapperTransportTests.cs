@@ -1007,6 +1007,133 @@ public sealed class ModuleBootstrapperTransportTests {
         generated.Should().Contain("new global::Elarion.JsonRpc.Mcp.RpcMcpMetadataSource(methods, GetToolDeclarations());");
     }
 
+    // Spec 0086, FR-006: an operation on no transport that routes by name is still an operation, mapped with no transport.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Spec0086_FR006_AnOperationOnNoTransport_IsOfferedByNoTransportThatRoutesByName(bool referenced) {
+        const string source =
+            """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+            using Elarion.Abstractions.Modules;
+
+            namespace Sample.Quotes {
+                [AppModule("Quotes")]
+                public static class QuotesModule { }
+
+                public sealed record Response(int Price);
+
+                [Operation("quotes.get", Transports = OperationTransports.None)]
+                public sealed class GetQuote : IHandler<GetQuote.Query, Result<Response>> {
+                    public sealed record Query(int Id) : IQuery;
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+                }
+
+                [Operation("quotes.list")]
+                public sealed class ListQuotes : IHandler<ListQuotes.Query, Result<Response>> {
+                    public sealed record Query : IQuery;
+                    public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
+                }
+            }
+            """;
+        const string ns = "global::Elarion.Abstractions.OperationTransports";
+
+        var generated = referenced
+            ? RunGenerator([CompileToImage(source, "Sample.Quotes")], out _)
+            : RunGenerator(source, [], out _);
+
+        // Mapped with no transport: the operation wire, MCP, connections and agents filter their routes by it.
+        Slice(generated, "OperationDispatcher AddQuotesHandlers(").Should()
+            .Contain($"(\"quotes.get\", {ns}.None, errors: ")
+            .And.Contain($"(\"quotes.list\", {ns}.All, errors: ");
+        Slice(generated, "RpcMcpMethodMetadata[] GetQuotesMcpMetadata()").Should()
+            .Contain("MethodName = \"quotes.list\"")
+            .And.NotContain("quotes.get");
+        Slice(generated, "ToolDeclarations GetToolDeclarations()").Should()
+            .Contain($"DeclaredOperation {{ Name = \"quotes.get\", Module = \"Quotes\", Transports = {ns}.None }},");
+        generated.Should().Contain("Operations = new string[] { \"quotes.list\" },", "the module's URLs are the wire's");
+    }
+
+    [Fact]
+    public void Spec0086_FR006_AModuleWithOnlyAnOperationOnNoTransport_UsesNoOperationWire() {
+        const string source =
+            """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+            using Elarion.Abstractions.Modules;
+
+            namespace Sample.Quotes {
+                [AppModule("Quotes")]
+                public static class QuotesModule { }
+
+                [Operation("quotes.get", Transports = OperationTransports.None)]
+                public sealed class GetQuote : IHandler<GetQuote.Query, Result<int>> {
+                    public sealed record Query(int Id) : IQuery;
+                    public ValueTask<Result<int>> HandleAsync(Query request, CancellationToken ct) => default;
+                }
+            }
+            """;
+
+        var generated = RunGenerator([CompileToImage(source, "Sample.Quotes")], out _);
+
+        generated.Should().Contain("(\"quotes.get\", global::Elarion.Abstractions.OperationTransports.None, ");
+        generated.Should().NotContain("ElarionCapability.Rpc").And.NotContain("GetQuotesMcpMetadata");
+    }
+
+    // Spec 0086, FR-008: an operation that answers a streamed file is carried by its route alone, with or without
+    // Transports = None, and its route carries its client contract as a route off the operation wire does.
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("", true)]
+    [InlineData(", Transports = OperationTransports.None", true)]
+    public void Spec0086_FR008_AStreamedFileOperation_IsCarriedByItsRoute(string transports, bool referenced) {
+        var source =
+            $$"""
+              using System.IO;
+              using System.Threading;
+              using System.Threading.Tasks;
+              using Elarion.Abstractions;
+              using Elarion.Abstractions.Modules;
+
+              namespace Sample.Readings {
+                  [AppModule("Readings")]
+                  public static class ReadingsModule { }
+
+                  [Operation("readings.export"{{transports}}), HttpEndpoint("readings/export")]
+                  public sealed class ExportReadings : IHandler<ExportReadings.Query, Result<ElarionStreamedFile>> {
+                      public sealed record Query : IQuery;
+                      public ValueTask<Result<ElarionStreamedFile>> HandleAsync(Query request, CancellationToken ct) =>
+                          ValueTask.FromResult<Result<ElarionStreamedFile>>(
+                              ElarionStreamedFile.FromStream(new MemoryStream(), "text/csv"));
+                  }
+
+                  [Operation("readings.list")]
+                  public sealed class ListReadings : IHandler<ListReadings.Query, Result<int>> {
+                      public sealed record Query : IQuery;
+                      public ValueTask<Result<int>> HandleAsync(Query request, CancellationToken ct) => default;
+                  }
+              }
+              """;
+
+        Compilation compilation;
+        var generated = referenced
+            ? RunGenerator([CompileToImage(source, "Sample.Readings")], out compilation)
+            : RunGenerator(source, [], out compilation);
+
+        generated.Should().Contain("app.MapGet(\"readings/export\",")
+            .And.Contain("global::Elarion.AspNetCore.ElarionHttpResults.ToStreamedFileResult(")
+            .And.Contain("HttpEndpointContract { Name = \"readings.export\"");
+        generated.Should().NotContain("(\"readings.export\", global::Elarion.Abstractions.OperationTransports.");
+        Slice(generated, "RpcMcpMethodMetadata[] GetReadingsMcpMetadata()").Should().NotContain("readings.export");
+        Slice(generated, "ToolDeclarations GetToolDeclarations()").Should().NotContain("readings.export");
+        compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .Should().BeEmpty();
+    }
+
     private static string Entry(string table, string method) {
         const string entry = "new global::Elarion.JsonRpc.Mcp.RpcMcpMethodMetadata";
         var at = table.IndexOf($"MethodName = \"{method}\"", StringComparison.Ordinal);

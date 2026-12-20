@@ -221,7 +221,7 @@ public sealed class JsonContextCoverageAnalyzerTests {
                     public ValueTask<Result<IReadOnlyList<int>>> HandleAsync(Ping request, CancellationToken ct) => default;
                 }
 
-                [Operation("local", Transports = 0)]
+                [Operation("local", Transports = OperationTransports.None)]
                 public sealed class InProcessOnly : IHandler<Local, Result<Unit>> {
                     public ValueTask<Result<Unit>> HandleAsync(Local request, CancellationToken ct) => default;
                 }

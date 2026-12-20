@@ -189,16 +189,18 @@ See [Decorator pipelines](/docs/concepts/decorator-pipelines).
 ### `[Operation]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** marks a handler as a named operation on the transport-neutral request/reply bus (the handler must implement `IHandler<TRequest, TResponse>`). The operation name is declared once and shared by every dispatcher transport; `Transports` selects the operation wire, MCP, connections, or any combination. Each is a thin adapter over the one bus, so a handler is "define once, choose surfaces via the `Transports` flag". REST is a separate opt-in via `[HttpEndpoint]`.
+- **Triggers:** marks a handler as a named operation on the transport-neutral request/reply bus (the handler implements `IHandler<TRequest, TResponse>`, or `IStreamHandler<TRequest, TItem>` for a stream operation the host maps). The operation name is declared once and shared by every transport that routes by name; `Transports` says which of them may carry it: the operation wire, MCP, connections, agents, any combination, or none. Each is a thin adapter over the one bus, so a handler is "define once, choose surfaces via the `Transports` flag". A route is a separate opt-in via `[HttpEndpoint]`, and gRPC, a connection adapter, a custom transport and an endpoint of the host reach an operation by its type, whatever its `Transports`.
 
 The operation name is **optional**: `[Operation]` alone is valid. When omitted, the name is inferred by convention as `{module}.{operation}`, where `operation` is the handler type name minus a `Handler`/`Command`/`Query`/`Request` suffix, camelCased (e.g. module `Clients` + `CreateClient` → `clients.createClient`). Supply an explicit name for stable public/wire contracts: on the operation wire the name is the URL (`POST /rpc/clients.create`). Two modules that declare one name are the build error [`ELMOD019`](/docs/reference/diagnostics#elmod--module-boundaries).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | `string?` (ctor) → `Name` | optional | The operation name, e.g. `"clients.create"`. When omitted, inferred by convention as `{module}.{operation}`. |
-| `Transports` | `OperationTransports` (init, `[Flags]`) | `All` (`Rpc \| Mcp \| Connection \| Agent`) | Which dispatcher transports may expose the handler. MCP and agents serve an operation only when the host's or the agent's tool selection chooses it ([Choosing the tools](/docs/capabilities/transports/mcp#choosing-the-tools)). |
+| `Transports` | `OperationTransports` (init, `[Flags]`) | `All` (`Rpc \| Mcp \| Connection \| Agent`) | Which transports that route by name may carry the operation. MCP and agents serve an operation only when the host's or the agent's tool selection chooses it ([Choosing the tools](/docs/capabilities/transports/mcp#choosing-the-tools)). |
 
-**`OperationTransports`:** `Rpc` (= 1, the [operation wire](/docs/capabilities/transports/operations); a query is served under `QUERY` as well as `POST`), `Mcp` (= 2), `Connection` (= 4, bidirectional connection dispatch), `All` (= `Rpc \| Mcp \| Connection`).
+**`OperationTransports`:** `None` (= 0, no transport that routes by name: the operation keeps its name, permission and audit action and is reached by its type, or by its route when it has `[HttpEndpoint]`), `Rpc` (= 1, the [operation wire](/docs/capabilities/transports/operations); a query is served under `QUERY` as well as `POST`), `Mcp` (= 2), `Connection` (= 4, bidirectional connection dispatch), `Agent` (= 8, [agents](/docs/capabilities/agents)), `All` (= `Rpc \| Mcp \| Connection \| Agent`).
+
+**A transport carries what it can.** An operation that answers `ElarionStreamedFile`, and a stream operation, are carried by none of these transports, whatever the default says: the first by its route, the second by the host's mapping. They need no `Transports`; `OperationTransports.None` on them is allowed, and any other flag is the build error [`ELRPC005`](/docs/reference/diagnostics#elrpc--operation-generation).
 
 See [Operation wire](/docs/capabilities/transports/operations) and [MCP](/docs/capabilities/transports/mcp).
 

@@ -176,7 +176,7 @@ public sealed class ClientExportsGenerator : IIncrementalGenerator {
     private static bool IsOnRpc(INamedTypeSymbol handler) {
         foreach (var attribute in handler.GetAttributes())
             if (attribute.AttributeClass?.ToDisplayString() == RpcMethodEmission.OperationAttributeMetadataName)
-                return RpcMethodEmission.ReadTransports(attribute).OnRpc;
+                return RpcMethodEmission.ReadTransports(attribute, handler).OnRpc;
 
         return false;
     }

@@ -316,6 +316,31 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
     }
 
     [Fact]
+    public void Spec0086_AStreamOperation_TakesItsExplicitNameForItsPermission() {
+        // FR-008, FR-012: [Operation("…")] on a stream handler names its permission; without a name it is inferred.
+        const string source = """
+                              using System.Collections.Generic; using System.Threading; using System.Threading.Tasks;
+                              using Elarion.Abstractions; using Elarion.Abstractions.Modules;
+                              namespace Sample.App {
+                                  [AppModule("Reports")] public static class ReportsModule { }
+                                  public sealed record Request;
+                                  [Operation("history.tail")]
+                                  public sealed class TailHistoryHandler : IStreamHandler<Request, string> {
+                                      public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(Request r, CancellationToken ct) => throw null!; }
+                                  [Operation]
+                                  public sealed class ExportRowsHandler : IStreamHandler<Request, string> {
+                                      public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(Request r, CancellationToken ct) => throw null!; }
+                              }
+                              """;
+
+        var result = Run(source);
+
+        result.Diagnostics.Should().NotContain(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning);
+        Get(result, "Sample_App_TailHistoryHandler.stream.g.cs").Should().Contain("IAuthorizer>(), \"history.tail\", new");
+        Get(result, "Sample_App_ExportRowsHandler.stream.g.cs").Should().Contain("IAuthorizer>(), \"reports.exportRows\", new");
+    }
+
+    [Fact]
     public void MixedFeatureGate_ReportsBlankNameButRetainsEffectiveGate_WhileAllBlankRemainsInert() {
         const string source = """
                               using System.Collections.Generic; using System.Threading; using System.Threading.Tasks;

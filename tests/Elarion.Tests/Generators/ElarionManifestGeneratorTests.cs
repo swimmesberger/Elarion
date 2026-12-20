@@ -534,32 +534,88 @@ public sealed class ElarionManifestGeneratorTests {
             diagnostic.Id == "ELRPC002" && diagnostic.Severity == DiagnosticSeverity.Warning);
     }
 
-    [Fact]
-    public void Manifest_RpcMethod_StreamedFileResponse_IsAnErrorAndRegistersNothing() {
-        const string source =
-            """
-            using System.IO;
-            using System.Threading;
-            using System.Threading.Tasks;
-            using Elarion.Abstractions;
+    // Spec 0086, FR-008: a transport carries what it can. An operation that answers a streamed file, and a stream
+    // operation, are carried by no transport that routes by name, and need no Transports to say so.
+    [Theory]
+    [InlineData("")]
+    [InlineData(", Transports = OperationTransports.None")]
+    public void Spec0086_FR008_AStreamedFileOperation_BuildsWithoutTransports_AndIsOnNoNamedTransport(string transports) {
+        var generated = RunGenerator(StreamedFileOperation(transports), out var diagnostics);
 
-            namespace Sample.Manifest;
+        diagnostics.Should().NotContain(diagnostic =>
+            diagnostic.Severity == DiagnosticSeverity.Error || diagnostic.Id == "ELRPC002");
+        generated.Should().NotContain("Elarion.Manifest.RpcMethod");
+        generated.Should().Contain("Elarion.Manifest.HttpEndpoint").And.Contain("documents.download");
+    }
 
-            public sealed record DownloadQuery(int Id) : IQuery;
+    [Theory]
+    [InlineData(", Transports = OperationTransports.Rpc")]
+    [InlineData(", Transports = OperationTransports.Mcp | OperationTransports.Connection")]
+    [InlineData(", Transports = OperationTransports.Agent")]
+    [InlineData(", Transports = OperationTransports.All")]
+    public void Spec0086_FR008_AStreamedFileOperation_NamingANamedTransport_IsElrpc005(string transports) {
+        var generated = RunGenerator(StreamedFileOperation(transports), out var diagnostics);
 
-            [Operation("documents.download")]
-            public sealed class Download : IHandler<DownloadQuery, Result<ElarionStreamedFile>> {
-                public ValueTask<Result<ElarionStreamedFile>> HandleAsync(DownloadQuery request, CancellationToken ct) =>
-                    ValueTask.FromResult<Result<ElarionStreamedFile>>(
-                        ElarionStreamedFile.FromStream(new MemoryStream(), "application/pdf"));
-            }
-            """;
+        diagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == "ELRPC005").Which.Should().Match<Diagnostic>(
+            diagnostic => diagnostic.Severity == DiagnosticSeverity.Error
+                          && diagnostic.GetMessage().Contains("responds with ElarionStreamedFile")
+                          && diagnostic.GetMessage().Contains("OperationTransports.None"));
+        generated.Should().NotContain("Elarion.Manifest.RpcMethod");
+    }
+
+    [Theory]
+    [InlineData("", null)]
+    [InlineData(", Transports = OperationTransports.None", null)]
+    [InlineData(", Transports = OperationTransports.Rpc", "ELRPC005")]
+    [InlineData(", Transports = OperationTransports.Connection | OperationTransports.Agent", "ELRPC005")]
+    public void Spec0086_FR008_AStreamOperation_IsOnNoNamedTransport(string transports, string? expected) {
+        var source =
+            $$"""
+              using System.Collections.Generic;
+              using System.Threading;
+              using System.Threading.Tasks;
+              using Elarion.Abstractions;
+
+              namespace Sample.Manifest;
+
+              public sealed record TailQuery(int Id) : IQuery;
+
+              [Operation("history.tail"{{transports}})]
+              public sealed class Tail : IStreamHandler<TailQuery, int> {
+                  public ValueTask<Result<IAsyncEnumerable<int>>> HandleAsync(TailQuery request, CancellationToken ct) =>
+                      throw new System.NotSupportedException();
+              }
+              """;
 
         var generated = RunGenerator(source, out var diagnostics);
 
-        diagnostics.Should().Contain(diagnostic =>
-            diagnostic.Id == "ELRPC005" && diagnostic.Severity == DiagnosticSeverity.Error);
-        generated.Should().NotContain("documents.download");
+        diagnostics.Should().NotContain(diagnostic => diagnostic.Id == "ELRPC002", "a stream operation has its own shape");
+        if (expected is null)
+            diagnostics.Should().NotContain(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        else
+            diagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == expected).Which.GetMessage().Should()
+                .Contain("is a stream handler");
+        generated.Should().NotContain("Elarion.Manifest.RpcMethod");
+    }
+
+    private static string StreamedFileOperation(string transports) {
+        return $$"""
+                 using System.IO;
+                 using System.Threading;
+                 using System.Threading.Tasks;
+                 using Elarion.Abstractions;
+
+                 namespace Sample.Manifest;
+
+                 public sealed record DownloadQuery(int Id) : IQuery;
+
+                 [Operation("documents.download"{{transports}}), HttpEndpoint("documents/{id:int}")]
+                 public sealed class Download : IHandler<DownloadQuery, Result<ElarionStreamedFile>> {
+                     public ValueTask<Result<ElarionStreamedFile>> HandleAsync(DownloadQuery request, CancellationToken ct) =>
+                         ValueTask.FromResult<Result<ElarionStreamedFile>>(
+                             ElarionStreamedFile.FromStream(new MemoryStream(), "application/pdf"));
+                 }
+                 """;
     }
 
     [Fact]

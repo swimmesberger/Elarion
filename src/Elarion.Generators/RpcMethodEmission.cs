@@ -72,12 +72,13 @@ internal static class RpcMethodEmission {
         DiagnosticSeverity.Warning,
         true);
 
-    public static readonly DiagnosticDescriptor StreamedFileOnJsonTransport = new(
+    // Spec 0086, FR-008: a transport carries what it can. Only a Transports argument that names a transport that routes
+    // by name is an error; without one, such an operation is on none of them.
+    public static readonly DiagnosticDescriptor NotCarriedByName = new(
         "ELRPC005",
-        "A streamed file cannot be carried by an [Operation] transport",
-        "Handler '{0}' responds with ElarionStreamedFile, which only an [HttpEndpoint] can carry; the operation wire, MCP and connections need a "
-        + "payload that serializes. Remove [Operation] and map it with [HttpEndpoint] alone, or respond with ElarionFile "
-        + "(small files) or a pending blob the client downloads (large files).",
+        "A transport that routes by name cannot carry this operation",
+        "Operation '{0}' {1}, which the operation wire, MCP, connections and agents cannot carry, but its Transports name "
+        + "one of them; remove the Transports argument or set it to OperationTransports.None{2}",
         "Elarion.Operations",
         DiagnosticSeverity.Error,
         true);
@@ -369,9 +370,8 @@ internal static class RpcMethodEmission {
             parts.Add($"{ns}.Connection");
         if (entry.OnAgent)
             parts.Add($"{ns}.Agent");
-        // No flag set cannot come from the attribute (its default is All); keep the historical RPC
-        // fallback so a malformed constant still maps somewhere deterministic.
-        return parts.Count > 0 ? string.Join(" | ", parts) : $"{ns}.Rpc";
+        // OperationTransports.None: an operation that no transport routing by name carries, reached by its type.
+        return parts.Count > 0 ? string.Join(" | ", parts) : $"{ns}.None";
     }
 
     /// <summary>
@@ -419,21 +419,30 @@ internal static class RpcMethodEmission {
         var isNameInferred = string.IsNullOrEmpty(explicitName);
         var operationName = isNameInferred ? InferOperationName(type.Name) : explicitName!;
 
-        var (onRpc, onMcp, onConnection, onAgent) = ReadTransports(attr);
-
         ct.ThrowIfCancellationRequested();
+        // A streamed file and a stream cannot cross a JSON surface: such an operation is carried by its route or by the
+        // host's mapping, and is no operation of the transports that route by name.
+        if (WhyNotCarriedByName(type) is { } why) {
+            if (TransportsArgument(attr) is { } written && (written & AllTransports) != 0)
+                report?.Invoke(DiagnosticInfo.Create(
+                    NotCarriedByName,
+                    attr.ApplicationSyntaxReference?.GetSyntax(ct).GetLocation() ?? type.Locations.FirstOrDefault(),
+                    type.ToDisplayString(),
+                    why,
+                    why == StreamedFileReason
+                        ? ". To offer it there, respond with ElarionFile (small files) or a pending blob the client downloads "
+                          + "(large files)"
+                        : string.Empty));
+            return false;
+        }
+
         if (!HandlerShape.TryResolve(type, out var requestType, out var responseInner, out _)) {
             report?.Invoke(DiagnosticInfo.Create(
                 MissingHandlerShape, type.Locations.FirstOrDefault(), type.ToDisplayString()));
             return false;
         }
 
-        // A stream cannot cross a JSON surface; registering the operation would only fail at its first call.
-        if (responseInner.ToDisplayString(fmt) == ElarionGeneratorConventions.StreamedFileResponseTypeFqn) {
-            report?.Invoke(DiagnosticInfo.Create(
-                StreamedFileOnJsonTransport, type.Locations.FirstOrDefault(), type.ToDisplayString()));
-            return false;
-        }
+        var (onRpc, onMcp, onConnection, onAgent) = ReadTransports(attr, type);
 
         var (toolName, hasMcpMethod) = ReadMcpMethod(type, mcpMethodType);
         if (hasMcpMethod && !onMcp)
@@ -495,11 +504,12 @@ internal static class RpcMethodEmission {
         foreach (var attribute in type.GetAttributes())
             if (attribute.AttributeClass?.ToDisplayString() == OperationAttributeMetadataName) {
                 isOperation = true;
-                onRpc |= ReadTransports(attribute).OnRpc;
+                onRpc |= ReadTransports(attribute, type).OnRpc;
             }
 
-        // The manifest's operation pass already reports the declarations of a handler that is an operation elsewhere.
-        var ownReport = isOperation ? null : report;
+        // The manifest's operation pass already reports the declarations of an operation it registers; one that answers a
+        // streamed file it leaves to its route.
+        var ownReport = isOperation && WhyNotCarriedByName(type) is null ? null : report;
         var isIdempotent = HasIdempotentAttribute(type);
         var errors = ErrorContractDiscovery.Collect(type, requestType, compilation, isIdempotent, ownReport, responseInner);
         if (ownReport is not null) {
@@ -608,17 +618,51 @@ internal static class RpcMethodEmission {
             : moduleName;
     }
 
-    // OperationTransports flags: Rpc = 1, Mcp = 2, Connection = 4, Agent = 8, All = 15 (default when the named
+    // OperationTransports flags: None = 0, Rpc = 1, Mcp = 2, Connection = 4, Agent = 8, All = 15 (default when the named
     // argument is absent). A constant baked by an older Elarion (All = 3 or 7) decodes without the later surfaces —
     // correct: that compilation never opted into them.
-    internal static (bool OnRpc, bool OnMcp, bool OnConnection, bool OnAgent) ReadTransports(AttributeData attr) {
-        var transports = 15;
-        foreach (var named in attr.NamedArguments)
-            if (named.Key == "Transports" && named.Value.Value is int value) {
-                transports = value;
-                break;
-            }
+    internal const int AllTransports = 1 | 2 | 4 | 8;
 
+    private const string StreamedFileReason = "responds with ElarionStreamedFile";
+
+    /// <summary>The <c>Transports</c> argument written on an <c>[Operation]</c>, or <see langword="null"/> when none is.</summary>
+    internal static int? TransportsArgument(AttributeData attr) {
+        foreach (var named in attr.NamedArguments)
+            if (named.Key == "Transports" && named.Value.Value is int value)
+                return value;
+
+        return null;
+    }
+
+    /// <summary>
+    /// Why no transport that routes by name can carry the handler, as ELRPC005 says it: it answers
+    /// <c>ElarionStreamedFile</c>, or it is a stream handler. <see langword="null"/> for a handler they can carry.
+    /// </summary>
+    internal static string? WhyNotCarriedByName(INamedTypeSymbol type) {
+        if (HandlerShape.FindHandlerInterface(type) is null)
+            return HandlerShape.FindStreamHandlerInterface(type) is null ? null : "is a stream handler";
+
+        return HandlerShape.TryResolve(type, out _, out var responseInner, out _)
+               && responseInner.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+               == ElarionGeneratorConventions.StreamedFileResponseTypeFqn
+            ? StreamedFileReason
+            : null;
+    }
+
+    /// <summary>
+    /// The transports that route by name and carry the handler of an <c>[Operation]</c> (spec 0086, FR-006, FR-008): its
+    /// <c>Transports</c>, <c>All</c> when the argument is not written, and none for a handler they cannot carry (see
+    /// <see cref="WhyNotCarriedByName"/>). Every generator and analyzer that asks whether an operation is on one of these
+    /// transports asks this.
+    /// </summary>
+    internal static int CarriedTransports(AttributeData attr, INamedTypeSymbol type) {
+        return WhyNotCarriedByName(type) is null ? TransportsArgument(attr) ?? AllTransports : 0;
+    }
+
+    /// <summary><see cref="CarriedTransports"/> as one flag per transport.</summary>
+    internal static (bool OnRpc, bool OnMcp, bool OnConnection, bool OnAgent) ReadTransports(
+        AttributeData attr, INamedTypeSymbol type) {
+        var transports = CarriedTransports(attr, type);
         return ((transports & 1) != 0, (transports & 2) != 0, (transports & 4) != 0, (transports & 8) != 0);
     }
 

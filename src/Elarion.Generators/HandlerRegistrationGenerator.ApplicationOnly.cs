@@ -28,9 +28,6 @@ public sealed partial class HandlerRegistrationGenerator {
 
     private const string HttpEndpointAttributeName = HttpEndpointEmission.HttpEndpointAttributeMetadataName;
 
-    // The value of OperationTransports.All; an [Operation] without Transports offers the handler on every named transport.
-    private const int AllTransports = 1 | 2 | 4 | 8;
-
     /// <summary>
     /// Whether the handler is application-only, and the diagnostics of what contradicts it. A job's requirement is
     /// ELJOB005's and a job of an event ELJOB003's, so neither is reported twice.
@@ -53,7 +50,8 @@ public sealed partial class HandlerRegistrationGenerator {
         foreach (var attribute in classSymbol.GetAttributes()) {
             var name = attribute.AttributeClass?.ToDisplayString();
             string? offeredBy = null;
-            if (name == RpcMethodEmission.OperationAttributeMetadataName && OperationTransportsOf(attribute) != 0)
+            if (name == RpcMethodEmission.OperationAttributeMetadataName
+                && RpcMethodEmission.CarriedTransports(attribute, classSymbol) != 0)
                 offeredBy = "[Operation]";
             else if (name == HttpEndpointAttributeName)
                 offeredBy = "[HttpEndpoint]";
@@ -92,13 +90,5 @@ public sealed partial class HandlerRegistrationGenerator {
     /// <summary>What makes the handler application-only, as the diagnostics name it.</summary>
     internal static string ApplicationOnlyReason(INamedTypeSymbol classSymbol) {
         return OperationDefaults.IsJob(classSymbol) ? "[Job]: the job worker runs it" : "[ApplicationOnly]";
-    }
-
-    private static int OperationTransportsOf(AttributeData attribute) {
-        foreach (var named in attribute.NamedArguments)
-            if (named.Key == "Transports" && named.Value.Value is int transports)
-                return transports;
-
-        return AllTransports;
     }
 }

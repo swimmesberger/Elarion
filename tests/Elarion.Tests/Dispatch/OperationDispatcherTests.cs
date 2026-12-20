@@ -54,6 +54,24 @@ public sealed class OperationDispatcherTests {
     }
 
     [Fact]
+    public void ARouteOnNoTransport_IsOfferedByNoTransport() {
+        // Spec 0086, FR-006: OperationTransports.None keeps an operation off every transport that routes by name.
+        var registry = new OperationDispatcher()
+            .Map<Ping, Pong>("quotes.get", OperationTransports.None)
+            .Freeze();
+
+        foreach (var transport in new[] {
+                     OperationTransports.Rpc, OperationTransports.Mcp, OperationTransports.Connection,
+                     OperationTransports.Agent, OperationTransports.All
+                 }) {
+            registry.TryGetRoute("quotes.get", transport, out _).Should().BeFalse();
+            registry.RoutesFor(transport).Should().BeEmpty();
+        }
+
+        registry.AllRoutes.Should().ContainSingle(route => route.Name == "quotes.get");
+    }
+
+    [Fact]
     public async Task DispatchAsync_ResolvesDecoratedHandlerFromScope_AndBoxesResult() {
         var registry = new OperationDispatcher().Map<Ping, Pong>("ping").Freeze();
         using var provider = new ServiceCollection()

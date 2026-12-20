@@ -246,17 +246,12 @@ internal sealed class JsonMetadataPlanner {
         return Is(response, _unit) ? null : response;
     }
 
+    // On a transport that routes by name, which serializes it with the module's context: not an operation on none of
+    // them (OperationTransports.None), nor one they cannot carry (a streamed file, a stream), by the generators' rule.
     private bool IsOnATransport(INamedTypeSymbol type) {
-        foreach (var attribute in type.GetAttributes()) {
-            if (!Is(attribute.AttributeClass, _handlerAttribute))
-                continue;
-
-            foreach (var argument in attribute.NamedArguments)
-                if (argument.Key == "Transports" && argument.Value.Value is int transports)
-                    return transports != 0;
-
-            return true;
-        }
+        foreach (var attribute in type.GetAttributes())
+            if (Is(attribute.AttributeClass, _handlerAttribute))
+                return RpcMethodEmission.CarriedTransports(attribute, type) != 0;
 
         return false;
     }

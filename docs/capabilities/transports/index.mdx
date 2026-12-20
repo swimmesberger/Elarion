@@ -44,9 +44,12 @@ gRPC adds explicit generated protobuf-to-application mapping in the service over
 The operation wire and MCP share a single identity, the operation name. A handler opts into them with one
 `[Operation("module.action")]` attribute (the operation name is optional — `[Operation]` alone is valid and the name is
 inferred by convention), and the `Transports` flag (`OperationTransports.Rpc`, `OperationTransports.Mcp`,
-`OperationTransports.Connection`, or `OperationTransports.All`, the default) selects which name-routed
-surfaces expose it. HTTP endpoints are a separate opt-in via
-`[HttpEndpoint]` because they need route, verb, and parameter binding that do not fit a flags enum.
+`OperationTransports.Connection`, `OperationTransports.Agent`, a combination, `OperationTransports.All`, the default,
+or `OperationTransports.None`) selects which name-routed surfaces may carry it. HTTP endpoints are a separate opt-in
+via `[HttpEndpoint]` because they need route, verb, and parameter binding that do not fit a flags enum. gRPC, a
+connection adapter, a custom transport and an endpoint of the host reach an operation by its type, so an operation
+only they should reach sets `Transports = OperationTransports.None`. A transport carries what it can: an operation
+that answers `ElarionStreamedFile`, and a stream operation, are on no name-routed surface and need no flag to say so.
 
 Under the hood, the operation wire and MCP are not two parallel stacks. There is one transport-neutral
 **named request/reply bus** — `OperationDispatcher` — that maps an operation name to a handler and invokes
