@@ -5,6 +5,12 @@ export interface JsonSchema {
   required?: string[]
   items?: JsonSchema
   enum?: Array<string | number | boolean | null>
+  /**
+   * The one value the node admits (JSON Schema 2020-12). The server exports the type discriminator of each case of a
+   * polymorphic record (`[JsonPolymorphic]`) this way; the generator renders it as that literal. Only a scalar is
+   * supported.
+   */
+  const?: string | number | boolean | null
   format?: string
   default?: unknown
   oneOf?: unknown[]
