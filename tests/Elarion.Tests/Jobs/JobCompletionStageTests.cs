@@ -163,6 +163,8 @@ public sealed class JobCompletionStageTests {
         context.IsJob.Should().BeFalse();
         context.JobId.Should().BeNull();
         context.Attempt.Should().Be(0);
+        context.Invoking(static c => c.Id).Should().Throw<InvalidOperationException>()
+            .WithMessage("*scope that runs no job*IJobContext.JobId*IJobContext.IsJob*");
     }
 
     [Fact]
@@ -177,6 +179,7 @@ public sealed class JobCompletionStageTests {
         var context = running.ServiceProvider.GetRequiredService<IJobContext>();
         context.IsJob.Should().BeTrue();
         context.JobId.Should().Be(jobId);
+        context.Id.Should().Be(jobId, "inside a job the id needs no check");
         context.Attempt.Should().Be(2);
         other.ServiceProvider.GetRequiredService<IJobContext>().IsJob.Should().BeFalse();
     }

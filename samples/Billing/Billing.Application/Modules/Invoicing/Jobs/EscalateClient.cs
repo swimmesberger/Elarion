@@ -18,7 +18,7 @@ public sealed class EscalateClient(IJobContext job, ICollectionsAgency agency) :
     public sealed record Command(Guid ClientId, int OverdueInvoices) : ICommand;
 
     public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
-        await agency.EscalateClientAsync(command.ClientId, command.OverdueInvoices, job.JobId!.Value.ToString("N"), ct);
+        await agency.EscalateClientAsync(command.ClientId, command.OverdueInvoices, job.Id.ToString("N"), ct);
         return Result.Success();
     }
 }

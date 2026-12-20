@@ -47,7 +47,7 @@ public sealed class JobCompositionTests {
             [Job("demo.record")]
             public sealed class RecordHandler(ISqlSession session, IJobContext job) : IHandler<Record> {
                 public async ValueTask<Result> HandleAsync(Record request, CancellationToken ct) {
-                    var id = job.JobId!.Value.ToString("N");
+                    var id = job.Id.ToString("N");
                     await session.ExecuteAsync($"INSERT INTO store_demo_rows (id, tag) VALUES ({id}, {request.Tag})", ct);
                     return Result.Success();
                 }

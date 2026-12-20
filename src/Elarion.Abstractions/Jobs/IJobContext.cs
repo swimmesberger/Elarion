@@ -27,7 +27,7 @@ namespace Elarion.Abstractions.Jobs;
 /// [Job("payments.capture"), NoTransaction]
 /// public sealed class Capture(IJobContext job, IPaymentProvider provider) : IHandler&lt;Capture.Command&gt; {
 ///     public async ValueTask&lt;Result&gt; HandleAsync(Command command, CancellationToken ct) {
-///         await provider.CaptureAsync(command.PaymentId, idempotencyKey: job.JobId!.Value.ToString("N"), ct);
+///         await provider.CaptureAsync(command.PaymentId, idempotencyKey: job.Id.ToString("N"), ct);
 ///         return Result.Success();
 ///     }
 /// }
@@ -68,8 +68,27 @@ public interface IJobContext {
     /// <summary>Whether this scope runs a job.</summary>
     bool IsJob { get; }
 
-    /// <summary>The id of the job this scope runs, the same in every attempt; <see langword="null"/> outside a job.</summary>
+    /// <summary>
+    /// The id of the job this scope runs, the same in every attempt; <see langword="null"/> outside a job. For code that runs
+    /// both inside and outside a job; a handler that needs the id reads <see cref="Id"/>.
+    /// </summary>
     Guid? JobId { get; }
+
+    /// <summary>
+    /// The id of the job this scope runs, the same in every attempt: <see cref="JobId"/> without the
+    /// <see langword="null"/>, for a job's handler that uses it as an idempotency key (<c>job.Id.ToString("N")</c>). Inside a
+    /// step of a workflow run, the step's id.
+    /// </summary>
+    /// <remarks>
+    /// A <c>[Job]</c> handler is a handler: a user, a test or another handler can send it outside a job too, where there is
+    /// no id to answer. Read there, <see cref="Id"/> throws, as <see cref="Nullable{T}.Value"/> does, with a message that
+    /// says so; a handler that runs both ways reads <see cref="JobId"/> or checks <see cref="IsJob"/>.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The scope runs no job.</exception>
+    Guid Id => JobId ?? throw new InvalidOperationException(
+        "IJobContext.Id was read in a scope that runs no job, so there is no job id: the handler was sent outside a job, "
+        + "by a user, a test or another handler. A handler that also runs outside a job reads IJobContext.JobId, which is "
+        + "null there, or checks IJobContext.IsJob first.");
 
     /// <summary>Which attempt this is, starting at 1 and counting interrupted runs; 0 outside a job.</summary>
     int Attempt { get; }

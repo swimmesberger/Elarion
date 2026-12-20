@@ -31,7 +31,7 @@ public sealed class HandOverInvoice(IJobContext job, ISqlSession db, ICollection
             ClientEmail = client.Email,
             AmountCents = invoice.AmountCents,
             Currency = invoice.Currency
-        }, job.JobId!.Value.ToString("N"), ct);
+        }, job.Id.ToString("N"), ct);
 
         await db.UpdateAsync(Invoice.ByKey(invoice.Id), [Invoice.Set.Status(InvoiceStatus.InCollections)], ct);
         return Result.Success();
