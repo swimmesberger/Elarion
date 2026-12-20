@@ -96,6 +96,7 @@ when nothing declares it, so a schema without declarations is byte-identical:
 | `methods.{m}.presets.{name}` | A named params value: every required member, and every other member that differs from the request's default (`null` where the preset clears one), in the wire form. | [`[RequestPreset]`](/docs/reference/attributes#requestpreset) on a static readonly field of the handler |
 | `methods.{m}.sortKeys` | The keys of the handler's sort map in declaration order: `key`, `direction` (`ascending`/`descending`, what a bare key applies) and `default: true` on the default key. | One static [`SortMap`](/docs/capabilities/pagination#offset-pagination) or [`SqlSortMap`](/docs/capabilities/pagination#pages-on-the-sql-session) field on the handler |
 | `methods.{m}.maxSortLevels` | How many keys one sort may combine (the map's `MaxLevels`, 3 unless the builder sets another). Exported with `sortKeys`. | The same sort map |
+| `methods.{m}.sortKeyFamilies` | The map's [sort key families](/docs/capabilities/pagination#sort-keys-known-only-at-run-time) in declaration order: `prefix` and `direction` (what a bare key of the family applies). A key of a family is the prefix and a name known only at run time (`field:built`). Exported with `sortKeys`, and only when the map declares a family. | `AddFamily` on the same sort map |
 | `methods.{m}.maxRequestBytes`, `endpoints.{e}.maxRequestBytes` | The largest request body in bytes. The `errors` then list `request.too_large`. | [`[RequestLimits]`](/docs/reference/attributes#requestlimits) on the handler |
 | `constants.{module}.{name}` | A module's exported constants, module and member camel-cased (`Billing.MaxAmount` → `constants.billing.maxAmount`). | [`[ClientConstants]`](/docs/reference/attributes#clientconstants) on a static class of the module |
 | an upload member's `x-elarion-max-bytes`, `x-elarion-content-types`, `x-elarion-file-extensions` | Its declared limits, next to `x-elarion-upload` (on the items of a collection). The method's `errors` then list `upload.not_found` and, per declared limit, `upload.too_large`, `upload.content_type` or `upload.file_extension` with the limit as typed `data`. | [`[UploadLimits]`](/docs/capabilities/blob-uploads#declaring-the-limits-on-the-member) |
@@ -113,6 +114,23 @@ when nothing declares it, so a schema without declarations is byte-identical:
     { "key": "number", "direction": "ascending" }
   ],
   "maxSortLevels": 3
+}
+```
+
+A list whose sort map also declares a family of keys known only at run time (`.AddFamily("field:")`) carries it after
+the cap:
+
+```json
+"properties.list": {
+  "params": { "…": "…" },
+  "result": { "…": "…" },
+  "sortKeys": [
+    { "key": "name", "direction": "ascending", "default": true }
+  ],
+  "maxSortLevels": 3,
+  "sortKeyFamilies": [
+    { "prefix": "field:", "direction": "ascending" }
+  ]
 }
 ```
 
