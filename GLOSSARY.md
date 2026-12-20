@@ -652,13 +652,13 @@ so they look now and not at their next poll. It carries a name and no data, and 
 interval and nothing else (ADR-0225).
 _Avoid_: signal (a workflow's), notification, event, message
 
-**Durable object** (proposed):
+**Durable object**:
 A class with a key per instance, typed methods, a small state and one alarm. Each call is a **turn**; one that may change
 the object is a database transaction under its lock, on any node. It keeps nothing in memory between turns, which is what
 an actor does (ADR-0231).
 _Avoid_: grain, entity, virtual object, persistent actor, durable state (as a thing of its own)
 
-**Alarm** (proposed):
+**Alarm**:
 The one moment at which a durable object acts by itself. It is stored with the object's state, setting it again replaces
 it, and a job merely wakes the object for it.
 _Avoid_: timer, reminder, schedule
@@ -693,17 +693,17 @@ _Avoid_: saga, orchestration, process manager, pipeline
 One command or query a workflow run sends under a name; its result is recorded once and returned on every replay.
 _Avoid_: activity, stage
 
-**Undo** (proposed):
+**Undo**:
 The command a workflow step names to take itself back, sent when the run ends with an error, the last step's first.
 _Avoid_: rollback (which is a transaction's), compensation handler, saga
 
-**Signal** (proposed):
+**Signal**:
 A value sent to one workflow run under a name and type the workflow declares, kept when it arrives before the run waits
 for it. A fact for any number of
 listeners is an integration event.
 _Avoid_: external event, message, callback
 
-**Stalled run** (proposed):
+**Stalled run**:
 A workflow run whose recorded steps no longer fit the code. It waits for code that fits or for an operator, and is not
 failed.
 _Avoid_: broken run, non-deterministic run

@@ -755,7 +755,12 @@ Jobs are designed for PostgreSQL and also work on SQLite, with these differences
   [integration event](/docs/capabilities/events); see
   [Job, event or after-commit work](/docs/concepts/background-work#job-event-or-after-commit-work).
 - **Not a job engine for any volume.** The defaults target one to ten nodes on the one PostgreSQL the application
-  already runs. Beyond that tier, run a dedicated job engine beside Elarion.
+  already runs. Workers claim one after another, so the database sets the ceiling and more nodes do not raise it: in
+  the [measurement behind the design](https://github.com/swimmesberger/Elarion/blob/main/specs/0068-durable-jobs.plan.md),
+  one PostgreSQL on a developer machine started 1,800 to 1,950 jobs per second with three nodes, and no more with ten.
+  Everything that runs as a job shares that ceiling: a [schedule](/docs/capabilities/schedules-and-timers)'s runs, every advance of
+  a [workflow](/docs/capabilities/workflows) and each of its steps that is a job, and the alarm of a
+  [durable object](/docs/capabilities/durable-objects). Beyond that tier, run a dedicated job engine beside Elarion.
 
 The design and its rejected alternatives are in
 [ADR-0221](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0221-a-durable-job-is-a-command-that-runs-later.md).

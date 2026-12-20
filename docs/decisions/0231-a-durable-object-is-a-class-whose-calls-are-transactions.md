@@ -6,7 +6,7 @@ status: stable
 ---
 # ADR-0231: A durable object is a class whose calls are transactions
 
-- Status: Accepted (2026-12-19; not built yet)
+- Status: Accepted (2026-12-19)
 - Date: 2026-12-17
 - Related: [ADR-0225](0225-the-job-row-is-the-one-durable-wake-up.md) (the wake-up),
   [ADR-0142](0142-the-sql-session-is-the-unit-of-work.md), [ADR-0151](0151-locks-on-the-sql-session-and-on-sqlite.md) and

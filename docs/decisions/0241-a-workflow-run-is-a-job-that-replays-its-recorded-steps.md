@@ -27,8 +27,7 @@ stays unique across nodes, and how an advance stops in the middle of an `async` 
 1. **Replay.** Every advance creates the workflow and runs its method from the start. `StepAsync(name, request)`
    answers the recorded answer when a record of that name exists, and runs the step's handler through its whole
    pipeline when none does. A name asked for twice in one pass fails the run naming the step; a step without a record
-   while an earlier record was not asked for yet means the code no longer fits the record (a stalled run, FR-030, in a
-   later pull request; until then the advance is retried).
+   while an earlier record was not asked for yet means the code no longer fits the record (a stalled run, FR-030).
 2. **A run is a job row.** The run's id is its job's id, its name the workflow's, its command the workflow's input.
    Claim, lease, retries, tenant, retention, cancel and `jobs.changed` are the job's; a run's state is read from its
    job. `Elarion.Workflows` adds two tables in a migration stream of its own, the run (tenant, workflow, key, latest)

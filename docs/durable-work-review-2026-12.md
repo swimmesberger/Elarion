@@ -198,6 +198,9 @@ cheaper claim the condition for delivering events as jobs. That caution was alre
 **To pick it up.** Small, documentation only, plus the two measurements when the benchmark's load mode has a
 PostgreSQL to run on.
 
+**Done (2026-12-20).** The two stale sentences are corrected, and the Jobs page states the figure and what shares it
+("What it is not"). The two measurements are open.
+
 ## 8. Replay: the price is stated; keep it visible
 
 **Observed.** A workflow replays its method from the start on every advance
@@ -278,6 +281,10 @@ Small, and best done before the pull request merges.
 - **The pull request's description** says of workflows that schedules, telemetry and the published page "are still to
   come" and describes all three as done in the next sentence.
 
+**Done (2026-12-20).** ADR-0231's header, ADR-0241's point 1 and the five "(proposed)" marks in the glossary are
+corrected, and ADR-0245 supersedes ADR-0243, which settles the first item. Open: the glossary's entry for the
+application call, which spec 0086 rewrites, and the pull request's description.
+
 ## 12. Remove, do not deprecate
 
 **Observed.** Four types exist only to fail a build with a hint: `ScheduledJobAttribute`, marked
@@ -292,6 +299,9 @@ migrates from the changelog and the published page, and a stub is machinery kept
 
 **To pick it up.** Small. `ScheduledJobAttribute` belongs to the pull request; the three hosting stubs are a change of
 their own. ADR-0245 follows the rule already (its point 11).
+
+**Done (2026-12-20).** `ScheduledJobAttribute` is deleted, and spec 0069's FR-032 no longer asks the build to name the
+replacement. Open: the three hosting stubs.
 
 ## How this relates to pages that already exist
 
