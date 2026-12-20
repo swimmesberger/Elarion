@@ -91,7 +91,54 @@ function fakeEvents() {
   return {source, emit: (topic: string) => handlers.get(topic)?.forEach((handler) => handler())}
 }
 
+// The shape of the generated events client (`createElarionEventsClient`): typed by its topics and their payloads.
+type Topic = "invoices.changed" | "clients.changed"
+interface GeneratedEventsClient {
+  subscribe<T extends Topic>(topic: T, handler: (payload: { readonly id: string }) => void): () => void
+  subscribe<T extends Topic>(
+    topic: T,
+    options: { readonly resource?: string },
+    handler: (payload: { readonly id: string }) => void
+  ): () => void
+  onConnected(handler: () => void): () => void
+  close(): void
+}
+
+// What the generated `createElarionEvents` returns: the client under `$client`, beside the topics.
+interface GeneratedEventsApi {
+  readonly $client: GeneratedEventsClient
+  readonly invoices: { readonly changed: { subscribe(handler: (payload: { readonly id: string }) => void): () => void } }
+}
+
+function generatedEvents(source: ClientEventSource): GeneratedEventsApi {
+  const client: GeneratedEventsClient = {
+    subscribe: ((topic: Topic, handler: (payload: unknown) => void) => source.subscribe(topic, handler)) as never,
+    onConnected: () => () => {},
+    close: () => {},
+  }
+  return {$client: client, invoices: {changed: {subscribe: (handler) => client.subscribe("invoices.changed", handler)}}}
+}
+
 describe("the shell contract", () => {
+  it("takes the client events as createElarionEvents returns them, or the generated client itself", () => {
+    const events = generatedEvents(fakeEvents().source)
+    const init = {capabilities: caps([]), transport: {rpcUrl: "/rpc"}}
+
+    expect(createShell({...init, events}).events).toBe(events.$client)
+    expect(createShell({...init, events: events.$client}).events).toBe(events.$client)
+    expect(createShell(init).events).toBeUndefined()
+  })
+
+  it("gives a module the events of an init whose other services are all supplied", () => {
+    const events = generatedEvents(fakeEvents().source)
+    const complete = createShell({capabilities: caps([]), transport: {rpcUrl: "/rpc"}})
+    const wrapper = ({children}: { children: ReactNode }) => (
+      <ShellProvider value={{...complete, events}}>{children}</ShellProvider>
+    )
+    const {result} = renderHook(() => useShell(), {wrapper})
+    expect(result.current.events).toBe(events.$client)
+  })
+
   it("refuses a module outside a shell", () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     expect(() => renderHook(() => useShell())).toThrow(/ShellProvider/)
@@ -205,6 +252,25 @@ describe("useList", () => {
     await waitFor(() => expect(calls.length).toBe(before + 1))
     act(() => events.emit("clients.changed"))
     expect(calls.length).toBe(before + 1)
+  })
+
+  it("queries again on the events of the shell's createElarionEvents", async () => {
+    const {client, calls} = fakeClient()
+    const events = fakeEvents()
+    const queryClient = new QueryClient({defaultOptions: {queries: {retry: false}}})
+    const shell = createShell({
+      capabilities: caps(["invoices.list"]),
+      transport: {rpcUrl: "/rpc"},
+      events: generatedEvents(events.source),
+    })
+    const wrapper = ({children}: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}><ShellProvider value={shell}>{children}</ShellProvider></QueryClientProvider>
+    )
+    const {result} = renderHook(() => useList(client, "invoices.list", {requeryOn: ["invoices.changed"]}), {wrapper})
+    await waitFor(() => expect(result.current.isPending).toBe(false))
+    const before = calls.length
+    act(() => events.emit("invoices.changed"))
+    await waitFor(() => expect(calls.length).toBe(before + 1))
   })
 
   it("selects rows and drops the selection on another page", async () => {
