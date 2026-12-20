@@ -2,6 +2,9 @@
 
 ## 2026-12-20
 
+* **Update**: [ADR-0245](decisions/0245-a-handler-is-code-an-operation-is-the-way-in.md) is accepted and [spec 0086](../specs/0086-an-operation-is-the-way-in.md) approved, neither built yet; [ADR-0243](decisions/0243-a-job-handler-is-application-only.md) and [ADR-0218](decisions/0218-the-handler-attribute-becomes-operation.md) are superseded by it
+* **Creation**: [ADR-0245](decisions/0245-a-handler-is-code-an-operation-is-the-way-in.md) (proposed) with [spec 0086](../specs/0086-an-operation-is-the-way-in.md) (draft): `[Operation]` replaces `[Handler]` and is the one declaration that lets a caller in, only an operation has a permission, and the old names go without stubs; it takes over the rename of ADR-0218 and would supersede ADR-0243; the glossary notes the proposal on five entries, and `AGENTS.md` gets the rule "Remove, do not deprecate"
+* **Creation**: [Review of the durable-work pull request](durable-work-review-2026-12.md), the answer to a question about the API design of pull request #317, kept so its twelve points can be picked up later; nothing in it is decided
 * **Creation**: [ADR-0242](decisions/0242-an-agent-skill-ships-in-the-elarion-package.md) (accepted): the `elarion` skill ships in the `Elarion` NuGet package, after Microsoft described the convention for skills in packages
 * **Update**: [ADR-0243](decisions/0243-a-job-handler-is-application-only.md) and [ADR-0244](decisions/0244-the-events-client-reads-its-stream-with-fetch.md) accepted
 * **Added**: [ADR-0244](decisions/0244-the-events-client-reads-its-stream-with-fetch.md) (proposed), the events client reads its stream with fetch so a bearer token reaches it

@@ -1,0 +1,127 @@
+---
+type: Plan
+title: "Plan 0086: an operation is the way in"
+description: "How spec 0086 is built: the rename first and alone, then one predicate in the generators that asks whether a handler carries [Operation], a guard on every handler that does not, an authorization decorator that evaluates only record rules inside an application call, transports that leave the application call they were started in, and event delivery that begins one; in six slices that each stay green."
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-20T18:00:00Z }
+status: stable
+---
+# Plan 0086: an operation is the way in
+
+Builds [spec 0086](0086-an-operation-is-the-way-in.md). The decision and its alternatives are in
+[ADR-0245](../docs/decisions/0245-a-handler-is-code-an-operation-is-the-way-in.md). The plan was written from the
+source of the durable-work pull request (#317) and builds on it: `[ApplicationOnly]`, `ELAUTH017` and `ELAUTH018`
+exist only there. Type names in this plan are today's unless a slice says otherwise.
+
+## What changes
+
+| Part | Where |
+|---|---|
+| `OperationAttribute`, `OperationTransports` with `None`, `McpToolAttribute`, `HandlerScopeAttribute`; `HandlerAttribute`, `HandlerTransports`, `McpHandlerAttribute` and `ApplicationOnlyAttribute` deleted | `Elarion.Abstractions` |
+| the transport-facing types renamed (spec FR-036) | `Elarion.Abstractions/Dispatch`, `Elarion`, `Elarion.Grpc` |
+| `OperationDefaults.IsOperation(type)` replaces `IsApplicationOnly`; `TakesImplicitRequirement` asks for an operation | `Elarion.Generators/OperationDefaults.cs`, the one rule the registration, the stream registration, the schema's client metadata, the catalog and the manifest read |
+| the guard on every handler that is no operation; the authorization decorator on operations and on any handler with `[RequireResource]`; `ELAUTH019`; `ELAUTH017` and `ELAUTH018` deleted; `ELJOB005` narrowed; `[Job]` beside `[Operation]` allowed; `ELRPC002` an error | `HandlerRegistrationGenerator.ApplicationOnly.cs`, `.Discovery.cs`, `.Emit.cs`, `.Jobs.cs` |
+| `[HttpEndpoint]` and the stream registration require `[Operation]` | the HTTP endpoint generator, `StreamHandlerRegistrationGenerator.cs` |
+| inside an application call, only the record rules are evaluated; a stream operation opens an application call after it admitted | `Elarion/Pipeline/AuthorizationDecorator.cs`, `HandlerAuthorizationRequirements.cs`, `StreamAuthorizationDecorator.cs` |
+| the refusal names both ways out; a second guard without the `Result` constraint that throws | `Elarion/Pipeline/ApplicationOnlyDecorator.cs`, renamed with its subject |
+| a way to leave an application call, used by the dispatcher and the invokers | `Elarion/Pipeline/ApplicationCall.cs`, `HandlerDispatcher`, `HandlerInvoker`, `ConnectionHandlerInvoker`, the gRPC invokers, `RpcToolInvoker`, the generated routes, `ElarionHttpResults` |
+| the generated consumer delegate begins the application call, for the handler form and the method form; a consumer's pipeline no longer does | `EventConsumerRegistrationGenerator.cs`, `HandlerRegistrationGenerator.Discovery.cs` (`runsAsApplicationCall`) |
+| an operation that answers a file, and a stream operation, are left out of the transports that route by name; `ELRPC005` only for a `Transports` argument that names one | `RpcMethodEmission`, `McpMetadataEmission`, the connection routes, the agent tools |
+| a send as the application on the test scope | `Elarion.Testing.Sql/ElarionTestScope.cs` |
+| every sample, template and fixture: the new names, `[Operation]` on the handlers with only a route and on the mapped stream handlers, `[ApplicationOnly]` gone; grants files and schema snapshots regenerated | `samples/`, `templates/`, `tests/Elarion.Tests.Fixtures` |
+
+## Choices
+
+1. **The rename is the first slice and changes no behaviour.** It is mechanical and large, so it goes alone: a
+   reviewer then reads the behaviour slices without it. The generators know only the new names from that slice on.
+2. **Nothing is kept for the transition** (`AGENTS.md`, "Remove, do not deprecate"). No obsolete type, no warning for a
+   check that is gone, no option that brings the old checks back. The changelog has a section for the release with a
+   table of old and new names and a list of the changes that do not fail the build, in the order of ADR-0245's
+   consequences. The four obsolete stubs that exist today (`ScheduledJobAttribute` and the three
+   `ElarionReplacedEntry…` extension classes) are not this spec's; the review of the pull request lists them.
+3. **One predicate, in `OperationDefaults`.** A handler is an operation when it carries `[Operation]`. The permission a
+   pipeline enforces stays the permission the catalog lists and the schema exports, because all of them ask it.
+4. **The guard sits in the authorization slot.** A handler that is no operation and has `[RequireResource]` gets the
+   guard outside and the authorization decorator inside it, with the resource bindings only.
+5. **How the decorator asks for record rules only.** Inside an application call it passes requirements that hold the
+   resource requirements and nothing else, and marks them (`AuthorizationRequirements.InProcess`), so
+   `ClaimsAuthorizer` skips the global rules and the ceiling. An authorizer of the host's own that ignores the mark
+   evaluates what it is given, which is only the resources: it can refuse more than the default, never less. Calling
+   `IResourceAuthorizer` from the decorator was the alternative; it would take the decision away from a replaced
+   `IAuthorizer`.
+6. **A handler without requirements keeps its fast path.** An operation reached inside an application call, with no
+   record rule, goes straight to the inner handler, as `!requirements.HasAny` does today.
+7. **How a transport leaves an application call.** `ApplicationCall` gets a second scope that clears the mark for the
+   call it wraps. The dispatcher and the invokers open it before they resolve the chain, so the chain's decorator sees
+   a caller. It costs one write to the `AsyncLocal` per dispatched call; measure it on the web benchmark.
+8. **The throwing guard.** The guard needs `IResultFailureFactory<TResponse>`. A handler whose response is not a
+   `Result` gets a second decorator without the constraint, which throws `InvalidOperationException` with the
+   handler's name and the same two ways out.
+9. **Event delivery.** The generated delegate of a consumer wraps the call in `ApplicationCall.Begin()`. This also
+   settles the method form, which is no handler and has no pipeline to mark the call.
+10. **"May" and "can" for `Transports`.** The generator reads whether `Transports` was written. An operation that
+    answers a file, or a stream operation, with no `Transports` argument is left out of the transports that route by
+    name; with an argument that names one it is `ELRPC005`.
+
+## Slices
+
+Each is one pull request and green on its own.
+
+1. **The names.** `[Operation]`, `OperationTransports`, `[McpTool]`, `[HandlerScope]`, the transport-facing types; the
+   old names deleted; samples, templates, fixtures, published pages and the `elarion` skill. No behaviour changes.
+   FR-002, FR-033 to FR-037.
+2. **`OperationTransports.None` and "carried where it can be".** FR-005, FR-006, FR-008.
+3. **Doors and deliveries.** A transport leaves the application call it was started in; event delivery begins one,
+   while the consumer's pipeline still does as well. FR-019 for events, FR-024, FR-025.
+4. **A handler without `[Operation]` is no way in.** The predicate; `[Operation]` required beside `[HttpEndpoint]` and
+   on a mapped stream handler; the guard on every other handler, the throwing guard, the consumer's pipeline without
+   its own mark; a stream operation opens an application call; `ELAUTH019`; `[ApplicationOnly]`, `ELAUTH017` and
+   `ELAUTH018` deleted; `ELRPC002` an error; the smaller catalog; the test scope's send. FR-001, FR-003, FR-004,
+   FR-007, FR-009 to FR-018, FR-020, FR-028 to FR-030, FR-038. This is the slice that changes what runs.
+5. **Who may call is checked at the entry only.** The decorator's two paths, the mark on the requirements,
+   `ELJOB005` narrowed, `[Job]` beside `[Operation]`. FR-021 to FR-023, FR-026, FR-027, FR-031, FR-032.
+6. **The changelog and the records.** The changelog section (FR-039); the pages that did not move with their slice:
+   Authorization, Handlers, Jobs, Workflows, Testing, gRPC, Custom transports, HTTP endpoints, Server streaming, MCP,
+   Agents, the attribute and diagnostic references; `GLOSSARY.md` (Operation, Operation permission, Application call;
+   "application-only handler" and "HTTP-only endpoint" removed); ADR-0243 and ADR-0218 marked superseded.
+
+## Tests
+
+- **Generator tests** (`tests/Elarion.Tests/Generators`): the predicate for each combination of `[Operation]`,
+  `[HttpEndpoint]`, `[Job]`, a consumer and a stream handler; the catalog and the manifest without the permissions of
+  handlers that are no operation; `ELAUTH019` for each attribute, declared and inherited; `ELJOB005` in its new extent;
+  `ELRPC002` and `ELRPC005` in theirs; the schema without an operation that no name-routing transport carries.
+- **Pipeline tests**: a handler that is no operation, outside and inside an application call; the throwing guard; a
+  declared requirement at the entry and in process; a record rule in process, for a caller who may and one who may not,
+  and with no user; a global rule counted once; the ceiling in process.
+- **One test per way in by type**: gRPC, the connection invoker, `OperationInvoker`, a generated route, a mapped
+  stream and an endpoint of the host that resolves the handler, each against an operation and a handler that is none.
+- **Doors**: a dispatch by name and a call by type started inside an application call, against a caller without the
+  permission; an agent's tool call during its run, with a user who lacks the tool's permission.
+- **Event delivery**: a consumer of each form sends an operation that declares a requirement, on the in-memory bus and
+  from the outbox.
+- **FR-012 and FR-037**: the exported schema and the grants file of the Billing and EdgeTelemetry samples before and
+  after, which may differ only by the permissions of handlers that were no operation.
+- **The repository's own tests.** Many send a handler by its type with no application call and no `[Handler]`. How
+  many was not counted; slice 4 starts with that count, and the test scope's send is written before it so the fixes
+  are mechanical.
+
+## Not verified
+
+- Whether a method-form consumer runs inside an application call today. The handler form does, through
+  `ApplicationCallDecorator`; no mark was found for the method form.
+- Whether the host's commands (`IElarionCommand`) send handlers, and whether they begin an application call.
+- Whether an actor's method that sends a handler outside its event relay runs inside an application call.
+- That nothing in the framework dispatches by name, or calls a framework invoker, for the application itself and
+  relies on the application call it runs in. Choice 7 would make such a call a caller's.
+- That an agent's turn runs outside an application call today. It was read from `AgentRuns.Start`, `AgentToolInvoker`
+  and `StreamAuthorizationDecorator`, which begins none; it was not run.
+- How a stream operation refuses a caller, and whether a handler with `[HttpEndpoint]` may answer something other
+  than a `Result` today.
+- Which other attributes are statements about callers and belong in `ELAUTH019`: `[Idempotent]`, `[VisibleWith]`,
+  `[RequestPreset]`, `[ClientTag]`, `[HttpApi]` and `[Description]` were not read for this.
+- Whether `HandlerClientMetadata`, `StreamHandlerInvoker`, `StreamHandlerInvocation` and `StreamHandlerMetadata` are
+  about the operation or the handler, and so whether the rule of FR-036 renames them.
+- Whether `[Operation]` on an event consumer should build.
+- The cost of the guard, and of choice 7, on a handler that is sent at a high rate.
+- `[Handler]` does not set `Inherited = false`, so a derived handler class inherits it by reflection. Whether the
+  generator reads inherited attributes for it was not checked; the predicate has to follow what the registration does.

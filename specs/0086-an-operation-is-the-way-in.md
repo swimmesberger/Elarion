@@ -1,0 +1,329 @@
+---
+type: Specification
+title: "Spec 0086: an operation is the way in"
+description: "[Operation] replaces [Handler] and becomes the one declaration that lets a caller reach a handler, on a route and on a stream too; a handler without it has no permission and runs only inside an application call; what an operation says about its callers is checked where a caller enters, [RequireResource] on every call; the old names are removed without stubs."
+generated: { by: claude-code/claude-fable-5-2, at: 2026-12-20T18:00:00Z }
+status: stable
+---
+# Spec 0086: an operation is the way in
+
+## Intent
+
+The baseline is the published [Authorization](../docs/concepts/authorization.mdx) and
+[Handlers](../docs/concepts/handlers.mdx) pages. Today a caller reaches a handler through `[Handler]`, through
+`[HttpEndpoint]` alone, through the host's mapping of a stream handler, or by the handler's type, so every handler has
+a permission, and a handler that only the application sends has to say so with `[ApplicationOnly]` or be a job.
+
+With this change one declaration lets a caller in: `[Operation]`, the new name of `[Handler]`. It is required on a
+handler with a route and on a stream handler a caller reaches. A handler without it is code the application runs: it
+needs no attribute, has no permission and runs only inside an application call. What an operation says about its
+callers is checked where a caller enters and never when the application sends the handler, so a job, a workflow step
+and an event consumer can send any operation. `[RequireResource]`, which says which record, holds on every call. The
+old names are removed, not deprecated. The reasons and the rejected alternatives are in
+[ADR-0245](../docs/decisions/0245-a-handler-is-code-an-operation-is-the-way-in.md).
+
+```csharp
+[Operation("invoices.export")]                        // callers with "invoices.export" may do this
+public sealed class StartInvoiceExport(IJobs jobs) : IHandler<…> { … }
+
+[Operation, HttpEndpoint("readings/export")]          // answers a file: carried by its route
+public sealed class ExportReadingsSpreadsheet(ISqlSession db) : IHandler<…> { … }
+
+[Operation]                                           // a stream operation: the host maps it
+public sealed class ExportReadingHistory(ISqlSession db) : IStreamHandler<…> { … }
+
+[Operation(Transports = OperationTransports.None)]    // reached by its type only, through gRPC
+public sealed class GetQuote(ISqlSession db) : IHandler<…> { … }
+
+[Job("invoicing.exportInvoices")]                     // the worker runs it: no caller, no permission
+public sealed class ExportInvoices(IHandlerSender sender) : IHandler<…> { … }
+
+public sealed class WriteExportPage(ISqlSession db) : IHandler<…> { … }   // the job sends it: nothing to add
+```
+
+## User scenarios
+
+### A handler is code: no attribute, no permission (P1)
+
+A developer writes a step that a job sends for each page, a job's handler and an event consumer.
+
+- **Given** a handler without `[Operation]`, **when** the application is built, **then** no permission of its name is
+  in `ElarionPermissions`, the permission catalog, the manifest, the grants file, the exported schema or the generated
+  TypeScript `Permissions`.
+- **Given** such a handler, **when** a job, a workflow step or an operation whose caller was admitted sends it in
+  process, **then** it runs, with no attribute on it.
+- **Given** a job's handler and an event consumer, **when** the application is built, **then** neither has a
+  permission, as before this change.
+
+### An operation lets callers in (P1)
+
+A developer puts `[Operation]` on a handler.
+
+- **Given** a handler with `[Operation("invoices.create")]`, **when** the application is built, **then** it has the
+  permission `invoices.create`, a catalog entry, a schema entry and a client function, and the operation wire serves
+  it.
+- **Given** a handler with `[Operation]` and no name, **when** the application is built, **then** its name is the one
+  `[Handler]` inferred before this change.
+- **Given** an operation with `[HttpEndpoint]`, **when** the application runs, **then** its route and the operation
+  wire both serve it.
+- **Given** a handler that carried `[Handler]` before this change, **when** the schema is exported after it, **then**
+  its entry is what it was.
+
+### A caller cannot reach a handler that is no operation (P1)
+
+A host maps a gRPC method, a route of its own, a stream or a connection adapter to a handler without `[Operation]`.
+
+- **Given** a handler that is no operation, **when** a caller reaches it by its type through gRPC, a connection
+  adapter, a custom transport or an endpoint of the host, **then** the handler does not run, the answer is
+  `forbidden`, and a warning names the handler and says how to make it an operation.
+- **Given** a stream handler without `[Operation]` that the host maps, **when** a caller requests the stream,
+  **then** it is refused in the same way.
+- **Given** an event consumer, **when** its event is delivered, **then** it runs; **when** a caller reaches it by its
+  type from outside an application call, **then** it is refused in the same way.
+- **Given** a handler that is no operation and whose response is not a `Result`, **when** it is reached outside an
+  application call, **then** an exception names the handler.
+- **Given** a test, **when** it sends such a handler through the test scope as the application, **then** the handler
+  runs; **when** it sends it directly, **then** it is refused.
+
+### What an operation says about its callers guards its entry, and only that (P1)
+
+An operation requires a role. Another operation sends it in process, and so does a workflow.
+
+- **Given** an operation with `[RequireRole("Admin")]` and a caller without the role, **when** the caller calls it,
+  **then** the answer is `forbidden`, as before this change.
+- **Given** the same operation and a second operation whose caller was admitted, **when** the second sends the first
+  in process, **then** the first runs, whatever roles the caller has.
+- **Given** the same operation, **when** a job, a workflow step, an event consumer or a node timer sends it, with no
+  user in the scope, **then** it runs.
+- **Given** an operation with `[RequirePolicy]`, **when** the application sends it, **then** the policy is not
+  evaluated.
+- **Given** a global rule, **when** a caller enters at an operation that sends two more handlers, **then** the rule
+  runs once.
+- **Given** a stream operation whose handler sends an operation in process, **when** a caller it admitted is served,
+  **then** the inner operation's permission is not asked for.
+
+### A transport is always a caller's entry (P1)
+
+An agent runs inside a stream operation and calls operations as tools.
+
+- **Given** an agent whose run is a stream operation that admitted its user, **when** the agent calls an operation the
+  user holds no permission for, **then** the tool call answers `forbidden`.
+- **Given** code that runs inside an application call, **when** it dispatches an operation by name through the
+  operation wire's, MCP's, a connection's or an agent's dispatch, or by type through a framework invoker, **then** who
+  may call is checked as for any caller.
+
+### A record rule holds on every call (P2)
+
+An operation takes a list of ids from its caller and sends a handler with `[RequireResource]` for each.
+
+- **Given** a handler with `[RequireResource]`, operation or not, and an admitted caller who may not touch a record,
+  **when** another handler sends it in process with that record's id, **then** it is refused as the attribute declares,
+  with `forbidden` or as a record that does not exist.
+- **Given** the same handler and a caller who may touch the record, **when** it is sent in process, **then** it runs.
+- **Given** the same handler, **when** a job sends it, with no user in the scope, **then** the answer is
+  `unauthorized`, as before this change.
+- **Given** a job's handler with `[RequireResource]`, **when** the application is built, **then** the build fails
+  with `ELJOB005`.
+
+### An operation is carried where it can be (P2)
+
+A developer writes an operation that answers a file, a stream operation, and one that only gRPC should reach.
+
+- **Given** an operation with `[HttpEndpoint]` that answers `ElarionStreamedFile` and sets no `Transports`, **when**
+  the application is built, **then** it builds, its route serves it, and the operation wire, MCP, connections and
+  agents do not.
+- **Given** that operation with `Transports = OperationTransports.Rpc`, **when** the application is built, **then**
+  the build fails with `ELRPC005`.
+- **Given** a stream handler with `[Operation]`, **when** the host maps it and a caller with its permission requests
+  it, **then** the stream is served; **when** a caller without the permission requests it, **then** it is refused.
+- **Given** a handler with `[Operation(Transports = OperationTransports.None)]` behind gRPC, **when** a caller with its
+  permission calls it, **then** it runs, and the operation wire, MCP, connections and agents do not offer it.
+- **Given** a handler that had only `[HttpEndpoint]`, or was reached by its type, before this change, **when** it gets
+  `[Operation]`, **then** its permission has the name it had, and the host's grants need no change.
+
+### One handler is an operation and a job (P2)
+
+A user may send a reminder now, and a schedule sends the same reminder later.
+
+- **Given** a handler with `[Job]` and `[Operation]`, **when** the application is built, **then** it builds.
+- **Given** that handler, **when** a caller with the operation's permission calls it, **then** it runs at once;
+  **when** it is enqueued, **then** the worker runs it later and no permission is asked for.
+- **Given** that handler with `[RequireRole("Admin")]`, **when** the worker runs it, **then** the role is not asked for.
+
+### A statement about callers needs an operation (P3)
+
+A developer puts a route or a requirement on a handler without `[Operation]`.
+
+- **Given** a handler without `[Operation]` that carries `[HttpEndpoint]`, `[McpTool]`, `[RequirePermission]`,
+  `[RequireRole]` or `[AllowAnonymous]`, **when** the application is built, **then** the build fails with `ELAUTH019`,
+  which names the attribute and the two ways out: add `[Operation]`, or remove the attribute.
+- **Given** a handler without `[Operation]` that carries `[RequireResource]` or `[HandlerScope]`, **when** the
+  application is built, **then** it builds.
+- **Given** a handler with `[Operation]` whose response is not a `Result`, **when** the application is built, **then**
+  the build fails with `ELRPC002`.
+
+### An application upgrades from the changelog (P3)
+
+A developer, or a coding agent, upgrades an application that uses the old names.
+
+- **Given** an application that uses `[Handler]`, `HandlerTransports`, `[McpHandler]` or `[ApplicationOnly]`, **when**
+  it is built, **then** the build fails because the name does not exist, and no obsolete type stands in for it.
+- **Given** the changelog entry of the release, **when** the developer follows it, **then** it names every removed
+  and renamed attribute, type and diagnostic with what to write instead, and every change that does not fail the
+  build.
+- **Given** a host with a grant snapshot test, **when** it upgrades, **then** the test names the permissions each role
+  lost, and they are those of handlers no caller could reach.
+- **Given** a host that names such a permission through `ElarionPermissions`, **when** it is built, **then** the build
+  fails, because the member is gone.
+
+## Requirements
+
+### Declaring an operation
+
+- **FR-001**: A handler or a stream handler MUST be an operation exactly when it carries `[Operation]`.
+- **FR-002**: `[Operation]` MUST take an optional name, and MUST infer an omitted name as `[Handler]` does before this
+  change.
+- **FR-003**: A handler that is no operation MUST need no attribute to be sent in process.
+- **FR-004**: `[Operation]` on a handler whose response is not a `Result` MUST be the build error `ELRPC002`.
+
+### Carrying an operation
+
+- **FR-005**: `OperationTransports` MUST have the members `None`, `Rpc`, `Mcp`, `Connection`, `Agent` and `All`, with
+  the values `HandlerTransports` has before this change and `None` as zero. `Transports` on `[Operation]` MUST default
+  to `All`.
+- **FR-006**: The operation wire, MCP, connections and agents MUST offer an operation only when its `Transports`
+  include them, and MUST NOT offer a handler that is no operation.
+- **FR-007**: `[HttpEndpoint]` on an operation MUST give it the route it gives a handler before this change.
+- **FR-008**: An operation that answers `ElarionStreamedFile`, and a stream operation, MUST build without `Transports`
+  and MUST NOT be offered by the operation wire, MCP, connections or agents. A `Transports` argument on one of them
+  that names such a transport MUST be the build error `ELRPC005`.
+- **FR-009**: gRPC, a connection adapter, a custom transport and an endpoint of the host MUST reach an operation by
+  its type whatever its `Transports`.
+
+### Permissions
+
+- **FR-010**: An operation that declares nothing about its callers MUST require the operation permission, named like
+  the operation.
+- **FR-011**: A handler that is no operation MUST NOT have a permission: none in `ElarionPermissions`,
+  `IPermissionCatalog`, the manifest, a module's schema export, the grants file, the exported schema or the generated
+  TypeScript `Permissions`.
+- **FR-012**: The name, the permission, the schema entry, the catalog entry and the generated client of a handler that
+  carries `[Handler]` before this change MUST stay as they are. A handler that carries only `[HttpEndpoint]` before,
+  and a stream handler, MUST keep their name and permission when they carry `[Operation]`.
+- **FR-013**: A handler that is no operation MUST keep its name for telemetry, for the audit action and for its cache
+  resources.
+
+### Entering a handler
+
+- **FR-014**: A handler that is no operation and is reached outside an application call MUST NOT run and MUST answer
+  `forbidden`, with the configured forbidden message.
+- **FR-015**: That refusal MUST write a warning in the category `Elarion.Authorization` that names the handler and both
+  ways out, MUST set the denied outcome on the activity and MUST count in the denial counter.
+- **FR-016**: A handler that is no operation and whose response is not a `Result` MUST throw an exception that names
+  the handler when it is reached outside an application call.
+- **FR-017**: A handler reached inside an application call MUST run, subject to FR-027.
+- **FR-018**: An operation that admitted its caller, a stream operation included, MUST run as an application call.
+- **FR-019**: The framework MUST run a handler for the application inside an application call wherever it does so: the
+  job worker, a schedule, a node timer, a workflow, a durable object, an actor's relay, and the delivery of a domain
+  event and of an integration event, for a consumer of either form.
+- **FR-020**: An event consumer that is reached outside an application call MUST be refused as FR-014 says.
+
+### Who may call
+
+- **FR-021**: When a caller reaches an operation, the pipeline MUST evaluate what the operation says about its callers
+  (the operation permission, or the declared `[RequirePermission]`, `[RequirePermissionFor]`, `[RequireRole]`,
+  `[RequireClaim]`, `[RequirePolicy]` and `[RequireAuthenticated]`), the global rules and the permission ceiling, with
+  the outcomes they have before this change.
+- **FR-022**: When the application sends a handler in process, inside an application call, the pipeline MUST NOT
+  evaluate what the handler says about its callers, a global rule or the permission ceiling.
+- **FR-023**: An `[AllowAnonymous]` operation MUST admit every caller.
+
+### A transport is a caller's entry
+
+- **FR-024**: The dispatch of an operation by name, on the operation wire, MCP, a connection and for an agent, and the
+  framework's calls by type (`OperationInvoker`, the gRPC and connection invokers, a generated route and
+  `ElarionHttpResults`) MUST evaluate FR-021 for every call, also when they are started inside an application call.
+- **FR-025**: An agent's tool call MUST be checked against the permissions of the turn's user while the operation that
+  runs the agent is being served.
+
+### Which record
+
+- **FR-026**: `[RequireResource]` MUST be evaluated on every call of a handler that declares it, operation or not,
+  outside and inside an application call, against the user of the scope, with the answer it gives before this change.
+- **FR-027**: Inside an application call, `[RequireResource]` in a scope without an authenticated user MUST answer
+  `unauthorized`.
+- **FR-028**: A handler with `[RequireResource]` and without `[Operation]` MUST build.
+
+### What the build refuses
+
+- **FR-029**: The build MUST report the error `ELAUTH019` for a handler without `[Operation]` that carries, or
+  inherits, `[HttpEndpoint]`, `[McpTool]`, `[RequirePermission]`, `[RequirePermissionFor]`, `[RequireRole]`,
+  `[RequireClaim]`, `[RequirePolicy]`, `[RequireAuthenticated]` or `[AllowAnonymous]`. Its message MUST name the
+  attribute and both ways out.
+- **FR-030**: The diagnostics `ELAUTH017` and `ELAUTH018` MUST NOT exist.
+- **FR-031**: The build MUST report `ELJOB005` for a job's handler with `[RequireResource]`, and MUST NOT report it for
+  a job's handler that is an operation and declares who may call it.
+- **FR-032**: A handler with `[Job]` and `[Operation]` MUST build. What it says about its callers MUST apply to the
+  callers of the operation, and a run by the worker MUST evaluate none of it.
+
+### Names
+
+- **FR-033**: `[HandlerScope(ServiceScope)]` MUST set the lifetime of any handler, operation or not, under the checks
+  `ELSG011` to `ELSG013`. `[Operation]` MUST NOT have a `Scope`.
+- **FR-034**: `[McpTool]` MUST name the tool an operation becomes on MCP, as `[McpHandler]` does before this change.
+- **FR-035**: `HandlerAttribute`, `HandlerTransports`, `McpHandlerAttribute` and `ApplicationOnlyAttribute` MUST NOT
+  exist, and no type marked obsolete MUST stand in for them.
+- **FR-036**: The public types a transport uses MUST be named for the operation: `OperationDispatcher`,
+  `OperationRoute`, `IOperationGate`, `OperationGates`, `OperationInvoker`, `ConnectionOperationInvoker`,
+  `GrpcOperationInvoker` and `GrpcStreamOperationInvoker`.
+- **FR-037**: Nothing on a wire MUST change for an operation that exists before this change: its name, its URL, its
+  entry in the exported schema, its MCP tool name and its generated client function.
+
+### Tests and upgrade
+
+- **FR-038**: The test scope of `Elarion.Testing.Sql` MUST offer a way to send a request as the application, so a
+  test of a handler that is no operation opens no application call itself.
+- **FR-039**: The changelog entry of the release MUST name every removed and renamed attribute, type and diagnostic
+  with what to write instead, and every change of behaviour that does not fail the build.
+
+## Success criteria
+
+- **SC-001**: Every way a caller can reach an application is found by looking for one declaration, and the
+  permissions an operator can grant are exactly those.
+- **SC-002**: A developer who adds a step, a job or an event consumer changes nothing else: no grant, no attribute, no
+  entry in a list of permissions.
+- **SC-003**: No handler runs for a caller who did not enter through an operation.
+- **SC-004**: A job, a workflow, an event consumer and a timer can use every handler that has no record rule, whatever
+  it says about its callers.
+- **SC-005**: An application is upgraded from the changelog alone: every removed name fails the build, and what cannot
+  fail the build is refused with a message that names the fix or is named first in the changelog.
+- **SC-006**: A reader can tell from a name whether a caller can reach what it names.
+
+## Out of scope
+
+- Work that runs on behalf of a user, which would let a job send a handler with a record rule.
+- A default for `Transports` on a module or an assembly.
+- The shape of `[HttpEndpoint]` itself: its verb, its template and its binding.
+- What a requirement means for a caller who enters: every outcome, message and status stays.
+- The requirements of a client event topic, which guard a subscription and not a handler.
+- A code fix for the rename.
+- How the application call is carried. It stays a fact of the execution context.
+- New names for `IHandler`, `IStreamHandler`, `IHandlerSender` and the handler pipeline: they are about the code and
+  stay.
+
+## Decisions
+
+- [ADR-0245](../docs/decisions/0245-a-handler-is-code-an-operation-is-the-way-in.md): the decision and its rejected
+  alternatives.
+- [ADR-0218](../docs/decisions/0218-the-handler-attribute-becomes-operation.md), superseded: the rename, which
+  ADR-0245 takes over and extends.
+- [ADR-0141](../docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md): the operation
+  permission, which only an operation has from now on, and the application call.
+- [ADR-0243](../docs/decisions/0243-a-job-handler-is-application-only.md): `[ApplicationOnly]`, which this change
+  removes.
+- [ADR-0221](../docs/decisions/0221-a-durable-job-is-a-command-that-runs-later.md): a job's handler, which may be an
+  operation again.
+- [ADR-0219](../docs/decisions/0219-the-first-party-client-covers-http-only-endpoints.md): a handler with a route
+  only, which becomes an operation carried by its route.
+- [ADR-0234](../docs/decisions/0234-mcp-serves-the-operations-the-host-chooses.md): the tool selection, which keeps
+  choosing among the operations whose transports allow it.

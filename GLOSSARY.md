@@ -278,7 +278,8 @@ _Avoid_: API, protocol (which names the format alone), channel
 
 **Operation**:
 A handler exposed under a name (`invoices.create`) that the operation wire, MCP, connections and agents share. Declared
-with `[Handler]`, which ADR-0218 proposes to call `[Operation]`; a handler without it is no operation.
+with `[Handler]`; a handler without it is no operation. ADR-0245 (accepted, not built yet) renames it to `[Operation]`
+and makes it the only declaration that lets a caller in: a handler with a route and a stream handler need it too.
 _Avoid_: RPC method, command (a kind of request), endpoint (which has a route of its own)
 
 **Operation wire**:
@@ -297,7 +298,7 @@ _Avoid_: tool filter, allow list, exposure (which the transport flag decides)
 **HTTP-only endpoint**:
 An `[HttpEndpoint]` handler that the operation wire does not serve, typically because it answers a file. It has the name
 it would have as an operation, for its permission and its generated client function, and is called at its own route only
-(ADR-0219).
+(ADR-0219). ADR-0245 (accepted, not built yet) makes it an operation carried by its route, so this term goes.
 _Avoid_: REST operation, non-RPC handler, raw endpoint
 
 **HTTP API**:
@@ -382,7 +383,7 @@ _Avoid_: policy (an ASP.NET host concept), guard, permission check
 **Operation permission**:
 The permission a handler that declares no requirement takes: an authenticated caller must hold the permission named
 like its operation (`invoices.create`). A declared requirement replaces it, `[AllowAnonymous]` removes it, and an
-event consumer does not take it.
+event consumer does not take it. With ADR-0245 (accepted, not built yet) only an operation has it.
 _Avoid_: default permission, implicit role, derived verb (`invoices.write`)
 
 **Permission grant**:
@@ -434,11 +435,13 @@ _Avoid_: permission snapshot, role export
 **Application call**:
 Code that runs on behalf of the application rather than of a caller (`ApplicationCall`): a handler the authorization
 check admitted, an event consumer, a scheduled job. A handler it calls in process is checked against what it declares
-only, never against its operation permission.
+only, never against its operation permission. With ADR-0245 (accepted, not built yet) such a handler is checked
+against its `[RequireResource]` rules only.
 
 **Application-only handler**:
 A handler that only the application sends, in process: a `[Job]` handler, or one marked `[ApplicationOnly]`. It has no
-permission and runs only inside an application call; a call from outside one is refused (ADR-0243).
+permission and runs only inside an application call; a call from outside one is refused (ADR-0243). With ADR-0245
+(accepted, not built yet) every handler that is no operation is one, so the marker and this term go.
 _Avoid_: system call, internal call, trusted call
 
 **Resource (invalidation)**:
