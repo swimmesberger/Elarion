@@ -9,6 +9,9 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **The `Elarion` package carries the skill for coding agents** (`Elarion`, ADR-0242). `skills/elarion/SKILL.md` teaches
+  an agent to build on the framework and matches the package's version. `dotnet-package-skills install`, Microsoft's
+  prerelease tool, copies it into the repository's `.agents/skills`; run it again after an upgrade.
 - **HTTP APIs: a named set of `[HttpEndpoint]` routes the host maps under a prefix of its own** (`Elarion.Abstractions`,
   `Elarion.AspNetCore`, `Elarion.AspNetCore.OpenApi`, `Elarion.Generators`, ADR-0233, spec 0076). `[HttpApi("public")]`
   on a module class or a handler puts its routes into the HTTP API `public`; `app.MapElarionHttpApi("public",
