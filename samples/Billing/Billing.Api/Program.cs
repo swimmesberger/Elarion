@@ -5,6 +5,7 @@ using Billing.Application.Modules.Invoicing.Services;
 using Billing.Infrastructure.Collections;
 using Billing.Infrastructure.Email;
 using Billing.Infrastructure.Ocr;
+using Elarion.AspNetCore.ProxyIdentity;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
@@ -106,21 +107,23 @@ var app = builder.Build();
 app.UseCors(DevCorsPolicy);
 app.UseAuthentication();
 
-// Development-only: stamp a stable dev principal so ICurrentUser resolves without an external issuer. Its role is the
-// X-Dev-Role header's (X-Dev-Role: operator), admin when the request sends none, so a developer or a test acts as a
-// narrower role by sending one header; the grants above decide what that role may do. A real issuer would mint the
-// user's roles. Outside Development the middleware is not added, and the header means nothing.
+// Development-only: stamp a stable dev principal so ICurrentUser resolves without an external issuer. Its roles are the
+// ones the X-Elarion-Dev-Roles header lists, comma-separated (X-Elarion-Dev-Roles: support,operator), the switch of the
+// framework's development stand-in (Elarion.AspNetCore.ProxyIdentity); without the header it is an admin. So a developer
+// or a test acts as a narrower role by sending one header, and the grants above decide what the roles may do. A real
+// issuer would mint the user's roles. Outside Development the middleware is not added, and the header means nothing.
 if (app.Environment.IsDevelopment())
     app.Use(async (context, next) => {
         if (context.User.Identity?.IsAuthenticated != true) {
-            var role = context.Request.Headers["X-Dev-Role"].ToString();
+            Claim[] roles = context.Request.Headers.TryGetValue(ProxyIdentityDefaults.DevelopmentRolesHeader, out var listed)
+                ? listed.ToString()
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Distinct(StringComparer.Ordinal)
+                    .Select(static role => new Claim(ClaimTypes.Role, role))
+                    .ToArray()
+                : [new Claim(ClaimTypes.Role, "admin")];
             context.User = new ClaimsPrincipal(
-                new ClaimsIdentity(
-                    [
-                        new Claim("sub", "dev-user"),
-                        new Claim(ClaimTypes.Role, role.Length > 0 ? role : "admin")
-                    ],
-                    "Development"));
+                new ClaimsIdentity([new Claim("sub", "dev-user"), ..roles], "Development"));
         }
 
         await next();

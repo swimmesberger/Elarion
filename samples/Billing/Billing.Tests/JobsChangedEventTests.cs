@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Billing.Application.Modules.Invoicing.Receipts;
+using Elarion.AspNetCore.ProxyIdentity;
 using Elarion.Abstractions.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -24,8 +25,8 @@ public sealed class JobsChangedEventTests(BillingHost host) : IClassFixture<Bill
         await using var pageNode = host.CreateHost(runWorker: false);
         using var page = pageNode.CreateClient();
         // An operator, the role the host grants the Jobs module's operate set, jobs.get among it: the development
-        // principal takes its role from the header.
-        page.DefaultRequestHeaders.Add("X-Dev-Role", "operator");
+        // principal takes its roles from the header.
+        page.DefaultRequestHeaders.Add(ProxyIdentityDefaults.DevelopmentRolesHeader, "operator");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(WaitTimeout);
         using var response = await page.GetAsync(

@@ -9,6 +9,8 @@
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore.Mcp\Elarion.AspNetCore.Mcp.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore.OpenApi\Elarion.AspNetCore.OpenApi.csproj"/>
+    <!-- Only for the name of the development roles switch the dev principal in Program.cs reads. -->
+    <ProjectReference Include="..\..\..\src\Elarion.AspNetCore.ProxyIdentity\Elarion.AspNetCore.ProxyIdentity.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Messaging.Outbox\Elarion.Messaging.Outbox.csproj"/>
     <!-- Durable jobs (ADR-0221): the store of the invoice email job and its worker, on the SQL session. -->
     <ProjectReference Include="..\..\..\src\Elarion.Jobs\Elarion.Jobs.csproj"/>
