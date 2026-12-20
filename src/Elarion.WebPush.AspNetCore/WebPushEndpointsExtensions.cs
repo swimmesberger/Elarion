@@ -4,6 +4,7 @@ using System.Text.Json.Serialization.Metadata;
 using Elarion;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Results;
 using Elarion.WebPush;
 using Elarion.WebPush.AspNetCore;
@@ -104,7 +105,7 @@ public static class WebPushEndpointsExtensions {
 
     private static async Task GetPublicKeyAsync(HttpContext context) {
         // A transport is always a caller's entry (ADR-0245): the application's operation checks the caller.
-        using var caller = ApplicationCallMark.Leave();
+        using var caller = ApplicationCall.Leave();
         var handler = context.RequestServices
             .GetRequiredService<IHandler<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>>>();
         var result = await handler.HandleAsync(new WebPushPublicKeyRequest(), context.RequestAborted);
@@ -127,7 +128,7 @@ public static class WebPushEndpointsExtensions {
         }
 
         // A transport is always a caller's entry (ADR-0245): the application's operation checks the caller.
-        using var caller = ApplicationCallMark.Leave();
+        using var caller = ApplicationCall.Leave();
         var handler = context.RequestServices.GetRequiredService<IHandler<PushSubscriptionRequest, Result<Unit>>>();
         var result = await handler.HandleAsync(
             request with { UserAgent = context.Request.Headers.UserAgent.ToString() }, context.RequestAborted);
@@ -142,7 +143,7 @@ public static class WebPushEndpointsExtensions {
         }
 
         // A transport is always a caller's entry (ADR-0245): the application's operation checks the caller.
-        using var caller = ApplicationCallMark.Leave();
+        using var caller = ApplicationCall.Leave();
         var handler = context.RequestServices.GetRequiredService<IHandler<WebPushUnsubscribeRequest, Result<Unit>>>();
         var result = await handler.HandleAsync(request, context.RequestAborted);
         context.Response.StatusCode = result.IsSuccess ? StatusCodes.Status204NoContent : ToStatusCode(result.Error);

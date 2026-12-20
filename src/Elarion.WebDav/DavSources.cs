@@ -1,5 +1,6 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
+using Elarion.Abstractions.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -80,7 +81,7 @@ internal static class DavSources {
             static (provider, cancellationToken) => {
                 // A DAV client is a caller (ADR-0245): its source's operation checks it, even when the host serves the
                 // request from inside an application call; a handler that is no operation is refused.
-                using var caller = ApplicationCallMark.Leave();
+                using var caller = ApplicationCall.Leave();
                 return provider.GetRequiredService<IHandler<TQuery, Result<TListing>>>().HandleAsync(new TQuery(), cancellationToken);
             }));
     }

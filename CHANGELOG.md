@@ -1345,9 +1345,9 @@ minor releases may include breaking changes.
   [Granting permissions](https://elarion.wimmesberger.dev/docs/concepts/authorization#granting-permissions).
 - **`[RequireAuthenticated]`** (`Elarion.Abstractions`): any signed-in caller, in place of the operation's own
   permission.
-- **`ApplicationCall`** (`Elarion`): marks code that runs on behalf of the application. An operation that admitted its
-  caller, the delivery of an event, a job, a schedule, a node timer, a workflow, a durable object, an actor and an
-  actor event relay run as one, and a handler sent in process from it is not asked who may call, only which record
+- **`ApplicationCall`** (`Elarion.Abstractions`, namespace `Elarion.Abstractions.Pipeline`): marks code that runs on
+  behalf of the application. An operation that admitted its caller, the delivery of an event, a job, a schedule, a
+  node timer, a workflow, a durable object, an actor and an actor event relay run as one, and a handler sent in process from it is not asked who may call, only which record
   (`[RequireResource]`). `ApplicationCall.Begin()` starts one at an application's own entry point that serves no
   caller; `ApplicationCall.Leave()` leaves one around a call a custom transport makes for a caller. See
   [On whose behalf the application acts](https://elarion.wimmesberger.dev/docs/concepts/authorization#on-whose-behalf-the-application-acts).
@@ -1503,6 +1503,7 @@ minor releases may include breaking changes.
   | `HandlerInvoker`, `StreamHandlerInvoker`, `StreamHandlerInvocation<TItem>` | `OperationInvoker`, `StreamOperationInvoker`, `StreamOperationInvocation<TItem>` |
   | `ConnectionHandlerInvoker`, `ConnectionHandlerInvokerOptions` | `ConnectionOperationInvoker`, `ConnectionOperationInvokerOptions` |
   | `GrpcHandlerInvoker`, `GrpcStreamHandlerInvoker` | `GrpcOperationInvoker`, `GrpcStreamOperationInvoker` |
+  | `Elarion.Pipeline.ApplicationCall` (`using Elarion.Pipeline;`, in `Elarion`) | `Elarion.Abstractions.Pipeline.ApplicationCall` (`using Elarion.Abstractions.Pipeline;`, in `Elarion.Abstractions`), with the same `Begin()`, `Leave()`, `IsActive` and `Scope`: a package or a custom transport that references the contracts only enters and leaves the application call too |
   | `[HttpEndpoint]` on a handler without `[Handler]` | `[Operation]` beside it, else `ELAUTH019`. `[Operation(Transports = OperationTransports.None)]` keeps it off the transports that route by name; any other `Transports` puts the operation on the operation wire too |
   | `[RequirePermission]`, `[RequirePermissionFor]`, `[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]`, `[RequireAuthenticated]`, `[AllowAnonymous]`, `[HttpEndpoint]` or `[McpTool]` on a handler without `[Operation]`, carried or inherited: an event consumer, a job's handler, a base class | the error `ELAUTH019`: add `[Operation]` to let callers reach the handler, or remove the attribute. A job that callers may start gets an operation that enqueues it, or `[Operation]` beside `[Job]`. `[RequireResource]` needs neither |
   | `[Operation]` on a handler whose response is not a `Result` (the warning `ELRPC002`) | the error `ELRPC002`: answer a `Result` |

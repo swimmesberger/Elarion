@@ -23,7 +23,7 @@ exist only there. Type names in this plan are today's unless a slice says otherw
 | `[HttpEndpoint]` and the stream registration require `[Operation]` | the HTTP endpoint generator, `StreamHandlerRegistrationGenerator.cs` |
 | inside an application call, only the record rules are evaluated; a stream operation opens an application call after it admitted | `Elarion/Pipeline/AuthorizationDecorator.cs`, `HandlerAuthorizationRequirements.cs`, `StreamAuthorizationDecorator.cs` |
 | the refusal names both ways out; a second guard without the `Result` constraint that throws | `Elarion/Pipeline/ApplicationCallGuardDecorator.cs` (`ApplicationCallGuardDecorator`, `ApplicationCallThrowingGuardDecorator`), replacing `ApplicationOnlyDecorator.cs`; `StreamApplicationCallDecorator.cs` (`StreamApplicationCallGuardDecorator`) |
-| a way to leave an application call, used by the dispatcher and the invokers | `Elarion/Pipeline/ApplicationCall.cs`, `HandlerDispatcher`, `HandlerInvoker`, `ConnectionHandlerInvoker`, the gRPC invokers, `RpcToolInvoker`, the generated routes, `ElarionHttpResults` |
+| a way to leave an application call, used by the dispatcher and the invokers | `Elarion.Abstractions/Pipeline/ApplicationCall.cs` (choice 15), `HandlerDispatcher`, `HandlerInvoker`, `ConnectionHandlerInvoker`, the gRPC invokers, `RpcToolInvoker`, the generated routes, `ElarionHttpResults` |
 | the generated consumer delegate begins the application call, for the handler form and the method form; a consumer's pipeline no longer does | `EventConsumerRegistrationGenerator.cs`, `HandlerRegistrationGenerator.Discovery.cs` (`runsAsApplicationCall`) |
 | an operation that answers a file, and a stream operation, are left out of the transports that route by name; `ELRPC005` only for a `Transports` argument that names one | `RpcMethodEmission`, `McpMetadataEmission`, the connection routes, the agent tools |
 | a send as the application on the test scope | `Elarion.Testing.Sql/ElarionTestScope.cs` |
@@ -54,8 +54,8 @@ exist only there. Type names in this plan are today's unless a slice says otherw
    call it wraps (`ApplicationCall.Leave()`). The dispatcher and the invokers open it before they resolve the chain, so
    the chain's decorator sees a caller. Outside an application call it writes nothing, so a request that arrives on a
    transport pays a read of the `AsyncLocal`; only a dispatch started inside one pays a write and its restore. The flag
-   lives in `Elarion.Abstractions` (`ApplicationCallMark`, internal), because the dispatcher's routes and the operation
-   gates sit there and the actor cell references only the contracts. As built in slice 3: the routes of
+   lives in `Elarion.Abstractions`, because the dispatcher's routes and the operation gates sit there and the actor cell
+   references only the contracts; choice 15 makes it the public type. As built in slice 3: the routes of
    `OperationDispatcher.Map` and `MapDelegate` (every dispatch by name: the operation wire, JSON-RPC, MCP, a connection
    by name, an agent's tool call), `OperationGates.EvaluateAsync`, `OperationInvoker` (and through it gRPC and a
    per-message connection call), `StreamOperationInvoker` with every `MoveNextAsync` and the final dispose of its
@@ -118,6 +118,18 @@ exist only there. Type names in this plan are today's unless a slice says otherw
     operation (a cache) as the application for a caller nobody admitted. The cost is one delegate per item enqueued
     inside an application call; the queue's element type stays a `Func`, so the workflow runner that drains the same
     queue needed no change.
+
+15. **`ApplicationCall` is a public contract of `Elarion.Abstractions`** (ADR-0245, point 13, revisable). One static
+    type in `Elarion.Abstractions.Pipeline` holds the `AsyncLocal<bool>`, `Begin()`, `Leave()`, `IsActive` and the
+    `Scope`; the internal `ApplicationCallMark` and the type of the same name in `Elarion.Pipeline` are gone, and so are
+    the `InternalsVisibleTo` grants to `Elarion.Actors`, `Elarion.WebDav` and `Elarion.WebPush.AspNetCore`, which read
+    no other internal of the contracts (the build without them is clean). Rejected: the friend grants, which ADR-0034
+    keeps for the reference implementation and which a custom transport outside the repository cannot get; and moving
+    the dispatcher and the gates to `Elarion`, which makes three packages take the core for one flag. The mark's
+    behaviour across a suspension is tested under runtime async, which the `net11.0` build of `Elarion.Tests` and of
+    the packages compiles with (`MethodImplAttributes.Async`, no state machine): an operation that begins the call and
+    suspends leaves its starter outside it, an invocation that leaves the call and suspends leaves its starter inside
+    it, and a stream step likewise (`ApplicationCallContractTests`).
 
 ## Slices
 

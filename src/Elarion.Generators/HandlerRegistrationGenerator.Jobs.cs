@@ -608,7 +608,7 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine("    {");
         // A job runs on behalf of the application, without a user: who may call is not asked (ADR-0245), and a record rule,
         // which would refuse a run without a user, is refused by the generator (ELJOB005).
-        sb.AppendLine("        using var __applicationCall = global::Elarion.Pipeline.ApplicationCall.Begin();");
+        sb.AppendLine("        using var __applicationCall = global::Elarion.Abstractions.Pipeline.ApplicationCall.Begin();");
         sb.AppendLine(
             $"        var response = await services.GetRequiredService<global::Elarion.Abstractions.IHandler<{command}, {handler.ResponseFqn}>>()");
         sb.AppendLine($"            .HandleAsync(({command})command, ct).ConfigureAwait(false);");

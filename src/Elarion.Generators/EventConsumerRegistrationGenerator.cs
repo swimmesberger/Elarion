@@ -675,7 +675,7 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
     // the consumer's task without awaiting it still covers the whole consumer: an async method keeps the execution
     // context it started in across its awaits, and it starts inside the scope.
     internal const string ApplicationCallLine =
-        "                using var __applicationCall = global::Elarion.Pipeline.ApplicationCall.Begin();";
+        "                using var __applicationCall = global::Elarion.Abstractions.Pipeline.ApplicationCall.Begin();";
 
     private static void AppendSubscriberInvoke(StringBuilder sb, EventConsumerInfo consumer) {
         var arguments = BuildArguments(consumer, "@event");

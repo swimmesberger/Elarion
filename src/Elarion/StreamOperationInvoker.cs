@@ -1,5 +1,6 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Results;
 using Elarion.Pipeline;
 using Microsoft.Extensions.DependencyInjection;

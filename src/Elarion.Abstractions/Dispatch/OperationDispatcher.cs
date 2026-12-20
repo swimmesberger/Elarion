@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using Elarion.Abstractions.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Abstractions.Dispatch;
@@ -68,7 +69,7 @@ public sealed class OperationDispatcher {
             async (request, serviceProvider, ct) => {
                 // A transport is always a caller's entry (ADR-0245): a dispatch started inside an application call
                 // checks who may call, and the dispatching code is the application again once it returns.
-                using var caller = ApplicationCallMark.Leave();
+                using var caller = ApplicationCall.Leave();
                 var handler = serviceProvider.GetRequiredService<IHandler<TRequest, Result<TResponse>>>();
                 var result = await handler.HandleAsync((TRequest)request, ct).ConfigureAwait(false);
                 if (result.IsSuccess) return Result<object>.Success(result.Value!);
@@ -110,7 +111,7 @@ public sealed class OperationDispatcher {
             typeof(TResponse),
             transports,
             async (request, serviceProvider, ct) => {
-                using var caller = ApplicationCallMark.Leave();
+                using var caller = ApplicationCall.Leave();
                 var result = await handler((TRequest)request, serviceProvider, ct).ConfigureAwait(false);
                 if (result.IsSuccess) return Result<object>.Success(result.Value!);
 

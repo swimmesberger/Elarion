@@ -241,9 +241,14 @@ commands, never around code that serves a caller. A test sends as the applicatio
 [`SendAsApplicationAsync`](/docs/capabilities/testing):
 
 ```csharp
+using Elarion.Abstractions.Pipeline;
+
 using var call = ApplicationCall.Begin();
 await sender.SendAsync(new PurgeExpired.Command(), ct);
 ```
+
+`ApplicationCall` is a contract of `Elarion.Abstractions` (namespace `Elarion.Abstractions.Pipeline`), so a package that
+references the contracts only begins and leaves it too.
 
 ### A transport is always a caller's entry
 

@@ -1,6 +1,7 @@
 using System.Reflection;
 using AwesomeAssertions;
 using Elarion.Abstractions.Messaging;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Generators;
 using Elarion.Pipeline;
 using Microsoft.CodeAnalysis;
@@ -633,7 +634,7 @@ public sealed class EventConsumerRegistrationGeneratorTests {
     }
 
     private const string BeginsApplicationCall =
-        "using var __applicationCall = global::Elarion.Pipeline.ApplicationCall.Begin();";
+        "using var __applicationCall = global::Elarion.Abstractions.Pipeline.ApplicationCall.Begin();";
 
     public static TheoryData<string, string, string> ConsumerForms => new() {
         {

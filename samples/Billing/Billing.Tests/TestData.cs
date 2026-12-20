@@ -1,5 +1,6 @@
 using Billing.Application.Domain;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Pipeline;
 using Elarion.Sql;
 

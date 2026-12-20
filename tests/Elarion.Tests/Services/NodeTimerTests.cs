@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using AwesomeAssertions;
 using Elarion.Abstractions.Modules;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Hosting;
 using Elarion.Pipeline;

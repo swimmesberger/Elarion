@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Elarion.Abstractions;
 using Elarion.Abstractions.DurableObjects;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Pipeline;
 
 namespace Elarion.Tests.DurableObjects;

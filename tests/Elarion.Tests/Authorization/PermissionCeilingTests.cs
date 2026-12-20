@@ -3,6 +3,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Modules;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Authorization;
 using Elarion.Pipeline;
 using Elarion.Session;

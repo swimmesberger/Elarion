@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Actors;
 using Elarion.Pipeline;
 using Microsoft.Extensions.DependencyInjection;

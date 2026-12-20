@@ -192,7 +192,7 @@ public sealed class ModuleBootstrapperTransportTests {
             "__result = global::Elarion.AspNetCore.ElarionHttpResults.ToUnexpectedProblem(__context, __exception, \"Sample.Billing.GetInvoice\");");
         // Spec 0086, FR-024: a route is a caller's entry wherever it is called from, so it leaves an application call
         // before it resolves the handler.
-        const string leaves = "using var __caller = global::Elarion.Pipeline.ApplicationCall.Leave();";
+        const string leaves = "using var __caller = global::Elarion.Abstractions.Pipeline.ApplicationCall.Leave();";
         var leave = generated.IndexOf(leaves, StringComparison.Ordinal);
         leave.Should().BeGreaterThan(0);
         leave.Should().BeLessThan(generated.IndexOf("var __handler = ", leave, StringComparison.Ordinal));

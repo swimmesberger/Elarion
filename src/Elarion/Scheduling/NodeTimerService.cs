@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Elarion.Abstractions.Modules;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Abstractions.Substitution;
 using Elarion.Pipeline;

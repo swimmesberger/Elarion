@@ -129,12 +129,16 @@ returns. The operation gates, the stream invoker and the connection invoker do t
 around that call:
 
 ```csharp
+using Elarion.Abstractions.Pipeline;
+
 using var caller = ApplicationCall.Leave();
 var handler = scope.ServiceProvider.GetRequiredService<IHandler<CreateClientCommand, Result<ClientDto>>>();
 var result = await handler.HandleAsync(command, ct);
 ```
 
-Outside an application call `Leave()` writes nothing. A handler without `[Operation]` is no way in: an adapter that
+`ApplicationCall` is a contract of `Elarion.Abstractions` (namespace `Elarion.Abstractions.Pipeline`), so an adapter
+that references the contracts only leaves the call as the framework's own transports do. Outside an application call
+`Leave()` writes nothing. A handler without `[Operation]` is no way in: an adapter that
 resolves one by its type gets `forbidden` (or an exception, for a response that is not a `Result`). To send a handler as
 the application, send it through `IHandlerSender` inside an application call, not through a transport's invoker: see
 [Authorization](/docs/concepts/authorization#on-whose-behalf-the-application-acts).

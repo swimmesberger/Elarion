@@ -496,7 +496,7 @@ public sealed class ActorRegistrationGeneratorTests {
                 "OrderFulfillment_OnShipped_EventRelayRegistration.AddOrderFulfillment_OnShipped_EventRelay(services)");
         // Spec 0086, FR-019: the delivery to the relay begins the application call before it resolves the relay.
         var begin = generated.IndexOf(
-            "using var __applicationCall = global::Elarion.Pipeline.ApplicationCall.Begin();", StringComparison.Ordinal);
+            "using var __applicationCall = global::Elarion.Abstractions.Pipeline.ApplicationCall.Begin();", StringComparison.Ordinal);
         begin.Should().BeGreaterThan(0);
         begin.Should().BeLessThan(generated.IndexOf(
             "serviceProvider.GetRequiredKeyedService<", begin, StringComparison.Ordinal));

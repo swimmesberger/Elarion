@@ -1,6 +1,4 @@
-using Elarion.Abstractions.Dispatch;
-
-namespace Elarion.Pipeline;
+namespace Elarion.Abstractions.Pipeline;
 
 /// <summary>
 /// Marks the code that runs on behalf of the application rather than of a caller: the handler an authorized call
@@ -12,18 +10,25 @@ namespace Elarion.Pipeline;
 /// </summary>
 /// <remarks>
 /// <para>
+/// It is a contract (ADR-0245, point 13): the dispatcher, the operation gates and the packages that reference these
+/// contracts only (the actor runtime, a custom transport) enter and leave it as Elarion core does.
+/// </para>
+/// <para>
 /// The framework begins an application call around the handler an authorization decorator admitted, around every
 /// anonymous handler, around the delivery of every event (domain and integration, to a consumer of either form), around
 /// a job's, a node timer's, a workflow's and a durable object alarm's run, around every turn of an actor, and around
-/// the after-commit work a handler enqueued inside one (<see cref="Elarion.Abstractions.Pipeline.IAfterCommit"/>).
-/// Application code begins one only at
-/// an entry point of its own that is not a caller: a hosted service that sends commands, for example. Never begin one
-/// around code that serves a caller (a minimal-API endpoint that invokes a handler), or that caller skips the
-/// operation's permission.
+/// application code that it runs itself: a buffer's flush, a reaction to a client-event subscription or to a
+/// connection, a session snapshot contribution, a seed and a code migration. Work that an operation hands the framework
+/// to run after the handler returned (its after-commit work, the content of a streamed file) runs as the code that
+/// created it ran. Application code begins one only at an entry point of its own that is not a caller: a hosted service
+/// that sends commands, for example. Never begin one around code that serves a caller (a minimal-API endpoint that
+/// invokes a handler), or that caller skips the operation's permission.
 /// </para>
 /// <para>
-/// The marker flows with the execution context, like <see cref="System.Diagnostics.Activity.Current"/>: it reaches
-/// the awaits inside the scope and is gone after it ends.
+/// The mark flows with the execution context, like <see cref="System.Diagnostics.Activity.Current"/>: it reaches the
+/// awaits inside the scope and is gone after it ends. A timer or a task that code starts inherits the mark of the code
+/// that started it; the framework starts its own with the flow suppressed and sets the mark where it runs application
+/// code.
 /// </para>
 /// <para>
 /// A transport never runs inside one: the dispatch by name and the framework's calls by type leave the application call
@@ -43,15 +48,17 @@ namespace Elarion.Pipeline;
 /// </code>
 /// </example>
 public static class ApplicationCall {
+    private static readonly AsyncLocal<bool> Active = new();
+
     /// <summary>Whether the current code runs on behalf of the application.</summary>
-    public static bool IsActive => ApplicationCallMark.IsActive;
+    public static bool IsActive => Active.Value;
 
     /// <summary>
     /// Marks the code until the returned scope is disposed as running on behalf of the application.
     /// </summary>
     /// <returns>The scope; disposing it restores the previous state.</returns>
     public static Scope Begin() {
-        return new Scope(ApplicationCallMark.Set(true));
+        return Set(true);
     }
 
     /// <summary>
@@ -62,10 +69,11 @@ public static class ApplicationCall {
     /// <para>
     /// A transport is always a caller's entry (ADR-0245). The framework's transports leave the application call
     /// themselves: the dispatch by name (<see cref="Elarion.Abstractions.Dispatch.OperationDispatcher"/>, and with it
-    /// the operation wire, MCP, a connection and an agent's tool call), the operation gates, <see cref="OperationInvoker"/>,
-    /// <see cref="StreamOperationInvoker"/> (the start and every step of the stream), the connection and gRPC invokers and
-    /// the generated HTTP routes. A custom transport that resolves a handler from its scope itself, rather than through
-    /// one of these, leaves it around that call.
+    /// the operation wire, MCP, a connection and an agent's tool call), the operation gates, <c>OperationInvoker</c>,
+    /// <c>StreamOperationInvoker</c> (the start and every step of the stream), the connection and gRPC invokers, the
+    /// generated HTTP routes, the session endpoint, the Web Push endpoints and the CalDAV and CardDAV sources. A custom
+    /// transport that resolves a handler from its scope itself, rather than through one of these, leaves it around that
+    /// call.
     /// </para>
     /// <para>
     /// Outside an application call it writes nothing and costs a read. Inside one it clears the mark for the call it
@@ -75,20 +83,31 @@ public static class ApplicationCall {
     /// </remarks>
     /// <returns>The scope; disposing it restores the previous state.</returns>
     public static Scope Leave() {
-        return new Scope(ApplicationCallMark.Leave());
+        return Set(false);
+    }
+
+    // Setting the mark to the value it holds writes nothing and gives a scope whose disposal writes nothing: a request
+    // that arrives on a transport is not inside an application call, so a transport that leaves one pays a read.
+    private static Scope Set(bool active) {
+        if (Active.Value == active) return default;
+
+        Active.Value = active;
+        return new Scope(true, !active);
     }
 
     /// <summary>The span of an application call, or of a call that left one; dispose it to end it.</summary>
     public readonly struct Scope : IDisposable {
-        private readonly ApplicationCallMark.Scope _mark;
+        private readonly bool _changed;
+        private readonly bool _previous;
 
-        internal Scope(ApplicationCallMark.Scope mark) {
-            _mark = mark;
+        internal Scope(bool changed, bool previous) {
+            _changed = changed;
+            _previous = previous;
         }
 
         /// <inheritdoc />
         public void Dispose() {
-            _mark.Dispose();
+            if (_changed) Active.Value = _previous;
         }
     }
 }

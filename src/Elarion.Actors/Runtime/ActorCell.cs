@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Modules;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Actors.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -255,7 +256,7 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
         // An actor runs for the application (ADR-0245, point 6): what its activation, turns and deactivation send in
         // process is the application's. For the same reason as above, without this its turns would be inside an
         // application call or not depending on the code that happened to activate it.
-        using var applicationCall = ApplicationCallMark.Set(true);
+        using var applicationCall = ApplicationCall.Begin();
         TActor instance;
         ActorStateTracker? states;
         try {

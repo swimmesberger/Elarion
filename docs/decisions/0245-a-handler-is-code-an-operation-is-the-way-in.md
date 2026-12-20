@@ -19,7 +19,10 @@ status: stable
   operation permission) and section 5 (what an in-process call checks);
   [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md), point 1 (a requirement on a job's handler);
   [ADR-0219](0219-the-first-party-client-covers-http-only-endpoints.md) (a handler with a route and no operation
-  becomes an operation carried by its route)
+  becomes an operation carried by its route);
+  [ADR-0034](0034-abstractions-holds-contracts-not-implementations.md) (the application call is a contract of
+  `Elarion.Abstractions`, since the dispatcher and the packages that reference the contracts only must enter and leave
+  it, point 13)
 - Supersedes: [ADR-0243](0243-a-job-handler-is-application-only.md) (`[ApplicationOnly]`) and
   [ADR-0218](0218-the-handler-attribute-becomes-operation.md) (the rename, which was proposed and never accepted)
 
@@ -167,6 +170,16 @@ public sealed class WriteExportPage(ISqlSession db) : IHandler<…> { … }   //
     route today, and a stream handler, keep their name and permission when they get `[Operation]`. What disappears are
     the permissions of handlers no caller could reach.
 
+### The application call
+
+13. **The application call is a contract.** `ApplicationCall` (`Begin()`, `Leave()`, `IsActive` and its `Scope`) is one
+    public static type in `Elarion.Abstractions`, namespace `Elarion.Abstractions.Pipeline`. The dispatcher and the
+    operation gates live there and leave the call; the actor runtime, the DAV sources and the Web Push endpoints
+    reference the contracts only and enter or leave it; and a custom transport that references only the contracts must
+    be able to leave it (point 7). The mark is one `AsyncLocal<bool>`: a fact of the execution context, not behaviour,
+    so it is a contract in the sense of ADR-0034. `Elarion.Abstractions` keeps its internals for `Elarion` and
+    `Elarion.Connections`, as before this record.
+
 It ships as one breaking change before 1.0.
 
 ## Consequences
@@ -243,6 +256,14 @@ It ships as one breaking change before 1.0.
   rule of point 10 decides them, and a transport author reads them first.
 - **After 1.0, or both rules for a release.** The first makes the marker and the name permanent. The second means two
   answers to whether a handler has a permission.
+
+- **Friend assemblies for the mark** (an internal flag in `Elarion.Abstractions`, a public face in `Elarion`, and
+  `InternalsVisibleTo` for every package that reads it). ADR-0034 calls the grant narrow, for the one reference
+  implementation; the list would grow with every package that is a door, and a custom transport outside the repository
+  could not leave the call at all.
+- **Move the dispatcher and the gates to `Elarion`**, and make the actor runtime, the DAV sources and the Web Push
+  endpoints reference it. Three packages that need a contract would take the core's dependencies for one flag, and a
+  transport that references the contracts only would still have no way to leave the call.
 
 ## References
 

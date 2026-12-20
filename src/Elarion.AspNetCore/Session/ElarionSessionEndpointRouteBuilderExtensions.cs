@@ -1,4 +1,5 @@
 using Elarion.Abstractions;
+using Elarion.Abstractions.Pipeline;
 using Elarion.AspNetCore;
 using Elarion.Pipeline;
 using Elarion.Session;

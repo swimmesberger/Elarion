@@ -99,7 +99,7 @@ public sealed class JobGeneratorTests {
             .And.Contain("?? throw new global::System.Text.Json.JsonException(\"The stored command of the job 'stacks.deploy' is null.\");")
             .And.Contain("services.GetRequiredService<global::Elarion.Abstractions.IHandler<global::Sample.App.Deploy, global::Elarion.Abstractions.Result<int>>>()")
             .And.Contain("global::Elarion.Abstractions.ResultInspection.TryGetError(response, out var error) ? error : null;")
-            .And.Contain("using var __applicationCall = global::Elarion.Pipeline.ApplicationCall.Begin();");
+            .And.Contain("using var __applicationCall = global::Elarion.Abstractions.Pipeline.ApplicationCall.Begin();");
     }
 
     [Fact]
@@ -350,7 +350,7 @@ public sealed class JobGeneratorTests {
 
         handler.Should().Contain("new global::Elarion.Pipeline.AuthorizationDecorator<global::Sample.App.Deploy, ")
             .And.Contain("operationPermission: \"stacks.deploy\"")
-            .And.Contain("using var __applicationCall = global::Elarion.Pipeline.ApplicationCall.Begin();");
+            .And.Contain("using var __applicationCall = global::Elarion.Abstractions.Pipeline.ApplicationCall.Begin();");
     }
 
     [Fact]

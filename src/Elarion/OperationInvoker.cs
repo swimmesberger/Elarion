@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 

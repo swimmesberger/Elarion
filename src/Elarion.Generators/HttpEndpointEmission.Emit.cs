@@ -263,7 +263,7 @@ internal static partial class HttpEndpointEmission {
         sb.AppendLine($"{indent}try {{");
         // A route is a caller's entry wherever it is called from (ADR-0245): it resolves the handler itself, so it leaves
         // an application call it was started in, as the framework's invokers do.
-        sb.AppendLine($"{indent}    using var __caller = global::Elarion.Pipeline.ApplicationCall.Leave();");
+        sb.AppendLine($"{indent}    using var __caller = global::Elarion.Abstractions.Pipeline.ApplicationCall.Leave();");
         sb.AppendLine(
             $"{indent}    var __handler = global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions");
         sb.AppendLine($"{indent}        .GetRequiredService<{HandlerIfaceFqn(entry)}>(__context.RequestServices);");
