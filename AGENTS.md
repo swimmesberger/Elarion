@@ -165,6 +165,11 @@ instead of weakening a guarantee silently. What SQLite does support must be corr
   for the hint.
 - Prefer compile-time generation over runtime reflection scanning. Framework paths must preserve trimming
   and AOT friendliness; a reflection fallback is an explicit, isolated opt-in, not a quiet default.
+- State does not travel on the execution flow. A fact a piece of code needs reaches it as a parameter, a field of
+  an object it holds, a scoped service, or the registration it resolves. Ambient state (an `AsyncLocal`, a
+  `ThreadLocal`, a `[ThreadStatic]` field) needs a really good reason, and most uses have none: explore those four
+  first, and add one only with a decision record that says why none of them works and what was tried. ADR-0247
+  proposes the conditions and lists the ones the packages hold.
 
 ## Commits and pull requests
 

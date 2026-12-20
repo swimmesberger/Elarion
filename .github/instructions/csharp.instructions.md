@@ -70,6 +70,10 @@ The rules for every `.cs` file in this repository. This file is their source; `A
 - In generic code, inspect a response with `ResultInspection.IsSuccess`/`IsFailure`/`TryGetError`, never an inline
   `response is IResultLike { … }` pattern: inside a runtime-async method body the inline pattern boxes a struct
   `Result<T>` on every call.
+- Do not carry state on the execution flow. Pass it as a parameter, keep it in a field of an object the code holds
+  or in a scoped service, or let the registration the code resolves say it. An `AsyncLocal`, a `ThreadLocal` or a
+  `[ThreadStatic]` field needs a decision record that says why none of those works and what was tried (`AGENTS.md`,
+  ADR-0247); in review, a new one without that record is a finding.
 
 ## Telemetry
 
