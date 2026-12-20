@@ -438,7 +438,7 @@ only, never against its operation permission.
 
 **Application-only handler**:
 A handler that only the application sends, in process: a `[Job]` handler, or one marked `[ApplicationOnly]`. It has no
-permission and runs only inside an application call; a call from outside one is refused (ADR-0242).
+permission and runs only inside an application call; a call from outside one is refused (ADR-0243).
 _Avoid_: system call, internal call, trusted call
 
 **Resource (invalidation)**:

@@ -1,11 +1,11 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0243: The events client reads its stream with fetch"
+title: "ADR-0244: The events client reads its stream with fetch"
 description: "The generated events client reads the client-event stream with fetch instead of EventSource, so a bearer token reaches the endpoint in a header; the server ends a stream when the sign-in that opened it expires."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-20T14:30:00Z }
 status: stable
 ---
-# ADR-0243: The events client reads its stream with fetch
+# ADR-0244: The events client reads its stream with fetch
 
 - Status: Accepted (2026-12-20)
 - Date: 2026-12-20

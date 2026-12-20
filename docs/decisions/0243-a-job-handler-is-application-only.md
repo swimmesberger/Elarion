@@ -1,11 +1,11 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0242: A job's handler is application-only"
+title: "ADR-0243: A job's handler is application-only"
 description: "A [Job] handler, and one marked [ApplicationOnly], takes no implicit permission and is refused outside an application call; the build refuses offering it to callers, so internal steps leave the grants and the TypeScript permissions without leaving a caller unchecked."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-20T14:00:00Z }
 status: stable
 ---
-# ADR-0242: A job's handler is application-only
+# ADR-0243: A job's handler is application-only
 
 - Status: Accepted (2026-12-20)
 - Date: 2026-12-20

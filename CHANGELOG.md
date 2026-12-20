@@ -15,7 +15,7 @@ minor releases may include breaking changes.
   takes an `ICommand` and answers a `Result`, so a step's command no longer needs `ICommand<TCommand, Unit>`; undo works
   in every combination of plain and typed steps. It is recorded as the step of `Unit`, so a run recorded by either form
   replays under the other.
-- **`[ApplicationOnly]`** (`Elarion.Abstractions`, ADR-0242): marks a handler that only the application sends. See the
+- **`[ApplicationOnly]`** (`Elarion.Abstractions`, ADR-0243): marks a handler that only the application sends. See the
   breaking change to `[Job]` handlers below.
 - **`AddElarionPostgreSqlClientEvents()` without a connection string** (`Elarion.ClientEvents.PostgreSql`): the
   fan-out across nodes on the host's own `NpgsqlDataSource`.
@@ -1471,7 +1471,7 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
-- **A job's handler is application-only** (`Elarion.Generators`, `Elarion`, ADR-0242) **[BREAKING]**. A `[Job]` handler,
+- **A job's handler is application-only** (`Elarion.Generators`, `Elarion`, ADR-0243) **[BREAKING]**. A `[Job]` handler,
   and one marked `[ApplicationOnly]`, takes no permission of its own name, so internal steps leave the grants file, the
   permission catalog and the TypeScript `Permissions`; a call from outside an application call (gRPC by type, a custom
   transport, a typed connection call, an endpoint of the host, a test) is refused with `forbidden` and a logged
@@ -1481,7 +1481,7 @@ minor releases may include breaking changes.
   and give callers an operation that enqueues the job; in tests, run a job with `host.Jobs.RunDueAsync()` or send its
   command inside `ApplicationCall.Begin()`.
 - **The events client reads its stream with `fetch`** (`@swimmesberger/elarion-client-generator`, `Elarion.AspNetCore`,
-  ADR-0243) **[BREAKING]**, so it can send a bearer token: `createElarionEvents({ url, headers, credentials, fetch })`; `headers`
+  ADR-0244) **[BREAKING]**, so it can send a bearer token: `createElarionEvents({ url, headers, credentials, fetch })`; `headers`
   as a function is read on every connect. It reconnects after a stream that ends, fails or is refused, with a backoff,
   and sends `Last-Event-ID`; the wire is unchanged. The server ends a stream when the sign-in that opened it expires (at
   least a minute after it opened), and the client reconnects with its current credential. What users must do: replace
