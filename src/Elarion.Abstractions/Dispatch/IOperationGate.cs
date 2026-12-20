@@ -53,8 +53,16 @@ public static class OperationGates {
     public static ValueTask<AppError?> EvaluateAsync(IServiceProvider scope, Type requestType, CancellationToken ct) {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(requestType);
-        return scope.GetKeyedService<IOperationGate>(requestType) is { } gate
-            ? gate.EvaluateAsync(scope, ct)
-            : ValueTask.FromResult<AppError?>(null);
+        if (scope.GetKeyedService<IOperationGate>(requestType) is not { } gate)
+            return ValueTask.FromResult<AppError?>(null);
+
+        // Only transports ask the gate, and a transport is always a caller's entry (ADR-0245).
+        return ApplicationCallMark.IsActive ? EvaluateAsCallerAsync(gate, scope, ct) : gate.EvaluateAsync(scope, ct);
+    }
+
+    private static async ValueTask<AppError?> EvaluateAsCallerAsync(IOperationGate gate, IServiceProvider scope,
+        CancellationToken ct) {
+        using var caller = ApplicationCallMark.Leave();
+        return await gate.EvaluateAsync(scope, ct).ConfigureAwait(false);
     }
 }

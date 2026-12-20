@@ -134,6 +134,12 @@ event type would share that identity and are rejected by `ELEVT006`; rename or s
 A class-level `[ConsumeEvent]` on a non-handler class, or a method-form consumer not on a `[Service]`, is
 reported (`ELEVT005`/`ELEVT001`); an invalid signature is `ELEVT002`.
 
+The delivery runs a consumer of either form as an
+[application call](/docs/concepts/authorization#on-whose-behalf-the-application-acts): what a method-form consumer
+sends in process through `IHandlerSender` is the application's, like a handler consumer's, and an operation it sends
+is checked only against what it declares, not against its operation permission. A delivery has no user, so a
+requirement the sent handler declares still refuses it.
+
 <Callout type="info">
   What the `CancellationToken` *means* differs by plane. For **domain** consumers it is the originating
   command's token (cancelling the command cancels the consumer). For **integration** consumers it is the

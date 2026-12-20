@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
+using Elarion.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion;
@@ -19,6 +20,11 @@ namespace Elarion;
 /// the registered <see cref="IDispatchScopeInitializer"/> instances seed the scope before the handler runs —
 /// e.g. <c>new DispatchScopeContext().Set&lt;ClaimsPrincipal&gt;(principal)</c> makes <c>ICurrentUser</c>
 /// resolve inside the handler.
+/// <para>
+/// A call through it is a caller's call, also when it is made inside an application call
+/// (<see cref="ApplicationCall.Leave"/>): the pipeline checks who may call against the user of the context. Code of the
+/// application that sends a handler in process uses <see cref="IHandlerSender"/>.
+/// </para>
 /// </remarks>
 public static class OperationInvoker {
     /// <summary>
@@ -44,6 +50,9 @@ public static class OperationInvoker {
         where TRequest : notnull {
         ArgumentNullException.ThrowIfNull(rootProvider);
 
+        // A transport is always a caller's entry (ADR-0245): started inside an application call, the handler's
+        // pipeline still checks who may call, and the code that invoked it is the application again afterwards.
+        using var caller = ApplicationCall.Leave();
         await using var scope = rootProvider.CreateDispatchScope(context);
         var handler = scope.ServiceProvider.GetRequiredService<IHandler<TRequest, Result<TResponse>>>();
         return await handler.HandleAsync(request, ct).ConfigureAwait(false);

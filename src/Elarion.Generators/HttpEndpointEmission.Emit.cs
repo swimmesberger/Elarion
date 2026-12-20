@@ -261,6 +261,9 @@ internal static partial class HttpEndpointEmission {
         // exception gets the configured UnexpectedErrorOptions answer like the operation wire and MCP.
         sb.AppendLine($"{indent}global::Microsoft.AspNetCore.Http.IResult __result;");
         sb.AppendLine($"{indent}try {{");
+        // A route is a caller's entry wherever it is called from (ADR-0245): it resolves the handler itself, so it leaves
+        // an application call it was started in, as the framework's invokers do.
+        sb.AppendLine($"{indent}    using var __caller = global::Elarion.Pipeline.ApplicationCall.Leave();");
         sb.AppendLine(
             $"{indent}    var __handler = global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions");
         sb.AppendLine($"{indent}        .GetRequiredService<{HandlerIfaceFqn(entry)}>(__context.RequestServices);");

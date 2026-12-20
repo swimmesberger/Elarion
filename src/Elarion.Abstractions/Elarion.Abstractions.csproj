@@ -12,6 +12,8 @@
          (moved out of this package, ADR-0034) and other runtime primitives may use internal helpers here. -->
     <InternalsVisibleTo Include="Elarion"/>
     <InternalsVisibleTo Include="Elarion.Connections"/>
+    <!-- The actor cell runs every turn as an application call (ApplicationCallMark), and does not reference Elarion. -->
+    <InternalsVisibleTo Include="Elarion.Actors"/>
   </ItemGroup>
 
   <!-- The contracts generator, which writes what a [DeclaredError] type says about itself (ADR-0210), is bundled into

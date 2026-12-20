@@ -11,8 +11,16 @@ namespace Elarion.Abstractions.Dispatch;
 /// <see cref="OperationRoute.RequestType"/>, dispatch, and map the <see cref="Result{T}"/> onto their wire.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Built once (typically by the generated bootstrapper, one <see cref="Map{TRequest,TResponse}"/> per
 /// <c>[Operation]</c>), then <see cref="Freeze"/>d and shared across transports.
+/// </para>
+/// <para>
+/// Every route it builds is a caller's entry (ADR-0245): a route invoked inside an application call leaves it for the
+/// call, so the handler's pipeline checks who may call, the operation permission and the permission ceiling included,
+/// and the code that invoked the route runs as the application again once the call returns. Outside an application
+/// call this costs a read.
+/// </para>
 /// </remarks>
 public sealed class OperationDispatcher {
     private readonly Dictionary<string, OperationRoute> _building = new(StringComparer.OrdinalIgnoreCase);
@@ -58,6 +66,9 @@ public sealed class OperationDispatcher {
             typeof(TResponse),
             transports,
             async (request, serviceProvider, ct) => {
+                // A transport is always a caller's entry (ADR-0245): a dispatch started inside an application call
+                // checks who may call, and the dispatching code is the application again once it returns.
+                using var caller = ApplicationCallMark.Leave();
                 var handler = serviceProvider.GetRequiredService<IHandler<TRequest, Result<TResponse>>>();
                 var result = await handler.HandleAsync((TRequest)request, ct).ConfigureAwait(false);
                 if (result.IsSuccess) return Result<object>.Success(result.Value!);
@@ -99,6 +110,7 @@ public sealed class OperationDispatcher {
             typeof(TResponse),
             transports,
             async (request, serviceProvider, ct) => {
+                using var caller = ApplicationCallMark.Leave();
                 var result = await handler((TRequest)request, serviceProvider, ct).ConfigureAwait(false);
                 if (result.IsSuccess) return Result<object>.Success(result.Value!);
 

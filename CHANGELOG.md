@@ -1508,6 +1508,21 @@ minor releases may include breaking changes.
   `ELRPC005` is reported only for a `Transports` argument that names a transport routing by name, and is titled "A
   transport that routes by name cannot carry this operation". A stream operation no longer reports `ELRPC002`, and takes
   an explicit `[Operation("…")]` name for its permission. Nothing changes for an operation without these.
+- **A transport is always a caller's entry, and an event is delivered as the application** (`Elarion.Abstractions`,
+  `Elarion`, `Elarion.AspNetCore`, `Elarion.Actors`, `Elarion.Generators`, ADR-0245, spec 0086) **[BREAKING]**. The
+  dispatch of an operation by name (the operation wire, MCP, a connection, an agent's tool call), the operation gates,
+  `OperationInvoker`, `StreamOperationInvoker` (its start and every step of the stream), the connection and gRPC invokers
+  and the generated HTTP routes now check who may call, the operation permission and the permission ceiling included,
+  also when they are started inside an application call; until now such a dispatch inherited the application call and
+  skipped both. The code that made the call is the application again once it returns. An agent's tool call is checked
+  against the turn's user whatever the turn runs in. `ApplicationCall.Leave()` is new, for a custom transport that
+  resolves a handler itself. The delivery of every event, domain and integration, to a consumer of either form and to an
+  actor's relay, now begins the application call, and so does every turn of an actor: what a `[ConsumeEvent]` method of
+  a service sends in process is the application's, and an operation it sends is no longer refused for want of a user (it
+  was, unless the event was published inside an admitted operation), while a requirement the sent handler declares still
+  applies. A request that arrives on a transport pays a read of the mark, no write. What users must do: code of the
+  application that dispatches an operation through a transport's dispatcher or invoker to act as the application sends
+  it with `IHandlerSender` instead.
 - **A job's handler is application-only** (`Elarion.Generators`, `Elarion`, ADR-0243) **[BREAKING]**. A `[Job]` handler,
   and one marked `[ApplicationOnly]`, takes no permission of its own name, so internal steps leave the grants file, the
   permission catalog and the TypeScript `Permissions`; a call from outside an application call (gRPC by type, a custom

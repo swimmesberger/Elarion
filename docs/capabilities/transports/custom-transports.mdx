@@ -120,6 +120,23 @@ var response = await dispatcher.DispatchAsync(
 Both paths resolve the decorated handler and therefore retain tracing, validation, authorization,
 feature gates, resilience, caching, idempotency, transactions, and auditing configured for that handler.
 
+Both are a caller's entry wherever they are called from. Started inside an
+[application call](/docs/concepts/authorization#on-whose-behalf-the-application-acts) (a consumer, a job, an admitted
+operation), they leave it for the call they make, so the operation checks who may call (its permission and the
+permission ceiling) against the user of the scope, and the calling code is the application again once the call
+returns. The operation gates, the stream invoker and the connection invoker do the same. An adapter that resolves
+`IHandler<TRequest, TResponse>` from its scope itself, rather than through one of these, leaves the application call
+around that call:
+
+```csharp
+using var caller = ApplicationCall.Leave();
+var handler = scope.ServiceProvider.GetRequiredService<IHandler<CreateClientCommand, Result<ClientDto>>>();
+var result = await handler.HandleAsync(command, ct);
+```
+
+Outside an application call `Leave()` writes nothing. To send a handler as the application, use `IHandlerSender`, not
+a transport's invoker: see [Authorization](/docs/concepts/authorization#a-transport-is-always-a-callers-entry).
+
 ## Invoke a server-streaming handler
 
 For an explicit server-streaming-capable transport (including Elarion's gRPC server-streaming adapter), invoke

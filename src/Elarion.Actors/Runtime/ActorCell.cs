@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Modules;
 using Elarion.Actors.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -251,6 +252,10 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
         // module boundaries. The loop started on the first caller's execution context; without this its turns would
         // run as that caller's module.
         using var code = ModuleCode.EnterIfTracked(scope.ServiceProvider, typeof(TActor));
+        // An actor runs for the application (ADR-0245, point 6): what its activation, turns and deactivation send in
+        // process is the application's. For the same reason as above, without this its turns would be inside an
+        // application call or not depending on the code that happened to activate it.
+        using var applicationCall = ApplicationCallMark.Set(true);
         TActor instance;
         ActorStateTracker? states;
         try {

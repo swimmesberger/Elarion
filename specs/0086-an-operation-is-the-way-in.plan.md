@@ -51,13 +51,23 @@ exist only there. Type names in this plan are today's unless a slice says otherw
 6. **A handler without requirements keeps its fast path.** An operation reached inside an application call, with no
    record rule, goes straight to the inner handler, as `!requirements.HasAny` does today.
 7. **How a transport leaves an application call.** `ApplicationCall` gets a second scope that clears the mark for the
-   call it wraps. The dispatcher and the invokers open it before they resolve the chain, so the chain's decorator sees
-   a caller. It costs one write to the `AsyncLocal` per dispatched call; measure it on the web benchmark.
+   call it wraps (`ApplicationCall.Leave()`). The dispatcher and the invokers open it before they resolve the chain, so
+   the chain's decorator sees a caller. Outside an application call it writes nothing, so a request that arrives on a
+   transport pays a read of the `AsyncLocal`; only a dispatch started inside one pays a write and its restore. The flag
+   lives in `Elarion.Abstractions` (`ApplicationCallMark`, internal), because the dispatcher's routes and the operation
+   gates sit there and the actor cell references only the contracts. As built in slice 3: the routes of
+   `OperationDispatcher.Map` and `MapDelegate` (every dispatch by name: the operation wire, JSON-RPC, MCP, a connection
+   by name, an agent's tool call), `OperationGates.EvaluateAsync`, `OperationInvoker` (and through it gRPC and a
+   per-message connection call), `StreamOperationInvoker` with every `MoveNextAsync` and the final dispose of its
+   enumerator (gRPC streams, connection streams, `ElarionHttpResults.ToStreamResult`), the per-connection path of
+   `ConnectionOperationInvoker`, the generated HTTP routes and the session endpoint.
 8. **The throwing guard.** The guard needs `IResultFailureFactory<TResponse>`. A handler whose response is not a
    `Result` gets a second decorator without the constraint, which throws `InvalidOperationException` with the
    handler's name and the same two ways out.
 9. **Event delivery.** The generated delegate of a consumer wraps the call in `ApplicationCall.Begin()`. This also
-   settles the method form, which is no handler and has no pipeline to mark the call.
+   settles the method form, which is no handler and has no pipeline to mark the call. The actor relay's delegate does the
+   same, and the actor cell marks its whole activation, since its loop starts in the context of whatever code activated
+   the actor.
 10. **"May" and "can" for `Transports`.** The generator reads whether `Transports` was written. An operation that
     answers a file, or a stream operation, with no `Transports` argument is left out of the transports that route by
     name; with an argument that names one it is `ELRPC005`.
@@ -107,14 +117,14 @@ Each is one pull request and green on its own.
 
 ## Not verified
 
-- Whether a method-form consumer runs inside an application call today. The handler form does, through
-  `ApplicationCallDecorator`; no mark was found for the method form.
-- Whether the host's commands (`IElarionCommand`) send handlers, and whether they begin an application call.
-- Whether an actor's method that sends a handler outside its event relay runs inside an application call.
-- That nothing in the framework dispatches by name, or calls a framework invoker, for the application itself and
-  relies on the application call it runs in. Choice 7 would make such a call a caller's.
-- That an agent's turn runs outside an application call today. It was read from `AgentRuns.Start`, `AgentToolInvoker`
-  and `StreamAuthorizationDecorator`, which begins none; it was not run.
+- Settled in slice 3: a method-form consumer ran inside no application call of its own; an operation it sent was
+  refused for want of a user, unless the event was published inside an admitted operation. The host's commands
+  (`IElarionCommand`) send no handler. An actor's turn ran inside an application call only when the code that activated
+  the actor did. Nothing in the framework that runs a handler for the application reaches it through the dispatcher or
+  an invoker: the job runner, the node timers, workflows (`IHandlerSender`), durable object alarms and event delivery
+  resolve it themselves. An agent's turn starts inside the run's stream enumeration and carries its user as data
+  (`AgentTurn.User`), which `AgentToolInvoker` seeds into the tool call's scope; a test runs a turn inside an
+  application call.
 - How a stream operation refuses a caller, and whether a handler with `[HttpEndpoint]` may answer something other
   than a `Result` today.
 - Which other attributes are statements about callers and belong in `ELAUTH019`: `[Idempotent]`, `[VisibleWith]`,
@@ -122,6 +132,7 @@ Each is one pull request and green on its own.
 - Whether `HandlerClientMetadata`, `StreamHandlerInvoker`, `StreamHandlerInvocation` and `StreamHandlerMetadata` are
   about the operation or the handler, and so whether the rule of FR-036 renames them.
 - Whether `[Operation]` on an event consumer should build.
-- The cost of the guard, and of choice 7, on a handler that is sent at a high rate.
+- The cost of the guard on a handler that is sent at a high rate. Choice 7 was reasoned (a read on the request path),
+  not measured.
 - `[Handler]` does not set `Inherited = false`, so a derived handler class inherits it by reflection. Whether the
   generator reads inherited attributes for it was not checked; the predicate has to follow what the registration does.

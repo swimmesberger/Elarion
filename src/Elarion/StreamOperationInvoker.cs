@@ -1,6 +1,7 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Results;
+using Elarion.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion;
@@ -19,6 +20,9 @@ public static class StreamOperationInvoker {
         where TRequest : notnull {
         ArgumentNullException.ThrowIfNull(rootProvider);
 
+        // A transport is always a caller's entry (ADR-0245); each step of the stream leaves the application call too,
+        // in the enumerator, because a step runs in the execution context of the code that enumerates.
+        using var caller = ApplicationCall.Leave();
         var scope = new DispatchScopeLease(rootProvider.CreateDispatchScope(context));
         try {
             var handler = scope.ServiceProvider.GetRequiredService<IStreamHandler<TRequest, TItem>>();
@@ -144,6 +148,10 @@ public sealed class StreamOperationInvocation<TItem> : IAsyncEnumerable<TItem>, 
         public TItem Current => inner.Current;
 
         public async ValueTask<bool> MoveNextAsync() {
+            // A step of an async iterator runs in the execution context of the code that enumerates, not in the one
+            // the stream was started in, so every step leaves the application call of its own: a stream enumerated
+            // inside one still serves its caller, and the enumerating code is the application again between steps.
+            using var caller = ApplicationCall.Leave();
             try {
                 var moved = await inner.MoveNextAsync().ConfigureAwait(false);
                 if (!moved)
@@ -167,6 +175,8 @@ public sealed class StreamOperationInvocation<TItem> : IAsyncEnumerable<TItem>, 
             if (Interlocked.Exchange(ref _completed, 1) != 0)
                 return;
 
+            // The iterator's finally blocks run here, as a step of the stream.
+            using var caller = ApplicationCall.Leave();
             try {
                 await inner.DisposeAsync().ConfigureAwait(false);
             }

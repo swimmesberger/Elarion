@@ -194,12 +194,14 @@ the nested call, so the caller does not also need the nested operation's permiss
 
 Some code serves no caller at all and runs as an application call from the start:
 
-- **Event consumers** (a handler whose request implements `IDomainEvent` or `IIntegrationEvent`). A domain event was
-  raised by a command whose caller was admitted; an integration event was published by a system the application
-  trusts to publish it. A consumer takes no implicit requirement. A requirement it declares still applies, and on a
-  delivery scope there is no caller to satisfy it.
-- **Jobs**, **workflows**, **durable objects**, **node timers**, **actor event relays** and **`[AllowAnonymous]`
-  handlers**.
+- **Event consumers**, of both forms: a handler whose request implements `IDomainEvent` or `IIntegrationEvent`, and a
+  `[ConsumeEvent]` method of a service. The delivery of the event begins the application call, whichever bus delivers
+  it. A domain event was raised by a command whose caller was admitted; an integration event was published by a system
+  the application trusts to publish it. A consumer takes no implicit requirement, and what it sends in process is the
+  application's. A requirement a handler declares still applies, and on a delivery scope there is no caller to satisfy
+  it.
+- **Jobs**, **workflows**, **durable objects**, **node timers**, **actors** (every turn, whoever activated the actor),
+  **actor event relays** and **`[AllowAnonymous]` handlers**.
 
 Start one yourself only at an entry point of your own that serves no caller, such as a hosted service that sends
 commands, never around code that serves a caller:
@@ -208,6 +210,24 @@ commands, never around code that serves a caller:
 using var call = ApplicationCall.Begin();
 await sender.SendAsync(new PurgeExpired.Command(), ct);
 ```
+
+### A transport is always a caller's entry
+
+An application call covers what the application sends **in process**. A transport never runs inside one: the dispatch
+of an operation by name (the operation wire, MCP, a connection, an agent's tool call), the operation gates and the
+framework's calls by type (`OperationInvoker`, `StreamOperationInvoker`, the gRPC and connection invokers, a generated
+route) leave the application call they were started in. The operation checks who may call, the operation permission
+and the [permission ceiling](#permission-ceiling) included, against the user of the call's scope, as
+for a request that arrived on the wire. Once the dispatched call returns, the code that made it runs as the application
+again; inside the dispatched operation, what it sends in process after it admitted its caller is the application's, as
+always.
+
+An agent's tool call is the case this is for: it is dispatched while the operation that runs the agent is being served,
+and it is checked against the permissions of the turn's user. A stream leaves the application call at its start and at
+every step, since a step runs in the context of the code that reads the stream.
+
+A custom transport that resolves a handler from its scope itself, rather than through one of these, leaves the
+application call around that call with `ApplicationCall.Leave()`.
 
 ### Handlers only the application sends
 

@@ -1024,6 +1024,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
 
         sb.AppendLine("            InvokeAsync = static async (serviceProvider, @event, context, ct) =>");
         sb.AppendLine("            {");
+        sb.AppendLine(EventConsumerRegistrationGenerator.ApplicationCallLine);
         sb.AppendLine(
             $"                var handler = serviceProvider.GetRequiredKeyedService<{interfaceFqn}>(\"{relayFqn}\");");
         sb.AppendLine(

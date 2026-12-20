@@ -398,6 +398,8 @@ public sealed class ConnectionOperationInvoker : IAsyncDisposable {
         Action<DispatchScopeContext>? enrichContext,
         CancellationToken ct)
         where TRequest : notnull {
+        // This path resolves the handler itself, so it leaves the application call as OperationInvoker does (ADR-0245).
+        using var caller = ApplicationCall.Leave();
         var provider = SeedConnectionScope(_connection.Connection, enrichContext);
 
         IHandler<TRequest, Result<TResponse>> handler;
