@@ -107,8 +107,11 @@ var page = await query.ToOffsetPageAsync(request, selector, sort, maxSize: 100, 
 - **Both tiers.** The family is part of `SortKeySet`, which `SortMap<T>` and the SQL tier's `SqlSortMap<T>` share, so
   a family reads, refuses and exports the same on both. On the SQL tier the resolver answers a `SqlSortColumn<T>` of
   the record, a column the handler's statement computes (`coalesce((field_values ->> {key})::numeric, 0) AS
-  field_sort`); sort columns stay non-nullable there (ADR-0168). A keyset cursor carries the family key it was read
-  under, so a cursor of one field is refused for another although both order by the same column.
+  field_sort`); sort columns stay non-nullable there (ADR-0168). The handler has to know which field the sort names
+  before it writes the statement, so its resolver notes the field when the sort is validated; one computed column
+  holds one field, so the resolver refuses a second name of the family in the same sort unless the record computes
+  more columns. A keyset cursor carries the family keys it was read under, so a cursor of one field is refused for
+  another although both order by the same column; a cursor of declared keys is what it was before.
 - **The schema says so.** `methods.{method}.sortKeyFamilies` lists each family as `{ "prefix", "direction" }` next to
   `sortKeys`, from the same static map, and the generated client exports `rpcSortKeyFamilies`. A client offers a
   family's keys from the definitions it already shows as columns. A handler without a family exports what it exported
@@ -122,16 +125,19 @@ entity holds as text in a `jsonb` column:
 | Method | Reads | As |
 |---|---|---|
 | `JsonMember.Text(json, member)` | a string, or a number or Boolean as its text | `string?` |
-| `JsonMember.Number(json, member)` | a JSON number, or a string of an optional sign, digits and an optional fraction | `decimal?` |
+| `JsonMember.Number(json, member)` | a JSON number, or a string of an optional sign, digits and an optional fraction, of at most 28 digits | `decimal?` |
 | `JsonMember.Date(json, member)` | a string `yyyy-MM-dd` that is a date | `DateOnly?` |
 | `JsonMember.Boolean(json, member)` | a JSON Boolean, or the string `true` or `false` | `bool?` |
 
-- **Reading never fails.** No object, no member, JSON `null`, or a value that does not read as the type is `null`.
-  One hand-edited row costs that row its place in the order, not the list.
+- **Reading never fails.** No object, no member, JSON `null`, or a value that does not read as the type is `null`:
+  an array or a scalar where the object should be, an object or an array as the member, a number of more than 28
+  digits (what a `decimal` always holds; a longer one would fail the query when its value is read back). One
+  hand-edited row costs that row its place in the order, not the list.
 - **One meaning in two places.** `UseElarionJsonMembers()` on the context's options teaches EF Core to translate the
   calls for PostgreSQL: `jsonb_extract_path_text` for the member, and for a number or a date a `CASE` that tests the
   text before it casts (`regexp_like`, `pg_input_is_valid`; both in PostgreSQL 16, the minimum, ADR-0177), so the
-  cast cannot raise. The methods also have bodies with the same rules, so the EF Core in-memory provider and a rule
+  cast cannot raise. The column must be `jsonb`; a `json` or `text` column is refused by name, because `json` keeps
+  what `jsonb` normalizes (a number's exponent, a repeated name) and would read differently from memory. The methods also have bodies with the same rules, so the EF Core in-memory provider and a rule
   applied to objects (ADR-0102) give the same answer in a unit test. Without the options call a query that reaches a
   call fails to translate, loudly.
 - **PostgreSQL only.** Another relational provider is refused by name when the query is translated (ADR-0226). SQLite
@@ -140,7 +146,9 @@ entity holds as text in a `jsonb` column:
   `SortKeySelector<T>.By(...)`, into a `Where`, into a projection. It reads both ways of storing a scalar: canonical
   text and a native JSON number or Boolean.
 - **Indexing stays the application's.** At this tier a sort over a `jsonb` expression on a few thousand rows needs no
-  index. A field that is sorted or filtered often gets an expression index, or a generated column and a declared key.
+  index. A number or a text that is sorted or filtered often gets an expression index. A date cannot: its test is not
+  immutable (`pg_input_is_valid`), so a date that needs an index gets a column of its own and a declared key.
+- **One difference remains.** Text orders by the database's collation on PostgreSQL and ordinally in memory.
 - **The SQL tier needs none.** There the handler writes `(field_values ->> {key})::numeric` in its statement.
 
 ### 3. Filters stay typed request members; there is no filter map
@@ -183,8 +191,11 @@ The framework ships no value type. Two patterns are documented, and the choice i
 2. **A discriminated union.** An abstract record with `[JsonPolymorphic]` and one `[JsonDerivedType]` per kind. The
    schema exports the cases with the discriminator as a constant, and the generated client renders a TypeScript union
    the discriminator narrows and a Zod union that accepts each case and refuses a value of no kind. Spec 0087 proves
-   this with a test from the C# record to the generated client; before it, a discriminator exported as `const` was
-   rendered as `unknown`. The discriminator's name is the application's (`TypeDiscriminatorPropertyName`).
+   this with a test from the C# record to the generated client. The first draft recommended this pattern untested,
+   and it did not work: the export dropped the discriminator from each case's `required` list, and the generator
+   rendered `const` as `unknown`, so two cases of one shape collapsed into one type and the Zod schema accepted any
+   discriminator. Both are fixed with the spec. The discriminator's name is the application's
+   (`TypeDiscriminatorPropertyName`).
 
 **Canonical text is the recommended pattern when the store holds canonical text or when values are decimals; the
 union when a new contract's kinds have natural JSON types.** The reasons, and the cost of moving:
@@ -205,12 +216,14 @@ union when a new contract's kinds have natural JSON types.** The reasons, and th
 
 - `Elarion.Paging` gains `SortKeyFamily`, `SortKeySelector<T>`, `SortNulls`, `SortKeySet.KeyFamilies`,
   `SortMapBuilder<T>.AddFamily` and `SortMap<T>.WithFamily`; `Elarion.Sql` gains `SqlSortMapBuilder<T>.AddFamily` and
-  `SqlSortMap<T>.WithFamily`. `SortRefusal` carries the families, and the default message names them.
+  `SqlSortMap<T>.WithFamily`. `SortRefusal` carries the families, and the default message names them. `SortKeySet`
+  gains a protected constructor that shares another set's keys, so binding costs no more than the binding.
 - The schema gains `sortKeyFamilies` and the generated client `rpcSortKeyFamilies`, both only where a family is
   declared.
 - `Elarion.EntityFrameworkCore` gains `JsonMember` and `UseElarionJsonMembers()`, and with them a reference to
   `Microsoft.EntityFrameworkCore.Relational`, which every relational provider brings anyway.
-- The client generator reads the JSON Schema keyword `const`.
+- The client generator reads the JSON Schema keyword `const`, and the schema keeps a polymorphic case's discriminator
+  required.
 - A list that shows run-time values as columns needs nothing of this to *show* them: it returns the stored member map
   in its rows. A list the browser sorts and filters needs nothing more. The family and `JsonMember` are for lists the
   server pages.

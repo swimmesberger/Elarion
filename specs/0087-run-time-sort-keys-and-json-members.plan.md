@@ -165,10 +165,8 @@ index and `docs/log.md` are written once, outside the three packages.
   The JSON argument is the entity's `string` property mapped to `jsonb`; say in the XML doc that the column must be
   `jsonb`.
 - Check the differences FR-018 forbids and settle each in favour of one rule on both sides, in code and in the XML
-  docs: a JSON number with an exponent (in memory `TryGetDecimal` reads it; PostgreSQL stores the number, so both
-  agree), a number beyond `decimal` (PostgreSQL orders it, in memory it is `null`: document it as the one known
-  difference, with a test that pins it), a `Text` of an object or array (`null` in memory; make the translation
-  answer `NULL` too, with `jsonb_typeof`, or document why not).
+  docs: a JSON number with an exponent, a number beyond `decimal`, a `Text` of an object or array ("As built" says
+  how each was settled).
 
 ### Tests
 
@@ -199,3 +197,26 @@ Packages A, B and C start together. B's `rpcSortKeyFamilies` depends only on the
 family test waits for A. After the merge: `dotnet build Elarion.slnx --configuration Release`, `dotnet test --project
 tests/Elarion.Tests/Elarion.Tests.csproj --configuration Release`, `npm ci && npm run build && npm test` at the root,
 and `make check`.
+
+## As built
+
+Where the code differs from the sections above, and why:
+
+- **Binding shares the set.** `SortKeySet` has a protected constructor that takes another set and shares its keys,
+  families and lookup, so `WithFamily` does not run the build checks again per request.
+- **A repeated family key is found before the resolver is asked**, so a resolver that compares names by case still
+  sees `field:built,field:BUILT` refused as repeated.
+- **The cursor identity is on the resolved order, not on a term.** `Resolve` drops a column that is already in the
+  order, which would drop a term's key with it. The family keys travel with the order, one per requested key, and the
+  tag mixes them only when there is one; a test pins a cursor made before the change.
+- **The SQL tier's statement needs the field before the page is read.** The resolver notes the field when the sort is
+  validated and refuses a second one, as the pagination page shows; a PostgreSQL test runs it over a `jsonb` column.
+- **The export, not the serializer, dropped the discriminator** from each case's `required`; the fix is in
+  `ApplyRequiredness`. `const` is typed as a scalar in the generator, and a `const` of an object or array is refused.
+- **`JsonMember` guards more than the plan listed.** Every translation tests `jsonb_typeof(json) = 'object'`, because
+  on an array `jsonb_extract_path_text` reads the name as an index. `Number` reads at most 28 digits on both sides,
+  because the provider throws when it reads back a numeric a `decimal` cannot hold exactly. The in-memory `Number`
+  reads a JSON number from the text `jsonb` would print for it, so an exponent agrees. A JSON argument not mapped to
+  `jsonb` is refused. The PostgreSQL fixture runs version 16, the minimum.
+- **The fixture of the union** is `src/elarion-client-generator/tests/polymorphic-member-schema.json`, linked into
+  the test project, so the C# export test and the generator test read one file.

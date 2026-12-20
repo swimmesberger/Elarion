@@ -89,6 +89,8 @@ polymorphic with a type discriminator reaches the generated client as a union th
   is JSON `null`, when any of the four is read, then each answers `null`.
 - Given rows whose member holds `abc`, `1e5`, `12,5`, `2026-13-45`, `yes` and an empty string, when read with `Number`,
   `Date` and `Boolean`, then each answers `null` and the query does not fail.
+- Given rows whose member holds a number of 29 digits, an object and an array, and a row whose column holds an array,
+  when read, then `Number` and `Text` answer `null` on PostgreSQL and in memory.
 - Given rows with numbers 2, 10 and none, when a list on PostgreSQL is ordered by `JsonMember.Number` with nulls last,
   ascending and descending, then the order is 2, 10, none and 10, 2, none.
 - Given the same rows, when a query filters `JsonMember.Number(json, "a") >= 5`, then it returns the row with 10.
@@ -102,6 +104,8 @@ polymorphic with a type discriminator reaches the generated client as a union th
   query fails to translate.
 - Given a SQLite context with `UseElarionJsonMembers()`, when a query orders by a `JsonMember` call, then it throws an
   exception whose message names the provider and says that `JsonMember` needs PostgreSQL.
+- Given a PostgreSQL context whose JSON property is mapped to `json` or `text`, when a query reads it with
+  `JsonMember`, then it throws an exception that names the column type.
 
 ### A polymorphic record reaches the client as a discriminated union (P1)
 
@@ -153,7 +157,7 @@ polymorphic with a type discriminator reaches the generated client as a union th
 - **FR-015**: Each `JsonMember` method MUST answer `null`, and MUST NOT throw or fail the query, when the JSON is
   `null`, is not an object, lacks the member, holds JSON `null` for it, or holds a value that does not read as the type.
 - **FR-016**: `Number` MUST read a JSON number and a string of an optional sign, one or more digits and an optional
-  fraction of a point and one or more digits; `Date` MUST read a string `yyyy-MM-dd` that is a calendar date;
+  fraction of a point and one or more digits, of at most 28 digits in all; `Date` MUST read a string `yyyy-MM-dd` that is a calendar date;
   `Boolean` MUST read a JSON Boolean and the strings `true` and `false`; `Text` MUST read a string as itself and a
   JSON number or Boolean as its text.
 - **FR-017**: `UseElarionJsonMembers()` on `DbContextOptionsBuilder` MUST make EF Core translate the four methods for
@@ -168,7 +172,10 @@ polymorphic with a type discriminator reaches the generated client as a union th
   refuses a value of no case.
 - **FR-022**: A schema that contains neither `const` nor `sortKeyFamilies` MUST generate the same client files as
   before this change.
-- **FR-023**: The published pages SHOULD show a family and its binding, the typed read with its required options call
+- **FR-023**: Translating a `JsonMember` call whose JSON argument is mapped to a column type other than `jsonb` MUST
+  throw an exception that names the column type.
+- **FR-024**: The schema export MUST list the type discriminator of each case of a polymorphic record as required.
+- **FR-025**: The published pages SHOULD show a family and its binding, the typed read with its required options call
   and an expression index, the two patterns for a value whose type is chosen at run time, and the filter translated
   from a typed request member.
 

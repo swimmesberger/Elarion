@@ -137,7 +137,7 @@ the cap:
 The export reads presets and sort keys from each method's handler type, which the schema tool takes from the host's
 handler registrations, and constants from the enabled modules' registrations; values are written with the canonical
 JSON configuration, so names and enum spellings match calls. The generated client gives them typed accessors —
-`rpcPresets`, `rpcSortKeys` with `rpcMaxSortLevels`, `rpcConstants` — and turns every member's limit keywords into `rpcLimits` (see
+`rpcPresets`, `rpcSortKeys` with `rpcMaxSortLevels` and `rpcSortKeyFamilies`, `rpcConstants` — and turns every member's limit keywords into `rpcLimits` (see
 [Limits, presets, sort keys and constants](/docs/capabilities/transports/typescript-client#limits-presets-sort-keys-and-constants)).
 
 ### HTTP endpoints in the schema
