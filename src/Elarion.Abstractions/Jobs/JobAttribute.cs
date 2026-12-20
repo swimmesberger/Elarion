@@ -16,7 +16,7 @@ namespace Elarion.Abstractions.Jobs;
 /// <para>
 /// A job's handler is application-only (<c>ApplicationOnlyAttribute</c>): the job worker runs it, as an application call
 /// without a user, so it has no permission of its own and is refused outside an application call. Offering it to callers
-/// as well, with <c>[Handler]</c> or a route, is the build error <c>ELAUTH017</c>; an operation that callers call sends
+/// as well, with <c>[Operation]</c> or a route, is the build error <c>ELAUTH017</c>; an operation that callers call sends
 /// or enqueues the job's command instead. A requirement declared on the handler (<c>[RequirePermission]</c> and the
 /// others) would refuse every run, and <c>[Idempotent]</c> has no caller whose key it could read; both are the build
 /// error <c>ELJOB005</c>. A job handler that runs in the command transaction is

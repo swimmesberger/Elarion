@@ -321,7 +321,7 @@ payload type does not identify the code (`SortKeySet.Validate`'s `paging.sort_ke
 `settings.pinned`, an upload refused by `IUploadedFiles`), and the errors an application decorator adds.
 
 ```csharp
-[Handler]
+[Operation]
 [ProducesError(PagingErrorCodes.SortKeyUnknown, ErrorKind.Validation)] // forwarded from SortKeySet.Validate
 public sealed class ListDevices(...) : IHandler<ListDevices.Query, Result<Page<DeviceRow>>> { ... }
 ```

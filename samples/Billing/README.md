@@ -55,7 +55,7 @@ for when each would graduate to its own assembly.
   `invoices.create`, invalidates the cache of `invoices` and names `invoices` in its audit record without an
   attribute saying so; a query's `[Cacheable]` caches under its resource. The host grants every permission
   to the `admin` role in one line inside `AddElarion`, `UseAuthorization(grants => grants.GrantAll("admin"))`.
-- **Every transport from one definition** — `[Handler]` handlers map onto one shared `HandlerDispatcher`,
+- **Every transport from one definition** — `[Operation]` handlers map onto one shared `OperationDispatcher`,
   with the operation wire **and** MCP as thin adapters over it (each surface chosen via the handler's `Transports` flag).
 - **Real persistence on the SQL tier** — PostgreSQL, provisioned by Aspire, through `[SqlRecord]` SQL records and the
   SQL session: key statements (`FindAsync`, `UpdateAsync` of single columns, `UpdateManyAsync`), SQL with

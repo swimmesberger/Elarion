@@ -9,7 +9,7 @@ namespace Billing.Application.Modules.Invoicing.Handlers;
 /// The time booked against one of the current account's clients that no invoice bills yet, in minutes: the invoice
 /// sheet shows it beside the client picker. Requires <c>invoices.unbilledTime</c>, its own name (ADR-0141).
 /// </summary>
-[Handler("invoices.unbilledTime")]
+[Operation("invoices.unbilledTime")]
 public sealed partial class GetUnbilledTime(ISqlSession db, ICurrentUser user)
     : IHandler<GetUnbilledTime.Query, Result<GetUnbilledTime.Response, InvoiceClientNotFound>> {
     public sealed record Query : IQuery {

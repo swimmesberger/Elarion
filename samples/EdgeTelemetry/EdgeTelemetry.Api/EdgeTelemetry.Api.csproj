@@ -9,7 +9,7 @@
 
   <!-- Deliberately the OTHER data tier from samples/Billing and samples/LiveQuotes: no EF Core —
        a single process built for cold-start speed (edge nodes, scale-to-zero, CLI-style lifetimes).
-       The programming model stays the same as every Elarion app ([Handler] classes registered by the
+       The programming model stays the same as every Elarion app ([Operation] handlers registered by the
        generated module bootstrapper); the two AOT-tier packages carry the whole data story:
          Elarion.Migrations            — embedded V__ scripts applied before the host reports ready;
          Elarion.Sql                   — [SqlRecord] generated mappers + injection-safe interpolation;

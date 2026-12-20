@@ -422,17 +422,18 @@ public sealed partial class HandlerRegistrationGenerator {
 
     // --- Singleton handler verification (ADR-0066, ELSG011-013) ---
 
-    private const string HandlerAttributeMetadataName = "Elarion.Abstractions.HandlerAttribute";
+    private const string HandlerScopeAttributeMetadataName = "Elarion.Abstractions.HandlerScopeAttribute";
 
-    /// <summary>The [Handler(Scope = …)] value (ServiceScope enum int); Scoped (0) when undeclared.</summary>
+    /// <summary>
+    /// The [HandlerScope(…)] value (ServiceScope enum int) of any handler, operation or not; Scoped (0) when undeclared.
+    /// </summary>
     private static int ParseHandlerScope(INamedTypeSymbol classSymbol) {
         foreach (var attribute in classSymbol.GetAttributes()) {
-            if (attribute.AttributeClass?.ToDisplayString() != HandlerAttributeMetadataName)
+            if (attribute.AttributeClass?.ToDisplayString() != HandlerScopeAttributeMetadataName)
                 continue;
 
-            foreach (var named in attribute.NamedArguments)
-                if (named.Key == "Scope" && named.Value.Value is int scope)
-                    return scope;
+            if (attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is int scope)
+                return scope;
         }
 
         return 0;

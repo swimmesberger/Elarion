@@ -10,7 +10,7 @@ namespace Elarion.Tests.Dispatch;
 /// Unit tests for the transport-neutral named request/reply dispatcher (the bus): per-route transport-flag
 /// filtering, DI-resolved and delegate-backed registration, dispatch, and the freeze contract.
 /// </summary>
-public sealed class HandlerDispatcherTests {
+public sealed class OperationDispatcherTests {
     private sealed record Ping(string Value);
 
     private sealed record Pong(string Value);
@@ -23,31 +23,31 @@ public sealed class HandlerDispatcherTests {
 
     [Fact]
     public void TryGetRoute_RespectsTransportFlags() {
-        var registry = new HandlerDispatcher()
-            .Map<Ping, Pong>("rpc.only", HandlerTransports.Rpc)
-            .Map<Ping, Pong>("mcp.only", HandlerTransports.Mcp)
-            .Map<Ping, Pong>("both", HandlerTransports.All)
+        var registry = new OperationDispatcher()
+            .Map<Ping, Pong>("rpc.only", OperationTransports.Rpc)
+            .Map<Ping, Pong>("mcp.only", OperationTransports.Mcp)
+            .Map<Ping, Pong>("both", OperationTransports.All)
             .Freeze();
 
-        registry.TryGetRoute("rpc.only", HandlerTransports.Rpc, out _).Should().BeTrue();
-        registry.TryGetRoute("rpc.only", HandlerTransports.Mcp, out _).Should().BeFalse();
-        registry.TryGetRoute("mcp.only", HandlerTransports.Mcp, out _).Should().BeTrue();
-        registry.TryGetRoute("mcp.only", HandlerTransports.Rpc, out _).Should().BeFalse();
-        registry.TryGetRoute("both", HandlerTransports.Rpc, out _).Should().BeTrue();
-        registry.TryGetRoute("both", HandlerTransports.Mcp, out _).Should().BeTrue();
+        registry.TryGetRoute("rpc.only", OperationTransports.Rpc, out _).Should().BeTrue();
+        registry.TryGetRoute("rpc.only", OperationTransports.Mcp, out _).Should().BeFalse();
+        registry.TryGetRoute("mcp.only", OperationTransports.Mcp, out _).Should().BeTrue();
+        registry.TryGetRoute("mcp.only", OperationTransports.Rpc, out _).Should().BeFalse();
+        registry.TryGetRoute("both", OperationTransports.Rpc, out _).Should().BeTrue();
+        registry.TryGetRoute("both", OperationTransports.Mcp, out _).Should().BeTrue();
     }
 
     [Fact]
     public void RoutesFor_ReturnsOnlyTheFlaggedSubset() {
-        var registry = new HandlerDispatcher()
-            .Map<Ping, Pong>("rpc.only", HandlerTransports.Rpc)
-            .Map<Ping, Pong>("mcp.only", HandlerTransports.Mcp)
-            .Map<Ping, Pong>("both", HandlerTransports.All)
+        var registry = new OperationDispatcher()
+            .Map<Ping, Pong>("rpc.only", OperationTransports.Rpc)
+            .Map<Ping, Pong>("mcp.only", OperationTransports.Mcp)
+            .Map<Ping, Pong>("both", OperationTransports.All)
             .Freeze();
 
-        registry.RoutesFor(HandlerTransports.Rpc).Select(route => route.Name)
+        registry.RoutesFor(OperationTransports.Rpc).Select(route => route.Name)
             .Should().BeEquivalentTo("rpc.only", "both");
-        registry.RoutesFor(HandlerTransports.Mcp).Select(route => route.Name)
+        registry.RoutesFor(OperationTransports.Mcp).Select(route => route.Name)
             .Should().BeEquivalentTo("mcp.only", "both");
         registry.AllRoutes.Select(route => route.Name)
             .Should().BeEquivalentTo("rpc.only", "mcp.only", "both");
@@ -55,7 +55,7 @@ public sealed class HandlerDispatcherTests {
 
     [Fact]
     public async Task DispatchAsync_ResolvesDecoratedHandlerFromScope_AndBoxesResult() {
-        var registry = new HandlerDispatcher().Map<Ping, Pong>("ping").Freeze();
+        var registry = new OperationDispatcher().Map<Ping, Pong>("ping").Freeze();
         using var provider = new ServiceCollection()
             .AddScoped<IHandler<Ping, Result<Pong>>, PingHandler>()
             .BuildServiceProvider();
@@ -70,7 +70,7 @@ public sealed class HandlerDispatcherTests {
 
     [Fact]
     public async Task DispatchAsync_UnknownName_ReturnsNotFound() {
-        var registry = new HandlerDispatcher().Map<Ping, Pong>("ping").Freeze();
+        var registry = new OperationDispatcher().Map<Ping, Pong>("ping").Freeze();
         using var provider = new ServiceCollection().BuildServiceProvider();
 
         var result = await registry.DispatchAsync(
@@ -82,7 +82,7 @@ public sealed class HandlerDispatcherTests {
 
     [Fact]
     public async Task MapDelegate_RegistersDelegateBackedRoute_WithoutDependencyInjection() {
-        var registry = new HandlerDispatcher()
+        var registry = new OperationDispatcher()
             .MapDelegate<Ping, Pong>(
                 "echo",
                 (request, _, _) => ValueTask.FromResult<Result<Pong>>(new Pong(request.Value)))
@@ -98,7 +98,7 @@ public sealed class HandlerDispatcherTests {
 
     [Fact]
     public void Reads_BeforeFreeze_Throw() {
-        var registry = new HandlerDispatcher().Map<Ping, Pong>("ping");
+        var registry = new OperationDispatcher().Map<Ping, Pong>("ping");
 
         var act = () => registry.TryGetRoute("ping", out _);
 
@@ -107,7 +107,7 @@ public sealed class HandlerDispatcherTests {
 
     [Fact]
     public void Map_AfterFreeze_Throws() {
-        var registry = new HandlerDispatcher().Map<Ping, Pong>("ping").Freeze();
+        var registry = new OperationDispatcher().Map<Ping, Pong>("ping").Freeze();
 
         var act = () => registry.Map<Ping, Pong>("late");
 
@@ -116,7 +116,7 @@ public sealed class HandlerDispatcherTests {
 
     [Fact]
     public void Map_DuplicateName_ThrowsInsteadOfSilentlyOverwriting() {
-        var registry = new HandlerDispatcher().Map<Ping, Pong>("dup");
+        var registry = new OperationDispatcher().Map<Ping, Pong>("dup");
 
         var act = () => registry.MapDelegate<Ping, Pong>(
             "dup", (request, _, _) => ValueTask.FromResult<Result<Pong>>(new Pong(request.Value)));

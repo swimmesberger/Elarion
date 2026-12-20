@@ -1,4 +1,6 @@
+using System.Globalization;
 using AwesomeAssertions;
+using Elarion.Abstractions;
 using Elarion.Generators;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -218,7 +220,7 @@ public sealed class HandlerRegistrationGeneratorTests {
     public void GenerateRegistration_SingletonScope_RegistersSingletonWithEnrichmentFreeObservability() {
         var result = RunSingletonSource(
             """
-                [Handler(Scope = ServiceScope.Singleton)]
+                [Operation, HandlerScope(ServiceScope.Singleton)]
                 [Elarion.Abstractions.Authorization.AllowAnonymous]
                 public sealed class Ping(TimeProvider clock) : IHandler<PingCommand, Result<PingResponse>> {
                     public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
@@ -246,7 +248,7 @@ public sealed class HandlerRegistrationGeneratorTests {
                 [Service(typeof(IPricingService))]
                 public sealed class PricingService : IPricingService { }
 
-                [Handler(Scope = ServiceScope.Singleton)]
+                [Operation, HandlerScope(ServiceScope.Singleton)]
                 [Elarion.Abstractions.Authorization.AllowAnonymous]
                 public sealed class Ping(IPricingService pricing) : IHandler<PingCommand, Result<PingResponse>> {
                     public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
@@ -263,7 +265,7 @@ public sealed class HandlerRegistrationGeneratorTests {
             """
                 public interface IMysteryService { }
 
-                [Handler(Scope = ServiceScope.Singleton)]
+                [Operation, HandlerScope(ServiceScope.Singleton)]
                 [Elarion.Abstractions.Authorization.AllowAnonymous]
                 public sealed class Ping(IMysteryService mystery) : IHandler<PingCommand, Result<PingResponse>> {
                     public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
@@ -278,7 +280,7 @@ public sealed class HandlerRegistrationGeneratorTests {
     public void GenerateRegistration_SingletonScope_ScopedPipelineFeature_ReportsElsg013() {
         var result = RunSingletonSource(
             """
-                [Handler(Scope = ServiceScope.Singleton)]
+                [Operation, HandlerScope(ServiceScope.Singleton)]
                 [Elarion.Abstractions.Authorization.AllowAnonymous]
                 [Elarion.Abstractions.Caching.Cacheable("sample:ping")]
                 public sealed class Ping : IHandler<PingCommand, Result<PingResponse>> {
@@ -299,7 +301,7 @@ public sealed class HandlerRegistrationGeneratorTests {
                 [Service(typeof(IPricingService), Scope = ServiceScope.Singleton)]
                 public sealed class PricingService : IPricingService { }
 
-                [Handler(Scope = ServiceScope.Singleton)]
+                [Operation, HandlerScope(ServiceScope.Singleton)]
                 [Elarion.Abstractions.Authorization.AllowAnonymous]
                 public sealed class Ping(IPricingService pricing, TimeProvider clock)
                     : IHandler<PingCommand, Result<PingResponse>> {
@@ -310,6 +312,108 @@ public sealed class HandlerRegistrationGeneratorTests {
 
         result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         GetGeneratedSource(result, "Sample_App_Ping.g.cs").Should().Contain("ServiceLifetime.Singleton");
+    }
+
+    [Fact]
+    public void GenerateRegistration_HandlerScopeWithoutOperation_RegistersThatLifetime() {
+        var result = RunSingletonSource(
+            """
+                [HandlerScope(ServiceScope.Singleton)]
+                [Elarion.Abstractions.Authorization.AllowAnonymous]
+                public sealed class Ping(TimeProvider clock) : IHandler<PingCommand, Result<PingResponse>> {
+                    public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
+                        ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse(clock.GetUtcNow().ToString())));
+                }
+            """);
+
+        result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        var generated = GetGeneratedSource(result, "Sample_App_Ping.g.cs");
+        generated.Should().Contain("ServiceLifetime.Singleton");
+    }
+
+    [Fact]
+    public void GenerateRegistration_NoHandlerScope_RegistersScoped() {
+        var result = RunSingletonSource(
+            """
+                [Elarion.Abstractions.Authorization.AllowAnonymous]
+                public sealed class Ping(TimeProvider clock) : IHandler<PingCommand, Result<PingResponse>> {
+                    public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
+                        ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse(clock.GetUtcNow().ToString())));
+                }
+            """);
+
+        result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        var generated = GetGeneratedSource(result, "Sample_App_Ping.g.cs");
+        generated.Should().Contain("ServiceLifetime.Scoped");
+        generated.Should().NotContain("ServiceLifetime.Singleton");
+    }
+
+    [Theory]
+    [InlineData("""
+                public interface IPricingService { }
+
+                [Service(typeof(IPricingService))]
+                public sealed class PricingService : IPricingService { }
+
+                [HandlerScope(ServiceScope.Singleton)]
+                [Elarion.Abstractions.Authorization.AllowAnonymous]
+                public sealed class Ping(IPricingService pricing) : IHandler<PingCommand, Result<PingResponse>> {
+                    public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
+                        ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("x")));
+                }
+                """, "ELSG011")]
+    [InlineData("""
+                public interface IMysteryService { }
+
+                [HandlerScope(ServiceScope.Singleton)]
+                [Elarion.Abstractions.Authorization.AllowAnonymous]
+                public sealed class Ping(IMysteryService mystery) : IHandler<PingCommand, Result<PingResponse>> {
+                    public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
+                        ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("x")));
+                }
+                """, "ELSG012")]
+    [InlineData("""
+                [HandlerScope(ServiceScope.Singleton)]
+                [Elarion.Abstractions.Authorization.AllowAnonymous]
+                [Elarion.Abstractions.Caching.Cacheable("sample:ping")]
+                public sealed class Ping : IHandler<PingCommand, Result<PingResponse>> {
+                    public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
+                        ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("x")));
+                }
+                """, "ELSG013")]
+    public void GenerateRegistration_HandlerScopeWithoutOperation_IsChecked(string handlerAndServices, string id) {
+        var result = RunSingletonSource(handlerAndServices);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle(d => d.Id == id).Subject;
+        diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
+        diagnostic.GetMessage(CultureInfo.InvariantCulture).Should().Contain("[HandlerScope(ServiceScope.Singleton)]");
+    }
+
+    [Fact]
+    public void OperationAttribute_HasNoScope() {
+        var syntaxTree = CSharpSyntaxTree.ParseText(
+            SingletonHandlerSourcePrologue
+            + """
+                  [Operation(Scope = ServiceScope.Singleton)]
+                  [Elarion.Abstractions.Authorization.AllowAnonymous]
+                  public sealed class Ping : IHandler<PingCommand, Result<PingResponse>> {
+                      public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
+                          ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("x")));
+                  }
+              }
+              """,
+            new CSharpParseOptions(LanguageVersion.Preview),
+            cancellationToken: TestContext.Current.CancellationToken);
+        var compilation = CSharpCompilation.Create(
+            "OperationWithoutScope",
+            [syntaxTree],
+            CreateMetadataReferences(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        typeof(OperationAttribute).GetProperty("Scope").Should().BeNull();
+        compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .Should().ContainSingle(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("Scope"));
     }
 
     [Fact]

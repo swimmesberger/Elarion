@@ -66,7 +66,7 @@ A handler takes `ISqlSession` as it always does. Inside a request of tenant `acm
 the unit of work commits there.
 
 ```csharp
-[Handler]
+[Operation]
 public sealed class CreateContact(ISqlSession sql) {
     public async Task<Result<Guid>> HandleAsync(Command command, CancellationToken ct) {
         var contact = new Contact { Id = Guid.CreateVersion7(), Name = command.Name };
@@ -128,7 +128,7 @@ or file, runs the tenant's migration steps with their [required data](/docs/capa
 marks it active. Each part checks whether it is done, so calling it again after a failure resumes it.
 
 ```csharp
-[Handler]
+[Operation]
 public sealed class CreateWorkspace(ITenantStores stores, ITenantCatalog catalog, ICurrentUser user) {
     public async Task<Result<string>> HandleAsync(Command command, CancellationToken ct) {
         var tenant = await stores.ProvisionAsync(command.Slug, command.Name, ct);

@@ -12,11 +12,11 @@ right status code on failure.
 
 Like the operation wire, the mapping lives in `Elarion.AspNetCore` (plus the `[HttpEndpoint]` attribute in
 `Elarion.Abstractions`), so applications that don't need it pay nothing, and handlers stay
-transport-neutral — the same handler can carry both `[HttpEndpoint]` and `[Handler]`.
+transport-neutral — the same handler can carry both `[HttpEndpoint]` and `[Operation]`.
 
 REST is a separate exposure model from the operation wire and MCP. Those two are adapters over one
-named request/reply bus (`HandlerDispatcher`), keyed by operation name, and serve every operation at a URL or tool
-derived from its name; `[HttpEndpoint]` is route- and verb-based, so it stays its own opt-in rather than a flag on `[Handler]`. A handler can carry both
+named request/reply bus (`OperationDispatcher`), keyed by operation name, and serve every operation at a URL or tool
+derived from its name; `[HttpEndpoint]` is route- and verb-based, so it stays its own opt-in rather than a flag on `[Operation]`. A handler can carry both
 without conflict.
 
 ## Marking a handler
@@ -87,7 +87,7 @@ public sealed class CreateClient(BillingDbContext db)
 ```
 
 The envelope never appears in an `[HttpEndpoint]` answer. On the name-routed surfaces (a handler that also carries
-`[Handler]`) a success is a plain value (`200` on the operation wire), so there it serializes as a plain object carrying `value`
+`[Operation]`) a success is a plain value (`200` on the operation wire), so there it serializes as a plain object carrying `value`
 and `location` — prefer a plain response type for operations designed for the operation wire or MCP.
 
 ## Request-driven SSE responses
@@ -440,7 +440,7 @@ bytes into a type it renders.
 ### Streamed files: HTTP-only endpoints
 
 Some files are too large to buffer and only ever reach a browser: a stored document, a ZIP built from many of them, a
-report rendered while it is sent. A handler mapped with `[HttpEndpoint]` alone (no `[Handler]`) returns
+report rendered while it is sent. A handler mapped with `[HttpEndpoint]` alone (no `[Operation]`) returns
 `Result<ElarionStreamedFile>`, and its content is written to the response body after the pipeline has run —
 `[RequirePermission]`, the module's feature gate, validation and the declared errors apply before the first byte, as
 for any handler:
@@ -543,7 +543,7 @@ What happens around the bytes:
   user-supplied `text/html` or `image/svg+xml` served inline from your origin runs as part of it; `nosniff` does not
   change that.
 - **Only HTTP carries it.** The JSON surfaces and the replaying decorators need a payload that serializes: a
-  `[Handler]` responding with `ElarionStreamedFile` is error `ELRPC005`, an `[Idempotent]` or `[Cacheable]` one
+  `[Operation]` responding with `ElarionStreamedFile` is error `ELRPC005`, an `[Idempotent]` or `[Cacheable]` one
   `ELHTTP007`. A file the generated operation client must receive stays an `ElarionFile` or a pending blob.
 
 ### Large files: the staged-blob tier
@@ -602,11 +602,11 @@ does not reach the host's exception-handling middleware; a request the client ab
 
 Both transports map the same handlers, so the choice is per-handler, not per-app. Reach for
 `[HttpEndpoint]` when you want resourceful URLs, HTTP caching/CDN semantics, raw file uploads, or
-third-party/public consumers who expect REST; reach for [`[Handler]`](/docs/capabilities/transports/operations) when one team owns both ends and
+third-party/public consumers who expect REST; reach for [`[Operation]`](/docs/capabilities/transports/operations) when one team owns both ends and
 wants an operation-shaped, end-to-end-typed contract. A handler can
 expose both.
 
 A handler with `[HttpEndpoint]` alone has a generated TypeScript client too: the exported schema lists it with its
 request, limits, errors and route, and the client generator writes
 [`http-client.ts`](/docs/capabilities/transports/typescript-client#http-endpoints-that-are-not-operations). Do not add
-`[Handler]` only to get types.
+`[Operation]` only to get types.

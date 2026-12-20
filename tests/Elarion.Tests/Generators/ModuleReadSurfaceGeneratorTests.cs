@@ -176,7 +176,7 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
 
             public sealed record EarningsQuery : IQuery;
 
-            [Handler("analytics.earnings")]
+            [Operation("analytics.earnings")]
             [OptionalSource("Payroll")]
             public sealed class Earnings : IHandler<EarningsQuery, Result<int>> {
                 private const string Sql = "SELECT sum(amount) FROM payroll.earnings";
@@ -386,7 +386,7 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
 
                    public sealed record EarningsQuery : IQuery;
 
-                   [Handler("analytics.earnings")]
+                   [Operation("analytics.earnings")]
                    [OptionalSource("Payroll")]
                    public sealed class Earnings : IHandler<EarningsQuery, Result<int>> {
                        private const string Sql = "SELECT sum(amount) FROM payroll.earnings";
@@ -511,7 +511,7 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
 
                    public sealed record EarningsQuery : IQuery;
 
-                   [Handler("reports.earnings")]
+                   [Operation("reports.earnings")]
                """ +
                "\n    " + handlerAttributes + "\n" +
                "    public sealed class Earnings : IHandler<EarningsQuery, Result<int>> {\n" +
@@ -610,7 +610,7 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
 
                          public sealed record EarningsQuery : IQuery;
 
-                         [Handler("analytics.earnings")]
+                         [Operation("analytics.earnings")]
                          [OptionalSource("Payroll")]
                          [Elarion.Abstractions.Features.FeatureGate("earnings")]
                          public sealed class Earnings : IHandler<EarningsQuery, Result<int>> {
@@ -620,7 +620,7 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
 
                          public sealed record PlainQuery : IQuery;
 
-                         [Handler("analytics.plain")]
+                         [Operation("analytics.plain")]
                          public sealed class Plain : IHandler<PlainQuery, Result<int>> {
                              public ValueTask<Result<int>> HandleAsync(PlainQuery request, CancellationToken ct) =>
                                  ValueTask.FromResult(Result<int>.Success(0));

@@ -34,7 +34,7 @@ public sealed class ModuleBootstrapperTransportTests {
                     ValueTask.FromResult<Result<Response>>(new Response("INV"));
             }
 
-            [Handler("invoices.get")]
+            [Operation("invoices.get")]
             public sealed class GetInvoiceRpc : IHandler<GetInvoiceRpc.Query, Result<GetInvoiceRpc.Response>> {
                 public sealed record Query { public required System.Guid Id { get; init; } }
                 public sealed record Response(string Number);
@@ -42,7 +42,7 @@ public sealed class ModuleBootstrapperTransportTests {
                     ValueTask.FromResult<Result<Response>>(new Response("INV"));
             }
 
-            [Handler("invoices.archive", Transports = HandlerTransports.Rpc)]
+            [Operation("invoices.archive", Transports = OperationTransports.Rpc)]
             public sealed class ArchiveInvoiceRpc : IHandler<ArchiveInvoiceRpc.Command, Result<ArchiveInvoiceRpc.Response>> {
                 public sealed record Command { public required System.Guid Id { get; init; } }
                 public sealed record Response(bool Ok);
@@ -50,7 +50,7 @@ public sealed class ModuleBootstrapperTransportTests {
                     ValueTask.FromResult<Result<Response>>(new Response(true));
             }
 
-            [Handler("invoices.summarize", Transports = HandlerTransports.Mcp)]
+            [Operation("invoices.summarize", Transports = OperationTransports.Mcp)]
             public sealed class SummarizeInvoiceRpc : IHandler<SummarizeInvoiceRpc.Query, Result<SummarizeInvoiceRpc.Response>> {
                 public sealed record Query { public required System.Guid Id { get; init; } }
                 public sealed record Response(string Summary);
@@ -58,7 +58,7 @@ public sealed class ModuleBootstrapperTransportTests {
                     ValueTask.FromResult<Result<Response>>(new Response("S"));
             }
 
-            [Handler("invoices.watch", Transports = HandlerTransports.Connection)]
+            [Operation("invoices.watch", Transports = OperationTransports.Connection)]
             public sealed class WatchInvoiceRpc : IHandler<WatchInvoiceRpc.Query, Result<WatchInvoiceRpc.Response>> {
                 public sealed record Query { public required System.Guid Id { get; init; } }
                 public sealed record Response(string State);
@@ -66,7 +66,7 @@ public sealed class ModuleBootstrapperTransportTests {
                     ValueTask.FromResult<Result<Response>>(new Response("open"));
             }
 
-            [Handler("invoices.explain", Transports = HandlerTransports.Agent)]
+            [Operation("invoices.explain", Transports = OperationTransports.Agent)]
             public sealed class ExplainInvoiceRpc : IHandler<ExplainInvoiceRpc.Query, Result<ExplainInvoiceRpc.Response>> {
                 public sealed record Query { public required System.Guid Id { get; init; } }
                 public sealed record Response(string Text);
@@ -74,7 +74,7 @@ public sealed class ModuleBootstrapperTransportTests {
                     ValueTask.FromResult<Result<Response>>(new Response("T"));
             }
 
-            [Handler("invoices.void", Transports = HandlerTransports.All & ~HandlerTransports.Agent)]
+            [Operation("invoices.void", Transports = OperationTransports.All & ~OperationTransports.Agent)]
             public sealed class VoidInvoiceRpc : IHandler<VoidInvoiceRpc.Command, Result<VoidInvoiceRpc.Response>> {
                 public sealed record Command { public required System.Guid Id { get; init; } }
                 public sealed record Response(bool Ok);
@@ -82,7 +82,7 @@ public sealed class ModuleBootstrapperTransportTests {
                     ValueTask.FromResult<Result<Response>>(new Response(true));
             }
 
-            [Handler("invoices.annotate", Transports = HandlerTransports.Rpc | HandlerTransports.Connection)]
+            [Operation("invoices.annotate", Transports = OperationTransports.Rpc | OperationTransports.Connection)]
             public sealed class AnnotateInvoiceRpc : IHandler<AnnotateInvoiceRpc.Command, Result<AnnotateInvoiceRpc.Response>> {
                 public sealed record Command { public required System.Guid Id { get; init; } }
                 public sealed record Response(bool Ok);
@@ -103,7 +103,7 @@ public sealed class ModuleBootstrapperTransportTests {
                     ValueTask.FromResult<Result<Response>>(new Response(System.Guid.Empty));
             }
 
-            [Handler("shipments.create")]
+            [Operation("shipments.create")]
             public sealed class CreateShipmentRpc : IHandler<CreateShipmentRpc.Command, Result<CreateShipmentRpc.Response>> {
                 public sealed record Command { public required string Address { get; init; } }
                 public sealed record Response(System.Guid Id);
@@ -121,7 +121,7 @@ public sealed class ModuleBootstrapperTransportTests {
         + "new global::Elarion.Abstractions.ErrorContract { Code = \"unauthorized\", Kind = global::Elarion.Abstractions.ErrorKind.Unauthorized } }";
 
     private static string Implicit(string operation, string module) {
-        return $"new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata {{ Module = \"{module}\", RequiresAuthentication = true, "
+        return $"new global::Elarion.Abstractions.Dispatch.OperationClientMetadata {{ Module = \"{module}\", RequiresAuthentication = true, "
                + $"Permissions = new string[] {{ \"{operation}\" }} }}";
     }
 
@@ -141,16 +141,16 @@ public sealed class ModuleBootstrapperTransportTests {
         generated.Should().Contain(
             "public static global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder MapShippingHttp(");
         generated.Should().Contain(
-            "public static global::Elarion.Abstractions.Dispatch.HandlerDispatcher AddBillingHandlers(");
+            "public static global::Elarion.Abstractions.Dispatch.OperationDispatcher AddBillingHandlers(");
         generated.Should().Contain(
-            "public static global::Elarion.Abstractions.Dispatch.HandlerDispatcher AddShippingHandlers(");
+            "public static global::Elarion.Abstractions.Dispatch.OperationDispatcher AddShippingHandlers(");
         generated.Should().Contain(
             "global::Elarion.JsonRpc.Mcp.RpcMcpMethodMetadata[] GetBillingMcpMetadata()");
 
         // The per-module methods are extension methods on their receiver, so they read fluently at the
         // call site (e.g. app.MapGroup("/billing").MapBillingHttp(), dispatcher.AddBillingHandlers()).
         generated.Should().Contain("        this global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder app)");
-        generated.Should().Contain("        this global::Elarion.Abstractions.Dispatch.HandlerDispatcher dispatcher)");
+        generated.Should().Contain("        this global::Elarion.Abstractions.Dispatch.OperationDispatcher dispatcher)");
 
         // The per-module HTTP method maps that module's [HttpEndpoint] handler; the verb comes from the
         // request's CQRS marker (IQuery -> GET, ICommand -> POST). Binding is generator-owned (ADR-0071): the
@@ -172,9 +172,9 @@ public sealed class ModuleBootstrapperTransportTests {
             "if (!await global::Elarion.AspNetCore.ElarionHttpEndpointBinder.TryAdmitAsync<global::Sample.Shipping.CreateShipment.Command>(__context)) return;");
         generated.Should().Contain(
             "if (!await global::Elarion.AspNetCore.ElarionHttpEndpointBinder.TryAdmitAsync<global::Sample.Billing.GetInvoice.Query>(__context)) return;");
-        // The per-module handler method maps that module's [Handler] operation onto the registry with its flags.
+        // The per-module handler method maps that module's [Operation] operation onto the registry with its flags.
         generated.Should().Contain(
-            "dispatcher.Map<global::Sample.Billing.GetInvoiceRpc.Query, global::Sample.Billing.GetInvoiceRpc.Response>(\"invoices.get\", global::Elarion.Abstractions.HandlerTransports.All, errors: " + ImplicitErrors + ", client: new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { Module = \"Billing\", RequiresAuthentication = true, Permissions = new string[] { \"invoices.get\" } });");
+            "dispatcher.Map<global::Sample.Billing.GetInvoiceRpc.Query, global::Sample.Billing.GetInvoiceRpc.Response>(\"invoices.get\", global::Elarion.Abstractions.OperationTransports.All, errors: " + ImplicitErrors + ", client: new global::Elarion.Abstractions.Dispatch.OperationClientMetadata { Module = \"Billing\", RequiresAuthentication = true, Permissions = new string[] { \"invoices.get\" } });");
 
         // Each generated endpoint is tagged with its owning module so OpenAPI groups operations by module.
         generated.Should().Contain(".WithTags(\"Billing\")");
@@ -216,14 +216,14 @@ public sealed class ModuleBootstrapperTransportTests {
                 }
 
                 [HttpEndpoint("drafts")]
-                [Handler("drafts.create", Transports = HandlerTransports.Connection)]
+                [Operation("drafts.create", Transports = OperationTransports.Connection)]
                 public sealed class CreateDraft : IHandler<CreateDraft.Command, Result<Response>> {
                     public sealed record Command(string Title) : ICommand;
                     public ValueTask<Result<Response>> HandleAsync(Command request, CancellationToken ct) => default;
                 }
 
                 [HttpEndpoint("operations")]
-                [Handler("operations.create")]
+                [Operation("operations.create")]
                 public sealed class CreateOperation : IHandler<CreateOperation.Command, Result<Response>> {
                     public sealed record Command(string Title) : ICommand;
                     public ValueTask<Result<Response>> HandleAsync(Command request, CancellationToken ct) => default;
@@ -265,7 +265,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 public static class BillingModule { }
                 public sealed record Response(int Count);
 
-                [HttpEndpoint("invoices"), Handler]
+                [HttpEndpoint("invoices"), Operation]
                 public sealed class ListInvoices : IHandler<ListInvoices.Query, Result<Response>> {
                     public sealed record Query : IQuery;
                     public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
@@ -303,7 +303,7 @@ public sealed class ModuleBootstrapperTransportTests {
         var generated = GenerateSeats(referenced);
         const string contract = "global::Elarion.Abstractions.ErrorContract";
         // The operation's registration states its contract; the REST route states the same one.
-        const string registration = "(\"seats.book\", global::Elarion.Abstractions.HandlerTransports.All, errors: ";
+        const string registration = "(\"seats.book\", global::Elarion.Abstractions.OperationTransports.All, errors: ";
         var registered = generated[(generated.IndexOf(registration, StringComparison.Ordinal) + registration.Length)..];
         var errors = registered[..registered.IndexOf(", client: ", StringComparison.Ordinal)];
         errors.Should().Contain(
@@ -325,12 +325,12 @@ public sealed class ModuleBootstrapperTransportTests {
         var generated = GenerateSeats(referenced);
 
         // The operation's registration states the handler's requirement; its REST route carries the same one.
-        var client = Argument(generated, "(\"seats.book\", global::Elarion.Abstractions.HandlerTransports.All, ", "client: ");
+        var client = Argument(generated, "(\"seats.book\", global::Elarion.Abstractions.OperationTransports.All, ", "client: ");
         client.Should().Contain("RequiresAuthentication = true");
         generated.Should().Contain($".WithMetadata({client})");
         // An HTTP-only endpoint carries its handler's requirement too.
         generated.Should().Contain(
-            ".WithMetadata(new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { Module = \"Seats\", AllowAnonymous = true })");
+            ".WithMetadata(new global::Elarion.Abstractions.Dispatch.OperationClientMetadata { Module = \"Seats\", AllowAnonymous = true })");
     }
 
     private const string HttpApiSource =
@@ -464,7 +464,7 @@ public sealed class ModuleBootstrapperTransportTests {
             public sealed record SeatTaken(string By);
 
             [HttpEndpoint("seats")]
-            [Handler("seats.book")]
+            [Operation("seats.book")]
             [ProducesError("seat.taken", ErrorKind.Conflict, typeof(SeatTaken))]
             [ProducesError("seat.unknown", ErrorKind.NotFound)]
             public sealed class BookSeat : IHandler<BookSeat.Command, Result<Response>> {
@@ -701,7 +701,7 @@ public sealed class ModuleBootstrapperTransportTests {
                         ValueTask.FromResult<Result<Response>>(new Response(true));
                 }
 
-                [Handler("ledger.import")]
+                [Operation("ledger.import")]
                 [RequirePermission("ledger", "write")]
                 [RequirePermission("ledger", "import")]
                 [RequirePolicy("BusinessHours")]
@@ -709,7 +709,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [ClientTag("viewAs", "refused")]
                 public sealed class ImportLedger : SlowHandler;
 
-                [Handler("ledger.status")]
+                [Operation("ledger.status")]
                 [AllowAnonymous]
                 [ClientTag("cache", "short")]
                 public sealed class LedgerStatus : IHandler<LedgerStatus.Query, Result<Response>> {
@@ -718,7 +718,7 @@ public sealed class ModuleBootstrapperTransportTests {
                         ValueTask.FromResult<Result<Response>>(new Response(true));
                 }
 
-                [Handler("ledger.summary")]
+                [Operation("ledger.summary")]
                 public sealed class LedgerSummary : IHandler<LedgerSummary.Query, Result<Response>> {
                     public sealed record Query;
                     public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) =>
@@ -730,7 +730,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("Open")]
                 public static class OpenModule { }
 
-                [Handler("open.ping")]
+                [Operation("open.ping")]
                 public sealed class Ping : IHandler<Ping.Query, Result<Ping.Response>> {
                     public sealed record Query;
                     public sealed record Response(bool Ok);
@@ -742,10 +742,10 @@ public sealed class ModuleBootstrapperTransportTests {
 
         var generated = RunGenerator(modulesSource, out var compilationWithGenerated);
 
-        const string metadata = "new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata";
+        const string metadata = "new global::Elarion.Abstractions.Dispatch.OperationClientMetadata";
         // Permissions and roles sorted; the derived handler's tag overrides the base's; a policy is server-only.
         generated.Should().Contain(
-            $"\"ledger.import\", global::Elarion.Abstractions.HandlerTransports.All, errors: ");
+            $"\"ledger.import\", global::Elarion.Abstractions.OperationTransports.All, errors: ");
         generated.Should().Contain(
             $"client: {metadata} {{ Module = \"Ledger\", RequiresAuthentication = true, Permissions = new string[] {{ \"ledger.import\", \"ledger.write\" }}, HasServerChecks = true, Tags = new global::System.Collections.Generic.Dictionary<string, string> {{ [\"timeout\"] = \"180s\", [\"viewAs\"] = \"refused\" }} }});");
         // [AllowAnonymous] drops every requirement, the operation's own included; tags stay.
@@ -753,9 +753,9 @@ public sealed class ModuleBootstrapperTransportTests {
             $"client: {metadata} {{ Module = \"Ledger\", AllowAnonymous = true, Tags = new global::System.Collections.Generic.Dictionary<string, string> {{ [\"cache\"] = \"short\" }} }});");
         // No declaration of its own: the operation requires a signed-in caller holding its own permission.
         generated.Should().Contain(
-            $"(\"ledger.summary\", global::Elarion.Abstractions.HandlerTransports.All, errors: {ImplicitErrors}, client: {Implicit("ledger.summary", "Ledger")});");
+            $"(\"ledger.summary\", global::Elarion.Abstractions.OperationTransports.All, errors: {ImplicitErrors}, client: {Implicit("ledger.summary", "Ledger")});");
         generated.Should().Contain(
-            $"(\"open.ping\", global::Elarion.Abstractions.HandlerTransports.All, errors: {ImplicitErrors}, client: {Implicit("open.ping", "Open")});");
+            $"(\"open.ping\", global::Elarion.Abstractions.OperationTransports.All, errors: {ImplicitErrors}, client: {Implicit("open.ping", "Open")});");
 
         compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
@@ -780,7 +780,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("App")]
                 public static class AppModule { }
 
-                [Handler("things.list")]
+                [Operation("things.list")]
                 [RequireRole("Clerk")]
                 public sealed class ListThings : IHandler<ListThings.Query, Result<ListThings.Response>> {
                     public sealed record Query : IQuery;
@@ -789,7 +789,7 @@ public sealed class ModuleBootstrapperTransportTests {
                         ValueTask.FromResult<Result<Response>>(new Response(0));
                 }
 
-                [Handler("things.count")]
+                [Operation("things.count")]
                 public sealed class CountThings : IHandler<CountThings.Query, Result<CountThings.Response>> {
                     public sealed record Query : IQuery;
                     public sealed record Response(int Count);
@@ -801,12 +801,12 @@ public sealed class ModuleBootstrapperTransportTests {
 
         var generated = RunGenerator(hostSource, [], out var compilationWithGenerated);
 
-        const string metadata = "new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata";
-        generated.Should().Contain("(\"things.list\", global::Elarion.Abstractions.HandlerTransports.All, errors: ");
+        const string metadata = "new global::Elarion.Abstractions.Dispatch.OperationClientMetadata";
+        generated.Should().Contain("(\"things.list\", global::Elarion.Abstractions.OperationTransports.All, errors: ");
         generated.Should().Contain(
             $"client: {metadata} {{ Module = \"App\", RequiresAuthentication = true, Roles = new string[] {{ \"Clerk\" }} }});");
         generated.Should().Contain(
-            $"(\"things.count\", global::Elarion.Abstractions.HandlerTransports.All, errors: {ImplicitErrors}, client: {Implicit("things.count", "App")});");
+            $"(\"things.count\", global::Elarion.Abstractions.OperationTransports.All, errors: {ImplicitErrors}, client: {Implicit("things.count", "App")});");
 
         compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
@@ -897,7 +897,7 @@ public sealed class ModuleBootstrapperTransportTests {
         var generated = RunGenerator(out _);
 
         generated.Should().Contain(
-            "internal static global::Elarion.Abstractions.Dispatch.HandlerDispatcher RegisterHandlers(");
+            "internal static global::Elarion.Abstractions.Dispatch.OperationDispatcher RegisterHandlers(");
         generated.Should().Contain(
             "internal static global::Elarion.JsonRpc.Mcp.IRpcMcpMetadataSource GetMcpMetadata(");
         generated.Should().Contain(
@@ -906,7 +906,7 @@ public sealed class ModuleBootstrapperTransportTests {
 
         // The handler aggregate is an extension method on the shared registry
         // (dispatcher.RegisterHandlers(configuration)).
-        generated.Should().Contain("        this global::Elarion.Abstractions.Dispatch.HandlerDispatcher dispatcher,");
+        generated.Should().Contain("        this global::Elarion.Abstractions.Dispatch.OperationDispatcher dispatcher,");
 
         // The aggregates compose the per-module handler registration and MCP metadata.
         generated.Should().Contain("AddBillingHandlers(dispatcher);");
@@ -917,18 +917,18 @@ public sealed class ModuleBootstrapperTransportTests {
     public void Bootstrapper_SelectsTransportSurfacesPerHandler() {
         var generated = RunGenerator(out _);
 
-        var handlers = Slice(generated, "HandlerDispatcher AddBillingHandlers(");
+        var handlers = Slice(generated, "OperationDispatcher AddBillingHandlers(");
         var mcpMetadata = Slice(generated, "RpcMcpMethodMetadata[] GetBillingMcpMetadata()");
 
         // The single registry method maps every operation with its transport flags: "both" -> All,
         // a JSON-RPC-only -> JsonRpc, an MCP-only -> Mcp.
-        handlers.Should().Contain("\"invoices.get\", global::Elarion.Abstractions.HandlerTransports.All");
-        handlers.Should().Contain("\"invoices.archive\", global::Elarion.Abstractions.HandlerTransports.Rpc");
-        handlers.Should().Contain("\"invoices.summarize\", global::Elarion.Abstractions.HandlerTransports.Mcp");
+        handlers.Should().Contain("\"invoices.get\", global::Elarion.Abstractions.OperationTransports.All");
+        handlers.Should().Contain("\"invoices.archive\", global::Elarion.Abstractions.OperationTransports.Rpc");
+        handlers.Should().Contain("\"invoices.summarize\", global::Elarion.Abstractions.OperationTransports.Mcp");
         // Connection-only and composed flags survive the model round-trip (ADR-0053).
-        handlers.Should().Contain("\"invoices.watch\", global::Elarion.Abstractions.HandlerTransports.Connection");
+        handlers.Should().Contain("\"invoices.watch\", global::Elarion.Abstractions.OperationTransports.Connection");
         handlers.Should().Contain(
-            "\"invoices.annotate\", global::Elarion.Abstractions.HandlerTransports.Rpc | global::Elarion.Abstractions.HandlerTransports.Connection");
+            "\"invoices.annotate\", global::Elarion.Abstractions.OperationTransports.Rpc | global::Elarion.Abstractions.OperationTransports.Connection");
 
         // The MCP tool table mirrors the MCP surface: the "both" and MCP-only operations, never the
         // JSON-RPC-only or connection-only ones.
@@ -943,9 +943,9 @@ public sealed class ModuleBootstrapperTransportTests {
     public void Bootstrapper_CarriesTheAgentTransportToTheRegistryAndTheToolTable() {
         var generated = RunGenerator(out _);
 
-        var handlers = Slice(generated, "HandlerDispatcher AddBillingHandlers(");
+        var handlers = Slice(generated, "OperationDispatcher AddBillingHandlers(");
         var mcpMetadata = Slice(generated, "RpcMcpMethodMetadata[] GetBillingMcpMetadata()");
-        const string ns = "global::Elarion.Abstractions.HandlerTransports";
+        const string ns = "global::Elarion.Abstractions.OperationTransports";
 
         // ADR-0207: an agent-only operation, and one that opts out of agents as one opts out of MCP.
         handlers.Should().Contain($"\"invoices.explain\", {ns}.Agent,");
@@ -973,7 +973,7 @@ public sealed class ModuleBootstrapperTransportTests {
 
                 public sealed record Response(bool Ok);
 
-                [Handler("notes.list")]
+                [Operation("notes.list")]
                 [ClientTag("assistant", "true")]
                 public sealed class ListNotes : IHandler<ListNotes.Query, Result<Response>> {
                     public sealed record Query : IQuery;
@@ -981,7 +981,7 @@ public sealed class ModuleBootstrapperTransportTests {
                         ValueTask.FromResult<Result<Response>>(new Response(true));
                 }
 
-                [Handler("notes.export", Transports = HandlerTransports.Rpc)]
+                [Operation("notes.export", Transports = OperationTransports.Rpc)]
                 public sealed class ExportNotes : IHandler<ExportNotes.Query, Result<Response>> {
                     public sealed record Query : IQuery;
                     public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) =>
@@ -989,7 +989,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 }
             }
             """;
-        const string ns = "global::Elarion.Abstractions.HandlerTransports";
+        const string ns = "global::Elarion.Abstractions.OperationTransports";
 
         var generated = RunGenerator(modulesSource, out _);
 
@@ -1032,7 +1032,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 public static class BillingInvoicingModule { }
 
                 [HttpEndpoint("invoices")]
-                [Handler("invoices.list")]
+                [Operation("invoices.list")]
                 public sealed class ListInvoices : IHandler<ListInvoices.Query, Result<ListInvoices.Response>> {
                     public sealed record Query : IQuery;
                     public sealed record Response(string Number);
@@ -1466,7 +1466,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("Notes")]
                 public static class NotesModule { }
 
-                [Handler("notes.explain", Transports = HandlerTransports.Agent)]
+                [Operation("notes.explain", Transports = OperationTransports.Agent)]
                 public sealed class ExplainNote : IHandler<ExplainNote.Query, Result<ExplainNote.Response>> {
                     public sealed record Query { public required System.Guid Id { get; init; } }
                     public sealed record Response(string Text);
@@ -1474,7 +1474,7 @@ public sealed class ModuleBootstrapperTransportTests {
                         ValueTask.FromResult<Result<Response>>(new Response("T"));
                 }
 
-                [Handler("notes.purge", Transports = HandlerTransports.All & ~HandlerTransports.Agent)]
+                [Operation("notes.purge", Transports = OperationTransports.All & ~OperationTransports.Agent)]
                 public sealed class PurgeNotes : IHandler<PurgeNotes.Command, Result<PurgeNotes.Response>> {
                     public sealed record Command { public required System.Guid Id { get; init; } }
                     public sealed record Response(bool Ok);
@@ -1486,7 +1486,7 @@ public sealed class ModuleBootstrapperTransportTests {
         var reference = CompileToImage(source, "Referenced.Notes");
 
         var generated = RunGenerator([reference], out _);
-        const string ns = "global::Elarion.Abstractions.HandlerTransports";
+        const string ns = "global::Elarion.Abstractions.OperationTransports";
 
         generated.Should().Contain($"(\"notes.explain\", {ns}.Agent,");
         generated.Should().Contain($"(\"notes.purge\", {ns}.Rpc | {ns}.Mcp | {ns}.Connection,");
@@ -1500,7 +1500,7 @@ public sealed class ModuleBootstrapperTransportTests {
         var agents = SharedMetadataReferences.FromFile(typeof(Elarion.Agents.AgentSessions).Assembly.Location);
 
         var generated = RunGenerator([agents], out var compilationWithGenerated);
-        const string ns = "global::Elarion.Abstractions.HandlerTransports";
+        const string ns = "global::Elarion.Abstractions.OperationTransports";
 
         foreach (var operation in new[] {
                      "agents.sessions.create", "agents.sessions.list", "agents.sessions.get", "agents.sessions.delete",
@@ -1521,7 +1521,7 @@ public sealed class ModuleBootstrapperTransportTests {
         var jobs = SharedMetadataReferences.FromFile(typeof(Elarion.Jobs.Operations.JobsModule).Assembly.Location);
 
         var generated = RunGenerator(Host("Jobs"), [jobs], out var compilationWithGenerated).ReplaceLineEndings("\n");
-        const string ns = "global::Elarion.Abstractions.HandlerTransports";
+        const string ns = "global::Elarion.Abstractions.OperationTransports";
 
         foreach (var operation in new[] {
                      "jobs.list", "jobs.get", "jobs.retry", "jobs.cancel", "jobs.retryMany", "jobs.cancelMany",
@@ -1552,10 +1552,10 @@ public sealed class ModuleBootstrapperTransportTests {
         generated.Should().Contain("AddManifestHandlers(dispatcher);");
         generated.Should().Contain("app.MapGet(\"manifest\",");
         generated.Should().Contain(
-            "dispatcher.Map<global::ManifestOnly.GetManifest.Query, global::ManifestOnly.GetManifest.Response>(\"manifest.get\", global::Elarion.Abstractions.HandlerTransports.All, errors: global::System.Array.Empty<global::Elarion.Abstractions.ErrorContract>(), client: new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { Module = \"Manifest\" });");
+            "dispatcher.Map<global::ManifestOnly.GetManifest.Query, global::ManifestOnly.GetManifest.Response>(\"manifest.get\", global::Elarion.Abstractions.OperationTransports.All, errors: global::System.Array.Empty<global::Elarion.Abstractions.ErrorContract>(), client: new global::Elarion.Abstractions.Dispatch.OperationClientMetadata { Module = \"Manifest\" });");
         // A manifest entry carries its declared error contract into the registration (ADR-0080).
         generated.Should().Contain(
-            "dispatcher.Map<global::ManifestOnly.GetLegacy.Query, global::ManifestOnly.GetLegacy.Response>(\"manifest.legacy\", global::Elarion.Abstractions.HandlerTransports.Rpc | global::Elarion.Abstractions.HandlerTransports.Mcp, errors: new global::Elarion.Abstractions.ErrorContract[] { new global::Elarion.Abstractions.ErrorContract { Code = \"invoice.exported_change\", Kind = global::Elarion.Abstractions.ErrorKind.DecisionRequired, Decision = new global::Elarion.Abstractions.DecisionContract { Options = new string[] { \"onlyHere\", \"reexport\" }, PerItem = true } }, new global::Elarion.Abstractions.ErrorContract { Code = \"not_found\", Kind = global::Elarion.Abstractions.ErrorKind.NotFound }, new global::Elarion.Abstractions.ErrorContract { Code = \"token.malformed\", Kind = global::Elarion.Abstractions.ErrorKind.Validation, DataType = typeof(global::ManifestOnly.GetLegacy.Response) } }, client: new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { Module = \"Manifest\" });");
+            "dispatcher.Map<global::ManifestOnly.GetLegacy.Query, global::ManifestOnly.GetLegacy.Response>(\"manifest.legacy\", global::Elarion.Abstractions.OperationTransports.Rpc | global::Elarion.Abstractions.OperationTransports.Mcp, errors: new global::Elarion.Abstractions.ErrorContract[] { new global::Elarion.Abstractions.ErrorContract { Code = \"invoice.exported_change\", Kind = global::Elarion.Abstractions.ErrorKind.DecisionRequired, Decision = new global::Elarion.Abstractions.DecisionContract { Options = new string[] { \"onlyHere\", \"reexport\" }, PerItem = true } }, new global::Elarion.Abstractions.ErrorContract { Code = \"not_found\", Kind = global::Elarion.Abstractions.ErrorKind.NotFound }, new global::Elarion.Abstractions.ErrorContract { Code = \"token.malformed\", Kind = global::Elarion.Abstractions.ErrorKind.Validation, DataType = typeof(global::ManifestOnly.GetLegacy.Response) } }, client: new global::Elarion.Abstractions.Dispatch.OperationClientMetadata { Module = \"Manifest\" });");
         compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
             .Should().BeEmpty();
@@ -1649,7 +1649,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 public static class AppModule { }
 
                 [HttpEndpoint("things/{id}")]
-                [Handler]
+                [Operation]
                 public sealed class GetThing : IHandler<GetThing.Query, Result<GetThing.Response>> {
                     public sealed record Query : IQuery { public required System.Guid Id { get; init; } }
                     public sealed record Response(string Name);
@@ -1657,7 +1657,7 @@ public sealed class ModuleBootstrapperTransportTests {
                         ValueTask.FromResult<Result<Response>>(new Response("thing"));
                 }
 
-                [Handler("things.archive", Transports = HandlerTransports.Mcp)]
+                [Operation("things.archive", Transports = OperationTransports.Mcp)]
                 public sealed class ArchiveThing : IHandler<ArchiveThing.Command, Result<ArchiveThing.Response>> {
                     public sealed record Command { public required System.Guid Id { get; init; } }
                     public sealed record Response(bool Ok);
@@ -1686,9 +1686,9 @@ public sealed class ModuleBootstrapperTransportTests {
         generated.Should().Contain("MapAppHttp(__elarionEndpoints);");
         generated.Should().Contain("app.MapGet(\"things/{id}\",");
         generated.Should().Contain(
-            "dispatcher.Map<global::Host.App.GetThing.Query, global::Host.App.GetThing.Response>(\"app.getThing\", global::Elarion.Abstractions.HandlerTransports.All, errors: " + ImplicitErrors + ", client: new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { Module = \"App\", RequiresAuthentication = true, Permissions = new string[] { \"app.getThing\" } });");
+            "dispatcher.Map<global::Host.App.GetThing.Query, global::Host.App.GetThing.Response>(\"app.getThing\", global::Elarion.Abstractions.OperationTransports.All, errors: " + ImplicitErrors + ", client: new global::Elarion.Abstractions.Dispatch.OperationClientMetadata { Module = \"App\", RequiresAuthentication = true, Permissions = new string[] { \"app.getThing\" } });");
         generated.Should().Contain(
-            "dispatcher.Map<global::Host.App.ArchiveThing.Command, global::Host.App.ArchiveThing.Response>(\"things.archive\", global::Elarion.Abstractions.HandlerTransports.Mcp, errors: " + ImplicitErrors + ", client: new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { Module = \"App\", RequiresAuthentication = true, Permissions = new string[] { \"things.archive\" } });");
+            "dispatcher.Map<global::Host.App.ArchiveThing.Command, global::Host.App.ArchiveThing.Response>(\"things.archive\", global::Elarion.Abstractions.OperationTransports.Mcp, errors: " + ImplicitErrors + ", client: new global::Elarion.Abstractions.Dispatch.OperationClientMetadata { Module = \"App\", RequiresAuthentication = true, Permissions = new string[] { \"things.archive\" } });");
         generated.Should().Contain("GetAppMcpMetadata()");
 
         // Feature-module gating applies to host-compilation handlers exactly like referenced ones.
@@ -1731,7 +1731,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("App")]
                 public static class AppModule { }
 
-                [Handler("things.get")]
+                [Operation("things.get")]
                 public sealed class GetThing : IHandler<GetThing.Query, Result<GetThing.Response, ThingNotFound>> {
                     public sealed record Query : IQuery { public required Guid Id { get; init; } }
                     public sealed record Response(string Name);
@@ -1743,7 +1743,7 @@ public sealed class ModuleBootstrapperTransportTests {
                             : Result<Response, ThingNotFound>.IUnionMembers.Create(new Response("thing")));
                 }
 
-                [Handler("things.archive")]
+                [Operation("things.archive")]
                 public sealed class ArchiveThing : IHandler<ArchiveThing.Command, Result<ArchiveThing.Response>> {
                     public sealed record Command : ICommand { public required Guid Id { get; init; } }
                     public sealed record Response(bool Ok);
@@ -1759,13 +1759,13 @@ public sealed class ModuleBootstrapperTransportTests {
         const string kind = "global::Elarion.Abstractions.ErrorKind";
         generated.Should().Contain(
             "dispatcher.Map<global::Host.App.GetThing.Query, global::Host.App.GetThing.Response>(\"things.get\", "
-            + "global::Elarion.Abstractions.HandlerTransports.All, errors: "
+            + "global::Elarion.Abstractions.OperationTransports.All, errors: "
             + $"new {contract}[] {{ new {contract} {{ Code = \"forbidden\", Kind = {kind}.Forbidden }}, "
             + $"new {contract} {{ Code = \"things.not_found\", Kind = {kind}.NotFound, DataType = typeof(global::Host.App.ThingNotFound) }}, "
             + $"new {contract} {{ Code = \"unauthorized\", Kind = {kind}.Unauthorized }} }}, client: {Implicit("things.get", "App")});");
         generated.Should().Contain(
             "dispatcher.Map<global::Host.App.ArchiveThing.Command, global::Host.App.ArchiveThing.Response>(\"things.archive\", "
-            + "global::Elarion.Abstractions.HandlerTransports.All, errors: "
+            + "global::Elarion.Abstractions.OperationTransports.All, errors: "
             // The command's transaction stage answers its concurrency failures (ADR-0146).
             + $"new {contract}[] {{ new {contract} {{ Code = \"concurrency.conflict\", Kind = {kind}.Conflict }}, "
             + $"new {contract} {{ Code = \"concurrency.contended\", Kind = {kind}.Conflict }}, "
@@ -1791,7 +1791,7 @@ public sealed class ModuleBootstrapperTransportTests {
 
             namespace Host.Orphan {
                 [HttpEndpoint("orphans")]
-                [Handler("orphans.list")]
+                [Operation("orphans.list")]
                 public sealed class ListOrphans : IHandler<ListOrphans.Query, Result<ListOrphans.Response>> {
                     public sealed record Query : IQuery;
                     public sealed record Response(int Count);
@@ -1812,7 +1812,7 @@ public sealed class ModuleBootstrapperTransportTests {
             .GetText(TestContext.Current.CancellationToken)
             .ToString();
         generated.Should().Contain("app.MapGet(\"orphans\",");
-        generated.Should().Contain("\"orphans.list\", global::Elarion.Abstractions.HandlerTransports.All");
+        generated.Should().Contain("\"orphans.list\", global::Elarion.Abstractions.OperationTransports.All");
     }
 
     [Fact]
@@ -1868,7 +1868,7 @@ public sealed class ModuleBootstrapperTransportTests {
         generated.Should().Contain(
             "=> new global::Host.App.TrailDecorator<TIn, TOut>(inner, global::Microsoft.Extensions.DependencyInjection."
             + "ServiceProviderServiceExtensions.GetRequiredService<global::Host.App.Trail>(services), metadata);");
-        Slice(generated, "HandlerDispatcher AddBillingHandlers(")
+        Slice(generated, "OperationDispatcher AddBillingHandlers(")
             .Should().Contain("Code = \"trail.closed\"");
 
         compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
@@ -1938,7 +1938,7 @@ public sealed class ModuleBootstrapperTransportTests {
             [assembly: Elarion.Abstractions.Modules.SwitchableModules("Shipping")]
 
             namespace Sample.Billing.Extras {
-                [Handler("invoices.export")]
+                [Operation("invoices.export")]
                 public sealed class ExportInvoices : IHandler<ExportInvoices.Query, Result<ExportInvoices.Response>> {
                     public sealed record Query;
                     public sealed record Response(string Url);
@@ -1951,10 +1951,10 @@ public sealed class ModuleBootstrapperTransportTests {
         var modulesReference = CompileToImage(ModulesSource, "Sample.Modules");
         var generated = RunGenerator(hostSource, [modulesReference], out var compilationWithGenerated);
 
-        var handlers = Slice(generated, "HandlerDispatcher AddBillingHandlers(");
+        var handlers = Slice(generated, "OperationDispatcher AddBillingHandlers(");
         handlers.Should().NotContain("\"invoices.export\"");
         handlers.Should().Contain("\"invoices.get\"");
-        Slice(generated, "internal static global::Elarion.Abstractions.Dispatch.HandlerDispatcher RegisterHandlers(")
+        Slice(generated, "internal static global::Elarion.Abstractions.Dispatch.OperationDispatcher RegisterHandlers(")
             .Should().Contain("Unmatched_");
         RunGeneratorRunWithReferences(hostSource, [modulesReference]).Diagnostics
             .Should().Contain(d => d.Id == "ELRPC001" && d.GetMessage(CultureInfo.InvariantCulture).Contains("invoices.export"));
@@ -2002,7 +2002,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("App")]
                 public static class AppModule { }
 
-                [Handler("things.get")]
+                [Operation("things.get")]
                 public sealed class GetThing : IHandler<GetThing.Query, Result<GetThing.Response>> {
                     public sealed record Query { public required System.Guid Id { get; init; } }
                     public sealed record Response(string Name);
@@ -2231,7 +2231,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("Dup")]
                 public static class DupModule { }
 
-                [Handler("dup.op")]
+                [Operation("dup.op")]
                 public sealed class FirstOp : IHandler<FirstOp.Query, Result<FirstOp.Response>> {
                     public sealed record Query;
                     public sealed record Response(string V);
@@ -2239,7 +2239,7 @@ public sealed class ModuleBootstrapperTransportTests {
                         ValueTask.FromResult<Result<Response>>(new Response("a"));
                 }
 
-                [Handler("dup.op")]
+                [Operation("dup.op")]
                 public sealed class SecondOp : IHandler<SecondOp.Query, Result<SecondOp.Response>> {
                     public sealed record Query;
                     public sealed record Response(string V);
@@ -2269,7 +2269,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("Billing")]
                 public static class BillingModule { }
 
-                [Handler("documents.print")]
+                [Operation("documents.print")]
                 public sealed class PrintInvoice : IHandler<PrintInvoice.Command, Result<PrintInvoice.Response>> {
                     public sealed record Command;
                     public sealed record Response(string V);
@@ -2282,7 +2282,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("Shipping")]
                 public static class ShippingModule { }
 
-                [Handler("Documents.Print")]
+                [Operation("Documents.Print")]
                 public sealed class PrintLabel : IHandler<PrintLabel.Command, Result<PrintLabel.Response>> {
                     public sealed record Command;
                     public sealed record Response(string V);
@@ -2307,7 +2307,7 @@ public sealed class ModuleBootstrapperTransportTests {
         var generated = RunGenerator(out _);
 
         generated.Should().Contain(
-            "(\"invoices.get\", global::Elarion.Abstractions.HandlerTransports.All, errors: " + ImplicitErrors
+            "(\"invoices.get\", global::Elarion.Abstractions.OperationTransports.All, errors: " + ImplicitErrors
             + ", client: " + Implicit("invoices.get", "Billing") + ");");
     }
 
@@ -2336,21 +2336,21 @@ public sealed class ModuleBootstrapperTransportTests {
 
             public sealed record R(string V);
 
-            [Handler("invoices.list")]
+            [Operation("invoices.list")]
             public sealed class ListInvoices : IHandler<ListInvoices.Query, Result<R>> {
                 public sealed record Query : IQuery;
                 public ValueTask<Result<R>> HandleAsync(Query request, CancellationToken ct) =>
                     ValueTask.FromResult<Result<R>>(new R("a"));
             }
 
-            [Handler("notifications.list"), Reads("invoices.approvals")]
+            [Operation("notifications.list"), Reads("invoices.approvals")]
             public sealed class ListNotifications : IHandler<ListNotifications.Query, Result<R>> {
                 public sealed record Query : IQuery;
                 public ValueTask<Result<R>> HandleAsync(Query request, CancellationToken ct) =>
                     ValueTask.FromResult<Result<R>>(new R("a"));
             }
 
-            [Handler("invoices.finalise"), Writes("notifications", "invoices.approvals", "notifcations")]
+            [Operation("invoices.finalise"), Writes("notifications", "invoices.approvals", "notifcations")]
             public sealed class FinaliseInvoice : IHandler<FinaliseInvoice.Command, Result<R>> {
                 public sealed record Command : ICommand;
                 public ValueTask<Result<R>> HandleAsync(Command request, CancellationToken ct) =>
@@ -2384,7 +2384,7 @@ public sealed class ModuleBootstrapperTransportTests {
                 [AppModule("Catalog")]
                 public static class CatalogModule { }
 
-                [Handler]
+                [Operation]
                 public sealed class CreateProduct : IHandler<CreateProduct.Command, Result<CreateProduct.Response>> {
                     public sealed record Command { public required string Name { get; init; } }
                     public sealed record Response(System.Guid Id);
@@ -2392,7 +2392,7 @@ public sealed class ModuleBootstrapperTransportTests {
                         ValueTask.FromResult<Result<Response>>(new Response(System.Guid.Empty));
                 }
 
-                [Handler(Transports = HandlerTransports.Rpc)]
+                [Operation(Transports = OperationTransports.Rpc)]
                 public sealed class GetProductHandler : IHandler<GetProductHandler.Query, Result<GetProductHandler.Response>> {
                     public sealed record Query { public required System.Guid Id { get; init; } }
                     public sealed record Response(string Name);
@@ -2405,8 +2405,8 @@ public sealed class ModuleBootstrapperTransportTests {
         var generated = RunGenerator(modulesSource, out var compilationWithGenerated);
 
         // No explicit name -> {module}.{handler-name minus Handler/Command/Query/Request suffix, camelCased}.
-        generated.Should().Contain("\"catalog.createProduct\", global::Elarion.Abstractions.HandlerTransports.All");
-        generated.Should().Contain("\"catalog.getProduct\", global::Elarion.Abstractions.HandlerTransports.Rpc");
+        generated.Should().Contain("\"catalog.createProduct\", global::Elarion.Abstractions.OperationTransports.All");
+        generated.Should().Contain("\"catalog.getProduct\", global::Elarion.Abstractions.OperationTransports.Rpc");
         compilationWithGenerated.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
             .Should().BeEmpty();

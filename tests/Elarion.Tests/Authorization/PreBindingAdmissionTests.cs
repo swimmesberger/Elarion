@@ -84,7 +84,7 @@ public sealed class PreBindingAdmissionTests {
             new AuthorizationDecorator<AdminCommand, Result<Reply>>(
                 new AdminHandler(), adminMetadata, sp.GetRequiredService<IAuthorizer>()));
         // What the generated registration emits for a handler with an authorization decorator.
-        services.AddKeyedSingleton<IHandlerGate>(typeof(AdminCommand), new AuthorizationGate(adminMetadata));
+        services.AddKeyedSingleton<IOperationGate>(typeof(AdminCommand), new AuthorizationGate(adminMetadata));
 
         // An [AllowAnonymous] handler has no authorization decorator, hence no gate.
         services.AddScoped<IHandler<OpenCommand, Result<Reply>>, OpenHandler>();
@@ -166,13 +166,13 @@ public sealed class PreBindingAdmissionTests {
         var arguments = JsonDocument.Parse(MalformedParams).RootElement;
 
         holder.User = Anonymous;
-        var anonymous = await RpcToolInvoker.InvokeAsync(dispatcher.Registry, HandlerTransports.Mcp, "admin.greet",
+        var anonymous = await RpcToolInvoker.InvokeAsync(dispatcher.Registry, OperationTransports.Mcp, "admin.greet",
             arguments, services, Options, ct: TestContext.Current.CancellationToken);
         holder.User = Member;
-        var member = await RpcToolInvoker.InvokeAsync(dispatcher.Registry, HandlerTransports.Mcp, "admin.greet",
+        var member = await RpcToolInvoker.InvokeAsync(dispatcher.Registry, OperationTransports.Mcp, "admin.greet",
             arguments, services, Options, ct: TestContext.Current.CancellationToken);
         holder.User = Admin;
-        var admin = await RpcToolInvoker.InvokeAsync(dispatcher.Registry, HandlerTransports.Mcp, "admin.greet",
+        var admin = await RpcToolInvoker.InvokeAsync(dispatcher.Registry, OperationTransports.Mcp, "admin.greet",
             arguments, services, Options, ct: TestContext.Current.CancellationToken);
 
         anonymous.ErrorCode.Should().Be(-32005);

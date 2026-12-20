@@ -1474,6 +1474,29 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **What a caller reaches is named for the operation** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
+  `Elarion.Grpc`, ADR-0245, spec 0086) **[BREAKING]**. A handler is the code the application runs; an operation is the
+  way a caller reaches it, so the attribute that makes a handler an operation and the types a transport uses say
+  "operation". The old names are removed, with no obsolete type standing in for them. `IHandler`, `IStreamHandler`,
+  `IHandlerSender`, the handler pipeline, `[HandlerDecorator]`, `[HandlerTelemetry]`, `HandlerMetadata` and
+  `StreamHandlerMetadata` keep their names. Nothing on a wire changes: operation names (inferred ones included), URLs,
+  permissions, MCP tool names, the exported schema and the generated client stay as they are. What users must do:
+  rename as below. `[Handler(Scope = ServiceScope.Singleton)]` becomes `[Operation, HandlerScope(ServiceScope.Singleton)]`
+  (or `[HandlerScope(ServiceScope.Singleton)]` alone on a handler that is no operation): `[HandlerScope]` sets the
+  lifetime of any handler, under the same checks `ELSG011` to `ELSG013`, and `[Operation]` has no `Scope`.
+
+  | Before | Now |
+  | --- | --- |
+  | `[Handler]`, `HandlerAttribute` | `[Operation]`, `OperationAttribute`: the same optional name, inference and `Transports` |
+  | `HandlerTransports` | `OperationTransports`, with the same members and values |
+  | `[Handler(Scope = …)]` | `[HandlerScope(…)]`, on any handler |
+  | `[McpHandler]`, `McpHandlerAttribute` | `[McpTool]`, `McpToolAttribute` |
+  | `HandlerDispatcher`, `HandlerRoute` | `OperationDispatcher`, `OperationRoute` |
+  | `HandlerClientMetadata` | `OperationClientMetadata` |
+  | `IHandlerGate`, `HandlerGates` | `IOperationGate`, `OperationGates` |
+  | `HandlerInvoker`, `StreamHandlerInvoker`, `StreamHandlerInvocation<TItem>` | `OperationInvoker`, `StreamOperationInvoker`, `StreamOperationInvocation<TItem>` |
+  | `ConnectionHandlerInvoker`, `ConnectionHandlerInvokerOptions` | `ConnectionOperationInvoker`, `ConnectionOperationInvokerOptions` |
+  | `GrpcHandlerInvoker`, `GrpcStreamHandlerInvoker` | `GrpcOperationInvoker`, `GrpcStreamOperationInvoker` |
 - **A job's handler is application-only** (`Elarion.Generators`, `Elarion`, ADR-0243) **[BREAKING]**. A `[Job]` handler,
   and one marked `[ApplicationOnly]`, takes no permission of its own name, so internal steps leave the grants file, the
   permission catalog and the TypeScript `Permissions`; a call from outside an application call (gRPC by type, a custom

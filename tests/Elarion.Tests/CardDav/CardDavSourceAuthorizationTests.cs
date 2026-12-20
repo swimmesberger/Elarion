@@ -19,7 +19,7 @@ namespace Elarion.Tests.CardDav;
 
 /// <summary>
 /// A source handler's <c>[RequirePermission]</c> is enforced by the handler pipeline although the handler carries no
-/// <c>[Handler]</c> (spec 0007 FR-012): the module registration wraps every handler of the module in its decorators,
+/// <c>[Operation]</c> (spec 0007 FR-012): the module registration wraps every handler of the module in its decorators,
 /// and the CardDAV protocol resolves that registration, so the authorization a source declares is the one that runs.
 /// </summary>
 public sealed class CardDavSourceAuthorizationTests {
@@ -50,7 +50,7 @@ public sealed class CardDavSourceAuthorizationTests {
         """;
 
     [Fact]
-    public void SourceHandlerWithoutHandlerAttribute_IsRegisteredInItsModuleBehindItsAuthorization() {
+    public void SourceHandlerWithoutOperationAttribute_IsRegisteredInItsModuleBehindItsAuthorization() {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var compilation = CSharpCompilation.Create(
             "CardDavSourceModule",
@@ -69,7 +69,7 @@ public sealed class CardDavSourceAuthorizationTests {
 
         diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         output.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
-        // Transport exposure is decided by [Handler] and [HttpEndpoint] alone (covered by the generator's own tests);
+        // Transport exposure is decided by [Operation] and [HttpEndpoint] alone (covered by the generator's own tests);
         // a source handler carries neither and is reached only through this registration.
         var trees = driver.GetRunResult().GeneratedTrees.ToDictionary(t => Path.GetFileName(t.FilePath), t => t.GetText().ToString());
 

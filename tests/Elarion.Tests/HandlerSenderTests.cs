@@ -89,7 +89,7 @@ public sealed class HandlerSenderTests {
 
     [Fact]
     public async Task SendAsync_ResolvesHandlerInCallerScope_SharesScopedServices() {
-        // The whole reason this exists over HandlerInvoker: it runs in the CALLER's scope/transaction. Prove the
+        // The whole reason this exists over OperationInvoker: it runs in the CALLER's scope/transaction. Prove the
         // handler sees the same scoped instance the caller mutated.
         using var provider = new ServiceCollection()
             .AddElarionHandlerSender()

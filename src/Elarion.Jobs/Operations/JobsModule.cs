@@ -150,7 +150,7 @@ public static partial class JobsModule {
     public const string SignalRun = "workflows.runs.signal";
 
     /// <summary>The transports of the module's operations: the operation wire, connections and MCP; never an agent's tool.</summary>
-    internal const HandlerTransports Transports = HandlerTransports.Rpc | HandlerTransports.Connection | HandlerTransports.Mcp;
+    internal const OperationTransports Transports = OperationTransports.Rpc | OperationTransports.Connection | OperationTransports.Mcp;
 
     // The longest schedule or queue name the store keeps, and the longest pause note an operator may write.
     internal const int MaxNameLength = 128;

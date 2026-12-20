@@ -57,7 +57,7 @@ public sealed record JobPage {
 /// page continues after the last job of the page before it, so the first page of a large store answers as fast as that
 /// of a small one.
 /// </summary>
-[Handler(JobsModule.List, Transports = JobsModule.Transports)]
+[Operation(JobsModule.List, Transports = JobsModule.Transports)]
 [Description("Lists the durable jobs that match a filter (name, queue, state, key, enqueue and end time), newest first, a page at a time.")]
 [ProducesError(JobsErrors.MalformedCursor, ErrorKind.Validation)]
 internal sealed class ListJobsHandler(JobBrowser jobs) : IHandler<ListJobs, Result<JobPage>> {
@@ -112,7 +112,7 @@ public sealed record JobDetails {
 /// and the state it saved, so the operator sees where it stopped. A job of another tenant, or of none when called in a
 /// tenant, answers as one that does not exist.
 /// </summary>
-[Handler(JobsModule.Get, Transports = JobsModule.Transports)]
+[Operation(JobsModule.Get, Transports = JobsModule.Transports)]
 [Description("Reads one durable job by its id: its state, attempts, times, last error, progress, the command it runs and the state it saved.")]
 [ProducesError(JobsErrors.NotFound, ErrorKind.NotFound)]
 internal sealed class GetJobHandler(JobBrowser jobs) : IHandler<GetJob, Result<JobDetails>> {
@@ -150,7 +150,7 @@ public sealed record RetriedJob {
 /// Lets a failed, interrupted or cancelled job wait again, due now, with a fresh number of attempts: what
 /// <see cref="IJobs.RetryAsync"/> does, and its outcome.
 /// </summary>
-[Handler(JobsModule.Retry, Transports = JobsModule.Transports)]
+[Operation(JobsModule.Retry, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Lets one failed, interrupted or cancelled durable job wait again, due now, and answers the outcome.")]
 internal sealed class RetryJobHandler(IJobs jobs, IAuditScope audit) : IHandler<RetryJob, Result<RetriedJob>> {
@@ -180,7 +180,7 @@ public sealed record CancelledJob {
 /// Cancels a job: a waiting one never runs, a running one is asked to stop and ends as cancelled once its handler stops.
 /// What <see cref="IJobs.CancelAsync"/> does, and its outcome.
 /// </summary>
-[Handler(JobsModule.Cancel, Transports = JobsModule.Transports)]
+[Operation(JobsModule.Cancel, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Cancels one durable job: a waiting job never runs, a running one is asked to stop. Answers the outcome.")]
 internal sealed class CancelJobHandler(IJobs jobs, IAuditScope audit) : IHandler<CancelJob, Result<CancelledJob>> {
@@ -251,7 +251,7 @@ public sealed record RetriedJobs {
 /// It runs without a transaction of its own: each job is changed as <see cref="IJobs.RetryAsync"/> changes it alone, and
 /// is retried once that returns, whatever happens to the jobs after it.
 /// </remarks>
-[Handler(JobsModule.RetryMany, Transports = JobsModule.Transports)]
+[Operation(JobsModule.RetryMany, Transports = JobsModule.Transports)]
 [NoTransaction]
 [Auditable(RequiresTrail = false)]
 [Description("Lets every failed, interrupted or cancelled durable job that matches a filter wait again, at most 1000 in one call, and counts the outcomes.")]
@@ -351,7 +351,7 @@ public sealed record CancelledJobs {
 /// <remarks>
 /// It runs without a transaction of its own: each job is changed as <see cref="IJobs.CancelAsync"/> changes it alone.
 /// </remarks>
-[Handler(JobsModule.CancelMany, Transports = JobsModule.Transports)]
+[Operation(JobsModule.CancelMany, Transports = JobsModule.Transports)]
 [NoTransaction]
 [Auditable(RequiresTrail = false)]
 [Description("Cancels every waiting or running durable job that matches a filter, at most 1000 in one call, and counts the outcomes.")]

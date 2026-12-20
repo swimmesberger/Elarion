@@ -7,7 +7,7 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 /// One device by its id: the generated find by key (<c>DeviceRow.ByKey</c>), no statement text in the handler. An
 /// unknown id is the declared error <see cref="DeviceNotFound"/>, a case of the result (ADR-0170).
 /// </summary>
-[Handler("telemetry.device")]
+[Operation("telemetry.device")]
 [HttpEndpoint("devices/{deviceId}")]
 public sealed class GetDevice(ISqlSession db) : IHandler<GetDevice.Query, Result<DeviceRow, DeviceNotFound>> {
     public sealed record Query(string DeviceId) : IQuery;

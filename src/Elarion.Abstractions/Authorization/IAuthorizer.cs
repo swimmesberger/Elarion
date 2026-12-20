@@ -22,7 +22,7 @@ public interface IAuthorizer {
     /// policies, global rules, resource requirements and member-scoped permissions
     /// (<see cref="AuthorizationRequirements.MemberPermissions"/>) depend on the request and so are not evaluated here. Used by
     /// transports that fail to bind a payload to decide between an authentication/authorization error and a payload
-    /// error (see <c>IHandlerGate</c>); it must agree with <see cref="AuthorizeAsync"/> — a request this method
+    /// error (see <c>IOperationGate</c>); it must agree with <see cref="AuthorizeAsync"/> — a request this method
     /// denies, <see cref="AuthorizeAsync"/> denies too.
     /// </summary>
     /// <param name="requirements">

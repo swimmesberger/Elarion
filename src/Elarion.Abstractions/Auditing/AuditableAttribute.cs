@@ -14,7 +14,7 @@ namespace Elarion.Abstractions.Auditing;
 /// </remarks>
 /// <example>
 /// <code>
-/// [Handler("properties.update")]
+/// [Operation("properties.update")]
 /// [Auditable]   // records the resource "properties", the prefix of the operation's name; Resource names another
 /// public sealed class UpdatePropertyHandler : IHandler&lt;UpdatePropertyCommand, Result&lt;PropertyResponse&gt;&gt; { … }
 /// </code>
@@ -42,7 +42,7 @@ public sealed class AuditableAttribute : Attribute {
     /// </summary>
     /// <example>
     /// <code>
-    /// [Handler("jobs.retry")]
+    /// [Operation("jobs.retry")]
     /// [Auditable(RequiresTrail = false)]   // recorded in a host with a trail; no host refuses to start for it
     /// public sealed class RetryJobHandler : IHandler&lt;RetryJob, Result&lt;RetriedJob&gt;&gt; { … }
     /// </code>

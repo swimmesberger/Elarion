@@ -133,7 +133,7 @@ together, and both transitions are **naturally idempotent** — archiving an arc
 to success with no `[Idempotent]` machinery needed.
 
 ```csharp
-[Handler("crm.customers.archive")]
+[Operation("crm.customers.archive")]
 public sealed class ArchiveCustomer(AppDbContext db, TimeProvider clock, IIntegrationEventBus events)
     : IHandler<ArchiveCustomer.Command> {
 
@@ -162,7 +162,7 @@ the index remains the authority if a race slips past it
 ([business checks run inside the transaction](/docs/concepts/validation)):
 
 ```csharp
-[Handler("crm.customers.restore")]
+[Operation("crm.customers.restore")]
 public sealed class RestoreCustomer(AppDbContext db, IIntegrationEventBus events)
     : IHandler<RestoreCustomer.Command> {
 

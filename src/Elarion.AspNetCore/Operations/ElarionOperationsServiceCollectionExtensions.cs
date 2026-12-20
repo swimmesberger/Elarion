@@ -8,7 +8,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>Registers the operation wire's services for a host that composes without <c>builder.AddElarion()</c>.</summary>
 public static class ElarionOperationsServiceCollectionExtensions {
     /// <summary>
-    /// Registers what <c>MapElarionOperations</c> needs besides the host's <c>HandlerDispatcher</c> and canonical JSON
+    /// Registers what <c>MapElarionOperations</c> needs besides the host's <c>OperationDispatcher</c> and canonical JSON
     /// options. <c>builder.AddElarion()</c> calls it when a composed module has an operation on the wire; call it only
     /// for a host wired by hand.
     /// </summary>

@@ -47,7 +47,7 @@ device id is **pre-assigned at issue**, so the issuer can attach it to its own d
 pending device row, a site assignment) before the device ever calls in.
 
 ```csharp
-[Handler("devices.startPairing")]
+[Operation("devices.startPairing")]
 [RequirePermission("devices", "provision")]
 public sealed class StartDevicePairing(IDevicePairingService pairing)
     : IHandler<StartDevicePairing.Command, Result<StartDevicePairing.Response>> {

@@ -28,7 +28,7 @@ public sealed partial class HandlerRegistrationGenerator {
 
     private const string HttpEndpointAttributeName = HttpEndpointEmission.HttpEndpointAttributeMetadataName;
 
-    // The value of HandlerTransports.All; a [Handler] without Transports offers the handler on every named transport.
+    // The value of OperationTransports.All; an [Operation] without Transports offers the handler on every named transport.
     private const int AllTransports = 1 | 2 | 4 | 8;
 
     /// <summary>
@@ -53,8 +53,8 @@ public sealed partial class HandlerRegistrationGenerator {
         foreach (var attribute in classSymbol.GetAttributes()) {
             var name = attribute.AttributeClass?.ToDisplayString();
             string? offeredBy = null;
-            if (name == RpcMethodEmission.HandlerAttributeMetadataName && HandlerTransportsOf(attribute) != 0)
-                offeredBy = "[Handler]";
+            if (name == RpcMethodEmission.OperationAttributeMetadataName && OperationTransportsOf(attribute) != 0)
+                offeredBy = "[Operation]";
             else if (name == HttpEndpointAttributeName)
                 offeredBy = "[HttpEndpoint]";
 
@@ -94,7 +94,7 @@ public sealed partial class HandlerRegistrationGenerator {
         return OperationDefaults.IsJob(classSymbol) ? "[Job]: the job worker runs it" : "[ApplicationOnly]";
     }
 
-    private static int HandlerTransportsOf(AttributeData attribute) {
+    private static int OperationTransportsOf(AttributeData attribute) {
         foreach (var named in attribute.NamedArguments)
             if (named.Key == "Transports" && named.Value.Value is int transports)
                 return transports;

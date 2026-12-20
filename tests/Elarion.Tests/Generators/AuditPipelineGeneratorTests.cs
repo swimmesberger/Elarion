@@ -38,7 +38,7 @@ public sealed class AuditPipelineGeneratorTests {
         var generated = Generate(CreateSource(
             "",
             """
-            [Elarion.Abstractions.Handler("custom.name")]
+            [Elarion.Abstractions.Operation("custom.name")]
             [Elarion.Abstractions.Auditing.Auditable]
             """,
             ": Elarion.Abstractions.ICommand"));
@@ -248,9 +248,9 @@ public sealed class AuditPipelineGeneratorTests {
                      public readonly record struct Result<T>(T Value);
 
                      [System.AttributeUsage(System.AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
-                     public sealed class HandlerAttribute : System.Attribute {
-                         public HandlerAttribute() { }
-                         public HandlerAttribute(string name) { }
+                     public sealed class OperationAttribute : System.Attribute {
+                         public OperationAttribute() { }
+                         public OperationAttribute(string name) { }
                      }
                  }
 

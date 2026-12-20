@@ -106,7 +106,7 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
 
         var rpcMethods = context.SyntaxProvider
             .ForAttributeWithMetadataName(
-                RpcMethodEmission.HandlerAttributeMetadataName,
+                RpcMethodEmission.OperationAttributeMetadataName,
                 static (node, _) => node is ClassDeclarationSyntax,
                 static (ctx, ct) => CreateRpcMethod(ctx, ct))
             .Where(static item => item.Model is not null || !item.Diagnostics.IsEmpty)

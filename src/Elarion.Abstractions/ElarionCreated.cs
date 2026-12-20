@@ -10,7 +10,7 @@ namespace Elarion.Abstractions;
 /// <remarks>
 /// The envelope is peeled by the HTTP transport, so it never appears on the HTTP wire and the OpenAPI document
 /// truthfully advertises <c>201</c> with the inner value's schema. On the name-routed JSON surfaces (a handler
-/// that also carries <c>[Handler]</c>) there is no status code to express, so the envelope serializes as a
+/// that also carries <c>[Operation]</c>) there is no status code to express, so the envelope serializes as a
 /// plain object carrying <see cref="Value"/> and <see cref="Location"/>; prefer a plain response type for
 /// operations designed for those transports.
 /// </remarks>

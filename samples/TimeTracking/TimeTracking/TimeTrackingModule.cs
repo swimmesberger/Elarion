@@ -64,7 +64,7 @@ internal sealed partial class Timesheet(ISqlSession db) : ITimesheet {
 /// Records a block of work by a worker the host's directory knows (the module's required port), if every rule other
 /// modules contribute (the module's extension point) lets it.
 /// </summary>
-[Handler("timeTracking.record")]
+[Operation("timeTracking.record")]
 [HttpEndpoint("time-entries")]
 internal sealed class RecordTime(ITimesheet timesheet, IWorkerDirectory workers, IEnumerable<ITimeEntryRule> rules)
     : IHandler<RecordTimeCommand, Result<TimeEntry, WorkerUnknown, EntryRefused>> {

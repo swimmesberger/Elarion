@@ -270,8 +270,8 @@ public sealed class AgentTestHost : IAsyncDisposable {
             .AccessMode(AgentAccessMode.ReadWrite, AgentAccessMode.ReadWrite));
         configure?.Invoke(builder);
 
-        var notes = new HandlerClientMetadata { Module = "Notes" };
-        var dispatcher = new HandlerDispatcher()
+        var notes = new OperationClientMetadata { Module = "Notes" };
+        var dispatcher = new OperationDispatcher()
             .Map<ListNotes, NoteList>("notes.list", client: notes)
             .Map<CreateNote, Note>("notes.create", idempotent: true, client: notes)
             .Map<ImportNotes, ImportOutcome>("notes.import", client: notes)
@@ -281,7 +281,7 @@ public sealed class AgentTestHost : IAsyncDisposable {
                     Decision = new DecisionContract { Options = ["keep", "archive"] }
                 }
             ])
-            .Map<PurgeNotes, Unit>("notes.purge", HandlerTransports.All & ~HandlerTransports.Agent, client: notes)
+            .Map<PurgeNotes, Unit>("notes.purge", OperationTransports.All & ~OperationTransports.Agent, client: notes)
             .Freeze();
 
         collection.AddElarionClaimsCurrentUser();

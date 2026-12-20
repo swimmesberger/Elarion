@@ -14,7 +14,7 @@ namespace Elarion.Tests;
 /// it, and disposes the scope — so a non-RPC transport (gRPC, console) needs no hand-rolled scope plumbing and
 /// still gets <c>ICurrentUser</c> from the captured principal.
 /// </summary>
-public sealed class HandlerInvokerTests {
+public sealed class OperationInvokerTests {
     private sealed record WhoAmIQuery;
 
     private sealed record WhoAmIResponse(string UserId, bool Authenticated);
@@ -37,7 +37,7 @@ public sealed class HandlerInvokerTests {
         context.Set<ClaimsPrincipal>(
             new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "user-9")], "test")));
 
-        var result = await HandlerInvoker.InvokeAsync<WhoAmIQuery, WhoAmIResponse>(
+        var result = await OperationInvoker.InvokeAsync<WhoAmIQuery, WhoAmIResponse>(
             provider, new WhoAmIQuery(), context, TestContext.Current.CancellationToken);
 
         result.IsSuccess.Should().BeTrue();
@@ -62,7 +62,7 @@ public sealed class HandlerInvokerTests {
             .AddScoped<IHandler<InferredWhoAmIQuery, Result<WhoAmIResponse>>, InferredWhoAmIHandler>()
             .BuildServiceProvider();
 
-        var result = await HandlerInvoker.InvokeAsync(
+        var result = await OperationInvoker.InvokeAsync(
             provider, new InferredWhoAmIQuery(), null, TestContext.Current.CancellationToken);
 
         result.IsSuccess.Should().BeTrue();
@@ -76,7 +76,7 @@ public sealed class HandlerInvokerTests {
             .AddScoped<IHandler<WhoAmIQuery, Result<WhoAmIResponse>>, WhoAmIHandler>()
             .BuildServiceProvider();
 
-        var result = await HandlerInvoker.InvokeAsync<WhoAmIQuery, WhoAmIResponse>(
+        var result = await OperationInvoker.InvokeAsync<WhoAmIQuery, WhoAmIResponse>(
             provider, new WhoAmIQuery(), null, TestContext.Current.CancellationToken);
 
         result.IsSuccess.Should().BeTrue();

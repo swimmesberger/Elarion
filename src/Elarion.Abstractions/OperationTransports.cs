@@ -1,12 +1,12 @@
 namespace Elarion.Abstractions;
 
 /// <summary>
-/// Selects which name-routed transports expose a <see cref="HandlerAttribute"/> handler. These transports share
+/// Selects which name-routed transports expose a <see cref="OperationAttribute"/> handler. These transports share
 /// a single operation name, so a handler declares (or infers) the name once and chooses its surfaces here. REST
 /// is a separate opt-in via <c>[HttpEndpoint]</c> because it needs its own route, verb, and parameter binding.
 /// </summary>
 [Flags]
-public enum HandlerTransports {
+public enum OperationTransports {
     /// <summary>
     /// Expose the handler on the operation wire: its own URL under the prefix the host maps the operations at
     /// (<c>POST /rpc/{operation}</c>, and <c>QUERY</c> for a query).

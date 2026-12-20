@@ -142,7 +142,7 @@ public sealed class ElarionMcpEndToEndTests {
 
         // Both transports adapt ONE dispatcher — the bus is a single shared singleton, which the composition entry
         // builds once in an application; a hand-composed host registers it itself.
-        builder.Services.AddSingleton(new HandlerDispatcher()
+        builder.Services.AddSingleton(new OperationDispatcher()
             .Map<EchoCommand, EchoResponse>("echo")
             .Map<PurgeCommand, EchoResponse>("admin.purge")
             .Freeze());

@@ -50,7 +50,7 @@ public sealed class ErrorUnionEndToEndTests {
             public sealed record GetThing(int Mode) : IQuery;
 
             [AllowAnonymous]
-            [Handler("things.get")]
+            [Operation("things.get")]
             public sealed class GetThingHandler : IHandler<GetThing, Result<string, ThingNotFound, ThingArchived, ThingLocked>> {
                 public ValueTask<Result<string, ThingNotFound, ThingArchived, ThingLocked>> HandleAsync(
                     GetThing request, CancellationToken ct) {
@@ -74,7 +74,7 @@ public sealed class ErrorUnionEndToEndTests {
             // The visibility stage rebuilds the response: it runs over the handler's own result.
             [AllowAnonymous]
             [DeclarePermission("things", "secret")]
-            [Handler("things.account")]
+            [Operation("things.account")]
             public sealed class ShowAccountHandler : IHandler<ShowAccount, Result<Account, ThingNotFound>> {
                 public ValueTask<Result<Account, ThingNotFound>> HandleAsync(ShowAccount request, CancellationToken ct) =>
                     ValueTask.FromResult(request.Mode == 0
@@ -87,7 +87,7 @@ public sealed class ErrorUnionEndToEndTests {
             // A command whose failures are stored: the generated payload policy writes and reads the handler's result.
             [AllowAnonymous]
             [Idempotent(StoreFailures = IdempotencyFailureStorage.Definitive)]
-            [Handler("things.rename")]
+            [Operation("things.rename")]
             public sealed class RenameThingHandler : IHandler<RenameThing, Result<string, ThingNotFound, ThingArchived, ThingLocked>> {
                 public static int Runs;
 

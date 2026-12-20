@@ -226,14 +226,14 @@ public sealed class ModuleDefaultServicesGeneratorTests {
 
             public sealed record GetStatus(string Key) : Elarion.Abstractions.IQuery;
 
-            [Elarion.Abstractions.Handler("invoices.get")]
+            [Elarion.Abstractions.Operation("invoices.get")]
             public sealed class GetInvoiceHandler
                 : Elarion.Abstractions.IHandler<GetInvoice, Elarion.Abstractions.Result<Invoice>> {
                 public System.Threading.Tasks.ValueTask<Elarion.Abstractions.Result<Invoice>> HandleAsync(
                     GetInvoice request, System.Threading.CancellationToken ct) => default;
             }
 
-            [Elarion.Abstractions.Handler("invoices.status")]
+            [Elarion.Abstractions.Operation("invoices.status")]
             public sealed class GetStatusHandler
                 : Elarion.Abstractions.IHandler<GetStatus, Elarion.Abstractions.Result<Status>> {
                 public System.Threading.Tasks.ValueTask<Elarion.Abstractions.Result<Status>> HandleAsync(

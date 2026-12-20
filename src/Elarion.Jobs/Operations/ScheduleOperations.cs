@@ -15,7 +15,7 @@ public sealed record ScheduleList {
 }
 
 /// <summary>Lists the schedules with their definition, next time, last job and pause: what <see cref="ISchedules.ListAsync"/> answers.</summary>
-[Handler(JobsModule.ListSchedules, Transports = JobsModule.Transports)]
+[Operation(JobsModule.ListSchedules, Transports = JobsModule.Transports)]
 [Description("Lists the schedules of the application with their definition, next time, last job and pause.")]
 internal sealed class ListSchedulesHandler(ISchedules schedules) : IHandler<ListSchedules, Result<ScheduleList>> {
     /// <inheritdoc />
@@ -45,7 +45,7 @@ public sealed record PauseSchedule : ICommand {
 /// a caller in a tenant is refused there (<see cref="JobsErrors.ApplicationWide"/>), and pauses it in no tenant or
 /// in the system scope. Under a store per tenant a tenant pauses the schedule of its own store.
 /// </remarks>
-[Handler(JobsModule.PauseSchedule, Transports = JobsModule.Transports)]
+[Operation(JobsModule.PauseSchedule, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Pauses a schedule on every node, with a note that says why, until it is resumed. A run in progress goes on.")]
 [ProducesError(JobsErrors.ScheduleNotFound, ErrorKind.NotFound)]
@@ -81,7 +81,7 @@ public sealed record ResumeSchedule : ICommand {
 /// Answers the schedule as it is now. The same rule of tenants as <c>jobs.schedules.pause</c>: on a host with one
 /// database a caller in a tenant is refused (<see cref="JobsErrors.ApplicationWide"/>).
 /// </summary>
-[Handler(JobsModule.ResumeSchedule, Transports = JobsModule.Transports)]
+[Operation(JobsModule.ResumeSchedule, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Resumes a paused schedule from its next time on; the times that passed during the pause are not caught up.")]
 [ProducesError(JobsErrors.ScheduleNotFound, ErrorKind.NotFound)]
@@ -114,7 +114,7 @@ public sealed record RunScheduleNow : ICommand {
 /// <c>jobs.schedules.pause</c>: on a host with one database the job runs in no tenant, so a caller in a tenant is refused
 /// (<see cref="JobsErrors.ApplicationWide"/>).
 /// </summary>
-[Handler(JobsModule.RunScheduleNow, Transports = JobsModule.Transports)]
+[Operation(JobsModule.RunScheduleNow, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Enqueues a schedule's job now, paused or not, without changing the schedule's times.")]
 [ProducesError(JobsErrors.ScheduleNotFound, ErrorKind.NotFound)]

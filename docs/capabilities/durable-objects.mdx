@@ -123,7 +123,7 @@ Two rules follow from "a call is a transaction":
 A handler gets a handle from `IDurableObjects`. Getting one touches no database; the call does.
 
 ```csharp
-[Handler("devices.redeem")]
+[Operation("devices.redeem")]
 public sealed class RedeemPairing(IDurableObjects objects) : IHandler<RedeemPairing.Command, Result<PairingOutcome>> {
     public sealed record Command(Guid PairingId, string Code) : ICommand;
 

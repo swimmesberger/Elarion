@@ -30,7 +30,7 @@ public sealed class ElarionManifestGeneratorCacheTests {
             }
 
             [HttpEndpoint("manifest")]
-            [Handler("manifest.get")]
+            [Operation("manifest.get")]
             [RequirePermission("manifests", "read")]
             public sealed class GetManifest : IHandler<GetManifest.Query, Result<GetManifest.Response>> {
                 public sealed record Query : IQuery { public required System.Guid Id { get; init; } }
@@ -50,7 +50,7 @@ public sealed class ElarionManifestGeneratorCacheTests {
             public enum ManifestKind { [PermissionResource("manifests")] Manifest }
 
             // A member-scoped permission keeps the root-namespace input of the client metadata stage populated.
-            [Handler("manifest.fields")]
+            [Operation("manifest.fields")]
             [RequirePermissionFor(nameof(ListFields.Query.Kind), Verbs.Read, AnyOf = [ElarionPermissions.Settings.Read])]
             public sealed class ListFields : IHandler<ListFields.Query, Result<GetManifest.Response>> {
                 public sealed record Query(ManifestKind Kind) : IQuery;

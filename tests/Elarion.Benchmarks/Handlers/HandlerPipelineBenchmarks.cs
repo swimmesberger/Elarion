@@ -12,7 +12,7 @@ namespace Elarion.Benchmarks.Handlers;
 
 /// <summary>
 /// Baseline numbers for the default handler dispatch pipeline — the hot path every request takes —
-/// gating the "near-zero-cost abstractions" claim. A handler carrying only <c>[Handler]</c> (no gate
+/// gating the "near-zero-cost abstractions" claim. A handler carrying only <c>[Operation]</c> (no gate
 /// attributes) is wrapped by exactly one always-on decorator: <see cref="ObservabilityDecorator{TRequest,TResponse}"/>
 /// (the merged tracing + context enrichment, ADR-0059), the outermost decorator. This benchmark
 /// hand-wires that exact chain the way the registration generator emits it (concrete handler + a
@@ -108,7 +108,7 @@ public class HandlerPipelineBenchmarks {
             _provider.GetService<ILoggerFactory>());
     }
 
-    // Exactly the shape the handler registration generator emits for a bare [Handler] outside the host's assembly: the
+    // Exactly the shape the handler registration generator emits for a bare [Operation] outside the host's assembly: the
     // concrete handler scoped, and IHandler<TReq, TResp> a scoped factory that builds the decorator chain per
     // resolution — the host contributor's slots, then one always-on observability decorator (merged tracing + context
     // enrichment), outermost.
@@ -217,7 +217,7 @@ public class HandlerPipelineBenchmarks {
         return result.Value;
     }
 
-    // --- The handler under test: a bare [Handler] equivalent (manual wiring mirrors the generator). ---
+    // --- The handler under test: a bare [Operation] equivalent (manual wiring mirrors the generator). ---
 
     public sealed record EchoRequest(int Value);
 

@@ -22,7 +22,7 @@ public static partial class StatisticsModule;
 
 /// <summary>The hours booked on each project, by everyone (<c>GET /statistics/hours-by-project</c>).</summary>
 /// <remarks>Reads TimeTracking's read surface only, so it answers wherever Statistics is composed.</remarks>
-[Handler("statistics.hoursByProject")]
+[Operation("statistics.hoursByProject")]
 [HttpEndpoint("statistics/hours-by-project")]
 public sealed partial class HoursByProject(ISqlSession db) : IHandler<HoursByProject.Query, Result<HoursByProject.Response>> {
     /// <summary>Every project.</summary>
@@ -53,7 +53,7 @@ public sealed partial class HoursByProject(ISqlSession db) : IHandler<HoursByPro
 /// compose Payroll the operation answers the generic not-found, and the client shows its empty state. A composed Payroll
 /// that configuration switches off keeps its tables, so the operation keeps reading the rates it kept.
 /// </remarks>
-[Handler("statistics.earnings")]
+[Operation("statistics.earnings")]
 [HttpEndpoint("statistics/earnings")]
 [OptionalSource("Payroll")]
 public sealed partial class Earnings(ISqlSession db) : IHandler<Earnings.Query, Result<Earnings.Response>> {
@@ -87,7 +87,7 @@ public sealed partial class Earnings(ISqlSession db) : IHandler<Earnings.Query, 
 /// The hours each person booked and on how many projects (<c>GET /statistics/hours-by-person</c>), read from the
 /// module's own view over TimeTracking's surface.
 /// </summary>
-[Handler("statistics.hoursByPerson")]
+[Operation("statistics.hoursByPerson")]
 [HttpEndpoint("statistics/hours-by-person")]
 public sealed partial class HoursByPerson(ISqlSession db) : IHandler<HoursByPerson.Query, Result<HoursByPerson.Response>> {
     /// <summary>Every person.</summary>

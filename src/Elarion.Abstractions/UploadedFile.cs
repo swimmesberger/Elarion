@@ -25,7 +25,7 @@ namespace Elarion.Abstractions;
 /// </remarks>
 /// <example>
 /// <code>
-/// [Handler]
+/// [Operation]
 /// [ProducesError(ErrorCodes.UploadNotFound, ErrorKind.Validation)]
 /// [ProducesError(ErrorCodes.UploadTooLarge, ErrorKind.Validation, typeof(UploadTooLargeData))]
 /// [ProducesError(ErrorCodes.UploadContentType, ErrorKind.Validation, typeof(UploadContentTypeData))]

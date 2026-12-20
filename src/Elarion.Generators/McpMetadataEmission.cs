@@ -38,10 +38,10 @@ internal static class McpMetadataEmission {
             // Only an agent-only entry names its transports; an MCP entry keeps the default (Mcp), so the MCP table of
             // an application without agent-only operations is unchanged.
             if (!entry.OnMcp)
-                sb.AppendLine($"{indent}    Transports = global::Elarion.Abstractions.HandlerTransports.Agent,");
+                sb.AppendLine($"{indent}    Transports = global::Elarion.Abstractions.OperationTransports.Agent,");
             else if (entry.OnAgent)
                 sb.AppendLine(
-                    $"{indent}    Transports = global::Elarion.Abstractions.HandlerTransports.Mcp | global::Elarion.Abstractions.HandlerTransports.Agent,");
+                    $"{indent}    Transports = global::Elarion.Abstractions.OperationTransports.Mcp | global::Elarion.Abstractions.OperationTransports.Agent,");
             sb.AppendLine($"{indent}    RequestType = typeof({entry.RequestTypeFqn}),");
             if (module is not null)
                 sb.AppendLine($"{indent}    Module = {Literal(module)},");

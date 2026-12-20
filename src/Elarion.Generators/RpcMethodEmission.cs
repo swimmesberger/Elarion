@@ -5,14 +5,14 @@ using Microsoft.CodeAnalysis.CSharp;
 namespace Elarion.Generators;
 
 /// <summary>
-/// Shared discovery for <c>[Elarion.Abstractions.Handler]</c> handlers (including MCP metadata) and statement-style
-/// <c>Map</c> emission onto the transport-neutral <c>HandlerDispatcher</c>, consumed by
+/// Shared discovery for <c>[Elarion.Abstractions.Operation]</c> handlers (including MCP metadata) and statement-style
+/// <c>Map</c> emission onto the transport-neutral <c>OperationDispatcher</c>, consumed by
 /// <see cref="AppModuleDiscoveryGenerator"/> for the module-grouped, feature-flag-gated registration (the only
 /// transport-wiring path).
 /// </summary>
 internal static class RpcMethodEmission {
-    public const string HandlerAttributeMetadataName = "Elarion.Abstractions.HandlerAttribute";
-    public const string McpHandlerAttributeMetadataName = "Elarion.Abstractions.McpHandlerAttribute";
+    public const string OperationAttributeMetadataName = "Elarion.Abstractions.OperationAttribute";
+    public const string McpToolAttributeMetadataName = "Elarion.Abstractions.McpToolAttribute";
     private const string DescriptionAttributeMetadataName = "System.ComponentModel.DescriptionAttribute";
 
     // Suffixes stripped from a handler type name when inferring an operation name (e.g. CreateClientCommand -> createClient).
@@ -21,7 +21,7 @@ internal static class RpcMethodEmission {
     public static readonly DiagnosticDescriptor UnmatchedModule = new(
         "ELRPC001",
         "Handler is not in any module",
-        "Handler '{0}' is annotated with [Handler] but its namespace is not under any [AppModule]; it will be "
+        "Handler '{0}' is annotated with [Operation] but its namespace is not under any [AppModule]; it will be "
         + "registered unconditionally (not gated by a module feature flag)",
         "Elarion.Operations",
         DiagnosticSeverity.Warning,
@@ -30,7 +30,7 @@ internal static class RpcMethodEmission {
     public static readonly DiagnosticDescriptor MissingHandlerShape = new(
         "ELRPC002",
         "Handler has no resolvable request/response shape",
-        "Handler '{0}' is annotated with [Handler] but does not implement IHandler<TRequest, TResponse> with a "
+        "Handler '{0}' is annotated with [Operation] but does not implement IHandler<TRequest, TResponse> with a "
         + "Result<T> response; no operation will be generated",
         "Elarion.Operations",
         DiagnosticSeverity.Warning,
@@ -40,7 +40,7 @@ internal static class RpcMethodEmission {
         "ELRPC003",
         "Duplicate operation name",
         "Operation name '{0}' is produced by more than one handler; operation names must be unique across the bus — "
-        + "give one an explicit [Handler(\"...\")] name (inferred names can collide)",
+        + "give one an explicit [Operation(\"...\")] name (inferred names can collide)",
         "Elarion.Operations",
         DiagnosticSeverity.Warning,
         true);
@@ -48,8 +48,8 @@ internal static class RpcMethodEmission {
     public static readonly DiagnosticDescriptor McpCustomizationIgnored = new(
         "ELMCP003",
         "MCP customization is ignored",
-        "Handler '{0}' uses [McpHandler] but its [Handler] transports exclude MCP; remove [McpHandler] or include "
-        + "HandlerTransports.Mcp for operation '{1}'",
+        "Handler '{0}' uses [McpTool] but its [Operation] transports exclude MCP; remove [McpTool] or include "
+        + "OperationTransports.Mcp for operation '{1}'",
         "Elarion.Mcp",
         DiagnosticSeverity.Warning,
         true);
@@ -74,9 +74,9 @@ internal static class RpcMethodEmission {
 
     public static readonly DiagnosticDescriptor StreamedFileOnJsonTransport = new(
         "ELRPC005",
-        "A streamed file cannot be carried by a [Handler] transport",
+        "A streamed file cannot be carried by an [Operation] transport",
         "Handler '{0}' responds with ElarionStreamedFile, which only an [HttpEndpoint] can carry; the operation wire, MCP and connections need a "
-        + "payload that serializes. Remove [Handler] and map it with [HttpEndpoint] alone, or respond with ElarionFile "
+        + "payload that serializes. Remove [Operation] and map it with [HttpEndpoint] alone, or respond with ElarionFile "
         + "(small files) or a pending blob the client downloads (large files).",
         "Elarion.Operations",
         DiagnosticSeverity.Error,
@@ -88,7 +88,7 @@ internal static class RpcMethodEmission {
     public sealed record ClientTag(string Key, string Value);
 
     /// <summary>
-    /// What a client may know before calling the operation (<c>HandlerClientMetadata</c> at run time): the
+    /// What a client may know before calling the operation (<c>OperationClientMetadata</c> at run time): the
     /// requirements it can evaluate, a flag for the ones only the server can, and its tags. Collections are
     /// ordinal-sorted so the emitted registration and the manifest entry are deterministic.
     /// </summary>
@@ -174,7 +174,7 @@ internal static class RpcMethodEmission {
         ClientMetadata? Client = null,
         // Null only for a model decoded from a manifest written before resources existed (ADR-0124).
         ResourceDeclaration? Resources = null,
-        // Whether an agent may call the operation (HandlerTransports.Agent, ADR-0207). A model decoded from a manifest
+        // Whether an agent may call the operation (OperationTransports.Agent, ADR-0207). A model decoded from a manifest
         // written before the flag existed carries false: that compilation never opted into the agent surface.
         bool OnAgent = false,
         // [RequestLimits] on the handler (ADR-0220), which the operation wire enforces; null without one.
@@ -183,7 +183,7 @@ internal static class RpcMethodEmission {
 
     /// <summary>
     /// Emits one statement-style <c>Map</c> registration onto the neutral <paramref name="registryVar"/>
-    /// (<c>HandlerDispatcher</c>) using the entry's (already module-resolved) operation name and transport flags.
+    /// (<c>OperationDispatcher</c>) using the entry's (already module-resolved) operation name and transport flags.
     /// A handler carrying <c>[Idempotent]</c> is registered with <c>idempotent: true</c> so the exported schema
     /// advertises it and the generated TypeScript client attaches an idempotency key by default. The operation's
     /// declared error contract (ADR-0080) is registered with it, so the schema export lists the errors and the
@@ -215,7 +215,7 @@ internal static class RpcMethodEmission {
         var members = new List<string>();
         if (module is not null) members.Add($"Module = {Literal(module)}");
         if (client is null)
-            return $"new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata {{ {string.Join(", ", members)} }}";
+            return $"new global::Elarion.Abstractions.Dispatch.OperationClientMetadata {{ {string.Join(", ", members)} }}";
 
         if (client.AllowAnonymous) members.Add("AllowAnonymous = true");
         if (client.RequiresAuthentication) members.Add("RequiresAuthentication = true");
@@ -232,7 +232,7 @@ internal static class RpcMethodEmission {
                         + string.Join(", ", client.Tags.Select(static t => $"[{Literal(t.Key)}] = {Literal(t.Value)}"))
                         + " }");
 
-        return $"new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata {{ {string.Join(", ", members)} }}";
+        return $"new global::Elarion.Abstractions.Dispatch.OperationClientMetadata {{ {string.Join(", ", members)} }}";
     }
 
     private static string MemberPermissionExpression(ClientMemberPermission permission) {
@@ -315,7 +315,7 @@ internal static class RpcMethodEmission {
         var memberPermissions = MemberPermissionDiscovery.Read(type, requestType, compilation, null)
             .Select(static requirement => new ClientMemberPermission(requirement.Member, requirement.Values, requirement.AnyOf))
             .ToEquatableArray();
-        // A [Handler] responds with Result<T>, so it can always refuse a call.
+        // An [Operation] responds with Result<T>, so it can always refuse a call.
         var takesOperationPermission = OperationDefaults.TakesImplicitRequirement(type, requestType, canRefuse: true);
         return new ClientMetadata(
             false,
@@ -354,9 +354,9 @@ internal static class RpcMethodEmission {
                + (decision.StartsWith("1", StringComparison.Ordinal) ? ", PerItem = true" : string.Empty) + " }";
     }
 
-    /// <summary>The fully-qualified <c>HandlerTransports</c> flag expression for an entry's surfaces.</summary>
+    /// <summary>The fully-qualified <c>OperationTransports</c> flag expression for an entry's surfaces.</summary>
     public static string TransportsExpression(Model entry) {
-        const string ns = "global::Elarion.Abstractions.HandlerTransports";
+        const string ns = "global::Elarion.Abstractions.OperationTransports";
         if (entry.OnRpc && entry.OnMcp && entry.OnConnection && entry.OnAgent)
             return $"{ns}.All";
 
@@ -375,7 +375,7 @@ internal static class RpcMethodEmission {
     }
 
     /// <summary>
-    /// Reads one discovered <c>[Handler]</c> operation from its attribute-provider context. Shared by
+    /// Reads one discovered <c>[Operation]</c> operation from its attribute-provider context. Shared by
     /// <see cref="ElarionManifestGenerator"/> (which publishes the model and reports the shape diagnostics) and
     /// <see cref="AppModuleDiscoveryGenerator"/> (which registers current-compilation handlers and passes
     /// <paramref name="report"/> <c>null</c> — the manifest generator always runs alongside and owns the
@@ -389,7 +389,7 @@ internal static class RpcMethodEmission {
             return null;
 
         var compilation = ctx.SemanticModel.Compilation;
-        var mcpMethodType = compilation.GetTypeByMetadataName(McpHandlerAttributeMetadataName);
+        var mcpMethodType = compilation.GetTypeByMetadataName(McpToolAttributeMetadataName);
         var descriptionType = compilation.GetTypeByMetadataName(DescriptionAttributeMetadataName);
         foreach (var attr in ctx.Attributes)
             if (TryCreateModel(type, compilation, attr, mcpMethodType, descriptionType, SymbolDisplayFormat.FullyQualifiedFormat,
@@ -412,7 +412,7 @@ internal static class RpcMethodEmission {
         out Model? model) {
         model = null;
 
-        // [Handler] has two ctors: the parameterless one (name inferred) and [Handler(string name)] (explicit).
+        // [Operation] has two ctors: the parameterless one (name inferred) and [Operation(string name)] (explicit).
         var explicitName = attr.ConstructorArguments.Length > 0
             ? attr.ConstructorArguments[0].Value as string
             : null;
@@ -493,7 +493,7 @@ internal static class RpcMethodEmission {
         var isOperation = false;
         var onRpc = false;
         foreach (var attribute in type.GetAttributes())
-            if (attribute.AttributeClass?.ToDisplayString() == HandlerAttributeMetadataName) {
+            if (attribute.AttributeClass?.ToDisplayString() == OperationAttributeMetadataName) {
                 isOperation = true;
                 onRpc |= ReadTransports(attribute).OnRpc;
             }
@@ -608,7 +608,7 @@ internal static class RpcMethodEmission {
             : moduleName;
     }
 
-    // HandlerTransports flags: Rpc = 1, Mcp = 2, Connection = 4, Agent = 8, All = 15 (default when the named
+    // OperationTransports flags: Rpc = 1, Mcp = 2, Connection = 4, Agent = 8, All = 15 (default when the named
     // argument is absent). A constant baked by an older Elarion (All = 3 or 7) decodes without the later surfaces —
     // correct: that compilation never opted into them.
     internal static (bool OnRpc, bool OnMcp, bool OnConnection, bool OnAgent) ReadTransports(AttributeData attr) {

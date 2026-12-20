@@ -52,9 +52,9 @@ internal static class OperationDefaults {
     }
 
     /// <summary>
-    /// The name an operation has: an explicit <c>[Handler("…")]</c> verbatim, else the inferred operation, prefixed with
+    /// The name an operation has: an explicit <c>[Operation("…")]</c> verbatim, else the inferred operation, prefixed with
     /// the camel-cased owning module (<c>invoicing.createInvoice</c>) — the RPC map's rule, so the permission, the audit
-    /// action and the wire name agree. A handler without <c>[Handler]</c> gets the name it would have.
+    /// action and the wire name agree. A handler without <c>[Operation]</c> gets the name it would have.
     /// </summary>
     public static string OperationName(INamedTypeSymbol type, string? moduleName) {
         var explicitName = ExplicitName(type);
@@ -65,10 +65,10 @@ internal static class OperationDefaults {
         return moduleName is null ? operation : $"{RpcMethodEmission.CamelCaseModule(moduleName)}.{operation}";
     }
 
-    /// <summary>The explicit <c>[Handler("…")]</c> name, or <see langword="null"/>.</summary>
+    /// <summary>The explicit <c>[Operation("…")]</c> name, or <see langword="null"/>.</summary>
     public static string? ExplicitName(INamedTypeSymbol type) {
         foreach (var attribute in type.GetAttributes()) {
-            if (attribute.AttributeClass?.ToDisplayString() != RpcMethodEmission.HandlerAttributeMetadataName)
+            if (attribute.AttributeClass?.ToDisplayString() != RpcMethodEmission.OperationAttributeMetadataName)
                 continue;
 
             return attribute.ConstructorArguments.Length > 0 &&

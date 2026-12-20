@@ -17,7 +17,7 @@ namespace Elarion.Generators;
 /// in the inferred dispatch overloads or as failed <c>IHandler&lt;,&gt;</c> resolution. A
 /// <see cref="DiagnosticAnalyzer"/> (not a generator) because nothing is emitted and the checks must cover
 /// every source type, including handlers dispatched outside generated module registration (e.g. through
-/// <c>ConnectionHandlerInvoker</c>). ELREQ002/ELREQ003 are warnings, not errors: a request has exactly one
+/// <c>ConnectionOperationInvoker</c>). ELREQ002/ELREQ003 are warnings, not errors: a request has exactly one
 /// marker-declared response, but a second handler pairing the same request with a different response
 /// remains legal and reachable through the explicit-generic overloads.
 /// </remarks>

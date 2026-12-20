@@ -11,7 +11,7 @@ namespace Acme.TimeTracking.Handlers;
 /// of that target, and records <see cref="TimeBooked"/> in the same unit of work: the event commits with the entry, or
 /// not at all. Requires the permission <c>timeTracking.book</c>, its own name (ADR-0141).
 /// </summary>
-[Handler("timeTracking.book")]
+[Operation("timeTracking.book")]
 internal sealed class BookTime(
     ISqlSession db,
     ICurrentUser user,

@@ -13,11 +13,11 @@ namespace Elarion.Grpc;
 /// The hosting application configures an <see cref="IGrpcPrincipalFactory"/> once. A service method can pass its
 /// already-mapped application request and exact <see cref="ServerCallContext"/>, or use the convenience overload
 /// with explicit wire/application mappings. This adapter creates the per-call dispatch context, flows cancellation,
-/// then uses <see cref="HandlerInvoker"/> so the decorated handler chain remains the only path to application code.
+/// then uses <see cref="OperationInvoker"/> so the decorated handler chain remains the only path to application code.
 /// It does not host gRPC or infer protobuf mappings. Request-driven server streams use
-/// <see cref="GrpcStreamHandlerInvoker"/>.
+/// <see cref="GrpcStreamOperationInvoker"/>.
 /// </remarks>
-public sealed class GrpcHandlerInvoker(
+public sealed class GrpcOperationInvoker(
     IServiceProvider services,
     IGrpcPrincipalFactory principalFactory,
     IAppErrorTranslator<RpcException> errorTranslator) {
@@ -44,7 +44,7 @@ public sealed class GrpcHandlerInvoker(
         context.Set(principal);
         context.Set(callContext);
 
-        var result = await HandlerInvoker.InvokeAsync<TRequest, TResponse>(
+        var result = await OperationInvoker.InvokeAsync<TRequest, TResponse>(
             services,
             request,
             context,

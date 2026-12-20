@@ -10,7 +10,7 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 /// (<c>[SqlQuery]</c>, ADR-0194): its text is fixed when the project builds, checked against the snapshot's
 /// description, and each placeholder binds the parameter of its name. Extension functions need no framework support.
 /// </summary>
-[Handler("telemetry.stats")]
+[Operation("telemetry.stats")]
 public sealed partial class GetMetricStats(ISqlSession db, TimeProvider time)
     : IHandler<GetMetricStats.Query, Result<List<MetricBucket>>> {
     public sealed record Query(string DeviceId, string Metric, int Hours) : IQuery;

@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Abstractions: the JSON-RPC/MCP adapters serve the shared HandlerDispatcher bus, map Result/AppError to the
+    <!-- Abstractions: the JSON-RPC/MCP adapters serve the shared OperationDispatcher bus, map Result/AppError to the
          wire (AppErrorMapper), and use the dispatch-scope rail. -->
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
     <!-- Schema: MCP builds its tool input schemas with the schema exporter's JSON Schema builder. -->

@@ -20,7 +20,7 @@ namespace Elarion.Abstractions.Hosting;
 /// <example>
 /// <code>
 /// public sealed class ListEndpoints(IPublicBaseUrl publicBaseUrl) {
-///     [Handler]
+///     [Operation]
 ///     public Result&lt;Endpoints&gt; Handle(ListEndpointsRequest request) =&gt;
 ///         new Endpoints { OpenAiBaseUrl = publicBaseUrl.ToAbsoluteUrl("/ai-gateway/v1") };   // https://example.com/suite/ai-gateway/v1
 /// }

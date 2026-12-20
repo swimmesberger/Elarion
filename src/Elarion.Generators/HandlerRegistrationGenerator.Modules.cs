@@ -93,7 +93,7 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine("        this IServiceCollection services)");
         sb.AppendLine("    {");
 
-        // No lifetime parameter: [Handler(Scope = …)] on each handler is the single source of truth
+        // No lifetime parameter: [HandlerScope(…)] on each handler is the single source of truth
         // (ADR-0066) — a caller-supplied lifetime could silently defeat the ELSG011-013 verification.
         foreach (var handler in handlers.OrderBy(x => x.HandlerName, StringComparer.Ordinal))
             sb.AppendLine(

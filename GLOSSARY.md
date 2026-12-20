@@ -278,14 +278,14 @@ _Avoid_: API, protocol (which names the format alone), channel
 
 **Operation**:
 A handler exposed under a name (`invoices.create`) that the operation wire, MCP, connections and agents share. Declared
-with `[Handler]`; a handler without it is no operation. ADR-0245 (accepted, not built yet) renames it to `[Operation]`
-and makes it the only declaration that lets a caller in: a handler with a route and a stream handler need it too.
+with `[Operation]`; a handler without it is no operation. ADR-0245 (accepted, not built yet) makes it the only
+declaration that lets a caller in: a handler with a route and a stream handler need it too.
 _Avoid_: RPC method, command (a kind of request), endpoint (which has a route of its own)
 
 **Operation wire**:
 The transport that serves each operation of a host at its own URL, `POST {prefix}/{operation}` with the request as a
 JSON body and `QUERY` beside it for a query, answering with an HTTP status and problem details (ADR-0161). Mapped by
-`MapElarionOperations`, at `/rpc` by default; `HandlerTransports.Rpc` names it.
+`MapElarionOperations`, at `/rpc` by default; `OperationTransports.Rpc` names it.
 _Avoid_: JSON-RPC endpoint (removed; JSON-RPC is MCP's format), RPC endpoint, `/rpc` (which is only its default prefix)
 
 **Tool selection**:
@@ -1591,7 +1591,7 @@ _Avoid_: chat, thread, conversation id
 
 **Agent tool**:
 An operation an agent may call, chosen by the agent's tool selection among the operations whose transports include
-`HandlerTransports.Agent`. It runs through the handler pipeline as the signed-in user.
+`OperationTransports.Agent`. It runs through the handler pipeline as the signed-in user.
 _Avoid_: function, skill (a skill is a folder of instructions, not an operation)
 
 **Agent runtime**:

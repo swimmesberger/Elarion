@@ -6,12 +6,12 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion;
 
 /// <summary>Creates a dispatch scope for a request-driven stream and keeps it alive for enumeration.</summary>
-public static class StreamHandlerInvoker {
+public static class StreamOperationInvoker {
     /// <summary>
     /// Starts a decorated stream handler in a fresh seeded scope. A rejected startup disposes the scope before
-    /// returning; an accepted invocation owns it until enumeration ends or <see cref="StreamHandlerInvocation{TItem}.DisposeAsync"/> is called.
+    /// returning; an accepted invocation owns it until enumeration ends or <see cref="StreamOperationInvocation{TItem}.DisposeAsync"/> is called.
     /// </summary>
-    public static async ValueTask<Result<StreamHandlerInvocation<TItem>>> InvokeAsync<TRequest, TItem>(
+    public static async ValueTask<Result<StreamOperationInvocation<TItem>>> InvokeAsync<TRequest, TItem>(
         IServiceProvider rootProvider,
         TRequest request,
         DispatchScopeContext? context = null,
@@ -28,7 +28,7 @@ public static class StreamHandlerInvoker {
                 return start.Error!;
             }
 
-            return new StreamHandlerInvocation<TItem>(start.Value!, scope);
+            return new StreamOperationInvocation<TItem>(start.Value!, scope);
         }
         catch {
             await scope.DisposeAsync().ConfigureAwait(false);
@@ -42,7 +42,7 @@ public static class StreamHandlerInvoker {
     /// <paramref name="request"/>. Dispatches through the same typed resolution as
     /// <see cref="InvokeAsync{TRequest, TItem}(IServiceProvider, TRequest, DispatchScopeContext?, CancellationToken)"/>.
     /// </summary>
-    public static ValueTask<Result<StreamHandlerInvocation<TItem>>> InvokeAsync<TRequest, TItem>(
+    public static ValueTask<Result<StreamOperationInvocation<TItem>>> InvokeAsync<TRequest, TItem>(
         IServiceProvider rootProvider,
         IStreamRequest<TRequest, TItem> request,
         DispatchScopeContext? context = null,
@@ -58,7 +58,7 @@ public static class StreamHandlerInvoker {
 /// An accepted stream plus the dispatch scope that owns its scoped services. Enumerating to any terminal state
 /// disposes the scope exactly once; callers that never enumerate must dispose this lease explicitly.
 /// </summary>
-public sealed class StreamHandlerInvocation<TItem> : IAsyncEnumerable<TItem>, IAsyncDisposable {
+public sealed class StreamOperationInvocation<TItem> : IAsyncEnumerable<TItem>, IAsyncDisposable {
     private readonly IAsyncEnumerable<TItem> _stream;
     private readonly DispatchScopeLease _scope;
     private readonly object _gate = new();
@@ -66,7 +66,7 @@ public sealed class StreamHandlerInvocation<TItem> : IAsyncEnumerable<TItem>, IA
     private Task? _disposeTask;
     private TaskCompletionSource? _enumerationCompletion;
 
-    internal StreamHandlerInvocation(IAsyncEnumerable<TItem> stream, DispatchScopeLease scope) {
+    internal StreamOperationInvocation(IAsyncEnumerable<TItem> stream, DispatchScopeLease scope) {
         _stream = stream ?? throw new ArgumentNullException(nameof(stream));
         _scope = scope;
     }
@@ -137,7 +137,7 @@ public sealed class StreamHandlerInvocation<TItem> : IAsyncEnumerable<TItem>, IA
         }
     }
 
-    private sealed class Enumerator(StreamHandlerInvocation<TItem> owner, IAsyncEnumerator<TItem> inner)
+    private sealed class Enumerator(StreamOperationInvocation<TItem> owner, IAsyncEnumerator<TItem> inner)
         : IAsyncEnumerator<TItem> {
         private int _completed;
 

@@ -238,7 +238,7 @@ Add the schema generation package as private build tooling in the host project:
 The package imports MSBuild targets that run after the host compiles. The target launches the built
 application and runs its entry point until the host has started, inert: the server is a no-op that listens on no
 port, the lifetime waits for nothing, and no hosted service runs except the web host's own, which builds the request
-pipeline. It then resolves the registered `HandlerDispatcher`, reads the prefix from the routes of the operations'
+pipeline. It then resolves the registered `OperationDispatcher`, reads the prefix from the routes of the operations'
 endpoints, and writes the schema with the application's canonical serializer options.
 
 The same start writes the host's other documents
@@ -408,7 +408,7 @@ if (!BuildTimeExport.IsRunning) {
 
 ## Requirements
 
-Schema generation requires the host to compose the **frozen** `HandlerDispatcher` with `builder.AddElarion(…)`. If
+Schema generation requires the host to compose the **frozen** `OperationDispatcher` with `builder.AddElarion(…)`. If
 the dispatcher is missing, unfrozen, or has no operation on the wire (or none of the module asked for), the build
 target fails with an actionable error instead of writing a stale schema. See [Hosting](/docs/capabilities/hosting)
 for the composition.

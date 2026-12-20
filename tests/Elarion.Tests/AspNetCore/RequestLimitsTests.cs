@@ -85,7 +85,7 @@ public sealed class RequestLimitsTests {
                     new(new Received(request.Text.Length));
             }
 
-            [AllowAnonymous, RequestLimits(MaxBytes = 100), Handler]
+            [AllowAnonymous, RequestLimits(MaxBytes = 100), Operation]
             public sealed class ImportRow : IHandler<ImportRow.Command, Result<Received>> {
                 public sealed record Command(string Text) : ICommand;
 
@@ -95,7 +95,7 @@ public sealed class RequestLimitsTests {
                 }
             }
 
-            [RequestLimits(MaxBytes = 100), Handler]
+            [RequestLimits(MaxBytes = 100), Operation]
             public sealed class ImportSecretRow : IHandler<ImportSecretRow.Command, Result<Received>> {
                 public sealed record Command(string Text) : ICommand;
 

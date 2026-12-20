@@ -22,7 +22,7 @@ public sealed class ElarionManifestGeneratorTests {
             public static class ManifestModule { }
 
             [HttpEndpoint("manifest")]
-            [Handler("manifest.get")]
+            [Operation("manifest.get")]
             public sealed class GetManifest : IHandler<GetManifest.Query, Result<GetManifest.Response>> {
                 public sealed record Query : IQuery { public required System.Guid Id { get; init; } }
                 public sealed record Response(string Name);
@@ -67,7 +67,7 @@ public sealed class ElarionManifestGeneratorTests {
                 public ValueTask<Result<int>> HandleAsync(ListInvoicesQuery request, CancellationToken ct) => default;
             }
 
-            [Handler("invoices.create")]
+            [Operation("invoices.create")]
             public sealed class CreateInvoice : IHandler<CreateInvoiceCommand, Result<int>> {
                 public ValueTask<Result<int>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) => default;
             }
@@ -87,7 +87,7 @@ public sealed class ElarionManifestGeneratorTests {
     }
 
     [Fact]
-    public void Manifest_WarnsWhenMcpHandlerIsAppliedToJsonRpcOnlyHandler() {
+    public void Manifest_WarnsWhenMcpToolIsAppliedToJsonRpcOnlyHandler() {
         const string source =
             """
             using System.Threading;
@@ -96,8 +96,8 @@ public sealed class ElarionManifestGeneratorTests {
 
             namespace Sample.Manifest;
 
-            [Handler("manifest.get", Transports = HandlerTransports.Rpc)]
-            [McpHandler(ToolName = "manifest_get")]
+            [Operation("manifest.get", Transports = OperationTransports.Rpc)]
+            [McpTool(ToolName = "manifest_get")]
             public sealed class GetManifest : IHandler<GetManifest.Query, Result<GetManifest.Response>> {
                 public sealed record Query;
                 public sealed record Response;
@@ -144,7 +144,7 @@ public sealed class ElarionManifestGeneratorTests {
             public sealed record GetThingQuery(int Id) : IQuery;
             public sealed record GetThingResponse(string Name);
 
-            [Handler("things.get")]
+            [Operation("things.get")]
             [HttpEndpoint("things/{id}")]
             public sealed class GetThing : IHandler<GetThingQuery, Result<GetThingResponse>> {
                 public ValueTask<Result<GetThingResponse>> HandleAsync(GetThingQuery request, CancellationToken ct) =>
@@ -363,7 +363,7 @@ public sealed class ElarionManifestGeneratorTests {
 
             public sealed record ExportQuery(string Liste) : IQuery;
 
-            [Handler("exports.get")]
+            [Operation("exports.get")]
             [HttpEndpoint("exports/{liste}")]
             public sealed class GetExport : IHandler<ExportQuery, Result<ElarionFile>> {
                 public ValueTask<Result<ElarionFile>> HandleAsync(ExportQuery request, CancellationToken ct) =>
@@ -521,7 +521,7 @@ public sealed class ElarionManifestGeneratorTests {
 
             public sealed record AskQuery(int Id) : IQuery;
 
-            [Handler("ask.now")]
+            [Operation("ask.now")]
             public sealed class Ask : IHandler<AskQuery, AskQuery> {
                 public ValueTask<AskQuery> HandleAsync(AskQuery request, CancellationToken ct) =>
                     ValueTask.FromResult(request);
@@ -547,7 +547,7 @@ public sealed class ElarionManifestGeneratorTests {
 
             public sealed record DownloadQuery(int Id) : IQuery;
 
-            [Handler("documents.download")]
+            [Operation("documents.download")]
             public sealed class Download : IHandler<DownloadQuery, Result<ElarionStreamedFile>> {
                 public ValueTask<Result<ElarionStreamedFile>> HandleAsync(DownloadQuery request, CancellationToken ct) =>
                     ValueTask.FromResult<Result<ElarionStreamedFile>>(
@@ -648,14 +648,14 @@ public sealed class ElarionManifestGeneratorTests {
 
             public sealed record R(string V);
 
-            [Handler("misc.get"), Writes("misc")]
+            [Operation("misc.get"), Writes("misc")]
             public sealed class GetMisc : IHandler<GetMisc.Query, Result<R>> {
                 public sealed record Query : IQuery;
                 public ValueTask<Result<R>> HandleAsync(Query request, CancellationToken ct) =>
                     ValueTask.FromResult<Result<R>>(new R("a"));
             }
 
-            [Handler("misc.save"), Reads("misc")]
+            [Operation("misc.save"), Reads("misc")]
             public sealed class SaveMisc : IHandler<SaveMisc.Command, Result<R>> {
                 public sealed record Command : ICommand;
                 public ValueTask<Result<R>> HandleAsync(Command request, CancellationToken ct) =>

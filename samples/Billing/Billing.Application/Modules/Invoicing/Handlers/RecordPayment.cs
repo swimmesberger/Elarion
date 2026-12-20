@@ -17,7 +17,7 @@ namespace Billing.Application.Modules.Invoicing.Handlers;
 /// transaction, or none does: a payment never leaves a reminder on its way, nor a client counted as behind. Requires the
 /// <c>invoices.recordPayment</c> permission (ADR-0141).
 /// </summary>
-[Handler("invoices.recordPayment")]
+[Operation("invoices.recordPayment")]
 [Description("Records that the client paid an invoice, which ends its reminders.")]
 public sealed class RecordPayment(
     ISqlSession db,

@@ -192,7 +192,7 @@ None of that needs an attribute: the operation is `clients.create`, so its **res
 of its name. A caller needs the `clients.create` permission, enforced in the handler pipeline — transport-neutral,
 so the same gate protects the operation wire and MCP alike ([Authorization](/docs/concepts/authorization)) —
 and a success evicts the cache of `clients`. `[Auditable]` records the compliance audit trail automatically under
-the resource `clients` (`audit.SetResourceId` just pins *which* client was acted on). `[Handler]` names the
+the resource `clients` (`audit.SetResourceId` just pins *which* client was acted on). `[Operation]` names the
 operation; the name is
 optional, and when omitted Elarion infers `{module}.{operation}` by convention (here `clients.createClient`
 from module `Clients` and the handler type name minus its `Handler`/`Command`/`Query`/`Request` suffix,
@@ -211,7 +211,7 @@ using Elarion.Sql;
 
 namespace Billing.Application.Modules.Clients.Handlers;
 
-[Handler("clients.create")]   // requires the "clients.create" permission; a success evicts the "clients" cache
+[Operation("clients.create")]   // requires the "clients.create" permission; a success evicts the "clients" cache
 [Auditable]   // framework audit trail: one compliance record per invocation (SetResourceId pins which client)
 [Description("Creates a new client for the current account.")]
 public sealed class CreateClient(
@@ -320,7 +320,7 @@ using Elarion.Sql;
 namespace Billing.Application.Modules.Clients.Handlers;
 
 [Cacheable(DurationSeconds = 120)]   // tagged "clients", the operation's resource
-[Handler("clients.get")]
+[Operation("clients.get")]
 public sealed class GetClient(ISqlSession db, ICurrentUser user)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
     public sealed record Query(Guid Id) : IQuery;
@@ -352,7 +352,7 @@ using Elarion.Sql;
 namespace Billing.Application.Modules.Clients.Handlers;
 
 [Cacheable(DurationSeconds = 60)]
-[Handler("clients.list")]
+[Operation("clients.list")]
 public sealed partial class ListClients(ISqlSession db, ICurrentUser user)
     : IHandler<ListClients.Query, Result<ListClients.Response>> {
     public sealed record Query : IQuery;

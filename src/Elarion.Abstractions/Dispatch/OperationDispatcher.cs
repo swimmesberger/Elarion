@@ -4,21 +4,21 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion.Abstractions.Dispatch;
 
 /// <summary>
-/// The transport-neutral named request/reply dispatcher — a routing table of <see cref="HandlerRoute"/>s
+/// The transport-neutral named request/reply dispatcher — a routing table of <see cref="OperationRoute"/>s
 /// (name → handler) that any transport adapts. It owns routing and handler invocation (through the full
 /// decorator pipeline, resolved from the call scope); it owns <b>no</b> serialization or wire format. JSON-RPC,
 /// MCP, gRPC, a CLI, etc. are thin adapters that deserialize a payload into a route's
-/// <see cref="HandlerRoute.RequestType"/>, dispatch, and map the <see cref="Result{T}"/> onto their wire.
+/// <see cref="OperationRoute.RequestType"/>, dispatch, and map the <see cref="Result{T}"/> onto their wire.
 /// </summary>
 /// <remarks>
 /// Built once (typically by the generated bootstrapper, one <see cref="Map{TRequest,TResponse}"/> per
-/// <c>[Handler]</c>), then <see cref="Freeze"/>d and shared across transports.
+/// <c>[Operation]</c>), then <see cref="Freeze"/>d and shared across transports.
 /// </remarks>
-public sealed class HandlerDispatcher {
-    private readonly Dictionary<string, HandlerRoute> _building = new(StringComparer.OrdinalIgnoreCase);
-    private FrozenDictionary<string, HandlerRoute>? _frozen;
+public sealed class OperationDispatcher {
+    private readonly Dictionary<string, OperationRoute> _building = new(StringComparer.OrdinalIgnoreCase);
+    private FrozenDictionary<string, OperationRoute>? _frozen;
 
-    private FrozenDictionary<string, HandlerRoute> Routes =>
+    private FrozenDictionary<string, OperationRoute> Routes =>
         _frozen ?? throw new InvalidOperationException("Call Freeze() after registering all handlers.");
 
     /// <summary>Registers a handler under <paramref name="name"/>. Call before <see cref="Freeze"/>.</summary>
@@ -37,12 +37,12 @@ public sealed class HandlerDispatcher {
     /// <param name="maxRequestBytes">
     /// The largest request body in bytes (<see cref="RequestLimitsAttribute"/>); <see langword="null"/> for no declared limit.
     /// </param>
-    public HandlerDispatcher Map<TRequest, TResponse>(
+    public OperationDispatcher Map<TRequest, TResponse>(
         string name,
-        HandlerTransports transports = HandlerTransports.All,
+        OperationTransports transports = OperationTransports.All,
         bool idempotent = false,
         IReadOnlyList<ErrorContract>? errors = null,
-        HandlerClientMetadata? client = null,
+        OperationClientMetadata? client = null,
         long? maxRequestBytes = null)
         where TRequest : class {
         if (_frozen is not null)
@@ -52,7 +52,7 @@ public sealed class HandlerDispatcher {
                 $"An operation named '{name}' is already registered; operation names must be unique across the bus.");
 
         var contract = ErrorContractCheck.Create(name, errors);
-        _building[name] = new HandlerRoute(
+        _building[name] = new OperationRoute(
             name,
             typeof(TRequest),
             typeof(TResponse),
@@ -77,13 +77,13 @@ public sealed class HandlerDispatcher {
     /// or a test, without a DI-registered <see cref="IHandler{TRequest,TResponse}"/>. The delegate receives the
     /// call scope's <see cref="IServiceProvider"/> so it can still resolve dependencies if it wants.
     /// </summary>
-    public HandlerDispatcher MapDelegate<TRequest, TResponse>(
+    public OperationDispatcher MapDelegate<TRequest, TResponse>(
         string name,
         Func<TRequest, IServiceProvider, CancellationToken, ValueTask<Result<TResponse>>> handler,
-        HandlerTransports transports = HandlerTransports.All,
+        OperationTransports transports = OperationTransports.All,
         bool idempotent = false,
         IReadOnlyList<ErrorContract>? errors = null,
-        HandlerClientMetadata? client = null,
+        OperationClientMetadata? client = null,
         long? maxRequestBytes = null)
         where TRequest : class {
         if (_frozen is not null)
@@ -93,7 +93,7 @@ public sealed class HandlerDispatcher {
                 $"An operation named '{name}' is already registered; operation names must be unique across the bus.");
 
         var contract = ErrorContractCheck.Create(name, errors);
-        _building[name] = new HandlerRoute(
+        _building[name] = new OperationRoute(
             name,
             typeof(TRequest),
             typeof(TResponse),
@@ -116,13 +116,13 @@ public sealed class HandlerDispatcher {
     /// Freezes the registry into a <see cref="FrozenDictionary{TKey,TValue}"/> for fast lookups. Must be called once
     /// after all <c>Map</c>/<c>MapDelegate</c> registrations and before any routing; reads throw until it is.
     /// </summary>
-    public HandlerDispatcher Freeze() {
+    public OperationDispatcher Freeze() {
         _frozen ??= _building.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
         return this;
     }
 
     /// <summary>Looks up the route registered under <paramref name="name"/> (case-insensitive).</summary>
-    public bool TryGetRoute(string name, out HandlerRoute route) {
+    public bool TryGetRoute(string name, out OperationRoute route) {
         return Routes.TryGetValue(name, out route!);
     }
 
@@ -130,7 +130,7 @@ public sealed class HandlerDispatcher {
     /// Looks up the route registered under <paramref name="name"/> only when it is exposed on
     /// <paramref name="transport"/> — so a JSON-RPC call to an MCP-only operation reports "not found".
     /// </summary>
-    public bool TryGetRoute(string name, HandlerTransports transport, out HandlerRoute route) {
+    public bool TryGetRoute(string name, OperationTransports transport, out OperationRoute route) {
         if (Routes.TryGetValue(name, out route!) && (route.Transports & transport) != 0) return true;
 
         route = null!;
@@ -138,10 +138,10 @@ public sealed class HandlerDispatcher {
     }
 
     /// <summary>All registered routes — e.g. for schema export or a tool catalogue.</summary>
-    public IReadOnlyCollection<HandlerRoute> AllRoutes => Routes.Values;
+    public IReadOnlyCollection<OperationRoute> AllRoutes => Routes.Values;
 
     /// <summary>The routes exposed on <paramref name="transport"/> (the subset a given transport adapter serves).</summary>
-    public IEnumerable<HandlerRoute> RoutesFor(HandlerTransports transport) {
+    public IEnumerable<OperationRoute> RoutesFor(OperationTransports transport) {
         return Routes.Values.Where(route => (route.Transports & transport) != 0);
     }
 
@@ -149,7 +149,7 @@ public sealed class HandlerDispatcher {
     /// Dispatches <paramref name="request"/> to the handler registered under <paramref name="name"/>, in the
     /// given <paramref name="scope"/>. Returns <see cref="AppError.NotFound"/> when no route matches — a
     /// name-routed transport that needs a distinct "method not found" wire code should check
-    /// <see cref="TryGetRoute(string, out HandlerRoute)"/> first.
+    /// <see cref="TryGetRoute(string, out OperationRoute)"/> first.
     /// </summary>
     public ValueTask<Result<object>> DispatchAsync(
         string name, object request, IServiceProvider scope, CancellationToken ct) {

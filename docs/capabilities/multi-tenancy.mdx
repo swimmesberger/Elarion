@@ -80,7 +80,7 @@ A host that writes its own `OnModelCreating` can skip the attribute and call
 That is the point. Neither of these mentions the tenant, and both are correct:
 
 ```csharp
-[Handler("crm.contacts.list")]
+[Operation("crm.contacts.list")]
 public sealed class ListContacts(AppDbContext db) : IHandler<ListContacts.Query, Result<Page<ContactDto>>> {
     public async ValueTask<Result<Page<ContactDto>>> HandleAsync(Query request, CancellationToken ct) =>
         await db.Contacts                                    // already scoped to the caller's tenant
@@ -89,7 +89,7 @@ public sealed class ListContacts(AppDbContext db) : IHandler<ListContacts.Query,
                 cancellationToken: ct);
 }
 
-[Handler("crm.contacts.create")]
+[Operation("crm.contacts.create")]
 public sealed class CreateContact(AppDbContext db) : IHandler<CreateContact.Command, Result<Guid>> {
     public async ValueTask<Result<Guid>> HandleAsync(Command request, CancellationToken ct) {
         var contact = new Contact { Name = request.Name };   // TenantId stamped on save

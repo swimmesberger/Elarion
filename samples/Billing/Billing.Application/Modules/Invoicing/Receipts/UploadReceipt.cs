@@ -13,7 +13,7 @@ namespace Billing.Application.Modules.Invoicing.Receipts;
 /// does. The client's tier chooses the scan's queue here, at enqueue. Requires the <c>receipts.upload</c> permission
 /// (ADR-0141).
 /// </summary>
-[Handler("receipts.upload")]
+[Operation("receipts.upload")]
 [Description("Stores a client's receipt and reads it in the background, premium clients first.")]
 public sealed class UploadReceipt(ISqlSession db, ICurrentUser user, IJobs jobs, TimeProvider clock)
     : IHandler<UploadReceipt.Command, Result<UploadReceipt.Response, ReceiptClientNotFound>> {

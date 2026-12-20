@@ -54,7 +54,7 @@ public static class ElarionServerCallContextExtensions {
     /// <param name="request">The application request to dispatch.</param>
     /// <returns>The accepted stream invocation.</returns>
     /// <exception cref="RpcException">The registered translator's representation of a failed stream startup.</exception>
-    public static Task<StreamHandlerInvocation<TItem>> InvokeElarionStreamAsync<TRequest, TItem>(
+    public static Task<StreamOperationInvocation<TItem>> InvokeElarionStreamAsync<TRequest, TItem>(
         this ServerCallContext context,
         TRequest request)
         where TRequest : notnull {
@@ -90,13 +90,13 @@ public static class ElarionServerCallContextExtensions {
             mapItem);
     }
 
-    private static GrpcHandlerInvoker GetInvoker(ServerCallContext context) {
+    private static GrpcOperationInvoker GetInvoker(ServerCallContext context) {
         ArgumentNullException.ThrowIfNull(context);
-        return context.GetHttpContext().RequestServices.GetRequiredService<GrpcHandlerInvoker>();
+        return context.GetHttpContext().RequestServices.GetRequiredService<GrpcOperationInvoker>();
     }
 
-    private static GrpcStreamHandlerInvoker GetStreamInvoker(ServerCallContext context) {
+    private static GrpcStreamOperationInvoker GetStreamInvoker(ServerCallContext context) {
         ArgumentNullException.ThrowIfNull(context);
-        return context.GetHttpContext().RequestServices.GetRequiredService<GrpcStreamHandlerInvoker>();
+        return context.GetHttpContext().RequestServices.GetRequiredService<GrpcStreamOperationInvoker>();
     }
 }

@@ -22,7 +22,7 @@ namespace Elarion.Abstractions;
 /// <code>
 /// public enum DuplicateChoice { Import, Skip }
 ///
-/// [Handler]
+/// [Operation]
 /// [RequiresDecision("banking.possible_duplicate", Options = typeof(DuplicateChoice), PerItem = true,
 ///     DataType = typeof(PossibleDuplicates))]
 /// public sealed class CommitImport : IHandler&lt;CommitImport.Command, Result&lt;ImportOutcome&gt;&gt; {

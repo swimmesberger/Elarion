@@ -222,7 +222,7 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
                                         public static class AppModule { }
 
                                         public sealed record Place(int Id) : ICommand;
-                                        [Handler(Scope = ServiceScope.Singleton)]
+                                        [Operation, HandlerScope(ServiceScope.Singleton)]
                                         [Elarion.Abstractions.Authorization.AllowAnonymous]
                                         public sealed class PlaceHandler : IHandler<Place, Result<int>> {
                                             public ValueTask<Result<int>> HandleAsync(Place request, CancellationToken ct) => ValueTask.FromResult(Result<int>.Success(1));

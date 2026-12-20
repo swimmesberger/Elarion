@@ -46,7 +46,7 @@ public sealed class AuthorizationGeneratorTests {
         generated.Should().Contain("__handlerMetadata");
         // The request-independent admission gate is registered under the request type, so a transport that cannot
         // bind the payload still answers an unauthorized caller with 401/403 instead of invalid params.
-        generated.Should().Contain("KeyedSingleton<global::Elarion.Abstractions.Dispatch.IHandlerGate>(typeof(");
+        generated.Should().Contain("KeyedSingleton<global::Elarion.Abstractions.Dispatch.IOperationGate>(typeof(");
         generated.Should().Contain("new global::Elarion.Pipeline.AuthorizationGate(__handlerMetadata)");
         // A declared permission replaces the operation's own (ADR-0141).
         generated.Should().NotContain("operationPermission");
@@ -98,7 +98,7 @@ public sealed class AuthorizationGeneratorTests {
 
                                   public sealed record CreateInvoiceCommand(int Id) : ICommand;
 
-                                  [Handler("invoices.create")]
+                                  [Operation("invoices.create")]
                                   public sealed class CreateInvoiceHandler : IHandler<CreateInvoiceCommand, Result<int>> {
                                       public ValueTask<Result<int>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) =>
                                           ValueTask.FromResult(Result<int>.Success(1));
@@ -173,7 +173,7 @@ public sealed class AuthorizationGeneratorTests {
         var open = GetGenerated(result, "Sample_App_PublicHandler.g.cs");
 
         open.Should().NotContain("AuthorizationDecorator");
-        open.Should().NotContain("IHandlerGate");
+        open.Should().NotContain("IOperationGate");
         open.Should().Contain("global::Elarion.Pipeline.ApplicationCallDecorator<");
         AssertCompiles(source, open);
     }
@@ -213,7 +213,7 @@ public sealed class AuthorizationGeneratorTests {
 
                                   public sealed record PingQuery : IQuery;
 
-                                  [Handler(Scope = ServiceScope.Singleton)]
+                                  [Operation, HandlerScope(ServiceScope.Singleton)]
                                   public sealed class PingHandler : IHandler<PingQuery, Result<int>> {
                                       public ValueTask<Result<int>> HandleAsync(PingQuery request, CancellationToken ct) =>
                                           ValueTask.FromResult(Result<int>.Success(1));
@@ -410,13 +410,13 @@ public sealed class AuthorizationGeneratorTests {
         diagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
         generated.Should().Contain("global::Elarion.Pipeline.ApplicationOnlyDecorator<global::Sample.App.WritePageCommand, ");
         generated.Should().NotContain("AuthorizationDecorator").And.NotContain("operationPermission")
-            .And.NotContain("IHandlerGate").And.NotContain("ApplicationCallDecorator");
+            .And.NotContain("IOperationGate").And.NotContain("ApplicationCallDecorator");
         AssertCompiles(source, generated);
     }
 
     [Theory]
-    [InlineData("[Handler]", "ELAUTH017", "[Handler] offers it to callers outside the application")]
-    [InlineData("[Handler(Transports = HandlerTransports.Connection)]", "ELAUTH017", "[Handler] offers it")]
+    [InlineData("[Operation]", "ELAUTH017", "[Operation] offers it to callers outside the application")]
+    [InlineData("[Operation(Transports = OperationTransports.Connection)]", "ELAUTH017", "[Operation] offers it")]
     [InlineData("[HttpEndpoint(\"pages\")]", "ELAUTH017", "[HttpEndpoint] offers it")]
     [InlineData("[RequirePermission(\"pages\", \"write\")]", "ELAUTH018", "it declares [RequirePermission]")]
     [InlineData("[RequireAuthenticated]", "ELAUTH018", "it declares [RequireAuthenticated]")]

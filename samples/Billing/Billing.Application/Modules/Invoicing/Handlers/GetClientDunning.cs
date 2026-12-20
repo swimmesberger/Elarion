@@ -9,7 +9,7 @@ namespace Billing.Application.Modules.Invoicing.Handlers;
 /// waits for no running call of the object and opens no transaction, on any node. A client none of whose invoices is
 /// overdue has no object and answers zero. Requires the <c>invoices.clientDunning</c> permission (ADR-0141).
 /// </summary>
-[Handler("invoices.clientDunning")]
+[Operation("invoices.clientDunning")]
 public sealed class GetClientDunning(IDurableObjects objects)
     : IHandler<GetClientDunning.Query, Result<GetClientDunning.Response>> {
     public sealed record Query(Guid ClientId) : IQuery;

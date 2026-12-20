@@ -7,7 +7,7 @@ using Elarion.Abstractions.Modules;
 namespace Elarion.Schema;
 
 /// <summary>
-/// Optional inputs for <see cref="OperationSchemaExporter.Generate(Elarion.Abstractions.Dispatch.HandlerDispatcher, System.Text.Json.JsonSerializerOptions?, OperationSchemaExportOptions?)"/> beyond the operations — the
+/// Optional inputs for <see cref="OperationSchemaExporter.Generate(Elarion.Abstractions.Dispatch.OperationDispatcher, System.Text.Json.JsonSerializerOptions?, OperationSchemaExportOptions?)"/> beyond the operations — the
 /// application's <b>capability vocabulary</b> (module names, the client-exposed feature flags each declares, and the
 /// permission/role catalog), exported as the schema's <c>capabilities</c> block so client generators can emit
 /// typed constants instead of stringly-typed lookups. See <c>ADR-0032</c>.

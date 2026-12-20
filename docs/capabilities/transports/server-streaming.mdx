@@ -72,7 +72,7 @@ enumeration. The generator discovers the handler under its module and gives it a
 stream pipeline.
 
 <Callout type="info">
-  A stream handler is not exposed by <code>[Handler]</code> on the operation wire or MCP and it is not a generated
+  A stream handler is not exposed by <code>[Operation]</code> on the operation wire or MCP and it is not a generated
   <code>[HttpEndpoint]</code> route. The operation wire and MCP remain single-response. HTTP/SSE and gRPC expose this
   contract explicitly.
 </Callout>
@@ -126,7 +126,7 @@ Stream handlers retain the request gates that decide whether a stream may begin:
   for a unary request.
 
 For a custom server-streaming transport, call
-`StreamHandlerInvoker.InvokeAsync<TRequest, TItem>`. On success, `await using` its returned invocation
+`StreamOperationInvoker.InvokeAsync<TRequest, TItem>`. On success, `await using` its returned invocation
 while writing items; it owns the fresh scope until enumeration ends. Dispose an accepted invocation that
 you never enumerate, and never return its bare sequence after releasing the scope. The
 [custom transports guide](/docs/capabilities/transports/custom-transports) shows the adapter shape.

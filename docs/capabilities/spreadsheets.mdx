@@ -186,7 +186,7 @@ the label is spelled. The member must be static, public or internal, and of a ty
 type. HTTP serves it as a download, and the JSON surfaces carry it as their base64 envelope:
 
 ```csharp
-[Handler("contacts.export")]
+[Operation("contacts.export")]
 [HttpEndpoint("contacts/export")]
 public sealed class ExportContacts(CrmDbContext db) : IHandler<ExportContacts.Query, Result<ElarionFile>> {
     public sealed record Query : IQuery;
@@ -381,7 +381,7 @@ one arrives as an [`UploadedFile`](/docs/capabilities/blob-uploads#passing-an-up
 opens through `IUploadedFiles`.
 
 ```csharp
-[Handler("contacts.import")]
+[Operation("contacts.import")]
 [HttpEndpoint("contacts/import")]
 public sealed class ImportContacts(SpreadsheetReader reader, CrmDbContext db)
     : IHandler<ImportContacts.Command, Result<ImportContacts.Response>> {

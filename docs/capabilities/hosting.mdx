@@ -423,7 +423,7 @@ registers, and builds an absolute URL from a path that starts at the application
 
 ```csharp
 public sealed class ListEndpoints(IPublicBaseUrl publicBaseUrl) {
-    [Handler]
+    [Operation]
     public Result<Endpoints> Handle(ListEndpointsRequest request) =>
         new Endpoints { OpenAiBaseUrl = publicBaseUrl.ToAbsoluteUrl("/ai-gateway/v1") };   // https://example.com/suite/ai-gateway/v1
 }

@@ -92,9 +92,9 @@ public sealed class OperationWireTests {
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
         builder.Services.ConfigureElarionJson(static o => o.TypeInfoResolvers.Add(OperationWireJsonContext.Default));
-        builder.Services.AddSingleton(new HandlerDispatcher()
+        builder.Services.AddSingleton(new OperationDispatcher()
             .MapDelegate<ThingCommand, ResultUnit>("things.remove",
-                static (_, _, _) => ValueTask.FromResult(Result<ResultUnit>.Success(ResultUnit.Value)), HandlerTransports.Rpc)
+                static (_, _, _) => ValueTask.FromResult(Result<ResultUnit>.Success(ResultUnit.Value)), OperationTransports.Rpc)
             .Freeze());
         builder.Services.AddElarionOperations();
         await using var app = builder.Build();
@@ -393,7 +393,7 @@ public sealed class OperationWireTests {
 
     public sealed record ConflictData(string Holder);
 
-    private sealed class DeniedGate : IHandlerGate {
+    private sealed class DeniedGate : IOperationGate {
         public ValueTask<AppError?> EvaluateAsync(IServiceProvider scope, CancellationToken ct) {
             return ValueTask.FromResult<AppError?>(AppError.Unauthorized("Sign in first."));
         }
@@ -436,33 +436,33 @@ public sealed class OperationWireTests {
             // The plain test DTOs are not in a source-gen context, so opt the canonical serializer into reflection.
             builder.Services.ConfigureElarionJson(static o => o.EnableReflectionFallback = true);
             builder.Services.AddElarionIdempotency();
-            builder.Services.AddKeyedSingleton<IHandlerGate>(typeof(GuardedCommand), new DeniedGate());
-            builder.Services.AddSingleton(new HandlerDispatcher()
+            builder.Services.AddKeyedSingleton<IOperationGate>(typeof(GuardedCommand), new DeniedGate());
+            builder.Services.AddSingleton(new OperationDispatcher()
                 .MapDelegate<ThingCommand, ThingResponse>("things.create", (request, _, _) => {
                     counter.Increment();
                     return Success(new ThingResponse("created " + request.Name));
-                }, HandlerTransports.Rpc)
+                }, OperationTransports.Rpc)
                 .MapDelegate<ThingQuery, ThingResponse>("things.find",
-                    (request, _, _) => Success(new ThingResponse("found " + request.Name)), HandlerTransports.Rpc)
+                    (request, _, _) => Success(new ThingResponse("found " + request.Name)), OperationTransports.Rpc)
                 .MapDelegate<ThingCommand, ResultUnit>("things.remove",
-                    (_, _, _) => Success(ResultUnit.Value), HandlerTransports.Rpc)
+                    (_, _, _) => Success(ResultUnit.Value), OperationTransports.Rpc)
                 .MapDelegate<ThingCommand, NoMembers>("things.touch",
-                    (_, _, _) => Success(new NoMembers()), HandlerTransports.Rpc)
+                    (_, _, _) => Success(new NoMembers()), OperationTransports.Rpc)
                 .MapDelegate<ThingCommand, ThingResponse>("things.fail", (request, _, _) => request.Name switch {
                     "conflict" => Failure(AppError.Conflict("Taken.", "things.taken", new ConflictData("grace"))),
                     "decide" => Failure(AppError.DecisionRequired("things.confirm_overwrite", "Overwrite?")),
                     "missing" => Failure(AppError.NotFound("No such thing.")),
                     "rule" => Failure(AppError.BusinessRule("Not now.", "things.rule")),
                     _ => throw new InvalidOperationException("secret detail")
-                }, HandlerTransports.Rpc)
+                }, OperationTransports.Rpc)
                 .MapDelegate<ThingCommand, ThingResponse>("things.keyed", (_, services, _) => {
                     services.GetRequiredService<IIdempotencyKeyAccessor>().TryGetKey(out var key);
                     return Success(new ThingResponse(key ?? "<none>"));
-                }, HandlerTransports.Rpc, idempotent: true)
+                }, OperationTransports.Rpc, idempotent: true)
                 .MapDelegate<GuardedCommand, ThingResponse>("things.guarded",
-                    (_, _, _) => Success(new ThingResponse("in")), HandlerTransports.Rpc)
+                    (_, _, _) => Success(new ThingResponse("in")), OperationTransports.Rpc)
                 .MapDelegate<ThingCommand, ThingResponse>("things.mcpOnly",
-                    (_, _, _) => Success(new ThingResponse("mcp")), HandlerTransports.Mcp)
+                    (_, _, _) => Success(new ThingResponse("mcp")), OperationTransports.Mcp)
                 .Freeze());
             builder.Services.AddElarionOperations();
             return builder.Build();

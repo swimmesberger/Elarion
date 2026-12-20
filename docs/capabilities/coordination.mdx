@@ -579,7 +579,7 @@ handler runs:
 using Elarion.Abstractions.Pipeline;
 
 // Registrations of the same device run one after another, so the check and the insert cannot interleave.
-[Handler("telemetry.register_device")]
+[Operation("telemetry.register_device")]
 [Exclusive("telemetry.device", nameof(Command.DeviceId))]
 public sealed class RegisterDevice(ISqlSession sql) : IHandler<RegisterDevice.Command, Result<DeviceRow>> { … }
 

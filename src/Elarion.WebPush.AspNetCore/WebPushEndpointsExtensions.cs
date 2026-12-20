@@ -90,7 +90,7 @@ public static class WebPushEndpointsExtensions {
             "MapElarionWebPush dispatches to handlers the application declares, so the handler pipeline (authorization "
             + "rules, audit, rate limiting) applies to the Web Push endpoints, but no handler is registered for: "
             + string.Join("; ", missing)
-            + ". Declare [Handler]s that delegate to WebPushSubscriptionService (see the Web Push capability page).");
+            + ". Declare [Operation]s that delegate to WebPushSubscriptionService (see the Web Push capability page).");
     }
 
     private static object[] BodylessResponses() {
@@ -145,7 +145,7 @@ public static class WebPushEndpointsExtensions {
     // A body that does not bind is a 400 — unless the caller may not call the handler at all, in which case the
     // handler's admission gate answers 401/403 first, so an anonymous caller never learns the request shape.
     private static async Task RejectUnboundAsync<TRequest>(HttpContext context) {
-        var denial = await HandlerGates.EvaluateAsync<TRequest>(context.RequestServices, context.RequestAborted);
+        var denial = await OperationGates.EvaluateAsync<TRequest>(context.RequestServices, context.RequestAborted);
         context.Response.StatusCode = denial is null ? StatusCodes.Status400BadRequest : ToStatusCode(denial);
     }
 

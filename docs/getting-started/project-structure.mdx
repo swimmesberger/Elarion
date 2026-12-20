@@ -58,7 +58,7 @@ module. A common per-module layout:
 MyApp.Application/Modules/Clients/
 ├─ ClientsModule.cs            # [AppModule("Clients")] + optional ConfigureServices
 ├─ Handlers/
-│  ├─ GetClient.cs             # [Handler] IHandler<Query, Result<Response>>
+│  ├─ GetClient.cs             # [Operation] IHandler<Query, Result<Response>>
 │  └─ CreateClient.cs          # handler; its Command carries the DataAnnotations constraints
 └─ Services/
    └─ ClientNumberGenerator.cs # [Service] implementation
@@ -126,7 +126,7 @@ concrete infrastructure classes, or deployment-specific packages.
 3. Add services under the namespace and annotate them with `[Service]`.
 4. Add handlers implementing `IHandler<TRequest, Result<TResponse>>`, with DataAnnotations
    constraints on their request DTOs where the input has a shape to enforce.
-5. Mark handlers for a transport, e.g. `[Handler("billing.someAction")]` or `[HttpEndpoint("billing")]`.
+5. Mark handlers for a transport, e.g. `[Operation("billing.someAction")]` or `[HttpEndpoint("billing")]`.
 6. Build. The generators emit the module's `ConfigureDefaultServices`, which the host bootstrapper
    calls automatically, and the JSON metadata of its contract types — there is no registration list to
    maintain. A contract shape they cannot describe fails the build with `ELRPC016`, whose code fix

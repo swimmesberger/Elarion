@@ -3,7 +3,7 @@ namespace Elarion.Abstractions.Dispatch;
 /// <summary>
 /// What a client may know about an operation before calling it: the requirements it can evaluate against its own
 /// session snapshot, and the operation's <see cref="ClientTagAttribute"/> hints. The generated handler registration
-/// computes it at compile time and attaches it to the <see cref="HandlerRoute"/>; the RPC schema export writes it
+/// computes it at compile time and attaches it to the <see cref="OperationRoute"/>; the RPC schema export writes it
 /// per method (<c>module</c>, <c>requires</c>, <c>tags</c>).
 /// </summary>
 /// <remarks>
@@ -13,7 +13,7 @@ namespace Elarion.Abstractions.Dispatch;
 /// as <see cref="HasServerChecks"/>. What the handler does not declare is invisible here: an
 /// <c>IGlobalAuthorizationRule</c>, a feature gate, or a business rule can still refuse a call this metadata allows.
 /// </remarks>
-public sealed record HandlerClientMetadata {
+public sealed record OperationClientMetadata {
     private static readonly IReadOnlyDictionary<string, string> NoTags = new Dictionary<string, string>();
 
     /// <summary>

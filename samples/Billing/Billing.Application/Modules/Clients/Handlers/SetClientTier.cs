@@ -11,7 +11,7 @@ namespace Billing.Application.Modules.Clients.Handlers;
 /// and a client who turns premium does not overtake the free clients with the receipts handed in before. Requires the
 /// <c>clients.setTier</c> permission (ADR-0141).
 /// </summary>
-[Handler("clients.setTier")]
+[Operation("clients.setTier")]
 public sealed class SetClientTier(ISqlSession db, ICurrentUser user)
     : IHandler<SetClientTier.Command, Result<SetClientTier.Response, ClientNotFound>> {
     public sealed record Command(Guid ClientId, ClientTier Tier) : ICommand;

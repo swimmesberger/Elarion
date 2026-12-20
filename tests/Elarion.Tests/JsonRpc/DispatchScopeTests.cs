@@ -80,7 +80,7 @@ public sealed class DispatchScopeTests {
         context.Set("from-context");
 
         var result = await RpcToolInvoker.InvokeAsync(
-            dispatcher.Registry, HandlerTransports.Mcp, "probe",
+            dispatcher.Registry, OperationTransports.Mcp, "probe",
             JsonSerializer.SerializeToElement(new { }, Options), services, Options, context,
             TestContext.Current.CancellationToken);
 

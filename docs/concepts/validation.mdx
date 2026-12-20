@@ -32,7 +32,7 @@ no longer changes the exported schema:
 ```csharp title="src/Billing.Application/Modules/Clients/Handlers/CreateClient.cs"
 using System.ComponentModel.DataAnnotations;
 
-[Handler("clients.create")]
+[Operation("clients.create")]
 public sealed class CreateClient(BillingDbContext db, ICurrentUser user)
     : IHandler<CreateClient.Command, Result<CreateClient.Response>> {
     public sealed record Command : ICommand {

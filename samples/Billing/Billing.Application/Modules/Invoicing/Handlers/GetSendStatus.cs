@@ -8,7 +8,7 @@ namespace Billing.Application.Modules.Invoicing.Handlers;
 /// <summary>Reports whether an invoice's email went out, from the invoice itself: <c>Draft</c> while the durable
 /// <see cref="Jobs.SendInvoiceEmail"/> job is still queued or retrying, <c>Sent</c> (with the time) once it delivered.
 /// Requires the <c>invoices.sendStatus</c> permission (ADR-0141).</summary>
-[Handler("invoices.sendStatus")]
+[Operation("invoices.sendStatus")]
 public sealed class GetSendStatus(ISqlSession db, ICurrentUser user)
     : IHandler<GetSendStatus.Query, Result<GetSendStatus.Response, InvoiceNotFound>> {
     public sealed record Query(Guid InvoiceId) : IQuery;

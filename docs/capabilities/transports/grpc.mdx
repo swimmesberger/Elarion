@@ -32,7 +32,7 @@ default mapping.
 
 For a non-ASP.NET host, reference `Elarion.Grpc` directly and call
 `services.AddElarionGrpcTransport(context => principal)` (or pass an `IGrpcPrincipalFactory`). Inject
-`GrpcHandlerInvoker` or `GrpcStreamHandlerInvoker` into the service and use their equivalent
+`GrpcOperationInvoker` or `GrpcStreamOperationInvoker` into the service and use their equivalent
 `InvokeUnaryAsync<TRequest,TResponse>(request, context)` or
 `InvokeServerStreamingAsync<TRequest,TItem>(request, context)` methods. Requests carrying a self-typed
 marker (`IQuery<TSelf, TResponse>`, `ICommand<TSelf, TResponse>`, or `IStreamRequest<TSelf, TItem>`) need
@@ -83,7 +83,7 @@ return context.InvokeElarionAsync(
 
 That call resolves the invoker from the current grpc-dotnet request services, captures the already
 authenticated `HttpContext.User`, creates a fresh `DispatchScopeContext`, stores that principal and the
-exact `ServerCallContext`, and invokes `HandlerInvoker`. The handler is therefore resolved from DI through its
+exact `ServerCallContext`, and invokes `OperationInvoker`. The handler is therefore resolved from DI through its
 generated decorator chain—authorization, validation, transactions, resilience, and observability stay
 identical to the other transports. `ServerCallContext.CancellationToken` is the handler cancellation
 token. A host that uses `AddElarionClaimsCurrentUser()` gets its usual `ICurrentUser` mapping from the
@@ -148,8 +148,8 @@ public override async Task WatchClients(
 }
 ```
 
-`GrpcStreamHandlerInvoker` seeds the same principal and exact `ServerCallContext` as unary dispatch,
-then calls `StreamHandlerInvoker`. The accepted invocation owns its fresh dispatch scope until normal
+`GrpcStreamOperationInvoker` seeds the same principal and exact `ServerCallContext` as unary dispatch,
+then calls `StreamOperationInvoker`. The accepted invocation owns its fresh dispatch scope until normal
 completion, cancellation, fault, or disposal; `await using` is therefore required. The gRPC cancellation
 token is passed when the handler starts and when the stream is enumerated.
 
@@ -183,7 +183,7 @@ backpressure, and post-response failures are represented. Use unary/batched comm
 - `Elarion.Grpc.AspNetCore` references `Elarion.Grpc`, `Grpc.AspNetCore.Server`, and the ASP.NET Core shared
   framework. Only this composition package calls `GetHttpContext()`.
 - `Elarion` core and `Elarion.Abstractions` do not reference gRPC.
-- No `HandlerTransports` value is added: gRPC overrides are typed and application-owned, rather than
+- No `OperationTransports` value is added: gRPC overrides are typed and application-owned, rather than
   entries in the name-routed bus of the operation wire and MCP.
 - Authentication stays host-owned. `IGrpcPrincipalFactory` is deliberately only the synchronous capture
   seam for a principal the host has already authenticated. The ASP.NET convention supplies it from

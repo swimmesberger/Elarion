@@ -14,13 +14,13 @@ namespace Elarion.Generators;
 /// <c>[ModuleEndpoints]</c> contributor classes declaring endpoint hooks for a module from outside its assembly
 /// (current compilation and referenced manifests), called inside the named module's feature gate.
 /// <para>
-/// It additionally groups <c>[HttpEndpoint]</c> and <c>[Handler]</c> handlers by their owning module
+/// It additionally groups <c>[HttpEndpoint]</c> and <c>[Operation]</c> handlers by their owning module
 /// (longest-prefix namespace match) and emits per-module methods — <c>Map{Module}Http</c>,
 /// <c>Add{Module}Handlers</c>, and <c>Get{Module}McpMetadata</c> — plus gated aggregate entry points
 /// (<c>MapElarionEndpoints</c>, <c>RegisterHandlers</c>, <c>GetMcpMetadata</c>). <c>RegisterHandlers</c> builds
-/// the single transport-neutral <c>HandlerDispatcher</c> (the named bus); each operation carries its
-/// <c>HandlerTransports</c> flags, so the operation wire and MCP each expose only the subset they serve. A
-/// handler chooses its surfaces via <c>[Handler(..., Transports = HandlerTransports.Rpc | HandlerTransports.Mcp)]</c>
+/// the single transport-neutral <c>OperationDispatcher</c> (the named bus); each operation carries its
+/// <c>OperationTransports</c> flags, so the operation wire and MCP each expose only the subset they serve. A
+/// handler chooses its surfaces via <c>[Operation(..., Transports = OperationTransports.Rpc | OperationTransports.Mcp)]</c>
 /// (both by default), so an operation can be on the operation wire only, on MCP only, or on both. This makes a disabled module
 /// disappear across every transport surface, and
 /// the per-module methods are emitted as extension methods, so they double as the customization hook (e.g.
@@ -181,7 +181,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         // The tool metadata table describes MCP tools and agent tools alike (ADR-0207).
         public bool HasMcp => HasRpcSurface(static m => m.OnMcp || m.OnAgent);
 
-        /// <summary>Any <c>[Handler]</c> at all (every handler is on at least one transport) — drives the shared registry.</summary>
+        /// <summary>Any <c>[Operation]</c> at all (every handler is on at least one transport) — drives the shared registry.</summary>
         public bool HasHandlers => RpcByModule.Count > 0 || UnmatchedRpc.Count > 0;
 
         private bool HasRpcSurface(Func<RpcMethodEmission.Model, bool> predicate) {
@@ -255,7 +255,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                 .ToEquatableArray())
             .WithTrackingName("BootstrapperModuleEndpoints");
 
-        // Current-compilation transport handlers ([HttpEndpoint]/[Handler]) and [ResourceFilter] specs. A
+        // Current-compilation transport handlers ([HttpEndpoint]/[Operation]) and [ResourceFilter] specs. A
         // single-project host (Program + modules in one csproj) has no manifest to consume them from — its own
         // manifest is emitted into this same compilation, and manifests are only read off references — so the
         // bootstrapper discovers them per node here and merges them with the referenced manifests. Shape
@@ -277,7 +277,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
 
         var currentRpcMethods = context.SyntaxProvider
             .ForAttributeWithMetadataName(
-                RpcMethodEmission.HandlerAttributeMetadataName,
+                RpcMethodEmission.OperationAttributeMetadataName,
                 static (node, _) => node is ClassDeclarationSyntax,
                 static (ctx, ct) => RpcMethodEmission.CreateModel(ctx, null, ct))
             .Where(static model => model is not null)
@@ -1373,13 +1373,13 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
             AppendHttpApiMapping(sb, entries, transport, contributorsByModule);
         }
 
-        // --- RegisterHandlers (generated [Handler] registration onto the neutral bus, gated) — only when handlers exist ---
+        // --- RegisterHandlers (generated [Operation] registration onto the neutral bus, gated) — only when handlers exist ---
         if (transport.HasHandlers) {
             sb.AppendLine(
-                "    /// <summary>Registers all [Handler] operations for all enabled modules onto the shared handler dispatcher (the named bus).</summary>");
+                "    /// <summary>Registers all [Operation] operations for all enabled modules onto the shared handler dispatcher (the named bus).</summary>");
             sb.AppendLine(
-                "    internal static global::Elarion.Abstractions.Dispatch.HandlerDispatcher RegisterHandlers(");
-            sb.AppendLine("        this global::Elarion.Abstractions.Dispatch.HandlerDispatcher dispatcher,");
+                "    internal static global::Elarion.Abstractions.Dispatch.OperationDispatcher RegisterHandlers(");
+            sb.AppendLine("        this global::Elarion.Abstractions.Dispatch.OperationDispatcher dispatcher,");
             sb.AppendLine("        global::Microsoft.Extensions.Configuration.IConfiguration configuration)");
             sb.AppendLine("    {");
             foreach (var entry in entries)
@@ -1477,7 +1477,7 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         return sb.ToString();
     }
 
-    private const string HandlerDispatcherFqn = "global::Elarion.Abstractions.Dispatch.HandlerDispatcher";
+    private const string OperationDispatcherFqn = "global::Elarion.Abstractions.Dispatch.OperationDispatcher";
 
     /// <summary>
     /// The rest of the composition entry (ADR-0152, ADR-0153): the kernel services of the host and every referenced
@@ -1498,9 +1498,9 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         sb.AppendLine($"        {ownServices}.Register(services);");
 
         // The one handler dispatcher every transport adapts, with the framework's session operation (ADR-0031).
-        var register = transport.HasHandlers ? $"RegisterHandlers(new {HandlerDispatcherFqn}(), configuration)" : $"new {HandlerDispatcherFqn}()";
+        var register = transport.HasHandlers ? $"RegisterHandlers(new {OperationDispatcherFqn}(), configuration)" : $"new {OperationDispatcherFqn}()";
         sb.AppendLine(
-            $"        global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<{HandlerDispatcherFqn}>(services, _ =>");
+            $"        global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<{OperationDispatcherFqn}>(services, _ =>");
         sb.AppendLine(
             $"            global::Elarion.Session.ElarionSessionServiceCollectionExtensions.MapElarionSession({register}).Freeze());");
         sb.AppendLine(
@@ -2003,10 +2003,10 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
         IReadOnlyList<RpcMethodEmission.Model> methods) {
         sb.AppendLine();
         sb.AppendLine(
-            $"    /// <summary>Registers the [Handler] operations in the '{moduleName}' module onto <paramref name=\"dispatcher\"/> (with each operation's transport flags).</summary>");
+            $"    /// <summary>Registers the [Operation] operations in the '{moduleName}' module onto <paramref name=\"dispatcher\"/> (with each operation's transport flags).</summary>");
         sb.AppendLine(
-            $"    public static global::Elarion.Abstractions.Dispatch.HandlerDispatcher {HandlersMethodName(moduleName)}(");
-        sb.AppendLine("        this global::Elarion.Abstractions.Dispatch.HandlerDispatcher dispatcher)");
+            $"    public static global::Elarion.Abstractions.Dispatch.OperationDispatcher {HandlersMethodName(moduleName)}(");
+        sb.AppendLine("        this global::Elarion.Abstractions.Dispatch.OperationDispatcher dispatcher)");
         sb.AppendLine("    {");
         foreach (var method in methods)
             RpcMethodEmission.AppendMapHandler(

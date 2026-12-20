@@ -81,7 +81,7 @@ public sealed partial class HandlerRegistrationGenerator {
         // The effective [HandlerTelemetry] resolution (handler over module over assembly, default Full): false
         // means the observability decorator is not generated at all for this handler (ADR-0066).
         bool EmitObservability,
-        // [Handler(Scope = …)] as the ServiceScope enum value (Scoped = 0, Singleton = 1, Transient = 2) —
+        // [HandlerScope(…)] as the ServiceScope enum value (Scoped = 0, Singleton = 1, Transient = 2) —
         // the registration lifetime the emit uses. Singleton is compile-time verified (ELSG011-013).
         int ScopeValue,
         EquatableArray<DiagnosticInfo> Diagnostics,
@@ -135,7 +135,7 @@ public sealed partial class HandlerRegistrationGenerator {
     );
 
     // Audit attachment (ADR-0045): Action is the compile-resolved wire name ("{module}.{operation}" — an
-    // explicit [Handler("…")] name verbatim, else inferred exactly like the RPC map so audit records and the
+    // explicit [Operation("…")] name verbatim, else inferred exactly like the RPC map so audit records and the
     // schema agree); Module is the owning module's name (null when unscoped).
     // RequiresTrail is false for [Auditable(RequiresTrail = false)]: its capability use is recorded as optional.
     internal sealed record AuditInfo(
@@ -433,7 +433,7 @@ public sealed partial class HandlerRegistrationGenerator {
     private static readonly DiagnosticDescriptor SingletonHandlerScopedDependencyDescriptor = new(
         "ELSG011",
         "Singleton handler dependency must be singleton",
-        "Handler '{0}' declares [Handler(Scope = ServiceScope.Singleton)], but constructor dependency '{1}' is "
+        "Handler '{0}' declares [HandlerScope(ServiceScope.Singleton)], but constructor dependency '{1}' is "
         + "registered {2}. A singleton handler is constructed once from the root provider, so a per-dispatch "
         + "dependency would be captured for the application lifetime; make the dependency singleton or keep "
         + "the handler scoped.",
@@ -444,7 +444,7 @@ public sealed partial class HandlerRegistrationGenerator {
     private static readonly DiagnosticDescriptor SingletonHandlerUnverifiableDependencyDescriptor = new(
         "ELSG012",
         "Singleton handler dependency lifetime cannot be verified",
-        "Handler '{0}' declares [Handler(Scope = ServiceScope.Singleton)], but constructor dependency '{1}' "
+        "Handler '{0}' declares [HandlerScope(ServiceScope.Singleton)], but constructor dependency '{1}' "
         + "cannot be verified as singleton at compile time. Annotate its implementation with "
         + "[Service(Scope = ServiceScope.Singleton)] in this assembly, or keep the handler scoped — a "
         + "captive scoped dependency must be impossible to ship, not a runtime surprise.",
@@ -455,7 +455,7 @@ public sealed partial class HandlerRegistrationGenerator {
     private static readonly DiagnosticDescriptor SingletonHandlerScopedPipelineDescriptor = new(
         "ELSG013",
         "Singleton handler cannot use a scope-dependent pipeline feature",
-        "Handler '{0}' declares [Handler(Scope = ServiceScope.Singleton)] but its pipeline attaches {1}, "
+        "Handler '{0}' declares [HandlerScope(ServiceScope.Singleton)] but its pipeline attaches {1}, "
         + "which resolves per-dispatch services when the chain is built; remove the feature or keep the "
         + "handler scoped",
         "Elarion.Generators",

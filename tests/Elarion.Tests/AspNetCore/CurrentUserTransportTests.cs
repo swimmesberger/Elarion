@@ -82,7 +82,7 @@ public sealed class CurrentUserTransportTests {
         context.Set<ClaimsPrincipal>(Authenticated("user-mcp"));
 
         var result = await RpcToolInvoker.InvokeAsync(
-            provider.GetRequiredService<HandlerDispatcher>(), HandlerTransports.Mcp, "whoami",
+            provider.GetRequiredService<OperationDispatcher>(), OperationTransports.Mcp, "whoami",
             JsonSerializer.SerializeToElement(new { }, SerializerOptions), provider, SerializerOptions, context,
             TestContext.Current.CancellationToken);
 
@@ -97,7 +97,7 @@ public sealed class CurrentUserTransportTests {
     };
 
     private static ServiceProvider BuildProvider() {
-        var dispatcher = new HandlerDispatcher()
+        var dispatcher = new OperationDispatcher()
             .Map<WhoAmIQuery, WhoAmIResponse>("whoami")
             .Freeze();
 
@@ -109,8 +109,8 @@ public sealed class CurrentUserTransportTests {
         return services.BuildServiceProvider();
     }
 
-    private static HandlerRoute Route(IServiceProvider provider) {
-        provider.GetRequiredService<HandlerDispatcher>().TryGetRoute("whoami", HandlerTransports.Rpc, out var route)
+    private static OperationRoute Route(IServiceProvider provider) {
+        provider.GetRequiredService<OperationDispatcher>().TryGetRoute("whoami", OperationTransports.Rpc, out var route)
             .Should().BeTrue();
         return route;
     }

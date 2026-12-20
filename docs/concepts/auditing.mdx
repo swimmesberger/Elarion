@@ -61,7 +61,7 @@ The minimum is one attribute — the record writes itself, no `IAuditScope`, not
 the operation's resource as its type:
 
 ```csharp
-[Handler("properties.update")]
+[Operation("properties.update")]
 [Auditable]                            // records the resource type "properties"
 public sealed class UpdatePropertyHandler(AppDbContext db)
     : IHandler<UpdatePropertyCommand, Result<PropertyResponse>> {
@@ -79,7 +79,7 @@ inject `IAuditScope`, call `SetResourceId` with the id, and mark the entity `[Au
 the `"properties"` the operation's permission (`properties.update`) starts with:
 
 ```csharp
-[Handler("properties.update")]   // requires the permission properties.update
+[Operation("properties.update")]   // requires the permission properties.update
 [Auditable]                      // the type is "properties"; SetResourceId below adds the id
 public sealed class UpdatePropertyHandler(AppDbContext db, IAuditScope audit)
     : IHandler<UpdatePropertyCommand, Result<PropertyResponse>> {
@@ -154,7 +154,7 @@ covers the data.
 data whose disclosure matters, and the rest do not.
 
 ```csharp
-[Handler("patients.get")]
+[Operation("patients.get")]
 [Auditable]
 public sealed class GetPatientHandler(AppDbContext db, IAuditScope audit)
     : IHandler<GetPatientQuery, Result<PatientResponse>> {

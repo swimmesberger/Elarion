@@ -45,7 +45,7 @@ An EF-free host registers only the database; nothing else changes for it.
 Wrap framework writes in your own unit of work and they are part of it:
 
 ```csharp
-[Handler("billing.archive"), NoTransaction]
+[Operation("billing.archive"), NoTransaction]
 public sealed class ArchiveInvoice(
     BillingDbContext db,
     IUnitOfWork unitOfWork,
@@ -81,7 +81,7 @@ handler body writes as if the boundary were free. Nothing is declared: the stage
 authorization and validation.
 
 ```csharp
-[Handler("billing.archive")]
+[Operation("billing.archive")]
 public sealed class ArchiveInvoice(
     BillingDbContext db,
     ISettingsManager settings,
@@ -293,7 +293,7 @@ hold a pooled connection and an open transaction for the whole call. Mark it `[N
 the transaction stage stays off:
 
 ```csharp
-[Handler("settings.smtp.test"), NoTransaction]
+[Operation("settings.smtp.test"), NoTransaction]
 public sealed class TestSmtp(ISmtpClient smtp) : IHandler<TestSmtp.Command, Result<Unit>> { … }
 ```
 
@@ -313,7 +313,7 @@ lost when the process stops; [Work that runs later](/docs/concepts/background-wo
 and when the work is a durable job or an event:
 
 ```csharp
-[Handler("invoices.finalise")]
+[Operation("invoices.finalise")]
 public sealed class FinaliseInvoice(AppDbContext db, InvoiceNumbers numbers, IAfterCommit afterCommit,
     InvoiceDocuments documents) : IHandler<FinaliseInvoice.Command, Result<InvoiceDocument>> {
     public async ValueTask<Result<InvoiceDocument>> HandleAsync(Command command, CancellationToken ct) {
@@ -437,7 +437,7 @@ seconds for a lock, and runs up to three times when the database aborts it. `[Tr
 one command:
 
 ```csharp
-[Handler("settlements.close")]
+[Operation("settlements.close")]
 [Transaction(IsolationLevel.Serializable, LockTimeout = "2s", Retries = 5)]
 public sealed class CloseSettlement(AppDbContext db) : IHandler<CloseSettlement.Command, Result<Unit>> { … }
 ```
@@ -477,7 +477,7 @@ before it inserts is wrong when two run at once, at `READ COMMITTED` and at `REP
 names what excludes it, and commands that name the same scope and carry the same key values run one after another:
 
 ```csharp
-[Handler("settlements.close")]
+[Operation("settlements.close")]
 [Transaction(LockTimeout = "2s")]
 [Exclusive("settlement", nameof(Command.SettlementId))]
 public sealed class CloseSettlement(ISqlSession sql) : IHandler<CloseSettlement.Command, Result<Unit>> { … }

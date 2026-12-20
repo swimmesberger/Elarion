@@ -129,9 +129,9 @@ public sealed class SessionHandlerTests {
         provider.GetService<IHandler<SessionRequest, Result<SessionResponse>>>()
             .Should().BeOfType<SessionHandler>();
 
-        var dispatcher = new HandlerDispatcher().MapElarionSession().Freeze();
-        dispatcher.TryGetRoute("elarion.session", HandlerTransports.Rpc, out _).Should().BeTrue();
-        dispatcher.TryGetRoute("elarion.session", HandlerTransports.Mcp, out _).Should().BeTrue();
+        var dispatcher = new OperationDispatcher().MapElarionSession().Freeze();
+        dispatcher.TryGetRoute("elarion.session", OperationTransports.Rpc, out _).Should().BeTrue();
+        dispatcher.TryGetRoute("elarion.session", OperationTransports.Mcp, out _).Should().BeTrue();
 
         using var scope = provider.CreateScope();
         var result = await dispatcher.DispatchAsync(

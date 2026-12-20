@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Elarion.Tests;
 
-public sealed class StreamHandlerInvokerTests {
+public sealed class StreamOperationInvokerTests {
     private sealed record Request;
 
     private sealed class Probe : IDisposable {
@@ -114,7 +114,7 @@ public sealed class StreamHandlerInvokerTests {
             .AddScoped<IStreamHandler<Request, int>, Handler>()
             .BuildServiceProvider();
 
-        var start = await StreamHandlerInvoker.InvokeAsync<Request, int>(provider, new Request(),
+        var start = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
             ct: TestContext.Current.CancellationToken);
         start.IsSuccess.Should().BeTrue();
         probe.Should().NotBeNull();
@@ -148,7 +148,7 @@ public sealed class StreamHandlerInvokerTests {
             .AddScoped<IStreamHandler<InferredRequest, int>, InferredHandler>()
             .BuildServiceProvider();
 
-        var start = await StreamHandlerInvoker.InvokeAsync(
+        var start = await StreamOperationInvoker.InvokeAsync(
             provider, new InferredRequest(), ct: TestContext.Current.CancellationToken);
 
         start.IsSuccess.Should().BeTrue();
@@ -166,7 +166,7 @@ public sealed class StreamHandlerInvokerTests {
             .AddScoped<IStreamHandler<Request, int>, Handler>()
             .BuildServiceProvider();
 
-        var start = await StreamHandlerInvoker.InvokeAsync<Request, int>(provider, new Request(),
+        var start = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
             ct: TestContext.Current.CancellationToken);
         await start.Value.DisposeAsync();
         await start.Value.DisposeAsync();
@@ -182,7 +182,7 @@ public sealed class StreamHandlerInvokerTests {
             .AddScoped<IStreamHandler<Request, int>, Handler>()
             .BuildServiceProvider();
 
-        var start = await StreamHandlerInvoker.InvokeAsync<Request, int>(provider, new Request(),
+        var start = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
             ct: TestContext.Current.CancellationToken);
         await Task.WhenAll(
             start.Value.DisposeAsync().AsTask(),
@@ -200,7 +200,7 @@ public sealed class StreamHandlerInvokerTests {
             .AddScoped<IStreamHandler<Request, int>, FaultingHandler>()
             .BuildServiceProvider();
 
-        var start = await StreamHandlerInvoker.InvokeAsync<Request, int>(provider, new Request(),
+        var start = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
             ct: TestContext.Current.CancellationToken);
         var enumerate = async () => {
             await foreach (var _ in start.Value) {
@@ -221,7 +221,7 @@ public sealed class StreamHandlerInvokerTests {
             .AddScoped<IStreamHandler<Request, int>>(sp => new CleanupHandler(sp.GetRequiredService<Probe>(), fault))
             .BuildServiceProvider();
 
-        var start = await StreamHandlerInvoker.InvokeAsync<Request, int>(provider, new Request(),
+        var start = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
             ct: TestContext.Current.CancellationToken);
         var enumerate = async () => {
             await foreach (var _ in start.Value) {
@@ -244,7 +244,7 @@ public sealed class StreamHandlerInvokerTests {
             .AddScoped<IStreamHandler<Request, int>, WaitingHandler>()
             .BuildServiceProvider();
         using var cancelled = new CancellationTokenSource();
-        var start = await StreamHandlerInvoker.InvokeAsync<Request, int>(provider, new Request(),
+        var start = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
             ct: TestContext.Current.CancellationToken);
 
         var enumerator = start.Value.GetAsyncEnumerator(cancelled.Token);
@@ -265,7 +265,7 @@ public sealed class StreamHandlerInvokerTests {
             .AddScoped<Probe>(_ => probe = new Probe())
             .AddScoped<IStreamHandler<Request, int>, BlockingHandler>()
             .BuildServiceProvider();
-        var start = await StreamHandlerInvoker.InvokeAsync<Request, int>(provider, new Request(),
+        var start = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
             ct: TestContext.Current.CancellationToken);
         var enumerator = start.Value.GetAsyncEnumerator(TestContext.Current.CancellationToken);
         var moving = enumerator.MoveNextAsync().AsTask();
@@ -288,7 +288,7 @@ public sealed class StreamHandlerInvokerTests {
             .AddScoped<Probe>()
             .AddScoped<IStreamHandler<Request, int>, Handler>()
             .BuildServiceProvider();
-        var start = await StreamHandlerInvoker.InvokeAsync<Request, int>(provider, new Request(),
+        var start = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
             ct: TestContext.Current.CancellationToken);
 
         await start.Value.DisposeAsync();
@@ -301,7 +301,7 @@ public sealed class StreamHandlerInvokerTests {
         var provider = new ThrowingScopeRootProvider();
 
         Func<Task> invoke = async () =>
-            _ = await StreamHandlerInvoker.InvokeAsync<Request, int>(provider, new Request(),
+            _ = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
                 ct: TestContext.Current.CancellationToken);
 
         await invoke.Should().ThrowAsync<InvalidOperationException>().WithMessage("scope cleanup");
@@ -312,7 +312,7 @@ public sealed class StreamHandlerInvokerTests {
     public async Task Invoker_ObservedFaultCancellationAndCleanupFailure_DisposeTheInnerEnumeratorExactlyOnce() {
         var faulting = new TrackingStream(_ => ValueTask.FromException<bool>(new InvalidOperationException("move")));
         using (var provider = CreateObservedProvider(faulting)) {
-            var started = await StreamHandlerInvoker.InvokeAsync<Request, int>(provider, new Request(),
+            var started = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
                 ct: TestContext.Current.CancellationToken);
             var enumerator = started.Value!.GetAsyncEnumerator(TestContext.Current.CancellationToken);
 
@@ -327,7 +327,7 @@ public sealed class StreamHandlerInvokerTests {
         var cancelling =
             new TrackingStream(_ => ValueTask.FromException<bool>(new OperationCanceledException("cancelled")));
         using (var provider = CreateObservedProvider(cancelling)) {
-            var started = await StreamHandlerInvoker.InvokeAsync<Request, int>(provider, new Request(),
+            var started = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
                 ct: TestContext.Current.CancellationToken);
             var enumerator = started.Value!.GetAsyncEnumerator(cancelled.Token);
 
@@ -340,7 +340,7 @@ public sealed class StreamHandlerInvokerTests {
         var cleanupFailure =
             new TrackingStream(_ => ValueTask.FromResult(false), new InvalidOperationException("cleanup"));
         using (var provider = CreateObservedProvider(cleanupFailure)) {
-            var started = await StreamHandlerInvoker.InvokeAsync<Request, int>(provider, new Request(),
+            var started = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
                 ct: TestContext.Current.CancellationToken);
             var enumerator = started.Value!.GetAsyncEnumerator(TestContext.Current.CancellationToken);
 

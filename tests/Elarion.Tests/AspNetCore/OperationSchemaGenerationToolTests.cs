@@ -734,17 +734,17 @@ public sealed class OperationSchemaGenerationToolTests {
 
                       var builder = WebApplication.CreateSlimBuilder(args);
                       builder.Services.ConfigureElarionJson(static o => o.EnableReflectionFallback = true);
-                      builder.Services.AddSingleton(new HandlerDispatcher()
+                      builder.Services.AddSingleton(new OperationDispatcher()
                           .MapDelegate<PingRequest, PingResponse>(
                               "sample.ping",
                               (request, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse(request.Message)),
-                              HandlerTransports.Rpc,
-                              client: new HandlerClientMetadata { Module = "Sample" })
+                              OperationTransports.Rpc,
+                              client: new OperationClientMetadata { Module = "Sample" })
                           .MapDelegate<PingRequest, PingResponse>(
                               "other.ping",
                               (request, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse(request.Message)),
-                              HandlerTransports.Rpc,
-                              client: new HandlerClientMetadata { Module = "Other" })
+                              OperationTransports.Rpc,
+                              client: new OperationClientMetadata { Module = "Other" })
                           .Freeze());
                       builder.Services.AddElarionOperations();
                       // Work that needs infrastructure belongs in a hosted service: the export starts none.
@@ -759,7 +759,7 @@ public sealed class OperationSchemaGenerationToolTests {
                       // What the generated mapping of an [HttpEndpoint] that is not an operation attaches (ADR-0219).
                       app.MapGroup("/files").MapGet("/{id:int}", () => "file").WithMetadata(new HttpEndpointContract {
                           Name = "sample.download", Verb = HttpVerb.Get, Route = "/{id:int}", RequestType = typeof(DownloadRequest),
-                          AnswersFile = true, Client = new HandlerClientMetadata { Module = "Sample" },
+                          AnswersFile = true, Client = new OperationClientMetadata { Module = "Sample" },
                           Members = [new HttpEndpointMember { Member = "Id", Source = HttpMemberSource.Route, Name = "id" }]
                       });
                       await app.RunAsync();

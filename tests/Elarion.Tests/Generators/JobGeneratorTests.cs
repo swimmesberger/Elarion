@@ -335,12 +335,12 @@ public sealed class JobGeneratorTests {
         handler.Should().Contain("new global::Elarion.Pipeline.ApplicationOnlyDecorator<global::Sample.App.Deploy, ")
             .And.NotContain("AuthorizationDecorator")
             .And.NotContain("operationPermission")
-            .And.NotContain("IHandlerGate");
+            .And.NotContain("IOperationGate");
     }
 
     [Theory]
-    [InlineData("[Job(\"x\"), Handler(\"stacks.deploy\")]", "ELAUTH017", "[Handler] offers it to callers")]
-    [InlineData("[Job(\"x\"), Handler(\"stacks.deploy\", Transports = HandlerTransports.Mcp)]", "ELAUTH017", "[Handler] offers it")]
+    [InlineData("[Job(\"x\"), Operation(\"stacks.deploy\")]", "ELAUTH017", "[Operation] offers it to callers")]
+    [InlineData("[Job(\"x\"), Operation(\"stacks.deploy\", Transports = OperationTransports.Mcp)]", "ELAUTH017", "[Operation] offers it")]
     [InlineData("[Job(\"x\"), HttpEndpoint(\"stacks\")]", "ELAUTH017", "[HttpEndpoint] offers it")]
     [InlineData("[Job(\"x\"), AllowAnonymous]", "ELAUTH018", "it is [AllowAnonymous]")]
     public void AJobOfferedToCallers_OrOpenedToEveryone_IsReported_AsApplicationOnly(

@@ -61,7 +61,7 @@ the code and the kind into the type, so a contract assembly declares errors like
 [DeclaredError("seats.taken", ErrorKind.Conflict, Message = "The seat is taken.")]
 public sealed partial record SeatTaken(int Row, int Number);
 
-[Handler("seats.book")]
+[Operation("seats.book")]
 public sealed class BookSeat(ISqlSession db) : IHandler<BookSeat.Command, Result<Booking, SeatTaken>> {
     public async ValueTask<Result<Booking, SeatTaken>> HandleAsync(Command command, CancellationToken ct) {
         if (await IsTakenAsync(command, ct)) return new SeatTaken(command.Row, command.Number);
@@ -188,7 +188,7 @@ client ([ADR-0101](https://github.com/swimmesberger/Elarion/blob/main/docs/decis
 ```csharp
 public enum DuplicateChoice { Import, Skip }
 
-[Handler]
+[Operation]
 [RequirePermission("banking", Verbs.Write)]
 [RequiresDecision(Codes.PossibleDuplicate, Options = typeof(DuplicateChoice), PerItem = true,
     DataType = typeof(PossibleDuplicates))]

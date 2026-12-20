@@ -8,7 +8,7 @@ namespace Billing.Application.Modules.Invoicing.Receipts;
 /// A receipt and what its scan read, nothing while the scan waits or runs. Requires the <c>receipts.get</c> permission
 /// (ADR-0141).
 /// </summary>
-[Handler("receipts.get")]
+[Operation("receipts.get")]
 public sealed class GetReceipt(ISqlSession db, ICurrentUser user)
     : IHandler<GetReceipt.Query, Result<GetReceipt.Response, ReceiptNotFound>> {
     public sealed record Query(Guid ReceiptId) : IQuery;

@@ -7,7 +7,7 @@ namespace LiveQuotes.Api.Modules.Market.Handlers;
 
 /// <summary>All configured symbols' current values — the initial page load. Each read is one mailbox
 /// hop; at a configuration-sized symbol list that is exactly as cheap as it sounds.</summary>
-[Handler("market.quotes")]
+[Operation("market.quotes")]
 [HttpEndpoint("quotes")]
 public sealed class ListQuotes(IActorSystem actors, MarketFeedOptions options)
     : IHandler<ListQuotes.Query, Result<ListQuotes.Response>> {

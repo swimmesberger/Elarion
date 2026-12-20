@@ -176,7 +176,7 @@ a different projection. None of the Billing handlers opt in so far; making one R
 
 ```csharp
 [HttpEndpoint("clients/{id}")]   // verb inferred from the IQuery marker → GET /clients/{id}
-[Handler("clients.get")]         // …and still an operation, and an MCP tool of a host that chooses Clients
+[Operation("clients.get")]         // …and still an operation, and an MCP tool of a host that chooses Clients
 public sealed class GetClient(ISqlSession db, ICurrentUser user)
     : IHandler<GetClient.Query, Result<GetClient.Response>> { /* … */ }
 ```

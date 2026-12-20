@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Elarion.Generators;
 
 /// <summary>
-/// Reports a constructor parameter of a DI-created class (a <c>[Service]</c>, <c>[Handler]</c> or handler class) whose
+/// Reports a constructor parameter of a DI-created class (a <c>[Service]</c>, <c>[Operation]</c> or handler class) whose
 /// type is a <c>[Service]</c> class that is registered only under its interfaces (<c>ELSG020</c>).
 /// </summary>
 /// <remarks>
@@ -17,7 +17,7 @@ namespace Elarion.Generators;
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ServiceSelfRegistrationAnalyzer : DiagnosticAnalyzer {
-    private const string HandlerAttributeMetadataName = "Elarion.Abstractions.HandlerAttribute";
+    private const string OperationAttributeMetadataName = "Elarion.Abstractions.OperationAttribute";
     private const string HandlerInterfaceMetadataName = "Elarion.Abstractions.IHandler`2";
 
     private static readonly DiagnosticDescriptor InjectedServiceNotRegisteredAsSelf = new(
@@ -45,7 +45,7 @@ public sealed class ServiceSelfRegistrationAnalyzer : DiagnosticAnalyzer {
             var serviceAttribute = start.Compilation.GetTypeByMetadataName(ServiceContractResolver.ServiceAttributeMetadataName);
             if (serviceAttribute is null) return;
 
-            var handlerAttribute = start.Compilation.GetTypeByMetadataName(HandlerAttributeMetadataName);
+            var handlerAttribute = start.Compilation.GetTypeByMetadataName(OperationAttributeMetadataName);
             var handlerInterface = start.Compilation.GetTypeByMetadataName(HandlerInterfaceMetadataName);
             start.RegisterSymbolAction(
                 symbolContext => Analyze(symbolContext, serviceAttribute, handlerAttribute, handlerInterface),

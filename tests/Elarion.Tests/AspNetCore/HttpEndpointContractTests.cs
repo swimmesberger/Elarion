@@ -94,7 +94,7 @@ public sealed class HttpEndpointContractTests {
             // Both an operation and an endpoint: the client has it already, as banking.getBalance.
             [AllowAnonymous]
             [HttpEndpoint("balance")]
-            [Handler]
+            [Operation]
             public sealed class GetBalance : IHandler<GetBalance.Query, Result<GetBalance.Response>> {
                 public sealed record Query : IQuery;
                 public sealed record Response(decimal Amount);
@@ -172,7 +172,7 @@ public sealed class HttpEndpointContractTests {
         await using var app = Build();
         await app.StartAsync(Ct);
 
-        app.Services.GetRequiredService<HandlerDispatcher>().AllRoutes.Select(static route => route.Name)
+        app.Services.GetRequiredService<OperationDispatcher>().AllRoutes.Select(static route => route.Name)
             .Should().NotContain("banking.exportStatements").And.Contain("banking.getBalance");
         var schema = Export(app);
         schema["methods"]!.AsObject().Should().NotContainKey("banking.exportStatements");
@@ -210,8 +210,8 @@ public sealed class HttpEndpointContractTests {
 
     [Fact]
     public void Spec0065_FR006_WithoutEndpoints_TheSchemaHasNoBlock() {
-        var dispatcher = new HandlerDispatcher()
-            .MapDelegate<string, string>("text.echo", static (text, _, _) => ValueTask.FromResult<Result<string>>(text), HandlerTransports.Rpc)
+        var dispatcher = new OperationDispatcher()
+            .MapDelegate<string, string>("text.echo", static (text, _, _) => ValueTask.FromResult<Result<string>>(text), OperationTransports.Rpc)
             .Freeze();
 
         var without = OperationSchemaExporter.Generate(dispatcher);
@@ -222,7 +222,7 @@ public sealed class HttpEndpointContractTests {
 
     [Fact]
     public void Spec0065_FR007_TwoHandlersWithOneName_AreRefused_AndOneMappedTwice_KeepsItsFirstRoute() {
-        var dispatcher = new HandlerDispatcher().Freeze();
+        var dispatcher = new OperationDispatcher().Freeze();
         var first = new HttpEndpointContract {
             Name = "banking.export", Verb = HttpVerb.Get, Route = "/a", RequestType = typeof(FirstRequest), AnswersFile = true
         };

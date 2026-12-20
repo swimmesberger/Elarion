@@ -192,7 +192,7 @@ public sealed class AppModuleDiscoveryGeneratorTests {
         var bootstrapper = GeneratedSource(HostSource, "ElarionBootstrapper.g.cs");
 
         var services = bootstrapper.IndexOf("global::Sample.ElarionAssemblyServices.Register(services);", StringComparison.Ordinal);
-        var dispatcher = bootstrapper.IndexOf("AddSingleton<global::Elarion.Abstractions.Dispatch.HandlerDispatcher>(services, _ =>", StringComparison.Ordinal);
+        var dispatcher = bootstrapper.IndexOf("AddSingleton<global::Elarion.Abstractions.Dispatch.OperationDispatcher>(services, _ =>", StringComparison.Ordinal);
         var defaults = bootstrapper.IndexOf("global::Elarion.Validation.ValidationPackageDefaults.Register(elarion);", StringComparison.Ordinal);
         services.Should().BePositive();
         dispatcher.Should().BeGreaterThan(services);

@@ -64,7 +64,7 @@ public sealed class SendInvoiceEmail(ISqlSession db, IInvoiceEmailSender email)
 }
 ```
 
-The handler needs neither `[Handler]` nor a route to be a job, and may have neither: a job's handler is
+The handler needs neither `[Operation]` nor a route to be a job, and may have neither: a job's handler is
 [application-only](/docs/concepts/authorization#handlers-only-the-application-sends), so it has no permission and a
 call from outside the application is refused (offering it on a transport is `ELAUTH017`). A user who should start the
 work gets an operation that enqueues the job. The command is stored as JSON until the job is deleted, so keep it small and name what to work on, not the data

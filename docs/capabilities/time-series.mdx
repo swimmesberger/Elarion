@@ -68,7 +68,7 @@ handling makes ingestion both fast (binary `COPY`) and naturally idempotent (a r
 primary key and inserts nothing):
 
 ```csharp
-[Handler("telemetry.ingest")]
+[Operation("telemetry.ingest")]
 public sealed class IngestSamples(AppDbContext db, IIntegrationEventBus events)
     : IHandler<IngestSamples.Command> {
 

@@ -382,10 +382,10 @@ public sealed class CompositionEntryTests {
                 // What a module with an operation on the wire records, and the bus its generated registration builds.
                 Use(e, ElarionCapability.Rpc, "Ping");
                 e.Services.ConfigureElarionJson(static o => o.EnableReflectionFallback = true);
-                e.Services.AddSingleton(new HandlerDispatcher()
+                e.Services.AddSingleton(new OperationDispatcher()
                     .MapDelegate<PingCommand, PingResponse>("orders.ping",
                         static (_, _, _) => ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("pong"))),
-                        HandlerTransports.Rpc)
+                        OperationTransports.Rpc)
                     .Freeze());
             }
 

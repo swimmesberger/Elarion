@@ -11,7 +11,7 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 /// name generated sortable columns (<c>DeviceRow.SortBy</c>), so a key can only ever reach a column of the record, and
 /// the client's text never reaches the statement.
 /// </summary>
-[Handler("telemetry.devices")]
+[Operation("telemetry.devices")]
 [HttpEndpoint("devices")]
 [ProducesError(PagingErrorCodes.SortKeyUnknown, ErrorKind.Validation)]
 public sealed class ListDevices(ISqlSession db) : IHandler<ListDevices.Query, Result<OffsetPage<DeviceRow>>> {

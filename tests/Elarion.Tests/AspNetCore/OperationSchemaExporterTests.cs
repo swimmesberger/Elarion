@@ -468,7 +468,7 @@ public sealed class OperationSchemaExporterTests {
         static ValueTask<Result<PingResponse>> Ok<TRequest>(TRequest _, IServiceProvider __, CancellationToken ___) =>
             ValueTask.FromResult<Result<PingResponse>>(new PingResponse("ok"));
         var dispatcher = new JsonRpcDispatcher(options)
-            .MapDelegate<ImportCommand, PingResponse>("ledger.import", Ok, client: new HandlerClientMetadata {
+            .MapDelegate<ImportCommand, PingResponse>("ledger.import", Ok, client: new OperationClientMetadata {
                 RequiresAuthentication = true,
                 Permissions = ["ledger.write", "ledger.import"],
                 Roles = ["Clerk"],
@@ -476,7 +476,7 @@ public sealed class OperationSchemaExporterTests {
                 Tags = new Dictionary<string, string> { ["viewAs"] = "refused", ["timeout"] = "180s" }
             })
             .MapDelegate<StatusQuery, PingResponse>("ledger.status", Ok,
-                client: new HandlerClientMetadata { AllowAnonymous = true })
+                client: new OperationClientMetadata { AllowAnonymous = true })
             .MapDelegate<PingRequest, PingResponse>("ledger.ping", Ok)
             .Freeze();
 
@@ -512,7 +512,7 @@ public sealed class OperationSchemaExporterTests {
         static ValueTask<Result<PingResponse>> Ok<TRequest>(TRequest _, IServiceProvider __, CancellationToken ___) =>
             ValueTask.FromResult<Result<PingResponse>>(new PingResponse("ok"));
         var dispatcher = new JsonRpcDispatcher(options)
-            .MapDelegate<FieldsQuery, PingResponse>("customFields.list", Ok, client: new HandlerClientMetadata {
+            .MapDelegate<FieldsQuery, PingResponse>("customFields.list", Ok, client: new OperationClientMetadata {
                 RequiresAuthentication = true,
                 MemberPermissions = [
                     new ClientMemberPermission {
@@ -553,7 +553,7 @@ public sealed class OperationSchemaExporterTests {
         static ValueTask<Result<PingResponse>> Ok<TRequest>(TRequest _, IServiceProvider __, CancellationToken ___) =>
             ValueTask.FromResult<Result<PingResponse>>(new PingResponse("ok"));
         var dispatcher = new JsonRpcDispatcher(options)
-            .MapDelegate<FieldsQuery, PingResponse>("customFields.list", Ok, client: new HandlerClientMetadata {
+            .MapDelegate<FieldsQuery, PingResponse>("customFields.list", Ok, client: new OperationClientMetadata {
                 RequiresAuthentication = true,
                 MemberPermissions = [
                     new ClientMemberPermission {
@@ -760,11 +760,11 @@ public sealed class OperationSchemaExporterTests {
             .MapDelegate<PingRequest, PingResponse>(
                 "invoicing.ping",
                 (request, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse(request.Message)),
-                client: new HandlerClientMetadata { Module = "Invoicing" })
+                client: new OperationClientMetadata { Module = "Invoicing" })
             .MapDelegate<PingRequest, PingResponse>(
                 "billing.ping",
                 (request, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse(request.Message)),
-                client: new HandlerClientMetadata { Module = "Billing" })
+                client: new OperationClientMetadata { Module = "Billing" })
             .Freeze();
         var topics = new ClientEventTopicManifest {
             Topics = [

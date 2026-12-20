@@ -42,12 +42,12 @@ const client = await rpc.clients.get({ id })
 
 ```csharp
 // Backend: the handler the call above resolves to
-[Handler("clients.get")]
+[Operation("clients.get")]
 public sealed class GetClient(AppDbContext db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> { /* ... */ }
 ```
 
-Add a handler, mark it `[Handler]`, regenerate the client, and call it as a typed method. There is no route to design,
+Add a handler, mark it `[Operation]`, regenerate the client, and call it as a typed method. There is no route to design,
 no DTO to duplicate on the client, and no transport plumbing to write.
 
 ### Where it fits, and where it doesn't
@@ -63,21 +63,21 @@ HTTP caching. Modules can expose `[HttpEndpoint]` routes and ordinary
 ## One bus, thin adapters
 
 The operation wire is not a dispatcher of its own. The transport-neutral core is one **named request/reply bus**,
-`HandlerDispatcher` (in `Elarion.Abstractions`, namespace `Elarion.Abstractions.Dispatch`), which maps an operation
+`OperationDispatcher` (in `Elarion.Abstractions`, namespace `Elarion.Abstractions.Dispatch`), which maps an operation
 name to a handler and invokes it through the full decorator pipeline. It owns no serialization or wire format.
 
-The operation wire is an adapter over that bus: it serves the operations flagged `HandlerTransports.Rpc`, one endpoint
+The operation wire is an adapter over that bus: it serves the operations flagged `OperationTransports.Rpc`, one endpoint
 each. MCP is a second adapter over the *same* bus. The generator builds one registry of handlers (`RegisterHandlers`)
 and every adapter resolves it, so a handler is *defined once, its surfaces chosen by the `Transports` flag*, never
 registered separately per transport.
 
 ## The end-to-end pipeline
 
-1. Application handlers declare `[Handler("module.action")]` (the operation name is optional, see
+1. Application handlers declare `[Operation("module.action")]` (the operation name is optional, see
    [name inference](#the-operation-name-is-optional)).
 2. `AppModuleDiscoveryGenerator` emits, in the host's bootstrapper, the gated handler registration map
    (`RegisterHandlers`).
-3. `builder.AddElarion(…)` builds the one `HandlerDispatcher` from that map and, with `Elarion.AspNetCore` referenced
+3. `builder.AddElarion(…)` builds the one `OperationDispatcher` from that map and, with `Elarion.AspNetCore` referenced
    and a composed module that has an operation on the wire, registers the operation wire. It reads the canonical
    [`IElarionJsonSerialization`](/docs/capabilities/serialization) options, the serializer the whole app uses.
 4. `app.MapElarion()` maps the operations at `/rpc`, or `app.MapElarionOperations(prefix)` maps them where the host
@@ -91,7 +91,7 @@ registered separately per transport.
 
 Each stage has a single owner:
 
-- `Elarion.Abstractions` owns the transport-neutral `HandlerDispatcher` bus.
+- `Elarion.Abstractions` owns the transport-neutral `OperationDispatcher` bus.
 - `Elarion.AspNetCore` owns the operation wire and ASP.NET Core transport behavior.
 - `Elarion.Schema` owns the schema export (`OperationSchemaExporter`).
 - `Elarion.JsonRpc` owns MCP's JSON-RPC format (see [What remains of JSON-RPC](#what-remains-of-json-rpc)); the
@@ -102,10 +102,10 @@ Each stage has a single owner:
 
 ## Marking a handler
 
-Add `[Handler]` to a handler that follows the conventional shape:
+Add `[Operation]` to a handler that follows the conventional shape:
 
 ```csharp
-[Handler("clients.create")]
+[Operation("clients.create")]
 public sealed class CreateClient
     : IHandler<CreateClient.Command, Result<CreateClient.Response>> {
     public sealed record Command(string Name);
@@ -123,12 +123,12 @@ types may be nested or top-level, and their names carry no semantic weight.
 
 ### The operation name is optional
 
-The operation name is **optional**: `[Handler]` alone is valid. When omitted, the name is inferred by convention as
+The operation name is **optional**: `[Operation]` alone is valid. When omitted, the name is inferred by convention as
 `{module}.{operation}`, where `operation` is the handler type name with a trailing `Handler`/`Command`/`Query`/`Request`
 suffix removed, then camelCased. So in a `Clients` module, `CreateClient` becomes `clients.createClient`:
 
 ```csharp
-[Handler]   // inferred: clients.createClient
+[Operation]   // inferred: clients.createClient
 public sealed class CreateClient
     : IHandler<CreateClient.Command, Result<CreateClient.Response>> { /* ... */ }
 ```
@@ -139,13 +139,13 @@ the build error [`ELMOD019`](/docs/reference/diagnostics#elmod--module-boundarie
 `ELRPC003`
 ([ADR-0162](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0162-an-operation-belongs-to-one-module.md)).
 
-The generated map registers each operation on the shared `HandlerDispatcher` registry with its transport flags:
+The generated map registers each operation on the shared `OperationDispatcher` registry with its transport flags:
 
 ```csharp
-registry.Map<CreateClient.Command, CreateClient.Response>("clients.create", HandlerTransports.Rpc);
+registry.Map<CreateClient.Command, CreateClient.Response>("clients.create", OperationTransports.Rpc);
 ```
 
-In hand-written or test code you map directly onto a `HandlerDispatcher` with the convenience overloads:
+In hand-written or test code you map directly onto an `OperationDispatcher` with the convenience overloads:
 `dispatcher.Map<TRequest, TResponse>("name")` resolves the handler from DI, and
 `dispatcher.MapDelegate<TRequest, TResponse>("name", fn)` maps an inline delegate:
 

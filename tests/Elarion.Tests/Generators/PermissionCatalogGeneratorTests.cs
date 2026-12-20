@@ -224,7 +224,7 @@ public sealed class PermissionCatalogGeneratorTests {
                                                public sealed partial record CreditRefused;
 
                                                // A result with declared errors (ADR-0170) can refuse a call like Result<T>.
-                                               [Handler("invoices.create")]
+                                               [Operation("invoices.create")]
                                                public sealed class CreateInvoice : IHandler<CreateInvoiceCommand, Result<int, CreditRefused>> {
                                                    public ValueTask<Result<int, CreditRefused>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) => default;
                                                }

@@ -1,7 +1,7 @@
 namespace Elarion;
 
 /// <summary>
-/// How a <see cref="ConnectionHandlerInvoker"/> scopes its dispatches.
+/// How a <see cref="ConnectionOperationInvoker"/> scopes its dispatches.
 /// </summary>
 public enum ConnectionDispatchScopeMode {
     /// <summary>
@@ -25,11 +25,11 @@ public enum ConnectionDispatchScopeMode {
 }
 
 /// <summary>
-/// Construction options for <see cref="ConnectionHandlerInvoker"/>, chosen per connection — a gateway can run
+/// Construction options for <see cref="ConnectionOperationInvoker"/>, chosen per connection — a gateway can run
 /// a chatty game-style connection with <see cref="ConnectionDispatchScopeMode.PerConnection"/> while every
 /// other connection keeps the default per-message semantics.
 /// </summary>
-public sealed record ConnectionHandlerInvokerOptions {
+public sealed record ConnectionOperationInvokerOptions {
     /// <summary>How dispatches are scoped. Default <see cref="ConnectionDispatchScopeMode.PerMessage"/>.</summary>
     public ConnectionDispatchScopeMode ScopeMode { get; init; } = ConnectionDispatchScopeMode.PerMessage;
 }

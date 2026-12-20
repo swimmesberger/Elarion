@@ -20,7 +20,7 @@ namespace Elarion;
 /// e.g. <c>new DispatchScopeContext().Set&lt;ClaimsPrincipal&gt;(principal)</c> makes <c>ICurrentUser</c>
 /// resolve inside the handler.
 /// </remarks>
-public static class HandlerInvoker {
+public static class OperationInvoker {
     /// <summary>
     /// Invokes the handler for <paramref name="request"/> in a fresh seeded scope created from
     /// <paramref name="rootProvider"/> and returns its <see cref="Result{T}"/>.
@@ -52,7 +52,7 @@ public static class HandlerInvoker {
     /// <summary>
     /// Fully inferred invoke for requests implementing the self-typed marker
     /// <see cref="IRequest{TSelf, TResponse}"/>: both generic arguments are inferred from
-    /// <paramref name="request"/> — <c>await HandlerInvoker.InvokeAsync(provider, new GetClient.Query(id), context, ct)</c>.
+    /// <paramref name="request"/> — <c>await OperationInvoker.InvokeAsync(provider, new GetClient.Query(id), context, ct)</c>.
     /// Dispatches through the same typed resolution as
     /// <see cref="InvokeAsync{TRequest, TResponse}(IServiceProvider, TRequest, DispatchScopeContext?, CancellationToken)"/>.
     /// </summary>

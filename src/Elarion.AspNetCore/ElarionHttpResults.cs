@@ -215,7 +215,7 @@ public static class ElarionHttpResults {
     /// rather than <see cref="RouteHandlerBuilder"/> (ADR-0071).
     /// </remarks>
     /// <param name="builder">The endpoint.</param>
-    /// <param name="errors">The handler's declared errors (<see cref="HandlerRoute.Errors"/>).</param>
+    /// <param name="errors">The handler's declared errors (<see cref="OperationRoute.Errors"/>).</param>
     public static TBuilder ProducesElarionErrors<TBuilder>(this TBuilder builder, IReadOnlyList<ErrorContract> errors)
         where TBuilder : IEndpointConventionBuilder {
         ArgumentNullException.ThrowIfNull(errors);
@@ -267,7 +267,7 @@ public static class ElarionHttpResults {
         public async Task ExecuteAsync(HttpContext context) {
             var dispatch = new DispatchScopeContext();
             dispatch.Set<ClaimsPrincipal>(context.User);
-            var started = await StreamHandlerInvoker.InvokeAsync<TRequest, TItem>(
+            var started = await StreamOperationInvoker.InvokeAsync<TRequest, TItem>(
                 context.RequestServices, request, dispatch, context.RequestAborted).ConfigureAwait(false);
             if (!started.IsSuccess) {
                 await ToProblem(started.Error).ExecuteAsync(context).ConfigureAwait(false);

@@ -21,13 +21,13 @@ deliberately owns protobuf mapping while `Elarion.Grpc` preserves the same dispa
     An OpenAPI document for the operations and the `[HttpEndpoint]` routes.
   </Card>
   <Card title="Operation wire" href="/docs/capabilities/transports/operations">
-    Each `[Handler]` operation at its own URL, with a build-time schema and a typed TypeScript client.
+    Each `[Operation]` operation at its own URL, with a build-time schema and a typed TypeScript client.
   </Card>
   <Card title="gRPC" href="/docs/capabilities/transports/grpc">
     Explicit unary and request-driven server-streaming protobuf mappings over the standard ASP.NET Core grpc-dotnet host.
   </Card>
   <Card title="MCP" href="/docs/capabilities/transports/mcp">
-    The same `[Handler]` operations exposed to AI agents as Model Context Protocol tools.
+    The same `[Operation]` operations exposed to AI agents as Model Context Protocol tools.
   </Card>
 </Cards>
 
@@ -42,14 +42,14 @@ gRPC adds explicit generated protobuf-to-application mapping in the service over
 [gRPC](/docs/capabilities/transports/grpc).
 
 The operation wire and MCP share a single identity, the operation name. A handler opts into them with one
-`[Handler("module.action")]` attribute (the operation name is optional — `[Handler]` alone is valid and the name is
-inferred by convention), and the `Transports` flag (`HandlerTransports.Rpc`, `HandlerTransports.Mcp`,
-`HandlerTransports.Connection`, or `HandlerTransports.All`, the default) selects which name-routed
+`[Operation("module.action")]` attribute (the operation name is optional — `[Operation]` alone is valid and the name is
+inferred by convention), and the `Transports` flag (`OperationTransports.Rpc`, `OperationTransports.Mcp`,
+`OperationTransports.Connection`, or `OperationTransports.All`, the default) selects which name-routed
 surfaces expose it. HTTP endpoints are a separate opt-in via
 `[HttpEndpoint]` because they need route, verb, and parameter binding that do not fit a flags enum.
 
 Under the hood, the operation wire and MCP are not two parallel stacks. There is one transport-neutral
-**named request/reply bus** — `HandlerDispatcher` — that maps an operation name to a handler and invokes
+**named request/reply bus** — `OperationDispatcher` — that maps an operation name to a handler and invokes
 it through the full decorator pipeline. The operation wire and MCP are thin **adapters** over that one bus: each
 serves only the operations flagged for its surface. The generator builds one registry; both adapters
 resolve it. So a handler is *define once, choose surfaces via the `Transports` flag*.

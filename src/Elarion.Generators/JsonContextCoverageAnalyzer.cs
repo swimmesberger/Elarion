@@ -13,7 +13,7 @@ namespace Elarion.Generators;
 /// <remarks>
 /// <para>
 /// The roots are those of <see cref="JsonMetadataPlanner"/>: the request and response of a handler on a transport (a
-/// <c>[Handler]</c> without <c>Transports = 0</c>), the request and item of a stream handler, an integration or client
+/// <c>[Operation]</c> without <c>Transports = 0</c>), the request and item of a stream handler, an integration or client
 /// event, an actor's state, a <c>[SqlJson]</c> property, and a job's saved state at its <c>IJobContext.SaveAsync&lt;T&gt;</c>
 /// or <c>LoadAsync&lt;T&gt;</c> call, of a module of this assembly (by namespace, or the whole assembly for a
 /// <c>[assembly: ModulePart]</c>). A root is checked when it, or a type argument or array element of
@@ -62,7 +62,7 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
     /// a module part.</summary>
     public const string ModuleTypeProperty = "ModuleType";
 
-    private const string HandlerAttributeMetadataName = "Elarion.Abstractions.HandlerAttribute";
+    private const string OperationAttributeMetadataName = "Elarion.Abstractions.OperationAttribute";
 
     private const string JsonDerivedTypeMetadataName =
         "System.Text.Json.Serialization.JsonDerivedTypeAttribute";
@@ -92,7 +92,7 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
             var jsonContext = compilation.GetTypeByMetadataName(JsonContextDiscovery.JsonSerializerContext);
             var jsonSerializable = compilation.GetTypeByMetadataName(JsonContextDiscovery.JsonSerializableAttribute);
             if (jsonContext is null || jsonSerializable is null
-                || compilation.GetTypeByMetadataName(HandlerAttributeMetadataName) is null)
+                || compilation.GetTypeByMetadataName(OperationAttributeMetadataName) is null)
                 return;
 
             var known = new KnownTypes(

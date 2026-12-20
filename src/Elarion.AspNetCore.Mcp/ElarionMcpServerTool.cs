@@ -13,7 +13,7 @@ namespace Elarion.AspNetCore.Mcp;
 
 /// <summary>
 /// An <see cref="McpServerTool"/> that proxies a single registered operation through the shared
-/// <see cref="HandlerDispatcher"/> (filtered to <see cref="HandlerTransports.Mcp"/>) via <see cref="RpcToolInvoker"/>.
+/// <see cref="OperationDispatcher"/> (filtered to <see cref="OperationTransports.Mcp"/>) via <see cref="RpcToolInvoker"/>.
 /// </summary>
 /// <remarks>
 /// The dispatcher is resolved from DI at invocation time so the configured singleton (with logging) is used.
@@ -63,7 +63,7 @@ internal sealed class ElarionMcpServerTool : McpServerTool {
         if (request.User is { } user) context.Set<ClaimsPrincipal>(user);
 
         var result = await RpcToolInvoker.InvokeAsync(
-            dispatcher, HandlerTransports.Mcp, _methodName, argumentsDocument?.RootElement, services, jsonOptions,
+            dispatcher, OperationTransports.Mcp, _methodName, argumentsDocument?.RootElement, services, jsonOptions,
             context, cancellationToken);
 
         return ToCallToolResult(result, jsonOptions);

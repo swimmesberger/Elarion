@@ -93,7 +93,7 @@
  ELRPC002   | Elarion.Operations                 | Warning  | RPC handler has no resolvable request/response shape
  ELRPC003   | Elarion.Operations                 | Warning  | Duplicate operation name across the handler bus
  ELRPC004   | Elarion.Operations                 | Error    | Response member is omitted from the wire contract
- ELRPC005   | Elarion.Operations                 | Error    | A streamed file cannot be carried by a [Handler] transport
+ ELRPC005   | Elarion.Operations                 | Error    | A streamed file cannot be carried by an [Operation] transport
  ELRPC006   | Elarion.Operations                 | Error    | Invalid request preset
  ELRPC007   | Elarion.Operations                 | Error    | Duplicate request preset name
  ELRPC008   | Elarion.Operations                 | Error    | Request preset of a handler that is not on the operation wire

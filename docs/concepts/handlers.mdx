@@ -44,7 +44,7 @@ use case: input (`Query`), work (the EF Core query), output (`Result<Response>`)
 using Elarion.Abstractions;
 using Microsoft.EntityFrameworkCore;
 
-[Handler("clients.get")]
+[Operation("clients.get")]
 public sealed class GetClient(AppDbContext db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
     public sealed record Query(Guid Id);
@@ -92,8 +92,8 @@ The generators discover and wire handlers from their shape and location:
   nesting them (as `Command`/`Query`/`Response`) is an organizational convention, **not** a
   requirement. See [Operation wire](/docs/capabilities/transports/operations).
 
-A handler exposes itself over the dispatcher transports with `[Handler]`. The operation name is
-**optional**: with `[Handler("clients.get")]` you name it explicitly; with a bare `[Handler]` the name
+A handler exposes itself over the dispatcher transports with `[Operation]`. The operation name is
+**optional**: with `[Operation("clients.get")]` you name it explicitly; with a bare `[Operation]` the name
 is inferred by convention as `{module}.{operation}`, where `operation` is the handler type name with a
 trailing `Handler`/`Command`/`Query`/`Request` suffix removed and the rest camelCased — so a
 `CreateClient` handler in the `Clients` module becomes `clients.createClient`. Prefer an explicit name
@@ -108,7 +108,8 @@ module's `Add{Module}Handlers()` method. You never register a handler by hand.
 A handler is registered **scoped** by default — one instance per dispatch scope, the classical
 unit-of-work-per-message shape. Two opt-in declarations tune the hot path (ADR-0066):
 
-- `[Handler(Scope = ServiceScope.Singleton)]` — the same vocabulary as `[Service(Scope = …)]` — removes
+- `[HandlerScope(ServiceScope.Singleton)]` — the same vocabulary as `[Service(Scope = …)]`, on any handler
+  whether or not it is an `[Operation]` — removes
   scope participation from dispatch entirely: the chain is built once from the root provider. It is
   compile-time verified: every constructor dependency must be provably singleton (`ELSG011`/`ELSG012` —
   the framework knows its own service lifetimes and reads `[Service(Scope = …)]` declarations in the
@@ -137,7 +138,7 @@ for the full choice between this contract, client events, actor-owned `StreamHub
 Generated stream registration is module-gated like unary handlers, but has an independent pipeline. An
 [application decorator](/docs/concepts/decorator-pipelines) implementing `IStreamHandler<,>` wraps the streams in its
 scope, in its slot; one implementing `IHandler<,>` never does. Authorization, feature gates, validation, observability, and context enrichment apply; caching, idempotency,
-transactions, audit, and unary resilience do not. Use `StreamHandlerInvoker.InvokeAsync` in a typed custom
+transactions, audit, and unary resilience do not. Use `StreamOperationInvoker.InvokeAsync` in a typed custom
 transport: its accepted invocation owns the DI scope until enumeration completes, faults, cancels, or is disposed.
 For SSE, bind the request in a direct minimal-API `MapGet` lambda and return
 `ElarionHttpResults.ToStreamResult<TRequest, TItem>(request)`. Keeping `MapGet` in the host compilation
@@ -183,7 +184,7 @@ public sealed record Query(Guid Id) : IQuery<Query, Response>;           // hand
 ```
 
 Requests carrying the self-typed form get **fully inferred dispatch** at every typed entry point —
-`IHandlerSender.SendAsync`, `HandlerInvoker`, `StreamHandlerInvoker`, and `ConnectionHandlerInvoker`
+`IHandlerSender.SendAsync`, `OperationInvoker`, `StreamOperationInvoker`, and `ConnectionOperationInvoker`
 all accept the request alone and infer both generic arguments:
 
 ```csharp
@@ -256,7 +257,7 @@ boundary, and still run the full decorator pipeline. Typed paths, in rough order
   handlers without naming each `IHandler<,>`. Register it with `AddElarionHandlerSender()`. This is the
   in-process, in-transaction request/reply primitive (the typed replacement for the removed
   `IDomainEventBus.RequestAsync`).
-- **`HandlerInvoker.InvokeAsync<TRequest, TResponse>(provider, request, …)`** when you only hold the root
+- **`OperationInvoker.InvokeAsync<TRequest, TResponse>(provider, request, …)`** when you only hold the root
   `IServiceProvider` — a custom transport, a gRPC/CLI adapter, a background job. It creates a seeded
   per-call scope, resolves the decorated handler, invokes it, and disposes the scope.
 - **`[GenerateModuleApi]`** for calling *another module* — a generated, typed facade over that module's
@@ -269,7 +270,7 @@ Prefer these everywhere in application code. The whole point is that a rename or
 
 ### The named bus is for transports, not application code
 
-`HandlerDispatcher` — the [named request/reply bus](/docs/capabilities/transports) — maps an operation
+`OperationDispatcher` — the [named request/reply bus](/docs/capabilities/transports) — maps an operation
 **name** (a string) to a handler. It exists so that **name-keyed transports** (the operation wire, whose URL
 ends in the operation name, and MCP, whose call carries a tool name) can reach a handler without referencing its type. HTTP does *not* use it:
 a `[HttpEndpoint]` route resolves its handler typed-directly (`IHandler<…>` from the request services), because the

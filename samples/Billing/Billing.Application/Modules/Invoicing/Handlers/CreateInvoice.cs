@@ -25,7 +25,7 @@ namespace Billing.Application.Modules.Invoicing.Handlers;
 /// invoice creations one after another (ADR-0156), so two at once cannot read the same count and the second never
 /// fails on the unique number; a creation that waits longer than the lock timeout answers <c>concurrency.locked</c>.
 /// The owner is not a member of the request, so the scope is one constant key.</summary>
-[Handler("invoices.create")]
+[Operation("invoices.create")]
 [Exclusive("invoices.numbering")]
 [Auditable] // framework audit trail (ADR-0045): one compliance record per invocation, naming the invoices resource
 [Description("Creates a draft invoice and sends it to the client in the background.")]

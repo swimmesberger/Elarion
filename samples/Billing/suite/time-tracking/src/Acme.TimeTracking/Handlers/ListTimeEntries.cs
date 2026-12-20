@@ -12,7 +12,7 @@ namespace Acme.TimeTracking.Handlers;
 /// the keys below and cuts the page out of it; a key names a generated sortable column, so the client's text never
 /// reaches the statement. Requires <c>timeTracking.listEntries</c>.
 /// </summary>
-[Handler("timeTracking.listEntries")]
+[Operation("timeTracking.listEntries")]
 [ProducesError(PagingErrorCodes.SortKeyUnknown, ErrorKind.Validation)]
 internal sealed class ListTimeEntries(ISqlSession db, ICurrentUser user)
     : IHandler<ListTimeEntriesQuery, Result<OffsetPage<TimeEntry>>> {

@@ -27,7 +27,7 @@ public sealed class ConnectionDispatchAllocationTests {
 
     [Fact]
     public async Task LowAllocProfileDispatch_AllocatesNothingPerMessageAfterWarmup() {
-        // The generator's emission for [Handler(Scope = Singleton)] + [HandlerTelemetry(None)]: singleton
+        // The generator's emission for [HandlerScope(Singleton)] + [HandlerTelemetry(None)]: singleton
         // concrete, singleton chain, no observability decorator — plus the framework scope initializers a
         // production connection carries.
         using var provider = new ServiceCollection()
@@ -37,10 +37,10 @@ public sealed class ConnectionDispatchAllocationTests {
             .AddElarionIdempotency()
             .BuildServiceProvider();
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "gate-user")], "test"));
-        await using var invoker = new ConnectionHandlerInvoker(
+        await using var invoker = new ConnectionOperationInvoker(
             provider,
             new SimulatedClientConnection("gate-user", principal: principal),
-            new ConnectionHandlerInvokerOptions { ScopeMode = ConnectionDispatchScopeMode.PerConnection });
+            new ConnectionOperationInvokerOptions { ScopeMode = ConnectionDispatchScopeMode.PerConnection });
         var request = new Echo(7);
 
         for (var i = 0; i < 1_000; i++)

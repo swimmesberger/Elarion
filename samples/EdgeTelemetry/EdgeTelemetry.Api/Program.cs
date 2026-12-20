@@ -10,7 +10,7 @@ using OpenTelemetry.Trace;
 
 // EdgeTelemetry: the Elarion EF-free NativeAOT tier end-to-end. A telemetry ingest node published as
 // a native binary — the use case is cold-start speed and footprint (edge boxes, scale-to-zero,
-// sidecars, CLI-style lifetimes) — with the business logic in [Handler] classes like every Elarion
+// sidecars, CLI-style lifetimes) — with the business logic in [Operation] handlers like every Elarion
 // app, and the data story carried by the AOT-tier pair:
 //
 //   Elarion.Sql + Elarion.Sql.PostgreSql (ADR-0057/0058)  [SqlRecord] mappers, safe SQL interpolation, and

@@ -3,7 +3,7 @@
 A telemetry ingest node published as a **native binary**: devices POST readings, operators query
 latest values, recent history, and hourly aggregates from a **TimescaleDB hypertable**. The use case
 is **cold-start speed and footprint** — edge boxes, scale-to-zero deployments, sidecars, CLI-style
-lifetimes — and the business logic lives in **`[Handler]` classes like every Elarion app**: dropping
+lifetimes — and the business logic lives in **`[Operation]` handlers like every Elarion app**: dropping
 EF for this tier does not mean dropping the programming model.
 
 Each ingested batch also tells every device in it of its latest reading through a
@@ -21,7 +21,7 @@ POST /readings … GET /devices/{id}/stats     hand-authored unary endpoints (RD
 GET /devices/{id}/history/stream             direct MapGet (RDG binding) → lazy SSE IResult
         │                                    bind → handler → Result<T> or streamed rows
         ▼
-[Handler] classes ([AppModule] Telemetry)    registered by the GENERATED module bootstrapper
+[Operation] handlers ([AppModule] Telemetry) registered by the GENERATED module bootstrapper
         │                                    (AddElarion) — one always-on observability decorator only;
         │                                    gate decorators would attach per attribute
         ▼
@@ -133,7 +133,7 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   partition column — and the same key makes ingest idempotent), `create_hypertable`, and an
   in-database `add_retention_policy` (zero application code; use an Elarion job with a schedule instead
   when the window must live in app configuration).
-- **`Modules/Telemetry/Handlers`** — the business logic, in the same `[Handler]` shape as every
+- **`Modules/Telemetry/Handlers`** — the business logic, in the same `[Operation]` shape as every
   Elarion app, on the self-mapping Elarion.Sql surface: `db.QueryAsync<ReadingRow>($"{ReadingRow.Select} …")`
   resolves the mapper from the row type (no mapper argument, no `:raw`), and `IngestReadings` is one
   `db.InsertManyAsync(rows, " ON CONFLICT DO NOTHING")` — the helper owns the transaction and the

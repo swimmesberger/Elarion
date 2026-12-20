@@ -28,7 +28,7 @@ public delegate string? EventDeliveryRoleResolver(IServiceProvider serviceProvid
 /// Application code normally does not construct descriptors directly; they are emitted by the event
 /// consumer source generator. Manual descriptors are useful in tests or advanced host wiring. Every
 /// consumer is a fan-out subscriber — the event bus is pub/sub-only (see ADR-0010); request/reply is served
-/// by typed dispatch (<c>IHandlerSender</c>/<c>IHandler</c>) or the named <c>HandlerDispatcher</c>.
+/// by typed dispatch (<c>IHandlerSender</c>/<c>IHandler</c>) or the named <c>OperationDispatcher</c>.
 /// </remarks>
 public sealed record EventSubscriptionDescriptor {
     /// <summary>

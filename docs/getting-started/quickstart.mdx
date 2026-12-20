@@ -126,7 +126,7 @@ statement is SQL you write. See [SQL mapping](/docs/capabilities/sql-mapping).
 
 ### Write the handlers
 
-Handlers are the unit of work. Each is exposed as an operation with `[Handler]`, injects the scoped `ISqlSession`,
+Handlers are the unit of work. Each is exposed as an operation with `[Operation]`, injects the scoped `ISqlSession`,
 and returns a `Result<T>`.
 
 ```csharp title="MyApp.Application/Modules/Clients/Handlers/CreateClient.cs"
@@ -137,7 +137,7 @@ using MyApp.Application.Data;
 
 namespace MyApp.Application.Modules.Clients.Handlers;
 
-[Handler("clients.create")]
+[Operation("clients.create")]
 [AllowAnonymous]   // the quickstart has no sign-in; a handler otherwise requires the permission "clients.create"
 public sealed class CreateClient(ISqlSession db)
     : IHandler<CreateClient.Command, Result<CreateClient.Response>> {
@@ -159,7 +159,7 @@ using MyApp.Application.Data;
 
 namespace MyApp.Application.Modules.Clients.Handlers;
 
-[Handler("clients.get")]
+[Operation("clients.get")]
 [AllowAnonymous]
 public sealed class GetClient(ISqlSession db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {

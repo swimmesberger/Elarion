@@ -153,17 +153,17 @@ public sealed class GeneratedJsonMetadataParityTests {
                 [Elarion.Abstractions.Modules.AppModule("Parity")]
                 public static class ParityModule;
 
-                [Handler("parity.positional")]
+                [Operation("parity.positional")]
                 public sealed class Positional : IHandler<ParityMembers, Result<ParityPositional>> {
                     public ValueTask<Result<ParityPositional>> HandleAsync(ParityMembers r, CancellationToken ct) => default;
                 }
 
-                [Handler("parity.drawing")]
+                [Operation("parity.drawing")]
                 public sealed class Drawing : IHandler<ParityDrawing, Result<ParityDerived>> {
                     public ValueTask<Result<ParityDerived>> HandleAsync(ParityDrawing r, CancellationToken ct) => default;
                 }
 
-                [Handler("parity.constructed")]
+                [Operation("parity.constructed")]
                 public sealed class Constructed : IHandler<ParityConstructed, Result<ParityNumbered>> {
                     public ValueTask<Result<ParityNumbered>> HandleAsync(ParityConstructed r, CancellationToken ct) => default;
                 }

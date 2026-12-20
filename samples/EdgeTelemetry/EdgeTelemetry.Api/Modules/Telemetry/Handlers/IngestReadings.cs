@@ -15,7 +15,7 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 /// hears of its latest reading through its <see cref="DeviceSilence"/> object, in the same transaction, in the order of
 /// the device ids, so two batches that share devices lock them in the same order.
 /// </summary>
-[Handler("telemetry.ingest")]
+[Operation("telemetry.ingest")]
 public sealed class IngestReadings(ISqlSession db, TimeProvider time, IDurableObjects objects)
     : IHandler<IngestReadings.Command, Result<IngestResult>> {
     public sealed record Command(ReadingInput[] Readings) : ICommand;

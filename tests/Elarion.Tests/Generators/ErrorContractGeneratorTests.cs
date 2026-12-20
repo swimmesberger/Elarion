@@ -29,7 +29,7 @@ public sealed class ErrorContractGeneratorTests {
         + $$"""
             {{attributes}}
             {{(attributes.Contains("Authorization.", StringComparison.Ordinal) ? "" : Anonymous)}}
-            [Handler("tokens.redeem")]
+            [Operation("tokens.redeem")]
             public sealed class Redeem : IHandler<Redeem.Command, Result<Redeem.Response>> {
                 public sealed record Command(string Token);
                 {{response}}
@@ -98,7 +98,7 @@ public sealed class ErrorContractGeneratorTests {
             public static class OrdersModule { }
 
             [Elarion.Abstractions.Authorization.AllowAnonymous]
-            [Handler("orders.place")]
+            [Operation("orders.place")]
             public sealed class Place : IHandler<Place.Command, Result<string>> {
                 public sealed record Command(string Id) : ICommand;
                 public ValueTask<Result<string>> HandleAsync(Command request, CancellationToken ct) =>
@@ -106,7 +106,7 @@ public sealed class ErrorContractGeneratorTests {
             }
 
             [Elarion.Abstractions.Authorization.AllowAnonymous]
-            [Handler("orders.get")]
+            [Operation("orders.get")]
             public sealed class Get : IHandler<Get.Query, Result<string>> {
                 public sealed record Query(string Id) : IQuery;
                 public ValueTask<Result<string>> HandleAsync(Query request, CancellationToken ct) =>
@@ -115,7 +115,7 @@ public sealed class ErrorContractGeneratorTests {
 
             [NoTransaction]
             [Elarion.Abstractions.Authorization.AllowAnonymous]
-            [Handler("orders.notify")]
+            [Operation("orders.notify")]
             public sealed class Notify : IHandler<Notify.Command, Result<string>> {
                 public sealed record Command(string Id) : ICommand;
                 public ValueTask<Result<string>> HandleAsync(Command request, CancellationToken ct) =>
@@ -124,7 +124,7 @@ public sealed class ErrorContractGeneratorTests {
 
             [Idempotent]
             [Elarion.Abstractions.Authorization.AllowAnonymous]
-            [Handler("orders.pay")]
+            [Operation("orders.pay")]
             public sealed class Pay : IHandler<Pay.Command, Result<string>> {
                 public sealed record Command(string Id) : ICommand;
                 public ValueTask<Result<string>> HandleAsync(Command request, CancellationToken ct) =>
@@ -155,7 +155,7 @@ public sealed class ErrorContractGeneratorTests {
             namespace Sample.Errors;
 
             [Elarion.Abstractions.Authorization.AllowAnonymous]
-            [Handler("imports.commit")]
+            [Operation("imports.commit")]
             public sealed class Import : IHandler<Import.Command, Result<Import.Outcome>> {
                 public sealed record Command(bool Preview = false, string? PreviewFingerprint = null) : IPreviewableRequest;
 
@@ -171,7 +171,7 @@ public sealed class ErrorContractGeneratorTests {
             // A previewable request whose response cannot carry a fingerprint gets no decorator (ELPREV001, reported
             // by the handler generator), so no preview errors either; it is a command, so its transaction stage answers.
             [Elarion.Abstractions.Authorization.AllowAnonymous]
-            [Handler("imports.plain")]
+            [Operation("imports.plain")]
             public sealed class Plain : IHandler<Plain.Command, Result<string>> {
                 public sealed record Command(bool Preview = false, string? PreviewFingerprint = null) : IPreviewableRequest;
 
@@ -204,7 +204,7 @@ public sealed class ErrorContractGeneratorTests {
             namespace Sample.Errors;
 
             [Elarion.Abstractions.Authorization.AllowAnonymous]
-            [Handler("imports.statement")]
+            [Operation("imports.statement")]
             public sealed class ImportStatement : IHandler<ImportStatement.Command, Result<int>> {
                 public sealed record Command(
                     [property: UploadLimits(MaxBytes = 1024, ContentTypes = ["text/csv"])] UploadedFile Statement) {
@@ -218,7 +218,7 @@ public sealed class ErrorContractGeneratorTests {
 
             // Only the limit kinds a request declares are implied; its own declaration of a code still wins.
             [Elarion.Abstractions.Authorization.AllowAnonymous]
-            [Handler("imports.contacts")]
+            [Operation("imports.contacts")]
             [ProducesError(ErrorCodes.UploadNotFound, ErrorKind.Validation, typeof(string))]
             public sealed class ImportContacts : IHandler<ImportContacts.Command, Result<int>> {
                 public sealed record Command([property: UploadLimits(FileExtensions = [".vcf"])] UploadedFile File);
@@ -229,7 +229,7 @@ public sealed class ErrorContractGeneratorTests {
 
             // An uploaded file without declared limits implies nothing: its handler declares what it passes.
             [Elarion.Abstractions.Authorization.AllowAnonymous]
-            [Handler("imports.plain")]
+            [Operation("imports.plain")]
             public sealed class ImportPlain : IHandler<ImportPlain.Command, Result<int>> {
                 public sealed record Command(UploadedFile File);
 
@@ -290,7 +290,7 @@ public sealed class ErrorContractGeneratorTests {
     public void AHandlerThatDeclaresNoRequirement_ImpliesUnauthorizedAndForbidden() {
         // ADR-0141: it requires its operation's own permission, which refuses like a declared requirement.
         var generated = Run(Header + """
-            [Handler("tokens.redeem")]
+            [Operation("tokens.redeem")]
             public sealed class Redeem : IHandler<Redeem.Command, Result<Redeem.Response>> {
                 public sealed record Command(string Token);
                 public sealed record Response(string Name);
@@ -438,7 +438,7 @@ public sealed class ErrorContractGeneratorTests {
 
               {{handlerAttributes}}
               {{(handlerAttributes.Contains("Require", StringComparison.Ordinal) ? "" : Anonymous)}}
-              [Handler("orders.get")]
+              [Operation("orders.get")]
               public sealed class GetOrder : IHandler<GetOrder.Query, Result<GetOrder.Response>> {
                   public sealed record Query(string Id) : IQuery;
                   public sealed record Response(string Id);
@@ -447,7 +447,7 @@ public sealed class ErrorContractGeneratorTests {
               }
 
               [Elarion.Abstractions.Authorization.AllowAnonymous]
-              [Handler("orders.place")]
+              [Operation("orders.place")]
               public sealed class PlaceOrder : IHandler<PlaceOrder.Command, Result<PlaceOrder.Response>> {
                   public sealed record Command(string Id) : ICommand;
                   public sealed record Response(string Id);
@@ -457,7 +457,7 @@ public sealed class ErrorContractGeneratorTests {
 
               [NoTransaction]
               [Elarion.Abstractions.Authorization.AllowAnonymous]
-              [Handler("orders.ping")]
+              [Operation("orders.ping")]
               public sealed class PingOrders : IHandler<PingOrders.Command, Result<PingOrders.Response>> {
                   public sealed record Command : ICommand;
                   public sealed record Response(bool Ok);
@@ -471,7 +471,7 @@ public sealed class ErrorContractGeneratorTests {
               public static class BillingModule { }
 
               [Elarion.Abstractions.Authorization.AllowAnonymous]
-              [Handler("billing.get")]
+              [Operation("billing.get")]
               public sealed class GetBill : IHandler<GetBill.Query, Result<GetBill.Response>> {
                   public sealed record Query(string Id) : IQuery;
                   public sealed record Response(string Id);
@@ -614,7 +614,7 @@ public sealed class ErrorContractGeneratorTests {
 
           {{attributes}}
           {{Anonymous}}
-          [Handler("seats.book")]
+          [Operation("seats.book")]
           public sealed class BookSeat : IHandler<BookSeat.Query, Result<BookSeat.Response, {{errors}}>> {
               public sealed record Query(string Seat) : IQuery;
               public sealed record Response(string Seat);

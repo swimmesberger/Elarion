@@ -261,7 +261,7 @@ public sealed class MemberPermissionGeneratorTests {
                 [PermissionResource("tenants")] Tenant
             }
 
-            [Handler("customFields.list")]
+            [Operation("customFields.list")]
             [RequirePermissionFor(nameof(ListFields.Query.Kind), Verbs.Read, AnyOf = [ElarionPermissions.Settings.Read, "settings.write"])]
             [DeclarePermission("settings", "read")]
             public sealed class ListFields : IHandler<ListFields.Query, Result<ListFields.Response>> {
@@ -274,7 +274,7 @@ public sealed class MemberPermissionGeneratorTests {
         """;
 
     private const string ClientMetadata =
-        "client: new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { Module = \"App\", RequiresAuthentication = true, "
+        "client: new global::Elarion.Abstractions.Dispatch.OperationClientMetadata { Module = \"App\", RequiresAuthentication = true, "
         + "MemberPermissions = new global::Elarion.Abstractions.Dispatch.ClientMemberPermission[] { "
         + "new global::Elarion.Abstractions.Dispatch.ClientMemberPermission { Member = \"Kind\", "
         + "Permissions = new global::System.Collections.Generic.Dictionary<string, string> { [\"Property\"] = \"properties.read\", [\"Tenant\"] = \"tenants.read\" }, "

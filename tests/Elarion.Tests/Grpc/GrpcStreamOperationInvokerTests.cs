@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Elarion.Tests.Grpc;
 
-public sealed class GrpcStreamHandlerInvokerTests {
+public sealed class GrpcStreamOperationInvokerTests {
     [Fact]
     public async Task InvokeServerStreamingAsync_SeedsBoundaryStateFlowsCancellationAndUsesDecoratedHandler() {
         using var cancellation = new CancellationTokenSource();
@@ -30,7 +30,7 @@ public sealed class GrpcStreamHandlerInvokerTests {
                 new RecordingDecorator(sp.GetRequiredService<InnerHandler>(), sp.GetRequiredService<CallLog>()))
             .AddElarionGrpcTransport(_ => principal)
             .BuildServiceProvider();
-        var invoker = provider.GetRequiredService<GrpcStreamHandlerInvoker>();
+        var invoker = provider.GetRequiredService<GrpcStreamOperationInvoker>();
 
         await using var invocation = await invoker.InvokeServerStreamingAsync<ApplicationRequest, ApplicationItem>(
             new ApplicationRequest("input"),
@@ -55,7 +55,7 @@ public sealed class GrpcStreamHandlerInvokerTests {
             .AddScoped<IStreamHandler<ApplicationRequest, ApplicationItem>, RejectingHandler>()
             .AddElarionGrpcTransport(_ => new ClaimsPrincipal())
             .BuildServiceProvider();
-        var invoker = provider.GetRequiredService<GrpcStreamHandlerInvoker>();
+        var invoker = provider.GetRequiredService<GrpcStreamOperationInvoker>();
 
         var start = async () => await invoker.InvokeServerStreamingAsync<ApplicationRequest, ApplicationItem>(
             new ApplicationRequest("ignored"),
@@ -72,7 +72,7 @@ public sealed class GrpcStreamHandlerInvokerTests {
             .AddScoped<IStreamHandler<ApplicationRequest, ApplicationItem>, MappingHandler>()
             .AddElarionGrpcTransport(_ => new ClaimsPrincipal())
             .BuildServiceProvider();
-        var invoker = provider.GetRequiredService<GrpcStreamHandlerInvoker>();
+        var invoker = provider.GetRequiredService<GrpcStreamOperationInvoker>();
         var writer = new RecordingWriter();
 
         await invoker.InvokeServerStreamingAsync(
@@ -95,7 +95,7 @@ public sealed class GrpcStreamHandlerInvokerTests {
             .AddScoped<IStreamHandler<ApplicationRequest, ApplicationItem>, FaultingHandler>()
             .AddElarionGrpcTransport(_ => new ClaimsPrincipal())
             .BuildServiceProvider();
-        var invoker = provider.GetRequiredService<GrpcStreamHandlerInvoker>();
+        var invoker = provider.GetRequiredService<GrpcStreamOperationInvoker>();
         var writer = new RecordingWriter();
 
         var stream = () => invoker.InvokeServerStreamingAsync(
@@ -119,7 +119,7 @@ public sealed class GrpcStreamHandlerInvokerTests {
             .AddScoped<IStreamHandler<ApplicationRequest, ApplicationItem>, WaitingHandler>()
             .AddElarionGrpcTransport(_ => new ClaimsPrincipal())
             .BuildServiceProvider();
-        var invoker = provider.GetRequiredService<GrpcStreamHandlerInvoker>();
+        var invoker = provider.GetRequiredService<GrpcStreamOperationInvoker>();
         await using var invocation = await invoker.InvokeServerStreamingAsync<ApplicationRequest, ApplicationItem>(
             new ApplicationRequest("ignored"),
             new TestServerCallContext(cancellation.Token));

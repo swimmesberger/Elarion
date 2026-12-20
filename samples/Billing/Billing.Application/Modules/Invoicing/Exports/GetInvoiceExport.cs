@@ -8,7 +8,7 @@ namespace Billing.Application.Modules.Invoicing.Exports;
 /// An export, and its CSV once it is complete. While the export runs, the Jobs page shows how far it is. Requires the
 /// <c>invoices.getExport</c> permission (ADR-0141).
 /// </summary>
-[Handler("invoices.getExport")]
+[Operation("invoices.getExport")]
 public sealed partial class GetInvoiceExport(ISqlSession db, ICurrentUser user)
     : IHandler<GetInvoiceExport.Query, Result<GetInvoiceExport.Response, InvoiceExportNotFound>> {
     public sealed record Query(Guid ExportId) : IQuery;

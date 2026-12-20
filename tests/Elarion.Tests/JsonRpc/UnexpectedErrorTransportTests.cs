@@ -105,7 +105,7 @@ public sealed class UnexpectedErrorTransportTests {
         await using var _ = services;
 
         var result = await RpcToolInvoker.InvokeAsync(
-            dispatcher.Registry, HandlerTransports.All, "orders.explode",
+            dispatcher.Registry, OperationTransports.All, "orders.explode",
             JsonSerializer.SerializeToElement(new { name = "x" }, Options), services, Options,
             ct: TestContext.Current.CancellationToken);
 

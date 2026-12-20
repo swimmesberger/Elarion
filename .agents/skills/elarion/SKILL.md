@@ -2,7 +2,7 @@
 name: elarion
 description: >-
   Build application features on the Elarion .NET framework the intended way: business logic in
-  [Handler] classes inside modules, operations/REST/MCP exposed via attributes, wiring emitted by
+  handler classes inside modules, operations/REST/MCP exposed via attributes, wiring emitted by
   source generators. Use this skill whenever the solution references Elarion packages (Elarion,
   Elarion.Abstractions, Elarion.AspNetCore, Elarion.EntityFrameworkCore, @swimmesberger/elarion-*)
   and you are adding or changing features, endpoints, handlers, entities, events, durable or scheduled jobs,
@@ -60,7 +60,7 @@ already uses EF Core injects its context instead, and both commit in the same tr
 ```csharp
 namespace MyApp.Application.Modules.Clients.Handlers;
 
-[Handler("clients.get")]            // operation (QUERY|POST /rpc/clients.get), an MCP tool if the host chooses it; requires the permission "clients.get"
+[Operation("clients.get")]            // operation (QUERY|POST /rpc/clients.get), an MCP tool if the host chooses it; requires the permission "clients.get"
 [HttpEndpoint("clients/{id}")]      // REST opt-in: GET inferred from IQuery, ICommand → POST
 public sealed class GetClient(ISqlSession db)
     : IHandler<GetClient.Query, Result<GetClient.Response, ClientNotFound>> {   // its own error is in its type
@@ -353,17 +353,17 @@ and **deterministic shutdown** (`ShutdownGracePeriod`, then abort — no leaked 
 request/reply into the device, correlate with
 `ConnectionPendingRequests.SendAndWaitAsync(key, sendCt => connection.SendBinaryAsync(frame, sendCt))` —
 registration before send, withdrawal when the send fails. Dispatch decoded commands through a
-per-connection `new ConnectionHandlerInvoker(services, connection)` —
+per-connection `new ConnectionOperationInvoker(services, connection)` —
 `invoker.InvokeAsync(decoded, ct)` infers both generic arguments when the request carries a self-typed
 marker (`ICommand<TSelf, TResponse>`/`IQuery<TSelf, TResponse>`); marker-free requests use
 `invoker.InvokeAsync<TRequest, TResponse>`, named traffic `invoker.InvokeNamedAsync(dispatcher, name,
-request, ct)` (full pipeline per message; named routes need `HandlerTransports.Connection`). Test codecs
+request, ct)` (full pipeline per message; named routes need `OperationTransports.Connection`). Test codecs
 socket-free with `InMemoryTcpLink`. High-rate connections (game-server tier) opt into the
 **low-allocation profile** (ADR-0066), each piece independent: construct the invoker with
-`new ConnectionHandlerInvokerOptions { ScopeMode = ConnectionDispatchScopeMode.PerConnection }` (one
+`new ConnectionOperationInvokerOptions { ScopeMode = ConnectionDispatchScopeMode.PerConnection }` (one
 reused dispatch scope + cached chain; sequential dispatch; `await invoker.DisposeAsync()` on close;
 transaction/idempotency pipelines warn — they assume per-message scoping), declare hot handlers
-`[Handler(Scope = ServiceScope.Singleton)]` (compile-time verified, ELSG011–013: all ctor deps provably
+`[HandlerScope(ServiceScope.Singleton)]` (compile-time verified, ELSG011–013: all ctor deps provably
 singleton, no scope-dependent pipeline features) and `[HandlerTelemetry(HandlerTelemetryMode.None)]`
 (also on the module class or assembly, nearest wins), and serialize outbound payloads straight into the
 framed buffer with `connection.SendBinaryAsync(state, static (s, output) => …, ct)` (identical
@@ -411,7 +411,7 @@ book per viewer: register a live source, `AddElarionCardDavLiveSource<TQuery, TB
 
 Don't hand-roll Web Push either — `Elarion.WebPush` owns notifying users whose app is **closed** (ADR-0076):
 `AddElarionSqlWebPush(o => o.Subject = "mailto:…")` (`Elarion.WebPush.Sql`, on the SQL session; its tables come
-from its migration stream, so nothing goes on the context), three `[Handler]`s delegating to `WebPushSubscriptionService` (subscribe, unsubscribe, public key — so your
+from its migration stream, so nothing goes on the context), three `[Operation]`s delegating to `WebPushSubscriptionService` (subscribe, unsubscribe, public key — so your
 pipeline applies) that `app.MapElarionWebPush()` binds over HTTP (or call them as operations), plus `AddElarionSettingsDataProtection()`
 (the VAPID private key is protected at rest),
 then `IWebPushSender.SendToUsersAsync(userIds, new WebPushMessage { Title, Body, Url, Tag }, ct)` from the
@@ -464,8 +464,8 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   object cases needs `[JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]` and a distinguishing
   property per case, or System.Text.Json cannot deserialize it; no `ElarionFile` inside a union.
 - **Authorization is on by default and sits on the handler** (ADR-0141). A handler that declares nothing requires a
-  signed-in caller holding the permission named like its operation (`[Handler("invoices.create")]` requires
-  `invoices.create`; a bare `[Handler]` its inferred name), and a permission nobody was granted refuses every caller.
+  signed-in caller holding the permission named like its operation (`[Operation("invoices.create")]` requires
+  `invoices.create`; a bare `[Operation]` its inferred name), and a permission nobody was granted refuses every caller.
   The host says who holds permissions in one line (`UseAuthorization(grants => grants.GrantAll("admin"))`,
   `GrantAllToAuthenticated()`, …). Annotate only what differs: `[AllowAnonymous]` opens a handler,
   `[RequireAuthenticated]` is any signed-in caller, and `[RequirePermission("resource", "verb")]`, `[RequireRole]`,
@@ -688,10 +688,10 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
 - **Frontend calls the generated client.** `rpc-schema.json` (exported at build by `Elarion.AspNetCore.SchemaGeneration`
   with `<ElarionGenerateSchema>true</ElarionGenerateSchema>`; in code `OperationSchemaExporter` from `Elarion.Schema`) →
   `npx elarion-client-generator` (`@swimmesberger/elarion-client-generator`) → typed client with Zod validation. Don't
-  hand-write fetch wrappers for operations, nor for `[HttpEndpoint]` handlers without `[Handler]` (file downloads):
+  hand-write fetch wrappers for operations, nor for `[HttpEndpoint]` handlers without `[Operation]` (file downloads):
   the same run writes `http-client.ts` for them (`createHttpApi()`, ADR-0219). The old names (`JsonRpcSchemaExporter`, `ElarionJsonRpcGenerateSchema`,
   `@swimmesberger/elarion-jsonrpc-client-generator`) are gone (ADR-0169).
-- **The operation wire is plain HTTP, not JSON-RPC** (ADR-0161). Each operation (`HandlerTransports.Rpc`) has its own
+- **The operation wire is plain HTTP, not JSON-RPC** (ADR-0161). Each operation (`OperationTransports.Rpc`) has its own
   URL, `{prefix}/{operation}` with the name verbatim (`POST /rpc/invoices.create`); a query (`IQuery` request) is served
   under `QUERY` as well as `POST`, never `GET`. The body is the request DTO with `Content-Type: application/json` (else
   `415`); the answer is `200` with the response DTO, `204` without a value, or problem details with `code`, `data` and

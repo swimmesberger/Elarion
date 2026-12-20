@@ -16,7 +16,7 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 /// device run one after another, so the second sees the first's row and answers the conflict; registrations of other
 /// devices do not wait.
 /// </remarks>
-[Handler("telemetry.register_device")]
+[Operation("telemetry.register_device")]
 [HttpEndpoint("devices")]
 [Exclusive("telemetry.device", nameof(Command.DeviceId))]
 public sealed class RegisterDevice(ISqlSession db, IIntegrationEventBus events)

@@ -27,7 +27,7 @@ public sealed class ClientExportsGenerator : IIncrementalGenerator {
     internal static readonly DiagnosticDescriptor InvalidPreset = new(
         "ELRPC006",
         "Invalid request preset",
-        "[RequestPreset] field '{0}' is not exported because {1}; a preset is a static readonly field of a [Handler] "
+        "[RequestPreset] field '{0}' is not exported because {1}; a preset is a static readonly field of an [Operation] "
         + "class holding that handler's request type",
         "Elarion.Operations",
         DiagnosticSeverity.Error,
@@ -175,7 +175,7 @@ public sealed class ClientExportsGenerator : IIncrementalGenerator {
 
     private static bool IsOnRpc(INamedTypeSymbol handler) {
         foreach (var attribute in handler.GetAttributes())
-            if (attribute.AttributeClass?.ToDisplayString() == RpcMethodEmission.HandlerAttributeMetadataName)
+            if (attribute.AttributeClass?.ToDisplayString() == RpcMethodEmission.OperationAttributeMetadataName)
                 return RpcMethodEmission.ReadTransports(attribute).OnRpc;
 
         return false;

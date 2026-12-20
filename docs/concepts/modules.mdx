@@ -369,8 +369,8 @@ disappears completely and consistently:
   jobs, event consumers, module API, actors, client-event topics) are never registered;
 - its hand-written `ConfigureServices` is never called;
 - its `MapEndpoints` routes and its generated `[HttpEndpoint]` routes are never mapped;
-- its `[Handler]` operations on the operation wire are never registered;
-- its `[Handler]` MCP tools (and their metadata) are never registered;
+- its `[Operation]` operations on the operation wire are never registered;
+- its `[Operation]` MCP tools (and their metadata) are never registered;
 - its JSON contexts are left out of the canonical options;
 - its parts' registrations go with it.
 
@@ -469,7 +469,7 @@ change, who authorizes a use of it, and what checks it.
 
 | Part | Declared with | Used by | How it changes | Authorization | Checked by |
 | --- | --- | --- | --- | --- | --- |
-| Operations | `[Handler]` with a transport | clients, over the operation wire, REST or MCP | the module's schema and the client generated from it change with it | the handler's permission, on every call | the schema export and the generated client's types |
+| Operations | `[Operation]` with a transport | clients, over the operation wire, REST or MCP | the module's schema and the client generated from it change with it | the handler's permission, on every call | the schema export and the generated client's types |
 | Module contract | `[ModuleContract]`, or the module's contract assembly | other modules, in process | its callers change with it, in the application's build | none of its own: the calling handler's | the compiler; reaching past it is `ELMOD002` |
 | Integration events | event types of the contract | consumers, after the commit, through the outbox | its consumers change with it; a message still in the outbox was written by the release before | none: a consumer is no caller | the compiler |
 | Extension points and required ports | `[ExtensionPoint]`, `[RequiredPort]` | implementations and contributions of other modules or the host | its implementations change with it, in the application's build | none of its own | the compiler; a missing required port refuses the host |
@@ -524,7 +524,7 @@ A reader writes SQL that names the surface, with a schema, here as a [declared q
 [AppModule("Statistics", Schema = "statistics")]
 public static partial class StatisticsModule;
 
-[Handler("statistics.hoursByProject")]
+[Operation("statistics.hoursByProject")]
 public sealed partial class HoursByProject(ISqlSession db)
     : IHandler<HoursByProject.Query, Result<HoursByProject.Response>> {
     public sealed record Query : IQuery;
@@ -637,7 +637,7 @@ A composing module that should also work in applications without some module rea
 marked `[OptionalSource]`:
 
 ```csharp
-[Handler("statistics.earnings")]
+[Operation("statistics.earnings")]
 [OptionalSource("Payroll")]
 public sealed class Earnings(ISqlSession db) : IHandler<Earnings.Query, Result<Earnings.Response>> {
     // SELECT … FROM time_tracking.booked_hours b JOIN payroll.hourly_rates r ON r.person = b.person …
@@ -697,11 +697,11 @@ one connection pool.
 
 ## Endpoints in modules
 
-A module's handlers expose themselves over a transport with `[Handler]`
+A module's handlers expose themselves over a transport with `[Operation]`
 ([the operation wire](/docs/capabilities/transports/operations) and [MCP](/docs/capabilities/transports/mcp)) or
-`[HttpEndpoint]` ([HTTP](/docs/capabilities/transports/http-endpoints)). A single `[Handler]` covers
-every name-routed transport; choose which ones with `[Handler(Transports = ...)]` (default:
-`HandlerTransports.All` — the operation wire (`HandlerTransports.Rpc`), MCP, [bidirectional connections](/docs/capabilities/connections)
+`[HttpEndpoint]` ([HTTP](/docs/capabilities/transports/http-endpoints)). A single `[Operation]` covers
+every name-routed transport; choose which ones with `[Operation(Transports = ...)]` (default:
+`OperationTransports.All` — the operation wire (`OperationTransports.Rpc`), MCP, [bidirectional connections](/docs/capabilities/connections)
 and agents). For MCP and agents the flag says that an operation may be a tool; the host's
 [tool selection](/docs/capabilities/transports/mcp#choosing-the-tools) says which ones are. The generated bootstrapper associates each handler with the module it [belongs to](#which-module-a-type-belongs-to) and
 maps its operation/tool only when the module is enabled — the same switch that governs the

@@ -13,7 +13,7 @@ namespace Elarion;
 /// <summary>
 /// Invokes handlers on behalf of one bidirectional client connection while seeding a fresh dispatch scope with
 /// the connection identity and optional adapter-owned metadata. Bind it once per connection —
-/// <c>var invoker = new ConnectionHandlerInvoker(services, connection)</c> — then dispatch decoded requests:
+/// <c>var invoker = new ConnectionOperationInvoker(services, connection)</c> — then dispatch decoded requests:
 /// <c>await invoker.InvokeAsync(new ResolveWorldSession.Query(account), ct)</c> for requests carrying the
 /// self-typed <see cref="IRequest{TSelf, TResponse}"/> marker, or the explicit
 /// <c>InvokeAsync&lt;TRequest, TResponse&gt;</c> form for marker-free requests.
@@ -46,7 +46,7 @@ namespace Elarion;
 /// its scope through lazy enumeration.
 /// </para>
 /// </remarks>
-public sealed class ConnectionHandlerInvoker : IAsyncDisposable {
+public sealed class ConnectionOperationInvoker : IAsyncDisposable {
     private const string NotFoundMessage = "The requested resource was not found.";
 
     private readonly IServiceProvider _services;
@@ -67,10 +67,10 @@ public sealed class ConnectionHandlerInvoker : IAsyncDisposable {
     /// <param name="services">The root provider from which dispatch scopes are created.</param>
     /// <param name="connection">The connection sink whose immutable identity snapshot is captured per dispatch.</param>
     /// <param name="options">Per-connection dispatch options; <see langword="null"/> is the per-message default.</param>
-    public ConnectionHandlerInvoker(
+    public ConnectionOperationInvoker(
         IServiceProvider services,
         IClientConnectionSink connection,
-        ConnectionHandlerInvokerOptions? options = null) {
+        ConnectionOperationInvokerOptions? options = null) {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(connection);
         _services = services;
@@ -79,7 +79,7 @@ public sealed class ConnectionHandlerInvoker : IAsyncDisposable {
         if (_scopeMode == ConnectionDispatchScopeMode.PerConnection) {
             _handlerCache = [];
             _reusableContext = new DispatchScopeContext();
-            _scopeModeLogger = services.GetService<ILoggerFactory>()?.CreateLogger<ConnectionHandlerInvoker>();
+            _scopeModeLogger = services.GetService<ILoggerFactory>()?.CreateLogger<ConnectionOperationInvoker>();
         }
     }
 
@@ -197,18 +197,18 @@ public sealed class ConnectionHandlerInvoker : IAsyncDisposable {
     /// <param name="request">The already-decoded application request.</param>
     /// <param name="ct">A cancellation token flowed unchanged into stream startup.</param>
     /// <returns>
-    /// A failed startup result, or an accepted <see cref="StreamHandlerInvocation{TItem}"/> that owns the dispatch
+    /// A failed startup result, or an accepted <see cref="StreamOperationInvocation{TItem}"/> that owns the dispatch
     /// scope through lazy enumeration. Terminal enumeration disposes the scope; callers that do not enumerate an
     /// accepted stream must dispose the invocation explicitly. A startup failure disposes the scope immediately.
     /// </returns>
-    public ValueTask<Result<StreamHandlerInvocation<TItem>>> InvokeStreamAsync<TRequest, TItem>(
+    public ValueTask<Result<StreamOperationInvocation<TItem>>> InvokeStreamAsync<TRequest, TItem>(
         TRequest request,
         CancellationToken ct = default)
         where TRequest : notnull {
         ArgumentNullException.ThrowIfNull(request);
 
         var context = CreateContext(_connection.Connection, null);
-        return StreamHandlerInvoker.InvokeAsync<TRequest, TItem>(_services, request, context, ct);
+        return StreamOperationInvoker.InvokeAsync<TRequest, TItem>(_services, request, context, ct);
     }
 
     /// <summary>
@@ -224,10 +224,10 @@ public sealed class ConnectionHandlerInvoker : IAsyncDisposable {
     /// </param>
     /// <param name="ct">A cancellation token flowed unchanged into stream startup.</param>
     /// <returns>
-    /// A failed startup result, or an accepted <see cref="StreamHandlerInvocation{TItem}"/>; see
+    /// A failed startup result, or an accepted <see cref="StreamOperationInvocation{TItem}"/>; see
     /// <see cref="InvokeStreamAsync{TRequest, TItem}(TRequest, CancellationToken)"/> for scope ownership.
     /// </returns>
-    public ValueTask<Result<StreamHandlerInvocation<TItem>>> InvokeStreamAsync<TRequest, TItem>(
+    public ValueTask<Result<StreamOperationInvocation<TItem>>> InvokeStreamAsync<TRequest, TItem>(
         TRequest request,
         Action<DispatchScopeContext> enrichContext,
         CancellationToken ct = default)
@@ -236,7 +236,7 @@ public sealed class ConnectionHandlerInvoker : IAsyncDisposable {
         ArgumentNullException.ThrowIfNull(enrichContext);
 
         var context = CreateContext(_connection.Connection, enrichContext);
-        return StreamHandlerInvoker.InvokeAsync<TRequest, TItem>(_services, request, context, ct);
+        return StreamOperationInvoker.InvokeAsync<TRequest, TItem>(_services, request, context, ct);
     }
 
     /// <summary>
@@ -249,10 +249,10 @@ public sealed class ConnectionHandlerInvoker : IAsyncDisposable {
     /// <param name="request">The already-decoded application request.</param>
     /// <param name="ct">A cancellation token flowed unchanged into stream startup.</param>
     /// <returns>
-    /// A failed startup result, or an accepted <see cref="StreamHandlerInvocation{TItem}"/>; see
+    /// A failed startup result, or an accepted <see cref="StreamOperationInvocation{TItem}"/>; see
     /// <see cref="InvokeStreamAsync{TRequest, TItem}(TRequest, CancellationToken)"/> for scope ownership.
     /// </returns>
-    public ValueTask<Result<StreamHandlerInvocation<TItem>>> InvokeStreamAsync<TRequest, TItem>(
+    public ValueTask<Result<StreamOperationInvocation<TItem>>> InvokeStreamAsync<TRequest, TItem>(
         IStreamRequest<TRequest, TItem> request,
         CancellationToken ct = default)
         where TRequest : notnull, IStreamRequest<TRequest, TItem> {
@@ -274,10 +274,10 @@ public sealed class ConnectionHandlerInvoker : IAsyncDisposable {
     /// </param>
     /// <param name="ct">A cancellation token flowed unchanged into stream startup.</param>
     /// <returns>
-    /// A failed startup result, or an accepted <see cref="StreamHandlerInvocation{TItem}"/>; see
+    /// A failed startup result, or an accepted <see cref="StreamOperationInvocation{TItem}"/>; see
     /// <see cref="InvokeStreamAsync{TRequest, TItem}(TRequest, CancellationToken)"/> for scope ownership.
     /// </returns>
-    public ValueTask<Result<StreamHandlerInvocation<TItem>>> InvokeStreamAsync<TRequest, TItem>(
+    public ValueTask<Result<StreamOperationInvocation<TItem>>> InvokeStreamAsync<TRequest, TItem>(
         IStreamRequest<TRequest, TItem> request,
         Action<DispatchScopeContext> enrichContext,
         CancellationToken ct = default)
@@ -305,7 +305,7 @@ public sealed class ConnectionHandlerInvoker : IAsyncDisposable {
     /// adapter decoding bug.
     /// </exception>
     public ValueTask<Result<object>> InvokeNamedAsync(
-        HandlerDispatcher dispatcher,
+        OperationDispatcher dispatcher,
         string name,
         object request,
         CancellationToken ct = default) {
@@ -314,7 +314,7 @@ public sealed class ConnectionHandlerInvoker : IAsyncDisposable {
 
     /// <summary>
     /// Invokes an already-decoded named request with adapter-owned metadata added to the dispatch scope; see
-    /// <see cref="InvokeNamedAsync(HandlerDispatcher, string, object, CancellationToken)"/>.
+    /// <see cref="InvokeNamedAsync(OperationDispatcher, string, object, CancellationToken)"/>.
     /// </summary>
     /// <param name="dispatcher">The frozen handler routing table.</param>
     /// <param name="name">The case-insensitive operation name.</param>
@@ -326,14 +326,14 @@ public sealed class ConnectionHandlerInvoker : IAsyncDisposable {
     /// <param name="ct">A cancellation token flowed unchanged into the route.</param>
     /// <returns>
     /// The route's boxed success or failure result; see
-    /// <see cref="InvokeNamedAsync(HandlerDispatcher, string, object, CancellationToken)"/>.
+    /// <see cref="InvokeNamedAsync(OperationDispatcher, string, object, CancellationToken)"/>.
     /// </returns>
     /// <exception cref="ArgumentException">
     /// <paramref name="request"/> is not assignable to the selected route's declared request type, indicating an
     /// adapter decoding bug.
     /// </exception>
     public ValueTask<Result<object>> InvokeNamedAsync(
-        HandlerDispatcher dispatcher,
+        OperationDispatcher dispatcher,
         string name,
         object request,
         Action<DispatchScopeContext> enrichContext,
@@ -344,7 +344,7 @@ public sealed class ConnectionHandlerInvoker : IAsyncDisposable {
 
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     private async ValueTask<Result<object>> InvokeNamedCoreAsync(
-        HandlerDispatcher dispatcher,
+        OperationDispatcher dispatcher,
         string name,
         object request,
         Action<DispatchScopeContext>? enrichContext,
@@ -354,7 +354,7 @@ public sealed class ConnectionHandlerInvoker : IAsyncDisposable {
         ArgumentNullException.ThrowIfNull(request);
 
         var snapshot = _connection.Connection;
-        if (!dispatcher.TryGetRoute(name, HandlerTransports.Connection, out var route))
+        if (!dispatcher.TryGetRoute(name, OperationTransports.Connection, out var route))
             return AppError.NotFound(NotFoundMessage);
 
         if (!route.RequestType.IsInstanceOfType(request))
@@ -382,7 +382,7 @@ public sealed class ConnectionHandlerInvoker : IAsyncDisposable {
             return InvokeInConnectionScopeAsync<TRequest, TResponse>(request, enrichContext, ct);
 
         var context = CreateContext(_connection.Connection, enrichContext);
-        return HandlerInvoker.InvokeAsync<TRequest, TResponse>(_services, request, context, ct);
+        return OperationInvoker.InvokeAsync<TRequest, TResponse>(_services, request, context, ct);
     }
 
     /// <summary>

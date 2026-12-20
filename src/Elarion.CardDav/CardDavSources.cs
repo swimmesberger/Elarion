@@ -8,7 +8,7 @@ namespace Elarion.CardDav;
 /// source the current user may see. The handler is an ordinary handler, so <c>[RequirePermission]</c>, resource rules,
 /// feature gates and module enablement decide what a contacts app shows exactly as they decide what the application
 /// shows. Register it with <c>AddElarionCardDavSource&lt;TSelf&gt;()</c> in the module's <c>ConfigureServices</c>; its
-/// handler needs no <c>[Handler]</c>, since it is called in process and is no JSON-RPC operation.
+/// handler needs no <c>[Operation]</c>, since it is called in process and is no JSON-RPC operation.
 /// </summary>
 /// <typeparam name="TSelf">The request type itself.</typeparam>
 /// <example>

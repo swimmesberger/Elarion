@@ -12,7 +12,7 @@ namespace Elarion.Abstractions;
 /// </remarks>
 /// <example>
 /// <code>
-/// [Handler("invoices.finalise"), Writes("billing.accounts", "notifications")]
+/// [Operation("invoices.finalise"), Writes("billing.accounts", "notifications")]
 /// public sealed class FinaliseInvoice(…) : IHandler&lt;FinaliseInvoice.Command, Result&lt;Unit&gt;&gt; { … }
 /// </code>
 /// </example>

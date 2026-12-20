@@ -44,7 +44,7 @@ internal sealed partial record ProductRow {
     public Product ToProduct() => new(Id, Name, Price, Stock, Version);
 }
 
-[Handler("products.create")]
+[Operation("products.create")]
 internal sealed class CreateProduct(ISqlSession db, TimeProvider clock) : IHandler<CreateProduct.Command, Result<Product>> {
     public sealed record Command : ICommand {
         [Required] [StringLength(200)] public required string Name { get; init; }
@@ -66,7 +66,7 @@ internal sealed class CreateProduct(ISqlSession db, TimeProvider clock) : IHandl
     }
 }
 
-[Handler("products.get")]
+[Operation("products.get")]
 internal sealed class GetProduct(ISqlSession db) : IHandler<GetProduct.Query, Result<Product>> {
     public sealed record Query : IQuery {
         public required long Id { get; init; }
@@ -78,7 +78,7 @@ internal sealed class GetProduct(ISqlSession db) : IHandler<GetProduct.Query, Re
     }
 }
 
-[Handler("products.update")]
+[Operation("products.update")]
 internal sealed class UpdateProduct(ISqlSession db) : IHandler<UpdateProduct.Command, Result<Product>> {
     public sealed record Command : ICommand {
         public required long Id { get; init; }
@@ -103,7 +103,7 @@ internal sealed class UpdateProduct(ISqlSession db) : IHandler<UpdateProduct.Com
     }
 }
 
-[Handler("products.delete")]
+[Operation("products.delete")]
 internal sealed class DeleteProduct(ISqlSession db) : IHandler<DeleteProduct.Command, Result<Unit>> {
     public sealed record Command : ICommand {
         public required long Id { get; init; }
@@ -116,7 +116,7 @@ internal sealed class DeleteProduct(ISqlSession db) : IHandler<DeleteProduct.Com
     }
 }
 
-[Handler("products.list")]
+[Operation("products.list")]
 [ProducesError(PagingErrorCodes.SortKeyUnknown, ErrorKind.Validation)]
 internal sealed class ListProducts(ISqlSession db) : IHandler<ListProducts.Query, Result<OffsetPage<Product>>> {
     public sealed record Query : IQuery, IOffsetPageRequest {

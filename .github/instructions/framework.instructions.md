@@ -60,7 +60,7 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   consistently from registration, validation, HTTP, the operation wire, and MCP when disabled. A host still declares a
   core module even if it has no feature modules.
 - In-process request/reply is always typed: inject `IHandler<TRequest, Result<TResponse>>`, use
-  `IHandlerSender`, `HandlerInvoker`, or a typed generated module API. The named `HandlerDispatcher` is a
+  `IHandlerSender`, `OperationInvoker`, or a typed generated module API. The named `OperationDispatcher` is a
   transport seam for dynamic wire names, not a normal application mediator. Event buses are pub/sub only and
   never implement request/reply.
 - HTTP handlers resolve the typed handler directly and translate `Result` through framework HTTP helpers.
@@ -68,11 +68,11 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 - Small, in-memory files use `ElarionFile`; large exports/uploads use the staged-blob tier, where a handler takes an
   upload as an `UploadedFile` and reads, keeps or discards it only through `IUploadedFiles` (owner, pending state
   and container checked, fail closed), never by handing its id to `IBlobStore` (ADR-0105); an HTTP-only
-  `[HttpEndpoint]` (no `[Handler]`) may stream a file with `ElarionStreamedFile` (ADR-0098), never a host-mapped
+  `[HttpEndpoint]` (no `[Operation]`) may stream a file with `ElarionStreamedFile` (ADR-0098), never a host-mapped
   route that loses the handler's authorization and feature gate. Every framework file response carries
   `X-Content-Type-Options: nosniff`. Consult the file and blob capability docs before changing envelope,
   ownership, lifecycle, or resumable-upload behavior.
-- The schema/client chain is `[Handler]` → `rpc-schema.json` → generated TypeScript. Do not hand-write a
+- The schema/client chain is `[Operation]` → `rpc-schema.json` → generated TypeScript. Do not hand-write a
   parallel fetch client for the operation wire or a second transport registry.
 
 ### Serialization and AOT

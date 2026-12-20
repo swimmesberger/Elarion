@@ -252,7 +252,7 @@ using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Handlers;
 
-[Handler("invoices.create")]   // a command on invoices: a success evicts the "invoices" cache
+[Operation("invoices.create")]   // a command on invoices: a success evicts the "invoices" cache
 [Description("Creates a draft invoice and sends it to the client in the background.")]
 public sealed class CreateInvoice(
     ISqlSession db,
@@ -343,7 +343,7 @@ using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Handlers;
 
-[Handler("invoices.sendStatus")]
+[Operation("invoices.sendStatus")]
 public sealed class GetSendStatus(ISqlSession db, ICurrentUser user)
     : IHandler<GetSendStatus.Query, Result<GetSendStatus.Response>> {
     public sealed record Query(Guid InvoiceId) : IQuery;
@@ -384,7 +384,7 @@ using Elarion.Sql;
 namespace Billing.Application.Modules.Invoicing.Handlers;
 
 [Cacheable(DurationSeconds = 30)]   // tagged "invoices", the operation's resource
-[Handler("invoices.list")]
+[Operation("invoices.list")]
 public sealed partial class ListInvoices(ISqlSession db, ICurrentUser user)
     : IHandler<ListInvoices.Query, Result<ListInvoices.Response>> {
     public sealed record Query : IQuery;

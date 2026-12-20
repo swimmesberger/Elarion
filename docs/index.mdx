@@ -16,7 +16,7 @@ jobs, event consumers, policy catalogs, actor facades, and data-access metadata 
 source generators at compile time instead of scanned by reflection at startup.
 
 ```csharp
-[Handler("clients.get")]
+[Operation("clients.get")]
 public sealed class GetClient(AppDbContext db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
     public sealed record Query(Guid Id);
@@ -57,11 +57,11 @@ registration list.
     HTTP problem details, MCP, or any other protocol.
   </Card>
   <Card title="End-to-end operations" href="/docs/capabilities/transports/operations">
-    Mark a handler with `[Handler]`, serve it at its own URL, export a schema at build time, and
+    Mark a handler with `[Operation]`, serve it at its own URL, export a schema at build time, and
     generate a typed TypeScript + Zod client — without hand-writing DTOs.
   </Card>
   <Card title="AI-native, no extra code" href="/docs/capabilities/transports/mcp">
-    Expose the same `[Handler]` handlers to AI agents as an MCP server. Tool names, descriptions,
+    Expose the same `[Operation]` handlers to AI agents as an MCP server. Tool names, descriptions,
     and input schemas are generated from your handlers and `[Description]` attributes at compile
     time — no separate tool layer, no duplicated schemas.
   </Card>

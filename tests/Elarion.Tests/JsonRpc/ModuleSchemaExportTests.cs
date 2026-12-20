@@ -27,15 +27,15 @@ public sealed class ModuleSchemaExportTests {
 
     private sealed record PingResponse(string Message);
 
-    private static HandlerDispatcher Dispatcher() {
-        return new HandlerDispatcher()
-            .MapDelegate<PingRequest, PingResponse>("invoices.create", Echo, HandlerTransports.Rpc,
-                client: new HandlerClientMetadata { Module = "Billing" })
-            .MapDelegate<PingRequest, PingResponse>("shipments.create", Echo, HandlerTransports.Rpc,
-                client: new HandlerClientMetadata { Module = "Shipping" })
-            .MapDelegate<PingRequest, PingResponse>("billing.mcpOnly", Echo, HandlerTransports.Mcp,
-                client: new HandlerClientMetadata { Module = "Billing" })
-            .MapDelegate<PingRequest, PingResponse>("hand.wired", Echo, HandlerTransports.Rpc)
+    private static OperationDispatcher Dispatcher() {
+        return new OperationDispatcher()
+            .MapDelegate<PingRequest, PingResponse>("invoices.create", Echo, OperationTransports.Rpc,
+                client: new OperationClientMetadata { Module = "Billing" })
+            .MapDelegate<PingRequest, PingResponse>("shipments.create", Echo, OperationTransports.Rpc,
+                client: new OperationClientMetadata { Module = "Shipping" })
+            .MapDelegate<PingRequest, PingResponse>("billing.mcpOnly", Echo, OperationTransports.Mcp,
+                client: new OperationClientMetadata { Module = "Billing" })
+            .MapDelegate<PingRequest, PingResponse>("hand.wired", Echo, OperationTransports.Rpc)
             .Freeze();
     }
 

@@ -91,9 +91,9 @@ public static class ElarionSessionServiceCollectionExtensions {
     /// <paramref name="transports"/> (JSON-RPC and MCP by default). The composition entry maps it onto the dispatcher it
     /// builds (ADR-0031, ADR-0152).
     /// </summary>
-    public static HandlerDispatcher MapElarionSession(
-        this HandlerDispatcher dispatcher,
-        HandlerTransports transports = HandlerTransports.All) {
+    public static OperationDispatcher MapElarionSession(
+        this OperationDispatcher dispatcher,
+        OperationTransports transports = OperationTransports.All) {
         ArgumentNullException.ThrowIfNull(dispatcher);
         return dispatcher.Map<SessionRequest, SessionResponse>(OperationName, transports);
     }

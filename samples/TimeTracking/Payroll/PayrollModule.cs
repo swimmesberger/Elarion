@@ -32,7 +32,7 @@ internal sealed partial record RateRow {
 /// A person's payslip over everything they recorded, paid at their rate, or at <see cref="DefaultHourlyRate"/> while
 /// Payroll has none for them.
 /// </summary>
-[Handler("payroll.payslip")]
+[Operation("payroll.payslip")]
 [HttpEndpoint("payslips/{person}")]
 public sealed class GetPayslip(ITimesheet timesheet, ISqlSession db)
     : IHandler<GetPayslip.Query, Result<GetPayslip.Response>> {
@@ -54,7 +54,7 @@ public sealed class GetPayslip(ITimesheet timesheet, ISqlSession db)
 }
 
 /// <summary>Sets the hourly rate Payroll pays a person (<c>POST /rates</c>).</summary>
-[Handler("payroll.setRate")]
+[Operation("payroll.setRate")]
 [HttpEndpoint("rates")]
 public sealed class SetRate(ISqlSession db) : IHandler<SetRate.Command, Result<SetRate.Response>> {
     /// <summary>The lowest rate.</summary>

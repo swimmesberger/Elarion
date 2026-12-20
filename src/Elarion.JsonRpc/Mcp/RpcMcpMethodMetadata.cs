@@ -21,7 +21,7 @@ public sealed record RpcMcpMethodMetadata {
     public required Type RequestType { get; init; }
 
     /// <summary>
-    /// Explicit MCP tool-name override from <c>[McpHandler(ToolName = ...)]</c>, or <see langword="null"/> to
+    /// Explicit MCP tool-name override from <c>[McpTool(ToolName = ...)]</c>, or <see langword="null"/> to
     /// derive the tool name from <see cref="MethodName"/>.
     /// </summary>
     public string? ToolName { get; init; }
@@ -32,11 +32,11 @@ public sealed record RpcMcpMethodMetadata {
     /// <summary>Per-parameter descriptions sourced from <c>[Description]</c> on request members; empty when none.</summary>
     public IReadOnlyList<RpcMcpParameterDescriptor> Parameters { get; init; } = [];
     /// <summary>
-    /// The surfaces the entry describes a tool for: <see cref="HandlerTransports.Mcp"/>, <see cref="HandlerTransports.Agent"/>
+    /// The surfaces the entry describes a tool for: <see cref="OperationTransports.Mcp"/>, <see cref="OperationTransports.Agent"/>
     /// or both (ADR-0207). The table covers both, so the MCP server lists only the entries that include MCP, and an
     /// agent's catalogue only those that include agents.
     /// </summary>
-    public HandlerTransports Transports { get; init; } = HandlerTransports.Mcp;
+    public OperationTransports Transports { get; init; } = OperationTransports.Mcp;
 
     /// <summary>The module the operation belongs to, or <see langword="null"/> for an operation under no module.</summary>
     public string? Module { get; init; }

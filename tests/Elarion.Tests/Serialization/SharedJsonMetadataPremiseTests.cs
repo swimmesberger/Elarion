@@ -93,7 +93,7 @@ public sealed class SharedJsonMetadataPremiseTests {
                 [Elarion.Abstractions.Modules.AppModule("Premise")]
                 public static class PremiseModule;
 
-                [Handler("premise.write")]
+                [Operation("premise.write")]
                 public sealed class Write : IHandler<PremiseDocument, Result<PremiseDocument>> {
                     public ValueTask<Result<PremiseDocument>> HandleAsync(PremiseDocument r, CancellationToken ct) => default;
                 }

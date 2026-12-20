@@ -20,11 +20,11 @@ namespace Elarion.Abstractions.Dispatch;
 /// </para>
 /// <para>
 /// The handler-registration generator registers a gate keyed by the request type for every handler that has an
-/// authorization decorator. Transports reach it through <see cref="HandlerRoute.EvaluateGateAsync"/> or, for
-/// typed callers, <see cref="HandlerGates.EvaluateAsync{TRequest}"/>.
+/// authorization decorator. Transports reach it through <see cref="OperationRoute.EvaluateGateAsync"/> or, for
+/// typed callers, <see cref="OperationGates.EvaluateAsync{TRequest}"/>.
 /// </para>
 /// </remarks>
-public interface IHandlerGate {
+public interface IOperationGate {
     /// <summary>
     /// Returns <see langword="null"/> when the caller is admitted, otherwise the
     /// <see cref="AppError.Unauthorized(string, string, object)"/> (unauthenticated) or
@@ -36,8 +36,8 @@ public interface IHandlerGate {
     ValueTask<AppError?> EvaluateAsync(IServiceProvider scope, CancellationToken ct);
 }
 
-/// <summary>Typed access to the <see cref="IHandlerGate"/> registered for a request type.</summary>
-public static class HandlerGates {
+/// <summary>Typed access to the <see cref="IOperationGate"/> registered for a request type.</summary>
+public static class OperationGates {
     /// <summary>
     /// Evaluates the gate registered for <typeparamref name="TRequest"/>; <see langword="null"/> (admitted) when the
     /// handler has none.
@@ -53,7 +53,7 @@ public static class HandlerGates {
     public static ValueTask<AppError?> EvaluateAsync(IServiceProvider scope, Type requestType, CancellationToken ct) {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(requestType);
-        return scope.GetKeyedService<IHandlerGate>(requestType) is { } gate
+        return scope.GetKeyedService<IOperationGate>(requestType) is { } gate
             ? gate.EvaluateAsync(scope, ct)
             : ValueTask.FromResult<AppError?>(null);
     }

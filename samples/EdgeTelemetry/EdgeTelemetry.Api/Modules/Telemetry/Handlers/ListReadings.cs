@@ -11,7 +11,7 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 /// repeats nor skips a row. Within one device and metric the primary key makes the instant unique, so it orders the
 /// feed alone. A cursor the list did not hand out is the declared error <see cref="CursorMalformed"/> (ADR-0170).
 /// </summary>
-[Handler("telemetry.readings")]
+[Operation("telemetry.readings")]
 [HttpEndpoint("devices/{deviceId}/readings")]
 public sealed class ListReadings(ISqlSession db) : IHandler<ListReadings.Query, Result<Page<ReadingRow>, CursorMalformed>> {
     public sealed record Query : IQuery, IKeysetPageRequest {

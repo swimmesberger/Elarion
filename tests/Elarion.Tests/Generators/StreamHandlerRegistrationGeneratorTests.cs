@@ -453,7 +453,7 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
             .Select(static path => SharedMetadataReferences.FromFile(path));
         return tpa.Concat([
             SharedMetadataReferences.FromFile(typeof(IStreamHandler<,>).Assembly.Location),
-            SharedMetadataReferences.FromFile(typeof(StreamHandlerInvoker).Assembly.Location),
+            SharedMetadataReferences.FromFile(typeof(StreamOperationInvoker).Assembly.Location),
             SharedMetadataReferences.FromFile(typeof(Microsoft.Extensions.DependencyInjection.ElarionValidationServiceCollectionExtensions)
                 .Assembly.Location)
         ]).ToArray();

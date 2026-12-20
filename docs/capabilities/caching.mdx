@@ -28,7 +28,7 @@ using Elarion.Abstractions.Caching;
 using Microsoft.EntityFrameworkCore;
 
 [Cacheable(DurationSeconds = 120)]   // cached under "clients", the operation's resource
-[Handler("clients.get")]
+[Operation("clients.get")]
 public sealed class GetClient(AppDbContext db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
     public sealed record Query(Guid Id) : IQuery;
@@ -104,7 +104,7 @@ Declare `[CacheInvalidate]` to name other tags or another scope; without tags it
 
 ```csharp
 [CacheInvalidate("clients", "reports")]
-[Handler("clients.update")]
+[Operation("clients.update")]
 public sealed class UpdateClient(AppDbContext db)
     : IHandler<UpdateClient.Command, Result<UpdateClient.Response>> {
     public sealed record Command(Guid Id, string Name) : ICommand;

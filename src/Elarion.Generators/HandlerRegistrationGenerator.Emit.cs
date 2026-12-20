@@ -118,7 +118,7 @@ public sealed partial class HandlerRegistrationGenerator {
             "            static () => __pipeline ?? global::System.Array.Empty<global::Elarion.Abstractions.Pipeline.PipelineStep>());");
     }
 
-    // ServiceScope enum value → the ServiceLifetime expression the registration uses. [Handler(Scope = …)]
+    // ServiceScope enum value → the ServiceLifetime expression the registration uses. [HandlerScope(…)]
     // is the single source of truth for the handler's lifetime (ADR-0066); there is deliberately no
     // caller-supplied lifetime parameter — one would silently defeat the ELSG011-013 singleton verification.
     private static string LifetimeExpression(int scopeValue) {
@@ -212,11 +212,11 @@ public sealed partial class HandlerRegistrationGenerator {
             // through the typed connection path.
             sb.AppendLine(
                 $"        services.Add(ServiceDescriptor.KeyedSingleton<global::Elarion.Abstractions.Pipeline.HandlerMetadata>(typeof({handler.RequestFqn}), __handlerMetadata));");
-            // The request-independent admission gate (IHandlerGate): a transport that cannot bind the payload asks it
+            // The request-independent admission gate (IOperationGate): a transport that cannot bind the payload asks it
             // first, so an unauthenticated or forbidden caller gets 401/403 instead of an invalid-params error.
             if (handler.HasAuthorization)
                 sb.AppendLine(
-                    $"        services.Add(ServiceDescriptor.KeyedSingleton<global::Elarion.Abstractions.Dispatch.IHandlerGate>(typeof({handler.RequestFqn}), new global::Elarion.Pipeline.AuthorizationGate(__handlerMetadata{(handler.OperationPermission is { } permission ? ", " + FormatStringLiteral(permission) : string.Empty)})));");
+                    $"        services.Add(ServiceDescriptor.KeyedSingleton<global::Elarion.Abstractions.Dispatch.IOperationGate>(typeof({handler.RequestFqn}), new global::Elarion.Pipeline.AuthorizationGate(__handlerMetadata{(handler.OperationPermission is { } permission ? ", " + FormatStringLiteral(permission) : string.Empty)})));");
         }
     }
 

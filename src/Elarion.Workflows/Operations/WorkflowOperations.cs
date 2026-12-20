@@ -365,7 +365,7 @@ public sealed record SignalledRun {
 /// at a time: each run with its workflow, key, state (a stalled run as stalled), advances, times and what it waits for,
 /// never its input or a step's request, answer or error.
 /// </summary>
-[Handler(JobsModule.ListRuns, Transports = JobsModule.Transports)]
+[Operation(JobsModule.ListRuns, Transports = JobsModule.Transports)]
 [Description("Lists the workflow runs that match a filter (workflow, state including stalled, key), newest first, a page at a time, with what each waits for.")]
 [ProducesError(WorkflowOperationErrors.MalformedCursor, ErrorKind.Validation)]
 [ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
@@ -398,7 +398,7 @@ internal sealed class ListRunsHandler(WorkflowRunBrowser runs, IServiceProvider 
 /// cancel and undo state, and its records in order with their states, times, waits and answers. No workflow code runs, so
 /// a run whose workflow no longer builds is read as well.
 /// </summary>
-[Handler(JobsModule.GetRun, Transports = JobsModule.Transports)]
+[Operation(JobsModule.GetRun, Transports = JobsModule.Transports)]
 [Description("Reads one workflow run by its id from the stored rows: its state, input, what it waits for and until when, its stall, and its steps in order with their states, times, answers and errors.")]
 [ProducesError(WorkflowOperationErrors.NotFound, ErrorKind.NotFound)]
 [ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
@@ -435,7 +435,7 @@ internal sealed class GetRunHandler(WorkflowRunBrowser runs, IServiceProvider se
 /// Cancels a workflow run, with or without the undos of its recorded steps: what
 /// <see cref="IWorkflows.CancelAsync(Guid, bool, CancellationToken)"/> does, and its outcome.
 /// </summary>
-[Handler(JobsModule.CancelRun, Transports = JobsModule.Transports)]
+[Operation(JobsModule.CancelRun, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Cancels one workflow run, with or without the undos of its recorded steps, and answers the outcome.")]
 [ProducesError(WorkflowOperationErrors.TenantRequired, ErrorKind.Forbidden)]
@@ -458,7 +458,7 @@ internal sealed class CancelRunHandler(IWorkflows workflows, IAuditScope audit, 
 /// undos among them, and lets the run go on from there, reopening a failed or cancelled run. The earlier steps are not
 /// run again: their answers stay recorded.
 /// </summary>
-[Handler(JobsModule.RetryRunFrom, Transports = JobsModule.Transports)]
+[Operation(JobsModule.RetryRunFrom, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Runs one workflow run again from a named step: deletes that step's record and every later one, and lets the run go on from there; a failed or cancelled run waits again.")]
 [ProducesError(WorkflowOperationErrors.NotFound, ErrorKind.NotFound)]
@@ -486,7 +486,7 @@ internal sealed class RetryRunFromHandler(WorkflowRunRepairs repairs, IAuditScop
 /// Lets a stalled workflow run go on with the code: deletes its records from the first one that no longer fits, where its
 /// advance stopped, and makes it due. The steps before it are not run again.
 /// </summary>
-[Handler(JobsModule.AcceptRunChange, Transports = JobsModule.Transports)]
+[Operation(JobsModule.AcceptRunChange, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Lets one stalled workflow run go on with the current code from its first step that no longer fits: deletes the records from there on and makes the run due.")]
 [ProducesError(WorkflowOperationErrors.NotFound, ErrorKind.NotFound)]
@@ -511,7 +511,7 @@ internal sealed class AcceptRunChangeHandler(WorkflowRunRepairs repairs, IAuditS
 /// Sends a signal to a workflow run, by its id or by its workflow and key: the run's workflow names the signal, and the
 /// value is read as the signal's type with the host's JSON metadata, then kept as a send from code keeps it.
 /// </summary>
-[Handler(JobsModule.SignalRun, Transports = JobsModule.Transports)]
+[Operation(JobsModule.SignalRun, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
 [Description("Sends a signal its workflow declares to one workflow run, by the run's id or by its workflow and key, with a JSON value of the signal's type, and answers the outcome.")]
 [ProducesError(WorkflowOperationErrors.NotFound, ErrorKind.NotFound)]

@@ -59,7 +59,7 @@ public sealed class ModuleTemplateTests : IDisposable {
         implementation.Should().Contain("[AppModule(\"TimeTracking\", Schema = \"time_tracking\", Database = ElarionDatabaseKind.PostgreSql)]")
             .And.Contain("public static partial class TimeTrackingModule;")
             .And.Contain("[SqlRecord(\"time_tracking.items\")]")
-            .And.Contain("[Handler(\"timeTracking.addItem\")]")
+            .And.Contain("[Operation(\"timeTracking.addItem\")]")
             .And.Contain("[HttpEndpoint(\"time-tracking/items\")]");
         Read(module, "src/Contoso.TimeTracking/Contoso.TimeTracking.csproj")
             .Should().Contain("<EmbeddedResource Include=\"Migrations/**/*.sql\" />")

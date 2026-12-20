@@ -14,7 +14,7 @@ namespace Billing.Application.Modules.Invoicing.Exports;
 /// answer names the job, which the Jobs page shows with its progress while it runs. Requires the
 /// <c>invoices.export</c> permission (ADR-0141).
 /// </summary>
-[Handler("invoices.export")]
+[Operation("invoices.export")]
 [Description("Exports a client's invoices of one year as CSV, in the background.")]
 public sealed class StartInvoiceExport(ISqlSession db, ICurrentUser user, IJobs jobs, TimeProvider clock)
     : IHandler<StartInvoiceExport.Command, Result<StartInvoiceExport.Response, InvoiceClientNotFound>> {

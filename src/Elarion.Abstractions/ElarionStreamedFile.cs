@@ -23,7 +23,7 @@ public enum FileDisposition {
 /// <remarks>
 /// <para>
 /// Only HTTP can carry it. The JSON surfaces (JSON-RPC, MCP, connections) and the replaying decorators
-/// (<c>[Idempotent]</c>, <c>[Cacheable]</c>) need a payload that serializes, so a <c>[Handler]</c> or a cached or
+/// (<c>[Idempotent]</c>, <c>[Cacheable]</c>) need a payload that serializes, so an <c>[Operation]</c> or a cached or
 /// idempotent handler that responds with it is a compile-time error. A file a JSON client must receive is an
 /// <see cref="ElarionFile"/> (small) or a pending blob the client downloads (large); see ADR-0098.
 /// </para>

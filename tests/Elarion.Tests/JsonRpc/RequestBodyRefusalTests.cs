@@ -186,7 +186,7 @@ public sealed partial class RequestBodyRefusalTests {
         await using var provider = new ServiceCollection().BuildServiceProvider();
 
         var result = await Elarion.JsonRpc.Mcp.RpcToolInvoker.InvokeAsync(
-            dispatcher.Registry, HandlerTransports.All, "methods.save", JsonDocument.Parse(Item("99")).RootElement, provider,
+            dispatcher.Registry, OperationTransports.All, "methods.save", JsonDocument.Parse(Item("99")).RootElement, provider,
             CanonicalOptions(reflection), ct: TestContext.Current.CancellationToken);
 
         result.IsError.Should().BeTrue();

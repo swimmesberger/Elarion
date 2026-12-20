@@ -59,10 +59,10 @@ thing by two routes — finalising a draft directly, or by approving it, which f
 route ran first. Name one operation on both:
 
 ```csharp
-[Handler("invoices.finalise"), Idempotent(Operation = "invoices.finalise", Scope = IdempotencyScope.Global)]
+[Operation("invoices.finalise"), Idempotent(Operation = "invoices.finalise", Scope = IdempotencyScope.Global)]
 public sealed class FinaliseInvoice(…) : IHandler<FinaliseInvoice.Command, Result<InvoiceDetail>> { … }
 
-[Handler("invoices.approve"), Idempotent(Operation = "invoices.finalise", Scope = IdempotencyScope.Global)]
+[Operation("invoices.approve"), Idempotent(Operation = "invoices.finalise", Scope = IdempotencyScope.Global)]
 public sealed class ApproveInvoice(…) : IHandler<ApproveInvoice.Command, Result<InvoiceDetail>> { … }
 ```
 

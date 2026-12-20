@@ -93,7 +93,7 @@ declared, which the handler opens through `IUploadedFiles`.
 ```csharp
 using VContact = Elarion.Contacts.Contact;
 
-[Handler("people.import")]
+[Operation("people.import")]
 public sealed class ImportPeople(ContactReader reader, IUploadedFiles uploads, CrmDbContext db)
     : IHandler<ImportPeople.Command, Result<ImportPeople.Response>> {
     public sealed record Command : ICommand {
@@ -254,7 +254,7 @@ through a client that cannot reach internal addresses.
 ### A small file for any transport
 
 ```csharp
-[Handler("people.export")]
+[Operation("people.export")]
 public sealed class ExportPeople(CrmDbContext db) : IHandler<ExportPeople.Query, Result<ElarionFile>> {
     public sealed record Query : IQuery;
 

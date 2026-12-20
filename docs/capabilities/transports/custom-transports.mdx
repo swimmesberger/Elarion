@@ -25,22 +25,22 @@ split. Elarion's own HTTP wire is the
 
 ## Choose typed or name-based dispatch
 
-Use `HandlerInvoker` when the adapter knows the request and response types at compile time. Use the
-transport-neutral `HandlerDispatcher` when messages route by operation name.
+Use `OperationInvoker` when the adapter knows the request and response types at compile time. Use the
+transport-neutral `OperationDispatcher` when messages route by operation name.
 
 | Seam | Package | Purpose |
 | --- | --- | --- |
 | `IHandler<TRequest,TResponse>`, `Result<T>`, `AppError` | `Elarion.Abstractions` | Application contract and error model |
-| `HandlerDispatcher` | `Elarion.Abstractions` (namespace `Elarion.Abstractions.Dispatch`) | Named request/reply bus with no wire format |
+| `OperationDispatcher` | `Elarion.Abstractions` (namespace `Elarion.Abstractions.Dispatch`) | Named request/reply bus with no wire format |
 | `DispatchScopeContext`, `CreateDispatchScope`, `SeedScope` | `Elarion.Abstractions` (namespace `Elarion.Abstractions.Dispatch`) | Per-call scope-seeding rail |
-| `HandlerInvoker` | `Elarion` | Typed scope + resolve + invoke + dispose helper |
-| `IStreamHandler<TRequest,TItem>`, `StreamHandlerInvoker` | `Elarion.Abstractions`, `Elarion` | Typed startup + scoped server-streaming invocation |
-| `ConnectionHandlerInvoker` | `Elarion` | Connection-boundary variant of the invokers, bound once per connection: each call captures one `ClientConnection` snapshot, seeds it (plus its `ClaimsPrincipal`) under exact types so adapter enrichment cannot spoof framework identity, and filters named dispatch through `HandlerTransports.Connection` |
+| `OperationInvoker` | `Elarion` | Typed scope + resolve + invoke + dispose helper |
+| `IStreamHandler<TRequest,TItem>`, `StreamOperationInvoker` | `Elarion.Abstractions`, `Elarion` | Typed startup + scoped server-streaming invocation |
+| `ConnectionOperationInvoker` | `Elarion` | Connection-boundary variant of the invokers, bound once per connection: each call captures one `ClientConnection` snapshot, seeds it (plus its `ClaimsPrincipal`) under exact types so adapter enrichment cannot spoof framework identity, and filters named dispatch through `OperationTransports.Connection` |
 | `ICurrentUser`, `IAuthorizer` | `Elarion.Abstractions` | Transport-neutral identity and authorization |
 | `IAppErrorTranslator<TError>` | `Elarion.Abstractions` | Protocol-specific error translation |
 
 The operation wire (and `JsonRpcDispatcher`) and `McpDispatcher` filter one generated operation registry by
-`HandlerTransports.Rpc` and `HandlerTransports.Mcp`. REST `[HttpEndpoint]` is route/verb based and is
+`OperationTransports.Rpc` and `OperationTransports.Mcp`. REST `[HttpEndpoint]` is route/verb based and is
 not part of the named bus.
 
 ## Seed each call scope
@@ -83,26 +83,26 @@ unauthorized.
 Typed adapters such as gRPC and CLIs usually use:
 
 ```csharp
-var result = await HandlerInvoker.InvokeAsync<CreateClientCommand, ClientDto>(
+var result = await OperationInvoker.InvokeAsync<CreateClientCommand, ClientDto>(
     rootProvider, command, context, ct);
 
 // Requests declaring their response type via a self-typed marker (ICommand<TSelf, TResponse> /
 // IQuery<TSelf, TResponse>) need no explicit generic arguments:
-var inferred = await HandlerInvoker.InvokeAsync(rootProvider, command, context, ct);
+var inferred = await OperationInvoker.InvokeAsync(rootProvider, command, context, ct);
 ```
 
 Bidirectional connection adapters (the codec of an `Elarion.Connections` transport) bind a
-`ConnectionHandlerInvoker` once per connection instead of hand-rolling the scope: each call captures the
+`ConnectionOperationInvoker` once per connection instead of hand-rolling the scope: each call captures the
 connection's immutable identity snapshot exactly once, so an identity promotion racing the dispatch
 affects the next message rather than the scope underneath the current one:
 
 ```csharp
-var invoker = new ConnectionHandlerInvoker(rootProvider, connectionSink);
+var invoker = new ConnectionOperationInvoker(rootProvider, connectionSink);
 
 var result = await invoker.InvokeAsync(new StartCommand(...), ct);   // inferred via self-typed marker
 var explicitResult = await invoker.InvokeAsync<StartCommand, StartAck>(decoded, ct);
 
-// Decoded named traffic is filtered to routes exposed with HandlerTransports.Connection; unknown and
+// Decoded named traffic is filtered to routes exposed with OperationTransports.Connection; unknown and
 // other-transport names return the same generic NotFound so exposure is never leaked.
 var named = await invoker.InvokeNamedAsync(dispatcher, name, decodedRequest, ct);
 ```
@@ -126,7 +126,7 @@ For an explicit server-streaming-capable transport (including Elarion's gRPC ser
 the typed seam. Startup errors are normal `AppError`s; keep the accepted invocation alive while writing items:
 
 ```csharp
-var started = await StreamHandlerInvoker.InvokeAsync<ExportRequest, ExportRow>(provider, request, context, ct);
+var started = await StreamOperationInvoker.InvokeAsync<ExportRequest, ExportRow>(provider, request, context, ct);
 if (!started.IsSuccess) return MapError(started.Error);
 await using var stream = started.Value;
 await foreach (var row in stream.WithCancellation(ct)) await WriteItemAsync(row, ct);
@@ -141,7 +141,7 @@ client and duplex streams belong to a transport-specific protocol or `Elarion.Co
 ## Answer denials before payload errors
 
 If your transport binds a wire payload into the request type itself, call
-`route.EvaluateGateAsync(scope.ServiceProvider, ct)` (or `HandlerGates.EvaluateAsync<TRequest>(scope, ct)`) when binding
+`route.EvaluateGateAsync(scope.ServiceProvider, ct)` (or `OperationGates.EvaluateAsync<TRequest>(scope, ct)`) when binding
 fails and, for a non-`null` `AppError`, translate that instead of reporting the payload error — so an unauthenticated
 or forbidden caller gets the 401/403 equivalent and never learns the parameter requirements. When binding succeeds,
 dispatch as usual; the decorator pipeline enforces authorization on the bound request. See
@@ -171,7 +171,7 @@ host chooses exposure at startup, map imperatively (ADR-0031):
 ```csharp
 dispatcher.Map<MyRequest, MyResponse>(
     "my.operation",
-    HandlerTransports.Rpc | HandlerTransports.Mcp);
+    OperationTransports.Rpc | OperationTransports.Mcp);
 ```
 
 The named bus has a generic map because its schema and serialization metadata are explicit. REST has no
@@ -207,7 +207,7 @@ var principal = new ClaimsPrincipal(new ClaimsIdentity(
 var context = new DispatchScopeContext();
 context.Set<ClaimsPrincipal>(principal);
 
-var result = await HandlerInvoker.InvokeAsync<CreateClientCommand, ClientDto>(
+var result = await OperationInvoker.InvokeAsync<CreateClientCommand, ClientDto>(
     provider,
     new CreateClientCommand(/* parsed arguments */),
     context,

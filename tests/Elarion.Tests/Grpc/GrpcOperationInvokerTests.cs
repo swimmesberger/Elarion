@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Elarion.Tests.Grpc;
 
-public sealed class GrpcHandlerInvokerTests {
+public sealed class GrpcOperationInvokerTests {
     [Theory]
     [InlineData(ErrorKind.Validation, StatusCode.InvalidArgument, "validation")]
     [InlineData(ErrorKind.NotFound, StatusCode.NotFound, "not-found")]
@@ -57,7 +57,7 @@ public sealed class GrpcHandlerInvokerTests {
                 return principal;
             })
             .BuildServiceProvider();
-        var invoker = provider.GetRequiredService<GrpcHandlerInvoker>();
+        var invoker = provider.GetRequiredService<GrpcOperationInvoker>();
 
         var response = await invoker.InvokeUnaryAsync(
             new WireRequest("input"),
@@ -78,7 +78,7 @@ public sealed class GrpcHandlerInvokerTests {
             .AddScoped<IHandler<ApplicationRequest, Result<ApplicationResponse>>, MappingHandler>()
             .AddElarionGrpcTransport(_ => principal)
             .BuildServiceProvider();
-        var service = new GeneratedUnaryService(provider.GetRequiredService<GrpcHandlerInvoker>());
+        var service = new GeneratedUnaryService(provider.GetRequiredService<GrpcOperationInvoker>());
 
         var response = await service.Unary(
             new WireRequest("input"),
@@ -94,7 +94,7 @@ public sealed class GrpcHandlerInvokerTests {
             .AddScoped<IHandler<InferredRequest, Result<ApplicationResponse>>, InferredHandler>()
             .AddElarionGrpcTransport(_ => principal)
             .BuildServiceProvider();
-        var invoker = provider.GetRequiredService<GrpcHandlerInvoker>();
+        var invoker = provider.GetRequiredService<GrpcOperationInvoker>();
 
         var response = await invoker.InvokeUnaryAsync(
             new InferredRequest("input"),
@@ -111,7 +111,7 @@ public sealed class GrpcHandlerInvokerTests {
             .AddElarionGrpcTransport(_ => new ClaimsPrincipal())
             .AddScoped<IHandler<ApplicationRequest, Result<ApplicationResponse>>, FailingHandler>()
             .BuildServiceProvider();
-        var invoker = provider.GetRequiredService<GrpcHandlerInvoker>();
+        var invoker = provider.GetRequiredService<GrpcOperationInvoker>();
 
         var action = async () => await invoker.InvokeUnaryAsync(
             new WireRequest("ignored"),
@@ -134,7 +134,7 @@ public sealed class GrpcHandlerInvokerTests {
                 new RecordingDecorator(sp.GetRequiredService<InnerHandler>(), sp.GetRequiredService<CallLog>()))
             .AddElarionGrpcTransport(_ => new ClaimsPrincipal())
             .BuildServiceProvider();
-        var invoker = provider.GetRequiredService<GrpcHandlerInvoker>();
+        var invoker = provider.GetRequiredService<GrpcOperationInvoker>();
 
         var response = await invoker.InvokeUnaryAsync(
             new WireRequest("value"),
@@ -158,8 +158,8 @@ public sealed class GrpcHandlerInvokerTests {
         provider.GetRequiredService<IAppErrorTranslator<RpcException>>().Should().BeSameAs(custom);
         provider.GetRequiredService<IGrpcPrincipalFactory>()
             .CreatePrincipal(new TestServerCallContext(CancellationToken.None)).Should().BeSameAs(principal);
-        provider.GetRequiredService<GrpcHandlerInvoker>().Should().NotBeNull();
-        provider.GetRequiredService<GrpcStreamHandlerInvoker>().Should().NotBeNull();
+        provider.GetRequiredService<GrpcOperationInvoker>().Should().NotBeNull();
+        provider.GetRequiredService<GrpcStreamOperationInvoker>().Should().NotBeNull();
     }
 
     [Fact]
@@ -231,7 +231,7 @@ public sealed class GrpcHandlerInvokerTests {
         public abstract Task<WireResponse> Unary(WireRequest request, ServerCallContext context);
     }
 
-    private sealed class GeneratedUnaryService(GrpcHandlerInvoker grpc) : GeneratedUnaryServiceBase {
+    private sealed class GeneratedUnaryService(GrpcOperationInvoker grpc) : GeneratedUnaryServiceBase {
         public override Task<WireResponse> Unary(WireRequest request, ServerCallContext context) {
             return grpc.InvokeUnaryAsync(
                 request,

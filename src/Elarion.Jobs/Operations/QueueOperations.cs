@@ -64,7 +64,7 @@ public sealed record QueueInfo {
 /// runs in, or a pause names, by name, each with its waiting and running jobs, the due time of its oldest overdue job, its
 /// limits, its priority and its pause. In a tenant the counts are that tenant's jobs; a pause is the store's.
 /// </summary>
-[Handler(JobsModule.ListQueues, Transports = JobsModule.Transports)]
+[Operation(JobsModule.ListQueues, Transports = JobsModule.Transports)]
 [Description("Lists the job queues with their waiting and running jobs, the due time of the oldest overdue job, their limits, their priority and their pause.")]
 internal sealed class ListQueuesHandler(JobQueues queues) : IHandler<ListQueues, Result<QueueList>> {
     /// <inheritdoc />
@@ -103,7 +103,7 @@ public sealed record PauseQueue : ICommand {
 /// (<see cref="JobsErrors.ApplicationWide"/>): pause it in no tenant or in the system scope.
 /// </para>
 /// </remarks>
-[Handler(JobsModule.PauseQueue, Transports = JobsModule.Transports)]
+[Operation(JobsModule.PauseQueue, Transports = JobsModule.Transports)]
 [NoTransaction]
 [Auditable(RequiresTrail = false)]
 [Description("Pauses a job queue on every node, with a note that says why, until it is resumed. Running jobs go on and enqueues are accepted.")]
@@ -136,7 +136,7 @@ public sealed record ResumeQueue : ICommand {
 /// each other, on the others. A queue that is not paused stays as it is. Answers the queue as it is now; the same rules of
 /// tenants as <c>jobs.queues.pause</c>.
 /// </summary>
-[Handler(JobsModule.ResumeQueue, Transports = JobsModule.Transports)]
+[Operation(JobsModule.ResumeQueue, Transports = JobsModule.Transports)]
 [NoTransaction]
 [Auditable(RequiresTrail = false)]
 [Description("Resumes a paused job queue on every node; its due jobs start at once.")]

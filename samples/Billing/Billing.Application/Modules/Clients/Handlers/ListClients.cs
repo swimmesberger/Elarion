@@ -10,7 +10,7 @@ namespace Billing.Application.Modules.Clients.Handlers;
 /// cached under its resource, <c>clients</c>, which <see cref="CreateClient"/> invalidates by default, so the list
 /// refreshes the moment a client is added (ADR-0141). <see cref="Query.Search"/> narrows the list to the clients whose
 /// name or number starts with it, ignoring case: the invoice form's client picker searches with it as the person types.</summary>
-[Handler("clients.list")]
+[Operation("clients.list")]
 [Cacheable(DurationSeconds = 60)]
 public sealed partial class ListClients(ISqlSession db, ICurrentUser user)
     : IHandler<ListClients.Query, Result<ListClients.Response>> {

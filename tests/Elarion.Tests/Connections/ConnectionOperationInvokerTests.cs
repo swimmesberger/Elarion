@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Elarion.Tests.Connections;
 
-public sealed class ConnectionHandlerInvokerTests {
+public sealed class ConnectionOperationInvokerTests {
     private sealed record Request(string Value);
 
     private sealed record Response(
@@ -38,7 +38,7 @@ public sealed class ConnectionHandlerInvokerTests {
         using var provider = CreateUnaryProvider(calls);
         var metadata = new CustomMetadata("adapter-value");
 
-        var invoker = new ConnectionHandlerInvoker(provider, sink);
+        var invoker = new ConnectionOperationInvoker(provider, sink);
 
         var result = await invoker.InvokeAsync<Request, Response>(
             new Request("hello"),
@@ -62,7 +62,7 @@ public sealed class ConnectionHandlerInvokerTests {
         var spoofedConnection = Connection("spoofed", spoofedPrincipal, 99);
         using var provider = CreateUnaryProvider(new CallLog());
 
-        var result = await new ConnectionHandlerInvoker(provider, new CountingSink(snapshot))
+        var result = await new ConnectionOperationInvoker(provider, new CountingSink(snapshot))
             .InvokeAsync<Request, Response>(
                 new Request("protected"),
                 context => {
@@ -82,7 +82,7 @@ public sealed class ConnectionHandlerInvokerTests {
         var sink = new PromotingGetterSink(oldSnapshot, newSnapshot);
         using var provider = CreateUnaryProvider(new CallLog());
 
-        var result = await new ConnectionHandlerInvoker(provider, sink).InvokeAsync<Request, Response>(
+        var result = await new ConnectionOperationInvoker(provider, sink).InvokeAsync<Request, Response>(
             new Request("race"),
             context => sink.PromotionObservedDuringEnrichment = sink.ReadCount == 1,
             TestContext.Current.CancellationToken);
@@ -100,7 +100,7 @@ public sealed class ConnectionHandlerInvokerTests {
         var sink = new MutableSink(oldSnapshot);
         using var provider = CreateUnaryProvider(new CallLog());
 
-        var invoker = new ConnectionHandlerInvoker(provider, sink);
+        var invoker = new ConnectionOperationInvoker(provider, sink);
 
         var first = await invoker.InvokeAsync<Request, Response>(
             new Request("first"), TestContext.Current.CancellationToken);
@@ -122,7 +122,7 @@ public sealed class ConnectionHandlerInvokerTests {
             .BuildServiceProvider();
 
         var result =
-            await new ConnectionHandlerInvoker(provider, new CountingSink(Connection("failure", Principal("user"))))
+            await new ConnectionOperationInvoker(provider, new CountingSink(Connection("failure", Principal("user"))))
                 .InvokeAsync<Request, Response>(new Request("fail"), TestContext.Current.CancellationToken);
 
         result.IsSuccess.Should().BeFalse();
@@ -137,7 +137,7 @@ public sealed class ConnectionHandlerInvokerTests {
             .AddScoped<IHandler<InferredRequest, Result<InferredResponse>>, InferredHandler>()
             .BuildServiceProvider();
         var invoker =
-            new ConnectionHandlerInvoker(provider, new CountingSink(Connection("inferred", Principal("user"))));
+            new ConnectionOperationInvoker(provider, new CountingSink(Connection("inferred", Principal("user"))));
 
         var result = await invoker.InvokeAsync(
             new InferredRequest("inferred"), TestContext.Current.CancellationToken);
@@ -158,7 +158,7 @@ public sealed class ConnectionHandlerInvokerTests {
             .AddScoped<IStreamHandler<InferredStreamRequest, int>, InferredStreamHandler>()
             .BuildServiceProvider();
         var invoker =
-            new ConnectionHandlerInvoker(provider, new CountingSink(Connection("inferred", Principal("user"))));
+            new ConnectionOperationInvoker(provider, new CountingSink(Connection("inferred", Principal("user"))));
 
         var start = await invoker.InvokeStreamAsync(
             new InferredStreamRequest(), TestContext.Current.CancellationToken);
@@ -174,7 +174,7 @@ public sealed class ConnectionHandlerInvokerTests {
     public async Task InvokeNamedAsync_FiltersConnectionRoutesAndValidatesDecodedType() {
         var connectionCalls = 0;
         var jsonRpcCalls = 0;
-        var dispatcher = new HandlerDispatcher()
+        var dispatcher = new OperationDispatcher()
             .MapDelegate<Request, Response>(
                 "connection.call",
                 (request, services, _) => {
@@ -183,7 +183,7 @@ public sealed class ConnectionHandlerInvokerTests {
                     return ValueTask.FromResult<Result<Response>>(
                         new Response(request.Value, values.Principal!, values.Connection!, values.Metadata));
                 },
-                HandlerTransports.Connection)
+                OperationTransports.Connection)
             .MapDelegate<Request, Response>(
                 "jsonrpc.only",
                 (request, _, _) => {
@@ -192,7 +192,7 @@ public sealed class ConnectionHandlerInvokerTests {
                         new Response(request.Value, new ClaimsPrincipal(), Connection("unused", new ClaimsPrincipal()),
                             null));
                 },
-                HandlerTransports.Rpc)
+                OperationTransports.Rpc)
             .Freeze();
         var snapshot = Connection("named", Principal("named-user"));
         var sink = new CountingSink(snapshot);
@@ -201,7 +201,7 @@ public sealed class ConnectionHandlerInvokerTests {
             .AddSingleton<IDispatchScopeInitializer, ScopeValuesInitializer>()
             .BuildServiceProvider();
 
-        var invoker = new ConnectionHandlerInvoker(provider, sink);
+        var invoker = new ConnectionOperationInvoker(provider, sink);
 
         var success = await invoker.InvokeNamedAsync(
             dispatcher,
@@ -243,7 +243,7 @@ public sealed class ConnectionHandlerInvokerTests {
             .AddScoped<IStreamHandler<StreamRequest, int>, ObservingStreamHandler>()
             .BuildServiceProvider();
 
-        var start = await new ConnectionHandlerInvoker(provider, new CountingSink(snapshot))
+        var start = await new ConnectionOperationInvoker(provider, new CountingSink(snapshot))
             .InvokeStreamAsync<StreamRequest, int>(new StreamRequest(), TestContext.Current.CancellationToken);
 
         start.IsSuccess.Should().BeTrue();
@@ -265,7 +265,7 @@ public sealed class ConnectionHandlerInvokerTests {
             .AddScoped<IStreamHandler<StreamRequest, int>, RejectingStreamHandler>()
             .BuildServiceProvider();
 
-        var start = await new ConnectionHandlerInvoker(provider,
+        var start = await new ConnectionOperationInvoker(provider,
                 new CountingSink(Connection("rejected", Principal("user"))))
             .InvokeStreamAsync<StreamRequest, int>(new StreamRequest(), TestContext.Current.CancellationToken);
 
@@ -286,7 +286,7 @@ public sealed class ConnectionHandlerInvokerTests {
             .BuildServiceProvider();
 
         var result =
-            await new ConnectionHandlerInvoker(provider, new CountingSink(Connection("cancel", Principal("user"))))
+            await new ConnectionOperationInvoker(provider, new CountingSink(Connection("cancel", Principal("user"))))
                 .InvokeAsync<Request, Response>(new Request("cancel"), cancellation.Token);
 
         result.IsSuccess.Should().BeTrue();
@@ -300,7 +300,7 @@ public sealed class ConnectionHandlerInvokerTests {
         var sink = new CountingSink(Connection("enrichment", Principal("user")));
         using var provider = CreateUnaryProvider(calls);
 
-        var invoke = () => new ConnectionHandlerInvoker(provider, sink).InvokeAsync<Request, Response>(
+        var invoke = () => new ConnectionOperationInvoker(provider, sink).InvokeAsync<Request, Response>(
             new Request("ignored"),
             _ => throw new InvalidOperationException("enrichment failed"),
             TestContext.Current.CancellationToken);

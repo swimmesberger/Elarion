@@ -11,11 +11,11 @@ namespace Elarion.Grpc;
 /// </summary>
 /// <remarks>
 /// The hosting application configures an <see cref="IGrpcPrincipalFactory"/> once. This adapter creates the
-/// per-call dispatch context, flows cancellation, and uses <see cref="StreamHandlerInvoker"/> so the decorated
+/// per-call dispatch context, flows cancellation, and uses <see cref="StreamOperationInvoker"/> so the decorated
 /// stream-handler chain remains the only path to application code. The returned invocation owns its scope and
 /// must be disposed after enumeration. Client and duplex streaming are not part of this adapter.
 /// </remarks>
-public sealed class GrpcStreamHandlerInvoker(
+public sealed class GrpcStreamOperationInvoker(
     IServiceProvider services,
     IGrpcPrincipalFactory principalFactory,
     IAppErrorTranslator<RpcException> errorTranslator) {
@@ -29,7 +29,7 @@ public sealed class GrpcStreamHandlerInvoker(
     /// <param name="callContext">The exact gRPC context for this call.</param>
     /// <returns>The accepted stream invocation. Dispose it after enumeration.</returns>
     /// <exception cref="RpcException">The registered gRPC translator's representation of a failed stream startup.</exception>
-    public async Task<StreamHandlerInvocation<TItem>> InvokeServerStreamingAsync<TRequest, TItem>(
+    public async Task<StreamOperationInvocation<TItem>> InvokeServerStreamingAsync<TRequest, TItem>(
         TRequest request,
         ServerCallContext callContext)
         where TRequest : notnull {
@@ -42,7 +42,7 @@ public sealed class GrpcStreamHandlerInvoker(
         context.Set(principal);
         context.Set(callContext);
 
-        var result = await StreamHandlerInvoker.InvokeAsync<TRequest, TItem>(
+        var result = await StreamOperationInvoker.InvokeAsync<TRequest, TItem>(
             services,
             request,
             context,
@@ -64,7 +64,7 @@ public sealed class GrpcStreamHandlerInvoker(
     /// <param name="callContext">The exact gRPC context for this call.</param>
     /// <returns>The accepted stream invocation. Dispose it after enumeration.</returns>
     /// <exception cref="RpcException">The registered gRPC translator's representation of a failed stream startup.</exception>
-    public Task<StreamHandlerInvocation<TItem>> InvokeServerStreamingAsync<TRequest, TItem>(
+    public Task<StreamOperationInvocation<TItem>> InvokeServerStreamingAsync<TRequest, TItem>(
         IStreamRequest<TRequest, TItem> request,
         ServerCallContext callContext)
         where TRequest : notnull, IStreamRequest<TRequest, TItem> {

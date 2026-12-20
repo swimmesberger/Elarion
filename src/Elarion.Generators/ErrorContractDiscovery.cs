@@ -219,7 +219,7 @@ internal static class ErrorContractDiscovery {
                     hasHiddenResource = true;
             }
 
-        // A [Handler] responds with Result<T>, so it can always refuse: an undeclared one takes the implicit requirement.
+        // An [Operation] responds with Result<T>, so it can always refuse: an undeclared one takes the implicit requirement.
         if (hasAuthorization || OperationDefaults.TakesImplicitRequirement(handler, requestType, canRefuse: true)) {
             yield return new ErrorDeclaration("unauthorized", "Unauthorized", null);
             yield return new ErrorDeclaration("forbidden", "Forbidden", null);
