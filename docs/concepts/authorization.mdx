@@ -60,6 +60,9 @@ A handler does not take the implicit requirement when
   operation's permission still applies next to it;
 - it is **`[AllowAnonymous]`**: public, no authorization at all;
 - it **consumes an event**: it acts on behalf of the application ([below](#on-whose-behalf-the-application-acts));
+- it is **application-only**: a `[Job]` handler, or one marked `[ApplicationOnly]`. Only the application sends it, so
+  it has no permission, and a call from outside the application is refused
+  ([below](#handlers-only-the-application-sends));
 - its response is **not a `Result`**: no transport dispatches such a handler, so only application code reaches it,
   and it has no way to answer a refusal.
 
@@ -195,7 +198,8 @@ Some code serves no caller at all and runs as an application call from the start
   raised by a command whose caller was admitted; an integration event was published by a system the application
   trusts to publish it. A consumer takes no implicit requirement. A requirement it declares still applies, and on a
   delivery scope there is no caller to satisfy it.
-- **Scheduled jobs**, **actor event relays** and **`[AllowAnonymous]` handlers**.
+- **Jobs**, **workflows**, **durable objects**, **node timers**, **actor event relays** and **`[AllowAnonymous]`
+  handlers**.
 
 Start one yourself only at an entry point of your own that serves no caller, such as a hosted service that sends
 commands, never around code that serves a caller:
@@ -204,6 +208,27 @@ commands, never around code that serves a caller:
 using var call = ApplicationCall.Begin();
 await sender.SendAsync(new PurgeExpired.Command(), ct);
 ```
+
+### Handlers only the application sends
+
+A [job](/docs/capabilities/jobs)'s handler is run by the job worker, never by a caller. It is **application-only**: it
+takes no permission, so it appears in no grants file, catalog or TypeScript `Permissions`, and it runs only inside an
+application call. A call that reaches it from outside one is refused with `forbidden` and a warning in the log that
+names the handler: gRPC by type, a custom transport, a typed connection call, an endpoint of the host, a test that
+sends it directly. Without that refusal, dropping the permission would leave such a caller unchecked.
+
+Mark any other handler that only the application sends `[ApplicationOnly]`, such as the step a job sends for each page
+it writes:
+
+```csharp
+[ApplicationOnly]
+public sealed class WriteExportPage(IJobContext job, ISqlSession sql) : IHandler<WriteExportPage.Command> { /* … */ }
+```
+
+The build refuses what would contradict it: offering an application-only handler on a transport or a route
+(`ELAUTH017`), and making it `[AllowAnonymous]`, declaring a requirement on an `[ApplicationOnly]` handler, a consumer,
+a response that is not a `Result`, or a stream handler (`ELAUTH018`). A user who should start the work gets an
+operation of their own that enqueues the job or sends the command. Why: [ADR-0242](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0242-a-job-handler-is-application-only.md).
 
 ## The authorizer seam
 

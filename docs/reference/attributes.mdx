@@ -399,7 +399,8 @@ work or an integration event.
 - **Package:** `Elarion.Abstractions` (Jobs) · **Applies to:** class (single, not inherited)
 - **Triggers:** makes the command of this handler a durable job: `IJobs.EnqueueAsync` stores the command in the
   caller's unit of work, and a worker of any node runs it later through the handler's whole pipeline. The handler
-  needs neither `[Handler]` nor a route, and may have both. Running the job needs the package `Elarion.Jobs` and a SQL
+  needs neither `[Handler]` nor a route, and may have neither: it is application-only, like
+  [`[ApplicationOnly]`](#applicationonly) (`ELAUTH017`). Running the job needs the package `Elarion.Jobs` and a SQL
   database in the host.
 
 | Parameter | Type | Default | Meaning |
@@ -1017,6 +1018,15 @@ Handler requirements are class attributes the handler-registration generator rea
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (single, inherited)
 - **Triggers:** marks a handler as public; authorization is skipped entirely, the operation's own permission included, and wins over any `Require*` attribute. Its in-process calls run as application calls. Marker only — no parameters.
+
+### `[ApplicationOnly]`
+
+- **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (single, inherited)
+- **Triggers:** marks a handler that only the application sends, in process: it takes no permission and is in no
+  catalog, and a call from outside an application call is refused with `forbidden`. A `[Job]` handler is
+  application-only without it. Offering the handler on a transport or a route is `ELAUTH017`; `[AllowAnonymous]`, a
+  declared requirement, an event, a response that is not a `Result` or a stream handler is `ELAUTH018`. Marker only —
+  no parameters.
 
 ### `[RequireAuthenticated]`
 

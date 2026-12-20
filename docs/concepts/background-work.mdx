@@ -289,7 +289,7 @@ the call is made again, and no framework can prevent that. Pass `IJobContext.Job
 attempt, as the idempotency key, so that the other system recognises the second call.
 
 ```csharp
-await payments.ChargeAsync(order.Total, idempotencyKey: job.JobId!.Value.ToString("N"), ct);
+await payments.ChargeAsync(order.Total, idempotencyKey: job.Id.ToString("N"), ct);
 ```
 
 Where the other system has no such key, decide which is worse, twice or not at all; for the second declare

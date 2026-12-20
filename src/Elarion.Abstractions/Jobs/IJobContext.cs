@@ -2,8 +2,8 @@ namespace Elarion.Abstractions.Jobs;
 
 /// <summary>
 /// Tells a handler whether its scope runs a job, and which (ADR-0221). Inject it into any handler or service: outside a
-/// job it answers <see cref="IsJob"/> <see langword="false"/>, so a handler that both a user and a job call can tell
-/// the two apart, and a handler that injects it works without the jobs package.
+/// job it answers <see cref="IsJob"/> <see langword="false"/>, so a handler that runs both in a job and when another
+/// handler sends its command can tell the two apart, and a handler that injects it works without the jobs package.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -19,7 +19,7 @@ namespace Elarion.Abstractions.Jobs;
 /// A long job says how far it is with <see cref="ReportAsync"/>, which every node answers in <see cref="JobInfo.Progress"/>,
 /// and keeps its place with <see cref="SaveAsync{T}"/>, so the next attempt, a takeover after a crash and a retry by an
 /// operator go on where it stopped (<see cref="LoadAsync{T}"/>). Outside a job the three do nothing and answer nothing, so
-/// a handler that a user and a job both call needs no check.
+/// a handler that also runs outside a job needs no check.
 /// </para>
 /// </remarks>
 /// <example>

@@ -435,6 +435,10 @@ _Avoid_: permission snapshot, role export
 Code that runs on behalf of the application rather than of a caller (`ApplicationCall`): a handler the authorization
 check admitted, an event consumer, a scheduled job. A handler it calls in process is checked against what it declares
 only, never against its operation permission.
+
+**Application-only handler**:
+A handler that only the application sends, in process: a `[Job]` handler, or one marked `[ApplicationOnly]`. It has no
+permission and runs only inside an application call; a call from outside one is refused (ADR-0242).
 _Avoid_: system call, internal call, trusted call
 
 **Resource (invalidation)**:

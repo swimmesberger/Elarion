@@ -302,11 +302,15 @@ var runs = await host.Jobs.RunDueAsync();
 runs.Should().OnlyContain(run => run.Succeeded);
 ```
 
+- A job's handler is [application-only](/docs/concepts/authorization#handlers-only-the-application-sends): a test that
+  sends its command directly gets `forbidden`. Enqueue the job and run it with `RunDueAsync()`, or send it inside
+  `using var call = ApplicationCall.Begin();`.
 - Turn the host's own worker off (`Elarion:Jobs:RunWorker` set to `false`). With the worker on, `RunDueAsync` throws,
   because the worker would race the test for the jobs.
 - `EnqueuedAsync<TCommand>()` lists the committed jobs of a command, oldest first, whatever their state, each with its
   command read back as the worker would dispatch it.
-- `RunDueAsync()` runs the due jobs one at a time until none is due, through the worker's own claim, scope, tenant,
+- `RunDueAsync()` runs the due jobs one at a time until none is due, in the order the claim takes them (the queue of
+  the highest priority first, then the due time), through the worker's own claim, scope, tenant,
   pipeline and end, and returns every attempt. A handler's failure does not throw: it is an attempt with an `Error`,
   and its job waits for a retry or ended as failed by its retry rules.
 - Due is by the host's `TimeProvider`. A test that moves that clock makes a delayed job or a retry due.

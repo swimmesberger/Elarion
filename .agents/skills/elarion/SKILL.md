@@ -424,7 +424,7 @@ personal data, `network-first` for an SPA shell), `registerServiceWorker('/sw.js
 load, and `createUpdateWatcher({ currentVersion })` wired to the router's resolved navigations — it reloads into a new
 deploy only on a path change with no dialog open or field focused, never on a foreground return. Behind an
 authenticating proxy (Cloudflare Access, IAP, oauth2-proxy) pass `createSessionRenewal()`'s `fetch` to the generated
-operation client and its `eventSource` to the generated events client: an expired proxy session then renews with one
+operation client and as `fetch` to the generated events client: an expired proxy session then renews with one
 reload instead of failing as a CORS error — don't hand-roll an `X-Requested-With`/reload-on-401 wrapper.
 
 ## Rules that don't change

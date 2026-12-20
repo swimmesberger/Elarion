@@ -57,7 +57,9 @@ public sealed class SafeDeploy : IWorkflow<SafeDeploy.Input> {
 ```
 
 - **A step sends a command to its handler** and answers the handler's `Result`. It runs in the advance's transaction,
-  so its writes and its record commit together; a `[NoTransaction]` handler runs at least once.
+  so its writes and its record commit together; a `[NoTransaction]` handler runs at least once. A command that answers
+  nothing is a plain `ICommand`: `await run.StepAsync("remind", new SendReminder.Command(invoiceId))` answers a
+  `Result`, without `Unit`.
 - **A step whose handler is a `[Job]` runs as that job,** with its queue, key, limits and retries. The run waits,
   holding nothing, and goes on when the job ends. The job's id is the step's id, and `JobInfo.ParentId` names the run.
 - **A step is found by its name.** A name is used once per run; in a loop, build it from the loop's variable

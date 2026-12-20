@@ -147,8 +147,10 @@ Each of these has a reasonable alternative. The spec is written for the first on
 - **A new command clears state and progress** (FR-039), since both belong to the old command.
 - **Limits:** a text of 256 characters, a state of 64 KB as UTF-8, an interval of two seconds, as constants on
   `IJobContext`. None is a setting.
-- **A missing state type is found at run time** (FR-041), with an error that names the job and the type. A build
-  check would have to find every `SaveAsync<T>` call site; it is not built.
+- **A state type needs no hand-written context.** The generator finds every `SaveAsync<T>` and `LoadAsync<T>` call in a
+  module and adds `T` to the module's JSON metadata; a `T` that is a type parameter is refused at the call (ELJOB014),
+  and a shape the generator leaves to a context is checked there (ELRPC016). FR-041's error at run time remains for a
+  call the build cannot see.
 
 ## Decided while building pull request 5
 
@@ -248,7 +250,5 @@ Pull requests 2 to 5 are independent of each other and need only the first. The 
 
 ## Not decided yet
 
-- Whether the build should report a state type without generated JSON metadata. Today the first `SaveAsync` or
-  `LoadAsync` of that type fails with an error that names the job and the type (FR-041).
 - Whether the module's name `Jobs` collides with a module of an application. `ELMOD019` reports two modules with one
   operation name; a second module named `Jobs` needs its own answer.

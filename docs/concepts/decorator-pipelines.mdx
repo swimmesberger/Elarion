@@ -26,7 +26,9 @@ Outermost first. Each stage attaches only when its trigger applies; the three sl
 4. **`PipelineSlot.Outer`** — every call, a refused one included.
 5. [Authorization](/docs/concepts/authorization) — every handler that answers `Result`, except `[AllowAnonymous]`
    handlers and event consumers (which get a marker that their in-process calls are
-   [application calls](/docs/concepts/authorization#on-whose-behalf-the-application-acts)).
+   [application calls](/docs/concepts/authorization#on-whose-behalf-the-application-acts)). An
+   [application-only](/docs/concepts/authorization#handlers-only-the-application-sends) handler gets a check in this
+   slot that refuses a call from outside an application call.
 6. [Visibility](/docs/concepts/authorization#members-only-some-callers-see) — a response with `[VisibleWith]`
    members (hides them per caller, outside caching and idempotency).
 7. [Feature gate](/docs/concepts/feature-flags) — `[FeatureGate]`.

@@ -257,7 +257,8 @@ error `ClientEmailTaken`. See
   `UseElarion()` (Development only) so `ICurrentUser` resolves, `RequireAuthorization()` passes and the
   grant gives it every permission — exactly what the
   runnable [`samples/Billing`](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing) app
-  does. In production the JWT bearer registration above takes over.
+  does. It reads other roles from the `X-Elarion-Dev-Roles` header (`ProxyIdentityDefaults.DevelopmentRolesHeader`,
+  comma-separated), so a narrower role can be tried. In production the JWT bearer registration above takes over.
 </Callout>
 
 </Step>

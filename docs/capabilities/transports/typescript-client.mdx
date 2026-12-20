@@ -327,10 +327,10 @@ Validation attributes on the case types are enforced on the active case, at the 
 
 When the schema declares an `events` block (the host registers
 [client-event topics](/docs/capabilities/events/client-events)), the generator also emits
-`events-client.ts`: a topic-typed subscription client that multiplexes every subscription over one
-`EventSource`, validates payloads with the same generated Zod schemas, and exposes
-`$client.onConnected` as the "re-query now" signal. A connection the `EventSource` gave up on (a 401, a login
-page, a 502 mid-deploy) is reopened with a backoff (`reconnectDelay`). A schema without events produces
+`events-client.ts`: a topic-typed subscription client that multiplexes every subscription over one event stream,
+read with `fetch` so it can send `headers` (a bearer token) and `credentials`, validates payloads with the same
+generated Zod schemas, and exposes `$client.onConnected` as the "re-query now" signal. A stream that ends, fails or is
+refused (a 401, a login page, a 502 mid-deploy) is reopened with a backoff (`reconnectDelay`). A schema without events produces
 byte-identical output — the file simply doesn't exist.
 
 ```ts

@@ -223,7 +223,9 @@ dotnet test --project samples/Billing/suite/time-tracking/tests/Acme.TimeTrackin
 
 The API's launch profile serves `https://localhost:7100`, where Kestrel speaks HTTP/2, and `http://localhost:5000`.
 The dashboard lists the **api** and **web** resources with their URLs. In Development the host stamps a
-`dev-user` principal so the endpoints are callable without an external identity provider. Open the web
+`dev-user` principal so the endpoints are callable without an external identity provider. It is in the `admin` role
+unless the request names others in the `X-Elarion-Dev-Roles` header (comma-separated), so you can try what an
+`operator` or a `support` user sees. Open the web
 URL to use the UI, or call an operation directly at its own URL (substitute the API URL the dashboard shows):
 
 ```bash

@@ -9,6 +9,16 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **`IJobContext.Id`** (`Elarion.Abstractions`): the job's id without a null check, the same in every attempt; read
+  outside a job it throws with a message that says so. `JobId` stays for a handler that also runs outside a job.
+- **A plain command as a workflow step** (`Elarion.Abstractions`, `Elarion.Generators`): `run.StepAsync(name, command)`
+  takes an `ICommand` and answers a `Result`, so a step's command no longer needs `ICommand<TCommand, Unit>`; undo works
+  in every combination of plain and typed steps. It is recorded as the step of `Unit`, so a run recorded by either form
+  replays under the other.
+- **`[ApplicationOnly]`** (`Elarion.Abstractions`, ADR-0242): marks a handler that only the application sends. See the
+  breaking change to `[Job]` handlers below.
+- **`AddElarionPostgreSqlClientEvents()` without a connection string** (`Elarion.ClientEvents.PostgreSql`): the
+  fan-out across nodes on the host's own `NpgsqlDataSource`.
 - **Durable objects: the runtime** (`Elarion.DurableObjects`, new; `Elarion.Abstractions`): a class marked
   `[DurableObject("name")]` keeps a small state per key, and its calls run one at a time across nodes, each in the
   caller's transaction or one of its own, saving the state when the method succeeds and undoing everything when it
@@ -1461,6 +1471,37 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **A job's handler is application-only** (`Elarion.Generators`, `Elarion`, ADR-0242) **[BREAKING]**. A `[Job]` handler,
+  and one marked `[ApplicationOnly]`, takes no permission of its own name, so internal steps leave the grants file, the
+  permission catalog and the TypeScript `Permissions`; a call from outside an application call (gRPC by type, a custom
+  transport, a typed connection call, an endpoint of the host, a test) is refused with `forbidden` and a logged
+  warning. The build refuses offering one on a transport or a route (`ELAUTH017`) and making it `[AllowAnonymous]`,
+  declaring a requirement on `[ApplicationOnly]`, an event, a response that is not a `Result` or a stream handler
+  (`ELAUTH018`). What users must do: remove `[Handler]`, `[HttpEndpoint]` or `[AllowAnonymous]` from a `[Job]` handler
+  and give callers an operation that enqueues the job; in tests, run a job with `host.Jobs.RunDueAsync()` or send its
+  command inside `ApplicationCall.Begin()`.
+- **The events client reads its stream with `fetch`** (`@swimmesberger/elarion-client-generator`, `Elarion.AspNetCore`,
+  ADR-0243) **[BREAKING]**, so it can send a bearer token: `createElarionEvents({ url, headers, credentials, fetch })`; `headers`
+  as a function is read on every connect. It reconnects after a stream that ends, fails or is refused, with a backoff,
+  and sends `Last-Event-ID`; the wire is unchanged. The server ends a stream when the sign-in that opened it expires (at
+  least a minute after it opened), and the client reconnects with its current credential. What users must do: replace
+  the option `eventSource` with `headers`, `credentials` or `fetch`.
+- **Session renewal covers the event stream through `session.fetch`** (`@swimmesberger/elarion-pwa`) **[BREAKING]**:
+  `session.eventSource`, the options `createEventSource` and `probeIntervalMs`, `SessionEventSource` and
+  `DEFAULT_SESSION_PROBE_INTERVAL_MS` are removed. What users must do: pass `fetch: session.fetch` to
+  `createElarionEvents`.
+- **The shell takes its client events one way** (`@swimmesberger/elarion-ui-headless`) **[BREAKING]**: `createShell({
+  events })` accepts the result of `createElarionEvents(…)` as it is or its `$client` (`ClientEvents`,
+  `clientEventSource`), and so does `useList`'s `events`; `ShellTransport.eventsUrl`, which nothing read, is removed.
+  What users must do: delete `eventsUrl` from the transport and pass the events client as `events`.
+- **`Elarion.ClientEvents.PostgreSql` registers itself** on a host that names PostgreSQL, on the host's own data
+  source (the catalog's under a store per tenant); a host that registered a broadcaster of its own keeps it. Calling
+  `AddElarionPostgreSqlClientEvents` again now replaces the options and the broadcaster: the last call wins.
+- **The build describes a job's saved state** (`Elarion.Generators`): the type of every `IJobContext.SaveAsync<T>` and
+  `LoadAsync<T>` in a module joins the module's JSON metadata, so no `JsonSerializerContext` is written for it. A `T`
+  that is a type parameter is `ELJOB014`; a shape the generator leaves to a context is `ELRPC016` at the call.
+- **`host.Jobs.RunDueAsync()` runs due jobs in the order the claim takes them** (`Elarion`, `Elarion.Testing.Sql`):
+  the queue of the highest priority first, then the due time, so a test of priority needs no real worker.
 - **A cron time that a clock change skips now runs at the end of the gap** (`Elarion.Abstractions`, spec 0069
   FR-011). `CronExpression.GetNextOccurrence` used to drop a local time that does not exist on the night the clock goes
   forward, so `[ScheduledJob(Cron = "0 30 2 * * *", TimeZone = "Europe/Vienna")]` did not run that day. It now runs at

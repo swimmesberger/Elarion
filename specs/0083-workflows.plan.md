@@ -73,7 +73,9 @@ two tables, an advance that goes on through its steps, a hold on the job row per
 unique index for one open run per key, suspension by abandoning the method. Besides:
 
 - **`StartAsync<TWorkflow, TInput>`** takes two type arguments; C# cannot infer the input from the workflow.
-- **A step of a command without a value** answers `Result<Unit>`, and its record stores null.
+- **A step of a command without a value** is a plain `ICommand`: `StepAsync(name, command)` answers `Result`, with no
+  `Unit` in the application's code. It runs as the step of `Unit` underneath, so its record stores null and replays
+  under either form.
 - **JSON metadata** (the open question below, now settled): a step's request is never stored, and its answer type is
   a root of its handler's module, resolved through the host's composed options; a workflow's input becomes a root of
   its module.
