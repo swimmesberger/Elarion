@@ -14,7 +14,7 @@ namespace Billing.Tests;
 /// run's container. A test that runs handlers opens a test scope, which is rolled back. The host runs no job worker, so
 /// a test runs the jobs it enqueued itself (<c>Jobs.RunDueAsync</c>). The tests skip without a container runtime.
 /// </summary>
-public sealed class BillingHost() : ElarionTestFixture(PostgreSqlTestServer.Default), IAsyncLifetime {
+public class BillingHost() : ElarionTestFixture(PostgreSqlTestServer.Default), IAsyncLifetime {
     private WebApplicationFactory<Program>? _factory;
 
     /// <summary>The caller the host's development principal stands for: an administrator, who holds every permission.</summary>
@@ -28,7 +28,7 @@ public sealed class BillingHost() : ElarionTestFixture(PostgreSqlTestServer.Defa
 
     protected override ValueTask<IServiceProvider> StartHostAsync(ElarionTestDatabase database,
         CancellationToken cancellationToken) {
-        _factory = CreateHost(database.ConnectionString, runWorker: false, null);
+        _factory = CreateHost(database.ConnectionString, runWorker: false, ConfigureServices);
         return ValueTask.FromResult(_factory.Services);
     }
 
@@ -38,21 +38,27 @@ public sealed class BillingHost() : ElarionTestFixture(PostgreSqlTestServer.Defa
     /// </summary>
     /// <param name="runWorker">Whether the host runs the job worker (<c>Elarion:Jobs:RunWorker</c>).</param>
     /// <param name="configureServices">Replaces services of the host, after the application registered its own.</param>
-    public WebApplicationFactory<Program> CreateHost(bool runWorker, Action<IServiceCollection>? configureServices = null) {
-        return CreateHost(Database.ConnectionString, runWorker, configureServices);
+    /// <param name="settings">Configuration values of the host, over those of its appsettings.json.</param>
+    public WebApplicationFactory<Program> CreateHost(bool runWorker, Action<IServiceCollection>? configureServices = null,
+        IReadOnlyDictionary<string, string>? settings = null) {
+        return CreateHost(Database.ConnectionString, runWorker, configureServices, settings);
     }
 
     private static WebApplicationFactory<Program> CreateHost(string connectionString, bool runWorker,
-        Action<IServiceCollection>? configureServices) {
+        Action<IServiceCollection>? configureServices, IReadOnlyDictionary<string, string>? settings = null) {
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder => {
             builder.UseSetting("ConnectionStrings:billing", connectionString);
             builder.UseSetting("Elarion:Jobs:RunWorker", runWorker ? "true" : "false");
+            foreach (var (key, value) in settings ?? new Dictionary<string, string>()) builder.UseSetting(key, value);
             if (configureServices is not null) builder.ConfigureTestServices(configureServices);
         });
+    }
+
+    /// <summary>Replaces services of the host under test (not of the hosts <see cref="CreateHost(bool, Action{IServiceCollection}, IReadOnlyDictionary{string, string})"/> starts).</summary>
+    protected virtual void ConfigureServices(IServiceCollection services) {
     }
 
     protected override async ValueTask StopHostAsync() {
         if (_factory is not null) await _factory.DisposeAsync();
     }
-
 }

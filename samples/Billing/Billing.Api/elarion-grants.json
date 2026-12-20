@@ -5,13 +5,23 @@
       "clients.create",
       "clients.get",
       "clients.list",
+      "clients.setTier",
       "invoices.clientDunning",
       "invoices.create",
+      "invoices.export",
+      "invoices.getExport",
       "invoices.list",
+      "invoices.recordPayment",
       "invoices.sendStatus",
       "invoices.unbilledTime",
+      "invoicing.escalateClient",
+      "invoicing.exportInvoices",
+      "invoicing.handOverInvoice",
       "invoicing.overdueReminderJob",
+      "invoicing.scanReceipt",
       "invoicing.sendInvoiceEmail",
+      "invoicing.sendPaymentReminder",
+      "invoicing.writeExportPage",
       "jobs.cancel",
       "jobs.cancelMany",
       "jobs.get",
@@ -25,11 +35,19 @@
       "jobs.schedules.pause",
       "jobs.schedules.resume",
       "jobs.schedules.runNow",
+      "receipts.get",
+      "receipts.upload",
       "timeTracking.addTask",
       "timeTracking.book",
       "timeTracking.listEntries",
       "timeTracking.listTasks",
-      "timeTracking.searchTargets"
+      "timeTracking.searchTargets",
+      "workflows.runs.acceptChange",
+      "workflows.runs.cancel",
+      "workflows.runs.get",
+      "workflows.runs.list",
+      "workflows.runs.retryFrom",
+      "workflows.runs.signal"
     ],
     "employee": [
       "timeTracking.book",
@@ -57,13 +75,21 @@
       "jobs.schedules.list",
       "jobs.schedules.pause",
       "jobs.schedules.resume",
-      "jobs.schedules.runNow"
+      "jobs.schedules.runNow",
+      "workflows.runs.acceptChange",
+      "workflows.runs.cancel",
+      "workflows.runs.get",
+      "workflows.runs.list",
+      "workflows.runs.retryFrom",
+      "workflows.runs.signal"
     ],
     "support": [
       "jobs.get",
       "jobs.list",
       "jobs.queues.list",
-      "jobs.schedules.list"
+      "jobs.schedules.list",
+      "workflows.runs.get",
+      "workflows.runs.list"
     ]
   }
 }

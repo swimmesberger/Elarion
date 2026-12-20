@@ -243,6 +243,79 @@
         ]
       },
       "readOnly": true
+    },
+    "clients.setTier": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tier": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clientId",
+          "tier"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tier": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clientId",
+          "tier"
+        ]
+      },
+      "module": "Clients",
+      "errors": {
+        "clients.not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "clientId"
+            ]
+          }
+        },
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "clients.setTier"
+        ]
+      }
     }
   },
   "capabilities": {
@@ -269,6 +342,11 @@
         "permission": "clients.list",
         "resource": "clients",
         "verb": "list"
+      },
+      {
+        "permission": "clients.setTier",
+        "resource": "clients",
+        "verb": "setTier"
       }
     ]
   }

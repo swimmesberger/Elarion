@@ -65,10 +65,14 @@ export interface ElarionEventsApi {
   readonly "jobs": {
     readonly "changed": ElarionEventTopicApi<"jobs.changed">
   }
+  readonly "workflows": {
+    readonly "changed": ElarionEventTopicApi<"workflows.changed">
+  }
 }
 
 const rpcEventTopicNames = [
   "jobs.changed",
+  "workflows.changed",
 ] as const satisfies readonly RpcEventTopic[]
 
 const CONNECTED_EVENT_TYPE = 'elarion.connected'

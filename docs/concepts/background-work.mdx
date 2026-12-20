@@ -147,6 +147,10 @@ deployment would stall.
 | Drop this process's cached price list after a change | After-commit work | Losing it costs a stale read, and other nodes need their own signal anyway. |
 | Anything durable in an application on SQLite | Job | The outbox does not run on SQLite. |
 
+The [Billing sample](https://github.com/swimmesberger/Elarion/tree/main/samples/Billing#durable-work-one-example-per-layer)
+has one of each in code: the invoice mail as a job, the overdue flags on a schedule, receipt OCR in queues by customer
+tier, a yearly export with progress, dunning per invoice as a workflow and the escalation per client as a durable object.
+
 ## Signs of the wrong choice
 
 - **An event with a name like an order** (`SendInvoiceEmailRequested`), one consumer, in the same module: it is a job.

@@ -243,6 +243,79 @@
       },
       "readOnly": true
     },
+    "clients.setTier": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tier": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clientId",
+          "tier"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tier": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clientId",
+          "tier"
+        ]
+      },
+      "module": "Clients",
+      "errors": {
+        "clients.not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "clientId"
+            ]
+          }
+        },
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "clients.setTier"
+        ]
+      }
+    },
     "elarion.session": {
       "params": {
         "type": "object"
@@ -504,6 +577,185 @@
         ]
       }
     },
+    "invoices.export": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "year": {
+            "type": "integer",
+            "minimum": 2000,
+            "maximum": 2100
+          }
+        },
+        "required": [
+          "clientId",
+          "year"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "exportId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "exportId",
+          "jobId"
+        ]
+      },
+      "module": "Invoicing",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "invoices.client_not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "clientId"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "invoices.export"
+        ]
+      }
+    },
+    "invoices.getExport": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "exportId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "exportId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "exportId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "year": {
+            "type": "integer"
+          },
+          "completedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "csv": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "exportId",
+          "year"
+        ]
+      },
+      "module": "Invoicing",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "invoices.export_not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "exportId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "exportId"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "invoices.getExport"
+        ]
+      },
+      "readOnly": true
+    },
     "invoices.list": {
       "params": {
         "type": "object"
@@ -573,6 +825,70 @@
         ]
       },
       "readOnly": true
+    },
+    "invoices.recordPayment": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "invoiceId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "invoiceId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "module": "Invoicing",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "invoices.not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "invoiceId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "invoiceId"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "invoices.recordPayment"
+        ]
+      }
     },
     "invoices.sendStatus": {
       "params": {
@@ -2267,6 +2583,209 @@
         ]
       }
     },
+    "receipts.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "receiptId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "receiptId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "clientId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "uploadedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scannedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "merchant": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "totalCents": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "clientId",
+          "fileName",
+          "uploadedAt"
+        ]
+      },
+      "module": "Invoicing",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "receipts.not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "receiptId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "receiptId"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "receipts.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "receipts.upload": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fileName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "content": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "description": "The receipt\u0027s bytes, base64 in JSON: a photo or a one-page PDF of at most 1 MB.",
+            "minLength": 1,
+            "maxLength": 1048576
+          }
+        },
+        "required": [
+          "clientId",
+          "fileName",
+          "content"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "receiptId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scanJobId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "receiptId",
+          "scanJobId"
+        ]
+      },
+      "module": "Invoicing",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "receipts.client_not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "clientId"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "receipts.upload"
+        ]
+      }
+    },
     "timeTracking.addTask": {
       "params": {
         "type": "object",
@@ -2863,6 +3382,835 @@
         ]
       },
       "readOnly": true
+    },
+    "workflows.runs.acceptChange": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The run\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reopened": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "from",
+          "deleted",
+          "reopened"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.not_found": {
+          "kind": "not_found"
+        },
+        "workflows.not_stalled": {
+          "kind": "conflict"
+        },
+        "workflows.run_advancing": {
+          "kind": "conflict"
+        },
+        "workflows.step_job_open": {
+          "kind": "conflict"
+        },
+        "workflows.step_undone": {
+          "kind": "conflict"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.acceptChange"
+        ]
+      }
+    },
+    "workflows.runs.cancel": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The run\u0027s id."
+          },
+          "undo": {
+            "type": "boolean",
+            "description": "Whether the run first runs the undos of its recorded steps, newest first."
+          }
+        },
+        "required": [
+          "id",
+          "undo"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "enum": [
+              "Cancelled",
+              "Undoing",
+              "StopRequested",
+              "AlreadyEnded",
+              "NotFound"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.cancel"
+        ]
+      }
+    },
+    "workflows.runs.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The run\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "workflow": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "Running",
+                  "Succeeded",
+                  "Failed",
+                  "Cancelled",
+                  "Stalled"
+                ]
+              },
+              "advances": {
+                "type": "integer"
+              },
+              "startedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "endedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "dueAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "stalledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "undoIncomplete": {
+                "type": "boolean"
+              },
+              "waitsFor": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "Signal",
+                      "Delay",
+                      "Job"
+                    ]
+                  },
+                  "record": {
+                    "type": "string"
+                  },
+                  "signal": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "jobId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "until": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "record"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "workflow",
+              "key",
+              "state",
+              "advances",
+              "startedAt",
+              "undoIncomplete"
+            ]
+          },
+          "input": true,
+          "error": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "Validation",
+                  "NotFound",
+                  "Conflict",
+                  "Forbidden",
+                  "BusinessRule",
+                  "Internal",
+                  "Unauthorized",
+                  "DecisionRequired"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string"
+              },
+              "data": true
+            },
+            "required": [
+              "kind",
+              "message",
+              "code"
+            ]
+          },
+          "stallReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cancelRequested": {
+            "type": "boolean"
+          },
+          "undoing": {
+            "type": "boolean"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "position": {
+                  "type": "integer"
+                },
+                "kind": {
+                  "enum": [
+                    "Step",
+                    "Signal",
+                    "Delay",
+                    "Undo"
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "Succeeded",
+                    "Failed",
+                    "Waiting",
+                    "TimedOut"
+                  ]
+                },
+                "stepId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "recordedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "until": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "answer": true,
+                "error": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "Validation",
+                        "NotFound",
+                        "Conflict",
+                        "Forbidden",
+                        "BusinessRule",
+                        "Internal",
+                        "Unauthorized",
+                        "DecisionRequired"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "data": true
+                  },
+                  "required": [
+                    "kind",
+                    "message",
+                    "code"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "position",
+                "kind",
+                "state",
+                "stepId",
+                "recordedAt"
+              ]
+            }
+          }
+        },
+        "required": [
+          "run",
+          "input",
+          "cancelRequested",
+          "undoing",
+          "steps"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.not_found": {
+          "kind": "not_found"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "workflows.runs.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "workflow": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The runs of one workflow, such as orders.fulfil."
+              },
+              "state": {
+                "enum": [
+                  "Running",
+                  "Succeeded",
+                  "Failed",
+                  "Cancelled",
+                  "Stalled",
+                  null
+                ],
+                "description": "The runs in one state: Running, Stalled, Succeeded, Failed or Cancelled."
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The runs of one key, as it was started with."
+              }
+            },
+            "description": "Which runs; leave it out for every run."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The endCursor of the page before, to read the page after it."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The startCursor of the page after, to read the page before it."
+          },
+          "size": {
+            "type": "integer",
+            "description": "How many runs a page holds: 20 unless set, at most 100."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "workflow": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "Running",
+                    "Succeeded",
+                    "Failed",
+                    "Cancelled",
+                    "Stalled"
+                  ]
+                },
+                "advances": {
+                  "type": "integer"
+                },
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "endedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "dueAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "stalledAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "undoIncomplete": {
+                  "type": "boolean"
+                },
+                "waitsFor": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "Signal",
+                        "Delay",
+                        "Job"
+                      ]
+                    },
+                    "record": {
+                      "type": "string"
+                    },
+                    "signal": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "jobId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "until": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "record"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "workflow",
+                "key",
+                "state",
+                "advances",
+                "startedAt",
+                "undoIncomplete"
+              ]
+            }
+          },
+          "startCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasNext",
+          "hasPrevious"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.malformed_cursor": {
+          "kind": "validation"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "workflows.runs.retryFrom": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The run\u0027s id."
+          },
+          "step": {
+            "type": "string",
+            "description": "The name of the step to run again from, as workflows.runs.get shows it."
+          }
+        },
+        "required": [
+          "id",
+          "step"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reopened": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "from",
+          "deleted",
+          "reopened"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.newer_run": {
+          "kind": "conflict"
+        },
+        "workflows.not_found": {
+          "kind": "not_found"
+        },
+        "workflows.not_retryable": {
+          "kind": "conflict"
+        },
+        "workflows.run_advancing": {
+          "kind": "conflict"
+        },
+        "workflows.step_job_open": {
+          "kind": "conflict"
+        },
+        "workflows.step_not_found": {
+          "kind": "not_found"
+        },
+        "workflows.step_undone": {
+          "kind": "conflict"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.retryFrom"
+        ]
+      }
+    },
+    "workflows.runs.signal": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run\u0027s id; or leave it out and name the workflow and the key."
+          },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow, with the key: the signal goes to the latest run of the key."
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The run\u0027s key, with the workflow."
+          },
+          "signal": {
+            "type": "string",
+            "description": "The signal\u0027s name, as the workflow declares it, such as approval."
+          },
+          "value": true
+        },
+        "required": [
+          "signal",
+          "value"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "enum": [
+              "Accepted",
+              "NoSuchRun",
+              "Finished"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.invalid_request": {
+          "kind": "validation"
+        },
+        "workflows.not_found": {
+          "kind": "not_found"
+        },
+        "workflows.signal_not_found": {
+          "kind": "not_found"
+        },
+        "workflows.signal_unreadable": {
+          "kind": "validation"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.signal"
+        ]
+      }
     }
   },
   "capabilities": {
@@ -2903,6 +4251,11 @@
         "verb": "list"
       },
       {
+        "permission": "clients.setTier",
+        "resource": "clients",
+        "verb": "setTier"
+      },
+      {
         "permission": "invoices.clientDunning",
         "resource": "invoices",
         "verb": "clientDunning"
@@ -2913,9 +4266,24 @@
         "verb": "create"
       },
       {
+        "permission": "invoices.export",
+        "resource": "invoices",
+        "verb": "export"
+      },
+      {
+        "permission": "invoices.getExport",
+        "resource": "invoices",
+        "verb": "getExport"
+      },
+      {
         "permission": "invoices.list",
         "resource": "invoices",
         "verb": "list"
+      },
+      {
+        "permission": "invoices.recordPayment",
+        "resource": "invoices",
+        "verb": "recordPayment"
       },
       {
         "permission": "invoices.sendStatus",
@@ -2928,14 +4296,44 @@
         "verb": "unbilledTime"
       },
       {
+        "permission": "invoicing.escalateClient",
+        "resource": "invoicing",
+        "verb": "escalateClient"
+      },
+      {
+        "permission": "invoicing.exportInvoices",
+        "resource": "invoicing",
+        "verb": "exportInvoices"
+      },
+      {
+        "permission": "invoicing.handOverInvoice",
+        "resource": "invoicing",
+        "verb": "handOverInvoice"
+      },
+      {
         "permission": "invoicing.overdueReminderJob",
         "resource": "invoicing",
         "verb": "overdueReminderJob"
       },
       {
+        "permission": "invoicing.scanReceipt",
+        "resource": "invoicing",
+        "verb": "scanReceipt"
+      },
+      {
         "permission": "invoicing.sendInvoiceEmail",
         "resource": "invoicing",
         "verb": "sendInvoiceEmail"
+      },
+      {
+        "permission": "invoicing.sendPaymentReminder",
+        "resource": "invoicing",
+        "verb": "sendPaymentReminder"
+      },
+      {
+        "permission": "invoicing.writeExportPage",
+        "resource": "invoicing",
+        "verb": "writeExportPage"
       },
       {
         "permission": "jobs.cancel",
@@ -3001,6 +4399,16 @@
         "permission": "jobs.schedules.runNow",
         "resource": "jobs.schedules",
         "verb": "runNow"
+      },
+      {
+        "permission": "receipts.get",
+        "resource": "receipts",
+        "verb": "get"
+      },
+      {
+        "permission": "receipts.upload",
+        "resource": "receipts",
+        "verb": "upload"
       },
       {
         "permission": "timeTracking.addTask",
@@ -3203,6 +4611,53 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "readAgain": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "readAgain"
+        ]
+      }
+    },
+    "workflows.changed": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "Succeeded",
+              "Failed",
+              "Waiting",
+              "TimedOut",
+              null
+            ]
           },
           "readAgain": {
             "type": "boolean"

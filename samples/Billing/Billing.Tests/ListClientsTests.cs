@@ -22,8 +22,8 @@ public sealed class ListClientsTests : IAsyncLifetime {
         await using var command = _connection.CreateCommand();
         command.CommandText = """
             CREATE TABLE clients (id TEXT NOT NULL, owner_id TEXT NOT NULL, number TEXT NOT NULL, name TEXT NOT NULL,
-                                  email TEXT NOT NULL, created_at TEXT NOT NULL);
-            INSERT INTO clients VALUES
+                                  email TEXT NOT NULL, created_at TEXT NOT NULL, tier TEXT NOT NULL DEFAULT 'Free');
+            INSERT INTO clients (id, owner_id, number, name, email, created_at) VALUES
               ('00000000-0000-0000-0000-000000000001', 'me',    'C-000001', 'Acme Corporation', 'a@example.com', '2026-01-01T00:00:00+00:00'),
               ('00000000-0000-0000-0000-000000000002', 'me',    'C-000002', 'Acorn Bakery',     'b@example.com', '2026-01-01T00:00:00+00:00'),
               ('00000000-0000-0000-0000-000000000003', 'me',    'C-000003', '100% Organic',     'c@example.com', '2026-01-01T00:00:00+00:00'),

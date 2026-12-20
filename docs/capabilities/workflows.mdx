@@ -19,13 +19,12 @@ Whether a workflow is the right tool, or a job that enqueues a job is enough, is
 
 ## Setting it up
 
-Reference `Elarion.Workflows` and register it. It brings the [job store](/docs/capabilities/jobs) when the host has
-not registered it.
+The host references `Elarion.Workflows`. On a SQL database the package registers itself, with the
+[job store](/docs/capabilities/jobs) when the host has not registered it; the host calls nothing more.
 
 ```csharp
-builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
-builder.Services.AddElarionWorkflows(builder.Configuration);
-builder.Services.AddElarionMigrations();
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString)); // registers the workflows with the job store
+builder.Services.AddElarionMigrations();                                 // creates their tables
 ```
 
 A run's record lives in three tables of the migration stream `Elarion.Workflows`: the runs, their steps, and the

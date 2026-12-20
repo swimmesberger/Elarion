@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <Description>Billing sample — ASP.NET Core host: JSON-RPC, MCP, job/resilience/cache runtimes, telemetry.</Description>
+    <Description>Billing sample — ASP.NET Core host: JSON-RPC, MCP, job/workflow/durable-object/resilience/cache runtimes, client events, telemetry.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -12,6 +12,14 @@
     <ProjectReference Include="..\..\..\src\Elarion.Messaging.Outbox\Elarion.Messaging.Outbox.csproj"/>
     <!-- Durable jobs (ADR-0221): the store of the invoice email job and its worker, on the SQL session. -->
     <ProjectReference Include="..\..\..\src\Elarion.Jobs\Elarion.Jobs.csproj"/>
+    <!-- Durable objects (ADR-0231): the store of the Invoicing module's per-client ClientDunning object. The module itself
+         needs only Elarion.Abstractions; the host brings the runtime. -->
+    <ProjectReference Include="..\..\..\src\Elarion.DurableObjects\Elarion.DurableObjects.csproj"/>
+    <!-- Workflows (ADR-0241): the store of the Invoicing module's InvoiceDunning runs, on the job store. -->
+    <ProjectReference Include="..\..\..\src\Elarion.Workflows\Elarion.Workflows.csproj"/>
+    <!-- Client events: the stream the Jobs page follows (jobs.changed), and their fan-out across nodes over the database. -->
+    <ProjectReference Include="..\..\..\src\Elarion.ClientEvents.AspNetCore\Elarion.ClientEvents.AspNetCore.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.ClientEvents.PostgreSql\Elarion.ClientEvents.PostgreSql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Idempotency.PostgreSql\Elarion.Idempotency.PostgreSql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>

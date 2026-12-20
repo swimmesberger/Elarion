@@ -15,6 +15,10 @@ export const rpcParamsSchemas = {
   "clients.list": z.object({
     search: z.string().nullish().optional(),
   }),
+  "clients.setTier": z.object({
+    clientId: z.string().uuid(),
+    tier: z.number().int(),
+  }),
   "elarion.session": z.unknown(),
   "invoices.clientDunning": z.object({
     clientId: z.string().uuid(),
@@ -25,7 +29,17 @@ export const rpcParamsSchemas = {
     currency: z.string().min(3).max(3),
     dueDate: z.string(),
   }),
+  "invoices.export": z.object({
+    clientId: z.string().uuid(),
+    year: z.number().int().gte(2000).lte(2100),
+  }),
+  "invoices.getExport": z.object({
+    exportId: z.string().uuid(),
+  }),
   "invoices.list": z.unknown(),
+  "invoices.recordPayment": z.object({
+    invoiceId: z.string().uuid(),
+  }),
   "invoices.sendStatus": z.object({
     invoiceId: z.string().uuid(),
   }),
@@ -103,6 +117,14 @@ export const rpcParamsSchemas = {
   "jobs.schedules.runNow": z.object({
     name: z.string(),
   }),
+  "receipts.get": z.object({
+    receiptId: z.string().uuid(),
+  }),
+  "receipts.upload": z.object({
+    clientId: z.string().uuid(),
+    fileName: z.string().min(1).max(200),
+    content: z.string().min(1).max(1048576),
+  }),
   "timeTracking.addTask": z.object({
     targetId: z.string().max(200),
     name: z.string().min(1).max(100),
@@ -125,6 +147,37 @@ export const rpcParamsSchemas = {
   }),
   "timeTracking.searchTargets": z.object({
     search: z.string().max(200).nullish().optional(),
+  }),
+  "workflows.runs.acceptChange": z.object({
+    id: z.string().uuid(),
+  }),
+  "workflows.runs.cancel": z.object({
+    id: z.string().uuid(),
+    undo: z.boolean(),
+  }),
+  "workflows.runs.get": z.object({
+    id: z.string().uuid(),
+  }),
+  "workflows.runs.list": z.object({
+    filter: z.object({
+      workflow: z.string().nullish().optional(),
+      state: z.enum(["Running", "Succeeded", "Failed", "Cancelled", "Stalled"]).nullish().optional(),
+      key: z.string().nullish().optional(),
+    }).nullish().optional(),
+    after: z.string().nullish().optional(),
+    before: z.string().nullish().optional(),
+    size: z.number().int().optional(),
+  }),
+  "workflows.runs.retryFrom": z.object({
+    id: z.string().uuid(),
+    step: z.string(),
+  }),
+  "workflows.runs.signal": z.object({
+    id: z.string().uuid().nullish().optional(),
+    workflow: z.string().nullish().optional(),
+    key: z.string().nullish().optional(),
+    signal: z.string(),
+    value: z.unknown(),
   }),
 } as const
 
@@ -149,6 +202,10 @@ export const rpcResultSchemas = {
       email: z.string(),
     })),
   }),
+  "clients.setTier": z.object({
+    clientId: z.string().uuid(),
+    tier: z.number().int(),
+  }),
   "elarion.session": z.object({
     user: z.object({
       id: z.string(),
@@ -171,6 +228,16 @@ export const rpcResultSchemas = {
     invoiceId: z.string().uuid(),
     number: z.string(),
   }),
+  "invoices.export": z.object({
+    exportId: z.string().uuid(),
+    jobId: z.string().uuid(),
+  }),
+  "invoices.getExport": z.object({
+    exportId: z.string().uuid(),
+    year: z.number().int(),
+    completedAt: z.string().nullish().optional(),
+    csv: z.string().nullish().optional(),
+  }),
   "invoices.list": z.object({
     invoices: z.array(z.object({
       id: z.string().uuid(),
@@ -181,6 +248,9 @@ export const rpcResultSchemas = {
       status: z.string(),
       dueDate: z.string(),
     })),
+  }),
+  "invoices.recordPayment": z.object({
+    status: z.string(),
   }),
   "invoices.sendStatus": z.object({
     status: z.string(),
@@ -353,6 +423,19 @@ export const rpcResultSchemas = {
     id: z.string().uuid(),
     outcome: z.enum(["Created", "Kept", "Replaced", "Merged", "AlreadyEnqueued"]),
   }),
+  "receipts.get": z.object({
+    id: z.string().uuid(),
+    clientId: z.string().uuid(),
+    fileName: z.string(),
+    uploadedAt: z.string(),
+    scannedAt: z.string().nullish().optional(),
+    merchant: z.string().nullish().optional(),
+    totalCents: z.number().int().nullish().optional(),
+  }),
+  "receipts.upload": z.object({
+    receiptId: z.string().uuid(),
+    scanJobId: z.string().uuid(),
+  }),
   "timeTracking.addTask": z.object({
     id: z.number().int(),
     targetId: z.string(),
@@ -398,6 +481,94 @@ export const rpcResultSchemas = {
       name: z.string(),
     })),
   }),
+  "workflows.runs.acceptChange": z.object({
+    from: z.string(),
+    deleted: z.array(z.string()),
+    reopened: z.boolean(),
+  }),
+  "workflows.runs.cancel": z.object({
+    outcome: z.enum(["Cancelled", "Undoing", "StopRequested", "AlreadyEnded", "NotFound"]),
+  }),
+  "workflows.runs.get": z.object({
+    run: z.object({
+      id: z.string().uuid(),
+      workflow: z.string(),
+      key: z.string(),
+      state: z.enum(["Running", "Succeeded", "Failed", "Cancelled", "Stalled"]),
+      advances: z.number().int(),
+      startedAt: z.string(),
+      endedAt: z.string().nullish().optional(),
+      dueAt: z.string().nullish().optional(),
+      stalledAt: z.string().nullish().optional(),
+      undoIncomplete: z.boolean(),
+      waitsFor: z.object({
+        kind: z.enum(["Signal", "Delay", "Job"]),
+        record: z.string(),
+        signal: z.string().nullish().optional(),
+        jobId: z.string().uuid().nullish().optional(),
+        until: z.string().nullish().optional(),
+      }).nullish().optional(),
+    }),
+    input: z.unknown(),
+    error: z.object({
+      kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired"]),
+      message: z.string(),
+      code: z.string(),
+      data: z.unknown().optional(),
+    }).nullish().optional(),
+    stallReason: z.string().nullish().optional(),
+    cancelRequested: z.boolean(),
+    undoing: z.boolean(),
+    steps: z.array(z.object({
+      name: z.string(),
+      position: z.number().int(),
+      kind: z.enum(["Step", "Signal", "Delay", "Undo"]),
+      state: z.enum(["Succeeded", "Failed", "Waiting", "TimedOut"]),
+      stepId: z.string().uuid(),
+      recordedAt: z.string(),
+      until: z.string().nullish().optional(),
+      answer: z.unknown().optional(),
+      error: z.object({
+        kind: z.enum(["Validation", "NotFound", "Conflict", "Forbidden", "BusinessRule", "Internal", "Unauthorized", "DecisionRequired"]),
+        message: z.string(),
+        code: z.string(),
+        data: z.unknown().optional(),
+      }).nullish().optional(),
+    })),
+  }),
+  "workflows.runs.list": z.object({
+    items: z.array(z.object({
+      id: z.string().uuid(),
+      workflow: z.string(),
+      key: z.string(),
+      state: z.enum(["Running", "Succeeded", "Failed", "Cancelled", "Stalled"]),
+      advances: z.number().int(),
+      startedAt: z.string(),
+      endedAt: z.string().nullish().optional(),
+      dueAt: z.string().nullish().optional(),
+      stalledAt: z.string().nullish().optional(),
+      undoIncomplete: z.boolean(),
+      waitsFor: z.object({
+        kind: z.enum(["Signal", "Delay", "Job"]),
+        record: z.string(),
+        signal: z.string().nullish().optional(),
+        jobId: z.string().uuid().nullish().optional(),
+        until: z.string().nullish().optional(),
+      }).nullish().optional(),
+    })),
+    startCursor: z.string().nullish().optional(),
+    endCursor: z.string().nullish().optional(),
+    hasNext: z.boolean(),
+    hasPrevious: z.boolean(),
+  }),
+  "workflows.runs.retryFrom": z.object({
+    from: z.string(),
+    deleted: z.array(z.string()),
+    reopened: z.boolean(),
+  }),
+  "workflows.runs.signal": z.object({
+    outcome: z.enum(["Accepted", "NoSuchRun", "Finished"]),
+  }),
 } as const
 
 export type RpcResultSchemas = typeof rpcResultSchemas
@@ -417,6 +588,11 @@ export const rpcErrorDataSchemas = {
       clientId: z.string().uuid(),
     }),
   },
+  "clients.setTier": {
+    "clients.not_found": z.object({
+      clientId: z.string().uuid(),
+    }),
+  },
   "invoices.create": {
     "accounts.credit_limit_exceeded": z.object({
       outstandingCents: z.number().int(),
@@ -431,6 +607,25 @@ export const rpcErrorDataSchemas = {
       fieldErrors: z.unknown().optional(),
     }),
   },
+  "invoices.export": {
+    "invoices.client_not_found": z.object({
+      clientId: z.string().uuid(),
+    }),
+    "validation": z.object({
+      errors: z.array(z.string()),
+      fieldErrors: z.unknown().optional(),
+    }),
+  },
+  "invoices.getExport": {
+    "invoices.export_not_found": z.object({
+      exportId: z.string().uuid(),
+    }),
+  },
+  "invoices.recordPayment": {
+    "invoices.not_found": z.object({
+      invoiceId: z.string().uuid(),
+    }),
+  },
   "invoices.sendStatus": {
     "invoices.not_found": z.object({
       invoiceId: z.string().uuid(),
@@ -439,6 +634,20 @@ export const rpcErrorDataSchemas = {
   "invoices.unbilledTime": {
     "invoices.client_not_found": z.object({
       clientId: z.string().uuid(),
+    }),
+  },
+  "receipts.get": {
+    "receipts.not_found": z.object({
+      receiptId: z.string().uuid(),
+    }),
+  },
+  "receipts.upload": {
+    "receipts.client_not_found": z.object({
+      clientId: z.string().uuid(),
+    }),
+    "validation": z.object({
+      errors: z.array(z.string()),
+      fieldErrors: z.unknown().optional(),
     }),
   },
   "timeTracking.addTask": {
@@ -496,6 +705,14 @@ export const rpcEventPayloadSchemas = {
     endedAt: z.string().nullish().optional(),
     readAgain: z.boolean(),
   }),
+  "workflows.changed": z.object({
+    runId: z.string().uuid().nullish().optional(),
+    workflow: z.string().nullish().optional(),
+    step: z.string().nullish().optional(),
+    position: z.number().int().nullish().optional(),
+    state: z.enum(["Succeeded", "Failed", "Waiting", "TimedOut"]).nullish().optional(),
+    readAgain: z.boolean(),
+  }),
 } as const
 
 export type RpcEventPayloadSchemas = typeof rpcEventPayloadSchemas
@@ -523,6 +740,22 @@ export const rpcLimits = {
     currency: {
       minLength: 3,
       maxLength: 3,
+    },
+  },
+  "invoices.export": {
+    year: {
+      minimum: 2000,
+      maximum: 2100,
+    },
+  },
+  "receipts.upload": {
+    fileName: {
+      minLength: 1,
+      maxLength: 200,
+    },
+    content: {
+      minLength: 1,
+      maxLength: 1048576,
     },
   },
   "timeTracking.addTask": {

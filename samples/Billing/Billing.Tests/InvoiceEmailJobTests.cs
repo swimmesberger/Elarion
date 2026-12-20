@@ -85,5 +85,9 @@ public sealed class InvoiceEmailJobTests(BillingHost host) : IClassFixture<Billi
             Sent.TrySetResult(email);
             return Task.CompletedTask;
         }
+
+        public Task SendReminderAsync(PaymentReminderEmail email, CancellationToken ct) {
+            return Task.CompletedTask;
+        }
     }
 }

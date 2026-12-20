@@ -32,7 +32,7 @@ public sealed partial class ListClients(ISqlSession db, ICurrentUser user)
     // The search is an optional filter, so the generator writes one text without it and one with it (spec 0044). The
     // module's booking targets (ClientBookingTargets) search with it too, so it is the module's, not this handler's.
     [SqlQuery("""
-        SELECT id, owner_id, number, name, email, created_at FROM clients
+        SELECT id, owner_id, number, name, email, created_at, tier FROM clients
         WHERE owner_id = @ownerId
           AND (@prefix IS NULL OR (lower(name) LIKE @prefix ESCAPE '\' OR lower(number) LIKE @prefix ESCAPE '\'))
         ORDER BY number

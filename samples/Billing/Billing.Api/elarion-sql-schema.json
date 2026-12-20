@@ -4,17 +4,6 @@
   "defaultSchema": "public",
   "streams": [
     {
-      "name": "Elarion.Actors",
-      "history": "elarion_actor_schema_history",
-      "steps": [
-        {
-          "kind": "code",
-          "version": "1",
-          "name": "ActorSnapshotsTableMigration"
-        }
-      ]
-    },
-    {
       "name": "Elarion.Auditing",
       "history": "elarion_audit_schema_history",
       "steps": [
@@ -78,6 +67,17 @@
       ]
     },
     {
+      "name": "Elarion.DurableObjects",
+      "history": "elarion_durable_objects_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "DurableObjectsTableMigration"
+        }
+      ]
+    },
+    {
       "name": "Elarion.Outbox",
       "history": "elarion_outbox_schema_history",
       "steps": [
@@ -95,6 +95,37 @@
           "kind": "code",
           "version": "3",
           "name": "OutboxDueIndexMigration"
+        }
+      ]
+    },
+    {
+      "name": "Elarion.Workflows",
+      "history": "elarion_workflows_schema_history",
+      "steps": [
+        {
+          "kind": "code",
+          "version": "1",
+          "name": "WorkflowTablesMigration"
+        },
+        {
+          "kind": "code",
+          "version": "2",
+          "name": "WorkflowSignalsMigration"
+        },
+        {
+          "kind": "code",
+          "version": "3",
+          "name": "WorkflowUndoMigration"
+        },
+        {
+          "kind": "code",
+          "version": "4",
+          "name": "WorkflowStallMigration"
+        },
+        {
+          "kind": "code",
+          "version": "5",
+          "name": "WorkflowStallPositionMigration"
         }
       ]
     },
@@ -132,6 +163,30 @@
           "version": "20261212120000",
           "name": "V20261212120000__booked_time.sql",
           "checksum": "35fac2a90485a37066c4e45fb496220a8e02ddf008bb266521c36c9ddd456f19"
+        },
+        {
+          "kind": "sql",
+          "version": "20261220090000",
+          "name": "V20261220090000__client_tier.sql",
+          "checksum": "fbe7de7576d10810eb857ffd600e5a3c57034ed0371ec860e9492131aa32e908"
+        },
+        {
+          "kind": "sql",
+          "version": "20261220090100",
+          "name": "V20261220090100__invoice_reminders.sql",
+          "checksum": "ed08574337b475b548f991706993fcbf859f04beb5f83430ea9b1f1a3546618e"
+        },
+        {
+          "kind": "sql",
+          "version": "20261220090200",
+          "name": "V20261220090200__receipts.sql",
+          "checksum": "3211cb6a32bd4c42b380045d1a4ada5244fd11c4782045de34398604daa293d6"
+        },
+        {
+          "kind": "sql",
+          "version": "20261220090300",
+          "name": "V20261220090300__invoice_exports.sql",
+          "checksum": "b3aa6316bd168437bf791b734058f73d33ee2156a2d11881c2848c711122791a"
         }
       ]
     }
@@ -213,6 +268,12 @@
           "name": "created_at",
           "type": "timestamptz",
           "nullable": false
+        },
+        {
+          "name": "tier",
+          "type": "text",
+          "nullable": false,
+          "default": "'Free'::text"
         }
       ],
       "primaryKey": [
@@ -249,52 +310,6 @@
             "owner_id",
             "email"
           ]
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "name": "elarion_actor_snapshots",
-      "stream": "Elarion.Actors",
-      "columns": [
-        {
-          "name": "actor_name",
-          "type": "varchar",
-          "nullable": false
-        },
-        {
-          "name": "actor_key",
-          "type": "varchar",
-          "nullable": false
-        },
-        {
-          "name": "state",
-          "type": "jsonb",
-          "nullable": false
-        },
-        {
-          "name": "updated_on_utc",
-          "type": "timestamptz",
-          "nullable": false
-        },
-        {
-          "name": "version",
-          "type": "int8",
-          "nullable": false
-        }
-      ],
-      "primaryKey": [
-        "actor_name",
-        "actor_key"
-      ],
-      "uniqueConstraints": [
-        {
-          "name": "pk_elarion_actor_snapshots",
-          "columns": [
-            "actor_name",
-            "actor_key"
-          ],
-          "primary": true
         }
       ]
     },
@@ -382,6 +397,65 @@
           "name": "PK_elarion_audit_log",
           "columns": [
             "id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_durable_objects",
+      "stream": "Elarion.DurableObjects",
+      "columns": [
+        {
+          "name": "tenant_id",
+          "type": "text",
+          "nullable": false,
+          "default": "''::text"
+        },
+        {
+          "name": "name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "key",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "state",
+          "type": "json",
+          "nullable": true
+        },
+        {
+          "name": "version",
+          "type": "int8",
+          "nullable": false
+        },
+        {
+          "name": "alarm_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "updated_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "tenant_id",
+        "name",
+        "key"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_durable_objects",
+          "columns": [
+            "tenant_id",
+            "name",
+            "key"
           ],
           "primary": true
         }
@@ -909,6 +983,349 @@
     },
     {
       "schema": "public",
+      "name": "elarion_workflow_runs",
+      "stream": "Elarion.Workflows",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": "text",
+          "nullable": false,
+          "default": "''::text"
+        },
+        {
+          "name": "workflow",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "run_key",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "latest",
+          "type": "bool",
+          "nullable": false
+        },
+        {
+          "name": "started_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "cancel_mode",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "undoing",
+          "type": "bool",
+          "nullable": false,
+          "default": "false"
+        },
+        {
+          "name": "undo_incomplete",
+          "type": "bool",
+          "nullable": false,
+          "default": "false"
+        },
+        {
+          "name": "stalled_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "stall_reason",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "stall_build",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "stall_position",
+          "type": "int4",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_workflow_runs",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        },
+        {
+          "name": "ux_elarion_workflow_runs_latest",
+          "columns": [
+            "tenant_id",
+            "workflow",
+            "run_key"
+          ],
+          "partial": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_workflow_signals",
+      "stream": "Elarion.Workflows",
+      "columns": [
+        {
+          "name": "id",
+          "type": "int8",
+          "nullable": false,
+          "identity": true
+        },
+        {
+          "name": "run_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "value",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "sent_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_workflow_signals",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "elarion_workflow_steps",
+      "stream": "Elarion.Workflows",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "position",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "step_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "state",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "answer",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "error",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "ended_on_utc",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "until_on_utc",
+          "type": "timestamptz",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "run_id",
+        "position"
+      ],
+      "uniqueKeys": [
+        [
+          "run_id",
+          "name"
+        ]
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_workflow_steps",
+          "columns": [
+            "run_id",
+            "position"
+          ],
+          "primary": true
+        },
+        {
+          "name": "ux_elarion_workflow_steps_name",
+          "columns": [
+            "run_id",
+            "name"
+          ]
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "invoice_export_pages",
+      "columns": [
+        {
+          "name": "export_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "page",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "lines",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "csv",
+          "type": "text",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "export_id",
+        "page"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "invoice_export_pages_pkey",
+          "columns": [
+            "export_id",
+            "page"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "invoice_exports",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "owner_id",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "client_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "year",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "requested_at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "completed_at",
+          "type": "timestamptz",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "invoice_exports_pkey",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "invoice_reminders",
+      "columns": [
+        {
+          "name": "invoice_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "number",
+          "type": "int4",
+          "nullable": false
+        },
+        {
+          "name": "sent_at",
+          "type": "timestamptz",
+          "nullable": false
+        }
+      ],
+      "primaryKey": [
+        "invoice_id",
+        "number"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "invoice_reminders_pkey",
+          "columns": [
+            "invoice_id",
+            "number"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
       "name": "invoices",
       "columns": [
         {
@@ -986,6 +1403,69 @@
         },
         {
           "name": "pk_invoices",
+          "columns": [
+            "id"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "receipts",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "owner_id",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "client_id",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "file_name",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "content",
+          "type": "bytea",
+          "nullable": false
+        },
+        {
+          "name": "uploaded_at",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "scanned_at",
+          "type": "timestamptz",
+          "nullable": true
+        },
+        {
+          "name": "merchant",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "total_cents",
+          "type": "int8",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "receipts_pkey",
           "columns": [
             "id"
           ],
@@ -1371,6 +1851,20 @@
       ]
     },
     {
+      "text": "SELECT count(*) FROM invoices\nWHERE client_id = @p0 AND created_at >= @p1 AND created_at < @p2",
+      "parameters": [
+        "uuid",
+        "timestamptz",
+        "timestamptz"
+      ],
+      "columns": [
+        {
+          "name": "count",
+          "type": "int8"
+        }
+      ]
+    },
+    {
       "text": "SELECT count(*) FROM invoices WHERE owner_id = @p0",
       "parameters": [
         "text"
@@ -1379,6 +1873,131 @@
         {
           "name": "count",
           "type": "int8"
+        }
+      ]
+    },
+    {
+      "text": "SELECT export_id, page, lines, csv FROM invoice_export_pages WHERE export_id = @p0 ORDER BY page",
+      "parameters": [
+        "uuid"
+      ],
+      "columns": [
+        {
+          "name": "export_id",
+          "type": "uuid",
+          "nullable": false,
+          "table": "public.invoice_export_pages",
+          "column": "export_id"
+        },
+        {
+          "name": "page",
+          "type": "int4",
+          "nullable": false,
+          "table": "public.invoice_export_pages",
+          "column": "page"
+        },
+        {
+          "name": "lines",
+          "type": "int4",
+          "nullable": false,
+          "table": "public.invoice_export_pages",
+          "column": "lines"
+        },
+        {
+          "name": "csv",
+          "type": "text",
+          "nullable": false,
+          "table": "public.invoice_export_pages",
+          "column": "csv"
+        }
+      ]
+    },
+    {
+      "text": "SELECT id, owner_id, client_id, number, amount_cents, currency, status, due_date, created_at, sent_at, overdue_notice_sent_at\nFROM invoices\nWHERE client_id = @p0 AND created_at >= @p1 AND created_at < @p2 AND id > @p3\nORDER BY id\nLIMIT @p4",
+      "parameters": [
+        "uuid",
+        "timestamptz",
+        "timestamptz",
+        "uuid",
+        "int8"
+      ],
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "id"
+        },
+        {
+          "name": "owner_id",
+          "type": "text",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "owner_id"
+        },
+        {
+          "name": "client_id",
+          "type": "uuid",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "client_id"
+        },
+        {
+          "name": "number",
+          "type": "text",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "number"
+        },
+        {
+          "name": "amount_cents",
+          "type": "int8",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "amount_cents"
+        },
+        {
+          "name": "currency",
+          "type": "varchar",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "currency"
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "status"
+        },
+        {
+          "name": "due_date",
+          "type": "date",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "due_date"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "table": "public.invoices",
+          "column": "created_at"
+        },
+        {
+          "name": "sent_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "table": "public.invoices",
+          "column": "sent_at"
+        },
+        {
+          "name": "overdue_notice_sent_at",
+          "type": "timestamptz",
+          "nullable": true,
+          "table": "public.invoices",
+          "column": "overdue_notice_sent_at"
         }
       ]
     },
@@ -1554,7 +2173,7 @@
       ]
     },
     {
-      "text": "SELECT id, owner_id, number, name, email, created_at FROM clients\nWHERE owner_id = @p0\n  AND ((lower(name) LIKE @p1 ESCAPE '\\' OR lower(number) LIKE @p1 ESCAPE '\\'))\nORDER BY number",
+      "text": "SELECT id, owner_id, number, name, email, created_at, tier FROM clients\nWHERE owner_id = @p0\n  AND ((lower(name) LIKE @p1 ESCAPE '\\' OR lower(number) LIKE @p1 ESCAPE '\\'))\nORDER BY number",
       "parameters": [
         "text",
         "text"
@@ -1601,11 +2220,18 @@
           "nullable": false,
           "table": "public.clients",
           "column": "created_at"
+        },
+        {
+          "name": "tier",
+          "type": "text",
+          "nullable": false,
+          "table": "public.clients",
+          "column": "tier"
         }
       ]
     },
     {
-      "text": "SELECT id, owner_id, number, name, email, created_at FROM clients\nWHERE owner_id = @p0\n  AND (TRUE)\nORDER BY number",
+      "text": "SELECT id, owner_id, number, name, email, created_at, tier FROM clients\nWHERE owner_id = @p0\n  AND (TRUE)\nORDER BY number",
       "parameters": [
         "text"
       ],
@@ -1651,6 +2277,13 @@
           "nullable": false,
           "table": "public.clients",
           "column": "created_at"
+        },
+        {
+          "name": "tier",
+          "type": "text",
+          "nullable": false,
+          "table": "public.clients",
+          "column": "tier"
         }
       ]
     },

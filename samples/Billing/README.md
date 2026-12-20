@@ -49,7 +49,8 @@ for when each would graduate to its own assembly.
   transaction stage around every command (ADR-0146), with declarative request validation auto-attached from the DataAnnotations
   on request DTOs (ADR-0027 — the same constraints flow into `rpc-schema.json`, OpenAPI, and the Zod
   client), per-user caching with tag invalidation, a durable integration-event outbox, a durable job that sends the
-  invoice email (enqueued in the transaction that stores the invoice, retried by a resilience policy), and a job on a schedule that flags overdue invoices every morning, once across all nodes.
+  invoice email (enqueued in the transaction that stores the invoice, retried by a resilience policy), and a job on a schedule that flags overdue invoices every morning, once across all nodes; see
+  [Durable work, one example per layer](#durable-work-one-example-per-layer).
 - **Defaults from the operation's name** (ADR-0141) — `invoices.create` requires the permission
   `invoices.create`, invalidates the cache of `invoices` and names `invoices` in its audit record without an
   attribute saying so; a query's `[Cacheable]` caches under its resource. The host grants every permission
@@ -59,8 +60,8 @@ for when each would graduate to its own assembly.
 - **Real persistence on the SQL tier** — PostgreSQL, provisioned by Aspire, through `[SqlRecord]` SQL records and the
   SQL session: key statements (`FindAsync`, `UpdateAsync` of single columns, `UpdateManyAsync`), SQL with
   interpolated parameters, and a unique index answered as the declared error `ClientEmailTaken` (`[SqlUnique]`)
-  instead of a check before the insert. The overdue job runs in the transaction of its command, so the status change and
-  its `InvoiceOverdue` events commit together. The schema is migration scripts, applied with the framework stores'
+  instead of a check before the insert. The overdue job runs in the transaction of its command, so the status change, its
+  `InvoiceOverdue` events, each client's dunning count and each invoice's dunning run commit together. The schema is migration scripts, applied with the framework stores'
   streams by the migration plan before the host reports ready; `dotnet run -- db status`, `db snapshot` and the other
   database commands run against the configured database. An application that keeps EF Core instead registers its
   context with `UseDbContext<TContext>(…)` on the same session; see the
@@ -73,6 +74,28 @@ for when each would graduate to its own assembly.
 - **One design system, the app's own look** — every page uses Elarion's UI packages (`DataTable`, `CommandForm`,
   `ComboboxField`, `DateField`, `DurationField`, `Sheet`), and `src/index.css` gives the design tokens this app's values,
   light and dark, by shadcn/ui's names; see [The web app's shell, theme and labels](#the-web-apps-shell-theme-and-labels).
+
+## Durable work, one example per layer
+
+Each kind of work that outlives a request has one example here, chosen so that the next layer would be the wrong tool.
+The guide [Work that runs later](../../docs/concepts/background-work.mdx) says how to choose; these are the choices made.
+
+| Layer | Example | Where | Why this one and not the next |
+| --- | --- | --- | --- |
+| Job | Send the invoice mail after the invoice is stored | `Billing.Application/Modules/Invoicing/Jobs/SendInvoiceEmail.cs` | One instruction that must not get lost, retried by its own policy. `[NoTransaction]`, because a mail leaves the database: it runs at least once, and a check makes a second run send nothing. |
+| Schedule | Flag overdue invoices every morning at eight, Vienna time | `Billing.Application/Modules/Invoicing/Jobs/OverdueReminderJob.cs` | Work of the application, once whatever the number of nodes; a node timer would run on every node. |
+| Queues and priority | Read a receipt with OCR; premium clients' receipts go first | `Billing.Application/Modules/Invoicing/Receipts/UploadReceipt.cs`, `ScanReceipt.cs`, `Billing.Api/appsettings.json` | The same job for everybody; only who goes first and how many run per node differ, which is configuration. The queue is chosen at enqueue by the client's tier: `ocr-premium` (priority 10, 3 per node) or `ocr` (2 per node). A tier change moves no waiting scan. A node that should scan nothing sets `PerNode` to `0` for both queues. |
+| Long job with progress | Export a client's invoices of a year | `Billing.Application/Modules/Invoicing/Exports/ExportInvoices.cs`, `WriteExportPage.cs` | One long unit that an operator follows and that must not start over: each page's rows and the cursor commit together, so a failed, retried or taken-over export goes on where it stopped. Nothing waits for a person, so it is no workflow. |
+| Workflow | Remind about an overdue invoice, wait 14 days for the payment, remind again, wait 7 days, hand it over to collections | `Billing.Application/Modules/Invoicing/Workflows/InvoiceDunning.cs`, `Handlers/RecordPayment.cs` | A process over weeks that waits for a person and for deadlines. As chained jobs it would be a status column and deadline jobs that every payment has to find and cancel. A payment signals the run by the invoice's key and ends it at any wait. |
+| Durable object | Escalate a client to collections once, when three of their invoices are overdue | `Billing.Application/Modules/Invoicing/Objects/ClientDunning.cs` | A rule over one client that many invoices change, and that must commit with the invoices' status. It was an actor with a snapshot, whose separate commit could disagree with the invoices; the actor's place is live memory, as in the LiveQuotes sample. |
+| Following live | The operator page of the Jobs module updates without a refresh | `Billing.Api/Program.cs` (`MapElarionClientEvents("/events")`, `AddElarionPostgreSqlClientEvents`) | Client events per tenant, sent across nodes through PostgreSQL. |
+
+The object and the workflow work together without overlapping: the workflow is the process of one invoice, the object
+the rule of one client. The tests run each example against PostgreSQL on a test clock:
+`DunningObjectTests`, `DunningWorkflowTests`, `ReceiptScanTests`, `InvoiceExportTests` and `JobsChangedEventTests`.
+
+The new operations are `clients.setTier`, `receipts.upload`, `receipts.get`, `invoices.recordPayment`, `invoices.export`
+and `invoices.getExport`.
 
 ## The packaged module
 

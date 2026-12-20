@@ -2,6 +2,7 @@
 
 ## 2026-12-20
 
+* **Update**: the guide to [work that runs later](concepts/background-work.mdx) points to the Billing sample's example of each layer; the [workflows](capabilities/workflows.mdx) page no longer tells the host to register what the package registers itself
 * **Update**: published [Durable objects](capabilities/durable-objects.mdx), which opens with the choice between a table, a durable object, an actor, a job and a workflow and compares objects with actors and Orleans grains; the actor page and the guide to work that runs later point to it
 
 ## 2026-12-19

@@ -52,17 +52,27 @@ export const Permissions = {
     "create": "clients.create",
     "get": "clients.get",
     "list": "clients.list",
+    "setTier": "clients.setTier",
   },
   "invoices": {
     "clientDunning": "invoices.clientDunning",
     "create": "invoices.create",
+    "export": "invoices.export",
+    "getExport": "invoices.getExport",
     "list": "invoices.list",
+    "recordPayment": "invoices.recordPayment",
     "sendStatus": "invoices.sendStatus",
     "unbilledTime": "invoices.unbilledTime",
   },
   "invoicing": {
+    "escalateClient": "invoicing.escalateClient",
+    "exportInvoices": "invoicing.exportInvoices",
+    "handOverInvoice": "invoicing.handOverInvoice",
     "overdueReminderJob": "invoicing.overdueReminderJob",
+    "scanReceipt": "invoicing.scanReceipt",
     "sendInvoiceEmail": "invoicing.sendInvoiceEmail",
+    "sendPaymentReminder": "invoicing.sendPaymentReminder",
+    "writeExportPage": "invoicing.writeExportPage",
   },
   "jobs": {
     "cancel": "jobs.cancel",
@@ -83,6 +93,10 @@ export const Permissions = {
     "resume": "jobs.schedules.resume",
     "runNow": "jobs.schedules.runNow",
   },
+  "receipts": {
+    "get": "receipts.get",
+    "upload": "receipts.upload",
+  },
   "timeTracking": {
     "addTask": "timeTracking.addTask",
     "book": "timeTracking.book",
@@ -99,7 +113,7 @@ export const Permissions = {
     "signal": "workflows.runs.signal",
   },
 } as const
-export type PermissionName = "clients.create" | "clients.get" | "clients.list" | "invoices.clientDunning" | "invoices.create" | "invoices.list" | "invoices.sendStatus" | "invoices.unbilledTime" | "invoicing.overdueReminderJob" | "invoicing.sendInvoiceEmail" | "jobs.cancel" | "jobs.cancelMany" | "jobs.get" | "jobs.list" | "jobs.queues.list" | "jobs.queues.pause" | "jobs.queues.resume" | "jobs.retry" | "jobs.retryMany" | "jobs.schedules.list" | "jobs.schedules.pause" | "jobs.schedules.resume" | "jobs.schedules.runNow" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets" | "workflows.runs.acceptChange" | "workflows.runs.cancel" | "workflows.runs.get" | "workflows.runs.list" | "workflows.runs.retryFrom" | "workflows.runs.signal"
+export type PermissionName = "clients.create" | "clients.get" | "clients.list" | "clients.setTier" | "invoices.clientDunning" | "invoices.create" | "invoices.export" | "invoices.getExport" | "invoices.list" | "invoices.recordPayment" | "invoices.sendStatus" | "invoices.unbilledTime" | "invoicing.escalateClient" | "invoicing.exportInvoices" | "invoicing.handOverInvoice" | "invoicing.overdueReminderJob" | "invoicing.scanReceipt" | "invoicing.sendInvoiceEmail" | "invoicing.sendPaymentReminder" | "invoicing.writeExportPage" | "jobs.cancel" | "jobs.cancelMany" | "jobs.get" | "jobs.list" | "jobs.queues.list" | "jobs.queues.pause" | "jobs.queues.resume" | "jobs.retry" | "jobs.retryMany" | "jobs.schedules.list" | "jobs.schedules.pause" | "jobs.schedules.resume" | "jobs.schedules.runNow" | "receipts.get" | "receipts.upload" | "timeTracking.addTask" | "timeTracking.book" | "timeTracking.listEntries" | "timeTracking.listTasks" | "timeTracking.searchTargets" | "workflows.runs.acceptChange" | "workflows.runs.cancel" | "workflows.runs.get" | "workflows.runs.list" | "workflows.runs.retryFrom" | "workflows.runs.signal"
 
 /** No role vocabulary in the schema — any string is accepted. */
 export type RoleName = string

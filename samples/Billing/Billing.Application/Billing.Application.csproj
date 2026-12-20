@@ -11,13 +11,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
-    <!-- In-memory actors (ADR-0042): the Invoicing module's per-client dunning coordinator is an [Actor]
-         fed by the InvoiceOverdue integration event (ADR-0046). -->
-    <ProjectReference Include="..\..\..\src\Elarion.Actors\Elarion.Actors.csproj"/>
-    <!-- Actor state snapshotting (ADR-0047): the dunning actor's escalation latch persists as a jsonb
-         snapshot row (written on the SQL session, its table a migration stream of its own, ADR-0145), so it
-         survives idle passivation and restarts. -->
-    <ProjectReference Include="..\..\..\src\Elarion.Actors.PostgreSql\Elarion.Actors.PostgreSql.csproj"/>
     <!-- The SQL tier (ADR-0058, ADR-0142): the [SqlRecord]s and the SQL session handlers inject. The records and the
          migration scripts live in the application, because the database is application logic, not an infrastructure
          detail. Handlers publish integration events to the outbox, on the same session. -->
