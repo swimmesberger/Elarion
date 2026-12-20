@@ -2341,6 +2341,12 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **`[RequireResource]` on an `[AllowAnonymous]` operation is a build error** (`Elarion.Generators`, spec 0086
+  FR-040) **[BREAKING]**. An anonymous operation gets no authorization check, so its record rule was never evaluated,
+  and nothing said so. A record rule needs a user, so the pair is now `ELAUTH020`, carried or inherited, on a handler
+  and on a stream handler. What users must do: remove `[AllowAnonymous]` so the operation requires a user, or check the
+  record in the handler and remove `[RequireResource]`. See
+  [A record rule holds on every call](https://elarion.wimmesberger.dev/docs/concepts/authorization#a-record-rule-holds-on-every-call).
 - **The outbox no longer sorts its whole backlog for every claim** (`Elarion.Messaging.Outbox`). The claim takes the
   oldest pending groups in the order of `occurred_on_utc, id`, but the only index for pending rows started with
   `target_role`, so PostgreSQL read every pending row and sorted them for each batch of 100: 0.1 ms with 100 rows

@@ -101,6 +101,12 @@ exist only there. Type names in this plan are today's unless a slice says otherw
     `skipRequirements` switch and `OperationDefaults.IsJob` went with it. None of the framework's own code registers an
     `IGlobalAuthorizationRule` or an `IAuthorizationPolicy`, so no built-in rule lost a protection on in-process calls;
     the ceiling still cuts `IPermissionChecker` in handler code, through `CeilingPermissionChecker`.
+13. **As built in slice 6: `[AllowAnonymous]` beside `[RequireResource]` is a build error** (`ELAUTH020`, spec FR-040).
+    `HandlerRegistrationGenerator.CheckAnonymousRecordRule` reads both attributes through the base types, on an operation
+    only (on a handler that is no operation `[AllowAnonymous]` is `ELAUTH019` already), and the unary and the stream
+    registration both call it. It reports at the `[RequireResource]` the handler declares, else its `[AllowAnonymous]`,
+    else the handler. Revisable: evaluating the rule on an anonymous operation was rejected because it answers
+    `unauthorized` without a user, which would make "everyone" mean "signed-in owners" without a word.
 
 ## Slices
 
@@ -166,8 +172,9 @@ Each is one pull request and green on its own.
   handler a node timer or a durable object sends) deserves a diagnostic like `ELJOB005`. Slice 5 adds none: a consumer
   could be caught by its request type, the others are ordinary handlers the generator cannot tell apart from one an
   admitted operation sends. They answer `unauthorized` at run time, as before this change.
-- `[AllowAnonymous]` beside `[RequireResource]` on an operation attaches no authorization decorator, so the record rule is
-  never evaluated, as before this change. FR-023 and FR-026 disagree on that combination; nothing reports it.
+- Settled in slice 6: `[AllowAnonymous]` beside `[RequireResource]` on an operation attached no authorization decorator,
+  so the record rule was never evaluated, and `ClaimsAuthorizer` would have skipped it as well. No sample, fixture or
+  packaged module uses the pair. It is now the build error `ELAUTH020` (choice 13, spec FR-040).
 - The cost of the guard on a handler that is sent at a high rate. Choice 7 was reasoned (a read on the request path),
   not measured.
 - Settled in slice 4: the registration read `[Operation]` on the class itself, so the attribute now sets

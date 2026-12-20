@@ -99,7 +99,8 @@ public sealed class CreateTenant(AppDbContext db)
 - **Multiple of the same kind combine with AND.** Two `[RequirePermission]` requires both permissions.
 - **OR lives inside a single `[RequireClaim]`'s value list.** `[RequireClaim("scope", "read", "write")]`
   passes if the user has either. A `[RequirePermissionFor]` names its alternatives in `AnyOf`.
-- **`[AllowAnonymous]` wins** over any `Require*`.
+- **`[AllowAnonymous]` wins** over any `Require*` that says who may call. Beside `[RequireResource]` it is the build
+  error `ELAUTH020` ([a record rule holds on every call](#a-record-rule-holds-on-every-call)).
 
 ## Authenticated, forbidden, unauthorized
 
@@ -216,6 +217,10 @@ Inside an application call, a scope **without an authenticated user** answers `u
 match nothing for it. Event delivery, jobs, schedules, node timers, workflows and durable objects have no user, so a
 handler they run that declares `[RequireResource]` is refused; the build reports the job's case (`ELJOB005`). Check the
 record in the operation that starts the work, or in the handler.
+
+For the same reason an `[AllowAnonymous]` operation cannot declare `[RequireResource]`, carried or inherited: a record
+rule needs a user, so it would turn an operation that admits everyone into one for signed-in owners. The build refuses
+the pair (`ELAUTH020`): remove `[AllowAnonymous]` so the operation requires a user, or check the record in the handler.
 
 Some code serves no caller at all and runs as an application call from the start:
 

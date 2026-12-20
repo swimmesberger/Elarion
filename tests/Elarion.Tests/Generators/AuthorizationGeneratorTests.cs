@@ -598,6 +598,120 @@ public sealed class AuthorizationGeneratorTests {
             .And.NotContain("StreamAuthorizationDecorator").And.NotContain("operationPermission");
     }
 
+    [Fact]
+    public void Spec0086_FR040_ARequireResource_OnAnOperationThatAdmitsEveryone_IsAnError_AtTheAttribute() {
+        var source = AnonymousResourceSource("""
+                                             [Operation]
+                                             [AllowAnonymous]
+                                             [RequireResource(typeof(Thing), Id = nameof(EditThingCommand.Id))]
+                                             public sealed class EditThingHandler : IHandler<EditThingCommand, Result<int>> {
+                                                 public ValueTask<Result<int>> HandleAsync(EditThingCommand request, CancellationToken ct) =>
+                                                     ValueTask.FromResult(Result<int>.Success(1));
+                                             }
+                                             """);
+
+        var (_, diagnostics) = Run(source);
+
+        var diagnostic = diagnostics.Should().ContainSingle(d => d.Severity == DiagnosticSeverity.Error).Which;
+        diagnostic.Id.Should().Be("ELAUTH020");
+        diagnostic.GetMessage().Should().Contain("EditThingHandler").And.Contain("[AllowAnonymous]")
+            .And.Contain("[RequireResource]").And.Contain("remove [AllowAnonymous]")
+            .And.Contain("check the record in the handler");
+        source.Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length)
+            .Should().StartWith("RequireResource(");
+    }
+
+    [Theory]
+    [InlineData("[AllowAnonymous]", "[RequireResource(typeof(Thing), Id = nameof(EditThingCommand.Id))]")]
+    [InlineData("[RequireResource(typeof(Thing), Id = nameof(EditThingCommand.Id))]", "[AllowAnonymous]")]
+    [InlineData("[AllowAnonymous, RequireResource(typeof(Thing), Id = nameof(EditThingCommand.Id))]", "")]
+    public void Spec0086_FR040_ARequireResource_AndAnAllowAnonymous_Inherited_AreAnError(string onBase, string onHandler) {
+        var (_, diagnostics) = Run(AnonymousResourceSource($$"""
+                                                            {{onBase}}
+                                                            public abstract class ThingHandlerBase : IHandler<EditThingCommand, Result<int>> {
+                                                                public abstract ValueTask<Result<int>> HandleAsync(EditThingCommand request, CancellationToken ct);
+                                                            }
+
+                                                            [Operation]
+                                                            {{onHandler}}
+                                                            public sealed class EditThingHandler : ThingHandlerBase {
+                                                                public override ValueTask<Result<int>> HandleAsync(EditThingCommand request, CancellationToken ct) =>
+                                                                    ValueTask.FromResult(Result<int>.Success(1));
+                                                            }
+                                                            """));
+
+        diagnostics.Should().ContainSingle(d => d.Severity == DiagnosticSeverity.Error).Which.Id.Should().Be("ELAUTH020");
+    }
+
+    [Fact]
+    public void Spec0086_FR040_ARequireResource_OnAHandlerWithoutOperation_ThatAllowsAnonymous_IsOnlyELAUTH019() {
+        var (_, diagnostics) = Run(AnonymousResourceSource("""
+                                                           [AllowAnonymous]
+                                                           [RequireResource(typeof(Thing), Id = nameof(EditThingCommand.Id))]
+                                                           public sealed class EditThingHandler : IHandler<EditThingCommand, Result<int>> {
+                                                               public ValueTask<Result<int>> HandleAsync(EditThingCommand request, CancellationToken ct) =>
+                                                                   ValueTask.FromResult(Result<int>.Success(1));
+                                                           }
+                                                           """));
+
+        diagnostics.Should().ContainSingle(d => d.Severity == DiagnosticSeverity.Error).Which.Id.Should().Be("ELAUTH019");
+    }
+
+    [Fact]
+    public void Spec0086_FR040_ARequireResource_OnAStreamOperationThatAdmitsEveryone_IsAnError() {
+        var source = Preamble +
+                     """
+
+                     namespace Sample.App {
+                         using System.Collections.Generic;
+
+                         [AppModule("App")]
+                         public static class AppModule { }
+
+                         public sealed record Thing;
+                         public sealed record TailThingQuery(int Id) : IQuery;
+
+                         [Operation]
+                         [AllowAnonymous]
+                         [RequireResource(typeof(Thing), Id = nameof(TailThingQuery.Id))]
+                         public sealed class TailThingHandler : IStreamHandler<TailThingQuery, int> {
+                             public ValueTask<Result<IAsyncEnumerable<int>>> HandleAsync(TailThingQuery request, CancellationToken ct) =>
+                                 throw new NotSupportedException();
+                         }
+                     }
+                     """;
+
+        var ct = TestContext.Current.CancellationToken;
+        var compilation = CSharpCompilation.Create(
+            "AuthorizationGeneratorAnonymousStream",
+            [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Preview), cancellationToken: ct)],
+            CreateMetadataReferences(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var run = CSharpGeneratorDriver.Create(new StreamHandlerRegistrationGenerator())
+            .RunGenerators(compilation, ct).GetRunResult();
+
+        var diagnostic = run.Diagnostics.Should().ContainSingle(d => d.Severity == DiagnosticSeverity.Error).Which;
+        diagnostic.Id.Should().Be("ELAUTH020");
+        diagnostic.GetMessage().Should().Contain("TailThingHandler").And.Contain("[AllowAnonymous]")
+            .And.Contain("[RequireResource]");
+    }
+
+    private static string AnonymousResourceSource(string handler) {
+        return Preamble +
+               $$"""
+
+                 namespace Sample.App {
+                     [AppModule("App")]
+                     public static class AppModule { }
+
+                     public sealed record Thing;
+                     public sealed record EditThingCommand(int Id) : ICommand;
+
+                     {{handler}}
+                 }
+                 """;
+    }
+
     private static Diagnostic CallerStatementDiagnostic(string handler) {
         var (_, diagnostics) = Run(CallerStatementSource(handler));
         var diagnostic = diagnostics.Should().ContainSingle(d => d.Severity == DiagnosticSeverity.Error).Which;

@@ -124,6 +124,8 @@ An operation takes a list of ids from its caller and sends a handler with `[Requ
   `unauthorized`, as before this change.
 - **Given** a job's handler with `[RequireResource]`, **when** the application is built, **then** the build fails
   with `ELJOB005`.
+- **Given** an operation with `[AllowAnonymous]` and `[RequireResource]`, carried or inherited, **when** the application
+  is built, **then** the build fails with `ELAUTH020`, which names both attributes and both ways out.
 
 ### An operation is carried where it can be (P2)
 
@@ -265,6 +267,9 @@ A developer, or a coding agent, upgrades an application that uses the old names.
   a job's handler that is an operation and declares who may call it.
 - **FR-032**: A handler with `[Job]` and `[Operation]` MUST build. What it says about its callers MUST apply to the
   callers of the operation, and a run by the worker MUST evaluate none of it.
+- **FR-040**: The build MUST report the error `ELAUTH020` for an operation or a stream operation that carries, or
+  inherits, both `[AllowAnonymous]` and `[RequireResource]`, at the attribute the handler declares. Its message MUST
+  name both attributes and both ways out: remove `[AllowAnonymous]`, or check the record in the handler.
 
 ### Names
 
@@ -327,3 +332,8 @@ A developer, or a coding agent, upgrades an application that uses the old names.
   only, which becomes an operation carried by its route.
 - [ADR-0234](../docs/decisions/0234-mcp-serves-the-operations-the-host-chooses.md): the tool selection, which keeps
   choosing among the operations whose transports allow it.
+- `[AllowAnonymous]` beside `[RequireResource]` is a build error (FR-040, revisable). FR-023 and FR-026 disagree on the
+  pair: an anonymous operation gets no authorization check, so its record rule was never evaluated, and nothing reported
+  it. A record rule is checked against the user of the scope and answers `unauthorized` without one, so evaluating it
+  would silently turn "everyone" into "signed-in owners". Rejected: evaluating the rule on an anonymous operation
+  (that silent narrowing), and keeping the rule unevaluated (FR-026 would not hold).

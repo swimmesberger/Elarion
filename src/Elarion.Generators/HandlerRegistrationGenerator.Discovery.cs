@@ -180,6 +180,7 @@ public sealed partial class HandlerRegistrationGenerator {
         // about callers on one is ELAUTH019.
         var isOperation = OperationDefaults.IsOperation(classSymbol);
         CheckCallerStatements(classSymbol, classDecl.Identifier.GetLocation(), handlerFqn, diagnostics.Add);
+        CheckAnonymousRecordRule(classSymbol, classDecl.Identifier.GetLocation(), handlerFqn, diagnostics.Add);
         var (hasAuthorization, operationPermission, resourceBindings, memberPermissions) = ParseAuthorization(
             classDecl, classSymbol, requestType, responseType, compilation, isOperation, operationName,
             rootNamespace, diagnostics);

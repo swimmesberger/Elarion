@@ -131,6 +131,7 @@
  ELAUTH015  | Elarion.Abstractions.Authorization | Warning  | Handler in a module requires a role
  ELAUTH016  | Elarion.Abstractions.Authorization | Error    | Permission name contains a colon
  ELAUTH019  | Elarion.Abstractions.Authorization | Error    | A statement about callers needs an operation
+ ELAUTH020  | Elarion.Abstractions.Authorization | Error    | A record rule contradicts an operation that admits everyone
  ELPOL001   | Elarion.Abstractions.Authorization | Error    | [AuthorizationPolicy] must be on an IAuthorizationPolicy
  ELPOL002   | Elarion.Abstractions.Authorization | Warning  | Authorization policy is not in any module
  ELPERM001  | Elarion.Abstractions.Authorization | Warning  | Authorization requirement is not in any module
