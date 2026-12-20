@@ -269,6 +269,10 @@ A developer, or a coding agent, upgrades an application that uses the old names.
 - **FR-022**: When the application sends a handler in process, inside an application call, the pipeline MUST NOT
   evaluate what the handler says about its callers, a global rule or the permission ceiling.
 - **FR-023**: An `[AllowAnonymous]` operation MUST admit every caller.
+- **FR-044**: An authorization decorator, of a handler or of a stream, that has nothing to decide for a caller (no
+  operation permission, no declared requirement, no record rule, and not anonymous) MUST answer `forbidden` without
+  asking the authorizer and without running the handler or starting the stream. Inside an application call it MUST run
+  the handler, as FR-022 says.
 
 ### A transport is a caller's entry
 

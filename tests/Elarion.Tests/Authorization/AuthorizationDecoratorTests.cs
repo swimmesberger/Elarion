@@ -490,9 +490,9 @@ public sealed class AuthorizationDecoratorTests {
         result.Error.Kind.Should().Be(ErrorKind.Forbidden);
     }
     // A decorator built by hand on a handler that declares nothing, with no operation permission and no record rule, has
-    // nothing to decide. The generator never builds one; built by hand, it must not admit everyone (spec 0086, FR-021).
+    // nothing to decide. The generator never builds one; built by hand, it must not admit everyone (spec 0086, FR-044).
     [Fact]
-    public async Task Spec0086_FR021_ADecoratorWithNothingToDecide_RefusesTheCaller_AndNeverAsksTheAuthorizer() {
+    public async Task Spec0086_FR044_ADecoratorWithNothingToDecide_RefusesTheCaller_AndNeverAsksTheAuthorizer() {
         var inner = new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok"));
         var authorizer = new CountingAuthorizer();
         var decorator = new AuthorizationDecorator<GuardedCommand, Result<string>>(
@@ -508,7 +508,7 @@ public sealed class AuthorizationDecoratorTests {
     }
 
     [Fact]
-    public async Task Spec0086_FR021_AStreamDecoratorWithNothingToDecide_RefusesTheCallerBeforeTheStreamStarts() {
+    public async Task Spec0086_FR044_AStreamDecoratorWithNothingToDecide_RefusesTheCallerBeforeTheStreamStarts() {
         var authorizer = new CountingAuthorizer();
         var started = false;
         var decorator = new StreamAuthorizationDecorator<GuardedCommand, string>(
@@ -524,7 +524,7 @@ public sealed class AuthorizationDecoratorTests {
     }
 
     [Fact]
-    public async Task Spec0086_FR022_ADecoratorWithNothingToDecide_StillRunsInsideAnApplicationCall() {
+    public async Task Spec0086_FR044_ADecoratorWithNothingToDecide_FR022_StillRunsInsideAnApplicationCall() {
         var inner = new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok"));
         var decorator = new AuthorizationDecorator<GuardedCommand, Result<string>>(
             inner, new HandlerMetadata(typeof(NoAttributesHandler), typeof(GuardedCommand), typeof(Result<string>)),

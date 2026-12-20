@@ -178,6 +178,12 @@ exist only there. Type names in this plan are today's unless a slice says otherw
     the delivery begins the application call before it resolves the consumer, so a delivered event is admitted in
     process and a caller who reaches the consumer by its type is checked. The change is the spec's wording and a test
     of both paths (`EventConsumerRegistrationGeneratorTests`).
+20. **An authorization decorator with nothing to decide refuses** (spec FR-044, revisable). The generator never builds
+    one, but `AuthorizationDecorator` and `StreamAuthorizationDecorator` are public, and one built by hand on a handler
+    without attributes admitted every caller. The check sits on the caller path at run time
+    (`AuthorizationRefusal.NothingToDecide`), where the decorator already knows its requirements. Rejected: a check in
+    the constructor, which would read the handler's attributes on every resolution, on the request path; failing the
+    build, which cannot see a decorator built by hand.
 
 ## Slices
 
