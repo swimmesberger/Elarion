@@ -173,6 +173,11 @@ exist only there. Type names in this plan are today's unless a slice says otherw
     at start to look for the guard in its pipeline (it needs a scope and the handler's dependencies); a flag on
     `HandlerMetadata` (public surface for one check, which the attribute already answers); a build diagnostic (the
     source's registration and its handler live in different places, often different assemblies).
+19. **An event consumer may be an operation** (spec Decisions, FR-020, revisable). Nothing in the generator refuses the
+    pair: the consumer's registration attaches the authorization decorator of an operation instead of the guard, and
+    the delivery begins the application call before it resolves the consumer, so a delivered event is admitted in
+    process and a caller who reaches the consumer by its type is checked. The change is the spec's wording and a test
+    of both paths (`EventConsumerRegistrationGeneratorTests`).
 
 ## Slices
 

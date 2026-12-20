@@ -234,7 +234,8 @@ Some code serves no caller at all and runs as an application call from the start
   it. A domain event was raised by a command whose caller was admitted; an integration event was published by a system
   the application trusts to publish it. A consumer is no operation, so it takes no permission and declares no
   requirement (`ELAUTH019`), and what it sends in process is the application's. Resolved by its type outside a
-  delivery, it is refused.
+  delivery, it is refused. A handler-form consumer with `[Operation]` is an operation as well: the delivery runs it as
+  the application, and a caller who reaches it is checked as for any operation.
 - **Jobs**, **schedules**, **workflows**, **durable objects**, **node timers**, **actors** (every turn, whoever
   activated the actor) and **actor event relays**.
 - **Application code the framework runs by itself**, whoever created what runs it: the flush of a write-behind buffer,

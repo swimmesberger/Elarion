@@ -1539,6 +1539,9 @@ minor releases may include breaking changes.
     source and the attribute; a Web Push handler without `[Operation]` makes `MapElarionWebPush()` throw the same way.
     One that declares `[RequirePermission]` without `[Operation]` fails the build with `ELAUTH019`. A handler registered
     by hand, outside the generated registration, is not checked. What to do: add the attribute.
+  - **An event consumer may be an operation.** A handler-form consumer with `[Operation]` runs as the application
+    when its event is delivered and checks a caller who reaches it by its type, as any operation does. One without
+    `[Operation]` is still refused outside a delivery.
   - **A handler without `[Operation]` has no permission.** Its permission leaves the catalog, the manifest, the grants
     file, the exported schema and the TypeScript `Permissions`. A grant that names it as text (`Grant(role, "…")`, a
     permission claim an identity provider issues, the scope of an API token) grants nothing and is not reported; a grant

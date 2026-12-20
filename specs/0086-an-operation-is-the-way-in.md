@@ -78,8 +78,10 @@ A host maps a gRPC method, a route of its own, a stream or a connection adapter 
   `forbidden`, and a warning names the handler and says how to make it an operation.
 - **Given** a stream handler without `[Operation]` that the host maps, **when** a caller requests the stream,
   **then** it is refused in the same way.
-- **Given** an event consumer, **when** its event is delivered, **then** it runs; **when** a caller reaches it by its
-  type from outside an application call, **then** it is refused in the same way.
+- **Given** an event consumer that is no operation, **when** its event is delivered, **then** it runs; **when** a
+  caller reaches it by its type from outside an application call, **then** it is refused in the same way.
+- **Given** an event consumer with `[Operation]`, **when** its event is delivered, **then** it runs as the application;
+  **when** a caller reaches it by its type, **then** the caller is checked as for any operation.
 - **Given** a handler that is no operation and whose response is not a `Result`, **when** it is reached outside an
   application call, **then** an exception names the handler.
 - **Given** a test, **when** it sends such a handler through the test scope as the application, **then** the handler
@@ -242,7 +244,8 @@ A developer, or a coding agent, upgrades an application that uses the old names.
   delivery of a domain event and of an integration event, for a consumer of either form. It MUST run the after-commit
   work that code enqueued inside an application call inside one too, although the work runs after that call has ended;
   work enqueued outside one runs outside one.
-- **FR-020**: An event consumer that is reached outside an application call MUST be refused as FR-014 says.
+- **FR-020**: An event consumer that is no operation and is reached outside an application call MUST be refused as
+  FR-014 says.
 - **FR-041**: Code an operation hands the framework to run after its handler returned MUST run as the code that created
   it ran: inside an application call when it was created inside one, outside one otherwise. This holds for after-commit
   work (FR-019), for the writer of `ElarionStreamedFile.FromWriter` and for the open of `ElarionStreamedFile.Deferred`,
@@ -364,6 +367,13 @@ A developer, or a coding agent, upgrades an application that uses the old names.
   only, which becomes an operation carried by its route.
 - [ADR-0234](../docs/decisions/0234-mcp-serves-the-operations-the-host-chooses.md): the tool selection, which keeps
   choosing among the operations whose transports allow it.
+- An event consumer may be an operation (FR-020, revisable). `[Operation]` on a handler-form consumer builds: the
+  delivery runs it inside an application call, as every consumer, and a caller who reaches it by its type is checked
+  against what the operation says about its callers, with its operation permission by default. A consumer is no
+  operation unless it says so, so a new consumer still needs no grant (SC-002). Rejected: a build error for the pair
+  (an application with a handler it both subscribes and lets a caller send would need two classes for one piece of
+  code), and treating the attribute as ignored on a consumer (the operation permission would appear in the catalog and
+  then never be checked).
 - `[AllowAnonymous]` beside `[RequireResource]` is a build error (FR-040, revisable). FR-023 and FR-026 disagree on the
   pair: an anonymous operation gets no authorization check, so its record rule was never evaluated, and nothing reported
   it. A record rule is checked against the user of the scope and answers `unauthorized` without one, so evaluating it

@@ -142,7 +142,9 @@ is not asked who may call it. A delivery has no user, so only a handler with a
 `unauthorized`.
 
 A consumer is a handler, no operation: it takes no permission, and a requirement, a route or `[AllowAnonymous]` on it is
-the build error `ELAUTH019`. Only the delivery runs it. Resolved by its type outside a delivery, from an endpoint or a
+the build error `ELAUTH019`. Only the delivery runs it. A handler-form consumer that a caller should reach too gets
+`[Operation]`: the delivery still runs it as the application, and a caller who reaches it is asked for its permission,
+as for any operation. Resolved by its type outside a delivery, from an endpoint or a
 test, it is [refused](/docs/concepts/authorization#handlers-that-are-no-operation); a test that runs a handler-form
 consumer itself sends it with [`scope.SendAsApplicationAsync`](/docs/capabilities/testing#running-handlers-in-a-test-scope)
 or begins an application call first.

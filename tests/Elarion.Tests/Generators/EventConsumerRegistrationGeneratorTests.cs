@@ -818,6 +818,64 @@ public sealed class EventConsumerRegistrationGeneratorTests {
         runs.GetValue(outcome).Should().Be(1);
     }
 
+    // Spec 0086, decision "an event consumer may be an operation": [Operation] on a consumer builds. The delivery runs it as
+    // the application, whoever the scope's user is; a caller who reaches it by its type is asked for its permission, as for
+    // any operation, instead of being refused as a consumer that is no operation is (FR-020).
+    [Fact]
+    public async Task Spec0086_AConsumerThatIsAnOperation_RunsWhenDelivered_AndAsksACallerForItsPermission() {
+        var assembly = CompileRunnable(CreateSource("""
+            namespace Sample.Events {
+                public sealed record Touched(int Id) : Elarion.Abstractions.Messaging.IIntegrationEvent;
+
+                public sealed class Outcome { public int Runs { get; set; } }
+
+                [Elarion.Abstractions.Operation(Transports = Elarion.Abstractions.OperationTransports.None)]
+                [Elarion.Abstractions.Messaging.ConsumeEvent]
+                public sealed class CountTouches(Outcome outcome) : Elarion.Abstractions.IHandler<Touched> {
+                    public System.Threading.Tasks.ValueTask<Elarion.Abstractions.Result> HandleAsync(
+                        Touched request, System.Threading.CancellationToken ct) {
+                        outcome.Runs++;
+                        return System.Threading.Tasks.ValueTask.FromResult(Elarion.Abstractions.Result.Success());
+                    }
+                }
+            }
+            """));
+        var outcomeType = assembly.GetType("Sample.Events.Outcome")!;
+        var outcome = Activator.CreateInstance(outcomeType)!;
+        var services = new ServiceCollection()
+            .AddLogging()
+            .AddElarionClaimsCurrentUser()
+            .AddElarionAuthorization();
+        services.AddSingleton(outcomeType, outcome);
+        assembly.GetType("Sample.Events.GeneratedTestModuleElarionModuleServices")!
+            .GetMethod("ConfigureDefaultServices", BindingFlags.Public | BindingFlags.Static)!
+            .Invoke(null, [services]);
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        var eventType = assembly.GetType("Sample.Events.Touched")!;
+        var @event = Activator.CreateInstance(eventType, 1)!;
+        var runs = outcomeType.GetProperty("Runs")!;
+
+        await using (var scope = provider.CreateAsyncScope()) {
+            var handlerType = typeof(Elarion.Abstractions.IHandler<,>).MakeGenericType(
+                eventType, typeof(Elarion.Abstractions.Result<Elarion.Abstractions.Results.Unit>));
+            var consumer = scope.ServiceProvider.GetRequiredKeyedService(handlerType, "global::Sample.Events.CountTouches");
+            var call = (System.Threading.Tasks.ValueTask<Elarion.Abstractions.Result<Elarion.Abstractions.Results.Unit>>)handlerType.GetMethod("HandleAsync")!
+                .Invoke(consumer, [@event, TestContext.Current.CancellationToken])!;
+            var refused = await call;
+
+            // No signed-in caller, so the operation permission refuses; the consumer did not run.
+            refused.Error!.Kind.Should().Be(Elarion.Abstractions.ErrorKind.Unauthorized);
+            runs.GetValue(outcome).Should().Be(0);
+        }
+
+        var descriptor = provider.GetServices<EventSubscriptionDescriptor>().Single(static d => d.EventType.Name == "Touched");
+        await using (var scope = provider.CreateAsyncScope())
+            await descriptor.InvokeAsync!(scope.ServiceProvider, @event, new TestEventContext(@event),
+                TestContext.Current.CancellationToken);
+
+        runs.GetValue(outcome).Should().Be(1);
+    }
+
     private sealed class TestEventContext(object message) : IEventContext {
         public Guid CorrelationId { get; } = Guid.CreateVersion7();
 

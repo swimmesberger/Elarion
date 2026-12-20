@@ -381,7 +381,8 @@ _Avoid_: policy (an ASP.NET host concept), guard, permission check
 **Operation permission**:
 The permission an operation that declares no requirement takes: an authenticated caller must hold the permission named
 like its operation (`invoices.create`). A declared requirement replaces it and `[AllowAnonymous]` removes it. Only an
-operation has it; a handler that is no operation, a job's or an event consumer's, has none (ADR-0245).
+operation has it; a handler that is no operation, a job's or an event consumer's, has none, unless it carries
+`[Operation]` too (ADR-0245).
 _Avoid_: default permission, implicit role, derived verb (`invoices.write`)
 
 **Permission grant**:
