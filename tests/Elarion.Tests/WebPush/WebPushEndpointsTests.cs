@@ -5,6 +5,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Identity;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Results;
 using Elarion.Tests.Authorization;
 using Elarion.WebPush;
@@ -143,6 +144,47 @@ public sealed class WebPushEndpointsTests {
 
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*PushSubscriptionRequest*WebPushUnsubscribeRequest*WebPushPublicKeyRequest*");
+    }
+
+    // Spec 0086, FR-043: a browser is a caller, so the handlers the endpoints dispatch to must be ways in. The keyed
+    // HandlerMetadata is what the generated registration of a handler adds.
+    [Fact]
+    public async Task Spec0086_FR043_MapElarionWebPush_WithAHandlerThatIsNoOperation_FailsNamingItAndTheWayIn() {
+        await using var app = BuildWithHandlers(typeof(SubscribeHandler));
+
+        var act = () => app.MapElarionWebPush();
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*SubscribeHandler*subscribe endpoint*[Operation(Transports = OperationTransports.None)]*");
+    }
+
+    [Fact]
+    public async Task Spec0086_FR043_MapElarionWebPush_WithHandlersThatAreOperations_Maps() {
+        await using var app = BuildWithHandlers(typeof(SubscribeOperation));
+
+        var act = () => app.MapElarionWebPush();
+
+        act.Should().NotThrow();
+    }
+
+    private static WebApplication BuildWithHandlers(Type subscribeHandler) {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.Services.AddElarionWebPush(options => options.Subject = "mailto:ops@example.com");
+        builder.Services.AddSingleton(new PipelineProbe());
+        builder.Services.AddScoped<IHandler<PushSubscriptionRequest, Result<Unit>>, SubscribeHandler>();
+        builder.Services.AddScoped<IHandler<WebPushUnsubscribeRequest, Result<Unit>>, UnsubscribeHandler>();
+        builder.Services.AddScoped<IHandler<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>>, PublicKeyHandler>();
+        builder.Services.AddKeyedSingleton<HandlerMetadata>(typeof(PushSubscriptionRequest),
+            new HandlerMetadata(subscribeHandler, typeof(PushSubscriptionRequest), typeof(Result<Unit>)));
+        return builder.Build();
+    }
+
+    [Operation(Transports = OperationTransports.None)]
+    private sealed class SubscribeOperation : IHandler<PushSubscriptionRequest, Result<Unit>> {
+        public ValueTask<Result<Unit>> HandleAsync(PushSubscriptionRequest request, CancellationToken ct) {
+            throw new NotSupportedException();
+        }
     }
 
     private static StringContent Json(string json) {

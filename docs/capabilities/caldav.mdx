@@ -117,8 +117,9 @@ unauthorized shows no calendars; any other failure answers `500`. A calendar no 
 of another user, answer `404`, never `403`. A calendar app is a caller, so a source's handler is an operation: give it
 `[Operation(Transports = OperationTransports.None)]`, which keeps it off the operation wire, or name a transport if you
 also want it there. A handler without `[Operation]` is
-[no way in](/docs/concepts/authorization#handlers-that-are-no-operation): it builds, answers `forbidden`, and its source
-shows no calendars; a `[RequirePermission]` on it is the build error `ELAUTH019`.
+[no way in](/docs/concepts/authorization#handlers-that-are-no-operation): the host refuses to start, with a message
+naming the handler and `[Operation(Transports = OperationTransports.None)]`, and a `[RequirePermission]` on it is the
+build error `ELAUTH019`. A handler you register by hand, outside the generated registration, is not checked.
 
 A source name and a key are 1 to 64 ASCII letters, digits, `-` and `_`; a calendar's URL segment is `{source}.{key}`
 unless `PublishedCalendarInfo.Segment` names another (1 to 128 ASCII letters, digits, `-`, `_`, `.`, `~` or `@`, not

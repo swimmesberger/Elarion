@@ -190,7 +190,9 @@ restrict who may subscribe.
 them, so the decorators the generator wrapped around them decide every call. It fails at startup, naming the
 missing handlers, if one is not registered; there is deliberately no undecorated fallback that could bypass the
 pipeline by accident. The endpoints serve a caller, so each of the three handlers carries `[Operation]`: one without it
-is [no way in](/docs/concepts/authorization#handlers-that-are-no-operation) and answers `403`. The wire shapes are the browser package's fixed contract:
+is [no way in](/docs/concepts/authorization#handlers-that-are-no-operation), and `MapElarionWebPush()` fails, naming the
+handler and `[Operation(Transports = OperationTransports.None)]`, the form to use when the handler should be reached by
+no transport of its own. The wire shapes are the browser package's fixed contract:
 
 | Endpoint | Body | Result |
 | --- | --- | --- |

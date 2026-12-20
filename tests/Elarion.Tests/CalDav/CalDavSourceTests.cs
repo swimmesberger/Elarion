@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Pipeline;
 using Elarion.CalDav;
 using Elarion.Tests.WebDav;
 using Elarion.WebDav;
@@ -151,6 +152,37 @@ public sealed class CalDavSourceTests {
 
         validate.Should().Throw<OptionsValidationException>().Which.Failures.Should().ContainSingle()
             .Which.Should().Contain("'orphans'").And.Contain("IHandler<OrphanCalendars, Result<CalDavSourceListing>>");
+    }
+
+    // Spec 0086, FR-043: a DAV client is a caller, so the source's handler must be a way in. The keyed HandlerMetadata
+    // is what the generated registration of a handler adds.
+    [Fact]
+    public async Task Spec0086_FR043_ASourceWhoseHandlerIsNoOperation_FailsTheStartNamingTheHandlerAndTheWayIn() {
+        await using var harness = CalDavTestHarness.Create(services => services.AddKeyedSingleton<HandlerMetadata>(typeof(MyShiftCalendars),
+            new HandlerMetadata(typeof(ListMyShiftCalendars), typeof(MyShiftCalendars), typeof(Result<CalDavSourceListing>))));
+
+        var validate = () => _ = harness.Services.GetRequiredService<IOptions<CalDavOptions>>().Value;
+
+        validate.Should().Throw<OptionsValidationException>().Which.Failures.Should().ContainSingle()
+            .Which.Should().Contain("ListMyShiftCalendars").And.Contain("calendar source 'shifts'")
+            .And.Contain("[Operation(Transports = OperationTransports.None)]");
+    }
+
+    [Fact]
+    public async Task Spec0086_FR043_ASourceWhoseHandlerIsAnOperation_PassesTheStartCheck() {
+        await using var harness = CalDavTestHarness.Create(services => services.AddKeyedSingleton<HandlerMetadata>(typeof(MyShiftCalendars),
+            new HandlerMetadata(typeof(ListMyShiftCalendarsOperation), typeof(MyShiftCalendars), typeof(Result<CalDavSourceListing>))));
+
+        var validate = () => _ = harness.Services.GetRequiredService<IOptions<CalDavOptions>>().Value;
+
+        validate.Should().NotThrow();
+    }
+
+    [Operation(Transports = OperationTransports.None)]
+    private sealed class ListMyShiftCalendarsOperation : IHandler<MyShiftCalendars, Result<CalDavSourceListing>> {
+        public ValueTask<Result<CalDavSourceListing>> HandleAsync(MyShiftCalendars request, CancellationToken ct) {
+            throw new NotSupportedException();
+        }
     }
 
     [Fact]

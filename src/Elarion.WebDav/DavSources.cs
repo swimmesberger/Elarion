@@ -1,6 +1,7 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -138,11 +139,14 @@ internal static class DavSources {
 
 /// <summary>
 /// Fails the host's start when a registered source has no handler, instead of the first DAV request answering 500
-/// (spec 0006 FR-013, spec 0007 FR-014): the handler is resolved only per request, so nothing else would notice.
+/// (spec 0006 FR-013, spec 0007 FR-014): the handler is resolved only per request, so nothing else would notice. It
+/// fails it too when the source's handler is no operation (spec 0086, FR-043): a DAV client is a caller, so a handler
+/// without <c>[Operation]</c> would be refused on every request and the source would show no collection to anybody.
 /// </summary>
 internal sealed class DavSourceHandlerValidator<TListing, TOptions>(
     IEnumerable<DavSourceRegistration<TListing>> sources,
     IServiceProviderIsService services,
+    IServiceProvider provider,
     DavSourceKindOf<TListing> kindOf) : IValidateOptions<TOptions> where TOptions : class {
     public ValidateOptionsResult Validate(string? name, TOptions options) {
         var kind = kindOf.Kind;
@@ -153,6 +157,9 @@ internal sealed class DavSourceHandlerValidator<TListing, TOptions>(
                 + $"Result<{listing}>> is registered. Add the handler class to the module that calls {kind.RegistrationMethod}, "
                 + "or register it.")
             .ToList();
+        missing.AddRange(sources.Where(source => services.IsService(source.HandlerServiceType))
+            .Select(source => HandlerWayIn.Refusal(provider, source.QueryType, $"the {kind.Noun} '{source.Name}'"))
+            .OfType<string>());
         return missing.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(missing);
     }
 }

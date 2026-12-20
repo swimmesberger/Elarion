@@ -104,6 +104,9 @@ An operation requires a role. Another operation sends it in process, and so does
 - **Given** an operation whose handler enqueues after-commit work that sends a handler that is no operation, **when** a
   caller it admitted is served, **then** the handler runs once the operation committed; **when** the caller is refused
   or the operation fails, **then** no work runs.
+- **Given** a calendar source, an address-book source or a Web Push endpoint whose handler is no operation, **when**
+  the host starts (or maps the Web Push endpoints), **then** it refuses, naming the handler and
+  `[Operation(Transports = OperationTransports.None)]`.
 - **Given** an operation that answers a streamed file whose writer, or a deferred file whose open, sends a handler that
   is no operation, **when** a caller it admitted is served, **then** the handler runs while the response is written.
 - **Given** a write-behind buffer, a conflater, a staged batch flusher, a subscription or connection observer, a
@@ -269,6 +272,11 @@ A developer, or a coding agent, upgrades an application that uses the old names.
   framework's calls by type (`OperationInvoker`, the gRPC and connection invokers, a generated route,
   `ElarionHttpResults`, the Web Push endpoints and the CalDAV and CardDAV sources) MUST evaluate FR-021 for every call,
   also when they are started inside an application call.
+- **FR-043**: The host MUST refuse to start when the handler of a CalDAV or CardDAV source, or one of the handlers the
+  Web Push endpoints dispatch to, is registered by the generated registration and is no operation; `MapElarionWebPush`
+  MAY refuse it when it maps the endpoints instead. The message MUST name the handler, what serves it, and
+  `[Operation(Transports = OperationTransports.None)]`. The check MUST NOT scan assemblies: it reads the handler type
+  the generated `HandlerMetadata` names. A handler registered by hand is not checked.
 - **FR-025**: An agent's tool call MUST be checked against the permissions of the turn's user while the operation that
   runs the agent is being served.
 

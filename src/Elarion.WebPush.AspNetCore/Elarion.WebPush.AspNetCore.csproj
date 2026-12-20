@@ -14,4 +14,8 @@
     <ProjectReference Include="..\Elarion.WebPush\Elarion.WebPush.csproj"/>
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\WayIn\**\*.cs" LinkBase="WayIn"/>
+  </ItemGroup>
+
 </Project>

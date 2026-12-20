@@ -6,6 +6,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Results;
+using Elarion.Hosting;
 using Elarion.WebPush;
 using Elarion.WebPush.AspNetCore;
 using Microsoft.AspNetCore.Http;
@@ -85,13 +86,23 @@ public static class WebPushEndpointsExtensions {
             missing.Add("IHandler<WebPushUnsubscribeRequest> (unsubscribe)");
         if (!probe.IsService(typeof(IHandler<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>>)))
             missing.Add("IHandler<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>> (public key)");
-        if (missing.Count == 0) return;
+        if (missing.Count > 0)
+            throw new InvalidOperationException(
+                "MapElarionWebPush dispatches to handlers the application declares, so the handler pipeline (authorization "
+                + "rules, audit, rate limiting) applies to the Web Push endpoints, but no handler is registered for: "
+                + string.Join("; ", missing)
+                + ". Declare [Operation]s that delegate to WebPushSubscriptionService (see the Web Push capability page).");
 
-        throw new InvalidOperationException(
-            "MapElarionWebPush dispatches to handlers the application declares, so the handler pipeline (authorization "
-            + "rules, audit, rate limiting) applies to the Web Push endpoints, but no handler is registered for: "
-            + string.Join("; ", missing)
-            + ". Declare [Operation]s that delegate to WebPushSubscriptionService (see the Web Push capability page).");
+        // A browser is a caller: a handler that is no operation would be refused on every request (spec 0086, FR-043).
+        var refusals = new[] {
+                HandlerWayIn.Refusal(services, typeof(PushSubscriptionRequest), "the Web Push subscribe endpoint"),
+                HandlerWayIn.Refusal(services, typeof(WebPushUnsubscribeRequest), "the Web Push unsubscribe endpoint"),
+                HandlerWayIn.Refusal(services, typeof(WebPushPublicKeyRequest), "the Web Push public-key endpoint")
+            }
+            .OfType<string>()
+            .ToList();
+        if (refusals.Count > 0)
+            throw new InvalidOperationException(string.Join(" ", refusals));
     }
 
     private static object[] BodylessResponses() {

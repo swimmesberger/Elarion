@@ -1535,9 +1535,10 @@ minor releases may include breaking changes.
     and run it with `host.Jobs.RunDueAsync()`.
   - **A CalDAV or CardDAV source handler and a Web Push handler need `[Operation]`.** The DAV sources and the
     `MapElarionWebPush()` endpoints serve a caller over HTTP, as a transport does. A source handler without
-    `[Operation(Transports = OperationTransports.None)]` builds, answers `forbidden` and lists no calendars or address
-    books; a Web Push handler without `[Operation]` answers `403`. One that declares `[RequirePermission]` without
-    `[Operation]` fails the build with `ELAUTH019`. What to do: add the attribute.
+    `[Operation(Transports = OperationTransports.None)]` builds, and the host refuses to start, naming the handler, its
+    source and the attribute; a Web Push handler without `[Operation]` makes `MapElarionWebPush()` throw the same way.
+    One that declares `[RequirePermission]` without `[Operation]` fails the build with `ELAUTH019`. A handler registered
+    by hand, outside the generated registration, is not checked. What to do: add the attribute.
   - **A handler without `[Operation]` has no permission.** Its permission leaves the catalog, the manifest, the grants
     file, the exported schema and the TypeScript `Permissions`. A grant that names it as text (`Grant(role, "…")`, a
     permission claim an identity provider issues, the scope of an API token) grants nothing and is not reported; a grant

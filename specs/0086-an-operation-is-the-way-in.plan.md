@@ -162,6 +162,17 @@ exist only there. Type names in this plan are today's unless a slice says otherw
     runs no application delegate). Rejected: capturing the creator's mark, as for after-commit work (choice 14), since
     a buffer created at start-up and one created inside an operation would then run the same delegate differently; and
     leaving it to the delegate, the trap choice 14 rejected.
+18. **A protocol refuses a source handler that is no operation at start** (spec FR-043, revisable). The DAV start check
+    (`DavSourceHandlerValidator`, which already fails the start for a source without a handler) and
+    `MapElarionWebPush` (which already fails for a missing handler) read the `HandlerMetadata` the generated
+    registration adds, keyed by the request type, and `[Operation]` on the handler type it names, through
+    `HandlerWayIn` (`src/Shared/WayIn/`, compiled into `Elarion.WebDav` and `Elarion.WebPush.AspNetCore`). Reading an
+    attribute of a type the registration roots with `typeof` is what `HandlerMetadata.GetAttribute` already does for
+    the decorators' `AppliesTo`: no scan, nothing the trimmer removes, AOT-safe. A handler registered by hand has no
+    metadata and is not checked; it has no guard either, so the protocol reaches it. Rejected: resolving the handler
+    at start to look for the guard in its pipeline (it needs a scope and the handler's dependencies); a flag on
+    `HandlerMetadata` (public surface for one check, which the attribute already answers); a build diagnostic (the
+    source's registration and its handler live in different places, often different assemblies).
 
 ## Slices
 
