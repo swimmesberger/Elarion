@@ -167,7 +167,7 @@ public sealed class PermissionCeilingTests {
         var authorizer = Authorizer(User(["admin"], ["ledger.read"]));
 
         (await authorizer.AuthorizeAsync(Requirements(anonymous: true), null, Ct)).Should().BeNull();
-        // A call the application makes in process passes its record rules alone, marked as such (ADR-0245).
+        // A call the application makes in process passes its resource rules alone, marked as such (ADR-0245).
         var inProcess = Requirements(resources: [new ResourceRequirement(typeof(object), "Ledger", ResourceOperation.Read, 7)])
             with { InProcess = true };
         (await authorizer.AuthorizeAsync(inProcess, null, Ct)).Should()

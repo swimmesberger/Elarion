@@ -18,9 +18,9 @@ namespace Elarion.Abstractions.Jobs;
 /// Without <c>[Operation]</c> the handler is no operation: it has no permission, is refused outside an application call,
 /// and a route or a requirement of who may call on it is the build error <c>ELAUTH019</c>. With <c>[Operation]</c> beside
 /// <c>[Job]</c> it is an operation as well: a caller is checked as at any operation and runs the work now, and the worker
-/// runs it later without evaluating any of that. A record rule (<c>[RequireResource]</c>) is checked on every call against
-/// the user of the scope and would refuse every run, and <c>[Idempotent]</c> has no caller whose key it could read; both
-/// are the build error <c>ELJOB005</c>. A job handler that runs in the command transaction is
+/// runs it later without evaluating any of that. A resource rule (<c>[RequireResource]</c>) is checked on every call
+/// against the user of the scope and would refuse every run, and <c>[Idempotent]</c> has no caller whose key it could
+/// read; both are the build error <c>ELJOB005</c>. A job handler that runs in the command transaction is
 /// marked done in that transaction, so its database work takes effect once; a <c>[NoTransaction]</c> job runs at
 /// least once, with the same <see cref="IJobContext.JobId"/> in every attempt.
 /// </para>

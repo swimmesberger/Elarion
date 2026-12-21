@@ -132,8 +132,8 @@ public sealed class WriteExportPage(ISqlSession db) : IHandler<…> { … }   //
 
    | | A caller reaches it | The application sends it |
    |---|---|---|
-   | Operation | who may call, the global rules, the ceiling; then its record rules | its record rules |
-   | Handler that is no operation | refused | its record rules |
+   | Operation | who may call, the global rules, the ceiling; then its resource rules | its resource rules |
+   | Handler that is no operation | refused | its resource rules |
 
 7. **A transport is always a caller's entry.** The dispatch by name and the framework's calls by type check the
    caller whatever application call they were started in. An agent's tool call is the case: it is dispatched while the
@@ -206,7 +206,7 @@ It ships as one breaking change before 1.0.
     sees it. A policy that decides by the record becomes a resource rule, or a check in the handler.
   - A stream operation opens an application call. What its handler sends in process was checked against the caller
     until now and is not afterwards.
-- A handler with a record rule still cannot be sent by a job, a workflow, a consumer or a timer: they have no user.
+- A handler with a resource rule still cannot be sent by a job, a workflow, a consumer or a timer: they have no user.
   This is today's behaviour. Work that runs on behalf of a user is the feature that would change it, not a skipped
   check.
 - A test that sends a handler that is no operation is refused, unless it sends as the application through the test

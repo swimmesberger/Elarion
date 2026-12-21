@@ -100,7 +100,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
             HandlerRegistrationGenerator.CheckCallerStatements(
                 type, classDeclaration?.Identifier.GetLocation() ?? type.Locations.FirstOrDefault(),
                 type.ToDisplayString(format), diagnostics.Add);
-            HandlerRegistrationGenerator.CheckAnonymousRecordRule(
+            HandlerRegistrationGenerator.CheckAnonymousResourceRule(
                 type, classDeclaration?.Identifier.GetLocation() ?? type.Locations.FirstOrDefault(),
                 type.ToDisplayString(format), diagnostics.Add);
             var hasAuthorization = ParseAuthorization(type, modules, isOperation, out var operationPermission);

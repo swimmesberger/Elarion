@@ -414,7 +414,7 @@ public sealed class GetContact : IHandler<GetContact.Query, Result<ContactDto>> 
 
 The decorator resolves the id and asks `IResourceAuthorizer`. The operation's permission still applies beside it, and
 the check runs on every call of the handler, inside an application call too, against the user of the scope
-([a record rule holds on every call](/docs/concepts/authorization#a-record-rule-holds-on-every-call)).
+([a resource rule holds on every call](/docs/concepts/authorization#a-resource-rule-holds-on-every-call)).
 
 ### One rule for the list and the point check
 

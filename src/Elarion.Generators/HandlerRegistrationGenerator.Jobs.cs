@@ -207,10 +207,10 @@ public sealed partial class HandlerRegistrationGenerator {
                     break;
             }
 
-        // ELJOB005: a job's run has no caller and no user. [Idempotent] reads a key only a caller sends, and a record rule
-        // ([RequireResource]) is checked on every call against the user of the scope, so it would refuse every run. What
-        // an operation says about who may call concerns its callers only, and the worker's run evaluates none of it, so
-        // [Job] stands beside [Operation] (ADR-0245, point 9).
+        // ELJOB005: a job's run has no caller and no user. [Idempotent] reads a key only a caller sends, and a resource
+        // rule ([RequireResource]) is checked on every call against the user of the scope, so it would refuse every
+        // run. What an operation says about who may call concerns its callers only, and the worker's run evaluates none
+        // of it, so [Job] stands beside [Operation] (ADR-0245, point 9).
         if (FindAttribute(classSymbol, IdempotentAttributeMetadataName) is not null) {
             diagnostics.Add(DiagnosticInfo.Create(
                 JobWithCallerDescriptor, location, handlerFqn, "[Idempotent]",
@@ -221,7 +221,7 @@ public sealed partial class HandlerRegistrationGenerator {
         if (HasInheritedAttribute(classSymbol, RequireResourceAttributeMetadataName)) {
             diagnostics.Add(DiagnosticInfo.Create(
                 JobWithCallerDescriptor, location, handlerFqn, "[RequireResource]",
-                "a record rule is checked on every call against the user of the scope, so it would refuse every run; "
+                "a resource rule is checked on every call against the user of the scope, so it would refuse every run; "
                 + "check the record in the operation that enqueues the job, or in the handler"));
             valid = false;
         }
@@ -606,8 +606,8 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine(
             "        global::System.IServiceProvider services, object command, global::System.Threading.CancellationToken ct)");
         sb.AppendLine("    {");
-        // A job runs on behalf of the application, without a user: who may call is not asked (ADR-0245), and a record rule,
-        // which would refuse a run without a user, is refused by the generator (ELJOB005).
+        // A job runs on behalf of the application, without a user: who may call is not asked (ADR-0245), and a resource
+        // rule, which would refuse a run without a user, is refused by the generator (ELJOB005).
         sb.AppendLine("        using var __applicationCall = global::Elarion.Abstractions.Pipeline.ApplicationCall.Begin();");
         sb.AppendLine(
             $"        var response = await services.GetRequiredService<global::Elarion.Abstractions.IHandler<{command}, {handler.ResponseFqn}>>()");

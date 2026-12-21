@@ -20,14 +20,14 @@ namespace Elarion.Pipeline;
 /// Who may call guards the call that enters the application (ADR-0245, point 4): the operation permission or the
 /// declared caller requirements, the global rules and the permission ceiling are evaluated when a caller reaches the
 /// operation. An admitted handler runs as an <see cref="ApplicationCall"/>. A decorator built with nothing to decide (no
-/// operation permission, no requirement on the handler, no record rule), which the generator never builds, refuses every
-/// caller with <c>forbidden</c> rather than admit them.
+/// operation permission, no requirement on the handler, no resource rule), which the generator never builds, refuses
+/// every caller with <c>forbidden</c> rather than admit them.
 /// </para>
 /// <para>
 /// Inside an application call the application, not a caller, decided to make the call, so none of that is asked.
 /// Only <c>[RequireResource]</c>, which says which record, holds on every call (point 5): the authorizer is given the
-/// record rules alone, marked <see cref="AuthorizationRequirements.InProcess"/>, and evaluates them against the user of
-/// the scope. A handler without a record rule runs without a call to the authorizer.
+/// resource rules alone, marked <see cref="AuthorizationRequirements.InProcess"/>, and evaluates them against the user
+/// of the scope. A handler without a resource rule runs without a call to the authorizer.
 /// </para>
 /// </remarks>
 /// <param name="inner">The next handler in the pipeline.</param>
@@ -51,7 +51,7 @@ public sealed class AuthorizationDecorator<TRequest, TResponse>(
     /// <inheritdoc />
     public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
         // Who may call is asked where a caller enters, never when the application sends the handler in process
-        // (ADR-0245, points 4 and 5): inside an application call only the record rules are evaluated, and a handler
+        // (ADR-0245, points 4 and 5): inside an application call only the resource rules are evaluated, and a handler
         // without one goes straight in, without a call to the authorizer.
         if (ApplicationCall.IsActive)
             return resourceBindings is { Count: > 0 } ? HandleInProcessAsync(request, ct) : inner.HandleAsync(request, ct);
@@ -71,8 +71,8 @@ public sealed class AuthorizationDecorator<TRequest, TResponse>(
         requirements = MemberPermissionBindings.Apply(
             requirements, declaredMemberPermissions, memberPermissionBindings, request);
 
-        // A decorator built with nothing to decide (no operation permission, no requirement on the handler, no record
-        // rule) refuses: the generator never builds one, and one built by hand must not admit every caller.
+        // A decorator built with nothing to decide (no operation permission, no requirement on the handler, no
+        // resource rule) refuses: the generator never builds one, and one built by hand must not admit every caller.
         if (!requirements.HasAny && !requirements.AllowAnonymous)
             return Deny(AuthorizationRefusal.Forbidden(null, AuthorizationRefusal.NothingToDecide));
 
@@ -83,7 +83,7 @@ public sealed class AuthorizationDecorator<TRequest, TResponse>(
         return await inner.HandleAsync(request, ct).ConfigureAwait(false);
     }
 
-    // The record rules of a call the application makes, against the user of the scope: a scope without a user is
+    // The resource rules of a call the application makes, against the user of the scope: a scope without a user is
     // refused as unauthorized, since the list query's filter would match nothing for it (spec 0086, FR-026, FR-027).
     private async ValueTask<TResponse> HandleInProcessAsync(TRequest request, CancellationToken ct) {
         var requirements = HandlerAuthorizationRequirements.InProcess(

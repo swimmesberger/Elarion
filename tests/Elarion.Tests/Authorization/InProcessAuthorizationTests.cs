@@ -13,7 +13,7 @@ namespace Elarion.Tests.Authorization;
 
 /// <summary>
 /// Spec 0086, FR-021 to FR-023, FR-026 and FR-027 (ADR-0245, points 4 and 5): who may call is checked where a caller
-/// enters and never when the application sends the handler in process, inside an application call; a record rule
+/// enters and never when the application sends the handler in process, inside an application call; a resource rule
 /// (<c>[RequireResource]</c>) holds on every call, against the user of the scope. The decorators and the authorizer are
 /// the ones the generator wires.
 /// </summary>
@@ -97,12 +97,12 @@ public sealed class InProcessAuthorizationTests {
                 .HandleAsync(new GuardedCommand(1), Ct);
 
         inProcess.Value.Should().Be("ok");
-        calls.Should().BeEmpty("a global rule concerns a caller, also when the handler has a record rule");
+        calls.Should().BeEmpty("a global rule concerns a caller, also when the handler has a resource rule");
     }
 
     [Fact]
     public async Task Spec0086_FR022_ThePermissionCeiling_CutsACaller_AndNotACallTheApplicationMakes() {
-        // A caller cut to a ceiling passes only an operation a permission admits; a record rule alone does not.
+        // A caller cut to a ceiling passes only an operation a permission admits; a resource rule alone does not.
         var ceilingCaller = new FakeCurrentUser {
             IsAuthenticated = true, UserId = OwnerResourceAuthorizer.Owner,
             Claims = [(PermissionCeiling.ClaimType, "ledger.read")]
@@ -124,10 +124,10 @@ public sealed class InProcessAuthorizationTests {
     [InlineData(OwnerResourceAuthorizer.Owner, true, null)]
     [InlineData("someone-else", true, ErrorKind.Forbidden)]
     [InlineData(OwnerResourceAuthorizer.Owner, false, ErrorKind.Unauthorized)]
-    public async Task Spec0086_FR026_FR027_InsideAnApplicationCall_ARecordRule_IsCheckedAgainstTheUserOfTheScope(
+    public async Task Spec0086_FR026_FR027_InsideAnApplicationCall_AResourceRule_IsCheckedAgainstTheUserOfTheScope(
         string userId, bool authenticated, ErrorKind? refusal) {
         var resources = new OwnerResourceAuthorizer();
-        // The handler says who may call as well; only the record rule holds in process.
+        // The handler says who may call as well; only the resource rule holds in process.
         var decorator = DecorateWithResource(typeof(RequireRoleHandler),
             new FakeCurrentUser { IsAuthenticated = authenticated, UserId = userId }, resources);
 
@@ -143,7 +143,7 @@ public sealed class InProcessAuthorizationTests {
     }
 
     [Fact]
-    public async Task Spec0086_FR026_ARecordRuleDeniedAsNotFound_AnswersSoInProcess_AsForACaller() {
+    public async Task Spec0086_FR026_AResourceRuleDeniedAsNotFound_AnswersSoInProcess_AsForACaller() {
         var user = new FakeCurrentUser { IsAuthenticated = true, UserId = "someone-else" };
 
         var caller = await DecorateWithResource(typeof(NoAttributesHandler), user, new OwnerResourceAuthorizer(),
@@ -158,7 +158,7 @@ public sealed class InProcessAuthorizationTests {
     }
 
     [Fact]
-    public async Task Spec0086_FR022_FR026_InProcess_TheAuthorizerSeesTheRecordRulesOnly_MarkedInProcess() {
+    public async Task Spec0086_FR022_FR026_InProcess_TheAuthorizerSeesTheResourceRulesOnly_MarkedInProcess() {
         var authorizer = new RecordingAuthorizer();
         var decorator = new AuthorizationDecorator<GuardedCommand, Result<string>>(
             new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok")),
@@ -184,7 +184,7 @@ public sealed class InProcessAuthorizationTests {
     }
 
     [Fact]
-    public async Task Spec0086_FR021_ForACaller_TheAuthorizerSeesEverything_TogetherWithTheRecordRules() {
+    public async Task Spec0086_FR021_ForACaller_TheAuthorizerSeesEverything_TogetherWithTheResourceRules() {
         var authorizer = new RecordingAuthorizer();
         var decorator = new AuthorizationDecorator<GuardedCommand, Result<string>>(
             new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok")),
@@ -203,7 +203,7 @@ public sealed class InProcessAuthorizationTests {
     }
 
     [Fact]
-    public async Task Spec0086_FR022_InProcess_AHandlerWithoutARecordRule_NeverCallsTheAuthorizer() {
+    public async Task Spec0086_FR022_InProcess_AHandlerWithoutAResourceRule_NeverCallsTheAuthorizer() {
         var authorizer = new RecordingAuthorizer();
         var inner = new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok"));
         var decorator = new AuthorizationDecorator<GuardedCommand, Result<string>>(
@@ -219,11 +219,11 @@ public sealed class InProcessAuthorizationTests {
     }
 
     [Fact]
-    public async Task Spec0086_FR014_FR026_AHandlerThatIsNoOperation_WithARecordRule_IsGuardedFirst_ThenChecked() {
+    public async Task Spec0086_FR014_FR026_AHandlerThatIsNoOperation_WithAResourceRule_IsGuardedFirst_ThenChecked() {
         var resources = new OwnerResourceAuthorizer();
         var authorization = DecorateWithResource(typeof(NoAttributesHandler),
             new FakeCurrentUser { IsAuthenticated = true, UserId = "someone-else" }, resources);
-        // The generator's order for a handler that is no operation: the guard outside its record rules.
+        // The generator's order for a handler that is no operation: the guard outside its resource rules.
         var pipeline = new ApplicationCallGuardDecorator<GuardedCommand, Result<string>>(
             authorization,
             new HandlerMetadata(typeof(NoAttributesHandler), typeof(GuardedCommand), typeof(Result<string>)));
@@ -261,7 +261,7 @@ public sealed class InProcessAuthorizationTests {
     [InlineData(OwnerResourceAuthorizer.Owner, true, null)]
     [InlineData("someone-else", true, ErrorKind.Forbidden)]
     [InlineData(OwnerResourceAuthorizer.Owner, false, ErrorKind.Unauthorized)]
-    public async Task Spec0086_FR026_FR027_AStreamsRecordRule_IsCheckedInProcess_AgainstTheUserOfTheScope(
+    public async Task Spec0086_FR026_FR027_AStreamsResourceRule_IsCheckedInProcess_AgainstTheUserOfTheScope(
         string userId, bool authenticated, ErrorKind? refusal) {
         var recording = new RecordingAuthorizer(Authorizer(
             new FakeCurrentUser { IsAuthenticated = authenticated, UserId = userId }, new OwnerResourceAuthorizer()));
@@ -330,7 +330,7 @@ public sealed class InProcessAuthorizationTests {
 
     private sealed record Note;
 
-    /// <summary>The record rule of a list query asked about one record: only its owner may touch it.</summary>
+    /// <summary>The resource rule of a list query asked about one record: only its owner may touch it.</summary>
     private sealed class OwnerResourceAuthorizer : IResourceAuthorizer {
         public const string Owner = "owner";
 

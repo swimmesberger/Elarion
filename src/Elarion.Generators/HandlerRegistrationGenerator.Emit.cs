@@ -738,7 +738,7 @@ public sealed partial class HandlerRegistrationGenerator {
         if (handler.IsOperation)
             return;
 
-        // A handler that is no operation runs only inside an application call (ADR-0245, point 6); its record rules
+        // A handler that is no operation runs only inside an application call (ADR-0245, point 6); its resource rules
         // ([RequireResource]) are checked inside the guard. The guard is attached whatever the host registers, since
         // it needs no authorizer: a handler that cannot carry the refusal throws instead.
         var guard = handler.CanRefuse

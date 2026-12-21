@@ -101,7 +101,7 @@ public sealed class CreateTenant(AppDbContext db)
 - **OR lives inside a single `[RequireClaim]`'s value list.** `[RequireClaim("scope", "read", "write")]`
   passes if the user has either. A `[RequirePermissionFor]` names its alternatives in `AnyOf`.
 - **`[AllowAnonymous]` wins** over any `Require*` that says who may call. Beside `[RequireResource]` it is the build
-  error `ELAUTH020` ([a record rule holds on every call](#a-record-rule-holds-on-every-call)).
+  error `ELAUTH020` ([a resource rule holds on every call](#a-resource-rule-holds-on-every-call)).
 
 ## Authenticated, forbidden, unauthorized
 
@@ -200,8 +200,8 @@ that created it ran.
 
 | | A caller reaches it | The application sends it, inside an application call |
 |---|---|---|
-| Operation | who may call (the operation permission or what it declares), the global rules, the ceiling; then its record rules | its record rules |
-| Handler that is no operation | refused | its record rules |
+| Operation | who may call (the operation permission or what it declares), the global rules, the ceiling; then its resource rules | its resource rules |
+| Handler that is no operation | refused | its resource rules |
 
 So inside an application call the pipeline evaluates none of the operation permission, `[RequirePermission]`,
 `[RequirePermissionFor]`, `[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]`, `[RequireAuthenticated]`, the
@@ -210,7 +210,7 @@ A requirement on an inner handler therefore does not protect it from the callers
 requirement on the operation the caller reaches, or check in the handler with `ICurrentUser` or
 [`IPermissionChecker`](#checking-a-permission-in-code).
 
-### A record rule holds on every call
+### A resource rule holds on every call
 
 `[RequireResource]` says which record, not who: it is the [list filter](/docs/concepts/resource-authorization) asked
 about one record, and that filter holds wherever the record is read. It is evaluated on **every** call of a handler
@@ -223,8 +223,8 @@ match nothing for it. Event delivery, jobs, schedules, node timers, workflows an
 handler they run that declares `[RequireResource]` is refused; the build reports the job's case (`ELJOB005`). Check the
 record in the operation that starts the work, or in the handler.
 
-For the same reason an `[AllowAnonymous]` operation cannot declare `[RequireResource]`, carried or inherited: a record
-rule needs a user, so it would turn an operation that admits everyone into one for signed-in owners. The build refuses
+For the same reason an `[AllowAnonymous]` operation cannot declare `[RequireResource]`, carried or inherited: a
+resource rule needs a user, so it would turn an operation that admits everyone into one for signed-in owners. The build refuses
 the pair (`ELAUTH020`): remove `[AllowAnonymous]` so the operation requires a user, or check the record in the handler.
 
 Some code serves no caller at all and runs as an application call from the start:
@@ -303,7 +303,7 @@ starts. The guard needs no authorizer, no user and no setting, so it holds in a 
 A statement about callers on such a handler would be a way in without a permission, so the build refuses it,
 carried or inherited (`ELAUTH019`): `[HttpEndpoint]`, `[McpTool]`, `[RequirePermission]`, `[RequirePermissionFor]`,
 `[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]`, `[RequireAuthenticated]` and `[AllowAnonymous]`.
-`[RequireResource]` says which record, not who, and [holds on every call](#a-record-rule-holds-on-every-call). A job's
+`[RequireResource]` says which record, not who, and [holds on every call](#a-resource-rule-holds-on-every-call). A job's
 handler that callers may also reach is an operation as well: `[Job]` beside `[Operation]` builds, a caller is checked as
 at any operation, and the worker's run is not asked who may call. Why:
 [ADR-0245](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0245-a-handler-is-code-an-operation-is-the-way-in.md).
@@ -327,10 +327,10 @@ public interface IAuthorizer {
 The `resource` is the **handler request** — a typed domain object, which is what named policies authorize
 against (no digging route values out of an `HttpContext`).
 
-For a handler the application sends in process, the decorator passes the handler's record rules only, in
+For a handler the application sends in process, the decorator passes the handler's resource rules only, in
 `Resources`, and sets `AuthorizationRequirements.InProcess`: evaluate them against the user of the scope (no
 authenticated user answers `Unauthorized`), and run no global rule and no permission ceiling. An authorizer that ignores
-the mark evaluates what it is given, which is only the record rules. A handler without a record rule is not passed to
+the mark evaluates what it is given, which is only the resource rules. A handler without a resource rule is not passed to
 the authorizer at all inside an application call.
 
 ### Named policies

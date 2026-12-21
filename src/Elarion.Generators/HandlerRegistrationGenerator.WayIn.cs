@@ -31,12 +31,12 @@ public sealed partial class HandlerRegistrationGenerator {
             report(DiagnosticInfo.Create(CallerStatementWithoutOperationDescriptor, location, handlerFqn, statement));
     }
 
-    internal static readonly DiagnosticDescriptor RecordRuleOnAnonymousOperationDescriptor = new(
+    internal static readonly DiagnosticDescriptor ResourceRuleOnAnonymousOperationDescriptor = new(
         "ELAUTH020",
-        "A record rule contradicts an operation that admits everyone",
-        "Operation '{0}' carries [AllowAnonymous] and [RequireResource]; a record rule is checked against the user of the "
-        + "scope and answers unauthorized without one, so it cannot hold on an operation that admits everyone; remove "
-        + "[AllowAnonymous] so the operation requires a user, or check the record in the handler and remove "
+        "A resource rule contradicts an operation that admits everyone",
+        "Operation '{0}' carries [AllowAnonymous] and [RequireResource]; a resource rule is checked against the user of "
+        + "the scope and answers unauthorized without one, so it cannot hold on an operation that admits everyone; "
+        + "remove [AllowAnonymous] so the operation requires a user, or check the record in the handler and remove "
         + "[RequireResource]",
         "Elarion.Abstractions.Authorization",
         DiagnosticSeverity.Error,
@@ -44,12 +44,12 @@ public sealed partial class HandlerRegistrationGenerator {
 
     /// <summary>
     /// Reports <c>ELAUTH020</c> for an operation that carries or inherits both <c>[AllowAnonymous]</c> and
-    /// <c>[RequireResource]</c> (spec 0086, FR-040). An anonymous operation gets no authorization decorator, so the record
-    /// rule would never be checked; checking it would turn "everyone" into "signed-in owners". On a handler that is no
+    /// <c>[RequireResource]</c> (spec 0086, FR-040). An anonymous operation gets no authorization decorator, so the
+    /// resource rule would never be checked; checking it would turn "everyone" into "signed-in owners". On a handler that is no
     /// operation <c>[AllowAnonymous]</c> is already <c>ELAUTH019</c>. The diagnostic sits on the <c>[RequireResource]</c>
     /// or <c>[AllowAnonymous]</c> the handler declares itself, else on the handler.
     /// </summary>
-    internal static void CheckAnonymousRecordRule(
+    internal static void CheckAnonymousResourceRule(
         INamedTypeSymbol classSymbol,
         Location? location,
         string handlerFqn,
@@ -66,7 +66,7 @@ public sealed partial class HandlerRegistrationGenerator {
                        ?? own.FirstOrDefault(static attribute =>
                            attribute.AttributeClass?.ToDisplayString() == OperationDefaults.AllowAnonymousAttribute);
         report(DiagnosticInfo.Create(
-            RecordRuleOnAnonymousOperationDescriptor,
+            ResourceRuleOnAnonymousOperationDescriptor,
             declared?.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? location,
             handlerFqn));
     }

@@ -192,7 +192,7 @@ public sealed class Tail(IHandlerSender sender, HandlerRuns runs) : IStreamHandl
     }
 }
 
-/// <summary>A handler that is no operation with a record rule: only the owner of the note may read it.</summary>
+/// <summary>A handler that is no operation with a resource rule: only the owner of the note may read it.</summary>
 [RequireResource(typeof(EntryNote))]
 public sealed class ReadNote(HandlerRuns runs) : IHandler<ReadNote.Query, Result<string>> {
     public sealed record Query(string Id) : IQuery;
@@ -244,7 +244,7 @@ public sealed record NoteTouched(string Id) : IDomainEvent;
 
 /// <summary>
 /// An event consumer of the handler form, which is no operation: its delivery, which has no user, sends
-/// <see cref="ReadNote"/>, whose record rule needs one, and records what it answered.
+/// <see cref="ReadNote"/>, whose resource rule needs one, and records what it answered.
 /// </summary>
 [ConsumeEvent]
 public sealed class ReadTouchedNote(IHandlerSender sender, HandlerRuns runs) : IHandler<NoteTouched> {

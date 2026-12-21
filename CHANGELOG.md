@@ -1553,7 +1553,7 @@ minor releases may include breaking changes.
     `[RequirePermissionFor]`, `[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]` and `[RequireAuthenticated]`, nor
     the global rules (`IGlobalAuthorizationRule`, which now run once for a call that enters) or the permission ceiling.
     Only `[RequireResource]` is, against the user of the scope, answering `unauthorized` in a scope without one. An
-    `IAuthorizer` of the host's own is given those record rules alone, marked `AuthorizationRequirements.InProcess`, and
+    `IAuthorizer` of the host's own is given those resource rules alone, marked `AuthorizationRequirements.InProcess`, and
     is not asked for a handler without one. A caller who enters is checked as before. This fails open, and no analyzer
     sees it. What to do: put a requirement meant to stop the callers of an outer operation on that operation, or check
     in the handler with `ICurrentUser` or `IPermissionChecker` (which the ceiling still cuts); make a policy that
@@ -2376,14 +2376,14 @@ minor releases may include breaking changes.
 
 ### Fixed
 - **`[RequireResource]` on an `[AllowAnonymous]` operation is a build error** (`Elarion.Generators`, spec 0086
-  FR-040) **[BREAKING]**. An anonymous operation gets no authorization check, so its record rule was never evaluated,
-  and nothing said so. A record rule needs a user, so the pair is now `ELAUTH020`, carried or inherited, on a handler
+  FR-040) **[BREAKING]**. An anonymous operation gets no authorization check, so its resource rule was never evaluated,
+  and nothing said so. A resource rule needs a user, so the pair is now `ELAUTH020`, carried or inherited, on a handler
   and on a stream handler. What users must do: remove `[AllowAnonymous]` so the operation requires a user, or check the
   record in the handler and remove `[RequireResource]`. See
-  [A record rule holds on every call](https://elarion.wimmesberger.dev/docs/concepts/authorization#a-record-rule-holds-on-every-call).
+  [A resource rule holds on every call](https://elarion.wimmesberger.dev/docs/concepts/authorization#a-resource-rule-holds-on-every-call).
 - **An authorization decorator with nothing to decide refuses the caller** (`Elarion`, spec 0086). An
   `AuthorizationDecorator` or `StreamAuthorizationDecorator` built with no operation permission, on a handler that
-  declares no requirement and with no record rule, admitted every caller and ran the handler as the application. The
+  declares no requirement and with no resource rule, admitted every caller and ran the handler as the application. The
   generator never builds one, but both types are public, and one built by hand on a handler without attributes was a way
   in for everyone. It now answers `forbidden` before the handler or the stream starts, without asking the authorizer,
   and counts the denial. Inside an application call it still runs, as who may call is not asked there. What to do: pass

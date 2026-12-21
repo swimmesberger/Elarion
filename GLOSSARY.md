@@ -391,6 +391,13 @@ A declarative authorization condition on a handler (`[Require*]`), enforced in t
 the transport and whatever the provider.
 _Avoid_: policy (an ASP.NET host concept), guard, permission check
 
+**Resource rule**:
+The rule that decides which records of a type a principal may access for a resource operation, one per entity
+(`IQueryAuthorizer<T>`): the list filter composes it into a query, and `[RequireResource]` asks it about the one record
+a request names (the point check), on every call of the handler that declares it, against the scope's user (ADR-0095,
+ADR-0245).
+_Avoid_: record rule, row rule, resource policy
+
 **Operation permission**:
 The permission an operation that declares no requirement takes: an authenticated caller must hold the permission named
 like its operation (`invoices.create`). A declared requirement replaces it and `[AllowAnonymous]` removes it. Only an

@@ -1,7 +1,7 @@
 ---
 type: Plan
 title: "Plan 0086: an operation is the way in"
-description: "How spec 0086 is built: the rename first and alone, then one predicate in the generators that asks whether a handler carries [Operation], a guard on every handler that does not, an authorization decorator that evaluates only record rules inside an application call, transports that leave the application call they were started in, and event delivery that begins one; in six slices that each stay green."
+description: "How spec 0086 is built: the rename first and alone, then one predicate in the generators that asks whether a handler carries [Operation], a guard on every handler that does not, an authorization decorator that evaluates only resource rules inside an application call, transports that leave the application call they were started in, and event delivery that begins one; in six slices that each stay green."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-20T18:00:00Z }
 status: stable
 ---
@@ -21,7 +21,7 @@ exist only there. Type names in this plan are today's unless a slice says otherw
 | `OperationDefaults.IsOperation(type)` replaces `IsApplicationOnly`; `TakesImplicitRequirement` asks for an operation | `Elarion.Generators/OperationDefaults.cs`, the one rule the registration, the stream registration, the schema's client metadata, the catalog and the manifest read |
 | the guard on every handler that is no operation; the authorization decorator on operations and on any handler with `[RequireResource]`; `ELAUTH019`; `ELAUTH017` and `ELAUTH018` deleted; `ELJOB005` narrowed; `[Job]` beside `[Operation]` allowed; `ELRPC002` an error | `HandlerRegistrationGenerator.WayIn.cs` (was `.ApplicationOnly.cs`), `.Discovery.cs`, `.Emit.cs`, `.Jobs.cs` |
 | `[HttpEndpoint]` and the stream registration require `[Operation]` | the HTTP endpoint generator, `StreamHandlerRegistrationGenerator.cs` |
-| inside an application call, only the record rules are evaluated; a stream operation opens an application call after it admitted | `Elarion/Pipeline/AuthorizationDecorator.cs`, `HandlerAuthorizationRequirements.cs`, `StreamAuthorizationDecorator.cs` |
+| inside an application call, only the resource rules are evaluated; a stream operation opens an application call after it admitted | `Elarion/Pipeline/AuthorizationDecorator.cs`, `HandlerAuthorizationRequirements.cs`, `StreamAuthorizationDecorator.cs` |
 | the refusal names both ways out; a second guard without the `Result` constraint that throws | `Elarion/Pipeline/ApplicationCallGuardDecorator.cs` (`ApplicationCallGuardDecorator`, `ApplicationCallThrowingGuardDecorator`), replacing `ApplicationOnlyDecorator.cs`; `StreamApplicationCallDecorator.cs` (`StreamApplicationCallGuardDecorator`) |
 | a way to leave an application call, used by the dispatcher and the invokers | `Elarion.Abstractions/Pipeline/ApplicationCall.cs` (choice 15), `HandlerDispatcher`, `HandlerInvoker`, `ConnectionHandlerInvoker`, the gRPC invokers, `RpcToolInvoker`, the generated routes, `ElarionHttpResults` |
 | the generated consumer delegate begins the application call, for the handler form and the method form; a consumer's pipeline no longer does | `EventConsumerRegistrationGenerator.cs`, `HandlerRegistrationGenerator.Discovery.cs` (`runsAsApplicationCall`) |
@@ -42,14 +42,14 @@ exist only there. Type names in this plan are today's unless a slice says otherw
    pipeline enforces stays the permission the catalog lists and the schema exports, because all of them ask it.
 4. **The guard sits in the authorization slot.** A handler that is no operation and has `[RequireResource]` gets the
    guard outside and the authorization decorator inside it, with the resource bindings only.
-5. **How the decorator asks for record rules only.** Inside an application call it passes requirements that hold the
+5. **How the decorator asks for resource rules only.** Inside an application call it passes requirements that hold the
    resource requirements and nothing else, and marks them (`AuthorizationRequirements.InProcess`), so
    `ClaimsAuthorizer` skips the global rules and the ceiling. An authorizer of the host's own that ignores the mark
    evaluates what it is given, which is only the resources: it can refuse more than the default, never less. Calling
    `IResourceAuthorizer` from the decorator was the alternative; it would take the decision away from a replaced
    `IAuthorizer`.
 6. **A handler without requirements keeps its fast path.** An operation reached inside an application call, with no
-   record rule, goes straight to the inner handler, as `!requirements.HasAny` does today.
+   resource rule, goes straight to the inner handler, as `!requirements.HasAny` does today.
 7. **How a transport leaves an application call.** `ApplicationCall` gets a second scope that clears the mark for the
    call it wraps (`ApplicationCall.Leave()`). The dispatcher and the invokers open it before they resolve the chain, so
    the chain's decorator sees a caller. Outside an application call it writes nothing, so a request that arrives on a
@@ -102,7 +102,7 @@ exist only there. Type names in this plan are today's unless a slice says otherw
     `IGlobalAuthorizationRule` or an `IAuthorizationPolicy`, so no built-in rule lost a protection on in-process calls;
     the ceiling still cuts `IPermissionChecker` in handler code, through `CeilingPermissionChecker`.
 13. **As built in slice 6: `[AllowAnonymous]` beside `[RequireResource]` is a build error** (`ELAUTH020`, spec FR-040).
-    `HandlerRegistrationGenerator.CheckAnonymousRecordRule` reads both attributes through the base types, on an operation
+    `HandlerRegistrationGenerator.CheckAnonymousResourceRule` reads both attributes through the base types, on an operation
     only (on a handler that is no operation `[AllowAnonymous]` is `ELAUTH019` already), and the unary and the stream
     registration both call it. It reports at the `[RequireResource]` the handler declares, else its `[AllowAnonymous]`,
     else the handler. Revisable: evaluating the rule on an anonymous operation was rejected because it answers
@@ -214,7 +214,7 @@ Each is one pull request and green on its own.
   handlers that are no operation; `ELAUTH019` for each attribute, declared and inherited; `ELJOB005` in its new extent;
   `ELRPC002` and `ELRPC005` in theirs; the schema without an operation that no name-routing transport carries.
 - **Pipeline tests**: a handler that is no operation, outside and inside an application call; the throwing guard; a
-  declared requirement at the entry and in process; a record rule in process, for a caller who may and one who may not,
+  declared requirement at the entry and in process; a resource rule in process, for a caller who may and one who may not,
   and with no user; a global rule counted once; the ceiling in process.
 - **One test per way in by type**: gRPC, the connection invoker, `OperationInvoker`, a generated route, a mapped
   stream and an endpoint of the host that resolves the handler, each against an operation and a handler that is none.
@@ -254,7 +254,7 @@ Each is one pull request and green on its own.
   could be caught by its request type, the others are ordinary handlers the generator cannot tell apart from one an
   admitted operation sends. They answer `unauthorized` at run time, as before this change.
 - Settled in slice 6: `[AllowAnonymous]` beside `[RequireResource]` on an operation attached no authorization decorator,
-  so the record rule was never evaluated, and `ClaimsAuthorizer` would have skipped it as well. No sample, fixture or
+  so the resource rule was never evaluated, and `ClaimsAuthorizer` would have skipped it as well. No sample, fixture or
   packaged module uses the pair. It is now the build error `ELAUTH020` (choice 13, spec FR-040).
 - Open: the cost of the guard on a handler that is sent at a high rate. Choice 7 was reasoned (a read on the request
   path), not measured; the benchmarks were not run for this stack.

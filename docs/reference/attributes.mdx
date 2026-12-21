@@ -1031,7 +1031,7 @@ Operation requirements are class attributes the handler-registration generator r
 ### `[AllowAnonymous]`
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (single, inherited)
-- **Triggers:** marks an operation as public; authorization is skipped entirely, the operation's own permission included, and wins over any `Require*` attribute that says who may call. Beside `[RequireResource]`, carried or inherited, it is the error `ELAUTH020`: a record rule needs a user. What the operation sends in process runs as an application call. Marker only — no parameters.
+- **Triggers:** marks an operation as public; authorization is skipped entirely, the operation's own permission included, and wins over any `Require*` attribute that says who may call. Beside `[RequireResource]`, carried or inherited, it is the error `ELAUTH020`: a resource rule needs a user. What the operation sends in process runs as an application call. Marker only — no parameters.
 
 ### `[RequireAuthenticated]`
 
@@ -1053,7 +1053,7 @@ Operation requirements are class attributes the handler-registration generator r
 - **Triggers:** the per-resource point check (the BOLA-class "may I touch *this* one?" gate). The decorator reads the resource id from the request by a **compile-checked path** (no reflection) and calls the `IResourceAuthorizer` seam. A resource type with a registered filter check (`AddElarionResourceFilterCheck`) is checked through its `IQueryAuthorizer<T>` — the same rule as the list filter, for the declared `Operation`; every other type is authorized from the grants table, and the check **fails closed** when no backend is registered. An unresolvable `Id` path is `ELAUTH002`.
 - **Every call:** on an operation and on a handler that is no operation alike, and inside an application call too, where
   it is the only requirement evaluated, against the user of the scope; a scope without an authenticated user answers
-  `unauthorized` ([a record rule holds on every call](/docs/concepts/authorization#a-record-rule-holds-on-every-call)).
+  `unauthorized` ([a resource rule holds on every call](/docs/concepts/authorization#a-resource-rule-holds-on-every-call)).
   On a `[Job]`'s handler it is `ELJOB005`, because a job's run has no user; on an `[AllowAnonymous]` operation it is
   `ELAUTH020`, because that operation admits callers without a user.
 

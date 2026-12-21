@@ -12,7 +12,7 @@ namespace Elarion.Pipeline;
 /// the application (ADR-0245, FR-018). Inside an application call, who may call is not asked: only the handler's
 /// <c>[RequireResource]</c> is evaluated, marked <see cref="AuthorizationRequirements.InProcess"/>, and a stream handler
 /// without one starts without a call to the authorizer, as <see cref="AuthorizationDecorator{TRequest,TResponse}"/> does.
-/// A decorator built with nothing to decide (no operation permission, no requirement on the handler, no record rule),
+/// A decorator built with nothing to decide (no operation permission, no requirement on the handler, no resource rule),
 /// which the generator never builds, refuses every caller with <c>forbidden</c> before the stream starts.
 /// </summary>
 /// <param name="inner">The next stream handler in the pipeline.</param>
@@ -34,7 +34,7 @@ public sealed class StreamAuthorizationDecorator<TRequest, TItem>(
     /// <inheritdoc />
     public async ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) {
         // Who may call is asked where a caller enters, never when the application sends the stream handler in process
-        // (ADR-0245, points 4 and 5): inside an application call only its record rules are evaluated, and a stream
+        // (ADR-0245, points 4 and 5): inside an application call only its resource rules are evaluated, and a stream
         // handler without one starts without a call to the authorizer.
         AuthorizationRequirements requirements;
         if (ApplicationCall.IsActive) {

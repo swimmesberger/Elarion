@@ -489,8 +489,9 @@ public sealed class AuthorizationDecoratorTests {
 
         result.Error.Kind.Should().Be(ErrorKind.Forbidden);
     }
-    // A decorator built by hand on a handler that declares nothing, with no operation permission and no record rule, has
-    // nothing to decide. The generator never builds one; built by hand, it must not admit everyone (spec 0086, FR-044).
+    // A decorator built by hand on a handler that declares nothing, with no operation permission and no resource rule,
+    // has nothing to decide. The generator never builds one; built by hand, it must not admit everyone (spec 0086,
+    // FR-044).
     [Fact]
     public async Task Spec0086_FR044_ADecoratorWithNothingToDecide_RefusesTheCaller_AndNeverAsksTheAuthorizer() {
         var inner = new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok"));

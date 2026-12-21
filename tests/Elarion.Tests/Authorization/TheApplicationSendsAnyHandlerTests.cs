@@ -16,10 +16,10 @@ using Xunit;
 namespace Elarion.Tests.Authorization;
 
 /// <summary>
-/// Spec 0086, scenarios "What an operation says about its callers guards its entry, and only that" and "A record rule
+/// Spec 0086, scenarios "What an operation says about its callers guards its entry, and only that" and "A resource rule
 /// holds on every call" (FR-018, FR-019, FR-021, FR-022, FR-026, FR-027): who may call is asked where a caller enters, and
 /// once; an operation that admitted its caller, a stream operation's every step and an event's delivery send any handler,
-/// whatever it says about its callers; a record rule is evaluated on every call against the user of the scope. The
+/// whatever it says about its callers; a resource rule is evaluated on every call against the user of the scope. The
 /// operations are the generated pipelines of <see cref="OperationEntryTestsModule"/>, reached through the framework's
 /// transports and its in-memory bus.
 /// </summary>
@@ -125,7 +125,7 @@ public sealed class TheApplicationSendsAnyHandlerTests {
     }
 
     [Fact]
-    public async Task Spec0086_FR026_ARecordRule_OnAHandlerThatIsNoOperation_IsCheckedAgainstTheScopesUser_OnEveryCall() {
+    public async Task Spec0086_FR026_AResourceRule_OnAHandlerThatIsNoOperation_HoldsForTheScopesUser_OnEveryCall() {
         var notes = new NotesOfEd();
         await using var host = OperationEntryHost.Start(configure: services => services
             .AddSingleton(notes)
@@ -141,7 +141,7 @@ public sealed class TheApplicationSendsAnyHandlerTests {
     }
 
     [Fact]
-    public async Task Spec0086_FR026_ARecordRule_RefusesAnotherUser_TheRecordsTheOperationIsSentFor() {
+    public async Task Spec0086_FR026_AResourceRule_RefusesAnotherUser_TheRecordsTheOperationIsSentFor() {
         var notes = new NotesOfEd();
         await using var host = OperationEntryHost.Start(configure: services => services
             .AddSingleton(notes)
@@ -157,7 +157,7 @@ public sealed class TheApplicationSendsAnyHandlerTests {
     }
 
     [Fact]
-    public async Task Spec0086_FR027_ARecordRule_SentByTheApplicationWithNoUser_AnswersUnauthorized() {
+    public async Task Spec0086_FR027_AResourceRule_SentByTheApplicationWithNoUser_AnswersUnauthorized() {
         var notes = new NotesOfEd();
         await using var host = OperationEntryHost.Start(configure: services => services
             .AddSingleton(notes)
@@ -245,7 +245,9 @@ public sealed class TheApplicationSendsAnyHandlerTests {
         }
     }
 
-    /// <summary>The notes that are ed's (only <c>n1</c>), and every user and note the record rule was asked about.</summary>
+    /// <summary>
+    /// The notes that are ed's (only <c>n1</c>), and every user and note the resource rule was asked about.
+    /// </summary>
     private sealed class NotesOfEd {
         private readonly System.Collections.Concurrent.ConcurrentQueue<(string User, string Note)> _asked = new();
 

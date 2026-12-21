@@ -126,7 +126,7 @@ An agent runs inside a stream operation and calls operations as tools.
   operation wire's, MCP's, a connection's or an agent's dispatch, or by type through a framework invoker, **then** who
   may call is checked as for any caller.
 
-### A record rule holds on every call (P2)
+### A resource rule holds on every call (P2)
 
 An operation takes a list of ids from its caller and sends a handler with `[RequireResource]` for each.
 
@@ -270,7 +270,7 @@ A developer, or a coding agent, upgrades an application that uses the old names.
   evaluate what the handler says about its callers, a global rule or the permission ceiling.
 - **FR-023**: An `[AllowAnonymous]` operation MUST admit every caller.
 - **FR-044**: An authorization decorator, of a handler or of a stream, that has nothing to decide for a caller (no
-  operation permission, no declared requirement, no record rule, and not anonymous) MUST answer `forbidden` without
+  operation permission, no declared requirement, no resource rule, and not anonymous) MUST answer `forbidden` without
   asking the authorizer and without running the handler or starting the stream. Inside an application call it MUST run
   the handler, as FR-022 says.
 
@@ -338,7 +338,7 @@ A developer, or a coding agent, upgrades an application that uses the old names.
 - **SC-002**: A developer who adds a step, a job or an event consumer changes nothing else: no grant, no attribute, no
   entry in a list of permissions.
 - **SC-003**: No handler runs for a caller who did not enter through an operation.
-- **SC-004**: A job, a workflow, an event consumer and a timer can use every handler that has no record rule, whatever
+- **SC-004**: A job, a workflow, an event consumer and a timer can use every handler that has no resource rule, whatever
   it says about its callers.
 - **SC-005**: An application is upgraded from the changelog alone: every removed name fails the build, and what cannot
   fail the build is refused with a message that names the fix or is named first in the changelog.
@@ -346,7 +346,7 @@ A developer, or a coding agent, upgrades an application that uses the old names.
 
 ## Out of scope
 
-- Work that runs on behalf of a user, which would let a job send a handler with a record rule.
+- Work that runs on behalf of a user, which would let a job send a handler with a resource rule.
 - A default for `Transports` on a module or an assembly.
 - The shape of `[HttpEndpoint]` itself: its verb, its template and its binding.
 - What a requirement means for a caller who enters: every outcome, message and status stays.
@@ -380,7 +380,7 @@ A developer, or a coding agent, upgrades an application that uses the old names.
   code), and treating the attribute as ignored on a consumer (the operation permission would appear in the catalog and
   then never be checked).
 - `[AllowAnonymous]` beside `[RequireResource]` is a build error (FR-040, revisable). FR-023 and FR-026 disagree on the
-  pair: an anonymous operation gets no authorization check, so its record rule was never evaluated, and nothing reported
-  it. A record rule is checked against the user of the scope and answers `unauthorized` without one, so evaluating it
+  pair: an anonymous operation gets no authorization check, so its resource rule was never evaluated, and nothing reported
+  it. A resource rule is checked against the user of the scope and answers `unauthorized` without one, so evaluating it
   would silently turn "everyone" into "signed-in owners". Rejected: evaluating the rule on an anonymous operation
   (that silent narrowing), and keeping the rule unevaluated (FR-026 would not hold).

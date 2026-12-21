@@ -14,7 +14,7 @@ namespace Elarion.Pipeline;
 internal static class AuthorizationRefusal {
     /// <summary>
     /// The requirement a decorator names when it was built with nothing to decide (no operation permission, no
-    /// requirement on the handler, no record rule): it refuses rather than admit every caller.
+    /// requirement on the handler, no resource rule): it refuses rather than admit every caller.
     /// </summary>
     public const string NothingToDecide = "an authorization requirement";
 

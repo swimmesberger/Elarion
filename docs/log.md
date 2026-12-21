@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-21
+
+* **Update**: what `[RequireResource]` declares is called a resource rule throughout, the glossary's term, in [ADR-0245](decisions/0245-a-handler-is-code-an-operation-is-the-way-in.md), the [review of the durable-work pull request](durable-work-review-2026-12.md) and [spec 0086](../specs/0086-an-operation-is-the-way-in.md); the stack had written "record rule", and `GLOSSARY.md` now defines *resource rule*
+
 ## 2026-12-20
 
 * **Creation**: [ADR-0246](decisions/0246-the-way-in-is-a-registration-of-its-own.md) and [ADR-0247](decisions/0247-ambient-state-needs-a-reason-no-object-can-meet.md) (both proposed) with [spec 0087](../specs/0087-who-calls-is-decided-by-what-code-resolves.md) (draft), after a question about the eight `AsyncLocal` values in the packages: an operation gets a second registration as its way in, so nothing marks who is calling, five ambient values go and three stay with their reason; `GLOSSARY.md` gains the way in (proposed)

@@ -318,7 +318,7 @@ public sealed class JobGeneratorTests {
     [InlineData("[Job(\"x\"), RequireResource(typeof(Deploy), Id = nameof(Deploy.StackId))]", "[RequireResource]")]
     [InlineData("[Job(\"x\"), Operation(\"stacks.deploy\"), RequireResource(typeof(Deploy), Id = nameof(Deploy.StackId))]",
         "[RequireResource]")]
-    public void Spec0068_FR007_Spec0086_FR031_JobWithIdempotentOrARecordRule_IsReported_SayingAJobHasNoCaller(
+    public void Spec0068_FR007_Spec0086_FR031_JobWithIdempotentOrAResourceRule_IsReported_SayingAJobHasNoCaller(
         string attributes, string named) {
         var result = Run(Handler(attributes), expectErrors: true);
 

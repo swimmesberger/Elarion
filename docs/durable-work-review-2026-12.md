@@ -66,7 +66,7 @@ the pull request's branch, in the six slices of the plan, the rename first and a
 
 **Done (2026-12-20).** Built in the six slices of spec 0086: `[Operation]` is the one way in, `[ApplicationOnly]` is
 gone, a handler without `[Operation]` has no permission and is refused outside an application call, `ELJOB005` keeps
-only `[RequireResource]` and `[Idempotent]`, and durable work can send any operation without a record rule. The
+only `[RequireResource]` and `[Idempotent]`, and durable work can send any operation without a resource rule. The
 changelog names every change. Open: the points the plan's "Not verified" list keeps open, among them whether after-commit
 work should run inside the application call of the operation that queued it.
 
@@ -251,7 +251,7 @@ ADR-0243, and more so with ADR-0245, it is the only fact between a caller and a 
 
 - It flows with the execution context, so whatever is started inside an application call inherits it: a task, a timer,
   a receive loop. No transport clears it where a caller enters.
-- It cannot tell an anonymous caller that was admitted from no caller at all. ADR-0245 leaves record rules refused for
+- It cannot tell an anonymous caller that was admitted from no caller at all. ADR-0245 leaves resource rules refused for
   work without a user for that reason.
 - `Begin()` is public and has no owner: a hosted service and a test call it the same way.
 
@@ -265,7 +265,7 @@ that relies on its operation permission, whatever the user may do.
 **Change.** Two steps, each useful alone. The test scope sends as the application, so tests stop calling `Begin()`
 (spec 0086, FR-038). A transport is always a caller's entry: the dispatcher and the invokers leave the application
 call they were started in (ADR-0245, point 7; spec 0086, FR-024 and FR-025). A third idea, a call that knows whether a
-caller entered so that work without a user passes a record rule, is rejected in ADR-0245: the point check would pass
+caller entered so that work without a user passes a resource rule, is rejected in ADR-0245: the point check would pass
 where the list filter matches nothing. Work that runs on behalf of a user is the feature for that.
 
 **To pick it up.** Both steps are in the plan of spec 0086 (slices 3 and 4). The second is worth doing even if the
