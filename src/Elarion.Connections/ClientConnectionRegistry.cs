@@ -25,6 +25,10 @@ internal sealed class ClientConnectionRegistry(
     private readonly ILogger<ClientConnectionRegistry> _logger =
         logger ?? NullLogger<ClientConnectionRegistry>.Instance;
 
+    // Ambient state (ADR-0247): whether a promotion or an unregistration of a connection comes from that connection's own
+    // observer callback, which would wait for itself. A flag on the registration cannot tell the callback's flow from
+    // another flow, which may wait. It only throws, and it is cleared when the callback ends, so a task the callback
+    // started cannot trip it.
     private static readonly AsyncLocal<NotificationScope?> CurrentNotification = new();
     private readonly ConcurrentDictionary<string, Registration> _connections = new(StringComparer.Ordinal);
 

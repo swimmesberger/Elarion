@@ -22,7 +22,10 @@ namespace Elarion.Messaging.InMemory;
 /// EF Core transactional outbox for at-least-once guarantees.
 /// </remarks>
 internal sealed class EventDispatchPump : BackgroundService {
-    // The pump whose delivery flow the current code runs in, if any: set once in ExecuteAsync.
+    // Ambient state (ADR-0247): whether a publish comes from the flow that reads this pump's channel, which must not wait
+    // for room in it, because it is its only reader. A marker in the delivery's scope was tried: a consumer that publishes
+    // from a scope of its own would wait, and its event would be dropped when the wait ends. Set once in ExecuteAsync, on
+    // the pump's own flow; set by mistake, it puts an event into the overflow queue and never loses one.
     private static readonly AsyncLocal<EventDispatchPump?> DeliveryFlow = new();
 
     private readonly EventSubscriptionRegistry _registry;
