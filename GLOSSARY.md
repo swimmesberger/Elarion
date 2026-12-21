@@ -1267,7 +1267,7 @@ set on every tenant store, and records each tenant's **position**, the highest v
 _Avoid_: migration target, tenant migrations (for the set), shard migrations
 
 **Module role**:
-The PostgreSQL role, `{prefix}_{schema}`, that a host enforcing module boundaries (`EnforceModuleBoundaries()`) gives
+The PostgreSQL role, `{prefix}_{schema}`, that a host enforcing module boundaries (`UseModuleRoles()`) gives
 each module with a schema: it owns the module's objects and may read only the other modules' read surfaces. The
 application's role, `{prefix}$app`, owns the application's stream and the framework's stores, and is the role of code
 in no module; `db migrate` creates and grants them all (ADR-0172).
@@ -1283,7 +1283,7 @@ _Avoid_: module sandbox, single-module mode, enforcing host
 **Module boundary**:
 The line between one module's data and another's that a module may cross only through a read surface or a module
 contract: checked at build time in the SQL text the build can read (ADR-0171) and, on PostgreSQL with
-`EnforceModuleBoundaries()`, by the module roles (ADR-0172). It stops accidental coupling, not code that goes around the
+`UseModuleRoles()`, by the module roles (ADR-0172). It stops accidental coupling, not code that goes around the
 framework on purpose; such edges are warnings (`ELMOD028`, `ELMOD029`, the startup check of the login), not refusals
 (ADR-0181).
 _Avoid_: module sandbox, module isolation, tenant boundary (a different line)

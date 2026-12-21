@@ -149,7 +149,7 @@ whole module, so the forwarder never builds a handler's pipeline until you invok
   generator accepts and reports as `ELMOD009` (Info); see
   [Modules that depend on each other](/docs/concepts/modules#modules-that-depend-on-each-other).
 - **A call through it runs as the implementation's module.** On a host that enforces module boundaries in the
-  database (`UsePostgreSql(…).EnforceModuleBoundaries()`), a `[Service]` of a module registered under a module contract
+  database (`UsePostgreSql(…).UseModuleRoles()`), a `[Service]` of a module registered under a module contract
   (a type of a module contract assembly, or an interface marked `[ModuleContract]`, `[ExtensionPoint]` or
   `[RequiredPort]`) is resolved through a generated forwarder that enters the implementation's module code around
   every call, so its statements run under its own module's role and the caller is its own module again once the call
@@ -313,7 +313,7 @@ or a shared identity table, and let `ON DELETE CASCADE` remove it with its owner
 
 A module with a schema of its own owns its tables: a foreign key into its schema names one of its relations
 (`REFERENCES` counts as a read, so a private table is `ELMOD020`), and under
-[`EnforceModuleBoundaries()`](/docs/capabilities/migrations#module-roles) other modules hold only `SELECT` on its read
+[`UseModuleRoles()`](/docs/capabilities/migrations#module-roles) other modules hold only `SELECT` on its read
 surface, which a foreign key cannot use. Reference such a module's records by ID, read them through its
 [read surface](/docs/concepts/modules#reading-across-modules), and let it announce a deletion with an integration
 event, as records in another bounded context do.

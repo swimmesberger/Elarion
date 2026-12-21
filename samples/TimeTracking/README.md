@@ -18,7 +18,7 @@ Payroll                 [AppModule("Payroll", Schema = "payroll")]    GetPayslip
 Statistics              [AppModule("Statistics", Schema = "statistics")]
                                                                       reports in SQL over both surfaces
 TimeTracking.Api        [assembly: SwitchableModules("Payroll", "TimeTracking")]
-                        UsePostgreSql(…).EnforceModuleBoundaries()
+                        UsePostgreSql(…).UseModuleRoles()
 TimeTracking.Lite       the same wiring over TimeTracking and Statistics only: an application without Payroll
 ```
 
@@ -92,7 +92,7 @@ data two other modules own, with plain SQL on the SQL session, and injects nothi
   snapshot the build warns that it cannot check them (`ELSQL045`). After a script changes, write it again from the
   scripts on a throwaway database:
   `dotnet run --project samples/TimeTracking/TimeTracking.Api -p:ElarionSqlSnapshotBuild=true -- db snapshot --output samples/TimeTracking/TimeTracking.Api/elarion-sql-schema.json`.
-- **Module roles.** The host calls `EnforceModuleBoundaries()` after `UsePostgreSql`: `db migrate` gives each module
+- **Module roles.** The host calls `UseModuleRoles()` after `UsePostgreSql`: `db migrate` gives each module
   with a schema a role of its own (`{login}_time_tracking`, `{login}_payroll`, `{login}_statistics`) that owns its
   objects and may read the other modules' surfaces and nothing else of their schemas, and every handler's statements
   run under its module's role. A statement of Statistics on `time_tracking.time_entries` is refused by the database

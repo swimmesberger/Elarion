@@ -8,7 +8,7 @@ using Xunit;
 namespace Elarion.Tests.SqlMapping;
 
 /// <summary>
-/// The database roles of a host that enforces its module boundaries (ADR-0172): their names, the grants derived from the
+/// The database roles of a host with module roles (ADR-0172, ADR-0248): their names, the grants derived from the
 /// migration plan as modules are added, disabled, removed and change their read surface, and the role the SQL session
 /// takes on for a type of module code.
 /// </summary>
@@ -59,12 +59,13 @@ public sealed class ModuleRolePlanTests {
     }
 
     [Fact]
-    public void TheLoginInheritsOnlyTheApplicationRole_AndMaySetEveryRole() {
-        var plan = Derive(Stream("billing", "billing"));
+    public void TheLogin_InheritsEveryRole() {
+        var plan = Derive(Stream("billing", "billing"), Stream("shipping", "shipping"));
 
         plan.MembershipStatements().Should().Equal(
             "GRANT \"shop$app\" TO \"app_login\" WITH INHERIT TRUE, SET TRUE",
-            "GRANT \"shop_billing\" TO \"app_login\" WITH INHERIT FALSE, SET TRUE");
+            "GRANT \"shop_billing\" TO \"app_login\" WITH INHERIT TRUE, SET TRUE",
+            "GRANT \"shop_shipping\" TO \"app_login\" WITH INHERIT TRUE, SET TRUE");
     }
 
     [Fact]

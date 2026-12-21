@@ -186,7 +186,7 @@ writer. The scan looks names up in that map besides the schemas, and resolves `{
 at build time, since the hole is a member of a type the compiler knows. `ELMOD032` then covers text, declared queries
 and deletes by key. The map needs no schema and no snapshot. Resolving the hole also closes the gap in `ELMOD021`.
 
-**Step B: PostgreSQL holds it.** With `EnforceModuleBoundaries()`, `db migrate` today grants every module role
+**Step B: PostgreSQL holds it.** With `UseModuleRoles()`, `db migrate` today grants every module role
 `INSERT, UPDATE, DELETE` on every table of the application's schema. With the map it can grant them to the writing
 module alone and `SELECT, REFERENCES` to the rest. Framework stores stay writable by all, because every module's
 transaction writes them.

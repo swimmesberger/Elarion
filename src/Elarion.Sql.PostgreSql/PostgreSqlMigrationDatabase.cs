@@ -27,25 +27,25 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
     private readonly bool _tenantRows;
 
     public PostgreSqlMigrationDatabase(string connectionString, MigrationOptions options,
-        long advisoryLockKey, ILogger? logger = null, PostgreSqlModuleBoundaryOptions? boundaries = null,
+        long advisoryLockKey, ILogger? logger = null, PostgreSqlModuleRoleOptions? moduleRoles = null,
         IReadOnlyList<string>? modulesWithoutSchema = null, SqlTenantRowsSetting? tenantRows = null)
         : this(options, advisoryLockKey, logger, modulesWithoutSchema) {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         _tenantRows = tenantRows is not null;
         _schema = ResolveSchema(new NpgsqlConnectionStringBuilder(connectionString).SearchPath);
         _connectionString = connectionString;
-        _rolePrefix = boundaries?.ResolvePrefix(connectionString);
+        _rolePrefix = moduleRoles?.ResolvePrefix(connectionString);
     }
 
     public PostgreSqlMigrationDatabase(NpgsqlDataSource dataSource, MigrationOptions options,
-        long advisoryLockKey, ILogger? logger = null, PostgreSqlModuleBoundaryOptions? boundaries = null,
+        long advisoryLockKey, ILogger? logger = null, PostgreSqlModuleRoleOptions? moduleRoles = null,
         IReadOnlyList<string>? modulesWithoutSchema = null, SqlTenantRowsSetting? tenantRows = null)
         : this(options, advisoryLockKey, logger, modulesWithoutSchema) {
         ArgumentNullException.ThrowIfNull(dataSource);
         _tenantRows = tenantRows is not null;
         _schema = ResolveSchema(new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).SearchPath);
         _dataSource = dataSource;
-        _rolePrefix = boundaries?.ResolvePrefix(dataSource.ConnectionString);
+        _rolePrefix = moduleRoles?.ResolvePrefix(dataSource.ConnectionString);
     }
 
     private PostgreSqlMigrationDatabase(MigrationOptions options, long advisoryLockKey, ILogger? logger,

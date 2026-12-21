@@ -165,12 +165,12 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
     }
 
     /// <summary>
-    /// The registrations behind <c>EnforceModuleBoundaries</c> (ADR-0172): the options the migration databases read, the
+    /// The registrations behind <c>UseModuleRoles</c> (ADR-0172): the options the migration databases read, the
     /// marker that makes the handler pipeline, the node timers and the event buses track module code, the roles the SQL
     /// session takes on for it, and the startup check of the login (ADR-0181).
     /// </summary>
-    internal static IServiceCollection AddPostgreSqlModuleBoundaries(this IServiceCollection services,
-        PostgreSqlModuleBoundaryOptions options) {
+    internal static IServiceCollection AddPostgreSqlModuleRoles(this IServiceCollection services,
+        PostgreSqlModuleRoleOptions options) {
         services.TryAddSingleton(options);
         services.TryAddSingleton(ModuleCodeTracking.Instance);
         // The streams of the plan: those the modules' registrations add to the container, and those the host adds to the
@@ -203,7 +203,7 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         services.AddElarionSqlDatabase(sp => sp.GetRequiredService<NpgsqlDataSource>());
         services.TryAddSingleton<IMigrationDatabaseFactory>(
             sp => new PostgreSqlMigrationDatabaseFactory(sp.GetRequiredService<NpgsqlDataSource>(), advisoryLockKey,
-                sp.GetService<PostgreSqlModuleBoundaryOptions>(), ModuleRolePlan.ModulesWithoutSchema(sp),
+                sp.GetService<PostgreSqlModuleRoleOptions>(), ModuleRolePlan.ModulesWithoutSchema(sp),
                 sp.GetService<SqlTenantRowsSetting>()));
         // The fixed-text statements db snapshot describes (ADR-0159): the ones the generator registered for the loaded
         // assemblies.

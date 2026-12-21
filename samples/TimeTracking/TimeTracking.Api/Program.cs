@@ -23,7 +23,7 @@ builder.Services.AddElarionMigrations();
 // holding the permission named like it (ADR-0141); the admin role holds them all.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("TimeTracking"))
-    .EnforceModuleBoundaries()
+    .UseModuleRoles()
     .UseCurrentUser(user => user.UserIdClaimType = "sub")
     .UseAuthorization(grants => grants.GrantAll("admin")));
 

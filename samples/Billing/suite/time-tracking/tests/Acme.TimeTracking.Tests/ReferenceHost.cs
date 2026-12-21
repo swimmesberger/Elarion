@@ -42,7 +42,7 @@ public sealed class ReferenceHost() : ElarionTestFixture(PostgreSqlTestServer.De
         builder.AddElarion(elarion => elarion
             .UsePostgreSql(connectionString)
             // The module's schema is its own in the database too: its handlers run under its own role (ADR-0172).
-            .EnforceModuleBoundaries()
+            .UseModuleRoles()
             .UseCurrentUser(user => user.UserIdClaimType = "sub")
             .UseAuthorization(grants => grants.GrantAll("admin")));
         return builder;

@@ -1473,6 +1473,24 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **`UseModuleRoles()` replaces `EnforceModuleBoundaries()`, and the login inherits every module role**
+  (`Elarion.Sql.PostgreSql`, spec 0089 FR-001 to FR-003, FR-007 to FR-010, FR-021, ADR-0248) **[BREAKING]**. The roles,
+  their names, the prefix and the grants stay. `db migrate` now grants the login every role `WITH INHERIT TRUE, SET
+  TRUE`; a module's role had `INHERIT FALSE`, and the same statement changes such a membership, so a database migrated
+  by an earlier version keeps its roles and its login inherits them from then on. After a module's stream it also hands
+  the module's role what the login created in the module's schema while the stream ran (a code step on a connection of
+  its own), before it grants the read surface. While the application serves nothing changes yet: statements of module
+  code still run under their module's role. The old names are removed, with no stub.
+
+  | Before | Now |
+  | --- | --- |
+  | `UsePostgreSql(…).EnforceModuleBoundaries()` | `UsePostgreSql(…).UseModuleRoles()` |
+  | `EnforceModuleBoundaries(o => o.RolePrefix = "shop")` | `UseModuleRoles(o => o.RolePrefix = "shop")` |
+  | `PostgreSqlModuleBoundaryOptions` | `PostgreSqlModuleRoleOptions`, with `RolePrefix` unchanged |
+
+  What to do: rename the call and the options type, and run `db migrate` before the new version serves, because the
+  login's memberships change. See
+  [Module roles](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-roles).
 - **A handler is code; an operation is the way in** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
   `Elarion.Grpc`, `Elarion.AspNetCore`, `Elarion.Actors`, `Elarion.WebDav`, `Elarion.WebPush.AspNetCore`,
   `Elarion.Testing.Sql`, ADR-0245, spec 0086) **[BREAKING]**. `[Operation]`, the new name of `[Handler]`, is the one

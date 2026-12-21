@@ -590,7 +590,7 @@ The scan reads text, so **a name the code builds at run time** is not read: a ta
 name the text holds only part of, next to a computed value or before a dot that leads nowhere, is never reported as
 that part. Nor does the scan see DDL on another module's relation other than a trigger (`ALTER TABLE`, `CREATE INDEX
 … ON`), or a `.sql` file embedded under a custom `LogicalName`. On PostgreSQL, [module roles](#enforced-by-the-database)
-are the guard for those: a host that calls `EnforceModuleBoundaries()` makes the database refuse such a read of a
+are the guard for those: a host that calls `UseModuleRoles()` makes the database refuse such a read of a
 private table with SQLSTATE `42501`. A C# string
 counts as SQL only when it starts like SQL (`SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE`, `FROM`, `JOIN`, `CREATE`
 and the like, after whitespace, comments, parentheses and interpolated values), so prose such as
@@ -672,7 +672,7 @@ The build sees only the SQL text it can read. On PostgreSQL a host can make the 
 ```csharp
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(connectionString)
-    .EnforceModuleBoundaries());
+    .UseModuleRoles());
 ```
 
 Every module with a schema then gets a database role that owns its objects and may read only the other modules' read

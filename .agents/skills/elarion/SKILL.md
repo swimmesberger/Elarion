@@ -191,7 +191,7 @@ a migration (`ELMOD022`); anything else reading an uncomposed module is `ELMOD02
 module it references owns the schema. An extension's schema (`cron`) or a non-`public` application schema is declared
 with `[assembly: ExternalSchema("cron")]`. No `_v1` views: change the view, fix
 every reader in the same change, and write the snapshot with `dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot`
-(`ELSQL043`/`ELSQL044` until you do). On PostgreSQL `.EnforceModuleBoundaries()` after `UsePostgreSql(…)` makes the
+(`ELSQL043`/`ELSQL044` until you do). On PostgreSQL `.UseModuleRoles()` after `UsePostgreSql(…)` makes the
 database refuse the rest (SQLSTATE 42501): handlers, streams, consumers, jobs, actors, connections, code migration
 steps, seeds, hosted `[Service]`s and contract calls run as their module; anything else runs as the application, which
 reads only the read surfaces, so a hosted service registered by hand runs as its module inside

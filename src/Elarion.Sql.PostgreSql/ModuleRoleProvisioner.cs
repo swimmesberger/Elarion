@@ -7,10 +7,11 @@ namespace Elarion.Sql.PostgreSql;
 /// <summary>
 /// Gives each stream of a migration plan the database role of its module on one migration session (ADR-0172): an
 /// exclusive session provisions the roles and grants of <see cref="ModuleRolePlan"/> before the first history is touched,
-/// runs each stream's history and steps under the stream's role (so the objects its steps create belong to it), grants
-/// a module's read surface once its steps ran, shares the application's schema with the module roles at the end, and
-/// goes back to the login when it is disposed. A read-only session takes on a stream's role only where it exists and the
-/// login may take it on, so it reads a history as it is.
+/// runs each stream's history and steps under the stream's role (so the objects its steps create belong to it), hands
+/// the role what the login created in the module's schema and grants the module's read surface once its steps ran,
+/// shares the application's schema with the module roles at the end, and goes back to the login when it is disposed. A
+/// read-only session takes on a stream's role only where it exists and the login may take it on, so it reads a history
+/// as it is.
 /// </summary>
 /// <remarks>
 /// Every statement is idempotent, so the provisioning runs on every migrate. Roles belong to the cluster, and the plan's
@@ -87,6 +88,12 @@ internal sealed class ModuleRoleProvisioner(
     public async Task CompleteAsync(string? stream, CancellationToken cancellationToken) {
         if (_plan is null || !exclusive || stream is null) return;
         if (_plan.Modules.FirstOrDefault(m => m.Stream == stream) is not { } module) return;
+
+        // As the login, which owns them: what a code step created in the schema past the stream's role (a session or a
+        // connection it resolved itself) goes to the module's role before the surface is granted, so the role owns every
+        // relation it grants and the other roles hold on it what they hold on the rest of the schema.
+        await ResetAsync(cancellationToken);
+        await TransferOwnershipAsync(module.Schema, module.Role, cancellationToken);
 
         // As the module's role, which owns the relations it grants, in one transaction, so a reader never sees the
         // surface without its grant.
@@ -183,9 +190,9 @@ internal sealed class ModuleRoleProvisioner(
         if (await command.ExecuteScalarAsync(cancellationToken) is true) return;
 
         throw new MigrationException(
-            $"The host enforces module boundaries with a database role per module, and the login '{login}' that " +
+            $"The host gives each module a database role of its own, and the login '{login}' that " +
             "migrates may not create roles. Grant it CREATEROLE (ALTER ROLE … CREATEROLE) or migrate with a login that " +
-            "has it, or leave EnforceModuleBoundaries off.");
+            "has it, or leave UseModuleRoles off.");
     }
 
     private async Task CreateRoleAsync(string role, CancellationToken cancellationToken) {
@@ -249,8 +256,8 @@ internal sealed class ModuleRoleProvisioner(
 
     /// <summary>
     /// Hands the objects of <paramref name="schemaName"/> that the login owns to <paramref name="role"/>: what a migration
-    /// created before the host enforced module boundaries, and nothing an extension or another role owns. A sequence
-    /// that belongs to a column and an index follow their table.
+    /// created before the host used module roles, or a code step created past its stream's role, and nothing an extension
+    /// or another role owns. A sequence that belongs to a column and an index follow their table. Runs as the login.
     /// </summary>
     private async Task TransferOwnershipAsync(string schemaName, string role, CancellationToken cancellationToken) {
         const string sql = """

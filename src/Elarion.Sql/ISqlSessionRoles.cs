@@ -2,7 +2,7 @@ namespace Elarion.Sql;
 
 /// <summary>
 /// The database role the statements of the scoped SQL session take on for the code that runs now (ADR-0172). A host
-/// that enforces module boundaries in the database registers one (PostgreSQL: <c>UsePostgreSql(…).EnforceModuleBoundaries()</c>);
+/// that enforces module boundaries in the database registers one (PostgreSQL: <c>UsePostgreSql(…).UseModuleRoles()</c>);
 /// the session then brings its connection's role in line with it before each statement: with <c>SET LOCAL ROLE</c> inside
 /// a transaction, so the role ends with it, and with <c>SET ROLE</c> outside one, reset with <c>RESET ROLE</c> before the
 /// connection goes back to the pool. The one-shot sessions the framework's database handles open

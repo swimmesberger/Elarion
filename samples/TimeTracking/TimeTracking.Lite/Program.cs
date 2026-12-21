@@ -11,7 +11,7 @@ builder.Services.AddElarionMigrations();
 
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("TimeTracking"))
-    .EnforceModuleBoundaries()
+    .UseModuleRoles()
     .UseCurrentUser(user => user.UserIdClaimType = "sub")
     .UseAuthorization(grants => grants.GrantAll("admin")));
 

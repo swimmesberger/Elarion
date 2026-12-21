@@ -289,19 +289,19 @@ public sealed class SqlSessionRoleTests {
     }
 
     [Fact]
-    public void EnforceModuleBoundaries_OnSqlite_Throws() {
+    public void UseModuleRoles_OnSqlite_ThrowsAndNamesIt() {
         var elarion = Builder();
         elarion.UseSqlite("Data Source=:memory:");
 
-        var enforce = () => elarion.EnforceModuleBoundaries();
+        var useRoles = () => elarion.UseModuleRoles();
 
-        enforce.Should().Throw<InvalidOperationException>().WithMessage("*SQLite has no roles*");
+        useRoles.Should().Throw<InvalidOperationException>().WithMessage("UseModuleRoles *SQLite has no roles*");
     }
 
     [Fact]
-    public void EnforceModuleBoundaries_OnPostgreSql_TracksModuleCode_AndNamesTheRolesAfterTheLogin() {
+    public void UseModuleRoles_OnPostgreSql_TracksModuleCode_AndNamesTheRolesAfterTheLogin() {
         var elarion = Builder();
-        elarion.UsePostgreSql("Host=localhost;Database=shop;Username=shop_login").EnforceModuleBoundaries();
+        elarion.UsePostgreSql("Host=localhost;Database=shop;Username=shop_login").UseModuleRoles();
         var assembly = typeof(SqlSessionRoleTests).Assembly;
         // A module's generated registration adds its stream to the container; a host may add one to the options.
         elarion.Services.AddSingleton(new MigrationStream {
@@ -327,11 +327,11 @@ public sealed class SqlSessionRoleTests {
 
     [Fact]
     public void ARolePrefix_ReplacesTheLogin_AndAConnectionStringWithoutALoginNeedsOne() {
-        new PostgreSqlModuleBoundaryOptions().ResolvePrefix("Host=localhost;Username=shop_login").Should().Be("shop_login");
-        new PostgreSqlModuleBoundaryOptions { RolePrefix = "shop" }.ResolvePrefix("Host=localhost;Username=shop_login")
+        new PostgreSqlModuleRoleOptions().ResolvePrefix("Host=localhost;Username=shop_login").Should().Be("shop_login");
+        new PostgreSqlModuleRoleOptions { RolePrefix = "shop" }.ResolvePrefix("Host=localhost;Username=shop_login")
             .Should().Be("shop");
 
-        var noLogin = () => new PostgreSqlModuleBoundaryOptions().ResolvePrefix("Host=localhost");
+        var noLogin = () => new PostgreSqlModuleRoleOptions().ResolvePrefix("Host=localhost");
 
         noLogin.Should().Throw<InvalidOperationException>().WithMessage("*RolePrefix*");
     }

@@ -4,7 +4,7 @@ namespace Elarion.Abstractions.Modules;
 /// The module code that runs now (ADR-0172): the type of the handler, stream handler, node timer, event consumer,
 /// actor, connection handler or migration step whose module the
 /// statements of the scoped SQL session act for. A host that enforces module boundaries in the database (PostgreSQL:
-/// <c>UsePostgreSql(…).EnforceModuleBoundaries()</c>) gives every module with a schema a database role of its own, and
+/// <c>UsePostgreSql(…).UseModuleRoles()</c>) gives every module with a schema a database role of its own, and
 /// the session takes on the role of the module this type belongs to, by the membership rule of the module's migration
 /// stream; code in no module, or of a type that belongs to no such module, runs under the application's role.
 /// </summary>

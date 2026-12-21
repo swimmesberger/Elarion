@@ -145,6 +145,39 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
             .Should().Be(_prefix + "$app");
     }
 
+    // Spec 0089, FR-009: a table the login created in Billing's schema while the stream ran is Billing's role's once the
+    // stream completed, and the other roles hold on it what they hold on any table of the schema that is not on the read
+    // surface: nothing.
+    [Fact]
+    public async Task AnObjectTheLoginCreatedInAModulesSchema_IsTheModulesRoles_WhenItsStreamCompleted() {
+        await MigratedAsync();
+
+        (await ScalarAsync(_connectionString!,
+                "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'billing.login_notes'::regclass"))
+            .Should().Be(_prefix + "_billing");
+        (await ScalarAsync(_connectionString!,
+                $"SELECT has_table_privilege('{_prefix}_shipping', 'billing.login_notes', 'SELECT')"))
+            .Should().Be(false);
+    }
+
+    // Spec 0089, FR-007: a database migrated when the login did not inherit a module's role (the version before granted
+    // it INHERIT FALSE) keeps its roles, and the next migrate makes the login inherit every one of them.
+    [Fact]
+    public async Task Migrate_MakesTheLoginInheritARoleItDidNotInherit() {
+        var services = await MigratedAsync();
+        var connectionString = _connectionString!;
+        (await InheritedAsync(connectionString)).Should().BeEquivalentTo(
+            $"{_prefix}$app True", $"{_prefix}_billing True", $"{_prefix}_shipping True");
+        await ScalarAsync(connectionString,
+            $"GRANT \"{_prefix}_billing\" TO CURRENT_USER WITH INHERIT FALSE, SET TRUE");
+        (await InheritedAsync(connectionString)).Should().Contain($"{_prefix}_billing False");
+
+        await services.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        (await InheritedAsync(connectionString)).Should().BeEquivalentTo(
+            $"{_prefix}$app True", $"{_prefix}_billing True", $"{_prefix}_shipping True");
+    }
+
     [Fact]
     public async Task AStreamHandlerOfAModule_StartsAndReadsEveryStepAsItsRole() {
         var services = await MigratedAsync();
@@ -270,7 +303,7 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
             .Which.Message.Should().Contain($"login '{login}' is a login with BYPASSRLS");
     }
 
-    // EnforceModuleBoundaries gives a role only to a module with a schema; one without says so once, at provisioning.
+    // UseModuleRoles gives a role only to a module with a schema; one without says so once, at provisioning.
     [Fact]
     public async Task ModulesWithoutASchema_AreNamedAtProvisioning_AsLeftToTheApplicationRole() {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
@@ -329,7 +362,7 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
         services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Debug)
             .AddProvider(new CapturingLoggerProvider(entries, typeof(ModuleBoundaryLoginCheck).FullName!)));
         services.AddElarionPostgreSql(connectionString);
-        services.AddPostgreSqlModuleBoundaries(new PostgreSqlModuleBoundaryOptions { RolePrefix = _prefix });
+        services.AddPostgreSqlModuleRoles(new PostgreSqlModuleRoleOptions { RolePrefix = _prefix });
         var provider = services.BuildServiceProvider();
         _providers.Add(provider);
 
@@ -377,7 +410,7 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
         services.AddLogging();
         configure?.Invoke(services);
         services.AddElarionPostgreSql(connectionString);
-        services.AddPostgreSqlModuleBoundaries(new PostgreSqlModuleBoundaryOptions { RolePrefix = _prefix });
+        services.AddPostgreSqlModuleRoles(new PostgreSqlModuleRoleOptions { RolePrefix = _prefix });
         services.AddElarionMigrations(options => {
             options.ApplyOnStartup = false;
             options.AddStream(new MigrationStream {
@@ -398,6 +431,9 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
                 new ShippingStep("2", "CREATE TABLE shipping.parcels (id int PRIMARY KEY, invoice int NOT NULL)"),
                 // A step that writes through a session of its own, which takes on its stream's role.
                 new BillingSessionStep("3", "CREATE TABLE billing.notes (id int PRIMARY KEY)"),
+                // A step on a connection of its own, past the session: what it creates is the login's until the stream
+                // completes.
+                new BillingLoginStep("4", "CREATE TABLE billing.login_notes (id int PRIMARY KEY)"),
                 // The application's stream: a table of the application's schema, the application role's.
                 new ApplicationStep("1",
                     "CREATE TABLE app_notes (id int PRIMARY KEY); INSERT INTO app_notes (id) VALUES (1);"));
@@ -442,6 +478,22 @@ public sealed class PostgreSqlModuleBoundaryTests(PostgreSqlMigrationsFixture fi
         await connection.OpenAsync(Ct);
         await using var command = new NpgsqlCommand(sql, connection);
         return await command.ExecuteScalarAsync(Ct);
+    }
+
+    // Each role of this test's prefix the login is a member of, with whether the login inherits it, as text.
+    private async Task<List<string>> InheritedAsync(string connectionString) {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT r.rolname || ' ' || CASE WHEN a.inherit_option THEN 'True' ELSE 'False' END
+            FROM pg_auth_members a JOIN pg_roles r ON r.oid = a.roleid
+            WHERE a.member = (SELECT oid FROM pg_roles WHERE rolname = session_user) AND starts_with(r.rolname, $1)
+            """, connection) { Parameters = { new NpgsqlParameter<string> { TypedValue = _prefix } } };
+        var memberships = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        while (await reader.ReadAsync(Ct)) memberships.Add(reader.GetString(0));
+        return memberships;
     }
 
     // Every privilege on the relations of the module schemas, and every membership of the login, as text.

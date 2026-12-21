@@ -94,7 +94,7 @@ See [Cross-module communication › Required ports and extension points](/docs/c
 ### `[ReadSurface]`
 
 - **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** class (the `[AppModule]` class), assembly (the module's contract assembly)
-- **Triggers:** publishes relations of the module's schema, usually views, as its read surface: other modules may read and join them, and every other relation of the schema is private. A module that reads one depends on its owner (a read dependency, derived from its SQL); its stream runs after the owner's. A read of a private relation is `ELMOD020` (or `ELMOD025` in the host), a write of any relation of another module `ELMOD021`, an invalid entry `ELMOD023`. On a PostgreSQL host with `EnforceModuleBoundaries()` the database grants `SELECT` on exactly these relations. May be repeated.
+- **Triggers:** publishes relations of the module's schema, usually views, as its read surface: other modules may read and join them, and every other relation of the schema is private. A module that reads one depends on its owner (a read dependency, derived from its SQL); its stream runs after the owner's. A read of a private relation is `ELMOD020` (or `ELMOD025` in the host), a write of any relation of another module `ELMOD021`, an invalid entry `ELMOD023`. On a PostgreSQL host with `UseModuleRoles()` the database grants `SELECT` on exactly these relations. May be repeated.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |

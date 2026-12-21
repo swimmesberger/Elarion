@@ -3,10 +3,10 @@ using Npgsql;
 namespace Elarion.Sql.PostgreSql;
 
 /// <summary>
-/// How a PostgreSQL host enforces its module boundaries in the database (ADR-0172), set with
-/// <c>UsePostgreSql(…).EnforceModuleBoundaries(…)</c>.
+/// How a PostgreSQL host names the database roles of its modules (ADR-0172, ADR-0248), set with
+/// <c>UsePostgreSql(…).UseModuleRoles(…)</c>.
 /// </summary>
-public sealed class PostgreSqlModuleBoundaryOptions {
+public sealed class PostgreSqlModuleRoleOptions {
     /// <summary>
     /// What the names of the application's roles start with: <c>{prefix}_{schema}</c> for a module, <c>{prefix}$app</c>
     /// for the application. <see langword="null"/>, the default, takes the login of the connection string
@@ -22,8 +22,8 @@ public sealed class PostgreSqlModuleBoundaryOptions {
         var prefix = RolePrefix ?? new NpgsqlConnectionStringBuilder(connectionString).Username;
         return string.IsNullOrWhiteSpace(prefix)
             ? throw new InvalidOperationException(
-                "EnforceModuleBoundaries names its roles after the login of the connection string, which names none; " +
-                "set PostgreSqlModuleBoundaryOptions.RolePrefix.")
+                "UseModuleRoles names its roles after the login of the connection string, which names none; " +
+                "set PostgreSqlModuleRoleOptions.RolePrefix.")
             : prefix;
     }
 }
