@@ -693,7 +693,9 @@ private table fails with SQLSTATE `42501`.
 - **A host that runs as one module** (`RunAs`) starts every connection with that module's role, so the database
   refuses whatever lies outside the module, whatever built the statement's text and whatever the login may do. A
   module's own tests run on such a host: the [module template](#a-packaged-module-from-the-template)'s reference host
-  runs as its module. It needs `db migrate` first, which connects as the login and creates the role.
+  runs as its module. It needs `db migrate` first, which connects as the login and creates the role. Every composed
+  module's code runs under that one role there, so the code of another module the host composes is refused that
+  module's own private tables: such a host is for one module, with the modules whose read surfaces it reads.
 
 The boundary is there to stop accidental coupling between modules, not to sandbox code that goes around the framework
 on purpose: a `SECURITY DEFINER` routine in a module's migration script is reported (`ELMOD029`), and code that sends a

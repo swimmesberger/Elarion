@@ -619,8 +619,8 @@ schema to put it behind a boundary ([Module migration streams](#module-migration
 
 1. Checks that the login may create roles (`CREATEROLE`, or a superuser), and stops before any step when it may not.
 2. Creates the missing roles and grants the login membership in each: the login inherits every role and may take
-   each on (`INHERIT TRUE, SET TRUE`), also where an earlier version granted a module's role without `INHERIT`, so
-   run `db migrate` before a new version serves. The grant's options need PostgreSQL 16, Elarion's minimum
+   each on (`INHERIT TRUE, SET TRUE`); a membership that does not inherit is changed to one that does. The grant's
+   options need PostgreSQL 16, Elarion's minimum
    ([ADR-0177](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0177-postgresql-16-is-the-minimum.md)).
 3. Grants each module's role `USAGE` and `CREATE` on its schema and every other role `USAGE`, and hands the objects
    the login owns in a module's schema (created before the module had a role) to the module's role.
@@ -648,8 +648,7 @@ completes (step 5), so the other roles hold on it what they hold on any table of
 **While the host serves** it sends no role statement: no statement per transaction, none when a connection is taken
 from the pool, in a handler, a job, a consumer, a hosted service or a call through a module contract alike. Its
 connections run as the login, which inherits every module's role, so the request path costs what it costs without
-module roles and the database refuses nothing between the host's modules. Nothing in a module's code enters a role: a
-module contract resolves to its implementation, and a module's hosted service is the service itself.
+module roles and the database refuses nothing between the host's modules.
 
 ### A host that runs as a module
 
@@ -666,9 +665,11 @@ start-up option `-c role=…`, added after the `Options` the application set). P
 though the role had logged in, so a statement on another module's private relation fails with SQLSTATE `42501`
 whatever built its text and whatever the login may do, a superuser included; the pool's reset returns a connection to
 that role, so it holds in a transaction and outside one, after the connection went back to the pool. The module's own
-tables, the read surfaces it may read and the framework's stores in the application's schema stay open to it. It is
-for a module's own test host, the [reference host](/docs/concepts/modules#a-packaged-module-from-the-template) of a
-packaged module, or a process that serves one module.
+tables, the read surfaces it may read and the framework's stores in the application's schema stay open to it. Every
+module the host composes runs its code under that one role, so the code of another composed module is refused that
+module's own private tables: such a host is for one module, with the modules whose read surfaces it reads. It is for a
+module's own test host, the [reference host](/docs/concepts/modules#a-packaged-module-from-the-template) of a packaged
+module, or a process that serves one module.
 
 - **`db migrate` connects as the login**, on a connection of its own without the start-up role, because it creates
   the role a connection with the option cannot open without; `db drop-stream` does the same. So it migrates a database

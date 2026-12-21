@@ -100,8 +100,7 @@ public sealed class CompositionDocumentTests : IDisposable {
             Schedule = new JobSchedule { Every = "7d", CreateCommand = static () => new object() }
         });
         builder.Services.AddSingleton(new NodeTimerDescriptor {
-            Name = "Acme.TimeTracking.RateCache.RefreshAsync", DeclaringType = typeof(CompositionDocumentTests),
-            Interval = "5m", InvokeAsync = static (_, _) => ValueTask.CompletedTask
+            Name = "Acme.TimeTracking.RateCache.RefreshAsync", Interval = "5m", InvokeAsync = static (_, _) => ValueTask.CompletedTask
         });
         Compose(builder);
 

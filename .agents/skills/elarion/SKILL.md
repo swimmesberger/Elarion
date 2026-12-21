@@ -764,7 +764,8 @@ Before writing or reviewing Elarion code:
    (`dotnet nuget locals global-packages --list`, `~/.nuget/packages` by default).
 5. **Build early and trust the diagnostics.** `dotnet build` surfaces `EL*` diagnostics (ELHTTP*,
    ELRPC*, ELVAL*, ELAUTH*, ELMOD002, …) — the generators enforcing these conventions. Look the id
-   up in `reference/diagnostics` and fix the cause; never suppress.
+   up in `reference/diagnostics` and fix the cause; never suppress, except `ELMOD035` where the name the code
+   completes is the module's own (with a reason, as above).
 
 The ADR numbers in this skill say *why* something is the way it is; the records are in
 <https://github.com/swimmesberger/Elarion/tree/main/docs/decisions>.

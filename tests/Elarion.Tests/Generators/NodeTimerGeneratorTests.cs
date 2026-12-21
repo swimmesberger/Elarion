@@ -45,7 +45,6 @@ public sealed class NodeTimerGeneratorTests {
         registration.Should().Contain("public static global::Microsoft.Extensions.DependencyInjection.IServiceCollection AddCatalogNodeTimers(")
             .And.Contain("services.TryAddScoped<global::Sample.Catalog.PriceCache>();")
             .And.Contain("Name = \"Sample.Catalog.PriceCache.RefreshAsync\",")
-            .And.Contain("DeclaringType = typeof(global::Sample.Catalog.PriceCache),")
             .And.Contain("Interval = \"5m\",")
             .And.Contain("InitialDelay = \"${Catalog:Delay:-30s}\",")
             .And.Contain("Enabled = \"${Catalog:Refresh:-true}\",")

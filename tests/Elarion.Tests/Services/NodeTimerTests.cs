@@ -96,7 +96,7 @@ public sealed class NodeTimerTests {
         var timer = Timer("scoped", "1m", (services, _) => {
             runs.Write((services.GetRequiredService<ScopeProbe>().Id, ApplicationCall.IsActive));
             return ValueTask.CompletedTask;
-        }) with { DeclaringType = typeof(ScopeProbe) };
+        });
         await using var node = await StartAsync(clock, timer, static services => services.AddScoped<ScopeProbe>());
 
         var first = await runs.ReadAsync();
@@ -312,7 +312,7 @@ public sealed class NodeTimerTests {
     private static NodeTimerDescriptor Timer(string name, string interval,
         Func<IServiceProvider, CancellationToken, ValueTask> run) {
         return new NodeTimerDescriptor {
-            Name = "Test." + name, DeclaringType = typeof(NodeTimerTests), Interval = interval, InvokeAsync = run
+            Name = "Test." + name, Interval = interval, InvokeAsync = run
         };
     }
 

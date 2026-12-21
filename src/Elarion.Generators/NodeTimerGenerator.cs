@@ -292,7 +292,6 @@ public sealed class NodeTimerGenerator : IIncrementalGenerator {
             sb.AppendLine($"        services.AddSingleton(new {Descriptor}");
             sb.AppendLine("        {");
             sb.AppendLine($"            Name = {SourceLiterals.String(timer.Name)},");
-            sb.AppendLine($"            DeclaringType = typeof({timer.TypeFqn}),");
             sb.AppendLine($"            Interval = {SourceLiterals.String(timer.Interval)},");
             sb.AppendLine($"            InitialDelay = {SourceLiterals.String(timer.InitialDelay)},");
             sb.AppendLine($"            Enabled = {SourceLiterals.String(timer.Enabled)},");

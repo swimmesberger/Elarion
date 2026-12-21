@@ -15,9 +15,6 @@ public sealed record NodeTimerDescriptor {
     /// </summary>
     public required string Name { get; init; }
 
-    /// <summary>The type that declares the method; a run takes on its module's code (ADR-0181).</summary>
-    public required Type DeclaringType { get; init; }
-
     /// <summary>The time between the end of one run and the start of the next, or a placeholder.</summary>
     public required string Interval { get; init; }
 

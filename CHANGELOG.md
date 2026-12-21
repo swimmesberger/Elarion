@@ -1485,6 +1485,7 @@ minor releases may include breaking changes.
   | `ISqlSessionRoles` (`Elarion.Sql`) | nothing: a connection keeps the role it opened with |
   | `ModuleCodeDecorator<TRequest, TResponse>`, `StreamModuleCodeDecorator<TRequest, TItem>`, `ModuleCodeAsyncEnumerable<T>` (`Elarion`), the stages the generated pipelines added | nothing |
   | `ModuleHostedService` (`Elarion`) | the service itself |
+  | `NodeTimerDescriptor.DeclaringType` (`Elarion.Abstractions`), which a run entered the module's code by | delete it where a test builds a descriptor; the generated registration no longer sets it |
   | `ModuleContractServiceDescriptor` (`Elarion`) and the generated contract forwarder | a plain `ServiceDescriptor` of the contract and its implementation |
   | `ModuleCodeMetadata` (`Elarion.AspNetCore`) | nothing |
   | the log message `ModuleBoundaryLoginSkipsRoles` (`Elarion.Sql.PostgreSql`, event id 1) | nothing; `TenantRowsLoginSkipsPolicies` still warns under `EnforceTenantRows()` |
