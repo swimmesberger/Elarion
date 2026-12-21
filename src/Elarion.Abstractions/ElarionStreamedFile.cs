@@ -1,4 +1,3 @@
-
 namespace Elarion.Abstractions;
 
 /// <summary>How a client presents a file response: saved as a download, or shown in place.</summary>

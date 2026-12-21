@@ -83,7 +83,7 @@ public sealed class DunningObjectTests(BillingHost host) : IClassFixture<Billing
             .Should().Be(new GetClientDunning.Response(1, Escalated: false, NeedsAttention: false));
     }
 
-    // The overdue job, run as its worker runs it (an application call), in the test's scope and transaction.
+    // The overdue job, run as its worker runs it (the application's code, which resolves the handler), in the test's scope and transaction.
     private static Task<Result<Unit>> RunOverdueJobAsync(ElarionTestScope scope) {
         return TestData.RunJobAsync<OverdueReminderJob.Command, Unit>(
             scope.GetRequiredService<IHandlerSender>(), new OverdueReminderJob.Command(), Ct);

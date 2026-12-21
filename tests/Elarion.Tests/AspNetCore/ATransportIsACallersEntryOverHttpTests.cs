@@ -22,14 +22,14 @@ namespace Elarion.Tests.AspNetCore;
 /// Spec 0086 over HTTP, in an application the real generators compiled: a generated route serves an operation, a
 /// stream mapped by the host through <c>ElarionHttpResults</c> refuses a stream handler that is no operation (FR-014),
 /// and the HTTP transports a caller enters through check the request's user against the operation they reach also when
-/// they run inside an application call (FR-024): the generated route, the operation wire, <c>ElarionHttpResults</c>, the
-/// Web Push endpoints and the session endpoint.
+/// they are reached from the code of an admitted operation (FR-024): the generated route, the operation wire,
+/// <c>ElarionHttpResults</c>, the Web Push endpoints and the session endpoint.
 /// </summary>
 /// <remarks>
-/// "Inside an application call" is real: the operation <c>entry.relay</c> admits its caller, which makes its handler an
-/// application call, and its handler sends a request to the same in-memory server, which carries the handler's execution
-/// context into the request (<see cref="TestServerOptions.PreserveExecutionContext"/>), as an in-process call of an
-/// endpoint from the application's code would.
+/// "From the code of an admitted operation" is real: the operation <c>entry.relay</c> admits its caller, and its handler
+/// sends a request to the same in-memory server, which carries the handler's execution context into the request
+/// (<see cref="TestServerOptions.PreserveExecutionContext"/>), as an in-process call of an endpoint from the application's
+/// code would.
 /// </remarks>
 public sealed class ATransportIsACallersEntryOverHttpTests {
     private const string HeaderScheme = "Header";

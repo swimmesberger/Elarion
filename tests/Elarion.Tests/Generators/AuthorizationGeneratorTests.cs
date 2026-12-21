@@ -366,9 +366,8 @@ public sealed class AuthorizationGeneratorTests {
 
     [Fact]
     public void Spec0086_FR020_AnEventConsumer_IsNoOperation_AndTakesNoRequirement() {
-        // An event consumer acts on behalf of the application (ADR-0141): its delivery begins the application call
-        // (spec 0086, FR-019), so its own pipeline no longer marks one; reached by its type from outside a delivery,
-        // its guard refuses it.
+        // An event consumer acts on behalf of the application (ADR-0141): its delivery resolves its handler, which has no
+        // authorization stage, and it has no way in, so no caller reaches it (spec 0088, FR-035).
         const string source =
             """
             using System;

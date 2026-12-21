@@ -191,7 +191,7 @@ public sealed class ModuleBootstrapperTransportTests {
         generated.Should().Contain(
             "__result = global::Elarion.AspNetCore.ElarionHttpResults.ToUnexpectedProblem(__context, __exception, \"Sample.Billing.GetInvoice\");");
         // Spec 0088, FR-010: a route is a caller's entry wherever it is called from, so it resolves the operation's way
-        // in, and it reads no application call.
+        // in, and nothing else says who calls.
         generated.Should().NotContain("ApplicationCall");
         generated.Should().NotContain(".GetRequiredService<global::Elarion.Abstractions.IHandler<");
         System.Text.RegularExpressions.Regex.Count(generated,

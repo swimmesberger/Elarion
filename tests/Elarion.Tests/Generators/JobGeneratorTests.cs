@@ -324,7 +324,8 @@ public sealed class JobGeneratorTests {
 
         var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
         diagnostic.Id.Should().Be("ELJOB005");
-        diagnostic.GetMessage().Should().Contain(named).And.Contain("a job runs as an application call without a user");
+        diagnostic.GetMessage().Should().Contain(named)
+            .And.Contain("a job's run is the application's code, in a scope without a user");
         Generated(result).Should().NotContain("__JobDescriptor");
     }
 

@@ -70,8 +70,8 @@ public sealed partial class HandlerRegistrationGenerator {
     private static readonly DiagnosticDescriptor JobWithCallerDescriptor = new(
         "ELJOB005",
         "A job has no caller",
-        "Handler '{0}' declares [Job] and {1}, but a job runs as an application call without a user: {2}. Remove {1}, "
-        + "or give the job a handler of its own.",
+        "Handler '{0}' declares [Job] and {1}, but a job's run is the application's code, in a scope without a user: {2}. "
+        + "Remove {1}, or give the job a handler of its own.",
         "Elarion.Generators",
         DiagnosticSeverity.Error,
         true);
@@ -515,8 +515,8 @@ public sealed partial class HandlerRegistrationGenerator {
     }
 
     // The descriptor and the code it points at: the key, the merge, the JSON round trip through the canonical options'
-    // generated metadata (so it works under NativeAOT), and the dispatch through the handler's registered pipeline, as an
-    // application call.
+    // generated metadata (so it works under NativeAOT), and the dispatch through the handler's registered pipeline, which
+    // the worker resolves as the application does: the handler, never the way in (ADR-0246).
     private static void AppendJobMembers(StringBuilder sb, HandlerInfo handler) {
         if (handler.Job is not { } job)
             return;

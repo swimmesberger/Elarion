@@ -5,7 +5,7 @@ namespace Elarion.Generators;
 /// <summary>
 /// Whether a handler is an operation (spec 0086, FR-001), and the defaults an operation takes from its name (ADR-0141),
 /// decided in one place for every generator and analyzer that needs them: the handler registration (which attaches the
-/// authorization decorator or the guard of a handler that is no operation, and passes the implicit permission), the
+/// authorization decorator and passes the implicit permission), the
 /// stream registration, the client metadata of the schema, the error contracts, and the permission catalog and manifest.
 /// Keeping the rule here means the permission a pipeline enforces is the permission the catalog lists and the schema
 /// exports, and that a handler without <c>[Operation]</c> has none of them (ADR-0245).
