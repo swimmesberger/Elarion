@@ -320,7 +320,8 @@ public sealed class ModuleBoundaryAnalyzer : DiagnosticAnalyzer {
         return names.ToImmutable();
     }
 
-    private static List<ModuleScanner.Module> CollectModules(Compilation compilation, INamedTypeSymbol appModule,
+    /// <summary>The <c>[AppModule]</c> types this compilation declares, nested ones too, with their namespaces.</summary>
+    internal static List<ModuleScanner.Module> CollectModules(Compilation compilation, INamedTypeSymbol appModule,
         CancellationToken ct) {
         var modules = new List<ModuleScanner.Module>();
         Walk(compilation.Assembly.GlobalNamespace, appModule, modules, ct);

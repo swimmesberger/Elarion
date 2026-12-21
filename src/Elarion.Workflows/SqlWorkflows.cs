@@ -1,3 +1,6 @@
+// ELMOD035: the statements join the Jobs module's own jobs table, which JobTables picks at run time from its two sets.
+#pragma warning disable ELMOD035
+
 using System.Globalization;
 using System.Text;
 using System.Text.Json;

@@ -4,6 +4,7 @@ using AwesomeAssertions;
 using Elarion.Generators;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 using Xunit;
 
@@ -689,17 +690,25 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
         compilation.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty("the test source must compile");
 
+        var options = new RootNamespaceOptions("Acme",
+            properties: new Dictionary<string, string> { ["ProjectDir"] = "/proj/" });
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [new ModuleReadManifestGenerator().AsSourceGenerator()],
             additionalTexts: scripts,
             parseOptions: ParseOptions,
-            optionsProvider: new RootNamespaceOptions("Acme",
-                properties: new Dictionary<string, string> { ["ProjectDir"] = "/proj/" }));
+            optionsProvider: options);
         var result = driver.RunGenerators(compilation, TestContext.Current.CancellationToken).GetRunResult();
         var manifest = result.GeneratedTrees
             .SingleOrDefault(tree => tree.FilePath.EndsWith("ElarionModuleReads.g.cs", StringComparison.Ordinal))
             ?.GetText(TestContext.Current.CancellationToken).ToString();
-        return new LocalRun(result.Diagnostics, manifest);
+
+        // The code half of ELMOD035 is the analyzer's, so that a pragma suppresses it; a suppressed one is kept, marked.
+        var analyzed = compilation.WithAnalyzers(
+                [new IncompleteRelationNameAnalyzer()],
+                new CompilationWithAnalyzersOptions(
+                    new AnalyzerOptions([.. scripts], options), null, true, false, reportSuppressedDiagnostics: true))
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult();
+        return new LocalRun([.. result.Diagnostics, .. analyzed], manifest);
     }
 
     // The generators an Elarion assembly's own build runs.

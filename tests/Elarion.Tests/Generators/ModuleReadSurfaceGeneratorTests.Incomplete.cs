@@ -156,6 +156,40 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
             .Descriptor.DefaultSeverity.Should().Be(DiagnosticSeverity.Warning);
     }
 
+    [Fact]
+    public void APragmaAroundTheText_SuppressesTheWarning() {
+        var expression = "$\"SELECT * FROM billing.payments_{Schema}\"";
+        var suppressed = Analytics(expression).Replace(
+            "        public static readonly string Sql = ",
+            "#pragma warning disable ELMOD035 // the module's own table per period\n" +
+            "        public static readonly string Sql = ", StringComparison.Ordinal);
+
+        Unsuppressed(RunLocal(Analytics(expression), BillingSnapshot)).Should().ContainSingle(d => d.Id == "ELMOD035");
+        var run = RunLocal(suppressed, BillingSnapshot);
+        Incomplete(run).IsSuppressed.Should().BeTrue("the pragma stands around the text");
+        Unsuppressed(run).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void CodeOfAModulePart_IsWarnedAsTheModulesCode() {
+        var source = Usings + "[assembly: ModulePart(\"Analytics\")]\n" +
+                     """
+                     namespace Acme.Tools {
+                         internal static class Queries {
+                             private const string Schema = "billing";
+                             public static readonly string Sql = $"SELECT * FROM billing.{Schema}";
+                         }
+                     }
+                     """;
+
+        Incomplete(RunLocal(source, BillingSnapshot)).GetMessage(CultureInfo.InvariantCulture).Should()
+            .Contain("Module 'Analytics' completes the relation name 'billing.{…}'");
+    }
+
+    private static IEnumerable<Diagnostic> Unsuppressed(LocalRun run) {
+        return run.Diagnostics.Where(d => !d.IsSuppressed);
+    }
+
     private static int Line(string source, string marker) {
         return source[..source.IndexOf(marker, StringComparison.Ordinal)].Count(c => c == '\n');
     }

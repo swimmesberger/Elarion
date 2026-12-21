@@ -29,8 +29,9 @@ minor releases may include breaking changes.
   read of it against the module boundary; a host that runs as the module is refused it by the database. Reported once
   per text, at its first such name; not for a value where a value stands (`WHERE id = {id}`), not for the generated
   `Table` of a `[SqlRecord]`, and not in code of no module. It stays a warning under `TreatWarningsAsErrors`. Where the
-  name is the module's own (a partition, a table per period), suppress it for the project (`<NoWarn>ELMOD035</NoWarn>`):
-  the diagnostic comes from a generator, so `#pragma warning disable` does not reach it.
+  name is the module's own (a partition, a table per period), suppress it where it stands: in code with
+  `#pragma warning disable ELMOD035` and a reason; a migration script has no pragma, so its warning is switched off for
+  the project (`<NoWarn>$(NoWarn);ELMOD035</NoWarn>`).
 - **`IJobContext.Id`** (`Elarion.Abstractions`): the job's id without a null check, the same in every attempt; read
   outside a job it throws with a message that says so. `JobId` stays for a handler that also runs outside a job.
 - **A plain command as a workflow step** (`Elarion.Abstractions`, `Elarion.Generators`): `run.StepAsync(name, command)`
