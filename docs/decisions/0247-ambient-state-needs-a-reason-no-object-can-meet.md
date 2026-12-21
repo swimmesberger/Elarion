@@ -67,9 +67,13 @@ possibilities are explored first.
      discarded through static methods take the scope's instance.
    - The publish depth becomes a field of the scoped domain event bus; its consumers run in the scope that published.
    - The chain of durable object calls becomes a field of the scoped runtime. A call that comes back to its object in
-     the scope of the call is refused at once, as today. One that comes back through a scope of its own waits for the
-     object's lock and is refused when the lock timeout ends (5 seconds by default), as a call that comes back
-     through an actor already is.
+     the scope of the call is refused at once, as today. There the refusal guards the state: the inner call would
+     load the stored state without the outer call's changes, and the outer call would write over what the inner one
+     saved. A call that comes back through a scope of its own waits for the object and answers `concurrency.locked`
+     when the lock timeout ends (5 seconds by default), as a call that comes back through an actor already does.
+     Neither call can succeed in any design, so no use is lost. On the flow the chain fails the third condition: work
+     a method starts and does not wait for inherits the chain and keeps it for as long as it runs, so a loop started
+     inside a call is refused every later call to that object. A field ends with the call.
    - That a schedule's job runs in a tenant's store becomes a fact of the job's scope, and `ITenantLoop` becomes a
      scoped service that reads it there.
 
@@ -99,7 +103,9 @@ possibilities are explored first.
 - A fact a piece of code depends on is visible in its constructor or its signature again.
 - `ITenantLoop` is resolved from a scope. A singleton that took it creates a scope first, as a hosted service does
   for every scoped service.
-- A durable object that calls itself through a scope of its own is told after the lock timeout, not at once.
+- A durable object that calls itself through a scope of its own is told after the lock timeout, not at once, and by
+  the answer `concurrency.locked`, which a busy object gives too. The page of durable objects says so. Work a method
+  started is no longer refused when it calls the object later.
 - Two flows in one scope are not supported, and nothing detects them in general. The pages say so where a reader
   would send two handlers at once.
 - Suppressing the flow where the framework starts a timer or a task for itself (`Elarion.Jobs`, the PostgreSQL
@@ -122,7 +128,17 @@ possibilities are explored first.
   ADR-0172. A scope a hosted service creates by hand would have to name its module. Code that several modules share
   would need the session passed in. `ModuleCode` passes the three conditions, so it stays; this alternative is the
   one to take up if a forgotten entry, which shows as "permission denied", turns out to cost more than those three.
+  Two more facts belong to that decision. A session would keep its module wherever it is used, while on the flow a
+  lazy sequence, a delegate or any other deferred value runs as whoever calls it later, as the remarks of the
+  generated contract forwarder say. And the binding reaches only code the generator constructs: a service registered
+  by hand, an open generic and a factory would get the application's session and have to name their module, where
+  today they run as the module that calls them. It is the move of ADR-0246, who code is follows from what it
+  resolves. It is decided by building it for one sample that enforces module boundaries, counting what the
+  application had to change and measuring the request path, not by this record.
 - **A marker in the delivery's scope for the pump**, and **a flag on the registration for the connection registry**:
   point 5 says where each gives the wrong answer.
 - **Keep the durable object chain on the flow** for the call that comes back through a scope of its own. The lock
-  timeout already refuses it, and a call that comes back through an actor was never seen by the chain.
+  timeout already refuses it, and a call that comes back through an actor was never seen by the chain. Kept, the
+  chain would need a mark that ends with the call, as the connection registry has, so that work a method started
+  does not inherit it. That keeps a value on the flow for an earlier and clearer error about a call that cannot
+  succeed either way.

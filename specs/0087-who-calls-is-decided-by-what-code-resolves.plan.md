@@ -58,14 +58,14 @@ Each slice builds without warnings and passes the tests that need no database.
    FR-007, FR-008, FR-012, FR-013, FR-015 to FR-019.
 4. **`ELAUTH021`.** Covers FR-021, FR-022.
 5. **Fields.** The after-commit queue, the publish depth, the durable object chain, the tenant loop. Covers FR-024 to
-   FR-028.
+   FR-028 and FR-033.
 6. **The repository check**, the three comments and the requirement in spec 0001. Covers FR-030, FR-031.
 7. **Records.** The pages (Authorization, Custom transports, Handlers, Testing, Background work, Durable objects,
    Tenant stores, Persistence and transactions), the diagnostics reference, `CHANGELOG.md`, `GLOSSARY.md`, the
    `elarion` skill, the framework pattern rule (its two invariants of the application call become one: a transport
    resolves the way in), spec 0086 (FR-014 to FR-020, FR-024, FR-041, FR-042 and FR-044 point here; FR-043 stays and
    also holds for a handler registered by hand), and a note in ADR-0245 that points 6, 7 and 13 are amended. Covers
-   FR-029, FR-032.
+   FR-029, FR-032, FR-034.
 
 ## Choices, as revisable
 
@@ -103,7 +103,8 @@ Each slice builds without warnings and passes the tests that need no database.
 - New: the two registrations and their lifetimes in the generator tests; a refused call seen by tracing, the audit
   outcome observer and an Outer-slot decorator; the operation sender; the check at start for a route by name, a DAV
   source and a web push handler; the analyzer with one case per form of FR-021 and FR-022; the durable object that
-  reaches itself through another scope; the tool check in `tools/tests`.
+  reaches itself through another scope, and the work its method started that calls it later (FR-033); the tool check
+  in `tools/tests`.
 - The tests that need PostgreSQL (jobs, workflows, durable objects, the tenant loop) run in continuous integration.
 - Benchmarks: the handler pipeline benchmark before and after for a call of an operation and a send of a handler,
   and the web end-to-end benchmark, since the request path changes.

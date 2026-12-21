@@ -97,7 +97,10 @@ A developer uses after-commit work, domain events, a durable object and the loop
 - **Given** a durable object whose method calls the same object again in the scope of the call, **when** it runs,
   **then** the inner call is refused at once with the message that names both objects.
 - **Given** a durable object whose method reaches the same object again through a scope of its own, **when** it runs,
-  **then** the inner call is refused no later than the lock timeout.
+  **then** the inner call answers `concurrency.locked` no later than the lock timeout, as a call to a busy object
+  does.
+- **Given** work that a durable object's method started and does not wait for, **when** it calls the same object
+  through a scope of its own, **then** the call waits for the object and runs as any other caller's call does.
 - **Given** a schedule's job that runs in a tenant's store, **when** its handler starts the loop across tenants,
   **then** the loop refuses, as spec 0069, FR-023, says.
 
@@ -194,12 +197,17 @@ A contributor adds an `AsyncLocal` to a package.
 - **FR-025**: A publish of a domain event nested more than 32 deep in one scope MUST throw, as before this change.
 - **FR-026**: A durable object's call to the same object in the scope of the call MUST be refused at once, with the
   message it has before this change.
-- **FR-027**: A durable object's call to the same object through another scope MUST be refused no later than the
-  lock timeout.
+- **FR-027**: A durable object's call to the same object through another scope MUST answer `concurrency.locked` no
+  later than the lock timeout, as a call to a busy object does.
 - **FR-028**: `ITenantLoop` MUST be a scoped service, and MUST refuse inside a schedule's job that runs in a tenant's
   store, as spec 0069, FR-023, says.
 - **FR-029**: The published pages MUST say that a scope serves one flow at a time, and that code which sends two
   handlers at once gives each its own scope.
+- **FR-033**: A call to a durable object from work that a method of that object started and does not wait for, made
+  through a scope of its own, MUST be served as any other caller's call is: it waits for the object at most the lock
+  timeout, and it is not refused because that method was running when the work started.
+- **FR-034**: The published page of durable objects MUST say that a call which comes back to a running object through
+  another scope answers `concurrency.locked` after the lock timeout, as one that comes back through an actor does.
 
 ### The repository
 
@@ -212,8 +220,8 @@ A contributor adds an `AsyncLocal` to a package.
 
 - **FR-032**: The changelog entry MUST name every removed type and what to write instead, and MUST name the three
   behaviours that change without failing the build: a send through `IHandlerSender` outside an operation is the
-  application's, `ITenantLoop` is scoped, and a durable object that reaches itself through another scope is refused
-  after the lock timeout.
+  application's, `ITenantLoop` is scoped, and a durable object that reaches itself through another scope is answered
+  `concurrency.locked` after the lock timeout.
 
 ## Success criteria
 
