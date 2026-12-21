@@ -13,7 +13,7 @@ status: draft
   [ADR-0172](0172-module-boundaries-are-enforced-by-a-role-per-module.md) and
   [ADR-0181](0181-the-module-boundary-stops-accidental-coupling.md) (module code, which stays),
   [ADR-0123](0123-after-commit-work.md) (the after-commit queue),
-  [spec 0087](../../specs/0087-who-calls-is-decided-by-what-code-resolves.md) (what it must do)
+  [spec 0088](../../specs/0088-who-calls-is-decided-by-what-code-resolves.md) (what it must do)
 
 ## Context
 

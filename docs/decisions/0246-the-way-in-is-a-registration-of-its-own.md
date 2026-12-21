@@ -13,7 +13,7 @@ status: draft
   [ADR-0247](0247-ambient-state-needs-a-reason-no-object-can-meet.md) (the rule this decision is the first use of),
   [ADR-0146](0146-pipeline-stages-and-slots.md) (the order of the handler pipeline),
   [ADR-0034](0034-abstractions-holds-contracts-not-implementations.md) (what the contracts package may hold),
-  [spec 0087](../../specs/0087-who-calls-is-decided-by-what-code-resolves.md) (what it must do)
+  [spec 0088](../../specs/0088-who-calls-is-decided-by-what-code-resolves.md) (what it must do)
 - Amends: [ADR-0245](0245-a-handler-is-code-an-operation-is-the-way-in.md), points 6, 7 and 13: how the framework
   knows whether a caller or the application is calling. Who is checked, and for what, stays as ADR-0245 decided, with
   the one exception point 6 below names.

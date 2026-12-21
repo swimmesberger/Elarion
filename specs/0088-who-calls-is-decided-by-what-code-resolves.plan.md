@@ -1,13 +1,13 @@
 ---
 type: Plan
-title: "Plan 0087: who calls is decided by what code resolves"
-description: "How spec 0087 is built: the generated registration builds the pipeline a second time as the way in, the transports resolve it, the handler's pipeline loses the check of who may call and its guard, ApplicationCall is deleted, four values become fields of scoped services, and the repository check keeps the list of ambient values closed."
+title: "Plan 0088: who calls is decided by what code resolves"
+description: "How spec 0088 is built: the generated registration builds the pipeline a second time as the way in, the transports resolve it, the handler's pipeline loses the check of who may call and its guard, ApplicationCall is deleted, four values become fields of scoped services, and the repository check keeps the list of ambient values closed."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-20T21:40:00Z }
 status: draft
 ---
-# Plan 0087: who calls is decided by what code resolves
+# Plan 0088: who calls is decided by what code resolves
 
-Builds [spec 0087](0087-who-calls-is-decided-by-what-code-resolves.md). The decisions are
+Builds [spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md). The decisions are
 [ADR-0246](../docs/decisions/0246-the-way-in-is-a-registration-of-its-own.md) and
 [ADR-0247](../docs/decisions/0247-ambient-state-needs-a-reason-no-object-can-meet.md). The plan was written from the
 head of the stack that builds spec 0086, after its first fix pass (`fc6ecbe6`); type names are that stack's.
