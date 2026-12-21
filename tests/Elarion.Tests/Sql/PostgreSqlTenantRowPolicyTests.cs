@@ -105,6 +105,63 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
     }
 
     [Fact]
+    public async Task CopyIn_UnderTheForcedPolicy_WritesTheTenantsRows_AndRefusesARowOfAnother() {
+        var services = await MigratedAsync();
+        // The login the session connects with is held to the policy: the case PostgreSQL refuses COPY FROM for.
+        (await ScalarAsync(_appConnectionString!, "SELECT row_security_active('tenant_projects'::regclass)"))
+            .Should().Be(true);
+        var rows = Enumerable.Range(0, 3)
+            .Select(i => new TenantProject { Id = Guid.CreateVersion7(), Name = "copy" + i })
+            .ToArray();
+
+        await using (var scope = services.CreateAsyncScope()) {
+            scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(TenantA);
+            var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+            (await session.CopyInAsync(rows, Ct)).Should().Be(3);
+        }
+
+        (await CountAsync(services, TenantA)).Should().Be(3L);
+        (await CountAsync(services, TenantB)).Should().Be(0L);
+
+        await using (var scope = services.CreateAsyncScope()) {
+            scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(TenantA);
+            var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+            var foreign = new TenantProject {
+                Id = Guid.CreateVersion7(), Name = "foreign", TenantId = Guid.Parse(TenantB)
+            };
+            var copy = async () => await session.CopyInAsync([foreign], Ct);
+            await copy.Should().ThrowAsync<TenantScopeViolationException>();
+        }
+
+        (await CountAsync(services, null, system: true)).Should().Be(3L);
+    }
+
+    [Fact]
+    public async Task CopyIn_UnderTheForcedPolicy_JoinsTheSessionsTransaction_TwiceInOne_AndGoesWithItsRollback() {
+        var services = await MigratedAsync();
+        await using var scope = services.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using (scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(TenantA)) {
+            await using (var transaction = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+                // The staging table is dropped after each copy: a second copy in the transaction stages again.
+                (await session.CopyInAsync(Projects("first", 2), Ct)).Should().Be(2);
+                (await session.CopyInAsync(Projects("second", 3), Ct)).Should().Be(3);
+                await transaction.CommitAsync(Ct);
+            }
+
+            await using (await uow.BeginAsync(UnitOfWorkOptions.Default, Ct))
+                (await session.CopyInAsync(Projects("rolled back", 4), Ct)).Should().Be(4);
+        }
+
+        (await CountAsync(services, TenantA)).Should().Be(5L);
+
+        static TenantProject[] Projects(string name, int count) {
+            return [.. Enumerable.Range(0, count).Select(i => new TenantProject { Id = Guid.CreateVersion7(), Name = name + i })];
+        }
+    }
+
+    [Fact]
     public async Task TheTenantSetting_FollowsTheScope_AcrossTransactionsAndARollback() {
         var services = await MigratedAsync();
         await InsertAsync(services, TenantA, "a");

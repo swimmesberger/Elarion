@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-21
+
+* **Update**: [ADR-0174](decisions/0174-binary-copy-on-the-sql-session.md) gained an amendment: CopyInAsync stages the rows in a temporary table and moves them with one INSERT … SELECT where row-level security applies to the login, since PostgreSQL refuses COPY FROM there (the forced tenant policy of ADR-0190).
+
 ## 2026-12-20
 
 * **Creation**: [ADR-0242](decisions/0242-an-agent-skill-ships-in-the-elarion-package.md) (accepted): the `elarion` skill ships in the `Elarion` NuGet package, after Microsoft described the convention for skills in packages

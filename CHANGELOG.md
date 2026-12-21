@@ -1913,6 +1913,13 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **`CopyInAsync` writes to a table under a forced tenant policy** (`Elarion.Sql`, `Elarion.Sql.Generators`, ADR-0174).
+  PostgreSQL refuses `COPY … FROM` on a table whose row-level security applies to the login, so with
+  `EnforceTenantRows()` and a login without `SUPERUSER` or `BYPASSRLS` every copy of a `[SqlTenantScoped]` record failed
+  with `COPY FROM not supported with row-level security`. The copy now asks `row_security_active` first and, where the
+  policy applies, copies into a temporary table and moves the rows with one `INSERT … SELECT` that the policy checks, in
+  the session's transaction or one of its own. Other tables keep the direct copy. The login needs the `TEMPORARY`
+  privilege on the database, which PostgreSQL grants by default.
 - **The in-memory integration bus delivers on a host without EF Core** (`Elarion.Messaging.InMemory`, ADR-0223). Only
   the EF Core interceptors ever flushed its buffer. A unit of work that committed on the SQL session without an EF Core
   context, or on `UseInMemory()`, therefore dropped every event it published, with the warning "no transaction committed

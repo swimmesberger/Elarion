@@ -74,3 +74,45 @@ schema snapshot.
   `CopyInAsync` instead of the EF package.
 - The generated mapper of a record under the Npgsql provider grows by the COPY text, a writer and one method.
 - A command listener does not see a copy: COPY is not a `DbCommand`.
+
+## Amendment (2026-12-21): a table under row-level security gets a staged copy
+
+PostgreSQL refuses `COPY … FROM` on a table whose row-level security applies to the current role (`ERROR: COPY FROM
+not supported with row-level security`, SQLSTATE `0A000`; seen on 16, 17 and 18). That is every table of a
+`[SqlTenantScoped]` record under `EnforceTenantRows()` ([ADR-0190](0190-the-sql-tier-scopes-rows-per-tenant.md)): its
+policy is forced, and the application's login is no superuser and has no `BYPASSRLS`, which the login check asks for.
+So `CopyInAsync` failed on exactly the tables whose isolation the policy exists for. The tests did not see it: the
+tenant tests that copy ran as the container's superuser on tables without the policy.
+
+1. **The copy asks first.** Before it copies, `CopyInAsync` runs `SELECT row_security_active('table')`, the
+   database's own answer to whether a policy applies to this role on this table: false for a superuser, a `BYPASSRLS`
+   login, the owner of a table whose policy is not forced, and a table without row-level security. Those keep the
+   direct copy.
+2. **When it applies, the rows are staged.** `CREATE TEMPORARY TABLE elarion_copy_in ON COMMIT DROP AS SELECT
+   <columns> FROM table WITH NO DATA` (the copied columns with their types, no constraints), the same binary COPY into
+   `pg_temp.elarion_copy_in`, one `INSERT INTO table (<columns>) SELECT <columns> FROM pg_temp.elarion_copy_in`, which
+   the policy's `WITH CHECK` sees row by row and which applies the table's constraints and the defaults of the columns
+   left out, then `DROP TABLE`, so a second copy in the same transaction stages again. The temporary table needs a
+   transaction: the session's when a unit of work is open, else one the copy opens and commits. The tenant stamp
+   writes each row's tenant during the copy into the staging table as before, so a row of another tenant still throws
+   `TenantScopeViolationException` before anything reaches the table.
+3. **The seam.** `SqlCopyIn<T>` gains `Staging` (a `SqlCopyStaging` with the statement texts, built from the table and
+   the copied columns) and `CopyStagedAsync`; the generator emits both and a second COPY text, `CopyInStaged`.
+   `Elarion.Sql` runs the staging statements over `DbConnection`, so it stays Npgsql-free.
+
+The cost is one round trip on every copy on PostgreSQL, and under row-level security four more statements and the
+second write of the rows inside the database, against an order of magnitude over the per-row insert the copy already
+wins. The login needs the `TEMPORARY` privilege on the database, which `PUBLIC` holds unless it was revoked.
+
+### Rejected alternatives
+
+- **Falling back to `InsertManyAsync` when row-level security applies.** Simplest, and its statement over arrays is
+  checked by the policy, but it gives up the copy's speed and allocation on the tables where an application is most
+  likely to load tenant data in bulk.
+- **Staging every tenant-scoped record without asking.** Saves the round trip, but makes the superuser and owner paths
+  pay for staging they do not need, and misses a table whose row-level security is the application's own policy, not
+  ADR-0190's.
+- **Catching the refusal and retrying staged.** The rows are an `IEnumerable<T>` that may be enumerable once, and the
+  refusal aborts the session's transaction, so there is nothing to retry in.
+- **`CREATE TEMPORARY TABLE … (LIKE table)`.** Copies every column and its `NOT NULL` constraints, including the
+  `[SqlGenerated]` columns the copy leaves out, which then fail as null in the staging table.
