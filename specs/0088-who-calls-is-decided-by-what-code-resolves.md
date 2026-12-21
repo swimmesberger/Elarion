@@ -140,7 +140,8 @@ A contributor adds an `AsyncLocal` to a package.
   the call is made.
 - **FR-008**: `[RequireResource]` MUST be evaluated on a call through either registration, as spec 0086, FR-026 and
   FR-027, say, and through `IHandler` with `AuthorizationRequirements.InProcess` set.
-- **FR-009**: An `[AllowAnonymous]` operation MUST admit every caller through `IOperation`.
+- **FR-009**: An `[AllowAnonymous]` operation MUST admit every caller through `IOperation`, and so MUST the way in of
+  the session endpoint, which answers each caller its own snapshot, an anonymous caller included.
 
 ### What a transport resolves
 
@@ -243,7 +244,8 @@ A contributor adds an `AsyncLocal` to a package.
 - Module code: [spec 0089](0089-module-roles-without-a-role-switch.md) removed it with the role switch, so seven
   values were on the execution flow when this spec was started, and five of them go.
 - Two flows in one scope: they are not supported, and nothing is added to detect them.
-- A handler registered by hand: it has no way in and gets none.
+- A handler registered by hand: it has no way in and gets none. The framework's session handler is the one exception:
+  it gets the way in of FR-009.
 - The in-memory event pump and the connection registry, whose two values stay.
 
 ## Decisions

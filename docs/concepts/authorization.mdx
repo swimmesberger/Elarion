@@ -283,7 +283,9 @@ call the operation through `IOperation<TRequest, TResponse>`, which checks who m
 the [permission ceiling](#permission-ceiling) included, against the user of the call's scope, as for a request that
 arrived on the wire. A dispatch by name from a job or an event consumer, which have no user, is therefore refused;
 the application's own code sends the handler through `IHandlerSender` instead. Inside the dispatched operation, what
-it sends in process after it admitted its caller is the application's, as always.
+it sends in process after it admitted its caller is the application's, as always. The session endpoint's way in
+admits every caller, as an `[AllowAnonymous]` operation's does: it answers each caller its own
+[snapshot](/docs/concepts/client-capabilities).
 
 An agent's tool call is the case this is for: it is dispatched while the operation that runs the agent is being served,
 and it is checked against the permissions of the turn's user. A stream is checked at its start.

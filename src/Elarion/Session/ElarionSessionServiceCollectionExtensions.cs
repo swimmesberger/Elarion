@@ -38,8 +38,10 @@ public static class ElarionSessionServiceCollectionExtensions {
 
         services.TryAddSingleton(manifest);
         services.TryAddScoped<IHandler<SessionRequest, Result<SessionResponse>>, SessionHandler>();
-        // The way in the session's routes resolve (ADR-0246). The handler asks no permission, it answers the caller's
-        // own snapshot, so the way in is the handler itself.
+        // The way in the session's routes resolve (ADR-0246). It admits every caller, as the way in of an [AllowAnonymous]
+        // operation does (spec 0088, FR-009), so no stage stands before the handler: no global rule, no permission
+        // ceiling. The handler answers each caller its own snapshot, an anonymous caller and one a global rule would
+        // refuse included, and a frontend must be able to read it to learn what it may show.
         services.TryAddScoped<IOperation<SessionRequest, Result<SessionResponse>>>(static sp =>
             new Operation<SessionRequest, Result<SessionResponse>>(
                 sp.GetRequiredService<IHandler<SessionRequest, Result<SessionResponse>>>()));

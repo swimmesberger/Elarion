@@ -67,6 +67,11 @@ The composition does it for every host:
 - `app.MapElarion()` maps `GET /session`, a concrete, framework-authored endpoint (AOT/trim-safe; see ADR-0031),
   anonymous even when the host requires authorization on the group.
 
+The session admits every caller on every transport, as an `[AllowAnonymous]` operation does: no
+[global rule](/docs/concepts/authorization#global-rules--one-condition-across-every-handler) and no
+[permission ceiling](/docs/concepts/authorization#permission-ceiling) refuses it. It answers each caller its own
+snapshot, an anonymous caller its anonymous one, so a frontend can always learn what it may show.
+
 ```csharp
 builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 
