@@ -109,7 +109,9 @@ possibilities are explored first.
 - Two flows in one scope are not supported, and nothing detects them in general. The pages say so where a reader
   would send two handlers at once.
 - Suppressing the flow where the framework starts a timer or a task for itself (`Elarion.Jobs`, the PostgreSQL
-  hints) stays right: it is how a value on the flow is kept from being inherited.
+  hints, an actor's loop, the TCP writer's drainer) stays right: it is how a value on the flow is kept from being
+  inherited. An actor's loop used to start on the flow of the code that reached the actor first and kept that code's
+  values for the whole activation; spec 0086, FR-042, ended that, and the values that stay depend on it.
 - Reading `Activity.Current` is not covered: it is the runtime's own, and tracing is what it is for.
 
 ## Rejected alternatives
