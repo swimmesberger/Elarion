@@ -4,6 +4,8 @@ using Elarion.Abstractions.Scheduling;
 using Elarion.Hosting;
 using Elarion.Pipeline;
 using Elarion.Scheduling;
+using Elarion.Tests.Authorization;
+using Elarion.Tests.Operations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -104,6 +106,22 @@ public sealed class NodeTimerTests {
         var second = await runs.ReadAsync();
 
         second.Should().NotBe(first);
+    }
+
+    // Spec 0088, scenario "The application sends a handler and it runs": a run sends through the handler sender of its
+    // scope, calling nothing first, what ApplicationSends sends; the handler that is no operation runs, who may call the
+    // operations is not asked, and their resource rule is, against the run's scope, which has no user.
+    [Fact]
+    public async Task Spec0088_TheApplicationSendsAHandlerAndItRuns_FromANodeTimer() {
+        var clock = new Clock();
+        var answers = new Channel<string>();
+        var runs = new HandlerRuns();
+        var timer = Timer("sends", "1m", async (services, ct) => answers.Write(await ApplicationSends.SendAsync(services, ct)));
+        await using var node = await StartAsync(clock, timer,
+            services => ApplicationSends.AddModule(services, runs, new ApplicationSends.NotesOfEd()));
+
+        (await answers.ReadAsync()).Should().Be(ApplicationSends.WithoutAUser);
+        runs.Ran.Should().Equal(ApplicationSends.RanWithoutAUser);
     }
 
     [Fact]

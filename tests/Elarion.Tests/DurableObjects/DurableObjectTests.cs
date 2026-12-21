@@ -5,7 +5,9 @@ using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Pipeline;
 using Elarion.Sql;
+using Elarion.Tests.Authorization;
 using Elarion.Tests.Jobs;
+using Elarion.Tests.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
@@ -44,6 +46,26 @@ public sealed class DurableObjectTests(PostgreSqlJobStoreFixture fixture)
 
         most.Should().Be(1, "the calls of one object run one at a time, on any node");
         (await OnScopeAsync(host, scope => CounterOf(scope, key).CountAsync(Ct).AsTask())).Value.Should().Be(40);
+    }
+
+    // Spec 0088, scenario "The application sends a handler and it runs": a method of an object sends through the handler
+    // sender of the call's scope, calling nothing first, what ApplicationSends sends; the handler that is no operation
+    // runs, who may call the operations is not asked, and their resource rule is, against a scope without a user.
+    [Fact]
+    public async Task Spec0088_TheApplicationSendsAHandlerAndItRuns_FromADurableObject() {
+        var runs = new HandlerRuns();
+        var host = await ObjectHostAsync(configure: services =>
+            ApplicationSends.AddModule(services, runs, new ApplicationSends.NotesOfEd()));
+        string? sent = null;
+
+        var result = await OnScopeAsync(host, scope => CounterOf(scope, Tag()).RunAsync(async call => {
+            sent = await ApplicationSends.SendAsync(call.Services, call.Ct);
+            return Result.Success();
+        }, Ct).AsTask());
+
+        result.IsSuccess.Should().BeTrue(result.IsSuccess ? "" : result.Error!.Message);
+        sent.Should().Be(ApplicationSends.WithoutAUser);
+        runs.Ran.Should().Equal(ApplicationSends.RanWithoutAUser);
     }
 
     [Fact]

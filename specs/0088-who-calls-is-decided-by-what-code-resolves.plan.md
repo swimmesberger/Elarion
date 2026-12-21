@@ -94,9 +94,18 @@ Each slice builds without warnings and passes the tests that need no database.
 
 ## Tests
 
-- Kept as they are, as the proof: `TransportEntryTests`, `OperationApplicationCallTests`,
-  `InProcessAuthorizationTests`, `AfterCommitApplicationCallTests`, `ActorApplicationCallTests`,
-  `AgentToolCallerTests`, the generator tests of spec 0086, and the tests of its two fix passes.
+- Kept, as the proof: `TransportEntryTests`, `InProcessAuthorizationTests`, `AgentToolCallerTests`, the generator
+  tests of spec 0086 and the tests of its two fix passes; `OperationApplicationCallTests` and
+  `AfterCommitApplicationCallTests` stay as `HandlerSentByAnOperationTests` and `AfterCommitWorkTests`.
+- Deleted with the mark, since what they asserted was the mark itself: `ActorApplicationCallTests` and the tests of a
+  buffer's flush, a client-event observer, a connection observer, a session contributor, a migration and a streamed
+  file that saw it. The scenario "The application sends a handler and it runs" is proved instead by one test per context
+  it names, `Spec0088_TheApplicationSendsAHandlerAndItRuns_From…`: each sends, through `IHandlerSender` and calling
+  nothing first, a handler that is no operation, an operation with a permission nobody holds and an operation with a
+  resource rule, from the generated pipelines of `OperationEntryTestsModule` (`ApplicationSends`). The contexts without
+  a database are in `TheApplicationSendsAHandlerAndItRunsTests` and `NodeTimerTests`; a job, a schedule and a workflow in
+  `TheApplicationSendsAHandlerFromDurableWorkTests`, on SQLite and PostgreSQL; a durable object in `DurableObjectTests`,
+  on PostgreSQL.
 - Changed in what they assert: `ApplicationCallGuardDecoratorTests` and every test that expects the refusal "Missing:
   an operation" at run time. The handler now has no way in: the test asserts that `IOperation` cannot be resolved,
   that the host refuses to start, or that the operation sender throws.

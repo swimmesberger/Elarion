@@ -204,6 +204,22 @@ public sealed class ReadNote(HandlerRuns runs) : IHandler<ReadNote.Query, Result
 }
 
 /// <summary>
+/// An operation, <c>entry.readOwnNote</c>, with its operation permission and a resource rule: a caller needs the
+/// permission and must own the note, and the application that sends it is asked only the second (spec 0088, scenario
+/// "The application sends a handler and it runs").
+/// </summary>
+[Operation("entry.readOwnNote")]
+[RequireResource(typeof(EntryNote))]
+public sealed class ReadOwnNote(HandlerRuns runs) : IHandler<ReadOwnNote.Query, Result<string>> {
+    public sealed record Query(string Id) : IQuery;
+
+    public ValueTask<Result<string>> HandleAsync(Query request, CancellationToken ct) {
+        runs.Add(nameof(ReadOwnNote));
+        return ValueTask.FromResult(Result<string>.Success("own note " + request.Id));
+    }
+}
+
+/// <summary>
 /// An operation, <c>entry.readNotes</c>, that takes ids from its caller and sends <see cref="ReadNote"/> for each,
 /// answering what each answered.
 /// </summary>
@@ -251,6 +267,21 @@ public sealed class ReadTouchedNote(IHandlerSender sender, HandlerRuns runs) : I
     public async ValueTask<Result> HandleAsync(NoteTouched request, CancellationToken ct) {
         var read = await sender.SendAsync<ReadNote.Query, string>(new ReadNote.Query(request.Id), ct);
         runs.Add(nameof(ReadTouchedNote) + ": " + (read.IsSuccess ? read.Value : read.Error.Kind.ToString()));
+        return Result.Success();
+    }
+}
+
+/// <summary>A domain event on which <see cref="RelayOnTouched"/> runs the test's code.</summary>
+public sealed record RelayTouched : IDomainEvent;
+
+/// <summary>
+/// An event consumer of the handler form, which is no operation: its delivery runs the test's <see cref="RelayCall"/>
+/// with the services of the delivery's scope, as a consumer's own code would, and records what it answered.
+/// </summary>
+[ConsumeEvent]
+public sealed class RelayOnTouched(RelayCall call, IServiceProvider services, HandlerRuns runs) : IHandler<RelayTouched> {
+    public async ValueTask<Result> HandleAsync(RelayTouched request, CancellationToken ct) {
+        runs.Add(nameof(RelayOnTouched) + ": " + await call.RunAsync(services, ct));
         return Result.Success();
     }
 }
