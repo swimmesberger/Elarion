@@ -1,5 +1,5 @@
-// The queues (`jobs.queues.list`): waiting and running jobs, the oldest overdue job, the limits and the priority as the
-// answering node is configured, and the pause with its note; pause with a note and resume, each offered only to a caller
+// The queues (`jobs.queues.list`): waiting and running jobs, the oldest overdue job, the limits, the priority and the weight as
+// the answering node is configured, and the pause with its note; pause with a note and resume, each offered only to a caller
 // who may call it (FR-031). A refusal `jobs.application_wide` is said as what it is.
 import {useState} from "react"
 import {RefreshCw} from "lucide-react"
@@ -54,6 +54,7 @@ function Queues() {
       cell: (queue) => labels.t("jobs.queues.limits", {perNode: limit(queue.perNode), acrossNodes: limit(queue.acrossNodes)}),
     }),
     c.number("priority", {label: "jobs.queues.column.priority", align: "right", className: "tabular-nums"}),
+    c.number("weight", {label: "jobs.queues.column.weight", align: "right", className: "tabular-nums"}),
     c.custom("pause", {
       label: "jobs.queues.column.pause",
       cell: (queue) => queue.pausedAt === null || queue.pausedAt === undefined ? labels.t("jobs.none") : (

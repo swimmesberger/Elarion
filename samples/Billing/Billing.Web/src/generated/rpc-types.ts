@@ -401,6 +401,7 @@ export interface RpcMethods {
       perNode?: number | null | undefined
       acrossNodes?: number | null | undefined
       priority: number
+      weight: number
       pausedAt?: string | null | undefined
       pauseNote?: string | null | undefined
     })[]
@@ -423,6 +424,7 @@ export interface RpcMethods {
     perNode?: number | null | undefined
     acrossNodes?: number | null | undefined
     priority: number
+    weight: number
     pausedAt?: string | null | undefined
     pauseNote?: string | null | undefined
   }
@@ -445,6 +447,7 @@ export interface RpcMethods {
     perNode?: number | null | undefined
     acrossNodes?: number | null | undefined
     priority: number
+    weight: number
     pausedAt?: string | null | undefined
     pauseNote?: string | null | undefined
   }

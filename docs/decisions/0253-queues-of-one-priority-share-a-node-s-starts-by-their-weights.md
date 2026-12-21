@@ -45,12 +45,14 @@ store's ceiling, so the claim must not gain a statement. Elarion targets one to 
    It belongs to the queue, never to a job.
 2. **The queues of one priority share the starts by their weights, one free place at a time, by stride scheduling.**
    Each queue has a pass, and a start moves its pass on by `1 / weight`. Each free place of a claim goes to the queue of
-   the lowest pass among those of the current priority that may start a job. A tie goes to the larger weight, then to
-   the name. With 1, 3 and 8, any 12 starts in a row hold 1, 3 and 8 while all three have work. The places of one claim
+   the lowest pass among those of the current priority that may start a job. A tie goes to the queue that had work when
+   it was last asked, then to the larger weight, then to the name. With 1, 3 and 8, any 12 starts in a row hold 1, 3 and 8 while all three have work. The places of one claim
    are split the same way as places that come free one by one. In plain words, the next place goes to the queue that has
    started the fewest jobs for its weight.
 3. **A queue that cannot start a job when its turn comes banks nothing.** It has no due job, it is paused, or its limit
-   is reached. It is passed over, and its pass moves to one stride past the present. When its work comes back it gets
+   is reached. It is passed over, and its pass moves to one stride past the present, but not before the next turn of a
+   queue of its priority that had work: that one starts a job first, and then the passed-over queue is asked again. A
+   heavy queue without work is therefore not read before every start of a light one. When its work comes back it gets
    its share from then on, with no run of starts to catch up. A queue alone with work therefore gets every place. A
    queue with work falls at most a few starts behind its share, and the bound does not grow with time.
 4. **Shares count starts, not running time.** A tier whose jobs take ten times as long keeps its share of the starts but
@@ -65,7 +67,8 @@ store's ceiling, so the claim must not gain a statement. Elarion targets one to 
    restart forgets the passes, which costs at most one round of the weights. Under a store per tenant the shares hold
    inside each store, as a priority does.
 7. **The claim sends no statement for it.** A queue is read at its first turn in a claim, at most once, for as many
-   candidates as the places that remain. All starts are written in one update. A claim with one free place sends what it
+   candidates as the places that remain. It leaves out the keys that the claim has taken from other queues, which the
+   database cannot see yet. All starts are written in one update. A claim with one free place sends no more than it
    sends today. A claim that splits several places among several queues reads each of them, which the rotation would
    have read on later claims.
 8. **Equal weights replace the rotation.** Queues without a weight get one start each in turn, by start and not by poll.
@@ -98,8 +101,9 @@ different places in the claim.
 - A node holds a few numbers per store in memory. Nodes do not agree on anything, so the cluster's ratio is the sum of
   the nodes' ratios. It holds exactly only while every node has work of every tier.
 - A claim that splits several places among several queues reads more queues than the rotation did in that claim. A
-  claim with one free place, the usual case on a busy node, sends the same statements. While only one tier has work,
-  the claim reads fewer empty queues than the rotation, about 1.6 reads per claim against 2 with three queues.
+  claim with one free place, the usual case on a busy node, sends no more statements on average. While only one of the
+  tiers 1:3:8 has work, it reads 2.0, 1.8 and 1.4 queues per claim, against 2.0 with the rotation. While all have work it
+  reads one.
 - A weight is a share, not a precedence. A premium job may wait a start or two of the others. A job that must start at
   the next free place needs a higher priority.
 - Shares of starts follow the duration of the jobs. The page shows the 95 % example, and an operator who wants shares

@@ -229,9 +229,18 @@ minor releases may include breaking changes.
   job does not declare is refused before anything is stored, and by the build where it is a constant (`ELJOB013`).
   `Elarion:Jobs:Queues:{name}:Priority` orders the queues of a node: the highest is offered the free places first, a
   queue below gets what is left, and a `PerNode` limit on the higher queue keeps a share for the others. A queue below
-  can wait for as long as the one above has due work. A host that sets no priority behaves as before, and a claim
-  sends no further statement. `jobs.queues.list` answers each queue's priority. No migration. See
+  can wait for as long as the one above has due work. Without a priority the queues take turns (see the weights below),
+  and a claim sends no further statement. `jobs.queues.list` answers each queue's priority. No migration. See
   [A priority among queues](https://elarion.wimmesberger.dev/docs/capabilities/jobs#a-priority-among-queues).
+- **A weight among the queues of one priority** (`Elarion.Jobs`, ADR-0253, spec 0093).
+  `Elarion:Jobs:Queues:{name}:Weight`, or `JobQueueOptions.Weight` in code, is a whole number from 1 to 1000, 1 by
+  default. While several queues of one priority have due work, a node starts their jobs in proportion to their weights:
+  with 1, 3 and 8, of every 12 starts. A queue that is alone uses every place, none starves, and a queue without work
+  saves nothing up. A weight shares starts, not running time. Queues without a weight now take turns by start, no
+  longer by poll, so an empty queue's turns no longer all go to the queue after it, and the free places of one claim are
+  split among the queues. A claim writes all its starts in one statement and reads each queue at most once.
+  `jobs.queues.list` and the queues page answer each queue's weight. No migration. See
+  [A weight among the queues of one priority](https://elarion.wimmesberger.dev/docs/capabilities/jobs#a-weight-among-the-queues-of-one-priority).
 - **Long jobs report their progress and go on where they stopped** (`Elarion.Abstractions`, `Elarion.Jobs`,
   spec 0082). `IJobContext.ReportAsync(percent, text)` stores how far a running job is; every node answers it in
   `JobInfo.Progress`, and so do `jobs.get` and `jobs.list`. It writes at most once in two seconds however often it is

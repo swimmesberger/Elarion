@@ -206,10 +206,15 @@ public abstract class JobStoreTestBase(IJobStoreFixture fixture) : IAsyncDisposa
         var catalog = host.Services.GetRequiredService<Elarion.Jobs.JobCatalog>();
         string[] known = [.. catalog.All.SelectMany(static job => job.Aliases.Prepend(job.Name))];
         var json = host.Services.GetRequiredService<Elarion.Abstractions.Serialization.IElarionJsonSerialization>().Options;
-        return await store.ClaimAsync(known, [], catalog, [("default", 100)], 100, static _ => null,
+        return await store.ClaimAsync(known, [], catalog, [new Elarion.Jobs.QueueRoom("default", 100)], 100, static _ => null,
                 host.Services.GetRequiredService<TimeProvider>(), Random.Shared.NextDouble, json, TestTimings.Short,
                 schedules, Ct)
             .WaitAsync(TimeSpan.FromSeconds(20), Ct);
+    }
+
+    /// <summary>What names a test's database in a connection: its file on SQLite, its database on PostgreSQL.</summary>
+    protected static string DatabaseOf(System.Data.Common.DbConnection connection) {
+        return connection.DataSource + "/" + connection.Database;
     }
 
     protected static Task<int> LossesAsync(JobTestHost host, Guid jobId) {
