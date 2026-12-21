@@ -1285,6 +1285,29 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: the PostgreSQL blob store keeps content in rows of a fixed size, so a blob may be larger than 1 GiB and
+  the database server holds about one row per read or write** (`Elarion.Blobs.PostgreSql`, ADR-0254, spec 0095).
+  **Stop every node of the release before, then start this one.** The migration changes the tables, and the two releases
+  cannot share a database: an old node that is still up fails on every blob read, save and append with an error about
+  the missing column `data`. Content was one `bytea` value per blob. PostgreSQL refuses a value over 1 GiB, and the
+  server held about four times the blob to write it and twice to read it. A staged upload's every append rewrote all the
+  bytes before it: 64 MiB in 1 MiB chunks took 37 s and 3.1 GiB of WAL. Now `blob_contents` holds rows of at most
+  `PostgreSqlBlobStoreOptions.ContentRowSize` bytes (1 MiB by default, `AddElarionPostgreSqlBlobStore(options => …)`),
+  keyed by byte offset. A save streams any source without buffering, with or without a `ContentLength`; a non-seekable
+  source that does not match the length it declares still fails. A save or a completed upload that fails inside your unit
+  of work now takes back only itself, so the blob stored before stays, also when you catch the error and commit. A read
+  inside a unit of work no longer buffers the blob: it goes on after the commit and fails with an `IOException` if the
+  blob changes under it. A download closed early no longer reads the rest of the blob first. Staged uploads keep their
+  bytes as rows of the same table. An append inserts rows under the offset guard and commits each one, and completion
+  hands the rows to the blob without copying them. Measured with 1 MiB rows, the server process stayed at about 35 MiB
+  to save or read blobs up to 768 MiB. 256 MiB of staged appends wrote 274 MiB of WAL, their completion 122 KiB. The
+  migration (version 2 of `Elarion.Blobs`) keeps stored content where it is, as one row per blob, without copying it,
+  and renames `blob_contents.data` to `content`; it also runs on tables an EF Core model created and on tables a
+  publication publishes. An old blob is read in pieces too, unless PostgreSQL had stored it compressed; then it is read
+  whole until it is saved again. Version 2 of `Elarion.Blobs.StagedUploads` moves the bytes of uploads in progress into
+  rows and drops `staged_uploads.data`; that stream now runs after `Elarion.Blobs`. The interfaces are unchanged. SQL of
+  your own that reads `blob_contents` must read the rows of a blob in `byte_offset` order.
+  See [Content I/O](https://elarion.wimmesberger.dev/docs/capabilities/blob-storage#content-io).
 - **BREAKING: an app password has an owner that is a person or a service account** (`Elarion.AppPasswords`,
   `Elarion.AppPasswords.PostgreSql`, `Elarion.AppPasswords.AspNetCore`, ADR-0256, spec 0094). Calls of `IAppPasswords` with
   a user id and rows copied into `elarion_app_passwords` keep working. What changes: an implementation of

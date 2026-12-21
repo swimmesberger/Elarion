@@ -1,0 +1,319 @@
+using System.Buffers;
+using System.Data;
+using System.Security.Cryptography;
+using Elarion.Sql;
+using Npgsql;
+using NpgsqlTypes;
+
+namespace Elarion.Blobs.PostgreSql;
+
+/// <summary>
+/// The statements on the content rows of <c>blob_contents</c> (ADR-0254): a write that cuts a stream of unknown length
+/// into rows and hashes it on the way, the row queries the two read streams run, and the hash of a blob's rows.
+/// </summary>
+internal static class BlobContentRows {
+    /// <summary>The table, as the statements name it.</summary>
+    public const string Table = BlobContentRowSqlMapper.TableName;
+
+    /// <summary>
+    /// Where the rows of a save that replaces content start until it takes the old rows' place: far below zero, so the
+    /// new rows stand beside the old ones, which a source may still be reading, and no read finds them.
+    /// </summary>
+    public const long ReplacementOffset = long.MinValue / 2;
+
+    // A value PostgreSQL stored compressed: only content from before ADR-0254 can be. Neither function reads the value.
+    // Cutting such a value decompresses it from its start for every piece, so it is read whole instead.
+    private const string IsCompressed = "pg_column_size(r.content) < octet_length(r.content)";
+
+    /// <summary>The session's connection as an Npgsql one, opened when it is closed.</summary>
+    /// <exception cref="InvalidOperationException">The session runs on another provider.</exception>
+    public static async ValueTask<NpgsqlConnection> GetNpgsqlConnectionAsync(
+        this ISqlStatementSession session,
+        CancellationToken cancellationToken) {
+        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return connection as NpgsqlConnection
+               ?? throw new InvalidOperationException(
+                   $"The PostgreSQL blob store needs an Npgsql connection, but the SQL session runs on a " +
+                   $"{connection.GetType().Name}. Register the database with AddElarionPostgreSql.");
+    }
+
+    /// <summary>
+    /// Cuts <paramref name="content"/> into rows of at most <paramref name="rowSize"/> bytes and hands each to
+    /// <paramref name="writeRow"/> with the number of bytes before it. One row is in memory at a time, in a pooled
+    /// buffer; the source is never disposed.
+    /// </summary>
+    /// <param name="content">The source.</param>
+    /// <param name="rowSize">The largest row.</param>
+    /// <param name="limit">The number of bytes to stop at; a longer source is not read further.</param>
+    /// <param name="writeRow">Writes one row; the memory is valid until its task completes.</param>
+    /// <param name="cancellationToken">Token used to cancel the operation.</param>
+    /// <returns>The number of bytes handed out.</returns>
+    public static async Task<long> CutAsync(
+        Stream content,
+        int rowSize,
+        long limit,
+        Func<long, ReadOnlyMemory<byte>, Task> writeRow,
+        CancellationToken cancellationToken) {
+        var buffer = ArrayPool<byte>.Shared.Rent(rowSize);
+        try {
+            long written = 0;
+            while (written < limit) {
+                var wanted = (int)Math.Min(rowSize, limit - written);
+                var read = await content
+                    .ReadAtLeastAsync(buffer.AsMemory(0, wanted), wanted, false, cancellationToken)
+                    .ConfigureAwait(false);
+                if (read == 0) break;
+
+                await writeRow(written, buffer.AsMemory(0, read)).ConfigureAwait(false);
+                written += read;
+                if (read < wanted) break;
+            }
+
+            return written;
+        }
+        finally {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>
+    /// Writes <paramref name="content"/> as rows of <paramref name="blobId"/> from <paramref name="startOffset"/> on,
+    /// one <c>INSERT</c> per row, hashing the bytes as they pass, and returns how many were written.
+    /// </summary>
+    /// <param name="connection">The session's connection.</param>
+    /// <param name="transaction">The transaction the rows join.</param>
+    /// <param name="blobId">The blob the rows belong to.</param>
+    /// <param name="startOffset">The offset of the first row: 0, or <see cref="ReplacementOffset"/>.</param>
+    /// <param name="content">The source, read to its end.</param>
+    /// <param name="expectedLength">
+    /// The length the caller declared, or <see langword="null"/>. A source that is shorter or longer fails the write, so
+    /// a declared length stays truthful; reading stops one byte past it, so a longer source is not read to its end.
+    /// </param>
+    /// <param name="rowSize">The largest row.</param>
+    /// <param name="sha256">The hash the bytes are appended to.</param>
+    /// <param name="cancellationToken">Token used to cancel the operation.</param>
+    /// <returns>The number of bytes written.</returns>
+    /// <exception cref="InvalidOperationException">The source did not have <paramref name="expectedLength"/> bytes.</exception>
+    public static async Task<long> WriteAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction? transaction,
+        string blobId,
+        long startOffset,
+        Stream content,
+        long? expectedLength,
+        int rowSize,
+        IncrementalHash sha256,
+        CancellationToken cancellationToken) {
+        var command = connection.CreateCommand();
+        await using (command.ConfigureAwait(false)) {
+            command.Transaction = transaction;
+            command.CommandText = $"INSERT INTO {Table} (blob_id, byte_offset, content) VALUES ($1, $2, $3)";
+            var offset = new NpgsqlParameter<long>();
+            var data = new NpgsqlParameter<ReadOnlyMemory<byte>> { NpgsqlDbType = NpgsqlDbType.Bytea };
+            command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = blobId });
+            command.Parameters.Add(offset);
+            command.Parameters.Add(data);
+
+            var rows = 0;
+            var limit = expectedLength is long declared and < long.MaxValue ? declared + 1 : long.MaxValue;
+            var written = await CutAsync(
+                    content,
+                    rowSize,
+                    limit,
+                    async (position, row) => {
+                        if (position + row.Length > expectedLength) throw LengthMismatch(expectedLength.Value);
+
+                        sha256.AppendData(row.Span);
+                        offset.TypedValue = startOffset + position;
+                        data.TypedValue = row;
+                        // A blob of one row is one statement; from the second row on, the INSERT is prepared once and
+                        // only bound and executed per row.
+                        if (++rows == 2) await command.PrepareAsync(cancellationToken).ConfigureAwait(false);
+                        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    },
+                    cancellationToken)
+                .ConfigureAwait(false);
+
+            if (expectedLength is long expected && written != expected) throw LengthMismatch(expected);
+            return written;
+        }
+    }
+
+    private static InvalidOperationException LengthMismatch(long expected) {
+        return new InvalidOperationException(
+            $"The actual content length did not match the expected {expected} bytes (the declared " +
+            $"{nameof(BlobUploadRequest)}.{nameof(BlobUploadRequest.ContentLength)} hint).");
+    }
+
+    /// <summary>
+    /// Reads the rows of <paramref name="blobId"/> in one statement on <paramref name="connection"/> and returns their
+    /// total length and SHA-256, checking that each row starts where the one before it ended. The reader closes before
+    /// the call returns, so it may run on the session's connection.
+    /// </summary>
+    public static async Task<(long Length, string Sha256)> HashAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction? transaction,
+        string blobId,
+        CancellationToken cancellationToken) {
+        using var sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = ArrayPool<byte>.Shared.Rent(81920);
+        try {
+            var command = connection.CreateCommand();
+            await using (command.ConfigureAwait(false)) {
+                command.Transaction = transaction;
+                command.CommandText = $"SELECT byte_offset, content FROM {Table} WHERE blob_id = $1 ORDER BY byte_offset";
+                command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = blobId });
+                var reader = await command
+                    .ExecuteReaderAsync(CommandBehavior.SequentialAccess, cancellationToken)
+                    .ConfigureAwait(false);
+                await using (reader.ConfigureAwait(false)) {
+                    long length = 0;
+                    while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) {
+                        if (reader.GetInt64(0) != length)
+                            throw new InvalidOperationException(
+                                $"The content rows of blob {blobId} are not contiguous at byte {length}.");
+
+                        var row = await reader.GetStreamAsync(1, cancellationToken).ConfigureAwait(false);
+                        await using (row.ConfigureAwait(false)) {
+                            int read;
+                            while ((read = await row.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0) {
+                                sha256.AppendData(buffer, 0, read);
+                                length += read;
+                            }
+                        }
+                    }
+
+                    return (length, Convert.ToHexStringLower(sha256.GetHashAndReset()));
+                }
+            }
+        }
+        finally {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>
+    /// The statement of a streaming read on a connection of its own: the bytes from <paramref name="start"/> to
+    /// <paramref name="end"/> as pieces in offset order, from the piece that holds <paramref name="start"/> on. A row of
+    /// at most <paramref name="pieceSize"/> bytes is one piece; a longer one, content from before ADR-0254 or of a larger
+    /// row size, is cut by the server, which then reads only the piece it sends. It returns no row unless the blob still
+    /// has the size and hash of <paramref name="blob"/>, the metadata the download carries, so a blob saved again between
+    /// the metadata read and this statement is noticed instead of served under the old metadata.
+    /// </summary>
+    public static NpgsqlCommand CreateRangeCommand(
+        NpgsqlConnection connection,
+        StoredBlob blob,
+        int pieceSize,
+        long start,
+        long end) {
+        var command = connection.CreateCommand();
+        // The first row is the one that holds `start`: the greatest offset at or below it, found on the index.
+        var from = start == 0
+            ? ""
+            : $" AND c.byte_offset >= (SELECT max(byte_offset) FROM {Table} WHERE blob_id = $1 AND byte_offset <= $4)";
+        // The pieces are laid out and ordered on the row headers alone; the outer query cuts one value per row it sends.
+        command.CommandText =
+            $"""
+             SELECT p.byte_offset + p.piece, substring(p.content FROM p.piece + 1 FOR p.length)
+             FROM (
+                 SELECT r.byte_offset, r.content, r.length, piece
+                 FROM (
+                     SELECT r.byte_offset, r.content,
+                            CASE WHEN {IsCompressed} THEN octet_length(r.content) ELSE $6 END AS length
+                     FROM (
+                         SELECT c.byte_offset, c.content FROM {Table} AS c
+                         JOIN {StoredBlobSqlMapper.TableName} AS b ON b.id = c.blob_id
+                         WHERE c.blob_id = $1 AND b.size = $2 AND b.content_sha256 IS NOT DISTINCT FROM $3
+                           AND c.byte_offset < $5{from}
+                     ) AS r
+                 ) AS r
+                 CROSS JOIN LATERAL generate_series(0, octet_length(r.content) - 1, r.length) AS piece
+                 WHERE r.byte_offset + piece < $5 AND r.byte_offset + piece + r.length > $4
+                 ORDER BY r.byte_offset, piece
+             ) AS p
+             """;
+        AddGuard(command, blob);
+        command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = start });
+        command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = end });
+        command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = pieceSize });
+        return command;
+    }
+
+    /// <summary>
+    /// The statement a session read runs per piece: at most <paramref name="pieceSize"/> bytes of <paramref name="blob"/>
+    /// from byte <c>$4</c> to the end of the row that holds it, under the same metadata guard as
+    /// <see cref="CreateRangeCommand"/>.
+    /// </summary>
+    public static Func<NpgsqlConnection, NpgsqlTransaction?, long, NpgsqlCommand> BlobPieceAt(
+        StoredBlob blob,
+        int pieceSize) {
+        return (connection, transaction, position) => {
+            var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = PieceOf(
+                $"""
+                 SELECT c.byte_offset, c.content FROM {Table} AS c
+                 JOIN {StoredBlobSqlMapper.TableName} AS b ON b.id = c.blob_id
+                 WHERE c.blob_id = $1 AND b.size = $2 AND b.content_sha256 IS NOT DISTINCT FROM $3
+                   AND c.byte_offset <= $4
+                 ORDER BY c.byte_offset DESC LIMIT 1
+                 """,
+                "$4",
+                "$5");
+            AddGuard(command, blob);
+            command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = position });
+            command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = pieceSize });
+            return command;
+        };
+    }
+
+    /// <summary>
+    /// The statement a session read of a staged upload's rows runs per piece: at most <paramref name="pieceSize"/> bytes
+    /// from byte <c>$2</c> on.
+    /// </summary>
+    public static Func<NpgsqlConnection, NpgsqlTransaction?, long, NpgsqlCommand> UploadPieceAt(
+        string uploadId,
+        int pieceSize) {
+        return (connection, transaction, position) => {
+            var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = PieceOf(
+                $"""
+                 SELECT byte_offset, content FROM {Table}
+                 WHERE upload_id = $1 AND byte_offset <= $2
+                 ORDER BY byte_offset DESC LIMIT 1
+                 """,
+                "$2",
+                "$3");
+            command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = uploadId });
+            command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = position });
+            command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = pieceSize });
+            return command;
+        };
+    }
+
+    // The bytes of the one row `row` selects from `position` on: a piece, or the rest of a compressed value. No row when
+    // the row ends before the position.
+    private static string PieceOf(string row, string position, string pieceSize) {
+        return $"""
+                SELECT substring(r.content FROM ({position} - r.byte_offset)::int + 1
+                                 FOR CASE WHEN {IsCompressed} THEN octet_length(r.content) ELSE {pieceSize} END)
+                FROM ({row}) AS r
+                WHERE r.byte_offset + octet_length(r.content) > {position}
+                """;
+    }
+
+    private static void AddGuard(NpgsqlCommand command, StoredBlob blob) {
+        command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = blob.Id });
+        command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = blob.Size });
+        command.Parameters.Add(new NpgsqlParameter {
+            Value = (object?)blob.ContentSha256 ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Text
+        });
+    }
+
+    /// <summary>The failure of a read whose rows no longer match the metadata it started with.</summary>
+    public static IOException Changed(string owner, long position) {
+        return new IOException(
+            $"The content of {owner} changed or was deleted while it was read (at byte {position}); open it again.");
+    }
+}

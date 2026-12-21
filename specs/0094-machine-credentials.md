@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0094: Machine credentials"
 description: "Machine clients and command-line tools use app passwords: a service account owns them instead of a person, a rotation keeps the old secret valid for an overlap, an API token arrives as the HTTP Basic password or in a named header as well as over Bearer, the host shapes the 401 challenge, and an application defines scopes of its own."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-21T21:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0094: Machine credentials
 

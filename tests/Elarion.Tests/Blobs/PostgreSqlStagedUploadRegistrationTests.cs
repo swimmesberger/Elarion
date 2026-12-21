@@ -81,6 +81,12 @@ public sealed class PostgreSqlStagedUploadRegistrationTests {
                 ("Elarion.Blobs", "elarion_blobs_schema_history", (string?)null)
             ]);
         provider.GetServices<ICodeMigration>().Select(step => step.GetType()).Should()
-            .BeEquivalentTo([typeof(StagedUploadTableMigration), typeof(BlobTablesMigration)]);
+            .BeEquivalentTo([
+                typeof(StagedUploadTableMigration), typeof(StagedUploadContentRowsMigration),
+                typeof(BlobTablesMigration), typeof(BlobContentRowsMigration)
+            ]);
+        // The staged-upload steps change blob_contents, so the blob stream runs first.
+        provider.GetServices<MigrationStream>().Single(stream => stream.Name == "Elarion.Blobs.StagedUploads")
+            .DependsOn.Should().Equal("Elarion.Blobs");
     }
 }

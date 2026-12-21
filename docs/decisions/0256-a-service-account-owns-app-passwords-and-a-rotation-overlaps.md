@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0256: A service account owns app passwords, and a rotation overlaps"
 description: "An app password belongs to a person or to a service account, a principal Elarion stores with its roles and that can be disabled; rotating one keeps the old secret valid for an overlap while a revoke ends it at once; the API token scheme reads HTTP Basic and named headers only when the host asks, hands its 401 challenge to the host, and accepts an application's own scopes under a permission ceiling its check names."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-21T21:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0256: A service account owns app passwords, and a rotation overlaps
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-21
 - Amends: [ADR-0237](0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md) (decision 3: an API token
   may also arrive over HTTP Basic or in a named header)

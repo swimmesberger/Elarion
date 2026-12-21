@@ -32,6 +32,12 @@ using BenchmarkDotNet.Running;
 if (args is ["web-load", .. var loadArgs])
     return await Elarion.Benchmarks.Web.WebLoadRunner.RunAsync(loadArgs);
 
+// Large blobs through the PostgreSQL blob store (not BenchmarkDotNet): throughput and the database backend's peak memory
+// for a save and a read, a staged upload, a range read; needs a local server, see Blobs/BlobStoreLoadRunner.cs.
+//   dotnet run --project tests/Elarion.Benchmarks -c Release -- blob-store "<connection string>" --part memory
+if (args is ["blob-store", .. var blobArgs])
+    return await Elarion.Benchmarks.Blobs.BlobStoreLoadRunner.RunAsync(blobArgs);
+
 IConfig config = DefaultConfig.Instance;
 if (Environment.GetEnvironmentVariable("ELARION_BENCH_DOTTRACE") is "1" or "true")
     config = config.AddDiagnoser(new DotTraceDiagnoser());
