@@ -12,7 +12,8 @@ namespace Elarion.Benchmarks.Blobs;
 
 /// <summary>
 /// The PostgreSQL blob store's content rows (ADR-0254) under large blobs, through the store as an application uses it:
-/// save and read throughput, the peak memory of the database server process that serves one save or read, a staged
+/// save and read throughput, the peak memory of the database server process that serves one save or read (also of a
+/// blob a release before kept in one value), a staged
 /// upload's appends and completion, and a range read. Not BenchmarkDotNet: one pass over sizes too large to repeat.
 /// <para>
 /// It needs a PostgreSQL server on this machine, because the memory figures sample the resident set size of the
@@ -27,7 +28,7 @@ namespace Elarion.Benchmarks.Blobs;
 ///       --part memory --sizes 16,256,768
 ///   dotnet run --project tests/Elarion.Benchmarks -c Release -- blob-store "&lt;connection string&gt;" --part throughput \
 ///       --sizes 16,256,768 --counts 8,2,1 --row-size 1048576
-///   parts: memory, throughput, staged, range, all
+///   parts: memory, one-value, throughput, staged, range, all
 /// </code>
 /// </summary>
 public static class BlobStoreLoadRunner {
@@ -35,7 +36,7 @@ public static class BlobStoreLoadRunner {
 
     // How long an operation the memory part samples keeps its connection open after its last byte: a 16 MiB read is over
     // within one ps sample, and the backend exits with the connection.
-    private static readonly TimeSpan SampleHold = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan SampleHold = TimeSpan.FromMilliseconds(500);
 
     public static async Task<int> RunAsync(string[] args) {
         if (args.Length == 0 || args[0].StartsWith("--", StringComparison.Ordinal)) {
@@ -60,6 +61,7 @@ public static class BlobStoreLoadRunner {
         Console.WriteLine($"blob-store: rows of {rowSize / 1024} KiB, server {await ScalarAsync<string>(connectionString,
             "SELECT current_setting('server_version') || ', shared_buffers ' || current_setting('shared_buffers')")}");
         if (part is "memory" or "all") await MemoryAsync(connectionString, rowSize, sizes);
+        if (part is "one-value" or "all") await OneValueAsync(connectionString, rowSize);
         if (part is "throughput" or "all") await ThroughputAsync(connectionString, rowSize, sizes, counts);
         if (part is "staged" or "all") await StagedAsync(connectionString, rowSize);
         if (part is "range" or "all") await RangeAsync(connectionString, rowSize);
@@ -97,6 +99,52 @@ public static class BlobStoreLoadRunner {
             Console.WriteLine($"| {size} MiB | {save / MiB} MiB | {read / MiB} MiB | {transactional / MiB} MiB |");
             await CleanAsync(unpooled);
         }
+    }
+
+    // The reads of a blob a release before ADR-0254 stored: its whole content in one row.
+    private static async Task OneValueAsync(string connectionString, int rowSize) {
+        const long size = 256;
+        var unpooled = new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString;
+        await using var host = BuildHost(unpooled, rowSize);
+        BlobRef blobRef;
+        await using (var scope = host.CreateAsyncScope()) {
+            blobRef = await scope.ServiceProvider.GetRequiredService<IBlobStore>()
+                .SaveAsync(Request("one-value"), new GeneratedStream(size * MiB, 1), CancellationToken.None);
+        }
+
+        await using (var connection = new NpgsqlConnection(unpooled)) {
+            await connection.OpenAsync();
+            await using var command = new NpgsqlCommand(
+                """
+                WITH cut AS (DELETE FROM blob_contents WHERE blob_id = $1 RETURNING byte_offset, content)
+                INSERT INTO blob_contents (blob_id, byte_offset, content)
+                SELECT $1, 0, string_agg(content, ''::bytea ORDER BY byte_offset) FROM cut
+                """, connection) { CommandTimeout = 300 };
+            command.Parameters.Add(new NpgsqlParameter { Value = blobRef.Value });
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var streaming = new Stopwatch();
+        var read = await PeakAsync(unpooled, async () => {
+            await using var scope = host.CreateAsyncScope();
+            streaming.Start();
+            await ReadAsync(scope.ServiceProvider.GetRequiredService<IBlobStore>(), blobRef);
+            streaming.Stop();
+        });
+        var inTransaction = new Stopwatch();
+        var transactional = await PeakAsync(unpooled, async () => {
+            await using var scope = host.CreateAsyncScope();
+            await using var transaction = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+                .BeginAsync(UnitOfWorkOptions.Default, CancellationToken.None);
+            inTransaction.Start();
+            await ReadAsync(scope.ServiceProvider.GetRequiredService<IBlobStore>(), blobRef);
+            inTransaction.Stop();
+        });
+        Console.WriteLine();
+        Console.WriteLine($"A blob of {size} MiB kept in one value: peak backend memory and MB/s");
+        Console.WriteLine($"| Streaming read | {read / MiB} MiB | {Rate(size * MiB, streaming.Elapsed)} |");
+        Console.WriteLine($"| Read in a transaction | {transactional / MiB} MiB | {Rate(size * MiB, inTransaction.Elapsed)} |");
+        await CleanAsync(unpooled);
     }
 
     private static async Task ThroughputAsync(string connectionString, int rowSize, long[] sizes, int[] counts) {
@@ -260,7 +308,8 @@ public static class BlobStoreLoadRunner {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
         foreach (var sql in new[] { "DELETE FROM stored_blobs", "DELETE FROM staged_uploads", "VACUUM blob_contents", "CHECKPOINT" }) {
-            await using var command = new NpgsqlCommand(sql, connection);
+            // The checkpoint writes what the part before left; on a busy disk that outlasts the default 30 s.
+            await using var command = new NpgsqlCommand(sql, connection) { CommandTimeout = 300 };
             await command.ExecuteNonQueryAsync();
         }
     }
