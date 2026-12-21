@@ -1943,6 +1943,13 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **An EF Core context runs in the tenant in scope under `EnforceTenantRows()`** (`Elarion.EntityFrameworkCore.UnitOfWork`,
+  ADR-0190). The context asked the session to prepare the connection before its commands only on a host that also
+  enforced module boundaries. Without them, a query outside a transaction on a connection the context opened itself ran
+  with no `elarion.tenant` and saw no row; one on a connection the session had opened ran in the tenant of the session's
+  last statement, so after the scope changed it saw the previous tenant's rows; and inside a unit of work it ran in the
+  tenant the transaction began with. The context now sets the tenant before each command whenever the host enforces
+  tenant rows, and empties it before it closes a connection it opened.
 - **The schema keeps the type discriminator of a polymorphic case required** (`Elarion.Schema`, spec 0087). The export
   rebuilt each case's `required` list from the case's own members and so dropped the discriminator the serializer
   always writes and needs; a client could not tell the cases apart by it. A schema without a polymorphic record is
