@@ -131,8 +131,17 @@ goes first if both are approved.
   that resolves a session of its own still runs under the host's role.
 - **A seed is application code.** One that the host's own services run (a test's `SeedAsync`) runs under the module's
   role on a host that runs as a module, and a seed of another module is refused there; `db seed` runs it as the login.
-- **The connections that only listen stay the login's.** `Elarion.Settings.PostgreSql` and
-  `Elarion.ClientEvents.PostgreSql` build a data source of their own for `LISTEN`.
+- **A data source the framework builds over the application's database carries the role; the connections that make
+  or drop roles and databases do not.** The host's data source and each tenant store's carry it, and with them every
+  listener on them: client events by default, and the hints. The migration's connection, the maintenance connection of a
+  store per tenant, and the data source `AddElarionPostgreSqlSettingsChanges(connectionString)` and
+  `AddElarionPostgreSqlClientEvents(connectionString)` build over a connection string handed to them stay the login's:
+  the last only listen and probe, read no table, and their packages do not reference `Elarion.Sql.PostgreSql`, so a
+  role would hold nothing back and cost a reference. Rejected: the role on those two (a dependency for no refusal).
+  Every hosted service that opens a connection at start was read: the listeners, the job worker, the outbox delivery,
+  node timers and the settings refresher log a failed open and try again; the tenant-rows login check, the
+  re-protection of secret settings and the Web Push key warm-up log it and give up what they do once; none stops the
+  host on a database whose roles `db migrate` has not created yet.
 - **`ELMOD035` is reported once per text**, at the first name the text completes, not once per hole.
 - **`ELMOD028` is deleted, not narrowed** to connections built from a connection string: such code goes around the
   unit of work and the tenant setting as well, and no module rule is the place to say so.
@@ -179,8 +188,9 @@ Slice 1 ran the statements with `psql` on PostgreSQL 18.7. Open after it:
   set once per physical connection; the session already clears the tenant setting itself.
 - **A connection whose start-up role does not exist fails to open** with "role does not exist"; its SQLSTATE was not
   read. The fixture starts the host before it migrates, so on a new cluster the host's background work meets that
-  failure until the migration has run. It meets "relation does not exist" there today; whether every worker treats a
-  failed open the same way is to be read worker by worker in slice 6.
+  failure until the migration has run. It meets "relation does not exist" there today. Read worker by worker since:
+  each logs a failed open and tries again or gives up a one-time check, none stops the host (see the choice on data
+  sources above); that the driver's error is the one they meet was not run.
 - **`SET ROLE NONE` takes a connection with a start-up role back to the login**, and `RESET ROLE` does not. Code on a
   host that runs as a module can therefore leave the role on purpose; the migration connection of such a host
   carries no start-up role, so its `RESET ROLE` is the login.

@@ -684,8 +684,17 @@ packaged module, or a process that serves one module.
   migration connection is the login's, but a code step, required data or a seed that resolves a session of its own
   runs under the host's module role there, whichever stream it belongs to: one of another module that writes its own
   schema through such a session is refused. On those paths use `context.ExecuteSqlAsync` or `context.Connection`.
-- **The connections that only listen** (`Elarion.Settings.PostgreSql`, `Elarion.ClientEvents.PostgreSql`) build data
-  sources of their own and stay the login's.
+- **Every connection of the host's data source carries the role**, the listening ones too: client events across the
+  nodes (`Elarion.ClientEvents.PostgreSql`, which listens on the host's data source by default) and the hints that wake
+  the job worker on other nodes. On a database that has no roles yet such a connection cannot open; every service that
+  opens one at start logs the failure and tries again (the listeners, the job worker, the outbox delivery, node timers,
+  the settings refresher) or gives up a check it makes once (the login check under `EnforceTenantRows()`, the
+  re-protection of secret settings, the Web Push key warm-up), and none stops the host.
+- **Some connections stay the login's, on purpose.** The migration's and `db drop-stream`'s, which create and drop the
+  roles; the maintenance connection a store per tenant creates and drops tenant databases on; and the data source that
+  `AddElarionPostgreSqlSettingsChanges(connectionString)` or `AddElarionPostgreSqlClientEvents(connectionString)` builds
+  over the connection string handed to it: it only listens and probes (`LISTEN`, `SELECT 1`), so a role would hold
+  nothing back. Hand those methods the host's `NpgsqlDataSource` to listen as the module.
 - **A test fixture** over such a host migrates and resets as on any host: `ElarionTestFixture` and
   `TenantStoreTestFixture` empty the tables over the test database's own connection string, as the login
   ([Testing](/docs/capabilities/testing)). A test that arranges another module's data uses a second host or a
