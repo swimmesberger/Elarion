@@ -46,6 +46,40 @@ await db.Orders.ExecuteInsertAsync(ReadRowsAsync(file, ct), ct);
 An insert never handles a conflict: a row that violates a constraint fails the call, and none of its rows is stored.
 To insert what is new and update or keep what is stored, use the upsert.
 
+### A long stream: one call or chunks
+
+A stream is one `COPY` for its whole length (a staged one for an upsert), and the call ends when the stream does.
+Rows go to the server as Npgsql's 8 KiB write buffer fills, so memory stays flat, and a slow source slows the copy
+down rather than piling rows up: an upload's reader waits on Kestrel's buffer, the copy on the reader, the server on
+the copy. For as long as the stream runs, the call holds:
+
+- a pooled connection;
+- a snapshot, which keeps vacuum from removing dead rows anywhere in the database;
+- a `ROW EXCLUSIVE` lock on the table;
+- all of its rows, all or nothing: a failure at row 900,000 stores none of them, and nothing retries the call.
+
+For an upload the endpoint bounds to seconds or a few minutes, that is the right default. For a large, slow or
+unbounded source, or where a failure should keep what was already stored, write it in chunks, each in a transaction
+of its own:
+
+| Rows per chunk | Overhead at 1 ms fixed cost per call (local) | At 4 ms (four round trips across a network) |
+| --- | --- | --- |
+| 1,000 | +83 % | +330 % |
+| 10,000 | +8 % | +33 % |
+| 50,000 | +1.7 % | +7 % |
+
+Chunks of 10,000 to 50,000 rows, or one to five seconds, whichever comes first, cost little. Collect a chunk in a
+list and await its write before reading on, so the backpressure stays. A chunk that is resent after a failure needs
+a replay guard: a key the source gives (an import id and a line number) and an upsert with `DoNothing()` on it. Or
+copy the chunks into a staging table of the import and publish them with one `INSERT … SELECT` at the end, all or
+nothing, in a short transaction. Chunks inside one transaction buy nothing over one call; an Elarion handler's unit
+of work is one transaction, so write a restartable import outside it.
+
+`WriteBehindBuffer<T>` is not the tool for an upload: it is loss-tolerant by contract, and drops the oldest rows past
+its capacity and a batch whose write failed.
+
+The numbers and the experiments behind them are in the [research note](https://github.com/swimmesberger/Elarion/blob/main/docs/research/2026-12-21-streaming-rows-to-and-from-postgresql.md).
+
 ### A stream from a query on the same connection
 
 A stream that reads from the database cannot feed a bulk verb on the same connection. The query's reader keeps the
@@ -65,8 +99,15 @@ context does not help there. To move rows from one table to another:
 - **Page by keyset** when each row must pass through .NET: read a page of a few thousand rows into a list, write it
   with a bulk verb, read the next page. Each page is a short statement on the one connection, in the one
   transaction.
+- **Read through a cursor** (`DECLARE … CURSOR` and `FETCH 10000` in the transaction, by raw SQL) when the read must
+  see one snapshot: between two fetches the connection is free for the bulk verb. The snapshot is held until the
+  transaction ends.
 - **Read through a context of its own**, on a connection of its own, only outside the unit of work: the read and the
   write are then two transactions, not one.
+
+A query on a context with a retrying execution strategy (`EnableRetryOnFailure`) does not stream at all: EF Core reads
+its whole result into memory before the first row, and so does a split query on PostgreSQL. The bulk verbs never run
+through the execution strategy, so a stream they write is neither buffered nor retried.
 
 ## Upsert
 
@@ -195,8 +236,11 @@ await db.Customers.ExecuteUpsertReadBackAsync(customers, u => u.Match(c => c.Ema
   one is open, so a rollback takes its rows with it; inside an Elarion handler the unit of work provides that
   transaction. A call that needs more than one statement, and every read-back, runs in a transaction of its own when
   the context has none.
-- **The context's command timeout** bounds every statement. A long import raises it on the context
-  (`db.Database.SetCommandTimeout(…)`), as for `ExecuteUpdate`; the verbs have no timeout of their own.
+- **The context's command timeout** bounds every statement the call sends. For a `COPY` it bounds each write and
+  the final answer, not the copy as a whole, so a slow stream does not time out; the server's `statement_timeout`,
+  when the role has one, counts the whole copy. On the staged path it also bounds the final `INSERT … SELECT`, which
+  can reach the default 30 seconds for an upsert of a few million rows: raise it on the context
+  (`db.Database.SetCommandTimeout(…)`), as for `ExecuteUpdate`. The verbs have no timeout of their own.
 - **Every statement but a binary `COPY` is a command of the context**, so the application's command interceptors
   (`IDbCommandInterceptor`) run before it and EF Core's command logging shows it. A `COPY` into the table is
   preceded by one such command, the check whether the table's row-level security applies, so session state an
