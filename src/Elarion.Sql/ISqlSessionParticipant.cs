@@ -93,10 +93,11 @@ public interface ISqlSessionEnlistment {
     ValueTask FlushAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Brings the database role of <see cref="Connection"/> in line with the code that runs now (ADR-0172), as the
-    /// session does before each of its own statements: a library that runs a statement on the connection itself (an EF
-    /// Core context, through its command interceptor) calls it first, with the connection open. Changes nothing unless
-    /// the host enforces module boundaries (<see cref="ISqlSessionRoles"/>).
+    /// Brings the settings of <see cref="Connection"/> in line with the scope, as the session does before each of its own
+    /// statements: it sets <c>elarion.tenant</c> to the scope's tenant (ADR-0190) when the value differs from the one it
+    /// set last. A library that runs a statement on the connection itself (an EF Core context, through its command
+    /// interceptor) calls it first, with the connection open. Changes nothing unless the host enforces tenant rows
+    /// (<see cref="SqlTenantRowsSetting"/>).
     /// </summary>
     ValueTask PrepareStatementAsync(CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
 
@@ -106,8 +107,8 @@ public interface ISqlSessionEnlistment {
 
     /// <summary>
     /// The library is about to close <see cref="Connection"/>, which it opened itself outside a transaction: the session
-    /// resets a role it set on it (ADR-0172), so the connection goes back to the pool clean. Changes nothing unless the
-    /// host enforces module boundaries.
+    /// clears the tenant setting it made on it (ADR-0190), so the connection goes back to the pool clean. Changes nothing
+    /// unless the host enforces tenant rows.
     /// </summary>
     void ReleaseConnection() {
     }

@@ -19,16 +19,16 @@ public sealed class SessionInterceptorRegistrationTests {
     public async Task TheInterceptors_AreAttachedByTheTenantSetting() {
         var interceptors = await InterceptorsAsync(static services => services.AddSingleton(SqlTenantRowsSetting.Instance));
 
-        interceptors.Should().ContainSingle(static interceptor => interceptor is SessionRoleCommandInterceptor);
-        interceptors.Should().ContainSingle(static interceptor => interceptor is SessionRoleConnectionInterceptor);
+        interceptors.Should().ContainSingle(static interceptor => interceptor is SessionStatementCommandInterceptor);
+        interceptors.Should().ContainSingle(static interceptor => interceptor is SessionStatementConnectionInterceptor);
     }
 
     [Fact]
-    public async Task TheInterceptors_AreNotAttached_WithoutTenantRowsOrModuleRoles() {
+    public async Task TheInterceptors_AreNotAttached_WithoutTenantRows() {
         var interceptors = await InterceptorsAsync(static _ => { });
 
         interceptors.Should().NotContain(static interceptor =>
-            interceptor is SessionRoleCommandInterceptor || interceptor is SessionRoleConnectionInterceptor);
+            interceptor is SessionStatementCommandInterceptor || interceptor is SessionStatementConnectionInterceptor);
     }
 
     private static async Task<List<object>> InterceptorsAsync(Action<IServiceCollection> configure) {

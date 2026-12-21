@@ -4,7 +4,6 @@ using AwesomeAssertions;
 using Elarion.Abstractions.Modules;
 using Elarion.Hosting;
 using Elarion.Migrations;
-using Elarion.Sql;
 using Elarion.Testing.PostgreSql;
 using Elarion.Testing.Sql;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -21,7 +20,7 @@ namespace TimeTracking.Tests;
 /// The Statistics module composes other modules' data through their read surfaces (ADR-0171): it reads TimeTracking's
 /// <c>time_tracking.booked_hours</c> as a required source and joins Payroll's <c>payroll.hourly_rates</c> as an optional
 /// one, in SQL, without referencing either module's implementation. The build derives both dependencies, and the host's
-/// database enforces the boundaries with a role per module (ADR-0172). The tests that need the database run against real
+/// database gives each module a role (ADR-0172). The tests that need the database run against real
 /// PostgreSQL through the test fixture (they skip without a container runtime).
 /// </summary>
 public sealed class StatisticsTests(TimeTrackingHost host) : IClassFixture<TimeTrackingHost> {
@@ -126,21 +125,6 @@ public sealed class StatisticsTests(TimeTrackingHost host) : IClassFixture<TimeT
         (await offClient.GetAsync("/payslips/ada", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
         var report = await offClient.GetFromJsonAsync("/statistics/earnings", Json.Default.EarningsResponse, Ct);
         report!.People.Should().Equal(new Earnings.PersonEarnings("ada", 4.5m, 60, 270));
-    }
-
-    [Fact]
-    public async Task TheDatabase_RefusesStatistics_ATableTimeTrackingKeepsPrivate() {
-        host.SkipWhenUnavailable();
-        await using var scope = await host.BeginScopeAsync(TimeTrackingHost.Admin, Ct);
-        var session = scope.GetRequiredService<ISqlSession>();
-
-        // What the build checks in the SQL text it can read (ELMOD020, ELMOD025), the database enforces whatever the
-        // text: Statistics's role reads TimeTracking's surface, not its table.
-        using var code = ModuleCode.Enter(typeof(HoursByProject));
-        (await session.QueryValueAsync<long>($"SELECT count(*) FROM time_tracking.booked_hours", Ct))
-            .Should().BeGreaterThanOrEqualTo(0);
-        var privateRead = () => session.QueryValueAsync<long>($"SELECT count(*) FROM time_tracking.time_entries", Ct);
-        (await privateRead.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be("42501");
     }
 
     private static async Task RecordAsync(HttpClient client) {

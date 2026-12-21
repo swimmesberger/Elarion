@@ -7,8 +7,7 @@ namespace Elarion.Sql.PostgreSql;
 /// <summary>
 /// Checks, when a host that enforces tenant rows starts, whether its login skips row-level security (ADR-0190): a
 /// superuser and a login with <c>BYPASSRLS</c> see every tenant's rows whatever the policy says, so the database guards
-/// nothing the generated statements do not. Beside the start, like <see cref="ModuleBoundaryLoginCheck"/>: it warns and
-/// never refuses the start.
+/// nothing the generated statements do not. Beside the start: it warns and never refuses the start.
 /// </summary>
 internal sealed class TenantRowsLoginCheck(NpgsqlDataSource dataSource, ILogger<TenantRowsLoginCheck> logger)
     : BackgroundService {

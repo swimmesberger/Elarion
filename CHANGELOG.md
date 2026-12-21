@@ -1491,6 +1491,24 @@ minor releases may include breaking changes.
   What to do: rename the call and the options type, and run `db migrate` before the new version serves, because the
   login's memberships change. See
   [Module roles](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-roles).
+- **A host with module roles sends no role statement while it serves** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`,
+  `Elarion.Sql.Tenancy`, `Elarion.EntityFrameworkCore.UnitOfWork`, spec 0089 FR-004, FR-023, ADR-0248) **[BREAKING]**.
+  The SQL session, the one-shot sessions and transactions and an EF Core context no longer switch the connection's role
+  to the module whose code runs (`SET LOCAL ROLE`, `SET ROLE`, `RESET ROLE`): a request on a host with
+  `UseModuleRoles()` costs the database the statements it costs without it. Its statements run as the login, which
+  inherits every module's role, so the database no longer refuses a module's code a private table of another module
+  while the host serves; the build's checks on the SQL text (`ELMOD020` to `ELMOD027`, `ELMOD030`) still do, and a
+  migration still runs under its stream's role. The warning at start for a login that is a superuser or has
+  `BYPASSRLS` under module roles (`ModuleBoundaryLoginSkipsRoles`) is gone with the switch it warned about. The tenant
+  setting (`elarion.tenant`, `EnforceTenantRows()`) is set as before, also on an EF Core context's commands.
+
+  | Removed | Instead |
+  | --- | --- |
+  | `ISqlSessionRoles` (`Elarion.Sql`), the role the session asked for before each statement | nothing: a connection keeps the login's role |
+  | the log message `ModuleBoundaryLoginSkipsRoles` (`Elarion.Sql.PostgreSql`, event id 1) | nothing; `TenantRowsLoginSkipsPolicies` still warns under `EnforceTenantRows()` |
+
+  What to do: an application that implemented or resolved `ISqlSessionRoles` deletes that code; a log filter or alert
+  on `ModuleBoundaryLoginSkipsRoles` can go.
 - **A handler is code; an operation is the way in** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
   `Elarion.Grpc`, `Elarion.AspNetCore`, `Elarion.Actors`, `Elarion.WebDav`, `Elarion.WebPush.AspNetCore`,
   `Elarion.Testing.Sql`, ADR-0245, spec 0086) **[BREAKING]**. `[Operation]`, the new name of `[Handler]`, is the one

@@ -91,13 +91,9 @@ internal sealed class TenantStoreDatabase(
     TenantDirectory directory,
     TenantDataSources dataSources,
     TenantPlan plan,
-    ISqlCatalogDatabase catalog,
-    ISqlSessionRoles? roles = null) : ISqlDatabase, ISqlDatabaseRoles, IDisposable {
+    ISqlCatalogDatabase catalog) : ISqlDatabase, IDisposable {
     private string? _tenantId;
     private TenantDataSources.Lease? _lease;
-
-    /// <summary>The roles a one-shot session on the tenant's store takes on (ADR-0172), with module boundaries enforced.</summary>
-    public ISqlSessionRoles? Roles => roles;
 
     /// <inheritdoc />
     public DbDataSource GetDataSource() {

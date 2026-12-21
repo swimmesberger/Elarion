@@ -101,22 +101,16 @@ public static class PostgreSqlElarionBuilderExtensions {
     /// that owns its schema's objects and may only use the other modules' schemas and read their read surfaces
     /// (<c>[ReadSurface]</c>), and the application gets a role for its own stream and the framework's stores. <c>db
     /// migrate</c> creates the roles and grants them on every run, runs each module's migrations under its role, and hands
-    /// the role what the login created in the module's schema; every path that runs a module's code (a handler, stream
-    /// handler, job, node timer, event consumer, actor, connection, code migration step, seed, contract call) runs its
-    /// statements under the role of its module, switched per transaction on the one connection (<c>SET LOCAL ROLE</c>), so
-    /// a module that reads another module's private table is refused by the database (SQLSTATE 42501), at run time,
-    /// whatever the build saw. Code in no module runs under the application's role, never as the login. Call it after
-    /// <c>UsePostgreSql</c> or <c>UsePostgreSqlTenantStores</c>.
+    /// the role what the login created in the module's schema, so a migration script that reads another module's private
+    /// table is refused by the database (SQLSTATE 42501). While the host serves it sends no role statement: its
+    /// connections run as the login, which inherits every module's role. Call it after <c>UsePostgreSql</c> or
+    /// <c>UsePostgreSqlTenantStores</c>.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The login that migrates needs <c>CREATEROLE</c> (or is a superuser); a migrate without it stops with a message
     /// that says so. The login is a member of every role, inherits it and may take it on; <c>db migrate</c> makes a
-    /// membership that did not inherit inherit, so run it before a new version serves. A statement of code in no module
-    /// takes on the application's role explicitly, at the cost of one role statement per transaction like a module's, so
-    /// it reads the read surfaces and the application's schema and no module's private table even when the login is a
-    /// superuser. A connection opened past the session takes on no role, so the host warns at startup
-    /// (<c>ModuleBoundaryLoginSkipsRoles</c>) when its login is a superuser or has <c>BYPASSRLS</c> (ADR-0181).
+    /// membership that did not inherit inherit, so run it before a new version serves.
     /// </para>
     /// <para>
     /// SQLite has no roles: the build-time checks (<c>ELMOD020</c>, <c>ELMOD021</c>, <c>ELMOD025</c>) are the guard there, and

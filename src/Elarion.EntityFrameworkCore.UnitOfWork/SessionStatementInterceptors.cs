@@ -5,13 +5,12 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 namespace Elarion.EntityFrameworkCore.UnitOfWork;
 
 /// <summary>
-/// Brings the session connection's database role in line with the module code that runs now before each command of a
-/// context created on the SQL session (ADR-0172): a context runs its commands on the connection itself, past the session's
-/// own statements, so it asks the session the same question first. The same call sets the tenant for row-level security
-/// (<c>elarion.tenant</c>, ADR-0190). Attached when the host enforces module boundaries (an <c>ISqlSessionRoles</c> is
-/// registered) or tenant rows (a <c>SqlTenantRowsSetting</c> is registered).
+/// Sets the tenant for row-level security (<c>elarion.tenant</c>, ADR-0190) on the session connection before each command
+/// of a context created on the SQL session: a context runs its commands on the connection itself, past the session's own
+/// statements, so it asks the session to prepare the connection first, in a transaction and outside one. Attached when the
+/// host enforces tenant rows (a <c>SqlTenantRowsSetting</c> is registered).
 /// </summary>
-internal sealed class SessionRoleCommandInterceptor(ISqlSessionEnlistment session) : DbCommandInterceptor {
+internal sealed class SessionStatementCommandInterceptor(ISqlSessionEnlistment session) : DbCommandInterceptor {
     public override InterceptionResult<DbDataReader> ReaderExecuting(
         DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result) {
         session.PrepareStatement();
@@ -53,10 +52,10 @@ internal sealed class SessionRoleCommandInterceptor(ISqlSessionEnlistment sessio
 }
 
 /// <summary>
-/// Resets a role and empties the tenant setting the session set on the connection before a context closes a connection it
-/// opened itself (ADR-0172, ADR-0190), so the connection goes back to the pool as the login, with no tenant.
+/// Empties the tenant setting the session made on the connection before a context closes a connection it opened itself
+/// (ADR-0190), so the connection goes back to the pool with no tenant.
 /// </summary>
-internal sealed class SessionRoleConnectionInterceptor(ISqlSessionEnlistment session) : DbConnectionInterceptor {
+internal sealed class SessionStatementConnectionInterceptor(ISqlSessionEnlistment session) : DbConnectionInterceptor {
     public override InterceptionResult ConnectionClosing(
         DbConnection connection, ConnectionEventData eventData, InterceptionResult result) {
         session.ReleaseConnection();

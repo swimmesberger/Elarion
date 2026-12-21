@@ -165,25 +165,12 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
     }
 
     /// <summary>
-    /// The registrations behind <c>UseModuleRoles</c> (ADR-0172): the options the migration databases read, the
-    /// marker that makes the handler pipeline, the node timers and the event buses track module code, the roles the SQL
-    /// session takes on for it, and the startup check of the login (ADR-0181).
+    /// The registrations behind <c>UseModuleRoles</c> (ADR-0172, ADR-0248): the options the migration databases read when
+    /// <c>db migrate</c> creates the roles and runs each stream under its role.
     /// </summary>
     internal static IServiceCollection AddPostgreSqlModuleRoles(this IServiceCollection services,
         PostgreSqlModuleRoleOptions options) {
         services.TryAddSingleton(options);
-        services.TryAddSingleton(ModuleCodeTracking.Instance);
-        // The streams of the plan: those the modules' registrations add to the container, and those the host adds to the
-        // migration options.
-        services.TryAddSingleton<ISqlSessionRoles>(sp => new PostgreSqlModuleRoles(
-            options.ResolvePrefix(sp.GetRequiredService<NpgsqlDataSource>().ConnectionString),
-            sp.GetServices<MigrationStream>()
-                .Concat(sp.GetService<MigrationRunnerFactory>()?.Options.Streams ?? [])));
-        // A login that skips the roles (a superuser, BYPASSRLS) is said at startup (ADR-0181).
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, ModuleBoundaryLoginCheck>(sp =>
-            new ModuleBoundaryLoginCheck(
-                sp.GetRequiredService<NpgsqlDataSource>(),
-                sp.GetService<ILogger<ModuleBoundaryLoginCheck>>() ?? NullLogger<ModuleBoundaryLoginCheck>.Instance)));
         return services;
     }
 

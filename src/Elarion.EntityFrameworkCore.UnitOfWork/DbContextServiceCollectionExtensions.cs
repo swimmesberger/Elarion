@@ -147,12 +147,12 @@ public static class DbContextServiceCollectionExtensions {
             var enlistment = Enlistment(sp);
             configure(sp, options, enlistment.Connection);
             options.AddInterceptors(sp.GetRequiredService<SessionTransactionReplay>());
-            // A host that enforces module boundaries (ADR-0172) or tenant rows (ADR-0190): the session prepares the
-            // context's commands as it prepares its own statements, with the role of the module code that runs them and
-            // the tenant's setting. Outside a session transaction nothing else sets the tenant for a context's command.
-            if (sp.GetService<ISqlSessionRoles>() is not null || sp.GetService<SqlTenantRowsSetting>() is not null)
+            // A host that enforces tenant rows (ADR-0190): the session prepares the context's commands as it prepares its
+            // own statements, with the tenant's setting. Outside a session transaction nothing else sets the tenant for a
+            // context's command.
+            if (sp.GetService<SqlTenantRowsSetting>() is not null)
                 options.AddInterceptors(
-                    new SessionRoleCommandInterceptor(enlistment), new SessionRoleConnectionInterceptor(enlistment));
+                    new SessionStatementCommandInterceptor(enlistment), new SessionStatementConnectionInterceptor(enlistment));
             ((IDbContextOptionsBuilderInfrastructure)options).AddOrUpdateExtension(
                 new SqlSessionOptionsExtension(sp.GetRequiredService<IUnitOfWork>()));
         });
