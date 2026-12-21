@@ -126,9 +126,11 @@ public abstract class WorkflowTelemetryTests(IJobStoreFixture fixture) : JobStor
         var jobSpans = mine.Where(static a => a.DisplayName == "workflow job").OrderBy(static a => a.StartTimeUtc).ToList();
         jobSpans.Select(static a => a.GetTag(WorkflowTelemetry.OutcomeTag)).Should().Equal("waiting", "succeeded");
         jobSpans.Should().OnlyContain(a => a.TraceId == trace && Equals(a.GetTag(WorkflowTelemetry.StepTag), "build"));
-        var stepJob = spans.Activities.Should().ContainSingle(static a => a.DisplayName == $"job {WorkflowTestRegistration.StepJob}"
-                                                                          && a.TraceId != default).Which;
-        stepJob.TraceId.Should().Be(trace, "the step's job was enqueued under the step's span");
+        // The collector hears every test that runs at the same time, and the variant of this class on the other store
+        // runs the same step job: the span of this test's job is the one in its trace.
+        var stepJob = spans.Activities.Should().ContainSingle(a => a.DisplayName == $"job {WorkflowTestRegistration.StepJob}"
+                                                                   && a.TraceId == trace,
+            "the step's job was enqueued under the step's span").Which;
         stepJob.ParentSpanId.Should().Be(jobSpans[0].SpanId);
     }
 
