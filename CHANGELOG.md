@@ -21,6 +21,14 @@ minor releases may include breaking changes.
   `AddElarion` registers it; `AddElarionOperationSender()` registers it in a host composed by hand.
   `AuthorizationDecorator` and `StreamAuthorizationDecorator` take `checksCaller`, `true` unless the generator builds
   the handler's pipeline of a handler with a resource rule, so a decorator built by hand checks who may call.
+- **`ELAUTH021`, request code that takes the handler in place of the way in** (`Elarion.Generators`, spec 0088 FR-021,
+  FR-022): a warning where a route handler delegate (`MapGet`, `MapPost` and the other `Map*`), a controller, a
+  middleware, or any code resolving from `HttpContext.RequestServices` (a delegate route, an inline middleware) takes
+  `IHandlerSender`, `IHandler<,>` or `IStreamHandler<,>`: the handler checks nobody, so the request reaches it
+  unchecked. What to write instead: `IOperationSender`, `IOperation<,>` or `IStreamOperation<,>`. A provider stored
+  from the request services first, and a service the request code calls, are not followed; a handler, a job, an event
+  consumer, an actor, a hosted service and a seed are not request code. Where the code acts for the application,
+  suppress it with a reason. It fails a build under `TreatWarningsAsErrors`.
 - **`ELAUTH022`, an event consumer that carries `[Operation]`** (`Elarion.Generators`, spec 0088 FR-035): an error at
   the attribute. No transport reaches an event consumer, since many consumers share one event type, so it has no way
   in. What to write instead: remove `[Operation]`; to let callers run the same work, write an operation with a request

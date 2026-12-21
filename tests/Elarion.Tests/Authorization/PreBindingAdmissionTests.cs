@@ -81,12 +81,12 @@ public sealed class PreBindingAdmissionTests {
         services.AddElarionAuthorization();
 
         var adminMetadata = new HandlerMetadata(typeof(AdminHandler), typeof(AdminCommand), typeof(Result<Reply>));
-        services.AddScoped<IHandler<AdminCommand, Result<Reply>>>(sp =>
-            new AuthorizationDecorator<AdminCommand, Result<Reply>>(
-                new AdminHandler(), adminMetadata, sp.GetRequiredService<IAuthorizer>()));
+        // As the generator registers an operation without a resource rule: the handler without an authorization stage,
+        // and the way in with the stage that checks who may call.
+        services.AddScoped<IHandler<AdminCommand, Result<Reply>>>(_ => new AdminHandler());
         services.AddScoped<IOperation<AdminCommand, Result<Reply>>>(sp =>
             new Operation<AdminCommand, Result<Reply>>(new AuthorizationDecorator<AdminCommand, Result<Reply>>(
-                new AdminHandler(), adminMetadata, sp.GetRequiredService<IAuthorizer>(), checksCaller: true)));
+                new AdminHandler(), adminMetadata, sp.GetRequiredService<IAuthorizer>())));
         // What the generated registration emits for a handler with an authorization decorator.
         services.AddKeyedSingleton<IOperationGate>(typeof(AdminCommand), new AuthorizationGate(adminMetadata));
 
@@ -217,7 +217,7 @@ public sealed class PreBindingAdmissionTests {
                 return;
             }
 
-            var __handler = __context.RequestServices.GetRequiredService<IHandler<AdminCommand, Result<Reply>>>();
+            var __handler = __context.RequestServices.GetRequiredService<IOperation<AdminCommand, Result<Reply>>>();
             var __result = ElarionHttpResults.ToResult(
                 await __handler.HandleAsync(__bodyResult.Value!, __context.RequestAborted));
             await __result.ExecuteAsync(__context);

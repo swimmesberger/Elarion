@@ -112,18 +112,19 @@ app.UseElarion(); // snapshot the device principal into the scoped ICurrentUser
 app.MapElarion();
 
 // Hand-authored unary endpoints (RDG-visible — RDG intercepts hand-written call sites only): each is one
-// line of translation — bind, call the handler typed-directly, render the Result<T> (success → 200,
+// line of translation — bind, call the operation through its way in (IOperation<,>, which checks who may call; the
+// handler, IHandler<,>, is what the application sends and checks nobody), render the Result<T> (success → 200,
 // AppError.Validation → 400, AppError.NotFound → 404 problem details) via ElarionHttpResults.
 app.MapPost("/readings", static async (
         ReadingInput[] readings,
-        IHandler<IngestReadings.Command, Result<IngestResult>> ingest,
+        IOperation<IngestReadings.Command, Result<IngestResult>> ingest,
         CancellationToken ct) =>
     ElarionHttpResults.ToResult(await ingest.HandleAsync(new IngestReadings.Command(readings), ct)));
 
 app.MapGet("/devices/{deviceId}/history", static async (
         string deviceId,
         string metric,
-        IHandler<GetReadingHistory.Query, Result<List<ReadingRow>>> history,
+        IOperation<GetReadingHistory.Query, Result<List<ReadingRow>>> history,
         CancellationToken ct,
         int limit = 100) =>
     ElarionHttpResults.ToResult(await history.HandleAsync(new GetReadingHistory.Query(deviceId, metric, limit), ct)));
@@ -141,7 +142,7 @@ app.MapGet("/devices/{deviceId}/history/stream", static (
 app.MapGet("/devices/{deviceId}/stats", static async (
         string deviceId,
         string metric,
-        IHandler<GetMetricStats.Query, Result<List<MetricBucket>>> stats,
+        IOperation<GetMetricStats.Query, Result<List<MetricBucket>>> stats,
         CancellationToken ct,
         int hours = 24) =>
     ElarionHttpResults.ToResult(await stats.HandleAsync(new GetMetricStats.Query(deviceId, metric, hours), ct)));

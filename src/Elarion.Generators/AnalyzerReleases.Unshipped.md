@@ -131,6 +131,7 @@
  ELAUTH016  | Elarion.Abstractions.Authorization | Error    | Permission name contains a colon
  ELAUTH019  | Elarion.Abstractions.Authorization | Error    | A statement about callers needs an operation
  ELAUTH020  | Elarion.Abstractions.Authorization | Error    | A resource rule contradicts an operation that admits everyone
+ ELAUTH021  | Elarion.Abstractions.Authorization | Warning  | Code that serves a request takes the handler, not the way in
  ELAUTH022  | Elarion.Abstractions.Authorization | Error    | An event consumer cannot be an operation
  ELPOL001   | Elarion.Abstractions.Authorization | Error    | [AuthorizationPolicy] must be on an IAuthorizationPolicy
  ELPOL002   | Elarion.Abstractions.Authorization | Warning  | Authorization policy is not in any module
