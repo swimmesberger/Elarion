@@ -281,7 +281,29 @@ The public surface outside the scenarios: `ApplicationCallContractTests` (FR-045
 - No test backed by PostgreSQL was run for this stack on a developer's machine: the jobs, workflows and durable objects
   end-to-end tests, the PostgreSQL fixtures, and Billing's tests other than its grants. Continuous integration runs
   them.
-- No benchmark was run for this stack (see also the cost of the guard, below).
+- Measured at the head of the stack, `HandlerPipelineBenchmarks` (default job, Apple M4 Pro, .NET 11; other work
+  loaded the machine to a load average of about 20, so the times are indicative and the allocated bytes exact). Each arm
+  is a cached chain, the generated one for its kind without the host slots, which add nothing without a contributor;
+  `Decorated` is the same chain without the stage of the authorization slot (33.7 ns, 0 B; 199 ns, 672 B with a
+  listener on the handler source). With no listener:
+  - an operation that admits its caller without a check (`ApplicationCallDecorator`): 67.7 ns and 192 B, so 34 ns and
+    192 B per call more. An `async` pass-through in the same place costs 2.2 ns and 0 B, so beginning and ending the
+    application call is about 32 ns and the whole 192 B: two writes of the `AsyncLocal`, each a new execution context.
+    With a listener: 247 ns and 920 B, 48 ns and 248 B more;
+  - an operation with authorization whose caller is admitted (`AuthorizationDecorator` over `ClaimsAuthorizer`, the
+    implicit permission granted to every authenticated caller): 172 ns ± 10 ns and 280 B, 139 ns and 280 B more, of
+    which the application call is the 192 B measured above. With a listener: 322 ns and 1008 B;
+  - a handler that is no operation, sent inside an application call (`ApplicationCallGuardDecorator`): 35.3 ns and 0 B,
+    1.6 ns more. With a listener: 214 ns and 792 B, 15 ns and 120 B more, because the span's `Activity.Current` is
+    written into an execution context that already holds the mark; that is the cost of running inside an application
+    call, not of the guard's read.
+
+  The first two stages are not new to this stack: at its base the generator already put `ApplicationCallDecorator`
+  around an `[AllowAnonymous]` handler, and `AuthorizationDecorator` already began the application call for an admitted
+  caller, with the same `AsyncLocal<bool>` (read in the code, not measured at the base). New are the guard, and that
+  beginning an application call inside one now writes nothing. The run did not compare the stack with its base.
+  Not run: the end-to-end web benchmark (`--filter "*WebEndToEnd*"`, `-- web-load`). It needs no database server
+  (SQLite in memory behind Kestrel on loopback), but was out of this measurement's scope.
 
 - Settled in slice 3: a method-form consumer ran inside no application call of its own; an operation it sent was
   refused for want of a user, unless the event was published inside an admitted operation. The host's commands
@@ -309,8 +331,8 @@ The public surface outside the scenarios: `ApplicationCallContractTests` (FR-045
 - Settled in slice 6: `[AllowAnonymous]` beside `[RequireResource]` on an operation attached no authorization decorator,
   so the resource rule was never evaluated, and `ClaimsAuthorizer` would have skipped it as well. No sample, fixture or
   packaged module uses the pair. It is now the build error `ELAUTH020` (choice 13, spec FR-040).
-- Open: the cost of the guard on a handler that is sent at a high rate. Choice 7 was reasoned (a read on the request
-  path), not measured.
+- Settled after slice 6: the cost of the guard on a handler that is sent at a high rate, reasoned in choice 7 as a read
+  on the request path, was measured: 1.6 ns and no allocation per send (see the measurement above).
 - Settled after slice 6: after-commit work (`IAfterCommit`) runs in `AfterCommitDecorator`, outside the authorization
   decorator, so after the application call an admitted operation opened had ended: a handler that is no operation sent
   from it was refused, and an operation sent from it checked the request's caller. The work now runs as the code that
