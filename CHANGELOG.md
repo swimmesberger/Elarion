@@ -9,6 +9,19 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A host that runs as one module** (`Elarion.Sql.PostgreSql`, `Elarion.Testing.Sql`, spec 0089 FR-011 to FR-016,
+  FR-030, ADR-0248): `UseModuleRoles(roles => roles.RunAs = "Statistics")` names a module as `[AppModule]` declares it,
+  and every connection of the application's database and of each tenant's store starts with that module's role (the
+  start-up option `-c role=…`, after the `Options` the application set). The database then refuses a statement on
+  another module's private relation with SQLSTATE `42501`, whatever the login may do, a superuser included, and a
+  connection keeps the role after it went back to the pool; the module's own tables, the read surfaces and the
+  framework's stores stay open to it. For a module's own test host, the reference host of a packaged module, or a
+  process that serves one module. `db migrate` and `db drop-stream` connect as the login, on a connection of their
+  own, so they work on a database that has no roles yet. The host refuses to start when `RunAs` names no composed
+  module, or one without a schema, and when the application handed `AddElarionPostgreSql` a data source of its own:
+  the role is set on a data source the framework builds. `ElarionTestDatabase.ResetAsync`, and with it
+  `ElarionTestFixture`, empties the tables over the test database's own connection string, not the host's data source,
+  so a fixture over such a host migrates and resets. Run `db migrate` before such a host serves.
 - **`IJobContext.Id`** (`Elarion.Abstractions`): the job's id without a null check, the same in every attempt; read
   outside a job it throws with a message that says so. `JobId` stays for a handler that also runs outside a job.
 - **A plain command as a workflow step** (`Elarion.Abstractions`, `Elarion.Generators`): `run.StepAsync(name, command)`

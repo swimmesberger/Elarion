@@ -11,6 +11,7 @@ using Elarion.Sql.PostgreSql;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Npgsql;
 using Xunit;
 
 namespace Elarion.Tests.SqlMapping;
@@ -140,6 +141,176 @@ public sealed class ModuleRoleSessionTests {
         var noLogin = () => new PostgreSqlModuleRoleOptions().ResolvePrefix("Host=localhost");
 
         noLogin.Should().Throw<InvalidOperationException>().WithMessage("*RolePrefix*");
+    }
+
+    // Spec 0089, FR-011: the role is a start-up option of every connection of the data source the framework builds.
+    [Fact]
+    public void TheDataSource_CarriesTheRoleAsAStartupOption() {
+        using var services = RunAs("Shipping", "Host=localhost;Database=shop;Username=shop_login");
+
+        var dataSource = services.GetRequiredService<NpgsqlDataSource>();
+
+        new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Options.Should().Be("-c role=shop_login_shipping");
+    }
+
+    // Spec 0089, FR-011: the options the application set, in its connection string and in its configuration of the
+    // builder, stay, and the role comes after them.
+    [Fact]
+    public void TheDataSource_KeepsTheApplicationsOwnOptions_AndAddsTheRoleAfterThem() {
+        using var services = RunAs("Shipping",
+            "Host=localhost;Database=shop;Username=shop_login;Options=-c statement_timeout=5000",
+            db => db.ConnectionStringBuilder.Options += " -c lock_timeout=1000");
+
+        var dataSource = services.GetRequiredService<NpgsqlDataSource>();
+
+        new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Options.Should()
+            .Be("-c statement_timeout=5000 -c lock_timeout=1000 -c role=shop_login_shipping");
+    }
+
+    // PostgreSQL splits the start-up options at a space unless a backslash escapes it, and reads a doubled backslash as
+    // one.
+    [Fact]
+    public void TheDataSource_EscapesASpaceAndABackslashInTheRolesName() {
+        using var services = RunAs("Shipping", "Host=localhost;Database=shop;Username=shop_login",
+            rolePrefix: @"shop login\x");
+
+        var dataSource = services.GetRequiredService<NpgsqlDataSource>();
+
+        new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Options.Should()
+            .Be(@"-c role=shop\ login\\x_shipping");
+        RunAsModuleRole.WithRole(null, "app$statistics").Should().Be("-c role=app$statistics");
+    }
+
+    // Spec 0089, FR-011: each tenant store's data source is built the same way, so its connections carry the role too.
+    [Fact]
+    public void ATenantStoresDataSource_CarriesTheRole_AndItsMigrationConnectsWithout() {
+        const string catalog = "Host=localhost;Database=shop;Username=shop_login;Password=secret";
+        using var services = RunAs("Shipping", catalog);
+        var stores = new PostgreSqlTenantStoreProvider(services, catalog, new PostgreSqlTenantStoreOptions(),
+            PostgreSqlMigrationRunner.DefaultAdvisoryLockKey);
+
+        using var dataSource = (NpgsqlDataSource)stores.CreateDataSource("shop_acme");
+        var migration = (PostgreSqlMigrationDatabase)stores.CreateMigrationDatabase(dataSource, new MigrationOptions(), null);
+
+        new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Options.Should().Be("-c role=shop_login_shipping");
+        var login = new NpgsqlConnectionStringBuilder(migration.ConnectionString);
+        login.Options.Should().BeNullOrEmpty();
+        login.Database.Should().Be("shop_acme");
+        login.Password.Should().Be("secret", "the migration opens a connection of its own, which needs the password");
+    }
+
+    // Spec 0089, FR-014: db migrate and db drop-stream connect as the login, by the connection string without the
+    // start-up role, on a connection of their own; a host that runs as no module migrates over its data source.
+    [Fact]
+    public void TheMigrationDatabase_OfAHostThatRunsAsAModule_ConnectsWithoutTheRole() {
+        const string connectionString = "Host=localhost;Database=shop;Username=shop_login;Password=secret";
+        using var services = RunAs("Shipping", connectionString);
+
+        var migration = (PostgreSqlMigrationDatabase)services.GetRequiredService<IMigrationDatabaseFactory>()
+            .Create(new MigrationOptions(), null);
+
+        var login = new NpgsqlConnectionStringBuilder(migration.ConnectionString);
+        login.Options.Should().BeNullOrEmpty();
+        login.Username.Should().Be("shop_login");
+        login.Password.Should().Be("secret");
+
+        var elarion = Builder();
+        elarion.UsePostgreSql(connectionString).UseModuleRoles();
+        using var withoutRunAs = elarion.Services.BuildServiceProvider();
+        ((PostgreSqlMigrationDatabase)withoutRunAs.GetRequiredService<IMigrationDatabaseFactory>()
+            .Create(new MigrationOptions(), null)).ConnectionString.Should().BeNull("it borrows the data source's connections");
+    }
+
+    // Spec 0089, FR-015: a module the host does not compose stops the host at start, and the data source refuses to be
+    // built with the same sentence when it is resolved first.
+    [Fact]
+    public void RunAs_AModuleTheHostDoesNotCompose_StopsTheHost() {
+        var (elarion, services) = RunAsHost("Statistics");
+        using var _ = services;
+
+        StartGaps(elarion, services).Should().ContainSingle().Which.Should().Be(
+            "UseModuleRoles runs the host as module 'Statistics', and the host composes no module of that name; it " +
+            "composes Notifications, Shipping.");
+        var resolve = () => services.GetRequiredService<NpgsqlDataSource>();
+        resolve.Should().Throw<InvalidOperationException>().WithMessage("*module 'Statistics'*composes no module*");
+    }
+
+    // Spec 0089, FR-015: a composed module that declares no schema has no role to run as.
+    [Fact]
+    public void RunAs_AModuleWithoutASchema_StopsTheHost() {
+        var (elarion, services) = RunAsHost("Notifications");
+        using var _ = services;
+
+        StartGaps(elarion, services).Should().ContainSingle().Which.Should()
+            .StartWith("UseModuleRoles runs the host as module 'Notifications', which declares no schema");
+    }
+
+    // Spec 0089, FR-016: a data source the application built and handed over is not the framework's, so it carries no
+    // role; the host stops and says where the role is set.
+    [Fact]
+    public void RunAs_BesideADataSourceOfTheApplication_StopsTheHost() {
+        using var dataSource = NpgsqlDataSource.Create("Host=localhost;Database=shop;Username=shop_login");
+        var elarion = Builder();
+        elarion.Services.AddElarionPostgreSql(dataSource);
+        elarion.UsePostgreSql("Host=localhost;Database=shop;Username=shop_login")
+            .UseModuleRoles(roles => roles.RunAs = "Shipping");
+        elarion.Services.AddSingleton(Composition());
+        using var services = elarion.Services.BuildServiceProvider();
+
+        var gap = StartGaps(elarion, services).Should().ContainSingle().Which;
+
+        gap.Should().Contain("module 'Shipping'").And.Contain("a data source the framework builds");
+        var migrate = () => services.GetRequiredService<IMigrationDatabaseFactory>().Create(new MigrationOptions(), null);
+        migrate.Should().Throw<InvalidOperationException>().WithMessage(gap);
+    }
+
+    [Fact]
+    public void RunAs_AComposedModuleWithASchema_PassesTheStartCheck() {
+        var (elarion, services) = RunAsHost("Shipping");
+        using var _ = services;
+
+        StartGaps(elarion, services).Should().BeEmpty();
+    }
+
+    private static (IElarionBuilder Elarion, ServiceProvider Services) RunAsHost(string module) {
+        var elarion = Builder();
+        elarion.UsePostgreSql("Host=localhost;Database=shop;Username=shop_login")
+            .UseModuleRoles(roles => roles.RunAs = module);
+        elarion.Services.AddSingleton(Composition());
+        return (elarion, elarion.Services.BuildServiceProvider());
+    }
+
+    private static ServiceProvider RunAs(string module, string connectionString,
+        Action<NpgsqlSlimDataSourceBuilder>? configure = null, string? rolePrefix = null) {
+        var elarion = Builder();
+        elarion.UsePostgreSql(connectionString, configure).UseModuleRoles(roles => {
+            roles.RunAs = module;
+            roles.RolePrefix = rolePrefix;
+        });
+        elarion.Services.AddSingleton(Composition());
+        return elarion.Services.BuildServiceProvider();
+    }
+
+    // What the start check of the composition asks of the checks UseModuleRoles added.
+    private static List<string> StartGaps(IElarionBuilder elarion, IServiceProvider services) {
+        return [.. ((ElarionBuilder)elarion).StartChecks.Select(check => check(services)).OfType<string>()];
+    }
+
+    // Shipping keeps a schema; Notifications declares none.
+    private static ElarionCompositionDescription Composition() {
+        return new ElarionCompositionDescription {
+            Application = new ElarionComposedAssembly { Name = "Shop", Version = "1.0.0" },
+            Modules = [
+                new ElarionComposedModule {
+                    Name = "Shipping", Schema = "shipping",
+                    Assembly = new ElarionComposedAssembly { Name = "Shop.Shipping", Version = "1.0.0" }
+                },
+                new ElarionComposedModule {
+                    Name = "Notifications",
+                    Assembly = new ElarionComposedAssembly { Name = "Shop.Notifications", Version = "1.0.0" }
+                }
+            ]
+        };
     }
 
     private static IElarionBuilder Builder() {

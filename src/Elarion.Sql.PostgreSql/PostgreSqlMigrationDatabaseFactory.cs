@@ -11,16 +11,26 @@ namespace Elarion.Sql.PostgreSql;
 /// <c>AddElarionMigrations</c> passes in — so migration wiring stays database-neutral and shares the one data
 /// source with the access tier. With <paramref name="moduleRoles"/> (a host with module roles, ADR-0172)
 /// the database gives each stream its module's role; with <paramref name="tenantRows"/> (a host that enforces tenant rows,
-/// ADR-0190) it keeps the row-level security of the tenant-scoped tables.
+/// ADR-0190) it keeps the row-level security of the tenant-scoped tables. On a host that runs as a module
+/// (<see cref="PostgreSqlModuleRoleOptions.RunAs"/>, spec 0089, FR-014) the data source's connections start with the
+/// module's role, which <c>db migrate</c> creates and which <c>RESET ROLE</c> does not leave: the database then connects
+/// by <paramref name="login"/>, the connection string without the start-up role, on a connection of its own.
 /// </summary>
 internal sealed class PostgreSqlMigrationDatabaseFactory(
     NpgsqlDataSource dataSource,
     long advisoryLockKey,
     PostgreSqlModuleRoleOptions? moduleRoles = null,
     IReadOnlyList<string>? modulesWithoutSchema = null,
-    SqlTenantRowsSetting? tenantRows = null)
+    SqlTenantRowsSetting? tenantRows = null,
+    PostgreSqlLoginConnection? login = null)
     : IMigrationDatabaseFactory {
     public IMigrationDatabase Create(MigrationOptions options, ILogger? logger) {
+        if (moduleRoles?.RunAs is { } module)
+            return new PostgreSqlMigrationDatabase(
+                login?.ConnectionString
+                ?? throw new InvalidOperationException(RunAsModuleRole.HandedDataSource(module)),
+                options, advisoryLockKey, logger, moduleRoles, modulesWithoutSchema, tenantRows);
+
         return new PostgreSqlMigrationDatabase(dataSource, options, advisoryLockKey, logger, moduleRoles,
             modulesWithoutSchema, tenantRows);
     }

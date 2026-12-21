@@ -74,6 +74,8 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
 
         var resolvedConnectionString = ApplySearchPath(connectionString, schema);
         services.TryAddSingleton<NpgsqlDataSource>(sp => BuildDataSource(sp, resolvedConnectionString, configure));
+        // What db migrate connects with on a host that runs as a module: the login, without the start-up role.
+        services.TryAddSingleton(new PostgreSqlLoginConnection(resolvedConnectionString));
         // The data source logs through the application's logger factory: a line per statement in Development, Npgsql's
         // warnings elsewhere, unless the application names a level for "Npgsql" (NpgsqlLogLevelDefault).
         services.TryAddEnumerable(
@@ -97,6 +99,9 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         builder.EnableRanges();
         builder.EnableNetworkTypes();
         configure?.Invoke(builder);
+        // A host that runs as a module (spec 0089, FR-011): after the application's own configuration, so the options it
+        // set stay and the role is the last word.
+        RunAsModuleRole.Apply(services, builder.ConnectionStringBuilder);
         return builder.Build();
     }
 
@@ -157,6 +162,8 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         // hands out an instance it was given, and this one belongs to the caller.
         services.TryAddSingleton(dataSource);
         services.TryAddSingleton<System.Data.Common.DbDataSource>(dataSource);
+        // A host that runs as a module refuses it: the role is set on a data source the framework builds (spec 0089).
+        services.TryAddSingleton(new PostgreSqlHandedDataSource(dataSource));
         // The data source's connection string carries no password unless it persists it: a throwaway database
         // for db snapshot and db dump then needs the server to accept the connection without one.
         services.TryAddSingleton<IMigrationDatabaseTools>(sp => new PostgreSqlMigrationDatabaseTools(
@@ -188,10 +195,18 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         // The access tier's provider wraps the same NpgsqlDataSource (an upcast to DbDataSource); the migration
         // factory captures it and the advisory-lock key. Both draw from the one core source.
         services.AddElarionSqlDatabase(sp => sp.GetRequiredService<NpgsqlDataSource>());
-        services.TryAddSingleton<IMigrationDatabaseFactory>(
-            sp => new PostgreSqlMigrationDatabaseFactory(sp.GetRequiredService<NpgsqlDataSource>(), advisoryLockKey,
+        services.TryAddSingleton<IMigrationDatabaseFactory>(sp => {
+            var dataSource = sp.GetRequiredService<NpgsqlDataSource>();
+            // A data source the application handed over has no connection string of the framework's to connect as the
+            // login by, whatever else was registered beside it.
+            var login = sp.GetService<PostgreSqlHandedDataSource>() is { } handed
+                        && ReferenceEquals(handed.DataSource, dataSource)
+                ? null
+                : sp.GetService<PostgreSqlLoginConnection>();
+            return new PostgreSqlMigrationDatabaseFactory(dataSource, advisoryLockKey,
                 sp.GetService<PostgreSqlModuleRoleOptions>(), ModuleRolePlan.ModulesWithoutSchema(sp),
-                sp.GetService<SqlTenantRowsSetting>()));
+                sp.GetService<SqlTenantRowsSetting>(), login);
+        });
         // The fixed-text statements db snapshot describes (ADR-0159): the ones the generator registered for the loaded
         // assemblies.
         services.TryAddSingleton<ISchemaStatementSource>(GeneratedStatementSource.Instance);

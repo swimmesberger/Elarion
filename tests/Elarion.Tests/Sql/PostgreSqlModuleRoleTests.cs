@@ -241,6 +241,141 @@ public sealed class PostgreSqlModuleRoleTests(PostgreSqlMigrationsFixture fixtur
         lock (entries) entries.Should().NotContain(static e => e.Message.Contains("own no schema", StringComparison.Ordinal));
     }
 
+    // Spec 0089, FR-012: a host that runs as Shipping is refused Billing's private table by the database, however the
+    // statement's text was built, in a transaction and outside one.
+    [Fact]
+    public async Task AHostThatRunsAsAModule_IsRefusedAnotherModulesPrivateTable() {
+        await MigratedAsync();
+        var shipping = Compose(_connectionString!, runAs: "Shipping");
+
+        await using var scope = shipping.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var table = "invoices";
+
+        var outside = () => ScalarAsync(session, "SELECT total FROM billing." + table);
+        SqlStateOf((await outside.Should().ThrowAsync<Exception>()).Which).Should().Be(InsufficientPrivilege);
+        await using var transaction = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct);
+        (await RefusedAsync(transaction, session, "SELECT total FROM billing.invoices")).Should().BeTrue();
+        (await RefusedAsync(transaction, session, "UPDATE billing.invoices SET total = 0")).Should().BeTrue();
+    }
+
+    // Spec 0089, FR-012: the role is checked as though it had logged in, so a superuser login is refused all the same.
+    [Fact]
+    public async Task AHostThatRunsAsAModule_IsRefusedAnotherModulesPrivateTable_WithALoginThatOwnsEverything() {
+        await MigratedAsync();
+        var login = _prefix + "_owner";
+        await ScalarAsync(_connectionString!, $"CREATE ROLE {login} LOGIN SUPERUSER PASSWORD 'boundary-test'");
+        var connectionString = new NpgsqlConnectionStringBuilder(_connectionString) {
+            Username = login, Password = "boundary-test"
+        }.ConnectionString;
+        (await ScalarAsync(connectionString, "SELECT count(*) FROM billing.invoices")).Should().Be(1L,
+            "the login itself reads every table");
+        var shipping = Compose(connectionString, runAs: "Shipping");
+
+        await using var scope = shipping.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+
+        var read = () => ScalarAsync(session, "SELECT total FROM billing.invoices");
+        SqlStateOf((await read.Should().ThrowAsync<Exception>()).Which).Should().Be(InsufficientPrivilege);
+        (await ScalarAsync(session, "SELECT current_user::text")).Should().Be(_prefix + "_shipping");
+    }
+
+    // Spec 0089, FR-013: a host that runs as Shipping reads Billing's read surface, reads and writes its own tables, and
+    // writes the application's schema, where the framework keeps its stores.
+    [Fact]
+    public async Task AHostThatRunsAsAModule_ReadsASurfaceAndWritesItsOwnTables() {
+        await MigratedAsync();
+        var shipping = Compose(_connectionString!, runAs: "Shipping");
+
+        await using var scope = shipping.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+        await using (var transaction = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+            (await session.QueryValueAsync<decimal>($"SELECT total FROM billing.invoice_totals WHERE id = {1}", Ct))
+                .Should().Be(10m);
+            await ExecuteAsync(session, "INSERT INTO shipping.parcels (id, invoice) VALUES (1, 1)");
+            await ExecuteAsync(session, "INSERT INTO app_notes (id) VALUES (2)");
+            await transaction.CommitAsync(Ct);
+        }
+
+        (await session.QueryValueAsync<long>($"SELECT count(*) FROM shipping.parcels", Ct)).Should().Be(1L);
+        (await ScalarAsync(session, "SELECT current_user::text")).Should().Be(_prefix + "_shipping");
+        (await ScalarAsync(session, "SELECT session_user::text")).Should()
+            .Be(new NpgsqlConnectionStringBuilder(_connectionString).Username);
+    }
+
+    // Spec 0089, FR-011: a pooled connection on which code set another role, for the session and for a transaction,
+    // comes back from the pool with the module's role, in a transaction and outside one. The pool's reset restores the
+    // start-up role; that the session sends no role statement is ModuleRoleSessionTests'.
+    [Fact]
+    public async Task AHostThatRunsAsAModule_KeepsItsRole_AfterAConnectionWentBackToThePool() {
+        await MigratedAsync();
+        var pooled = new NpgsqlConnectionStringBuilder(_connectionString) { MaxPoolSize = 1 }.ConnectionString;
+        var shipping = Compose(pooled, runAs: "Shipping");
+        var dataSource = shipping.GetRequiredService<NpgsqlDataSource>();
+        await using (var connection = await dataSource.OpenConnectionAsync(Ct)) {
+            await using (var set = new NpgsqlCommand($"SET ROLE \"{_prefix}_billing\"", connection))
+                await set.ExecuteNonQueryAsync(Ct);
+            await using var transaction = await connection.BeginTransactionAsync(Ct);
+            await using (var local = new NpgsqlCommand($"SET LOCAL ROLE \"{_prefix}$app\"", connection, transaction))
+                await local.ExecuteNonQueryAsync(Ct);
+            await transaction.CommitAsync(Ct);
+        }
+
+        await using var scope = shipping.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+        (await ScalarAsync(session, "SELECT current_user::text")).Should().Be(_prefix + "_shipping");
+        await using (var transaction = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+            (await ScalarAsync(session, "SELECT current_user::text")).Should().Be(_prefix + "_shipping");
+            await transaction.CommitAsync(Ct);
+        }
+    }
+
+    // Spec 0089, FR-014: on a database that has no roles yet, a host that runs as a module migrates as the login, which
+    // creates the roles; its connections run as the module from then on.
+    [Fact]
+    public async Task AHostThatRunsAsAModule_MigratesADatabaseThatHasNoRolesYet() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        _connectionString = await fixture.CreateDatabaseAsync(Ct);
+        (await ScalarAsync(_connectionString, $"SELECT count(*) FROM pg_roles WHERE starts_with(rolname, '{_prefix}')"))
+            .Should().Be(0L);
+        var shipping = Compose(_connectionString, runAs: "Shipping");
+
+        await shipping.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        await using var scope = shipping.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        (await ScalarAsync(session, "SELECT current_user::text")).Should().Be(_prefix + "_shipping");
+        (await session.QueryValueAsync<long>($"SELECT count(*) FROM shipping.parcels", Ct)).Should().Be(0L);
+    }
+
+    // Spec 0089, FR-014: db migrate and db drop-stream work on a host that runs as a module as on one that does not.
+    [Fact]
+    public async Task AHostThatRunsAsAModule_MigratesAndDropsAStream() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        _connectionString = await fixture.CreateDatabaseAsync(Ct);
+        var shipping = Compose(_connectionString, runAs: "Shipping");
+        await shipping.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        (await shipping.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().BeEmpty();
+        // The provider's half of db drop-stream, on the migration database: the runner refuses a stream it composes.
+        var options = shipping.GetRequiredService<MigrationRunnerFactory>().Options;
+        var database = shipping.GetRequiredService<IMigrationDatabaseFactory>().Create(options, null);
+        await using (var session = await database.ConnectAsync(true, Ct)) {
+            var history = new MigrationHistoryLocation { Schema = "billing", TableName = options.HistoryTableName };
+            (await session.DropStreamAsync(history, Ct)).Should().BeTrue();
+        }
+
+        (await ScalarAsync(_connectionString, $"SELECT count(*) FROM pg_roles WHERE rolname = '{_prefix}_billing'"))
+            .Should().Be(0L);
+        (await ScalarAsync(_connectionString, "SELECT count(*) FROM pg_namespace WHERE nspname = 'billing'"))
+            .Should().Be(0L);
+    }
+
     private static string? SqlStateOf(Exception? exception) {
         for (; exception is not null; exception = exception.InnerException)
             if (exception is PostgresException postgres) return postgres.SqlState;
@@ -294,14 +429,24 @@ public sealed class PostgreSqlModuleRoleTests(PostgreSqlMigrationsFixture fixtur
     }
 
     // Billing keeps invoices private and publishes their totals; Shipping keeps parcels and publishes nothing.
+    // With runAs, the host runs as that module (spec 0089): the composition names both modules with their schemas.
     private ServiceProvider Compose(string connectionString, Action<IServiceCollection>? configure = null,
-        bool moduleRoles = true, params ICodeMigration[] steps) {
+        bool moduleRoles = true, string? runAs = null, params ICodeMigration[] steps) {
         var assembly = typeof(PostgreSqlModuleRoleTests).Assembly;
         var services = new ServiceCollection();
         services.AddLogging();
         configure?.Invoke(services);
         services.AddElarionPostgreSql(connectionString);
-        if (moduleRoles) services.AddPostgreSqlModuleRoles(new PostgreSqlModuleRoleOptions { RolePrefix = _prefix });
+        if (moduleRoles)
+            services.AddPostgreSqlModuleRoles(new PostgreSqlModuleRoleOptions { RolePrefix = _prefix, RunAs = runAs });
+        if (runAs is not null)
+            services.AddSingleton(new ElarionCompositionDescription {
+                Application = Assembly("Host"),
+                Modules = [
+                    new ElarionComposedModule { Name = "Billing", Assembly = Assembly("Billing"), Schema = "billing" },
+                    new ElarionComposedModule { Name = "Shipping", Assembly = Assembly("Shipping"), Schema = "shipping" }
+                ]
+            });
         services.AddElarionMigrations(options => {
             options.ApplyOnStartup = false;
             options.AddStream(new MigrationStream {
@@ -320,14 +465,19 @@ public sealed class PostgreSqlModuleRoleTests(PostgreSqlMigrationsFixture fixtur
                     INSERT INTO billing.invoices (id, total) VALUES (1, 10);
                     """),
                 new ShippingStep("2", "CREATE TABLE shipping.parcels (id int PRIMARY KEY, invoice int NOT NULL)"),
-                // A step that writes through a session of its own, which runs as the login.
-                new BillingSessionStep("3", "CREATE TABLE billing.notes (id int PRIMARY KEY)"),
-                // A step on a connection of its own, past the session: what it creates is the login's until the stream
-                // completes.
-                new BillingLoginStep("4", "CREATE TABLE billing.login_notes (id int PRIMARY KEY)"),
                 // The application's stream: a table of the application's schema, the application role's.
                 new ApplicationStep("1",
                     "CREATE TABLE app_notes (id int PRIMARY KEY); INSERT INTO app_notes (id) VALUES (1);"));
+            // A step that resolves a session or a data source of its own gets a connection of the application: the
+            // login's on a host of several modules, the module's role on a host that runs as one, where Shipping may not
+            // create Billing's tables. Such a host migrates without them.
+            if (runAs is null)
+                options.AddCodeMigrations(
+                    // A step that writes through a session of its own, which runs as the login.
+                    new BillingSessionStep("3", "CREATE TABLE billing.notes (id int PRIMARY KEY)"),
+                    // A step on a connection of its own, past the session: what it creates is the login's until the
+                    // stream completes.
+                    new BillingLoginStep("4", "CREATE TABLE billing.login_notes (id int PRIMARY KEY)"));
             if (steps.Length > 0) options.AddCodeMigrations(steps);
         });
         var provider = services.BuildServiceProvider();

@@ -101,10 +101,19 @@ public abstract class ElarionTestDatabase {
         var runner = services.GetService<IMigrationRunner>();
         var histories = runner?.DescribePlan().Select(stream => stream.History).ToList() ?? [];
 
-        await tools.EmptyTablesAsync(new SchemaEmptyOptions {
-            KeptHistories = histories,
-            KeptTables = options?.KeptTables ?? []
-        }, cancellationToken);
+        // The tables are emptied over this database's own connection string, not the host's data source: a host that
+        // runs as a module (spec 0089, FR-030) connects with the module's role, which may not empty another module's
+        // tables. The host's tools make the provider's registrations for it, with the host's search path.
+        await using var own = await tools.CreateScratchDatabaseAsync(ConnectionString, cancellationToken);
+        var registrations = new ServiceCollection();
+        own.Redirect(registrations);
+        await using (var provider = registrations.BuildServiceProvider()) {
+            await provider.GetRequiredService<IMigrationDatabaseTools>().EmptyTablesAsync(new SchemaEmptyOptions {
+                KeptHistories = histories,
+                KeptTables = options?.KeptTables ?? []
+            }, cancellationToken);
+        }
+
         if (runner is not null) await runner.RunRepeatableStepsAsync(cancellationToken);
     }
 

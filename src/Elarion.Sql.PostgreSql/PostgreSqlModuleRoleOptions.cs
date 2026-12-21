@@ -16,6 +16,28 @@ public sealed class PostgreSqlModuleRoleOptions {
     /// </summary>
     public string? RolePrefix { get; set; }
 
+    /// <summary>
+    /// The module the host runs as, by its name as <c>[AppModule("Name")]</c> declares it; <see langword="null"/>, the
+    /// default, runs the host as the login. Every connection of the application's database, and of each tenant's store,
+    /// then starts with that module's role (the start-up option <c>-c role=…</c>), so the database refuses whatever lies
+    /// outside the module: another module's private relations, with SQLSTATE <c>42501</c>, whatever the login may do.
+    /// The module's own schema, the read surfaces it may read and the framework's stores stay open to it. For a module's
+    /// own test host, the reference host of a packaged module, or a process that serves one module.
+    /// </summary>
+    /// <remarks>
+    /// The role exists once <c>db migrate</c> ran, which connects as the login, as <c>db drop-stream</c> does. The host
+    /// refuses to start when the name is no composed module with a schema, or when the application handed
+    /// <c>AddElarionPostgreSql</c> a data source of its own: the role is set on the data source the framework builds.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// builder.AddElarion(elarion =&gt; elarion
+    ///     .UsePostgreSql(builder.Configuration.GetConnectionString("app"))
+    ///     .UseModuleRoles(roles =&gt; roles.RunAs = "Statistics"));
+    /// </code>
+    /// </example>
+    public string? RunAs { get; set; }
+
     /// <summary>The prefix for a database reached through <paramref name="connectionString"/>.</summary>
     /// <exception cref="InvalidOperationException">No prefix is set and the connection string names no login.</exception>
     internal string ResolvePrefix(string connectionString) {

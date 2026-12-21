@@ -113,12 +113,18 @@ public static class PostgreSqlElarionBuilderExtensions {
     /// membership that did not inherit inherit, so run it before a new version serves.
     /// </para>
     /// <para>
+    /// A host of several modules is not refused by the database while it serves. A host that runs as one module
+    /// (<see cref="PostgreSqlModuleRoleOptions.RunAs"/>) is: its connections start with the module's role, so a statement
+    /// on another module's private relation fails with SQLSTATE 42501. Such a host needs <c>db migrate</c> first, which
+    /// connects as the login and creates the role.
+    /// </para>
+    /// <para>
     /// SQLite has no roles: the build-time checks (<c>ELMOD020</c>, <c>ELMOD021</c>, <c>ELMOD025</c>) are the guard there, and
     /// calling this on a host that names another database throws.
     /// </para>
     /// </remarks>
     /// <param name="elarion">The composition, which names PostgreSQL.</param>
-    /// <param name="configure">Optional settings: the prefix of the role names.</param>
+    /// <param name="configure">Optional settings: the prefix of the role names, the module the host runs as.</param>
     /// <returns>The composition, for chaining.</returns>
     /// <exception cref="InvalidOperationException">The host names no PostgreSQL database.</exception>
     /// <example>
@@ -142,6 +148,9 @@ public static class PostgreSqlElarionBuilderExtensions {
         var options = elarion.Options<PostgreSqlModuleRoleOptions>();
         configure?.Invoke(options);
         elarion.Services.AddPostgreSqlModuleRoles(options);
+        // A host that runs as a module stops at start when the module has no role, or the data source is the
+        // application's own (spec 0089, FR-015, FR-016).
+        elarion.CheckAtStart(RunAsModuleRole.Gap);
         return elarion;
     }
 

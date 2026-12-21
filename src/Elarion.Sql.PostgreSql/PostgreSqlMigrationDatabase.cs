@@ -58,6 +58,11 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
         _logger = logger ?? NullLogger.Instance;
     }
 
+    /// <summary>
+    /// The connection string a session opens its own connection by; <see langword="null"/> over a borrowed data source.
+    /// </summary>
+    internal string? ConnectionString => _connectionString;
+
     private int CommandTimeoutSeconds => ToSeconds(_options.CommandTimeout);
 
     private int LockTimeoutSeconds => ToSeconds(_options.LockTimeout);
