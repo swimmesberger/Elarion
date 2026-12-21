@@ -185,7 +185,7 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   generator writes is a record's key, with its version when it has one (the key statements, ADR-0137), a set of
   keys or of a declared `[SqlForeignKey]`'s values (rows and children by keys, ADR-0157), and an archive's own
   `archived_at` in its purge (ADR-0155); any other predicate, a join or a set-based statement stays hand-written. No
-  navigation properties or lazy loading: children are a second statement and a grouping. The set-based moves into an archive table take the caller's predicate as written. Use real bulk COPY for
+  navigation properties or lazy loading: children are a second statement and a grouping. The set-based moves into an archive table take the caller's predicate as written, and the insert from a query (ADR-0250) the caller's query, between the record's column lists. Use real bulk COPY for
   bulk throughput rather than growing convenience batch APIs into a second bulk subsystem.
 - The SQL tier runs each statement in its provider's fastest form (ADR-0193), measured, never assumed. Its texts stay
   named (`@name`) where they are written; tier code executes a command it built through `SqlCommandExecution`
