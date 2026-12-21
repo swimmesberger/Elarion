@@ -8,8 +8,9 @@ using Xunit;
 namespace Elarion.Tests.Actors;
 
 /// <summary>
-/// Spec 0086, FR-019: an actor runs for the application. Its loop starts in the execution context of the code that
-/// activated it, so without a mark of its own its turns would be inside an application call or not by accident.
+/// Spec 0086, FR-019: an actor runs for the application. Its loop starts on an empty execution context (FR-042,
+/// <see cref="ActorActivationFlowTests"/>), so it marks its whole activation itself: a transport's flow, which is
+/// outside an application call, still activates an actor whose turns run inside one.
 /// </summary>
 public sealed class ActorApplicationCallTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

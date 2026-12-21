@@ -2388,6 +2388,16 @@ minor releases may include breaking changes.
   in for everyone. It now answers `forbidden` before the handler or the stream starts, without asking the authorizer,
   and counts the denial. Inside an application call it still runs, as who may call is not asked there. What to do: pass
   the operation permission, or the requirement the handler is meant to have.
+- **An actor's turns no longer run on the execution context of the code that reached it first** (`Elarion.Actors`,
+  spec 0086 FR-042). An activation's loop started on the execution context of the first call, and kept it until the
+  actor passivated: every later turn, whoever sent it, saw that caller's `Activity.Current`, culture, logging scopes and
+  any value the application keeps in an `AsyncLocal`. Without a listener on the `Elarion.Actors` source, what the
+  application traced inside a turn hung under the first caller's trace. Framework state leaked the same way: an actor
+  first reached inside a call of a durable object was refused every later call to that object, and one first reached
+  inside a schedule's job that runs in a tenant's store refused `ITenantLoop` in every later turn. The loop now starts
+  on an empty execution context; its turns still run as the actor's module and inside an application call, and the
+  `actor.process` span still parents under the caller's `actor.call` span. What to do: nothing, unless a turn relied
+  on the first caller's context; pass what it needs as an argument of the call.
 - **The outbox no longer sorts its whole backlog for every claim** (`Elarion.Messaging.Outbox`). The claim takes the
   oldest pending groups in the order of `occurred_on_utc, id`, but the only index for pending rows started with
   `target_role`, so PostgreSQL read every pending row and sorted them for each batch of 100: 0.1 ms with 100 rows

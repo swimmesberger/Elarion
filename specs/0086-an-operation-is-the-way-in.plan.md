@@ -66,8 +66,8 @@ exist only there. Type names in this plan are today's unless a slice says otherw
    handler's name and the same two ways out.
 9. **Event delivery.** The generated delegate of a consumer wraps the call in `ApplicationCall.Begin()`. This also
    settles the method form, which is no handler and has no pipeline to mark the call. The actor relay's delegate does the
-   same, and the actor cell marks its whole activation, since its loop starts in the context of whatever code activated
-   the actor.
+   same, and the actor cell marks its whole activation, since its loop starts on an empty execution context (choice 17)
+   and is in no application call of its own.
 10. **"May" and "can" for `Transports`.** The generator reads whether `Transports` was written. An operation that
     answers a file, or a stream operation, with no `Transports` argument is left out of the transports that route by
     name; with an argument that names one it is `ELRPC005`.
@@ -152,9 +152,12 @@ exist only there. Type names in this plan are today's unless a slice says otherw
     flusher's `Task.Run`) are created through `OwnFlow.Start` (`src/Shared/OwnFlow/`, compiled into `Elarion` and
     `Elarion.ClientEvents`), which suppresses the flow of the execution context as
     `Elarion.Jobs` does, so neither the mark nor an activity, a tenant or an after-commit queue of the creator reaches
-    them. Read for the same shape and left as they are: the actor cell (it begins the call for its whole activation
-    already), the node timers, the job worker, workflows and durable objects (they begin it already); the outbox and
-    the in-memory bus (the generated delivery delegate begins it); `ModuleHostedService` and an application's own
+    them. The actor cell already began the call for its whole activation, but its loop started on the execution context
+    of the code that reached the actor first and kept it until the actor passivated, so that code's activity, culture,
+    tenant schedule and durable object call reached every later turn; it starts the loop through `OwnFlow.Start` too
+    (compiled into `Elarion.Actors`) and keeps entering the module code and beginning the call. Read for the same shape
+    and left as they are: the node timers, the job worker, workflows and durable objects (they begin it already); the
+    outbox and the in-memory bus (the generated delivery delegate begins it); `ModuleHostedService` and an application's own
     `IElarionCommand` (an entry point of the application's own, which begins the call itself, as the hosted service of
     `ApplicationCall`'s example does; the framework's `db seed` runs the seeds through `SeedAsync`); `ISqlHintListener`
     (a synchronous notification on the listening connection's reads, which cannot send a handler); the TCP outbound
@@ -240,7 +243,7 @@ clause with no test is under "Not verified".
 | A handler is code: no attribute, no permission | `PermissionCatalogGeneratorTests.Spec0086_FR011_…`, `AuthorizationGeneratorTests.Spec0086_FR001_FR011_FR014_…`, `JobGeneratorTests.Spec0086_FR001_FR011_FR014_…` (no permission, a job's handler); `AuthorizationGeneratorTests.Spec0086_FR020_…` (a consumer); `OperationApplicationCallTests.Spec0086_FR018_…`, `AfterCommitApplicationCallTests`, `ElarionTestFixtureScenarios.Spec0086_FR038_…` (an admitted operation and the application send it) |
 | An operation lets callers in | `PermissionCatalogGeneratorTests.Spec0086_FR010_FR012_…`, `ModuleBootstrapperTransportTests.Bootstrapper_InfersOperationName_FromModuleAndHandlerName`, `StreamHandlerRegistrationGeneratorTests.Spec0086_FR002_FR012_…`, `ATransportIsACallersEntryOverHttpTests.Spec0086_FR021_…` |
 | A caller cannot reach a handler that is no operation | `NoCallerReachesAHandlerThatIsNoOperationTests` (gRPC, connections, a custom transport, an endpoint of the host, a response that is no `Result`), `ATransportIsACallersEntryOverHttpTests.Spec0086_FR014_…` and `ApplicationCallGuardDecoratorTests` (a mapped stream, the warning, the throw), `EventConsumerRegistrationGeneratorTests.Spec0086_FR020_…` and `.Spec0086_AConsumerThatIsAnOperation_…`, `ElarionTestFixtureScenarios.Spec0086_FR038_…` |
-| What an operation says about its callers guards its entry, and only that | `TheApplicationSendsAnyHandlerTests` (a role at the entry, two operations sent in process, a consumer, a stream operation), `InProcessAuthorizationTests` (a policy, a global rule, the ceiling, no user), `AfterCommitApplicationCallTests`, `CalDavSourceTests`, `CardDavSourceTests` and `WebPushEndpointsTests` (`Spec0086_FR043_…`), `StreamedFileApplicationCallTests`, `BufferApplicationCallTests`, `ClientEventObserverApplicationCallTests`, `ClientConnectionRegistryTests.Spec0086_FR042_…`, `SessionHandlerTests.Spec0086_FR042_…`, `MigrationApplicationCallTests` |
+| What an operation says about its callers guards its entry, and only that | `TheApplicationSendsAnyHandlerTests` (a role at the entry, two operations sent in process, a consumer, a stream operation), `InProcessAuthorizationTests` (a policy, a global rule, the ceiling, no user), `AfterCommitApplicationCallTests`, `CalDavSourceTests`, `CardDavSourceTests` and `WebPushEndpointsTests` (`Spec0086_FR043_…`), `StreamedFileApplicationCallTests`, `BufferApplicationCallTests`, `ClientEventObserverApplicationCallTests`, `ClientConnectionRegistryTests.Spec0086_FR042_…`, `SessionHandlerTests.Spec0086_FR042_…`, `MigrationApplicationCallTests`, `ActorActivationFlowTests` (an actor's loop keeps nothing of the code that reached it first) |
 | A transport is always a caller's entry | `AgentToolCallerTests`, `TransportEntryTests`, `ATransportIsACallersEntryTests`, `ATransportIsACallersEntryOverHttpTests`, `CalDavSourceAuthorizationTests` and `CardDavSourceAuthorizationTests` (`Spec0086_FR024_…`), `ApplicationCallContractTests` |
 | A resource rule holds on every call | `TheApplicationSendsAnyHandlerTests.Spec0086_FR026_…` and `.Spec0086_FR027_…` (an event's delivery without a user), `InProcessAuthorizationTests.Spec0086_FR026_…`, `JobGeneratorTests.Spec0068_FR007_Spec0086_FR031_…` (`ELJOB005`), `AuthorizationGeneratorTests.Spec0086_FR040_…` (`ELAUTH020`) |
 | An operation is carried where it can be | `ElarionManifestGeneratorTests.Spec0086_FR008_…`, `ModuleBootstrapperTransportTests.Spec0086_FR006_…` and `.Spec0086_FR008_…`, `TheApplicationSendsAnyHandlerTests.Spec0086_FR021_AStreamOperation_…`, `TransportEntryTests.Spec0086_FR024_AStreamEnumerated…`, `AuthorizationGeneratorTests.Spec0086_FR009_FR010_…`, `PermissionCatalogGeneratorTests.Spec0086_FR010_FR012_…` |
