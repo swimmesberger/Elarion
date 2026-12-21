@@ -2,6 +2,8 @@
 
 ## 2026-12-21
 
+* **Update**: [ADR-0253](decisions/0253-queues-of-one-priority-share-a-node-s-starts-by-their-weights.md) is accepted and [spec 0093](../specs/0093-queue-weights.md) approved; neither is built yet
+* **Creation**: [ADR-0253](decisions/0253-queues-of-one-priority-share-a-node-s-starts-by-their-weights.md) (proposed) and [spec 0093](../specs/0093-queue-weights.md) (draft) with its [plan](../specs/0093-queue-weights.plan.md): the queues of one priority share a node's starts by their weights, so tiers of the same work get shares instead of strict priority or a limit that reserves places; the [glossary](../GLOSSARY.md) gains Queue weight, and [the design of durable work](durable-work.md) lists the spec beside spec 0084
 * **Update**: the amendment of [ADR-0174](decisions/0174-binary-copy-on-the-sql-session.md) gained the benchmark of the check and the staged copy, and says the staged copy answers the rows the move stored; the [glossary](../GLOSSARY.md) entry Copy-in names the staged case.
 * **Update**: [ADR-0174](decisions/0174-binary-copy-on-the-sql-session.md) gained an amendment: CopyInAsync stages the rows in a temporary table and moves them with one INSERT … SELECT where row-level security applies to the login, since PostgreSQL refuses COPY FROM there (the forced tenant policy of ADR-0190).
 
