@@ -240,13 +240,13 @@ public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrations
             var largeRef = new BlobRef { Value = "legacy-large" };
             (await blobs.ReadAllBytesAsync(largeRef, Ct)).Should().Equal(large);
             (await blobs.ReadAllBytesAsync(new BlobRef { Value = "legacy-small" }, Ct)).Should().Equal([1, 2, 3]);
-            await using (var range = await blobs.OpenReadAsync(largeRef, 100_000, 50_000, Ct)) {
+            await using (var range = await blobs.OpenReadAsync(largeRef, new BlobReadOptions { Offset = 100_000, Length = 50_000 }, Ct)) {
                 (await BlobTestContent.ReadAllAsync(range!, Ct)).Should().Equal(large[100_000..150_000]);
             }
 
             var compressedRef = new BlobRef { Value = "legacy-compressed" };
             (await blobs.ReadAllBytesAsync(compressedRef, Ct)).Should().Equal(compressed);
-            await using (var range = await blobs.OpenReadAsync(compressedRef, 190_000, 20_000, Ct)) {
+            await using (var range = await blobs.OpenReadAsync(compressedRef, new BlobReadOptions { Offset = 190_000, Length = 20_000 }, Ct)) {
                 (await BlobTestContent.ReadAllAsync(range!, Ct)).Should().Equal(compressed[190_000..210_000]);
             }
 
@@ -255,7 +255,7 @@ public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrations
                              .BeginAsync(UnitOfWorkOptions.Default, Ct)) {
                 (await blobs.ReadAllBytesAsync(largeRef, Ct)).Should().Equal(large);
                 (await blobs.ReadAllBytesAsync(compressedRef, Ct)).Should().Equal(compressed);
-                await using (var range = await blobs.OpenReadAsync(compressedRef, 190_000, 20_000, Ct)) {
+                await using (var range = await blobs.OpenReadAsync(compressedRef, new BlobReadOptions { Offset = 190_000, Length = 20_000 }, Ct)) {
                     (await BlobTestContent.ReadAllAsync(range!, Ct)).Should().Equal(compressed[190_000..210_000]);
                 }
 

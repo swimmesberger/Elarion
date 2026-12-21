@@ -87,7 +87,7 @@ The core `IBlobStore` is intentionally small:
 | Method | Purpose |
 | --- | --- |
 | `SaveAsync(BlobUploadRequest, Stream)` | Streams content in and returns a `BlobRef`. |
-| `OpenReadAsync` | Opens a disposable `BlobDownload` carrying metadata plus an open content stream. |
+| `OpenReadAsync(BlobRef, BlobReadOptions)` | Opens a disposable `BlobDownload` carrying metadata plus an open stream of the blob, or of [a part of it](#reading-a-part-of-a-blob). |
 | `GetMetadataAsync` | Loads metadata without content. |
 | `ExistsAsync` | Checks whether a reference exists. |
 | `DeleteAsync` | Deletes a referenced blob. |
@@ -100,6 +100,8 @@ them for free:
 | Extension | Purpose |
 | --- | --- |
 | `SaveAsync(BlobUploadRequest, byte[])` | Stores an in-memory byte array. |
+| `OpenReadAsync(BlobRef)` | Opens the whole blob. |
+| `ToStreamedFileAsync`, `ToStreamedFile` | The blob as the [streamed file](/docs/capabilities/transports/http-endpoints#ranges-and-resumed-downloads) of an HTTP response, which opens only what the client asks for. |
 | `SaveFromFileAsync` | Stores content from a local file path (opened as a stream, no backend file assumption). |
 | `DownloadContentAsync` | Loads metadata plus bytes into a `BlobContent`. |
 | `ReadAllBytesAsync` | Loads just the content bytes. |
@@ -328,15 +330,21 @@ return new DownloadAttachment.Response(
     blob.Data);
 ```
 
-To avoid materializing large content, stream instead. `DownloadToAsync` copies straight to a
-destination such as the HTTP response body — the store opens, copies, and disposes the source for you:
+To avoid materializing large content, stream instead. For an HTTP response, return the blob as a
+[streamed file](/docs/capabilities/transports/http-endpoints#streamed-files-http-only-endpoints): the client can resume
+the download, and the server opens only what it sends.
 
 ```csharp
-response.ContentType = "application/octet-stream";
-var found = await blobs.DownloadToAsync(blobRef, response.Body, ct);
-if (!found) {
-    return Results.NotFound();
-}
+var file = await blobs.ToStreamedFileAsync(blobRef, ct);
+if (file is null) return AppError.NotFound("No such attachment.");
+return file with { FileName = attachment.FileName };
+```
+
+`DownloadToAsync` copies to any other destination — the store opens, copies, and disposes the source for you:
+
+```csharp
+await using var target = File.Create(path);
+var found = await blobs.DownloadToAsync(blobRef, target, ct);
 ```
 
 `OpenReadAsync` is the lower-level pull primitive: it hands you the open stream plus metadata. You own
@@ -349,9 +357,36 @@ if (download is null) {
     return;
 }
 
-response.ContentType = download.Metadata.ContentType;
-await download.Content.CopyToAsync(response.Body, ct);
+await foreach (var line in ReadLinesAsync(download.Content, ct)) {
+    // …
+}
 ```
+
+### Reading a part of a blob
+
+`BlobReadOptions` names the part: how many bytes to leave out at the start, and how many to read at most. The store finds
+the first byte without reading what comes before it, and sends no more than one unit of its storage besides the part:
+
+```csharp
+// The last 64 KiB of an archive, where its index is.
+var metadata = await blobs.GetMetadataAsync(blobRef, ct);
+if (metadata is null) return;
+await using var tail = await blobs.OpenReadAsync(
+    blobRef, new BlobReadOptions { Offset = Math.Max(0, metadata.Size - 65_536) }, ct);
+```
+
+`Metadata` always describes the whole blob; `Range` says which bytes the stream holds. Every store treats the edges alike:
+
+| Asked for | Answer |
+| --- | --- |
+| A length that reaches past the end, or none | The bytes up to the end |
+| An offset at or past the end, a length of zero, any part of an empty blob | A download with metadata and no bytes |
+| A part of a blob that does not exist | `null`, as for the whole blob |
+| A negative offset or length | `ArgumentOutOfRangeException`, when the options are created |
+
+The metadata and the bytes of one download belong to the same version. Two downloads may not: when you put a file
+together from several reads, compare `Metadata.ContentSha256`. The PostgreSQL store reads the
+[content rows](#content-io) that hold the part; the Azure store asks the service for the part alone.
 
 Use `GetMetadataAsync` when you only need filename, content type, or size for a listing. Use
 `DeleteAsync` when the owning record is removed and the blob should not be retained.

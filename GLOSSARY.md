@@ -982,6 +982,11 @@ configured row size, keyed by its owner and the byte offset it starts at. Comple
 blob without copying them (ADR-0254).
 _Avoid_: chunk (a piece a client sends), block, page, segment
 
+**Byte range**:
+A run of bytes inside content whose size is known, by its offset and length (`ByteRange`): what an opened part of a blob
+holds, and what a streamed file is asked to open. It lies within the content, and may hold no bytes (ADR-0257).
+_Avoid_: chunk, slice, segment, window
+
 **ElarionFile**:
 The small, in-memory file payload of a handler. Large exports and uploads use the staged-blob tier instead.
 _Avoid_: attachment, stream (for a small file), form file
@@ -1009,7 +1014,7 @@ _Avoid_: upload target (the generated client's method and member pair), upload p
 **Streamed file**:
 The file response of an HTTP-only handler (`ElarionStreamedFile`): content written to the response body after
 the handler pipeline has run, never buffered. A deferred streamed file decides after the pipeline, before its first
-byte, which file it is or that it is refused. Only HTTP carries it; JSON surfaces use an ElarionFile or a
+byte, which file it is or that it is refused. A ranged streamed file opens only the byte range an answer sends. Only HTTP carries it; JSON surfaces use an ElarionFile or a
 pending blob.
 _Avoid_: file stream, push stream, download result
 

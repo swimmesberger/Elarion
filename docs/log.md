@@ -2,6 +2,7 @@
 
 ## 2026-12-21
 
+* **Creation**: [ADR-0257](decisions/0257-a-blob-is-read-by-range-and-a-streamed-file-opens-the-part-it-answers.md), proposed, which amends [ADR-0098](decisions/0098-streamed-files-for-http-only-endpoints.md) and takes up the proposal of [ADR-0254](decisions/0254-postgresql-blob-content-is-stored-in-rows-of-a-fixed-size.md) in another shape: a blob is read by range through one options parameter, a streamed file opens the part it answers, and several ranges in one request are answered with the whole file; with [spec 0096](../specs/0096-range-reads-and-partial-downloads.md), a draft, and its plan
 * **Update**: accepted [ADR-0256](decisions/0256-a-service-account-owns-app-passwords-and-a-rotation-overlaps.md) and approved [spec 0094](../specs/0094-machine-credentials.md); [ADR-0237](decisions/0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md) and the [glossary](../GLOSSARY.md) entries no longer say proposed
 * **Creation**: [Large files in PostgreSQL rows](research/2026-12-21-large-files-in-postgresql-rows.md), a research note on how PostgreSQL handles large values and which other systems store content in pieces, written after [ADR-0254](decisions/0254-postgresql-blob-content-is-stored-in-rows-of-a-fixed-size.md) to check its design
 * **Update**: accepted [ADR-0254](decisions/0254-postgresql-blob-content-is-stored-in-rows-of-a-fixed-size.md) and approved [spec 0095](../specs/0095-large-blobs-in-postgresql.md); range reads in the blob contract stay a proposal that gets an ADR of its own

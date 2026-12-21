@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Diagnostics.Metrics;
 using AwesomeAssertions;
+using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Blobs;
 using Elarion.Blobs.PostgreSql;
@@ -231,17 +232,97 @@ public sealed class PostgreSqlBlobContentRowsIntegrationTests(PostgreSqlSmallRow
             : null;
 
         async Task<byte[]> RangeAsync(long offset, long? length) {
-            await using var download = await store.OpenReadAsync(blobRef, offset, length, Ct);
+            await using var download = await store.OpenReadAsync(blobRef, new BlobReadOptions { Offset = offset, Length = length }, Ct);
             download!.Metadata.Size.Should().Be(content.Length);
-            return await ReadInPiecesAsync(download.Content, 300);
+            var bytes = await ReadInPiecesAsync(download.Content, 300);
+            download.Range.Should().Be(
+                new ByteRange { Offset = Math.Min(offset, content.Length), Length = bytes.Length });
+            return bytes;
         }
 
         (await RangeAsync(1500, 2000)).Should().Equal(content[1500..3500]);
         (await RangeAsync(1024, 1024)).Should().Equal(content[1024..2048]);
+        (await RangeAsync(1023, 2)).Should().Equal(content[1023..1025]);
+        (await RangeAsync(0, 1)).Should().Equal(content[..1]);
+        (await RangeAsync(1500, 0)).Should().BeEmpty();
+        (await RangeAsync(5000, null)).Should().BeEmpty();
         (await RangeAsync(4990, 100)).Should().Equal(content[4990..]);
         (await RangeAsync(3000, null)).Should().Equal(content[3000..]);
         (await RangeAsync(6000, 10)).Should().BeEmpty();
         (await RangeAsync(3000, long.MaxValue)).Should().Equal(content[3000..]);
+
+        var missing = new BlobRef { Value = "no-such-blob" };
+        (await store.OpenReadAsync(missing, new BlobReadOptions { Offset = 1, Length = 1 }, Ct)).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore, false)]
+    [InlineData(StoreHost.EntityFrameworkCore, true)]
+    [InlineData(StoreHost.Sql, false)]
+    [InlineData(StoreHost.Sql, true)]
+    public async Task OpenReadAsync_AnEmptyBlob_HasEveryRange_AndNoBytes(StoreHost kind, bool inTransaction) {
+        var host = await fixture.GetHostAsync(kind);
+        await using var scope = host.CreateScope();
+        var store = scope.Get<IBlobStore>();
+        var blobRef = await store.SaveAsync(NewRequest(), new MemoryStream(), Ct);
+        await using var transaction = inTransaction
+            ? await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)
+            : null;
+
+        foreach (var options in new[] {
+                     BlobReadOptions.Whole, new BlobReadOptions { Offset = 5 }, new BlobReadOptions { Length = 5 }
+                 }) {
+            await using var download = await store.OpenReadAsync(blobRef, options, Ct);
+
+            download!.Range.Should().Be(new ByteRange { Offset = 0, Length = 0 });
+            (await ReadInPiecesAsync(download.Content, 10)).Should().BeEmpty();
+        }
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task OpenReadAsync_ARangeOfABlobSavedInTheSameUnitOfWork_ReadsItsOwnBytes(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
+        await using var scope = host.CreateScope();
+        var store = scope.Get<IBlobStore>();
+        var content = Random(5000, 41);
+        await using var transaction = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct);
+        var blobRef = await store.SaveAsync(NewRequest(), new MemoryStream(content), Ct);
+
+        await using var download = await store.OpenReadAsync(
+            blobRef, new BlobReadOptions { Offset = 1000, Length = 3000 }, Ct);
+
+        (await ReadInPiecesAsync(download!.Content, 700)).Should().Equal(content[1000..4000]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenReadAsync_ASmallRangeOfALargeBlob_ReceivesAFewRows(bool inTransaction) {
+        await using var host = await fixture.CreateHostAsync(
+            StoreHost.Sql,
+            services => services.AddElarionPostgreSqlBlobStore(options => options.ContentRowSize = 1024 * 1024));
+        await using var scope = host.CreateScope();
+        var store = scope.Get<IBlobStore>();
+        const int size = 32 * 1024 * 1024;
+        const int offset = size / 2 - 1000;
+        var content = Random(size, 42);
+        var blobRef = await store.SaveAsync(NewRequest(), new MemoryStream(content), Ct);
+        await using var transaction = inTransaction
+            ? await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)
+            : null;
+
+        long received;
+        using (var traffic = new ReceivedBytes(host.ConnectionString)) {
+            await using var download = await store.OpenReadAsync(
+                blobRef, new BlobReadOptions { Offset = offset, Length = 2000 }, Ct);
+            (await ReadInPiecesAsync(download!.Content, 4096)).Should().Equal(content[offset..(offset + 2000)]);
+            received = traffic.Total;
+        }
+
+        // The part crosses a row boundary, so at most its two rows, and not the 32 MiB of the blob.
+        received.Should().BeInRange(2000, 3 * 1024 * 1024);
     }
 
     [Theory]
@@ -563,7 +644,7 @@ public sealed class PostgreSqlBlobContentRowsIntegrationTests(PostgreSqlSmallRow
             : null;
 
         // From the middle of the second row, so the synchronous read also skips bytes and crosses rows.
-        await using var download = await store.OpenReadAsync(blobRef, 1500, null, Ct);
+        await using var download = await store.OpenReadAsync(blobRef, new BlobReadOptions { Offset = 1500 }, Ct);
         using var memory = new MemoryStream();
         var piece = new byte[700];
         int read;

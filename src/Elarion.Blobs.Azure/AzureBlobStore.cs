@@ -42,6 +42,9 @@ public sealed class AzureBlobStore(
     /// <summary>The block a save reads, hashes and stages at a time; content up to it is one Put Blob.</summary>
     internal const int BlockSize = 4 * 1024 * 1024;
 
+    // How often a read opens again when the blob was overwritten between its metadata and its content.
+    private const int OpenAttempts = 3;
+
     private readonly ConcurrentDictionary<string, byte> _ensuredContainers = new(StringComparer.Ordinal);
 
     /// <inheritdoc />
@@ -134,19 +137,50 @@ public sealed class AzureBlobStore(
     }
 
     /// <inheritdoc />
-    public async Task<BlobDownload?> OpenReadAsync(BlobRef blobRef, CancellationToken cancellationToken) {
+    /// <remarks>
+    /// A part is one ranged download, so the service sends its bytes and no others. The whole blob is opened as the SDK's
+    /// seekable stream, which fetches it piece by piece.
+    /// </remarks>
+    public async Task<BlobDownload?> OpenReadAsync(
+        BlobRef blobRef,
+        BlobReadOptions options,
+        CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(options);
         var location = AzureBlobLocation.Parse(blobRef);
         var blob = client.GetBlobContainerClient(location.Container).GetBlobClient(location.Name);
 
-        try {
-            var properties = await blob.GetPropertiesAsync(cancellationToken: cancellationToken);
-            var content = await blob.OpenReadAsync(
-                new BlobOpenReadOptions(false), cancellationToken);
-            return new BlobDownload(ToMetadata(location, properties.Value), content);
-        }
-        catch (RequestFailedException ex) when (ex.Status == 404) {
-            return null;
-        }
+        for (var attempt = 1;; attempt++)
+            try {
+                var properties = (await blob.GetPropertiesAsync(cancellationToken: cancellationToken)).Value;
+                var metadata = ToMetadata(location, properties);
+                var range = options.Within(metadata.Size);
+                // The service refuses a range without bytes, so nothing is asked for.
+                if (range.Length == 0) return new BlobDownload(metadata, new MemoryStream([], false), range);
+
+                // Only the version the metadata describes, so a blob overwritten in between is noticed.
+                var sameVersion = new BlobRequestConditions { IfMatch = properties.ETag };
+                if (range.Length == metadata.Size)
+                    return new BlobDownload(
+                        metadata,
+                        await blob.OpenReadAsync(
+                            new BlobOpenReadOptions(false) { Conditions = sameVersion }, cancellationToken));
+
+                var part = await blob.DownloadStreamingAsync(
+                    new BlobDownloadOptions {
+                        Range = new HttpRange(range.Offset, range.Length), Conditions = sameVersion
+                    },
+                    cancellationToken);
+                return new BlobDownload(metadata, part.Value.Content, range);
+            }
+            catch (RequestFailedException ex) when (ex.Status == 404) {
+                return null;
+            }
+            catch (RequestFailedException ex) when (ex.Status == 412) {
+                // Overwritten between its metadata and its content: read both again.
+                if (attempt == OpenAttempts)
+                    throw new IOException(
+                        $"The content of blob {blobRef.Value} kept changing while it was opened; open it again.", ex);
+            }
     }
 
     /// <inheritdoc />

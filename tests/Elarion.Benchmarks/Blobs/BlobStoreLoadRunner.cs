@@ -257,7 +257,7 @@ public static class BlobStoreLoadRunner {
                 // The metadata read opens the session's connection first, so the timing covers the range alone.
                 await store.GetMetadataAsync(blobRef, CancellationToken.None);
                 var watch = Stopwatch.StartNew();
-                await using (var download = await store.OpenReadAsync(blobRef, 300 * MiB, MiB, CancellationToken.None)) {
+                await using (var download = await store.OpenReadAsync(blobRef, new BlobReadOptions { Offset = 300 * MiB, Length = MiB }, CancellationToken.None)) {
                     await download!.Content.CopyToAsync(Stream.Null);
                 }
 

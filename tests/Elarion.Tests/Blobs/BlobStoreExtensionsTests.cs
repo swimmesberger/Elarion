@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Elarion.Abstractions;
 using Elarion.Blobs;
 using Xunit;
 
@@ -10,6 +11,50 @@ public sealed class BlobStoreExtensionsTests {
         Name = "report.bin",
         ContentType = "application/octet-stream"
     };
+
+    [Fact]
+    public async Task ToStreamedFileAsync_StatesWhatTheStoreKnows_AndOpensOnlyWhatIsAskedFor() {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new FakeBlobStore();
+        var blobRef = new BlobRef { Value = "blob-1" };
+        store.Seed(blobRef, Metadata(blobRef, 5) with { ContentType = "video/mp4", ContentSha256 = "hash" }, [1, 2, 3, 4, 5]);
+
+        await using var file = await store.ToStreamedFileAsync(blobRef, ct);
+
+        file!.IsRanged.Should().BeTrue();
+        file.Length.Should().Be(5);
+        file.ContentType.Should().Be("video/mp4");
+        file.EntityTag.Should().Be("hash");
+        file.FileName.Should().BeNull();
+        file.LastModified.Should().BeNull();
+        store.Opened.Should().BeEmpty();
+        var part = await file.OpenRangeAsync(new ByteRange { Offset = 1, Length = 2 }, ct);
+        using var bytes = new MemoryStream();
+        await part.Value.WriteToAsync(bytes, ct);
+        bytes.ToArray().Should().Equal(2, 3);
+        store.Opened.Should().Equal(new ByteRange { Offset = 1, Length = 2 });
+        (await store.ToStreamedFileAsync(new BlobRef { Value = "none" }, ct)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ToStreamedFile_ABlobGoneOrReplacedSinceItsMetadata_IsRefused() {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new FakeBlobStore();
+        var blobRef = new BlobRef { Value = "blob-1" };
+        var range = new ByteRange { Offset = 0, Length = 2 };
+        var metadata = Metadata(blobRef, 2) with { ContentSha256 = "old" };
+        store.Seed(blobRef, metadata, [1, 2]);
+        await using var file = store.ToStreamedFile(metadata);
+
+        store.Seed(blobRef, metadata with { ContentSha256 = "new" }, [3, 4]);
+        var replaced = await file.OpenRangeAsync(range, ct);
+        await store.DeleteAsync(blobRef, ct);
+        var gone = await file.OpenRangeAsync(range, ct);
+
+        replaced.Error.Kind.Should().Be(ErrorKind.Conflict);
+        replaced.Error.Code.Should().Be(ErrorCodes.ConcurrencyConflict);
+        gone.Error.Kind.Should().Be(ErrorKind.NotFound);
+    }
 
     [Fact]
     public async Task SaveAsync_FromBytes_ForwardsReadableStreamAndFillsContentLength() {
