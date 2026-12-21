@@ -298,6 +298,108 @@ exports none and the build warns, `ELRPC012`), together with the map's cap as `m
 `rpcSortKeys['{method}']` and `rpcMaxSortLevels['{method}']`, so a frontend reads the allowed keys and how many it may
 combine instead of copying them.
 
+### Sort keys known only at run time
+
+A sort map lists its keys when the handler type loads. A list whose columns are defined at run time — fields an
+administrator adds to a kind of record, whose ids differ per installation — cannot list their keys, so the map declares
+a **sort key family** instead: a prefix next to its keys. A requested key that is no declared key and starts with the
+prefix belongs to the family, and the rest of it is the key's name (`field:built` is the name `built` of the family
+`field:`). The handler binds what each name orders by per request, from the definitions it loads anyway, before it
+validates and pages
+([ADR-0122](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0122-typed-dynamic-values-and-runtime-sort-keys.md)):
+
+```csharp
+private static readonly SortMap<Property> Sort = SortMap<Property>
+    .CreateBuilder("name", p => p.Name).ThenBy(p => p.Id)
+    .AddFamily("field:")                   // keys "field:<name>", ascending unless the request says otherwise
+    .ThenBy(p => p.Id)                     // the tiebreakers of the family's keys
+    .Build();
+
+public async ValueTask<Result<OffsetPage<PropertyItem>>> HandleAsync(Query query, CancellationToken ct) {
+    var fields = await definitions.GetFieldsAsync(ct);   // name -> definition, the list's columns
+    var sort = Sort.WithFamily("field:", name => fields.TryGetValue(name, out var field)
+        ? SortKeySelector<Property>.By(p => JsonMember.Number(p.FieldValues, field.Key), SortNulls.Last)
+        : null);
+    if (sort.Validate(query.Sort) is { } badSort) return badSort;
+
+    return await db.Properties.ToOffsetPageAsync(query, p => new PropertyItem(p.Id, p.Name), sort, maxSize: 100, ct);
+}
+```
+
+`JsonMember.Number` reads one member of a `jsonb` column as a number on PostgreSQL and in memory alike (see
+[reading a member of a JSON column](/docs/capabilities/entity-framework#reading-a-member-of-a-json-column)); any
+selector the query's provider translates works the same way.
+
+- **The resolver keeps the list of allowed keys the server's.** It answers what a name orders by, or `null` for a name
+  it does not know. The name reaches it as the request wrote it: look it up, never build an expression or a statement
+  from its text.
+- **`WithFamily` returns a bound map** with the same keys, families, cap and default; the static map is unchanged, and
+  binding copies no key and compiles nothing. `Validate`, `Apply` and the paging calls take the bound map as they take
+  any other. Call it once per family when a map declares several.
+- **A family key is a sort key.** It combines with declared keys and other family keys (`+city,-field:built`), counts
+  towards the cap, takes `+` and `-`, applies the family's declared direction when bare (`AddFamily("field:",
+  SortDirection.Descending)`), and brings the family's tiebreakers when it is the last key. The family's prefix matches
+  case-insensitively.
+- **Where rows without a value go** is the selector's choice: `SortKeySelector<T>.By(selector, SortNulls.Last)` orders
+  them after every row with a value in both directions, `SortNulls.First` before, and `SortNulls.Default` (the default)
+  leaves them where the database puts them. A run-time value is missing on most rows, so pick one. `First` and `Last`
+  need a selector that can be `null`; on a value type that never is, `By` throws.
+
+A family key is refused like any unknown key, so `Apply` falls back to the default key and `Validate` answers
+`paging.sort_key_unknown`, when its name is empty (`field:`), when the resolver answers `null`, and when the map was
+never bound: a handler that forgets `WithFamily` refuses every key of the family instead of sorting by something. The
+same family key named twice is refused as repeated (`field:built,field:BUILT`), and the cap is checked before any
+resolver is asked. The default message names each family by its prefix after the allowed keys (`Unknown sort key
+'field:color'. Allowed keys: name, field:*.`), and the `SortRefusal` a message hook receives carries the map's
+`KeyFamilies`.
+
+A prefix may not be blank, contain a comma or white space, or start with `+` or `-` (`AddFamily` throws), and a key
+reads one way only: `Build` throws when a declared key starts with a family's prefix (`fieldOrder` next to `field`) or
+one prefix starts with another (`field:` next to `field:x:`).
+
+On the [SQL session](#pages-on-the-sql-session) the resolver answers a sortable column of the record instead of a
+selector. A run-time value is no column of a table, so the list reads a record of its own with a column its statement
+computes, and the handler learns which field the sort names when it validates the sort, before it writes the
+statement. One computed column holds one field, so the resolver refuses a second field in the same sort:
+
+```csharp
+[SqlRecord("properties")]
+public sealed partial record PropertyRow {
+    [SqlKey] public required Guid Id { get; init; }
+    public required string Name { get; init; }
+    public required decimal FieldSort { get; init; }   // computed by the list's statement
+}
+
+private static readonly SqlSortMap<PropertyRow> Sort = SqlSortMap<PropertyRow>
+    .CreateBuilder("name", PropertyRow.SortBy.Name).ThenBy(PropertyRow.SortBy.Id)
+    .AddFamily("field:").ThenBy(PropertyRow.SortBy.Id)
+    .Build();
+
+string? sorted = null;                     // the storage key of the field the sort names
+var sort = Sort.WithFamily("field:", name => {
+    if (!fields.TryGetValue(name, out var field) || (sorted is not null && sorted != field.Key)) return null;
+    sorted = field.Key;
+    return PropertyRow.SortBy.FieldSort;
+});
+if (sort.Validate(query.Sort) is { } badSort) return badSort;
+
+var page = await db.QueryOffsetPageAsync<PropertyRow>(
+    $"""
+     SELECT id, name, coalesce((field_values ->> {sorted ?? ""})::numeric, 0) AS field_sort
+     FROM properties WHERE owner_id = {user.UserId}
+     """, query, sort, maxSize: 100, ct);
+```
+
+The member's key is bound as a parameter. A sort column stays non-nullable on this tier, so the statement decides where
+rows without a value go (`coalesce` above). A keyset cursor carries the family key it was read under: a cursor of
+`field:built` is refused with `MalformedCursorException` for `field:area`, although both order by `field_sort`. A
+cursor of declared keys is the one it was before families existed.
+
+The [operation schema](/docs/capabilities/transports/schema-generation) exports a map's families from the handler's
+static map under `sortKeyFamilies`, next to `sortKeys`, each with its `prefix` and the `direction` a bare key applies,
+and the generated client gives them as `rpcSortKeyFamilies['{method}']`. A client offers a family's keys from the
+run-time definitions it already shows as columns. A map without a family exports what it exported before.
+
 ### Mapping a page
 
 `Map(selector)` on a `Page<T>` or an `OffsetPage<T>` projects every item and keeps the cursors, flags and total, so

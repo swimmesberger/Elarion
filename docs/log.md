@@ -2,6 +2,8 @@
 
 ## 2026-12-20
 
+* **Update**: [ADR-0122](decisions/0122-typed-dynamic-values-and-runtime-sort-keys.md) now records what building it showed: a number reads at most 28 digits, the column must be `jsonb`, a date member cannot carry an expression index, a list on the SQL session sorts by one field of a family per computed column, and the discriminated union did not generate before the export kept the discriminator required.
+* **Update**: [ADR-0122](decisions/0122-typed-dynamic-values-and-runtime-sort-keys.md) revised from a draft for discussion into a decision: sort key families on both tiers and in the schema, a typed read of a JSON member (`JsonMember`) for EF Core on PostgreSQL instead of a filter map, and canonical text with exported formats as the recommended pattern for values whose type is chosen at run time, with the discriminated union proven by a generator test; [spec 0087](../specs/0087-run-time-sort-keys-and-json-members.md) and its [plan](../specs/0087-run-time-sort-keys-and-json-members.plan.md) build it
 * **Creation**: [ADR-0242](decisions/0242-an-agent-skill-ships-in-the-elarion-package.md) (accepted): the `elarion` skill ships in the `Elarion` NuGet package, after Microsoft described the convention for skills in packages
 
 ## 2026-12-18
