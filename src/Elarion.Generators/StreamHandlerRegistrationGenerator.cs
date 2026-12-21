@@ -370,8 +370,15 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         AppendConcreteRegistration(sb, handler.HandlerFqn);
         sb.AppendLine(
             $"        services.Add(new ServiceDescriptor(typeof({iface}), sp => Build(sp), __handlerLifetime));");
+        // A stream operation has a way in of its own (ADR-0246), the same pipeline built a second time with the check of
+        // who may call in its authorization stage; a stream handler that is no operation has none.
+        if (handler.IsOperation)
+            sb.AppendLine(
+                $"        services.Add(new ServiceDescriptor(typeof(global::Elarion.Abstractions.IStreamOperation<{handler.RequestFqn}, {handler.ItemFqn}>), sp => new global::Elarion.Pipeline.StreamOperation<{handler.RequestFqn}, {handler.ItemFqn}>(Build(sp, wayIn: true)), __handlerLifetime));");
         sb.AppendLine("        return services; }");
-        sb.AppendLine($"    private static {iface} Build(global::System.IServiceProvider sp) {{");
+        sb.AppendLine(handler.IsOperation
+            ? $"    private static {iface} Build(global::System.IServiceProvider sp, bool wayIn = false) {{"
+            : $"    private static {iface} Build(global::System.IServiceProvider sp) {{");
         sb.AppendLine($"        {iface} handler = sp.GetRequiredService<{handler.HandlerFqn}>();");
         sb.AppendLine(
             "        var steps = __pipeline is null ? new global::System.Collections.Generic.List<global::Elarion.Abstractions.Pipeline.PipelineStep>() : null;");
@@ -400,15 +407,17 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
             foreach (var resource in handler.Resources)
                 sb.AppendLine(
                     $"            new(typeof({resource.ResourceTypeFqn}), new global::Elarion.Abstractions.Authorization.ResourceOperation({HandlerRegistrationGenerator.FormatStringLiteral(resource.Operation)}), static request => request.{resource.IdPath}, {(resource.ResourceTypeName is null ? "null" : HandlerRegistrationGenerator.FormatStringLiteral(resource.ResourceTypeName))}{(resource.DenyAsNotFound ? $", {HandlerRegistrationGenerator.ResourceDenialNotFoundFqn}" : string.Empty)}),");
+            // The way in checks who may call on every call (ADR-0246).
+            var close = handler.IsOperation ? "        }, checksCaller: wayIn);" : "        });";
             if (handler.MemberPermissions.IsEmpty) {
-                sb.AppendLine("        });");
+                sb.AppendLine(close);
             }
             else {
                 sb.AppendLine(
                     $"        }}, new global::Elarion.Abstractions.Authorization.MemberPermissionBinding<{handler.RequestFqn}>[] {{");
                 foreach (var requirement in handler.MemberPermissions)
                     HandlerRegistrationGenerator.AppendMemberPermissionBinding(sb, requirement, "            ", "new");
-                sb.AppendLine("        });");
+                sb.AppendLine(close);
             }
 
             sb.AppendLine(

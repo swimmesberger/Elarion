@@ -9,6 +9,17 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **The way in to an operation: `IOperation<TRequest, TResponse>`, `IStreamOperation<TRequest, TItem>` and
+  `IOperationSender`** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, spec 0088, ADR-0246): the generated
+  registration of a handler with `[Operation]` registers it twice, with one lifetime: as `IHandler<,>`
+  (`IStreamHandler<,>`), which the application resolves, and as `IOperation<,>` (`IStreamOperation<,>`), the way in a
+  transport resolves. The way in is the same pipeline, stage for stage and in the same order, built a second time; its
+  authorization stage checks who may call on every call, wherever it is called from, so a call it refuses is traced,
+  audited and seen by the Outer slot as before. A handler without `[Operation]`, and a handler registered by hand, has
+  no way in. `IOperationSender` has the signatures of `IHandlerSender` and sends through the way in, in the scope it is
+  resolved from, so the scope's user is checked as the caller: the sender for a route or a middleware written by hand.
+  `AddElarion` registers it; `AddElarionOperationSender()` registers it in a host composed by hand.
+  `AuthorizationDecorator` and `StreamAuthorizationDecorator` take `checksCaller`, which the way in sets.
 - **`ELMOD035`, a relation name completed at run time** (`Elarion.Generators`, spec 0089 FR-017 to FR-019,
   ADR-0248): a warning where a module's SQL text, in code or in a migration script, holds only a part of a relation's
   name: beside an interpolated or a concatenated value (`$"… FROM billing.{table}"`, `"… FROM " + table`), a format

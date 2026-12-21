@@ -23,21 +23,28 @@ namespace Elarion.Pipeline;
 /// </param>
 /// <param name="resourceBindings">The typed accessors of the handler's <c>[RequireResource]</c> ids.</param>
 /// <param name="memberPermissionBindings">The typed accessors of the handler's <c>[RequirePermissionFor]</c> members.</param>
+/// <param name="checksCaller">
+/// Whether the stage checks who may call on every call: <see langword="true"/> in the way in of a stream operation
+/// (<see cref="IStreamOperation{TRequest,TItem}"/>, ADR-0246); <see langword="false"/> in the stream handler's pipeline,
+/// which checks who may call only outside an application call.
+/// </param>
 public sealed class StreamAuthorizationDecorator<TRequest, TItem>(
     IStreamHandler<TRequest, TItem> inner,
     StreamHandlerMetadata metadata,
     IAuthorizer authorizer,
     string? operationPermission = null,
     IReadOnlyList<ResourceRequirementBinding<TRequest>>? resourceBindings = null,
-    IReadOnlyList<MemberPermissionBinding<TRequest>>? memberPermissionBindings = null
+    IReadOnlyList<MemberPermissionBinding<TRequest>>? memberPermissionBindings = null,
+    bool checksCaller = false
 ) : IStreamHandler<TRequest, TItem> {
     /// <inheritdoc />
     public async ValueTask<Result<IAsyncEnumerable<TItem>>> HandleAsync(TRequest request, CancellationToken ct) {
         // Who may call is asked where a caller enters, never when the application sends the stream handler in process
         // (ADR-0245, points 4 and 5): inside an application call only its resource rules are evaluated, and a stream
         // handler without one starts without a call to the authorizer.
+        // The way in, which a transport resolves, asks who may call wherever it is called from (ADR-0246).
         AuthorizationRequirements requirements;
-        if (ApplicationCall.IsActive) {
+        if (!checksCaller && ApplicationCall.IsActive) {
             if (resourceBindings is not { Count: > 0 })
                 return await ApplicationCallStream.StartAsync(inner, request, ct).ConfigureAwait(false);
 

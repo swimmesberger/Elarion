@@ -39,21 +39,28 @@ namespace Elarion.Pipeline;
 /// </param>
 /// <param name="resourceBindings">The typed accessors of the handler's <c>[RequireResource]</c> ids.</param>
 /// <param name="memberPermissionBindings">The typed accessors of the handler's <c>[RequirePermissionFor]</c> members.</param>
+/// <param name="checksCaller">
+/// Whether the stage checks who may call on every call: <see langword="true"/> in the way in of an operation
+/// (<see cref="IOperation{TRequest,TResponse}"/>, ADR-0246), which a transport resolves; <see langword="false"/> in the
+/// handler's pipeline, which checks who may call only outside an application call.
+/// </param>
 public sealed class AuthorizationDecorator<TRequest, TResponse>(
     IHandler<TRequest, TResponse> inner,
     HandlerMetadata metadata,
     IAuthorizer authorizer,
     string? operationPermission = null,
     IReadOnlyList<ResourceRequirementBinding<TRequest>>? resourceBindings = null,
-    IReadOnlyList<MemberPermissionBinding<TRequest>>? memberPermissionBindings = null
+    IReadOnlyList<MemberPermissionBinding<TRequest>>? memberPermissionBindings = null,
+    bool checksCaller = false
 ) : IHandler<TRequest, TResponse>
     where TResponse : IResultFailureFactory<TResponse> {
     /// <inheritdoc />
     public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
         // Who may call is asked where a caller enters, never when the application sends the handler in process
         // (ADR-0245, points 4 and 5): inside an application call only the resource rules are evaluated, and a handler
-        // without one goes straight in, without a call to the authorizer.
-        if (ApplicationCall.IsActive)
+        // without one goes straight in, without a call to the authorizer. The way in, which a transport resolves, asks
+        // who may call wherever it is called from (ADR-0246).
+        if (!checksCaller && ApplicationCall.IsActive)
             return resourceBindings is { Count: > 0 } ? HandleInProcessAsync(request, ct) : inner.HandleAsync(request, ct);
 
         return HandleCallerAsync(request, ct);

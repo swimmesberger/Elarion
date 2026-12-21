@@ -192,6 +192,7 @@ public sealed partial class HandlerRegistrationGenerator {
             sb.AppendLine($"            typeof({interfaceType}),");
             sb.AppendLine($"            sp => {factory},");
             sb.AppendLine("            __handlerLifetime));");
+            AppendWayInRegistration(sb, handler);
         }
         else {
             // Event consumer (ADR-0046): keyed by the handler's identity so any number of consumers — hand-written
@@ -220,13 +221,44 @@ public sealed partial class HandlerRegistrationGenerator {
         }
     }
 
+    // An operation has a way in of its own (ADR-0246): IOperation<TReq, TResp>, which a transport resolves, is the same
+    // pipeline built a second time, with the check of who may call in the authorization stage. A handler that is no
+    // operation gets none, so no caller can reach it. An event consumer is registered by its key only, and has none
+    // either: no transport resolves a consumer.
+    internal static bool HasWayIn(HandlerInfo handler) {
+        return handler.IsOperation && handler.EventConsumerKey is null;
+    }
+
+    private static void AppendWayInRegistration(StringBuilder sb, HandlerInfo handler) {
+        if (!HasWayIn(handler))
+            return;
+
+        var pipelineResponse = PipelineHandler(handler).ResponseFqn;
+        var pipeline = handler.VariantContractDeps.IsEmpty
+            ? "BuildPipeline(sp, wayIn: true)"
+            : $"new global::Elarion.Abstractions.Pipeline.AsyncResolvedHandler<{handler.RequestFqn}, {pipelineResponse}>(sp, BuildWayInAsync)";
+        // A handler with declared errors answers a transport with Result<T> (ADR-0210): the edge stands outside the way
+        // in as it stands outside the handler's pipeline.
+        if (handler.ErrorUnion is { } union)
+            pipeline = $"new global::Elarion.Pipeline.ErrorUnionHandler<{handler.RequestFqn}, {union.ValueFqn}, {union.ResultFqn}>({pipeline})";
+
+        sb.AppendLine("        services.Add(new ServiceDescriptor(");
+        sb.AppendLine($"            typeof(global::Elarion.Abstractions.IOperation<{handler.RequestFqn}, {handler.ResponseFqn}>),");
+        sb.AppendLine($"            sp => new global::Elarion.Pipeline.Operation<{handler.RequestFqn}, {handler.ResponseFqn}>({pipeline}),");
+        sb.AppendLine("            __handlerLifetime));");
+    }
+
     // The shared pipeline factory: builds the decorator chain once per resolution, preserving normal scoped
     // lifetimes. The normal registration calls it synchronously; a variant handler's async builder calls
     // the same method after awaiting its variant dependencies, so the chain is defined exactly once.
     private static void AppendBuildPipelineMethods(StringBuilder sb, HandlerInfo handler) {
         var ifaceFqn = $"global::Elarion.Abstractions.IHandler<{handler.RequestFqn}, {handler.ResponseFqn}>";
 
-        sb.AppendLine($"    private static {ifaceFqn} BuildPipeline(global::System.IServiceProvider sp)");
+        // The way in of an operation is the same chain, built with wayIn set: only the authorization stage reads it.
+        var wayIn = HasWayIn(handler);
+        sb.AppendLine(wayIn
+            ? $"    private static {ifaceFqn} BuildPipeline(global::System.IServiceProvider sp, bool wayIn = false)"
+            : $"    private static {ifaceFqn} BuildPipeline(global::System.IServiceProvider sp)");
         sb.AppendLine("    {");
         sb.AppendLine($"                {ifaceFqn} handler =");
         sb.AppendLine($"                    {InnermostHandlerExpression(handler)};");
@@ -288,7 +320,7 @@ public sealed partial class HandlerRegistrationGenerator {
         AppendVisibilityDecorator(sb, handler);
         // Authorization is the outermost functional gate (just inside tracing): a denied request never touches
         // caching, the transaction, validation, or the handler, yet the denial is still traced.
-        AppendAuthorizationDecorator(sb, handler);
+        AppendAuthorizationDecorator(sb, handler, wayIn);
         // Slot Outer: every call, a refused one included, inside tracing and the audit outcome observer.
         AppendSlot(sb, handler, HandlerDecoratorDiscovery.SlotOuter, "Outer");
         // The outer audit decorator wraps authorization so denied attempts are observed and recorded on the
@@ -329,6 +361,22 @@ public sealed partial class HandlerRegistrationGenerator {
             sb.AppendLine($"        await __variantCache.WarmAsync<{contractFqn}>(sp, ct).ConfigureAwait(false);");
 
         sb.AppendLine("        return BuildPipeline(sp);");
+        sb.AppendLine("    }");
+
+        if (!wayIn)
+            return;
+
+        sb.AppendLine(
+            $"    private static async global::System.Threading.Tasks.ValueTask<{ifaceFqn}> BuildWayInAsync(");
+        sb.AppendLine("        global::System.IServiceProvider sp,");
+        sb.AppendLine("        global::System.Threading.CancellationToken ct)");
+        sb.AppendLine("    {");
+        sb.AppendLine(
+            "        var __variantCache = sp.GetRequiredService<global::Elarion.Abstractions.Features.VariantResolutionCache>();");
+        foreach (var contractFqn in handler.VariantContractDeps.AsImmutableArray)
+            sb.AppendLine($"        await __variantCache.WarmAsync<{contractFqn}>(sp, ct).ConfigureAwait(false);");
+
+        sb.AppendLine("        return BuildPipeline(sp, wayIn: true);");
         sb.AppendLine("    }");
     }
 
@@ -681,7 +729,7 @@ public sealed partial class HandlerRegistrationGenerator {
             : $"{indent}    }}, new string[] {{ {string.Join(", ", requirement.AnyOf)} }}),");
     }
 
-    private static void AppendAuthorizationDecorator(StringBuilder sb, HandlerInfo handler) {
+    private static void AppendAuthorizationDecorator(StringBuilder sb, HandlerInfo handler, bool wayIn) {
         // An operation that admits its caller without a check of its own ([AllowAnonymous]) opens the application call
         // for what it sends in process, as the authorization decorator does for an admitted caller (ADR-0245, FR-018).
         if (handler.IsOperation && !handler.HasAuthorization) {
@@ -714,6 +762,13 @@ public sealed partial class HandlerRegistrationGenerator {
                 sb.Append(",");
                 sb.AppendLine();
                 sb.Append("                    memberPermissionBindings: __memberPermissionBindings");
+            }
+
+            // The way in checks who may call on every call (ADR-0246).
+            if (wayIn) {
+                sb.Append(",");
+                sb.AppendLine();
+                sb.Append("                    checksCaller: wayIn");
             }
 
             sb.AppendLine(");");

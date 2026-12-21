@@ -128,6 +128,7 @@ public static class ElarionComposition {
     private static void AddFrameworkDefaults(ElarionBuilder elarion) {
         var services = elarion.Services;
         services.AddElarionHandlerSender();
+        services.AddElarionOperationSender();
         services.AddElarionAfterCommit();
         services.AddElarionJobContext();
         services.AddElarionErrorContractMonitor();

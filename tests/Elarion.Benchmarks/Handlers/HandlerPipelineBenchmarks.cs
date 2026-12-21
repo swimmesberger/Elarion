@@ -59,6 +59,14 @@ namespace Elarion.Benchmarks.Handlers;
 /// <item><c>ResolveScopedWithHostWideDecorator</c> — the same in a host whose contributor attaches one pass-through
 /// host-wide decorator in the <c>Outer</c> slot: the per-request cost of a host-wide decorator.</item>
 /// <item><c>ViaHandlerSender</c> — the same through the typed <see cref="IHandlerSender"/> mediator.</item>
+/// <item><c>AuthorizedOperationThroughTheWayIn</c> — <c>AuthorizedOperation</c> as a transport reaches it (ADR-0246): the
+/// same cached chain, its authorization stage told to check who may call on every call, behind the
+/// <see cref="Operation{TRequest,TResponse}"/> adapter that is the way in. The difference to <c>AuthorizedOperation</c> is
+/// the adapter's call.</item>
+/// <item><c>ResolveWayInScopedAndCall</c> / <c>ViaOperationSender</c> — <c>ResolveScopedAndCall</c> and
+/// <c>ViaHandlerSender</c> through the way in: <see cref="IOperation{TRequest,TResponse}"/> resolved from a fresh scope
+/// (the chain built again behind the adapter, one object more per resolution), directly and through
+/// <see cref="IOperationSender"/>.</item>
 /// <item><c>SuspendingDirectCall</c> / <c>SuspendingDecorated</c> — a handler that really suspends (a plain
 /// <c>async</c> method awaiting <c>Task.Yield()</c>, standing in for the database call of a typical handler), bare and
 /// behind the observability decorator. The other arms complete synchronously; these show what a suspension costs,
@@ -93,6 +101,7 @@ public class HandlerPipelineBenchmarks {
     private IHandler<EchoRequest, Result<int>> _suspendingDecorated = null!;
     private IHandler<EchoRequest, Result<int>> _anonymousOperation = null!;
     private IHandler<EchoRequest, Result<int>> _authorizedOperation = null!;
+    private IOperation<EchoRequest, Result<int>> _authorizedOperationWayIn = null!;
     private IHandler<EchoRequest, Result<int>> _handlerThatIsNoOperation = null!;
     private IHandler<EchoRequest, Result<int>> _decoratedWithAsyncPassThrough = null!;
     private ApplicationCall.Scope _applicationCall;
@@ -159,6 +168,10 @@ public class HandlerPipelineBenchmarks {
             new AuthorizationDecorator<EchoRequest, Result<int>>(
                 new EchoHandler(), EchoMetadata, authorizer, operationPermission),
             operationPermission);
+        _authorizedOperationWayIn = new Operation<EchoRequest, Result<int>>(Observed(
+            new AuthorizationDecorator<EchoRequest, Result<int>>(
+                new EchoHandler(), EchoMetadata, authorizer, operationPermission, checksCaller: true),
+            operationPermission));
 
         _handlerThatIsNoOperation = Observed(
             new ApplicationCallGuardDecorator<EchoRequest, Result<int>>(
@@ -192,26 +205,32 @@ public class HandlerPipelineBenchmarks {
     private static ServiceProvider BuildProvider(IHandlerPipelineContributor? contributor) {
         var services = new ServiceCollection();
         services.AddScoped<EchoHandler>();
-        services.AddScoped<IHandler<EchoRequest, Result<int>>>(static sp => {
-            IHandler<EchoRequest, Result<int>> handler = sp.GetRequiredService<EchoHandler>();
-            var metadata = new HandlerMetadata(typeof(EchoHandler), typeof(EchoRequest), typeof(Result<int>));
-            var host = HandlerPipelineContributions.Resolve(sp, metadata, ref _hostContribution);
-            if (host is not null) handler = host.Decorate(PipelineSlot.Inner, handler, sp, null);
-            if (host is not null) handler = host.Decorate(PipelineSlot.Admitted, handler, sp, null);
-            if (host is not null) handler = host.Decorate(PipelineSlot.Outer, handler, sp, null);
-            handler = new ObservabilityDecorator<EchoRequest, Result<int>>(
-                handler,
-                "bench.echo",
-                metadata,
-                sp.GetServices<IHandlerContextEnricher>(),
-                sp.GetService<ILoggerFactory>());
-            return handler;
-        });
+        services.AddScoped<IHandler<EchoRequest, Result<int>>>(static sp => BuildChain(sp));
+        // The way in, as the generator registers it for an operation: the chain built a second time behind the adapter.
+        services.AddScoped<IOperation<EchoRequest, Result<int>>>(static sp =>
+            new Operation<EchoRequest, Result<int>>(BuildChain(sp)));
         services.AddElarionHandlerSender();
+        services.AddElarionOperationSender();
         if (contributor is not null)
             services.AddSingleton(contributor);
 
         return services.BuildServiceProvider();
+    }
+
+    private static IHandler<EchoRequest, Result<int>> BuildChain(IServiceProvider sp) {
+        IHandler<EchoRequest, Result<int>> handler = sp.GetRequiredService<EchoHandler>();
+        var metadata = new HandlerMetadata(typeof(EchoHandler), typeof(EchoRequest), typeof(Result<int>));
+        var host = HandlerPipelineContributions.Resolve(sp, metadata, ref _hostContribution);
+        if (host is not null) handler = host.Decorate(PipelineSlot.Inner, handler, sp, null);
+        if (host is not null) handler = host.Decorate(PipelineSlot.Admitted, handler, sp, null);
+        if (host is not null) handler = host.Decorate(PipelineSlot.Outer, handler, sp, null);
+        handler = new ObservabilityDecorator<EchoRequest, Result<int>>(
+            handler,
+            "bench.echo",
+            metadata,
+            sp.GetServices<IHandlerContextEnricher>(),
+            sp.GetService<ILoggerFactory>());
+        return handler;
     }
 
     private static HandlerPipelineContributionCache<EchoRequest, Result<int>>? _hostContribution;
@@ -251,6 +270,12 @@ public class HandlerPipelineBenchmarks {
     [Benchmark]
     public async ValueTask<int> AuthorizedOperation() {
         var result = await _authorizedOperation.HandleAsync(_request, Ct);
+        return result.IsSuccess ? result.Value : throw new InvalidOperationException("The caller was refused.");
+    }
+
+    [Benchmark]
+    public async ValueTask<int> AuthorizedOperationThroughTheWayIn() {
+        var result = await _authorizedOperationWayIn.HandleAsync(_request, Ct);
         return result.IsSuccess ? result.Value : throw new InvalidOperationException("The caller was refused.");
     }
 
@@ -305,6 +330,22 @@ public class HandlerPipelineBenchmarks {
     public async ValueTask<int> ViaHandlerSender() {
         using var scope = _provider.CreateScope();
         var sender = scope.ServiceProvider.GetRequiredService<IHandlerSender>();
+        var result = await sender.SendAsync<EchoRequest, int>(_request, Ct);
+        return result.Value;
+    }
+
+    [Benchmark]
+    public async ValueTask<int> ResolveWayInScopedAndCall() {
+        using var scope = _provider.CreateScope();
+        var operation = scope.ServiceProvider.GetRequiredService<IOperation<EchoRequest, Result<int>>>();
+        var result = await operation.HandleAsync(_request, Ct);
+        return result.Value;
+    }
+
+    [Benchmark]
+    public async ValueTask<int> ViaOperationSender() {
+        using var scope = _provider.CreateScope();
+        var sender = scope.ServiceProvider.GetRequiredService<IOperationSender>();
         var result = await sender.SendAsync<EchoRequest, int>(_request, Ct);
         return result.Value;
     }
