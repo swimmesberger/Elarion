@@ -25,7 +25,7 @@ internal sealed partial record BlobContentRow {
     public long ByteOffset { get; init; }
 
     /// <summary>The content bytes of the row.</summary>
-    public required byte[] Data { get; init; }
+    public required byte[] Content { get; init; }
 }
 
 /// <summary>

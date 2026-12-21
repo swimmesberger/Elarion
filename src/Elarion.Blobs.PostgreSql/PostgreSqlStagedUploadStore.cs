@@ -1,4 +1,3 @@
-using System.Buffers;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
 using Microsoft.Extensions.Options;
@@ -81,57 +80,46 @@ internal sealed class PostgreSqlStagedUploadStore(
         var remaining = row.Length is long declared ? declared - row.Offset : long.MaxValue;
         if (remaining <= 0) return Map(row);
 
-        var rowSize = options.Value.ContentRowSize;
-        var buffer = ArrayPool<byte>.Shared.Rent(rowSize);
         var position = offset;
-        try {
-            var connection = (NpgsqlConnection)await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-            var command = connection.CreateCommand();
-            await using (command.ConfigureAwait(false)) {
-                // One statement per row: it advances the session's offset only from where the row starts and inserts the
-                // row only if it did, so the guard and the bytes it admits are one atomic step.
-                command.CommandText =
-                    $"""
-                     WITH advanced AS (
-                         UPDATE {StagedUploadRowSqlMapper.TableName} SET upload_offset = upload_offset + $3
-                         WHERE id = $1 AND upload_offset = $2 AND blob_id IS NULL
-                         RETURNING id)
-                     INSERT INTO {BlobContentRows.Table} (upload_id, byte_offset, data)
-                     SELECT id, $2, $4 FROM advanced
-                     """;
-                var at = new NpgsqlParameter<long>();
-                var length = new NpgsqlParameter<long>();
-                var data = new NpgsqlParameter<ReadOnlyMemory<byte>> { NpgsqlDbType = NpgsqlDbType.Bytea };
-                command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = uploadId });
-                command.Parameters.Add(at);
-                command.Parameters.Add(length);
-                command.Parameters.Add(data);
+        var connection = await session.GetNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        await using (command.ConfigureAwait(false)) {
+            // One statement per row: it advances the session's offset only from where the row starts and inserts the
+            // row only if it did, so the guard and the bytes it admits are one atomic step.
+            command.CommandText =
+                $"""
+                 WITH advanced AS (
+                     UPDATE {StagedUploadRowSqlMapper.TableName} SET upload_offset = upload_offset + $3
+                     WHERE id = $1 AND upload_offset = $2 AND blob_id IS NULL
+                     RETURNING id)
+                 INSERT INTO {BlobContentRows.Table} (upload_id, byte_offset, content)
+                 SELECT id, $2, $4 FROM advanced
+                 """;
+            var at = new NpgsqlParameter<long>();
+            var length = new NpgsqlParameter<long>();
+            var data = new NpgsqlParameter<ReadOnlyMemory<byte>> { NpgsqlDbType = NpgsqlDbType.Bytea };
+            command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = uploadId });
+            command.Parameters.Add(at);
+            command.Parameters.Add(length);
+            command.Parameters.Add(data);
 
-                var rows = 0;
-                while (remaining > 0) {
-                    var wanted = (int)Math.Min(rowSize, remaining);
-                    var read = await chunk
-                        .ReadAtLeastAsync(buffer.AsMemory(0, wanted), wanted, false, cancellationToken)
-                        .ConfigureAwait(false);
-                    if (read == 0) break;
-
-                    command.Transaction = (NpgsqlTransaction?)session.CurrentTransaction;
-                    at.TypedValue = position;
-                    length.TypedValue = read;
-                    data.TypedValue = buffer.AsMemory(0, read);
-                    if (++rows == 2) await command.PrepareAsync(cancellationToken).ConfigureAwait(false);
-                    if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 0)
-                        throw new StagedUploadConflictException(
-                            $"Upload session '{uploadId}' is no longer at offset {position}.");
-
-                    position += read;
-                    remaining -= read;
-                    if (read < wanted) break;
-                }
-            }
-        }
-        finally {
-            ArrayPool<byte>.Shared.Return(buffer);
+            var rows = 0;
+            position += await BlobContentRows.CutAsync(
+                    chunk,
+                    options.Value.ContentRowSize,
+                    remaining,
+                    async (written, bytes) => {
+                        command.Transaction = (NpgsqlTransaction?)session.CurrentTransaction;
+                        at.TypedValue = offset + written;
+                        length.TypedValue = bytes.Length;
+                        data.TypedValue = bytes;
+                        if (++rows == 2) await command.PrepareAsync(cancellationToken).ConfigureAwait(false);
+                        if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 0)
+                            throw new StagedUploadConflictException(
+                                $"Upload session '{uploadId}' is no longer at offset {offset + written}.");
+                    },
+                    cancellationToken)
+                .ConfigureAwait(false);
         }
 
         return Map(row) with { Offset = position };
@@ -146,80 +134,83 @@ internal sealed class PostgreSqlStagedUploadStore(
 
         // Write the pending blob and stamp the session's blob_id atomically: a crash between the two would leave a
         // finished session without its blob reference, and the garbage collector would later delete the blob silently.
-        // One transaction makes both land or neither: the caller's when one is open, otherwise a unit of work begun
-        // here on the session. The blob store writes on the same session, so its statements join it.
-        var unit = session.CurrentTransaction is null
-            ? await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, cancellationToken).ConfigureAwait(false)
-            : null;
-        try {
-            // The row lock holds every append off until the transaction ends; an append waiting on it then finds the
-            // session complete and reports a conflict. Every append that committed before is in the rows read below.
-            var row = await session
-                .QueryFirstOrDefaultAsync<StagedUploadRow>(
-                    $"{StagedUploadRow.Select} WHERE id = {uploadId} FOR UPDATE",
+        // The blob store writes on the same session, so its statements join the same transaction.
+        return await session
+            .RunAtomicallyAsync(
+                unitOfWork, () => CompleteCoreAsync(uploadId, completion, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<StagedUpload> CompleteCoreAsync(
+        string uploadId,
+        StagedUploadCompletion completion,
+        CancellationToken cancellationToken) {
+        // The row lock holds every append off until the transaction ends; an append waiting on it then finds the
+        // session complete and reports a conflict. Every append that committed before is in the rows read below.
+        var row = await session
+            .QueryFirstOrDefaultAsync<StagedUploadRow>(
+                $"{StagedUploadRow.Select} WHERE id = {uploadId} FOR UPDATE",
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        if (row is null) throw new StagedUploadConflictException($"Upload session '{uploadId}' does not exist.");
+
+        if (row.BlobId is not null) return Map(row);
+
+        if (row.Length is long declared && row.Offset != declared)
+            throw new StagedUploadConflictException(
+                $"Upload session '{uploadId}' declares {declared} bytes but received {row.Offset}.");
+
+        var request = new BlobUploadRequest {
+            Container = row.Container,
+            Name = row.Name,
+            ContentType = row.ContentType,
+            ContentLength = row.Offset,
+            InitialState = BlobLifecycleState.Pending,
+            ExpiresAt = completion.BlobExpiresAt,
+            OwnerId = row.OwnerId
+        };
+        BlobRef blobRef;
+        if (blobStore is PostgreSqlBlobStore postgreSql) {
+            blobRef = await postgreSql.AdoptStagedContentAsync(request, uploadId, row.Offset, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        else {
+            var content = new SessionContentStream(
+                session,
+                BlobContentRows.UploadPieceAt(uploadId, options.Value.ContentRowSize),
+                $"staged upload {uploadId}",
+                0,
+                row.Offset);
+            await using (content.ConfigureAwait(false)) {
+                blobRef = await blobStore.SaveAsync(request, content, cancellationToken).ConfigureAwait(false);
+            }
+
+            // The content now lives in the other store.
+            await session.ExecuteAsync(
+                    $"DELETE FROM {BlobContentRow.Table} WHERE upload_id = {uploadId}",
                     cancellationToken)
                 .ConfigureAwait(false);
-
-            if (row is null) throw new StagedUploadConflictException($"Upload session '{uploadId}' does not exist.");
-
-            if (row.BlobId is not null) return Map(row);
-
-            if (row.Length is long declared && row.Offset != declared)
-                throw new StagedUploadConflictException(
-                    $"Upload session '{uploadId}' declares {declared} bytes but received {row.Offset}.");
-
-            var request = new BlobUploadRequest {
-                Container = row.Container,
-                Name = row.Name,
-                ContentType = row.ContentType,
-                ContentLength = row.Offset,
-                InitialState = BlobLifecycleState.Pending,
-                ExpiresAt = completion.BlobExpiresAt,
-                OwnerId = row.OwnerId
-            };
-            BlobRef blobRef;
-            if (blobStore is PostgreSqlBlobStore postgreSql) {
-                blobRef = await postgreSql.AdoptStagedContentAsync(request, uploadId, row.Offset, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            else {
-                var content = new SessionContentStream(
-                    session, BlobContentRows.UploadRowAt(uploadId), $"staged upload {uploadId}", 0, row.Offset);
-                await using (content.ConfigureAwait(false)) {
-                    blobRef = await blobStore.SaveAsync(request, content, cancellationToken).ConfigureAwait(false);
-                }
-
-                // The content now lives in the other store.
-                await session.ExecuteAsync(
-                        $"DELETE FROM {BlobContentRow.Table} WHERE upload_id = {uploadId}",
-                        cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
-            // Mark complete, seal a deferred length at the received byte count, and stamp the completed-retention
-            // deadline. The session holds no rows any more: they belong to the blob.
-            var sessionExpiresAt = completion.SessionExpiresAt;
-            var affected = await session.ExecuteAsync(
-                    $"""
-                     UPDATE {StagedUploadRow.Table}
-                     SET blob_id = {blobRef.Value}, length = {row.Offset}, expires_at = {sessionExpiresAt}
-                     WHERE id = {uploadId} AND blob_id IS NULL AND upload_offset = {row.Offset}
-                     """,
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-            if (affected == 0)
-                // Unreachable while the row lock holds; kept as the guard it was before the lock.
-                throw new StagedUploadConflictException(
-                    $"Upload session '{uploadId}' changed concurrently while completing.");
-
-            if (unit is not null) await unit.CommitAsync(cancellationToken).ConfigureAwait(false);
-
-            return Map(row with { Length = row.Offset, ExpiresAt = sessionExpiresAt, BlobId = blobRef.Value });
         }
-        finally {
-            if (unit is not null) await unit.DisposeAsync().ConfigureAwait(false);
-        }
+
+        // Mark complete, seal a deferred length at the received byte count, and stamp the completed-retention
+        // deadline. The session holds no rows any more: they belong to the blob.
+        var sessionExpiresAt = completion.SessionExpiresAt;
+        var affected = await session.ExecuteAsync(
+                $"""
+                 UPDATE {StagedUploadRow.Table}
+                 SET blob_id = {blobRef.Value}, length = {row.Offset}, expires_at = {sessionExpiresAt}
+                 WHERE id = {uploadId} AND blob_id IS NULL AND upload_offset = {row.Offset}
+                 """,
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        if (affected == 0)
+            // Unreachable while the row lock holds; kept as the guard it was before the lock.
+            throw new StagedUploadConflictException(
+                $"Upload session '{uploadId}' changed concurrently while completing.");
+
+        return Map(row with { Length = row.Offset, ExpiresAt = sessionExpiresAt, BlobId = blobRef.Value });
     }
 
     /// <inheritdoc />

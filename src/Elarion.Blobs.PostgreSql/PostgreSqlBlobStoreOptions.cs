@@ -23,7 +23,8 @@ public sealed class PostgreSqlBlobStoreOptions {
     /// A save and an append hold one row of content in memory at a time, and so does the database server process that
     /// writes or reads it, so the row size bounds the memory of a transfer whatever the size of the blob. Smaller rows
     /// cost more statements and index entries per byte. Changing it affects only content written afterwards: rows
-    /// already stored keep their size, and a blob may mix row sizes, since every row records its byte offset.
+    /// already stored keep their size, and a blob may mix row sizes, since every row records its byte offset. A stored
+    /// row larger than the setting is read in pieces of at most this size.
     /// </remarks>
     public int ContentRowSize { get; set; } = DefaultContentRowSize;
 }

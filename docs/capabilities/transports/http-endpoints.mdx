@@ -524,7 +524,7 @@ What happens around the bytes:
 
 - **When the content runs.** After the pipeline, in the request's service scope but after the handler's transaction has
   committed. Open what the content needs in the handler, where a missing record still answers `404`; a blob read
-  opened outside a transaction streams from the database without buffering.
+  streams from the database, whether you opened it inside the transaction or outside.
 - **Failures.** Before the first byte, an exception is an ordinary unexpected error, and a deferred file's refusal is
   its ordinary error response. After it, the status is already sent, so the connection is aborted: the client sees a
   failed download, never a truncated file that looks complete.

@@ -14,7 +14,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- bytea content streams through Npgsql's binary protocol: a Stream parameter on write, GetStream on read. -->
+    <!-- Content goes through Npgsql's binary protocol: one bytea parameter per content row on write, GetStream on read. -->
     <PackageReference Include="Npgsql"/>
   </ItemGroup>
 

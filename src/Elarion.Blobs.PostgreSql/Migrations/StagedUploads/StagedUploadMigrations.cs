@@ -87,7 +87,7 @@ internal sealed class StagedUploadContentRowsMigration : ICodeMigration {
         StoreDatabase.ThrowUnlessPostgreSql(context.Connection, StagedUploadMigrations.StoreName, BlobMigrations.Reason);
         return context.ExecuteSqlAsync(
             """
-            INSERT INTO blob_contents (upload_id, byte_offset, data)
+            INSERT INTO blob_contents (upload_id, byte_offset, content)
                 SELECT id, 0, data FROM staged_uploads WHERE blob_id IS NULL AND length(data) > 0;
             ALTER TABLE staged_uploads DROP COLUMN data;
             ALTER TABLE blob_contents ADD CONSTRAINT "FK_blob_contents_staged_uploads_upload_id"

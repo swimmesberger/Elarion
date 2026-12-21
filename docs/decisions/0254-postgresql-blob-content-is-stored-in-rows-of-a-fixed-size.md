@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0254: PostgreSQL blob content is stored in rows of a fixed size"
-description: "The PostgreSQL blob store keeps content as bytea rows of at most 1 MiB (configurable) keyed by byte offset in one blob_contents table that blobs and staged uploads share, so a write needs no length, memory stays at one row, there is no 1 GiB limit, an append inserts rows under the offset guard and a completion hands the rows to the blob without copying them; existing one-value blobs stay where they are as one row at offset 0."
+description: "The PostgreSQL blob store keeps content as bytea rows of at most 1 MiB (configurable) keyed by byte offset in one blob_contents table that blobs and staged uploads share, so a write needs no length, memory stays at about one row, there is no 1 GiB limit, an append inserts rows under the offset guard and a completion hands the rows to the blob without copying them; existing one-value blobs stay where they are as one row at offset 0."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-21T17:00:00Z }
 status: draft
 ---
@@ -51,7 +51,7 @@ blob_contents (
     blob_id     text REFERENCES stored_blobs ON DELETE CASCADE,
     upload_id   text REFERENCES staged_uploads ON DELETE CASCADE,
     byte_offset bigint NOT NULL,
-    data        bytea NOT NULL,                           -- STORAGE EXTERNAL: uncompressed, out of line
+    content     bytea NOT NULL,                           -- STORAGE EXTERNAL: uncompressed, out of line
     CHECK (num_nonnulls(blob_id, upload_id) = 1))
 UNIQUE (blob_id, byte_offset) WHERE blob_id IS NOT NULL
 UNIQUE (upload_id, byte_offset) WHERE upload_id IS NOT NULL
@@ -59,18 +59,31 @@ UNIQUE (upload_id, byte_offset) WHERE upload_id IS NOT NULL
 
 - **The row size** is `PostgreSqlBlobStoreOptions.ContentRowSize`: 1 MiB by default, from 1 KiB to 64 MiB, checked when
   the options are built. It only shapes new writes. A reader goes by each row's offset and length, never by the setting,
-  so rows of different sizes, rows of an earlier setting and the one-value rows of an earlier version all read alike.
-  `STORAGE EXTERNAL` stores the rows uncompressed, because uploaded files are mostly compressed already, and it lets a
-  range read fetch only the TOAST pieces it needs.
+  so rows of different sizes, rows of an earlier setting and the one-value rows of an earlier version all read alike. A
+  row longer than the setting is read in pieces of that size.
+  `STORAGE EXTERNAL` stores the rows uncompressed, because uploaded files are mostly compressed already, and it lets the
+  server read a piece of a row without reading the rest.
 - **A write** cuts the source into rows as it reads it, with one buffer from the pool and one prepared `INSERT` per row.
   It hashes the bytes as they pass and records the size and the SHA-256 in the same transaction (ADR-0099). It needs no
-  length. A `ContentLength` hint is still checked when a caller gives one: the write reads at most one byte past it,
-  and a mismatch fails the write and rolls it back. Saving over a blob deletes its old rows in the same transaction.
+  length. A non-seekable source that comes with a `ContentLength` is held to it: the write reads at most one byte past
+  it, and a mismatch fails the write, so a transfer that breaks off is not stored as if it were whole. For a seekable
+  source the hint means nothing, and the size stored is the size read, as the contract says.
+- **A write that replaces a blob** changes nothing of the old content until the source has ended. The new rows are written
+  at offsets far below zero, beside the old ones. Then the old rows are deleted, one `UPDATE` moves the new ones to their
+  place, which leaves their stored bytes where they are, and the size and hash change with it. The source may therefore
+  be a download of the same blob, read inside the same transaction.
+- **A failed write takes back only itself.** With no transaction open the store runs in one of its own. In the caller's
+  transaction it sets a savepoint and rolls back to it when it fails, so a caller that catches the error and commits keeps
+  the blob it had, and no row of the failed write stays behind. Completing an upload works the same way. The savepoint is
+  the store's own, not a nested unit of work, because committing one of those first saves the tracked changes of every
+  enlisted EF Core context.
 - **A streaming read** (no transaction open) is one ordered `SELECT` in sequential mode on a connection of its own
-  (ADR-0041). Each row becomes a stream of the reader, so one row is in memory at a time in both processes. The
+  (ADR-0041). Each row becomes a stream of the reader, so about one row is in memory at a time in both processes. The
   statement joins `stored_blobs` and checks that the size and hash it read as metadata still hold. If the blob was saved
   again in between, the read opens again, up to three times. The statement's snapshot keeps the content consistent
-  while it is read.
+  while it is read. A read closed before its end cancels the statement first: Npgsql reads a result to its end before it
+  releases the connection, so a cancelled download of a large blob would otherwise fetch all of it. In an ambient
+  `TransactionScope` the rest is read, because cancelling would abort that transaction.
 - **A read inside a transaction** must see the transaction's own writes, so it runs on the session's connection, one
   short statement per row. Between rows the connection is free for the scope's other statements. Each statement uses
   the transaction current when it runs, so the read goes on after a commit. That case is normal: a streamed file
@@ -84,7 +97,7 @@ UNIQUE (upload_id, byte_offset) WHERE upload_id IS NOT NULL
   rows it finished. The committed offset says so, and a tus client resumes from it.
 - **Completion moves the rows to the blob and copies nothing.** It locks the upload row (`FOR UPDATE`), writes the blob's
   metadata and deletes the blob's old rows. One `UPDATE` then sets `blob_id` and clears `upload_id` on the upload's
-  rows, which leaves `data` untouched and keeps the TOAST values. The hash is computed by reading the rows once, and the
+  rows, which leaves `content` untouched and keeps the TOAST values. The hash is computed by reading the rows once, and the
   size and hash are recorded, all in one transaction. When the configured `IBlobStore` is not this package's store, the
   staged rows are streamed into its `SaveAsync` and then deleted.
 - **The surrogate `id`** exists because logical replication needs a replica identity on every table it publishes. A
@@ -97,30 +110,45 @@ Blob content **stays where it is.** Migration step 2 of the `Elarion.Blobs` stre
 blob into one row at offset 0, and sets `STORAGE EXTERNAL` for new rows. It runs no `INSERT … SELECT`, no rewrite and no
 rehash. The existing TOAST values are untouched: a test checks the TOAST relation's file and size before and after.
 Moving existing blobs into 1 MiB rows was rejected. Every byte would be copied and logged at once while the migration
-holds its lock, and the reader handles a long first row anyway. A blob that is saved again is cut into rows like any new
-one.
+holds its lock, and the reader handles a long first row anyway: the server cuts it into pieces of the row size and reads
+only the piece it sends. A blob that is saved again is cut into rows like any new one.
 
-Content still being uploaded is **moved**. Step 2 of the `Elarion.StagedUploads` stream copies each open upload's bytes
-into one row at offset 0, then drops `staged_uploads.data` and adds the foreign key. Upload content is small and short
-lived, and the column it lives in has to go. That stream now depends on `Elarion.Blobs`, because its rows live in the
-blob table. The current callers keep working: `IBlobStore`, `IBlobLifecycle`, `IStagedUploadStore`, the tus endpoint
-and the upload and download endpoints. Applications that created the tables with EF Core migrations have the stream's
-baseline adopted; their step 2 runs the same way.
+One kind of old blob is still read whole: a value PostgreSQL stored compressed, which it did with content that
+compresses well. It has to decompress such a value from the start to cut a piece out of it, so reading it in pieces
+would cost the square of its size. Such a blob costs a read about twice its size in the server, as before, until it is
+saved again.
+
+Content still being uploaded is **moved**. Step 2 of the `Elarion.Blobs.StagedUploads` stream copies each open upload's
+bytes into one row at offset 0, then drops `staged_uploads.data` and adds the foreign key. Upload content is small and
+short lived, and the column it lives in has to go. That stream now depends on `Elarion.Blobs`, because its rows live in
+the blob table.
+
+The step takes the tables as it finds them. It drops the old primary key by the name `pg_constraint` gives, because an EF
+Core naming convention may have named it (`pk_blob_contents`), and only after the `UPDATE` that numbers the rows, because
+PostgreSQL refuses an `UPDATE` on a table that a publication publishes and that has no key (SQLSTATE 55000).
+
+### Nodes of the release before
+
+The content column is renamed from `data` to `content`. The rename protects a deployment in which a node of the release
+before is still up when a new one migrates the database. That node reads the first row it finds for a blob and serves it
+as the whole blob, so 1 MiB of a 3 MiB blob would arrive with no error. After the rename its every read, save and append
+fails on the missing column. The two releases cannot share a database: **stop the old nodes, then start the new release.**
 
 ## Consequences
 
-- No size limit but the database's. The database server's memory per read or write is about one row, 15 to 20 MiB above
+- No size limit but the database's. The database server's memory per read or write is about one row, some 20 MiB above
   an idle backend, whatever the blob's size. Measured through the store, 1 MiB rows, `shared_buffers = 16MB`:
 
   | Size | Save | Streaming read | Read in a transaction |
   |---|---|---|---|
-  | 16 MiB | 32 MiB | 27 MiB | 27 MiB |
-  | 256 MiB | 33 MiB | 28 MiB | 28 MiB |
-  | 768 MiB | 34 MiB | 28 MiB | 28 MiB |
-  | 1,100 MiB | 33 MiB | 28 MiB | 28 MiB |
+  | 16 MiB | 37 MiB | 30 MiB | 30 MiB |
+  | 256 MiB | 33 MiB | 32 MiB | 32 MiB |
+  | 768 MiB | 35 MiB | 33 MiB | 32 MiB |
+  | 1,100 MiB | 36 MiB | 33 MiB | 32 MiB |
 
   An idle backend was 12 MiB. The figures include the shared buffers the backend touched, so they are measured with
-  small shared buffers.
+  small shared buffers. A blob of 256 MiB that an earlier release kept in one value costs a read 33 MiB, streaming or in
+  a transaction; reading that value whole cost 537 MiB.
 - Throughput, pooled connections, `shared_buffers = 256MB`, MB/s, one save and read after another:
 
   | Blobs | Save | Streaming read | Read in a transaction |
@@ -131,7 +159,9 @@ baseline adopted; their step 2 runs the same way.
   | 768 MiB × 1 | 219 | 2,146 | 1,104 |
 
   Under the same settings the one-value layout managed 146, 135, 126 and 101 MB/s to save and 1,006, 1,824, 1,189 and
-  802 MB/s to read. A read inside a transaction costs about half the streaming read, because each row is a round trip
+  802 MB/s to read. The figures are from before a review changed how a blob is replaced, how a read ends and how a long
+  row is cut. Old and new code run alternately afterwards, on a machine busy with other work, showed no difference
+  beyond the noise, which was large. A read inside a transaction costs about half the streaming read, because each row is a round trip
   and is copied once into a pooled buffer.
 - A staged upload of 256 MiB in 64 appends of 4 MiB took 0.67 s and 274 MiB of WAL, the content and about 7 % more. Its
   completion took 0.12 s and 122 KiB of WAL, most of the time spent hashing.
@@ -146,7 +176,11 @@ baseline adopted; their step 2 runs the same way.
 - The row count grows with the content: about 1,000 rows per GiB at the default size. A blob's rows sit next to each
   other in the `(blob_id, byte_offset)` index, so a read is one index range scan.
 - `ContentRowSize` is one more option, but it has a default that needs no tuning and a range the options check.
-- The `staged_uploads.data` column is gone. SQL that read it directly breaks; the store's contract does not change.
+- The `staged_uploads.data` column is gone and `blob_contents.data` is now `content`. SQL that read them directly
+  breaks; the interfaces of the stores do not change.
+- Replacing a blob costs one more `UPDATE` of its new rows, which writes their headers and index entries, not their
+  content. Until the transaction ends the old and the new content are both stored, as with any `UPDATE`.
+- The upgrade needs a stop: no node of the release before may run on the upgraded database.
 
 ## Proposed: range reads in the contract
 
@@ -180,5 +214,12 @@ ADR of its own when it is built. The proposal:
   full. Appends of arbitrary sizes and rows of earlier settings would break that.
 - **No surrogate key, `(blob_id, byte_offset)` as the primary key.** Upload rows have no `blob_id`, and logical
   replication of the table would need `REPLICA IDENTITY FULL`.
+- **A nested unit of work around a write in the caller's transaction.** It has the savepoint, but its commit saves the
+  tracked changes of every enlisted EF Core context first, so storing a file could write a half-built entity.
+- **Deleting the old rows before writing the new ones.** It needs no second `UPDATE`, but a source that reads the blob it
+  replaces then fails, which worked while content was one value.
+- **Keeping the column name and only documenting the order of the upgrade.** A deployment that rolls by default would serve
+  the first row of a large blob as the whole, with no error anywhere.
+- **Cutting a compressed value into pieces as well.** The server decompresses it from its start for every piece.
 - **Moving existing blobs into new rows during the migration.** Rejected under Existing data: it copies everything
   while the migration lock is held, for no gain the reader needs.

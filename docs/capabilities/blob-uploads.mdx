@@ -158,7 +158,7 @@ services.AddElarionPostgreSqlStagedUploads();   // with AddElarionPostgreSql and
 `AddElarionPostgreSqlStagedUploads` also wires the PostgreSQL **blob lifecycle** and its
 `BlobGarbageCollector` (idempotently, via `AddElarionPostgreSqlBlobLifecycle`) — a completed upload
 produces a *pending* blob, so without that collector an abandoned upload would leak its blob forever. The
-staging table `staged_uploads` is the store's own migration stream, `Elarion.Blobs.StagedUploads`
+staging table `staged_uploads` comes with the store's own migration stream, `Elarion.Blobs.StagedUploads`
 (history `elarion_staged_uploads_schema_history`), which runs after the blob store's `Elarion.Blobs`; nothing of either
 is in your `DbContext`. The staged bytes are [content rows](/docs/capabilities/blob-storage#content-io) of the blob
 store's `blob_contents` table, owned by the session. An append inserts rows only while the session's offset still

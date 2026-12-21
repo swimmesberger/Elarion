@@ -73,14 +73,24 @@ internal sealed class BlobTablesMigration : ICodeMigration {
 /// <summary>
 /// Version 2 of the blob stream (ADR-0254): <c>blob_contents</c> becomes content rows. A row belongs to a blob
 /// (<c>blob_id</c>) or, while it is in progress, to a staged upload (<c>upload_id</c>, whose foreign key the
-/// <c>Elarion.Blobs.StagedUploads</c> stream adds), starts at <c>byte_offset</c>, keeps its <c>data</c> uncompressed
-/// out of line (<c>STORAGE EXTERNAL</c>), and has a key of its own, <c>id</c>.
+/// <c>Elarion.Blobs.StagedUploads</c> stream adds), starts at <c>byte_offset</c>, keeps its <c>content</c>
+/// uncompressed out of line (<c>STORAGE EXTERNAL</c>), and has a key of its own, <c>id</c>.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Content stored before keeps its one row: it becomes the row at offset 0 of its blob, which the store reads as any
 /// other. Nothing is copied: the columns are added without a default that would rewrite the table, and the one
-/// <c>UPDATE</c> that numbers the old rows leaves their <c>data</c> alone, so PostgreSQL keeps each stored value where
+/// <c>UPDATE</c> that numbers the old rows leaves their bytes alone, so PostgreSQL keeps each stored value where
 /// it is. Such a blob is cut into rows the next time it is saved.
+/// </para>
+/// <para>
+/// The old key goes only after that <c>UPDATE</c>: a table that a publication publishes takes no <c>UPDATE</c> without
+/// one. Its name is looked up, since a naming convention of the EF Core model that created the table may have chosen it.
+/// </para>
+/// <para>
+/// <c>data</c> becomes <c>content</c> so that a node of the release before fails on it. It reads one row per blob, and
+/// would otherwise serve the first row of a longer blob as if it were the whole.
+/// </para>
 /// </remarks>
 internal sealed class BlobContentRowsMigration : ICodeMigration {
     /// <inheritdoc />
@@ -95,17 +105,24 @@ internal sealed class BlobContentRowsMigration : ICodeMigration {
         StoreDatabase.ThrowUnlessPostgreSql(context.Connection, BlobMigrations.StoreName, BlobMigrations.Reason);
         return context.ExecuteSqlAsync(
             """
-            ALTER TABLE blob_contents DROP CONSTRAINT "PK_blob_contents";
-            ALTER TABLE blob_contents ALTER COLUMN blob_id DROP NOT NULL;
             ALTER TABLE blob_contents ADD COLUMN id bigint;
             ALTER TABLE blob_contents ADD COLUMN upload_id text;
             ALTER TABLE blob_contents ADD COLUMN byte_offset bigint NOT NULL DEFAULT 0;
             ALTER TABLE blob_contents ALTER COLUMN byte_offset DROP DEFAULT;
-            ALTER TABLE blob_contents ALTER COLUMN data SET STORAGE EXTERNAL;
+            ALTER TABLE blob_contents RENAME COLUMN data TO content;
+            ALTER TABLE blob_contents ALTER COLUMN content SET STORAGE EXTERNAL;
             CREATE SEQUENCE blob_contents_id_seq AS bigint OWNED BY blob_contents.id;
             UPDATE blob_contents SET id = nextval('blob_contents_id_seq');
             ALTER TABLE blob_contents ALTER COLUMN id SET DEFAULT nextval('blob_contents_id_seq');
             ALTER TABLE blob_contents ALTER COLUMN id SET NOT NULL;
+            DO $$
+            DECLARE
+                old_key name := (SELECT conname FROM pg_constraint
+                                 WHERE conrelid = 'blob_contents'::regclass AND contype = 'p');
+            BEGIN
+                EXECUTE format('ALTER TABLE blob_contents DROP CONSTRAINT %I', old_key);
+            END $$;
+            ALTER TABLE blob_contents ALTER COLUMN blob_id DROP NOT NULL;
             ALTER TABLE blob_contents ADD CONSTRAINT "PK_blob_contents" PRIMARY KEY (id);
             ALTER TABLE blob_contents ADD CONSTRAINT "CK_blob_contents_owner"
                 CHECK (num_nonnulls(blob_id, upload_id) = 1);

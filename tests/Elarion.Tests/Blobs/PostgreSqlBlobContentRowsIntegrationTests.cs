@@ -1,3 +1,5 @@
+using System.Data.Common;
+using System.Diagnostics.Metrics;
 using AwesomeAssertions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Blobs;
@@ -16,8 +18,9 @@ namespace Elarion.Tests.Blobs;
 /// The PostgreSQL blob store's content rows (ADR-0254), on a store whose rows hold 1 KiB, so a few kilobytes span
 /// several rows: a save cuts a source of unknown length into rows, reads stream them row by row on both paths and from
 /// any offset, a read in a transaction leaves the session free and fails loudly when the blob changes under it, and a
-/// staged upload's appends become rows that completion hands to the blob without copying their bytes. Both hosts;
-/// skips when Docker is unavailable.
+/// staged upload's appends become rows that completion hands to the blob without copying their bytes. A save or a
+/// completion that fails inside the caller's transaction leaves what was stored, and a read closed early leaves the rest
+/// of the blob on the server. Both hosts; skips when Docker is unavailable.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlBlobContentRowsIntegrationTests(PostgreSqlSmallRowBlobStoreFixture fixture)
@@ -238,6 +241,7 @@ public sealed class PostgreSqlBlobContentRowsIntegrationTests(PostgreSqlSmallRow
         (await RangeAsync(4990, 100)).Should().Equal(content[4990..]);
         (await RangeAsync(3000, null)).Should().Equal(content[3000..]);
         (await RangeAsync(6000, 10)).Should().BeEmpty();
+        (await RangeAsync(3000, long.MaxValue)).Should().Equal(content[3000..]);
     }
 
     [Theory]
@@ -321,7 +325,7 @@ public sealed class PostgreSqlBlobContentRowsIntegrationTests(PostgreSqlSmallRow
     [InlineData(StoreHost.Sql)]
     public async Task CompleteAsync_HandsTheRowsToTheBlob_WithoutWritingTheirBytesAgain(StoreHost kind) {
         // Rows of 64 KiB, so their data is stored out of line in the TOAST table; a database of its own, so only this
-        // test writes to it. An UPDATE that leaves data alone keeps the stored value: the TOAST table does not grow.
+        // test writes to it. An UPDATE that leaves content alone keeps the stored value: the TOAST table does not grow.
         await using var host = await fixture.CreateHostAsync(
             kind, services => services.AddElarionPostgreSqlBlobStore(options => options.ContentRowSize = 64 * 1024));
         await using var scope = host.CreateScope();
@@ -404,12 +408,246 @@ public sealed class PostgreSqlBlobContentRowsIntegrationTests(PostgreSqlSmallRow
         (await RowsAsync(host, "upload_id", upload.Id)).Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task SaveAsync_OverwriteFailsInsideTheCallersTransaction_KeepsTheStoredBlob_WhenTheCallerCommits(
+        StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
+        var request = NewRequest();
+        var original = Random(5000, 30);
+        var tag = Guid.CreateVersion7().ToString("N");
+        await using var scope = host.CreateScope();
+        var store = scope.Get<IBlobStore>();
+        var blobRef = await store.SaveAsync(request, new MemoryStream(original), Ct);
+        var stored = await store.GetMetadataAsync(blobRef, Ct);
+
+        await using (var transaction = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+            await scope.WriteBusinessRowAsync(tag, Ct);
+            // The source breaks after two whole rows; the handler catches the failure and commits what it did itself.
+            var overwrite = () => store.SaveAsync(
+                request with { ContentType = "text/plain" }, new BreakingStream(Random(4000, 31), 2500), Ct);
+            await overwrite.Should().ThrowAsync<IOException>();
+            await transaction.CommitAsync(Ct);
+        }
+
+        (await host.CountBusinessRowsAsync(tag)).Should().Be(1);
+        (await store.GetMetadataAsync(blobRef, Ct)).Should().BeEquivalentTo(stored);
+        (await RowsAsync(host, "blob_id", blobRef.Value)).Should().Equal(
+            (0L, RowSize), (1024L, RowSize), (2048L, RowSize), (3072L, RowSize), (4096L, 904));
+        (await store.ReadAllBytesAsync(blobRef, Ct)).Should().Equal(original);
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task SaveAsync_NewBlobIsCancelledInsideTheCallersTransaction_LeavesNothingBehind_WhenTheCallerCommits(
+        StoreHost kind) {
+        // A database of its own, so an orphaned row of any blob shows.
+        await using var host = await fixture.CreateHostAsync(kind);
+        var request = NewRequest();
+        await using var scope = host.CreateScope();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var source = new InterceptingStream(
+            new MemoryStream(Random(4000, 32)), 2 * RowSize, () => cancellation.CancelAsync());
+
+        await using (var transaction = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+            // The token that ended the save must not keep the store from taking back what the save wrote.
+            var save = () => scope.Get<IBlobStore>().SaveAsync(request, source, cancellation.Token);
+            await save.Should().ThrowAsync<OperationCanceledException>();
+            await transaction.CommitAsync(Ct);
+        }
+
+        (await ExistsByNameAsync(host, request)).Should().BeFalse();
+        (await host.ScalarAsync<long>("SELECT count(*) FROM blob_contents")).Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore, 0)]
+    [InlineData(StoreHost.EntityFrameworkCore, 10)]
+    [InlineData(StoreHost.EntityFrameworkCore, 9000)]
+    [InlineData(StoreHost.Sql, 0)]
+    [InlineData(StoreHost.Sql, 10)]
+    [InlineData(StoreHost.Sql, 9000)]
+    public async Task SaveAsync_SeekableSource_IgnoresAWrongContentLength_AndRecordsTheActualSize(
+        StoreHost kind,
+        long contentLength) {
+        var host = await fixture.GetHostAsync(kind);
+        await using var scope = host.CreateScope();
+        var store = scope.Get<IBlobStore>();
+        var content = Random(3000, 33);
+
+        var blobRef = await store.SaveAsync(
+            NewRequest() with { ContentLength = contentLength }, new MemoryStream(content), Ct);
+
+        (await store.GetMetadataAsync(blobRef, Ct))!.Size.Should().Be(content.Length);
+        (await store.ReadAllBytesAsync(blobRef, Ct)).Should().Equal(content);
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore, false)]
+    [InlineData(StoreHost.EntityFrameworkCore, true)]
+    [InlineData(StoreHost.Sql, false)]
+    [InlineData(StoreHost.Sql, true)]
+    public async Task SaveAsync_ABlobOverItself_KeepsItsContent(StoreHost kind, bool inTransaction) {
+        var host = await fixture.GetHostAsync(kind);
+        await using var scope = host.CreateScope();
+        var store = scope.Get<IBlobStore>();
+        var request = NewRequest();
+        var content = Random(5000, 34);
+        var blobRef = await store.SaveAsync(request, new MemoryStream(content), Ct);
+
+        await using (var transaction = inTransaction
+                         ? await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)
+                         : null) {
+            // As an application that corrects a content type does.
+            await using var download = await store.OpenReadAsync(blobRef, Ct);
+            (await store.SaveAsync(request with { ContentType = "text/plain" }, download!.Content, Ct))
+                .Should().Be(blobRef);
+            if (transaction is not null) await transaction.CommitAsync(Ct);
+        }
+
+        (await RowsAsync(host, "blob_id", blobRef.Value)).Should().Equal(
+            (0L, RowSize), (1024L, RowSize), (2048L, RowSize), (3072L, RowSize), (4096L, 904));
+        var metadata = await store.GetMetadataAsync(blobRef, Ct);
+        metadata!.ContentType.Should().Be("text/plain");
+        metadata.Size.Should().Be(content.Length);
+        metadata.ContentSha256.Should().Be(Sha256(content));
+        (await store.ReadAllBytesAsync(blobRef, Ct)).Should().Equal(content);
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore, false)]
+    [InlineData(StoreHost.EntityFrameworkCore, true)]
+    [InlineData(StoreHost.Sql, false)]
+    [InlineData(StoreHost.Sql, true)]
+    public async Task OpenReadAsync_Streaming_ClosedEarly_DoesNotReadTheRestOfTheBlob(StoreHost kind, bool synchronously) {
+        await using var host = await fixture.CreateHostAsync(
+            kind, services => services.AddElarionPostgreSqlBlobStore(options => options.ContentRowSize = 1024 * 1024));
+        await using var scope = host.CreateScope();
+        var store = scope.Get<IBlobStore>();
+        const int size = 48 * 1024 * 1024;
+        var blobRef = await store.SaveAsync(NewRequest(), new MemoryStream(Random(size, 35)), Ct);
+
+        long received;
+        using (var traffic = new ReceivedBytes(host.ConnectionString)) {
+            var download = await store.OpenReadAsync(blobRef, Ct);
+            await download!.Content.ReadExactlyAsync(new byte[4096], Ct);
+            // Closing the content is enough: that is all a framework that was handed the stream does.
+            // ReSharper disable once MethodHasAsyncOverload
+            if (synchronously) download.Content.Dispose();
+            else await download.Content.DisposeAsync();
+            await download.DisposeAsync();
+            received = traffic.Total;
+        }
+
+        // What was on its way when the read was given up still arrives: socket buffers, not the blob.
+        received.Should().BeInRange(4096, size / 2);
+        // The connection went back to the pool in working order.
+        (await store.GetContentSha256Async(blobRef, Ct)).Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore, false)]
+    [InlineData(StoreHost.EntityFrameworkCore, true)]
+    [InlineData(StoreHost.Sql, false)]
+    [InlineData(StoreHost.Sql, true)]
+    public async Task OpenReadAsync_ReadSynchronously_ReturnsTheSameBytes_OnBothPaths(StoreHost kind, bool inTransaction) {
+        var host = await fixture.GetHostAsync(kind);
+        await using var scope = host.CreateScope();
+        var store = (PostgreSqlBlobStore)scope.Get<IBlobStore>();
+        var content = Random(5000, 36);
+        var blobRef = await store.SaveAsync(NewRequest(), new MemoryStream(content), Ct);
+        await using var transaction = inTransaction
+            ? await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)
+            : null;
+
+        // From the middle of the second row, so the synchronous read also skips bytes and crosses rows.
+        await using var download = await store.OpenReadAsync(blobRef, 1500, null, Ct);
+        using var memory = new MemoryStream();
+        var piece = new byte[700];
+        int read;
+        // ReSharper disable once MethodHasAsyncOverloadWithCancellation
+        while ((read = download!.Content.Read(piece, 0, piece.Length)) > 0) memory.Write(piece, 0, read);
+
+        memory.ToArray().Should().Equal(content[1500..]);
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task OpenReadAsync_BlobChangesBetweenItsMetadataAndItsContent_ReadsBothAgain(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
+        await using var scope = host.CreateScope();
+        var content = Random(3000, 37);
+        var blobRef = await scope.Get<IBlobStore>().SaveAsync(NewRequest(), new MemoryStream(content), Ct);
+        var database = new ChangingDatabase(scope.Get<ISqlDatabase>(), host.ConnectionString, blobRef.Value, 2);
+        var store = ActivatorUtilities.CreateInstance<PostgreSqlBlobStore>(scope.Services, database);
+
+        await using var download = await store.OpenReadAsync(blobRef, Ct);
+
+        // The third attempt found the metadata of the second change, and the content under it.
+        database.Opened.Should().Be(3);
+        download!.Metadata.ContentSha256.Should().Be("change-2");
+        (await ReadInPiecesAsync(download.Content, 1000)).Should().Equal(content);
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task OpenReadAsync_BlobChangesOnEveryAttempt_FailsAfterThree(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
+        await using var scope = host.CreateScope();
+        var blobRef = await scope.Get<IBlobStore>().SaveAsync(NewRequest(), new MemoryStream(Random(3000, 38)), Ct);
+        var database = new ChangingDatabase(scope.Get<ISqlDatabase>(), host.ConnectionString, blobRef.Value, int.MaxValue);
+        var store = ActivatorUtilities.CreateInstance<PostgreSqlBlobStore>(scope.Services, database);
+
+        var open = () => store.OpenReadAsync(blobRef, Ct);
+
+        await open.Should().ThrowAsync<IOException>();
+        database.Opened.Should().Be(3);
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task CompleteAsync_FailsInsideTheCallersTransaction_KeepsTheUploadAndTheStoredBlob_WhenTheCallerCommits(
+        StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
+        await using var scope = host.CreateScope();
+        var staging = scope.Get<IStagedUploadStore>();
+        var creation = PostgreSqlStagedUploadStoreIntegrationTests.NewCreation(3000);
+        var original = Random(2000, 39);
+        var existing = await scope.Get<IBlobStore>().SaveAsync(
+            NewRequest(creation.Container, creation.Name) with {
+                InitialState = BlobLifecycleState.Pending, ExpiresAt = DateTimeOffset.UtcNow.AddHours(1)
+            },
+            new MemoryStream(original),
+            Ct);
+        var upload = await staging.CreateAsync(creation, Ct);
+        await staging.AppendAsync(upload.Id, 0, new MemoryStream(Random(3000, 40)), Ct);
+        // A row lost behind the store's back: completion notices only after it has replaced the existing blob's rows.
+        await host.ScalarAsync<long>(
+            "WITH lost AS (DELETE FROM blob_contents WHERE upload_id = $1 AND byte_offset = 2048 RETURNING id) " +
+            "SELECT count(*) FROM lost", upload.Id);
+
+        await using (var transaction = await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+            var complete = () => staging.CompleteAsync(
+                upload.Id, PostgreSqlStagedUploadStoreIntegrationTests.NewCompletion(), Ct);
+            await complete.Should().ThrowAsync<InvalidOperationException>();
+            await transaction.CommitAsync(Ct);
+        }
+
+        (await RowsAsync(host, "upload_id", upload.Id)).Should().Equal((0L, RowSize), (1024L, RowSize));
+        (await scope.Get<IBlobStore>().ReadAllBytesAsync(existing, Ct)).Should().Equal(original);
+    }
+
     /// <summary>The (offset, length) of each content row of one owner, in offset order, read past the store.</summary>
     internal static async Task<List<(long Offset, int Length)>> RowsAsync(StoreTestHost host, string column, string owner) {
         await using var connection = new NpgsqlConnection(host.ConnectionString);
         await connection.OpenAsync(Ct);
         await using var command = new NpgsqlCommand(
-            $"SELECT byte_offset, octet_length(data) FROM blob_contents WHERE {column} = $1 ORDER BY byte_offset",
+            $"SELECT byte_offset, octet_length(content) FROM blob_contents WHERE {column} = $1 ORDER BY byte_offset",
             connection);
         command.Parameters.Add(new NpgsqlParameter { Value = owner });
         await using var reader = await command.ExecuteReaderAsync(Ct);
@@ -492,6 +730,58 @@ public sealed class PostgreSqlBlobContentRowsIntegrationTests(PostgreSqlSmallRow
 
         public override void Write(byte[] buffer, int offset, int count) {
             throw new NotSupportedException();
+        }
+    }
+
+    /// <summary>
+    /// The bytes Npgsql received from one database while this is alive. Its meter tags every measurement with the pool,
+    /// so a database of the test's own keeps other tests' traffic out.
+    /// </summary>
+    internal sealed class ReceivedBytes : IDisposable {
+        private readonly MeterListener _listener = new();
+        private long _total;
+
+        public ReceivedBytes(string connectionString) {
+            var database = "Database=" + new NpgsqlConnectionStringBuilder(connectionString).Database + ";";
+            _listener.InstrumentPublished = (instrument, listener) => {
+                if (instrument is { Meter.Name: "Npgsql", Name: "db.client.operation.npgsql.bytes_read" })
+                    listener.EnableMeasurementEvents(instrument);
+            };
+            _listener.SetMeasurementEventCallback<long>((_, bytes, tags, _) => {
+                foreach (var tag in tags)
+                    if (tag.Value is string pool && (pool + ";").Contains(database, StringComparison.Ordinal))
+                        Interlocked.Add(ref _total, bytes);
+            });
+            _listener.Start();
+        }
+
+        public long Total => Interlocked.Read(ref _total);
+
+        public void Dispose() {
+            _listener.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Changes the blob the first <c>changes</c> times the store asks for the data source of a streaming read, which is
+    /// between the blob's metadata and its content.
+    /// </summary>
+    private sealed class ChangingDatabase(ISqlDatabase inner, string connectionString, string blobId, int changes)
+        : ISqlDatabase {
+        public int Opened { get; private set; }
+
+        public DbDataSource GetDataSource() {
+            if (++Opened <= changes) {
+                using var connection = new NpgsqlConnection(connectionString);
+                connection.Open();
+                using var command = new NpgsqlCommand(
+                    "UPDATE stored_blobs SET content_sha256 = $1 WHERE id = $2", connection);
+                command.Parameters.Add(new NpgsqlParameter { Value = $"change-{Opened}" });
+                command.Parameters.Add(new NpgsqlParameter { Value = blobId });
+                command.ExecuteNonQuery();
+            }
+
+            return inner.GetDataSource();
         }
     }
 
