@@ -786,6 +786,13 @@ the values the database generated for it, matched by key or by an ordinal the st
 `ExecuteInsertReadBackAsync`, `ExecuteUpsertReadBackAsync` (ADR-0249).
 _Avoid_: set output identity, write-back, output mapping, returning
 
+**Read in batches**:
+`QueryBatchesAsync<T>` on the SQL session: the rows of a query in batches of a count of rows, read through a
+server-side cursor in the caller's transaction, each batch read to its end before it is handed out, so the loop body
+can write on the same connection between two batches; PostgreSQL only (ADR-0251). The third read mode, beside
+`QueryAsync` (buffered) and `QueryUnbufferedAsync` (streamed).
+_Avoid_: fetch size, chunked query, paging (keyset pages are another read), server-side cursor (the mechanism)
+
 **Insert from a query**:
 The statement family of a SQL record that inserts the rows of the caller's query into the record's table in one
 statement, each column taken from the query's output column of the same name: `InsertFromAsync<T>`,
