@@ -145,7 +145,13 @@ public sealed class RedeemPairing(IDurableObjects objects) : IHandler<RedeemPair
   serialization conflict, and its command runs again. A busy object then fails often. Keep commands that call objects
   at *read committed*, the default.
 - **Calling back:** an object may call another one. A call back to an object whose method is still running further up
-  the chain throws and names both objects.
+  the chain throws and names both objects, a `[ReadsOnly]` method included: the object is locked by the call that
+  waits for the answer, and that call's changes are not saved yet. Pass what the inner object needs as an argument, or
+  let the outer object do the work itself.
+- **Calling back by a detour:** a call that comes back through other running code the method waits for, such as an
+  actor it asks, is not recognized. It waits for the object, which waits for it, and answers `concurrency.locked`
+  after the lock timeout, as for a busy object. An object that has to act again sets its alarm or enqueues a
+  [job](/docs/capabilities/jobs): both run after the call has committed.
 
 A `[ReadsOnly]` method waits for no other call and opens no transaction. It sees the last committed state, or the state
 the caller's own transaction has saved. A page that shows an object uses one:
