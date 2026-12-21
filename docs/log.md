@@ -1,5 +1,10 @@
 # Update log
 
+## 2026-12-21
+
+* **Update**: the amendment of [ADR-0174](decisions/0174-binary-copy-on-the-sql-session.md) gained the benchmark of the check and the staged copy, and says the staged copy answers the rows the move stored; the [glossary](../GLOSSARY.md) entry Copy-in names the staged case.
+* **Update**: [ADR-0174](decisions/0174-binary-copy-on-the-sql-session.md) gained an amendment: CopyInAsync stages the rows in a temporary table and moves them with one INSERT … SELECT where row-level security applies to the login, since PostgreSQL refuses COPY FROM there (the forced tenant policy of ADR-0190).
+
 ## 2026-12-20
 
 * **Update**: [ADR-0122](decisions/0122-typed-dynamic-values-and-runtime-sort-keys.md) now records what building it showed: a number reads at most 28 digits, the column must be `jsonb`, a date member cannot carry an expression index, a list on the SQL session sorts by one field of a family per computed column, and the discriminated union did not generate before the export kept the discriminator required.

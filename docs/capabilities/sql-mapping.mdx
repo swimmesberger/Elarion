@@ -756,6 +756,15 @@ does, so a handler writes the same call on both databases. A copy has no
 conflict handling: a row that violates a constraint fails the whole copy, and a unique violation is never a declared
 error here. A command listener does not see the copy, which is not a `DbCommand`.
 
+PostgreSQL refuses `COPY … FROM` on a table whose row-level security applies to the login, as the forced policy of
+[tenant rows](/docs/capabilities/multi-tenancy#rows-per-tenant-on-the-sql-tier) does under `EnforceTenantRows()`.
+`CopyInAsync` asks the database first (`row_security_active`) and, when it applies, copies the rows into a temporary
+table and moves them into the table with one `INSERT … SELECT`, which the policy checks row by row: a row it refuses
+fails the copy with SQLSTATE `42501` and no row is stored. The answer is the rows the move stored. The staged copy runs
+in the session's transaction, or in one of its own without a unit of work, and costs a few more round trips and the
+second write of the rows; a superuser, a `BYPASSRLS` login and a table without row-level security get the direct copy.
+The login needs the `TEMPORARY` privilege on the database, which PostgreSQL grants to every role unless it was revoked.
+
 The benchmark (`tests/Elarion.Benchmarks`, `--filter "*SqlCopyIn*"`) loads rows of six columns into an empty table,
 against `InsertManyAsync` and a hand-written `NpgsqlBinaryImporter` loop. Medians of ten loads (Apple M4 Pro, .NET 11,
 PostgreSQL 18 on the same machine, load 9.7 → 14.5; 2026-12-09):

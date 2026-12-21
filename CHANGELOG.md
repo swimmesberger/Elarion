@@ -1943,6 +1943,13 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **`CopyInAsync` writes to a table under a forced tenant policy** (`Elarion.Sql`, `Elarion.Sql.Generators`, ADR-0174).
+  PostgreSQL refuses `COPY … FROM` on a table whose row-level security applies to the login, so with
+  `EnforceTenantRows()` and a login without `SUPERUSER` or `BYPASSRLS` every copy of a `[SqlTenantScoped]` record failed
+  with `COPY FROM not supported with row-level security`. The copy now asks `row_security_active` first and, where the
+  policy applies, copies into a temporary table and moves the rows with one `INSERT … SELECT` that the policy checks, in
+  the session's transaction or one of its own. Other tables keep the direct copy. The login needs the `TEMPORARY`
+  privilege on the database, which PostgreSQL grants by default.
 - **The schema keeps the type discriminator of a polymorphic case required** (`Elarion.Schema`, spec 0087). The export
   rebuilt each case's `required` list from the case's own members and so dropped the discriminator the serializer
   always writes and needs; a client could not tell the cases apart by it. A schema without a polymorphic record is
