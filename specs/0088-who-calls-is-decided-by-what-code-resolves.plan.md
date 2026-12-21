@@ -130,14 +130,20 @@ What the plan left open, as the build found it:
 - **The allocation gate of connection dispatch** (`ConnectionDispatchAllocationTests`) is built from the generated
   registration since the mark went (`LowAllocationTestsModule`), and holds 0 B per message after warm-up, which is the
   number `docs/capabilities/connections/low-allocation.mdx` gives.
-- **The cost.** Before, measured in plan 0086 (`HandlerPipelineBenchmarks`): beginning and ending the application call
-  cost an operation that admits its caller without a check about 32 ns and 192 B per call, and a handler that is no
-  operation 1.6 ns for its guard. After, by construction and not measured in this stack: the way in is the same chain
-  behind the `Operation` adapter, one object per resolution and nothing per call, so an operation that admits its caller
-  without a check costs what the `Decorated` arm of that benchmark costs (33.7 ns, 0 B without a listener), and a
-  handler that is no operation, which has no stage in the authorization slot any more, costs the same. The benchmark
-  and the end-to-end web benchmark were not run before and after on one machine; SC-005 rests on the allocation gate and
-  on that reading.
+- **The cost.** `HandlerPipelineBenchmarks`, without a listener, on one developer machine under other load, so the
+  times are indicative and the bytes exact. Before the mark went (after slice 1), and after it went (after slice 3):
+
+  | Call | Before | After |
+  | --- | --- | --- |
+  | An operation that admits its caller without a check | 67.7 ns, 192 B | 34.5 ns, 0 B |
+  | An authorized operation, through the handler | 130 ns, 280 B | 93.3 ns, 88 B |
+  | An authorized operation, through the way in | 133 ns, 280 B | 97.8 ns, 88 B |
+  | A decorated handler without authorization | 33.7 ns, 0 B | 34.6 ns, 0 B |
+
+  Both operations lose the same 192 B, the two writes of the application call, which also answers SC-005. A call
+  through the way in allocates what a call through the handler allocates. Resolving the way in from a scope
+  costs one object more than resolving the handler, the 24 B adapter (175 ns and 488 B against 157 ns and 464 B,
+  `ResolveWayInScopedAndCall` and `ResolveScopedAndCall`). The end-to-end web benchmark was not run.
 
 Limits the build found, which the published pages state:
 
