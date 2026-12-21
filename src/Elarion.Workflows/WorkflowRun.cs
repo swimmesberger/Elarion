@@ -719,7 +719,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
         var afterCommit = context.AfterCommit;
         var ct = context.Token;
         for (var run = 1;; run++) {
-            var mark = AfterCommitWork.Mark();
+            var mark = afterCommit?.Mark() ?? 0;
             var owns = false;
             ConcurrencyFailureKind aborted = default;
             StepAnswer<TResponse>? done = null;
@@ -773,7 +773,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
                 thrown = ex;
             }
             finally {
-                if (afterCommit is not null) AfterCommitWork.Restore(previous);
+                afterCommit?.Restore(previous);
             }
 
             var work = frame?.Take();
@@ -785,7 +785,7 @@ internal sealed class WorkflowRun(WorkflowRunContext context, WorkflowRunMode mo
             if (failed is not null) return await FailedAsync<TResponse>(name, position, stepId, failed).ConfigureAwait(false);
             if (thrown is not null) return await ThrownAsync<TResponse>(name, position, stepId, thrown).ConfigureAwait(false);
 
-            await UnitOfWorkRuns.PrepareAsync(unitOfWork, handler, aborted, run, mark, options, ct).ConfigureAwait(false);
+            await UnitOfWorkRuns.PrepareAsync(unitOfWork, handler, aborted, run, afterCommit, mark, options, ct).ConfigureAwait(false);
         }
     }
 

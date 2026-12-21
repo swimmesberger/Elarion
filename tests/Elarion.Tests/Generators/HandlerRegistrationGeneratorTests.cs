@@ -104,7 +104,8 @@ public sealed class HandlerRegistrationGeneratorTests {
         var generated = GenerateHandlerRegistrationSource(source);
 
         // Conditional on IAfterCommit being registered, and outside every unit-of-work owner (ADR-0123).
-        generated.Should().Contain("sp.GetService<global::Elarion.Pipeline.AfterCommitWork>() is { } __afterCommit");
+        generated.Should().Contain("var __afterCommitWork = sp.GetService<global::Elarion.Pipeline.AfterCommitWork>();")
+            .And.Contain("if (__afterCommitWork is { } __afterCommit)");
         generated.Should().Contain(
             "PipelineStep(typeof(global::Elarion.Pipeline.AfterCommitDecorator<,>), true)");
         generated.IndexOf("UnitOfWorkDecorator", StringComparison.Ordinal)
@@ -231,7 +232,7 @@ public sealed class HandlerRegistrationGeneratorTests {
         generated.Should().Contain("Array.Empty<global::Elarion.Abstractions.Diagnostics.IHandlerContextEnricher>()");
         generated.Should().NotContain("GetServices<global::Elarion.Abstractions.Diagnostics.IHandlerContextEnricher>");
         // A root-built chain cannot hold the scoped after-commit queue.
-        generated.Should().NotContain("AfterCommitDecorator");
+        generated.Should().NotContain("AfterCommitDecorator").And.NotContain("AfterCommitWork");
     }
 
     [Fact]

@@ -275,6 +275,8 @@ public sealed partial class HandlerRegistrationGenerator {
             sb.AppendLine(
                 "                var __host = global::Elarion.Pipeline.HandlerPipelineContributions.Resolve(sp, __handlerMetadata, ref __hostContribution);");
 
+        AppendAfterCommitWork(sb, handler);
+
         // The stages are emitted innermost first; each wraps what is built so far. The order is fixed (ADR-0146), and
         // the application's decorators run in the three named slots between the stages.
         // Declared upload limits (ADR-0100) are declared innermost, right before the handler reads its files.
@@ -454,7 +456,8 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine("                        sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>(),");
         // [Transaction] as a constant, and the host's defaults (ADR-0147).
         sb.AppendLine($"                        {TransactionDeclarationExpression(handler.Transaction)},");
-        sb.AppendLine("                        sp.GetService<global::Elarion.Pipeline.TransactionOptions>());");
+        sb.AppendLine("                        sp.GetService<global::Elarion.Pipeline.TransactionOptions>(),");
+        sb.AppendLine($"                        {AfterCommitWorkArgument(handler)});");
         AppendPipelineStep(sb, "                    ", "global::Elarion.Pipeline.TransactionDecorator<,>", true);
         sb.AppendLine("                }");
     }
@@ -523,7 +526,8 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine($"{indent}    __handlerMetadata,");
         sb.AppendLine($"{indent}    sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>(),");
         sb.AppendLine($"{indent}    {TransactionDeclarationExpression(handler.Transaction)},");
-        sb.AppendLine($"{indent}    sp.GetService<global::Elarion.Pipeline.TransactionOptions>());");
+        sb.AppendLine($"{indent}    sp.GetService<global::Elarion.Pipeline.TransactionOptions>(),");
+        sb.AppendLine($"{indent}    {AfterCommitWorkArgument(handler)});");
         // The inbox attaches softly (runtime service check), so it is conditional; explicit [Idempotent] always attaches.
         AppendPipelineStep(sb, indent, "global::Elarion.Pipeline.IdempotencyDecorator<,>", isInbox);
 
@@ -883,15 +887,29 @@ public sealed partial class HandlerRegistrationGenerator {
         AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.ObservabilityDecorator<,>", false);
     }
 
-    // Attached when IAfterCommit is registered (the generated AddElarion registers it), so a hand-built container
-    // without it keeps its pipelines unchanged. A singleton chain is built from the root provider and cannot hold the
-    // scoped queue (nor can a singleton handler depend on IAfterCommit), so it gets none.
-    private static void AppendAfterCommitDecorator(StringBuilder sb, HandlerInfo handler) {
+    // The scope's after-commit queue (ADR-0123), resolved once per chain: the after-commit stage opens it, and the stages
+    // that own a unit of work discard from it what a rolled-back run enqueued (ADR-0247: a field of the scoped queue,
+    // not a value on the flow). Null when IAfterCommit is not registered (the generated AddElarion registers it), so a
+    // hand-built container without it keeps its pipelines unchanged. A singleton chain is built from the root provider
+    // and cannot hold the scoped queue (nor can a singleton handler depend on IAfterCommit), so it gets none.
+    private static void AppendAfterCommitWork(StringBuilder sb, HandlerInfo handler) {
         if (handler.ScopeValue == 1)
             return;
 
         sb.AppendLine(
-            "                if (sp.GetService<global::Elarion.Pipeline.AfterCommitWork>() is { } __afterCommit)");
+            "                var __afterCommitWork = sp.GetService<global::Elarion.Pipeline.AfterCommitWork>();");
+    }
+
+    // The argument that hands a unit-of-work owner the scope's queue; a singleton chain has none.
+    private static string AfterCommitWorkArgument(HandlerInfo handler) {
+        return handler.ScopeValue == 1 ? "null" : "__afterCommitWork";
+    }
+
+    private static void AppendAfterCommitDecorator(StringBuilder sb, HandlerInfo handler) {
+        if (handler.ScopeValue == 1)
+            return;
+
+        sb.AppendLine("                if (__afterCommitWork is { } __afterCommit)");
         sb.AppendLine("                {");
         sb.AppendLine(
             $"                    handler = new global::Elarion.Pipeline.AfterCommitDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");

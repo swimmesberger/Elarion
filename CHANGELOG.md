@@ -1496,6 +1496,17 @@ minor releases may include breaking changes.
   it. `ElarionTestScope.SendAsync` sends through the way in and throws for a handler that is no operation, which
   `SendAsApplicationAsync` sends. `ApplicationCall.Leave()` is removed: a custom transport resolves the way in, or sends
   through `IOperationSender`, in place of leaving the application call.
+- **After-commit work is kept by the scope, not by the execution flow** (`Elarion`, `Elarion.Generators`,
+  `Elarion.Jobs`, `Elarion.Workflows`, `Elarion.DurableObjects`, spec 0088 FR-024, ADR-0247): the queue the outermost
+  handler of a scope opens is a field of the scoped `AfterCommitWork`. For a scope that serves one flow nothing changes:
+  the work runs after the outermost handler succeeded, a nested handler that failed has its work discarded, and a handler
+  the work sends runs as the outermost of its own run. The stages that own a unit of work discard what a rolled-back
+  run enqueued from the queue the generated pipeline hands them: `TransactionDecorator`, `IdempotencyDecorator` and
+  `PreviewDecorator` take `afterCommit` (optional, last); a decorator composed by hand passes the scope's
+  `AfterCommitWork`, or keeps the work of a run it rolled back. What changes: a task or a timer that a handler started
+  and does not wait for can no longer enqueue once the outermost handler returned, `Enqueue` throws, where the work used
+  to join a queue that had already run and was lost; two handlers that run at once in one scope share its queue, so code
+  that sends two handlers at once gives each its own scope.
 - **Module roles no longer switch the role per statement** (`Elarion.Abstractions`, `Elarion`, `Elarion.AspNetCore`,
   `Elarion.Generators`, `Elarion.Connections`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Sql.Tenancy`,
   `Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0248, spec 0089) **[BREAKING]** for code written against the unreleased

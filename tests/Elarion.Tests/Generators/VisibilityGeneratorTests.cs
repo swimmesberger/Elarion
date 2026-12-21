@@ -345,7 +345,8 @@ public sealed class VisibilityGeneratorTests {
             + "                    failureTranslators: sp.GetServices<global::Elarion.Abstractions.Pipeline.IUnitOfWorkFailureTranslator>(),\n"
             + "                    concurrencyFailureClassifiers: sp.GetServices<global::Elarion.Abstractions.Pipeline.IConcurrencyFailureClassifier>(),\n"
             + "                    handler: __handlerMetadata,\n"
-            + "                    loggerFactory: sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
+            + "                    loggerFactory: sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>(),\n"
+            + "                    afterCommit: __afterCommitWork);");
         Compile(source);
     }
 

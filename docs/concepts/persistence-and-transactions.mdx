@@ -351,9 +351,11 @@ work when the **outermost** handler of the scope returns a successful `Result`:
   outside any transaction. Call `ChangeTracker.Clear()` first when the work reads data afresh or writes, or dispatch a
   handler from the work: it is the outermost handler of its own run, with its own transaction and its own after-commit
   work.
-- **`Enqueue` outside a running handler throws**, and so does enqueueing from inside after-commit work.
-- Two messages dispatched concurrently on one reused connection scope keep separate queues, and a handler dispatched
-  into another scope has its own.
+- **`Enqueue` outside a running handler throws**, and so does enqueueing from inside after-commit work, or from a task
+  or a timer the handler started once the handler returned.
+- The queue belongs to the scope, and a scope serves one flow at a time: a handler dispatched into another scope has its
+  own queue, and two handlers that run at once in one scope share one, so code that sends two handlers at once gives
+  each its own scope.
 
 When the work writes, give it a transaction by sending a handler instead of opening one by hand. The request's
 transaction has committed, so the handler you send is the outermost one of its run: the default pipeline opens a new

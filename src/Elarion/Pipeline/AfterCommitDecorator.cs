@@ -42,7 +42,7 @@ public sealed class AfterCommitDecorator<TRequest, TResponse>(
 
     /// <inheritdoc />
     public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
-        return work.OwnFrame() is { } running
+        return work.OpenFrame is { } running
             ? HandleNestedAsync(running, request, ct)
             : HandleOutermostAsync(request, ct);
     }
@@ -73,7 +73,7 @@ public sealed class AfterCommitDecorator<TRequest, TResponse>(
         }
         finally {
             // Close the queue before the work runs: a handler the work dispatches is the outermost of its own run.
-            AfterCommitWork.Restore(previous);
+            work.Restore(previous);
         }
 
         var queued = frame.Take();

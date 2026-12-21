@@ -46,6 +46,9 @@ internal sealed class DurableObjectRuntime(
 
     private IConcurrencyFailureClassifier[]? _classifiers;
 
+    // The scope's after-commit queue: a failed call discards the work it enqueued (FR-009).
+    private AfterCommitWork? AfterCommit => services.GetService(typeof(AfterCommitWork)) as AfterCommitWork;
+
     private TransactionOptions Options =>
         services.GetService(typeof(TransactionOptions)) as TransactionOptions ?? TransactionOptions.Default;
 
@@ -114,7 +117,8 @@ internal sealed class DurableObjectRuntime(
         var previous = Running.Value;
         Running.Value = new RunningCall(id, previous);
         try {
-            var mark = AfterCommitWork.Mark();
+            var afterCommit = AfterCommit;
+            var mark = afterCommit?.Mark() ?? 0;
             try {
                 var waitStarted = DurableObjectTelemetry.StartWait();
                 await using var scope = await unitOfWork.BeginAsync(
@@ -153,7 +157,7 @@ internal sealed class DurableObjectRuntime(
 
                 if (!result.IsSuccess) {
                     await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-                    AfterCommitWork.DiscardTo(mark);
+                    afterCommit?.DiscardTo(mark);
                     outcome = DurableObjectTelemetry.Failed;
                     error = result.Error?.Message;
                     return result.Error ?? AppError.Internal("The alarm failed.");
@@ -167,7 +171,7 @@ internal sealed class DurableObjectRuntime(
                 return null;
             }
             catch (Exception ex) {
-                AfterCommitWork.DiscardTo(mark);
+                afterCommit?.DiscardTo(mark);
                 error = ex.Message;
                 throw;
             }
@@ -272,8 +276,9 @@ internal sealed class DurableObjectRuntime(
                 ? TimeSpan.FromMilliseconds(Math.Max(1, (limit - Stopwatch.GetElapsedTime(gateStarted)).TotalMilliseconds))
                 : (TimeSpan?)null;
             var runs = 1 + Math.Max(0, options.Retries);
+            var afterCommit = AfterCommit;
             for (var run = 1;; run++) {
-                var mark = AfterCommitWork.Mark();
+                var mark = afterCommit?.Mark() ?? 0;
                 try {
                     await using var scope = await unitOfWork.BeginAsync(
                             new UnitOfWorkOptions { IsolationLevel = IsolationLevel.ReadCommitted, LockTimeout = lockTimeout },
@@ -286,27 +291,27 @@ internal sealed class DurableObjectRuntime(
                     }
                     else {
                         await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-                        AfterCommitWork.DiscardTo(mark);
+                        afterCommit?.DiscardTo(mark);
                     }
 
                     outcome = Outcome(result, out error);
                     return result;
                 }
                 catch (Exception ex) when (UnitOfWorkRuns.RunAgain(ex, true, run, runs, Classifiers, ct, out _)) {
-                    AfterCommitWork.DiscardTo(mark);
+                    afterCommit?.DiscardTo(mark);
                     await unitOfWork.ResetAsync(ct).ConfigureAwait(false);
                     var ceiling = options.RetryDelay * (1 << Math.Min(run - 1, 10));
                     if (ceiling > TimeSpan.Zero)
                         await Task.Delay(ceiling * Random.Shared.NextDouble(), ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (IsLocked(ex) && CanAnswerLocked<TResult>()) {
-                    AfterCommitWork.DiscardTo(mark);
+                    afterCommit?.DiscardTo(mark);
                     DurableObjectTelemetry.EndWait(waitStarted, descriptor.Name);
                     outcome = DurableObjectTelemetry.Locked;
                     return Locked<TResult>(descriptor);
                 }
                 catch {
-                    AfterCommitWork.DiscardTo(mark);
+                    afterCommit?.DiscardTo(mark);
                     throw;
                 }
             }
@@ -332,7 +337,8 @@ internal sealed class DurableObjectRuntime(
         var previous = Running.Value;
         Running.Value = new RunningCall(call.Id, previous);
         try {
-            var mark = AfterCommitWork.Mark();
+            var afterCommit = AfterCommit;
+            var mark = afterCommit?.Mark() ?? 0;
             var waitStarted = DurableObjectTelemetry.StartWait();
             var scope = await unitOfWork.BeginAsync(new UnitOfWorkOptions { LockTimeout = Options.LockTimeout }, ct)
                 .ConfigureAwait(false);
@@ -345,7 +351,7 @@ internal sealed class DurableObjectRuntime(
                 else {
                     // The savepoint's rollback lets the object go (FR-010) and undoes its writes; the caller goes on.
                     await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-                    AfterCommitWork.DiscardTo(mark);
+                    afterCommit?.DiscardTo(mark);
                 }
 
                 outcome = Outcome(result, out error);
@@ -353,13 +359,13 @@ internal sealed class DurableObjectRuntime(
             }
             catch (Exception ex) when (IsLocked(ex) && CanAnswerLocked<TResult>()) {
                 // Disposing the scope below rolls back to the savepoint, which ends the failed statement's abort.
-                AfterCommitWork.DiscardTo(mark);
+                afterCommit?.DiscardTo(mark);
                 DurableObjectTelemetry.EndWait(waitStarted, descriptor.Name);
                 outcome = DurableObjectTelemetry.Locked;
                 return Locked<TResult>(descriptor);
             }
             catch {
-                AfterCommitWork.DiscardTo(mark);
+                afterCommit?.DiscardTo(mark);
                 throw;
             }
             finally {

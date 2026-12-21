@@ -687,7 +687,7 @@ internal sealed class SqlJobs(
             return;
         }
 
-        if (store.Services.GetService(typeof(IAfterCommit)) is AfterCommitWork afterCommit && afterCommit.OwnFrame() is not null)
+        if (store.Services.GetService(typeof(IAfterCommit)) is AfterCommitWork afterCommit && afterCommit.OpenFrame is not null)
             afterCommit.Enqueue(_ => {
                 Record();
                 return ValueTask.CompletedTask;
@@ -716,7 +716,7 @@ internal sealed class SqlJobs(
             return;
         }
 
-        if (store.Services.GetService(typeof(IAfterCommit)) is AfterCommitWork afterCommit && afterCommit.OwnFrame() is not null)
+        if (store.Services.GetService(typeof(IAfterCommit)) is AfterCommitWork afterCommit && afterCommit.OpenFrame is not null)
             afterCommit.Enqueue(_ => {
                 JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false, endCount);
                 return ValueTask.CompletedTask;
@@ -730,7 +730,7 @@ internal sealed class SqlJobs(
     internal static void WakeAfterCommit(ISqlSession session, IServiceProvider services, JobWakeUp wakeUp) {
         if (session.CurrentTransaction is not null
             && services.GetService(typeof(IAfterCommit)) is AfterCommitWork afterCommit
-            && afterCommit.OwnFrame() is not null) {
+            && afterCommit.OpenFrame is not null) {
             afterCommit.Enqueue(_ => {
                 wakeUp.Signal();
                 return ValueTask.CompletedTask;

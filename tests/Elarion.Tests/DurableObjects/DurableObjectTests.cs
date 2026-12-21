@@ -177,7 +177,7 @@ public sealed class DurableObjectTests(PostgreSqlJobStoreFixture fixture)
             await transaction.CommitAsync(Ct);
         }
         finally {
-            AfterCommitWork.Restore(previous);
+            work.Restore(previous);
         }
 
         (await host.CountBusinessRowsAsync(callerTag)).Should().Be(1);
