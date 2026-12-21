@@ -120,4 +120,12 @@ Each slice builds without warnings and passes the tests that need no database.
   (`ErrorUnionHandler`) carry over to the way in. Both wrap the registration today and need a counterpart.
 - How far `ELAUTH021` can see a sender that is resolved from `HttpContext.RequestServices` and not taken as a
   parameter.
-- The cost. No benchmark has been run for either design.
+- The cost of this design. The mark it removes is measured (plan 0086, `HandlerPipelineBenchmarks`): beginning and
+  ending the application call costs an operation that admits its caller without a check about 32 ns and 192 B per
+  call, two writes of the `AsyncLocal`. The second registration has not been measured.
+- The allocation gate of connection dispatch (`ConnectionDispatchAllocationTests`) builds its chain by hand, without
+  the stage that begins the application call, and says it is what the generator emits. The generated chain of an
+  anonymous singleton operation has that stage, on `main` too, so the 0 B per message of
+  `docs/capabilities/connections/low-allocation.mdx` is not what such an operation costs today. This follows from the
+  pipeline benchmark and the generator; the connection path itself was not measured. With the mark gone, the gate is
+  built from the generated registration and the page's number is checked against it.
