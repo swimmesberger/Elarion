@@ -12,7 +12,7 @@ namespace Elarion.Tests.Migrations;
 
 /// <summary>
 /// The app-password store's migration stream (ADR-0143, ADR-0145): <c>elarion_app_passwords</c> is version 1 of
-/// <c>Elarion.AppPasswords</c>, recorded in a history of its own; a database whose EF Core model created the table
+/// <c>Elarion.AppPasswords</c>, version 3 adds <c>elarion_service_accounts</c> (ADR-0256), recorded in a history of its own; a database whose EF Core model created the table
 /// keeps it and its rows. Docker-gated; each test gets a database of its own.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -51,13 +51,14 @@ public sealed class PostgreSqlAppPasswordMigrationStreamTests(PostgreSqlMigratio
         applied.Select(result => (result.Step.Stream, result.Step.Version, result.Outcome))
             .Should().Equal(
                 ("Elarion.AppPasswords", "1", MigrationOutcome.Applied),
-                ("Elarion.AppPasswords", "2", MigrationOutcome.Applied));
+                ("Elarion.AppPasswords", "2", MigrationOutcome.Applied),
+                ("Elarion.AppPasswords", "3", MigrationOutcome.Applied));
         (await ScalarAsync<long>(connectionString,
                 "SELECT count(*) FROM information_schema.tables WHERE table_name = 'elarion_app_passwords'"))
             .Should().Be(1);
         (await ScalarAsync<string>(connectionString,
                 "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_app_passwords_schema_history"))
-            .Should().Be("1,2");
+            .Should().Be("1,2,3");
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_schema_history")).Should().Be(0);
     }
 
@@ -95,13 +96,16 @@ public sealed class PostgreSqlAppPasswordMigrationStreamTests(PostgreSqlMigratio
 
         await using var host = BuildHost(connectionString);
         (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Select(static result => result.Step.Version)
-            .Should().Equal("1", "2");
+            .Should().Equal("1", "2", "3");
 
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_app_passwords")).Should().Be(1);
-        // No second copy of an index the EF Core model created.
-        (await ScalarAsync<long>(connectionString,
-                "SELECT count(*) FROM pg_indexes WHERE tablename = 'elarion_app_passwords'"))
-            .Should().Be(3);
+        // No second copy of an index the EF Core model created, and the two version 3 adds.
+        (await ScalarAsync<string>(connectionString,
+                "SELECT string_agg(indexname, ',' ORDER BY indexname COLLATE \"C\") FROM pg_indexes "
+                + "WHERE tablename = 'elarion_app_passwords'"))
+            .Should().Be("IX_elarion_app_passwords_hash,IX_elarion_app_passwords_replaced_by_id,"
+                         + "IX_elarion_app_passwords_service_account_id,IX_elarion_app_passwords_user_id,"
+                         + "PK_elarion_app_passwords");
 
         var found = await host.GetRequiredService<IAppPasswordStore>().FindByHashAsync("legacy-hash", Ct);
         found.Should().NotBeNull();
@@ -111,6 +115,72 @@ public sealed class PostgreSqlAppPasswordMigrationStreamTests(PostgreSqlMigratio
                 "SELECT character_maximum_length FROM information_schema.columns "
                 + "WHERE table_name = 'elarion_app_passwords' AND column_name = 'scope'"))
             .Should().Be(2000);
+    }
+
+    [Fact]
+    public async Task Spec0094_FR030_ATableOfVersion2_KeepsItsAppPasswordsValid_AsAPersons() {
+        var connectionString = await CreateDatabaseAsync();
+        const string secret = "elap_c3RvcmVkLWJ5LWFuLWVhcmxpZXItdmVyc2lvbi1vZi1pdA";
+        await using (var connection = new NpgsqlConnection(connectionString)) {
+            await connection.OpenAsync(Ct);
+            await using var command = new NpgsqlCommand(
+                """
+                CREATE TABLE elarion_app_passwords (
+                    id uuid NOT NULL, user_id character varying(256) NOT NULL, name character varying(200) NOT NULL,
+                    scope character varying(2000) NOT NULL, hash character varying(64) NOT NULL,
+                    created_at timestamp with time zone NOT NULL, last_used_at timestamp with time zone,
+                    expires_at timestamp with time zone,
+                    CONSTRAINT "PK_elarion_app_passwords" PRIMARY KEY (id));
+                CREATE UNIQUE INDEX "IX_elarion_app_passwords_hash" ON elarion_app_passwords (hash);
+                CREATE INDEX "IX_elarion_app_passwords_user_id" ON elarion_app_passwords (user_id);
+                """, connection);
+            await command.ExecuteNonQueryAsync(Ct);
+            command.CommandText =
+                """
+                INSERT INTO elarion_app_passwords (id, user_id, name, scope, hash, created_at, expires_at) VALUES
+                    ('0190f0f0-0000-7000-8000-000000000001', 'user-1', 'Phone', 'dav', $1, now() - interval '90 days', NULL),
+                    ('0190f0f0-0000-7000-8000-000000000002', 'user-1', 'Script', 'api:ledger.read', 'other-hash',
+                        now() - interval '1 day', now() + interval '30 days');
+                """;
+            command.Parameters.Add(new NpgsqlParameter { Value = AppPasswordSecrets.ComputeHash(secret) });
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        await using var host = BuildHost(connectionString);
+        await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        await using var scope = host.CreateAsyncScope();
+        var appPasswords = scope.ServiceProvider.GetRequiredService<IAppPasswords>();
+        var match = await appPasswords.VerifyAsync(secret, AppPasswordScope.Dav, Ct);
+        match!.UserId.Should().Be("user-1");
+        match.PrincipalKind.Should().Be(AppPasswordPrincipalKind.User);
+        var listed = await appPasswords.ListAsync("user-1", Ct);
+        listed.Select(static password => password.Name).Should().Equal("Phone", "Script");
+        listed.Should().OnlyContain(static password => password.ReplacedAt == null && password.ReplacedById == null);
+        listed[1].ExpiresAt.Should().NotBeNull();
+        (await appPasswords.RotateAsync("user-1", listed[0].Id, cancellationToken: Ct)).IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Spec0094_FR003_TheTable_TakesOneOwner_NeitherNoneNorTwo() {
+        var connectionString = await CreateDatabaseAsync();
+        await using var host = BuildHost(connectionString);
+        await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        await ScalarAsync<int>(connectionString,
+            "INSERT INTO elarion_service_accounts (id, name, roles, created_at) "
+            + "VALUES ('0190f0f0-0000-7000-8000-000000000009', 'build', '{}', now()) RETURNING 1");
+
+        var none = () => Insert("NULL", "NULL");
+        var both = () => Insert("'user-1'", "'0190f0f0-0000-7000-8000-000000000009'");
+
+        (await none.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(PostgresErrorCodes.CheckViolation);
+        (await both.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(PostgresErrorCodes.CheckViolation);
+
+        Task<int> Insert(string userId, string serviceAccountId) {
+            return ScalarAsync<int>(connectionString,
+                "INSERT INTO elarion_app_passwords (id, user_id, service_account_id, name, scope, hash, created_at) "
+                + $"VALUES (gen_random_uuid(), {userId}, {serviceAccountId}, 'x', 'dav', 'h', now()) RETURNING 1");
+        }
     }
 }
 

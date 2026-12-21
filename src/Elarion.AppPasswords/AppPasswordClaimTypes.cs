@@ -10,4 +10,17 @@ public static class AppPasswordClaimTypes {
 
     /// <summary>The <see cref="AppPasswordScope.Value"/> of that app password: <c>elarion:app_password_scope</c>.</summary>
     public const string Scope = "elarion:app_password_scope";
+
+    /// <summary>
+    /// Whether the caller is a person or a service account: <c>elarion:principal_kind</c>, with the value
+    /// <see cref="UserKind"/> or <see cref="ServiceAccountKind"/> (ADR-0256). Read it with
+    /// <see cref="AppPasswordCurrentUserExtensions.IsServiceAccount"/>.
+    /// </summary>
+    public const string PrincipalKind = "elarion:principal_kind";
+
+    /// <summary>The <see cref="PrincipalKind"/> of a person: <c>user</c>.</summary>
+    public const string UserKind = "user";
+
+    /// <summary>The <see cref="PrincipalKind"/> of a service account: <c>service-account</c>.</summary>
+    public const string ServiceAccountKind = "service-account";
 }

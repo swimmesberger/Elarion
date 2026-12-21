@@ -171,7 +171,7 @@ public sealed class AppPasswordsTests {
     public async Task Verify_AcceptsARowCopiedFromAnotherStoreWithALegacyPrefix() {
         var (services, time, store) = Create(options => options.SecretPrefix = "new_");
         const string legacySecret = "old_6xQ2vXk8JqzRyF0aGd1sPpLbWcNmTe3u";
-        await store.TryAddAsync(new AppPasswordRecord {
+        await store.AddAsync(new AppPasswordRecord {
             Id = Guid.CreateVersion7(),
             UserId = "42",
             Name = "Thunderbird",
@@ -280,18 +280,34 @@ public sealed class AppPasswordsTests {
 
         public int Touches { get; private set; }
 
-        public ValueTask<bool> TryAddAsync(AppPasswordRecord record, int maxPerUser,
+        public ValueTask<AppPasswordStoreOutcome> AddAsync(AppPasswordRecord record, int maxPerOwner,
             CancellationToken cancellationToken = default) {
-            return _inner.TryAddAsync(record, maxPerUser, cancellationToken);
+            return _inner.AddAsync(record, maxPerOwner, cancellationToken);
         }
 
-        public ValueTask<IReadOnlyList<AppPasswordInfo>> ListAsync(string userId,
-            CancellationToken cancellationToken = default) {
-            return _inner.ListAsync(userId, cancellationToken);
+        public ValueTask<AppPasswordStoreOutcome> ReplaceAsync(Guid id, AppPasswordRecord successor,
+            DateTimeOffset? validUntil, int maxReplaced, CancellationToken cancellationToken = default) {
+            return _inner.ReplaceAsync(id, successor, validUntil, maxReplaced, cancellationToken);
         }
 
-        public ValueTask<bool> RemoveAsync(string userId, Guid id, CancellationToken cancellationToken = default) {
-            return _inner.RemoveAsync(userId, id, cancellationToken);
+        public ValueTask<IReadOnlyList<AppPasswordInfo>> ListAsync(AppPasswordOwner owner,
+            CancellationToken cancellationToken = default) {
+            return _inner.ListAsync(owner, cancellationToken);
+        }
+
+        public ValueTask<IReadOnlyList<AppPasswordInfo>> ListAllAsync(AppPasswordQuery query,
+            CancellationToken cancellationToken = default) {
+            return _inner.ListAllAsync(query, cancellationToken);
+        }
+
+        public ValueTask<AppPasswordInfo?> FindAsync(AppPasswordOwner owner, Guid id,
+            CancellationToken cancellationToken = default) {
+            return _inner.FindAsync(owner, id, cancellationToken);
+        }
+
+        public ValueTask<bool> RemoveAsync(AppPasswordOwner? owner, Guid id,
+            CancellationToken cancellationToken = default) {
+            return _inner.RemoveAsync(owner, id, cancellationToken);
         }
 
         public ValueTask<AppPasswordRecord?> FindByHashAsync(string hash, CancellationToken cancellationToken = default) {
