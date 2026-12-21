@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Abstractions.Substitution;
@@ -137,11 +136,9 @@ internal sealed class NodeTimerService(
         var started = timeProvider.GetTimestamp();
         var outcome = "succeeded";
         try {
-            // A timer runs on behalf of the application (ADR-0141), in a scope of its own, as its module's code
-            // (ADR-0181), so the statements it sends take on its module's database role.
+            // A timer runs on behalf of the application (ADR-0141), in a scope of its own.
             using var call = ApplicationCall.Begin();
             await using var scope = scopeFactory.CreateAsyncScope();
-            using var code = ModuleCode.EnterIfTracked(scope.ServiceProvider, descriptor.DeclaringType);
             // A routine run is not news: a timer on a short interval must not flood the log.
             logger.LogDebug("Running node timer {NodeTimer}.", descriptor.Name);
             await descriptor.InvokeAsync(scope.ServiceProvider, stoppingToken);

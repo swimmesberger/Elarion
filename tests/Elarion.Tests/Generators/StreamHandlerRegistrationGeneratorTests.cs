@@ -32,17 +32,14 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
     }
 
     [Fact]
-    public void AStream_RunsAsItsModuleCode_JustInsideObservability_WhenTheHostTracksIt() {
+    public void AStream_HasNoModuleCodeStage() {
         var generated = Generated(Source(""), "Sample_Handlers_ReadHandler.stream.g.cs");
 
-        generated.Should().Contain(
-            "if (sp.GetService<global::Elarion.Abstractions.Modules.ModuleCodeTracking>() is not null) {");
-        generated.Should().Contain("steps?.Add(new(typeof(global::Elarion.Pipeline.StreamModuleCodeDecorator<,>), true));");
-        var moduleCode = generated.IndexOf("new global::Elarion.Pipeline.StreamModuleCodeDecorator<", StringComparison.Ordinal);
-        moduleCode.Should().BeGreaterThan(
-            generated.IndexOf("new global::Sample.Handlers.OuterStreamDecorator<", StringComparison.Ordinal));
-        moduleCode.Should().BeLessThan(
-            generated.IndexOf("new global::Elarion.Pipeline.StreamObservabilityDecorator<", StringComparison.Ordinal));
+        // Spec 0089, FR-022: nothing is entered for the module whose stream runs; the outer slot sits inside observability.
+        generated.Should().NotContain("ModuleCode");
+        generated.IndexOf("new global::Sample.Handlers.OuterStreamDecorator<", StringComparison.Ordinal).Should()
+            .BePositive().And.BeLessThan(
+                generated.IndexOf("new global::Elarion.Pipeline.StreamObservabilityDecorator<", StringComparison.Ordinal));
     }
 
     [Fact]

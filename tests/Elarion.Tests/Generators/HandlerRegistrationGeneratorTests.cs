@@ -114,20 +114,15 @@ public sealed class HandlerRegistrationGeneratorTests {
     }
 
     [Fact]
-    public void GenerateRegistration_Default_RunsTheHandlerAsItsModuleCode_AroundEveryStage_WhenTheHostTracksIt() {
+    public void GenerateRegistration_Default_HasNoModuleCodeStage() {
         var source = CreateSource(DefaultDecorators, "", "");
 
         var generated = GenerateHandlerRegistrationSource(source);
 
-        // Conditional on the host enforcing module boundaries (ADR-0172), and around the unit of work, so the transaction
-        // a handler begins takes on its module's role; inside observability.
-        generated.Should().Contain(
-            "if (sp.GetService<global::Elarion.Abstractions.Modules.ModuleCodeTracking>() is not null)");
-        generated.Should().Contain("PipelineStep(typeof(global::Elarion.Pipeline.ModuleCodeDecorator<,>), true)");
-        generated.IndexOf("AfterCommitDecorator<", StringComparison.Ordinal)
-            .Should().BeLessThan(generated.IndexOf("ModuleCodeDecorator<", StringComparison.Ordinal));
-        generated.IndexOf("ModuleCodeDecorator<", StringComparison.Ordinal)
-            .Should().BeLessThan(generated.IndexOf("new global::Elarion.Pipeline.ObservabilityDecorator<", StringComparison.Ordinal));
+        // Spec 0089, FR-022: the after-commit stage sits directly inside observability, with nothing entered between.
+        generated.Should().NotContain("ModuleCode");
+        generated.IndexOf("AfterCommitDecorator<", StringComparison.Ordinal).Should().BePositive().And
+            .BeLessThan(generated.IndexOf("new global::Elarion.Pipeline.ObservabilityDecorator<", StringComparison.Ordinal));
     }
 
     [Fact]

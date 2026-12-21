@@ -2145,10 +2145,6 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
     /// module owns its own route group/policy/conventions; otherwise they map onto the root <c>endpoints</c>
     /// builder.
     /// </summary>
-    private const string MapGroupFqn = "global::Microsoft.AspNetCore.Builder.EndpointRouteBuilderExtensions.MapGroup";
-    private const string WithMetadataFqn =
-        "global::Microsoft.AspNetCore.Builder.RoutingEndpointConventionBuilderExtensions.WithMetadata";
-
     private static void EmitModuleEndpointMapping(
         StringBuilder sb,
         ModuleEntry entry,
@@ -2175,12 +2171,8 @@ public sealed class AppModuleDiscoveryGenerator : IIncrementalGenerator {
                 statements.Add($"{target} = {groupHooks[i]}.ConfigureEndpointGroup({target});");
         }
 
-        // A module's own routes are its code (ADR-0172), like its handlers: they map onto a group that carries
-        // ModuleCodeMetadata, which MapElarion applies when the host enforces module boundaries. A host-declared
-        // contributor is the host's code and maps as it is.
         if (entry.HasMapEndpoints)
-            statements.Add(
-                $"{entry.TypeFqn}.MapEndpoints({WithMetadataFqn}({MapGroupFqn}({target}, string.Empty), new global::Elarion.AspNetCore.ModuleCodeMetadata(typeof({entry.TypeFqn}))));");
+            statements.Add($"{entry.TypeFqn}.MapEndpoints({target});");
         foreach (var contributor in contributors)
             if (contributor.HasMapEndpoints)
                 statements.Add($"{contributor.TypeFqn}.MapEndpoints({target});");

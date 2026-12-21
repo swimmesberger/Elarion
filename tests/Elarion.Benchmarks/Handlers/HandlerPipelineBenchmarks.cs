@@ -28,8 +28,7 @@ namespace Elarion.Benchmarks.Handlers;
 /// and <c>ViaHandlerSender</c> has none of them: the host contributor's three slots, then the always-on
 /// <see cref="ObservabilityDecorator{TRequest,TResponse}"/> (merged tracing + context enrichment, ADR-0059), outermost.
 /// It is the generated chain minus that stage, kept as it was so earlier results stay comparable, and it is the base the
-/// arms with the stage compare against. The module code stage (ADR-0172) attaches only when the host enforces module
-/// boundaries and is left out everywhere.
+/// arms with the stage compare against.
 ///
 /// The matrix (each arm runs with and without an OTel listener on the <c>Elarion.Handlers</c> source,
 /// via <see cref="TracingListener"/> — the whole point of tracing being "free when nothing listens"):

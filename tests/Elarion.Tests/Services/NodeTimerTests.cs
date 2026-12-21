@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using AwesomeAssertions;
-using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Hosting;
@@ -91,17 +90,14 @@ public sealed class NodeTimerTests {
     }
 
     [Fact]
-    public async Task Spec0069_FR026_ARun_HasAScopeOfItsOwn_RunsAsAnApplicationCall_AndAsItsModulesCode() {
+    public async Task Spec0069_FR026_ARun_HasAScopeOfItsOwn_AndRunsAsAnApplicationCall() {
         var clock = new Clock();
-        var runs = new Channel<(Guid Scope, bool ApplicationCall, Type? Code)>();
+        var runs = new Channel<(Guid Scope, bool ApplicationCall)>();
         var timer = Timer("scoped", "1m", (services, _) => {
-            runs.Write((services.GetRequiredService<ScopeProbe>().Id, ApplicationCall.IsActive, ModuleCode.Current));
+            runs.Write((services.GetRequiredService<ScopeProbe>().Id, ApplicationCall.IsActive));
             return ValueTask.CompletedTask;
         }) with { DeclaringType = typeof(ScopeProbe) };
-        await using var node = await StartAsync(clock, timer, static services => {
-            services.AddScoped<ScopeProbe>();
-            services.AddSingleton(ModuleCodeTracking.Instance);
-        });
+        await using var node = await StartAsync(clock, timer, static services => services.AddScoped<ScopeProbe>());
 
         var first = await runs.ReadAsync();
         await clock.NextWaitAsync();
@@ -109,10 +105,8 @@ public sealed class NodeTimerTests {
         var second = await runs.ReadAsync();
 
         first.ApplicationCall.Should().BeTrue();
-        first.Code.Should().Be(typeof(ScopeProbe));
         second.Scope.Should().NotBe(first.Scope);
         ApplicationCall.IsActive.Should().BeFalse();
-        ModuleCode.Current.Should().BeNull();
     }
 
     [Fact]

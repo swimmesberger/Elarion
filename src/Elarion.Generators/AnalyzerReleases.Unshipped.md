@@ -22,7 +22,6 @@
  ELSG018    | Elarion.Generators                 | Warning  | Contract-set implementation also registers the contract through [Service]
  ELSG019    | Elarion.Generators                 | Error    | Invalid contract-set method
  ELSG020    | Elarion.Generators                 | Warning  | Injected [Service] class is not registered as itself
- ELSG021    | Elarion.Generators                 | Warning  | Module contract call does not switch module code
  ELACT001   | Elarion.Generators                 | Error    | Invalid [Actor] type
  ELACT002   | Elarion.Generators                 | Error    | Invalid actor method
  ELACT003   | Elarion.Generators                 | Warning  | Actor is not in any module
@@ -78,7 +77,6 @@
  ELMOD025   | Elarion.Modules                    | Error    | A referenced module reads a private relation of another module
  ELMOD026   | Elarion.Modules                    | Error    | Invalid [OptionalSource]
  ELMOD027   | Elarion.Modules                    | Error    | A module names a relation in a schema no module of the application owns
- ELMOD028   | Elarion.Modules                    | Warning  | A module opens a database connection past the SQL session
  ELMOD029   | Elarion.Modules                    | Warning  | A module's migration script declares SECURITY DEFINER
  ELMOD030   | Elarion.Modules                    | Warning  | A module names a relation without a schema that several schemas hold
  ELMOD031   | Elarion.Modules                    | Error    | A module's database parts are invalid

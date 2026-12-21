@@ -1,6 +1,5 @@
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Settings;
-using Elarion.Modules;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Hosting;
@@ -360,8 +359,7 @@ public static class ElarionHostRequirements {
     }
 
     internal static string DescribeImplementation(ServiceDescriptor descriptor) {
-        return (descriptor as ModuleContractServiceDescriptor)?.Implementation.Name
-               ?? descriptor.ImplementationType?.Name
+        return descriptor.ImplementationType?.Name
                ?? descriptor.ImplementationInstance?.GetType().Name
                ?? "a factory";
     }

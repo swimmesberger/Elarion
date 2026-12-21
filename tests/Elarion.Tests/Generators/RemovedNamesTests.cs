@@ -7,7 +7,8 @@ using Xunit;
 namespace Elarion.Tests.Generators;
 
 /// <summary>
-/// Spec 0086, FR-030 and FR-035: the names this change removed are gone, with nothing standing in for them. The
+/// Spec 0086, FR-030 and FR-035, and spec 0089, FR-022 and FR-023: the names these changes removed are gone, with nothing
+/// standing in for them. The
 /// diagnostics are read from the descriptors the generators report with, the types from every Elarion package this test
 /// suite loads.
 /// </summary>
@@ -28,6 +29,28 @@ public sealed class RemovedNamesTests {
 
         types.Should().Contain(static type => type.FullName == "Elarion.Abstractions.OperationAttribute",
             "the packages' types are found");
+        types.Where(type => removed.Contains(type.Name, StringComparer.Ordinal))
+            .Select(static type => type.FullName).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Spec0089_FR023_TheDiagnosticsELMOD028AndELSG021_DoNotExist() {
+        var ids = Descriptors().Select(static descriptor => descriptor.Id).ToHashSet(StringComparer.Ordinal);
+
+        ids.Should().Contain("ELMOD029", "the generators' descriptors are found");
+        ids.Should().NotContain("ELMOD028").And.NotContain("ELSG021");
+    }
+
+    [Fact]
+    public void Spec0089_FR022_ModuleCodeAndWhatItWasEnteredBy_AreNoTypeOfAnyElarionPackage() {
+        string[] removed = [
+            "ModuleCode", "ModuleCodeTracking", "ModuleCodeDecorator`2", "StreamModuleCodeDecorator`2", "ModuleHostedService",
+            "ModuleContractServiceDescriptor", "ModuleCodeMetadata", "ISqlSessionRoles"
+        ];
+
+        var types = ElarionPackageTypes();
+
+        types.Should().Contain(static type => type.FullName == "Elarion.Sql.ISqlSession", "the packages' types are found");
         types.Where(type => removed.Contains(type.Name, StringComparer.Ordinal))
             .Select(static type => type.FullName).Should().BeEmpty();
     }

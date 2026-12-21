@@ -107,7 +107,7 @@ public sealed class ModuleServiceRegistrationGeneratorTests {
     }
 
     [Fact]
-    public void GenerateServices_HostedSingleton_RegistersHostedServiceLookup() {
+    public void AModulesBackgroundService_IsRegisteredAsItself() {
         var source = CreateSource(
             """
             namespace Sample.Modules.Billing {
@@ -135,10 +135,10 @@ public sealed class ModuleServiceRegistrationGeneratorTests {
 
         serviceRegistrationSource.Should().Contain(
             "typeof(global::Microsoft.Extensions.Hosting.IHostedService)");
-        // A module's hosted service runs as its module's code while the host tracks it (ADR-0181).
+        // Spec 0089, FR-006: the host gets the one instance of the service, with nothing wrapped around it.
         serviceRegistrationSource.Should().Contain(
-            "sp => global::Elarion.Modules.ModuleHostedService.For(sp, typeof(global::Sample.Modules.Billing.Services.QueueWorker), "
-            + "(global::Microsoft.Extensions.Hosting.IHostedService)sp.GetRequiredService<global::Sample.Modules.Billing.Services.IQueueRunner>()),");
+            "sp => (global::Microsoft.Extensions.Hosting.IHostedService)sp.GetRequiredService<global::Sample.Modules.Billing.Services.IQueueRunner>(),");
+        serviceRegistrationSource.Should().NotContain("ModuleHostedService");
     }
 
     [Fact]
@@ -546,7 +546,6 @@ public sealed class ModuleServiceRegistrationGeneratorTests {
         pinned.Should().NotContain("ISecond");
         worker.Should().Contain("typeof(global::Microsoft.Extensions.Hosting.IHostedService)");
         worker.Should().Contain("GetRequiredService<global::Sample.Shared.IQueueRunner>()");
-        worker.Should().NotContain("ModuleHostedService", "a kernel service belongs to no module and runs as its caller");
     }
 
     [Fact]

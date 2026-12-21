@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Threading.Channels;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Messaging;
-using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Messaging;
 using Microsoft.Extensions.DependencyInjection;
@@ -245,10 +244,8 @@ internal sealed class EventDispatchPump : BackgroundService {
         foreach (var descriptor in subscribers) {
             var startTimestamp = Stopwatch.GetTimestamp();
             try {
-                // The consumer runs as its own module's code (ADR-0172); the pump around it runs as the application.
-                using (ModuleCode.EnterIfTracked(scope.ServiceProvider, descriptor.ServiceType))
-                    await descriptor.InvokeAsync!(scope.ServiceProvider, envelope.Event, envelope.Context, ct)
-                        .ConfigureAwait(false);
+                await descriptor.InvokeAsync!(scope.ServiceProvider, envelope.Event, envelope.Context, ct)
+                    .ConfigureAwait(false);
                 EventTelemetry.RecordConsumer(
                     eventName, descriptor.ServiceType.Name, "ok",
                     Stopwatch.GetElapsedTime(startTimestamp));

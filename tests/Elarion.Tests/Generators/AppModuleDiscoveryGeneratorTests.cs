@@ -99,9 +99,9 @@ public sealed class AppModuleDiscoveryGeneratorTests {
             .Contain("global::Sample.Modules.Core.CoreModule.ConfigureServices(services, configuration);");
         generated.Should().Contain("if (IsModuleEnabled(configuration, \"AiAgent\"))");
         generated.Should().NotContain("if (IsModuleEnabled(configuration, \"Core\"))");
-        // A module's own routes are its code (ADR-0172): they map onto a group that carries ModuleCodeMetadata.
-        generated.Should().Contain(
-            "global::Sample.Modules.AiAgent.AiAgentModule.MapEndpoints(global::Microsoft.AspNetCore.Builder.RoutingEndpointConventionBuilderExtensions.WithMetadata(global::Microsoft.AspNetCore.Builder.EndpointRouteBuilderExtensions.MapGroup(__elarionEndpoints, string.Empty), new global::Elarion.AspNetCore.ModuleCodeMetadata(typeof(global::Sample.Modules.AiAgent.AiAgentModule))));");
+        // A module's own routes map as they are, onto the host's group (spec 0089, FR-022).
+        generated.Should().Contain("global::Sample.Modules.AiAgent.AiAgentModule.MapEndpoints(__elarionEndpoints);");
+        generated.Should().NotContain("ModuleCodeMetadata");
         generated.Should().Contain("\"Core\" => true,");
         generated.Should().Contain(
             "\"AiAgent\" => global::Elarion.Modules.ModuleSwitches.IsEnabled(configuration, \"AiAgent\"),");

@@ -42,8 +42,10 @@ public sealed class PostgreSqlModuleRoleTests(PostgreSqlMigrationsFixture fixtur
         foreach (var provider in _providers) await provider.DisposeAsync();
     }
 
+    // Spec 0089, FR-009: a code step's own session runs as the login, and the hand-over when the stream completes makes the
+    // stream's role the owner of what it created; the application's stream keeps its own as the application role's.
     [Fact]
-    public async Task ACodeStepThatResolvesItsOwnSession_CreatesObjectsItsStreamsRoleOwns() {
+    public async Task ACodeStepWithASessionOfItsOwn_LeavesObjectsItsStreamsRoleOwns() {
         await MigratedAsync();
 
         (await ScalarAsync(_connectionString!,

@@ -1509,6 +1509,32 @@ minor releases may include breaking changes.
 
   What to do: an application that implemented or resolved `ISqlSessionRoles` deletes that code; a log filter or alert
   on `ModuleBoundaryLoginSkipsRoles` can go.
+- **`ModuleCode` is removed, and with it everything that entered it** (`Elarion.Abstractions`, `Elarion`,
+  `Elarion.AspNetCore`, `Elarion.Generators`, `Elarion.Connections`, spec 0089 FR-005, FR-006, FR-022, FR-023,
+  ADR-0248) **[BREAKING]**. Nothing read the module code that runs once the SQL session stopped switching roles, so the
+  value that travelled on the execution flow goes, with the stages and wrappers that set it. A module contract resolves
+  to the implementation its module registered, with no generated forwarder in front of it; a module's hosted
+  `[Service]` is registered as the service itself, so the host starts and stops that instance and a `BackgroundService`
+  stays one; the routes a module maps in its `MapEndpoints` map onto the host's group as they are. Handlers, stream
+  handlers, event consumers, node timers, actors, durable objects, connections, connection observers, code migration
+  steps and seeds no longer enter anything. The generated pipeline of a handler and of a stream handler loses its
+  conditional stage.
+
+  | Removed | Instead |
+  | --- | --- |
+  | `ModuleCode`, `ModuleCode.Enter(type)`, `ModuleCode.EnterIfTracked(services, type)`, `ModuleCode.Current` (`Elarion.Abstractions`) | delete the call; nothing replaces it |
+  | `ModuleCodeTracking` (`Elarion.Abstractions`) | nothing |
+  | `ModuleCodeDecorator<TRequest, TResponse>`, `StreamModuleCodeDecorator<TRequest, TItem>` (`Elarion`), the stages the generated pipelines added | nothing |
+  | `ModuleHostedService` (`Elarion`), the wrapper of a module's hosted service | the service itself |
+  | `ModuleContractServiceDescriptor` (`Elarion`), the registration of a module contract's forwarder | a plain `ServiceDescriptor` of the contract and its implementation |
+  | `ModuleCodeMetadata` (`Elarion.AspNetCore`), the metadata on a module's own routes | nothing |
+  | `ELMOD028`, a module that opens a database connection past the SQL session | nothing; a `#pragma warning disable ELMOD028` can go |
+  | `ELSG021`, a module contract its forwarder could not implement | nothing; a suppression of it can go |
+
+  What to do: delete every `using var code = ModuleCode.Enter(typeof(…));` and `ModuleCode.EnterIfTracked(…)`, for
+  example in a hosted service an application registers by hand; nothing replaces it. Remove `ELMOD028` and `ELSG021`
+  from `#pragma` lines, `NoWarn` and `.editorconfig`. A test that read `ModuleCode.Current` asserts what the code does
+  instead.
 - **A handler is code; an operation is the way in** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
   `Elarion.Grpc`, `Elarion.AspNetCore`, `Elarion.Actors`, `Elarion.WebDav`, `Elarion.WebPush.AspNetCore`,
   `Elarion.Testing.Sql`, ADR-0245, spec 0086) **[BREAKING]**. `[Operation]`, the new name of `[Handler]`, is the one

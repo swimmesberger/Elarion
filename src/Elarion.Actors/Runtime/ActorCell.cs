@@ -1,6 +1,5 @@
 using System.Threading.Channels;
 using Elarion.Abstractions.Dispatch;
-using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Actors.Diagnostics;
 using Elarion.Threading;
@@ -255,11 +254,6 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
             }
 
         var scope = _scopeFactory.CreateAsyncScope();
-        // The whole activation runs as the code of the actor's module (ADR-0172): its activation, every turn and its
-        // deactivation, so the SQL session of its scope takes on the module's database role when the host enforces
-        // module boundaries. The loop starts on an empty execution context (EnsureStarted), which runs as no module's
-        // code, so the activation enters its own.
-        using var code = ModuleCode.EnterIfTracked(scope.ServiceProvider, typeof(TActor));
         // An actor runs for the application (ADR-0245, point 6): what its activation, turns and deactivation send in
         // process is the application's. The empty context the loop starts on is outside an application call, so the
         // activation begins its own; a reentrant turn runs on a task started inside this loop and keeps both.

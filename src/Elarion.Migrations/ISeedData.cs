@@ -1,4 +1,3 @@
-using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -50,9 +49,6 @@ public static class SeedDataServiceProviderExtensions {
         var seeds = services.GetServices<ISeedData>().ToList();
         foreach (var seed in seeds) {
             await using var scope = services.CreateAsyncScope();
-            // A seed runs as the code of its module (ADR-0172), so the SQL session takes on the module's database role
-            // when the host enforces module boundaries.
-            using var code = ModuleCode.EnterIfTracked(scope.ServiceProvider, seed.GetType());
             // A seed is the application's own code with no caller, so it runs as the application: a handler it sends
             // through the handler sender runs (spec 0086, FR-042).
             using var call = ApplicationCall.Begin();

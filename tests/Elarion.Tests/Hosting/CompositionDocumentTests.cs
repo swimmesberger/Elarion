@@ -7,7 +7,6 @@ using Elarion.Abstractions.Scheduling;
 using Elarion.Features;
 using Elarion.Hosting;
 using Elarion.Migrations;
-using Elarion.Modules;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -84,9 +83,8 @@ public sealed class CompositionDocumentTests : IDisposable {
         builder.Services.AddSingleton<IWorkerDirectory, StaffDirectory>();
         builder.Services.AddSingleton<ITimeEntryRule, NoBlockBeyondADay>();
         builder.Services.AddSingleton<ITimeEntryRule>(static _ => new NoWeekends());
-        // A module's [Service] under a module contract: registered through the forwarder's factory, named by its type.
-        builder.Services.Add(new ModuleContractServiceDescriptor(typeof(ITimeEntryRule), typeof(NoNights),
-            static _ => new NoNights(), ServiceLifetime.Singleton));
+        // A module's [Service] under a module contract: a plain registration, named by its implementation.
+        builder.Services.AddSingleton<ITimeEntryRule, NoNights>();
         builder.Services.AddKeyedSingleton<IWorkerDirectory, StaffDirectory>("other");
         builder.Services.AddSingleton(new PermissionCatalogModule {
             Module = "TimeTracking",

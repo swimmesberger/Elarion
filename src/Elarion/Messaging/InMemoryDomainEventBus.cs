@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Elarion.Abstractions.Messaging;
-using Elarion.Abstractions.Modules;
 
 namespace Elarion.Messaging;
 
@@ -62,10 +61,7 @@ internal sealed class InMemoryDomainEventBus(
             foreach (var descriptor in subscribers) {
                 var startTimestamp = Stopwatch.GetTimestamp();
                 try {
-                    // The consumer runs as its own module's code (ADR-0172): inside the publisher's transaction, its
-                    // statements take on the consumer's module role, and the publisher's again afterwards.
-                    using (ModuleCode.EnterIfTracked(serviceProvider, descriptor.ServiceType))
-                        await descriptor.InvokeAsync!(serviceProvider, @event, context, ct).ConfigureAwait(false);
+                    await descriptor.InvokeAsync!(serviceProvider, @event, context, ct).ConfigureAwait(false);
                     EventTelemetry.RecordConsumer(
                         eventName, descriptor.ServiceType.Name, "ok",
                         Stopwatch.GetElapsedTime(startTimestamp));

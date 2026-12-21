@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Text.Json.Serialization.Metadata;
 using Elarion.Abstractions;
 using Elarion.Abstractions.DurableObjects;
-using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Serialization;
@@ -117,7 +116,6 @@ internal sealed class DurableObjectRuntime(
         var previous = Running.Value;
         Running.Value = new RunningCall(id, previous);
         try {
-            using var module = ModuleCode.EnterIfTracked(services, descriptor.ObjectType);
             var mark = AfterCommitWork.Mark();
             try {
                 var waitStarted = DurableObjectTelemetry.StartWait();
@@ -222,7 +220,6 @@ internal sealed class DurableObjectRuntime(
         var previous = Running.Value;
         Running.Value = new RunningCall(call.Id, previous);
         try {
-            using var module = ModuleCode.EnterIfTracked(services, descriptor.ObjectType);
             var row = await DurableObjectStore.ReadAsync(session, call.Id,
                     DurableObjectCatalog.AlarmJobName(descriptor.Name), ct)
                 .ConfigureAwait(false);
@@ -276,7 +273,6 @@ internal sealed class DurableObjectRuntime(
             var lockTimeout = options.LockTimeout is { } limit
                 ? TimeSpan.FromMilliseconds(Math.Max(1, (limit - Stopwatch.GetElapsedTime(gateStarted)).TotalMilliseconds))
                 : (TimeSpan?)null;
-            using var module = ModuleCode.EnterIfTracked(services, descriptor.ObjectType);
             var runs = 1 + Math.Max(0, options.Retries);
             for (var run = 1;; run++) {
                 var mark = AfterCommitWork.Mark();
@@ -338,7 +334,6 @@ internal sealed class DurableObjectRuntime(
         var previous = Running.Value;
         Running.Value = new RunningCall(call.Id, previous);
         try {
-            using var module = ModuleCode.EnterIfTracked(services, descriptor.ObjectType);
             var mark = AfterCommitWork.Mark();
             var waitStarted = DurableObjectTelemetry.StartWait();
             var scope = await unitOfWork.BeginAsync(new UnitOfWorkOptions { LockTimeout = Options.LockTimeout }, ct)
