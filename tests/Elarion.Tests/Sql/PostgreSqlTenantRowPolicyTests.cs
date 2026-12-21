@@ -7,6 +7,7 @@ using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Migrations;
 using Elarion.Tests.SqlMapping.BoundarySteps;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -133,6 +134,32 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
         }
     }
 
+    // Spec 0089, FR-020: a context opens the session's connection itself outside a transaction, and its command still
+    // carries the tenant's setting, on a host without module roles.
+    [Fact]
+    public async Task AnEfCoreQueryOutsideATransaction_SeesTheTenantsRows_WithoutModuleRoles() {
+        var services = await MigratedAsync(static services =>
+            services.AddElarionDbContext<TenantRowsDbContext>(static (options, connection) => options.UseNpgsql(connection)));
+        await InsertAsync(services, TenantA, "a1");
+        await InsertAsync(services, TenantA, "a2");
+        await InsertAsync(services, TenantB, "b1");
+
+        await using (var scope = services.CreateAsyncScope()) {
+            scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(TenantA);
+            var context = scope.ServiceProvider.GetRequiredService<TenantRowsDbContext>();
+
+            (await context.Projects.Select(static project => project.Name).ToListAsync(Ct))
+                .Should().BeEquivalentTo("a1", "a2");
+        }
+
+        await using (var scope = services.CreateAsyncScope()) {
+            scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(TenantB);
+            var context = scope.ServiceProvider.GetRequiredService<TenantRowsDbContext>();
+
+            (await context.Projects.CountAsync(Ct)).Should().Be(1);
+        }
+    }
+
     [Fact]
     public async Task Migrate_TakesThePolicyOffATableNoRecordScopes_AndLeavesTheOthersAlone() {
         var services = await MigratedAsync();
@@ -167,7 +194,7 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
         (await LoginCheckAsync(_appConnectionString!)).Should().BeEmpty();
     }
 
-    private async Task<ServiceProvider> MigratedAsync() {
+    private async Task<ServiceProvider> MigratedAsync(Action<IServiceCollection>? configure = null) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         _ownerConnectionString = await fixture.CreateDatabaseAsync(Ct);
         await ExecuteAsync(_ownerConnectionString,
@@ -188,6 +215,7 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
             options.ApplyOnStartup = false;
             options.AddCodeMigrations(new ApplicationStep("1", SqlTenantRowsTests.Schema));
         });
+        configure?.Invoke(services);
         var provider = services.BuildServiceProvider();
         _providers.Add(provider);
         await provider.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
@@ -236,6 +264,29 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
         await connection.OpenAsync(Ct);
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync(Ct);
+    }
+
+    // The table of TenantProject as an EF Core model, without the tenant predicate: the policy is what scopes it.
+    private sealed class TenantRowsDbContext(DbContextOptions<TenantRowsDbContext> options) : DbContext(options) {
+        public DbSet<EfTenantProject> Projects => Set<EfTenantProject>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder) {
+            modelBuilder.Entity<EfTenantProject>(project => {
+                project.ToTable("tenant_projects");
+                project.HasKey(static row => row.Id);
+                project.Property(static row => row.Id).HasColumnName("id");
+                project.Property(static row => row.TenantId).HasColumnName("tenant_id");
+                project.Property(static row => row.Name).HasColumnName("name");
+            });
+        }
+    }
+
+    private sealed class EfTenantProject {
+        public Guid Id { get; set; }
+
+        public Guid TenantId { get; set; }
+
+        public string Name { get; set; } = "";
     }
 
     private sealed class NoTenantResolver : ITenantResolver {

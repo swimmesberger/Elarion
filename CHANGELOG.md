@@ -2375,6 +2375,12 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **An EF Core command outside a transaction sees the tenant's rows under `EnforceTenantRows()`**
+  (`Elarion.EntityFrameworkCore.UnitOfWork`, spec 0089 FR-020, ADR-0190). A context created on the SQL session sets
+  `elarion.tenant` through the interceptors that also switched the role of a module, and they were attached only on a
+  host that enforced module boundaries. On a host with `EnforceTenantRows()` and without them, a context's query or
+  save outside a session transaction ran with no tenant set, so the policy showed it no row and refused its writes. The
+  interceptors are now attached when the host enforces tenant rows too. What to do: nothing.
 - **`[RequireResource]` on an `[AllowAnonymous]` operation is a build error** (`Elarion.Generators`, spec 0086
   FR-040) **[BREAKING]**. An anonymous operation gets no authorization check, so its resource rule was never evaluated,
   and nothing said so. A resource rule needs a user, so the pair is now `ELAUTH020`, carried or inherited, on a handler
