@@ -204,8 +204,10 @@ A mapped route is a caller's entry like every other: it resolves the operation's
 generator registered checks who may call, and a route mapped to a handler that is
 [no operation](/docs/concepts/authorization#handlers-that-are-no-operation) stops the host at start, naming the handler
 and `[Operation(Transports = OperationTransports.None)]`. A handler registered by hand, outside the generated
-registration, has no way in either; where a transport must reach it, register one beside it
-(`new Operation<TRequest, TResponse>(handler)`), which lets every caller in unless what it wraps checks them. The other
+registration, has no way in either, and gets none: a handler a transport must reach is written as an `[Operation]`, and
+for a handler you do not own you write an operation with a request of its own that sends it through `IHandlerSender`.
+`Operation<TRequest, TResponse>` is the adapter the generated code puts behind the pipeline it builds, which holds the
+check of who may call; it checks nothing itself, so wrapping a handler in it by hand lets every caller in. The other
 limits (work handed to an actor or an event, code that decides admission) are on the
 [Authorization](/docs/concepts/authorization#on-whose-behalf-the-application-acts) page.
 

@@ -1525,8 +1525,11 @@ minor releases may include breaking changes.
     the same way (race the application's own sends with `ConcurrentCalls.RunAsync` and `IHandlerSender`); a host whose
     route by name (`OperationDispatcher.Map`) leads to such a handler refuses to start, naming the route; gRPC by type,
     a typed connection call and a custom transport throw, naming the way in they looked for. A handler registered by
-    hand has no way in either: register an `IOperation<,>` beside it (`new Operation<TRequest, TResponse>(handler)`)
-    where a transport, a DAV source or the Web Push endpoints should reach it.
+    hand has no way in either, and gets none: write a handler that a transport, a DAV source or the Web Push endpoints
+    should reach as an `[Operation]` (for one you do not own, an operation with a request of its own that sends it
+    through `IHandlerSender`). `Operation<TRequest, TResponse>` is the adapter the generated code puts behind the
+    pipeline it builds, which holds the check of who may call; it adds no check of its own, so a handler wrapped in it
+    by hand lets every caller in.
   - **`ITenantLoop` is a scoped service** for a singleton that takes it. The loop reads from the scope it is resolved
     from whether a schedule's job runs there in a tenant's store, and refuses there as before (spec 0069 FR-023). A
     handler, a job and a scope a hosted service creates take it as before. What to write instead: a singleton that took

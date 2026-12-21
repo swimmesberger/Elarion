@@ -251,9 +251,10 @@ Three limits follow, by design:
   through `IHandlerSender` is the application's and is not checked against that caller.
 - **A handler registered by hand has no pipeline and no way in**, outside the generated registration: no transport,
   DAV source or Web Push endpoint reaches it, and what resolves it as `IHandler<,>` reaches it unchecked. Register
-  handlers through their module; where a transport must reach one registered by hand, register its way in beside it
-  (`new Operation<TRequest, TResponse>(handler)`). Whatever it wraps is the way in, so it lets every caller in unless
-  what it wraps checks them.
+  handlers through their module, and write one a transport must reach as an `[Operation]`; for a handler you do not
+  own, write an operation with a request of its own that sends it through `IHandlerSender`.
+  `Operation<TRequest, TResponse>` is the adapter the generated code puts behind the pipeline it builds, which holds
+  the check of who may call: it checks nothing itself, so a handler wrapped in it by hand lets every caller in.
 
 ### A resource rule holds on every call
 

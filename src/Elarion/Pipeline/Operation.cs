@@ -13,8 +13,9 @@ namespace Elarion.Pipeline;
 /// per resolution, the price of a type that says what a transport must resolve.
 /// </para>
 /// <para>
-/// Whatever it wraps is the way in: a registration written by hand that wraps a chain without a check of who may call
-/// lets every caller in.
+/// It adds no check of its own: whatever it wraps is the way in, so a registration written by hand that wraps a handler,
+/// or any chain without the check of who may call, lets every caller in. It is not a way to give a handler a way in: a
+/// handler a transport must reach is written as an <c>[Operation]</c>, and the generated code builds its pipeline.
 /// </para>
 /// </remarks>
 /// <typeparam name="TRequest">The request type.</typeparam>
