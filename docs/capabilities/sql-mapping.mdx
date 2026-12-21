@@ -720,12 +720,26 @@ row sends no statement and answers 0.
 `CopyInAsync` is still faster from some thousands of rows, and allocates less than half. It takes no `ON CONFLICT` suffix, so
 `InsertManyAsync` is the call when a row may already exist.
 
-`QueryUnbufferedAsync` streams **client-side**: Npgsql reads rows off the socket incrementally, so
-client memory stays bounded (roughly one row at a time) regardless of result size — there is no
-JDBC/Hibernate-style `fetchSize` because Npgsql does not buffer the whole result set the way JDBC does.
-Bounding work on the *server* (incremental production) is a `DECLARE CURSOR … FETCH n` concern, which
-this thin API deliberately does not wrap — hand-write the cursor SQL and map each fetch through the
-generated mapper if you ever need it.
+`QueryUnbufferedAsync` streams the rows as they arrive on the socket. The query runs once, and the server produces
+rows as fast as the client reads them: when the application stops reading, the server blocks writing to it
+(`ClientWrite` in `pg_stat_activity`) and holds the statement's snapshot until the last row is read. On the client,
+memory is bounded by Npgsql's read buffer, 8 KB by default, and what the application keeps of each row. A row larger
+than the buffer gets an oversize buffer of its own, because this API does not read with
+`CommandBehavior.SequentialAccess` ([Npgsql performance](https://www.npgsql.org/doc/performance.html#reading-large-values)).
+There is no fetch size to set. JDBC has one because pgjdbc reads the whole result into memory by default, and its
+fetch size is a cursor that takes effect only inside a transaction
+([pgjdbc](https://jdbc.postgresql.org/documentation/query/#getting-results-based-on-a-cursor)). A
+`DECLARE … CURSOR` with `FETCH n` adds two things: the connection is free between batches (Npgsql runs no other
+command on a connection while a reader is open), and the planner picks a plan that returns the first rows fast. In
+exchange, a transaction and its snapshot are held for the whole read. This thin API deliberately does not wrap the
+cursor: hand-write the cursor SQL and map each fetch through the generated mapper if you need it.
+
+Leaving the enumeration early, by `break`, `Take` or an exception, cancels the command: the server stops and the
+connection is free within milliseconds. Without the cancel, disposing Npgsql's reader would read every row that is
+left. Inside a transaction, the session's or an ambient `TransactionScope`, nothing is cancelled, because PostgreSQL
+aborts the transaction a cancelled statement ran in. There the rest of the result is read, so bound a query you may
+leave early with `LIMIT` or a keyset page. The measurements are in
+[Streaming rows to and from PostgreSQL](https://github.com/swimmesberger/Elarion/blob/main/docs/research/2026-12-21-streaming-rows-to-and-from-postgresql.md).
 
 The explicit-mapper overloads (`db.QueryAsync(mapper, $"…")`, `db.QueryFirstOrDefaultAsync(mapper, $"…")`)
 remain the escape hatch for hand-written mappers of non-`[SqlRecord]` shapes. Under the hood a closed

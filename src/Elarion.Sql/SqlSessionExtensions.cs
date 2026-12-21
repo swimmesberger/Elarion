@@ -86,7 +86,12 @@ public static class SqlSessionExtensions {
 
     /// <summary>
     /// Streams the query's rows without buffering them into a list — for large exports. The session's
-    /// connection is held by the enumeration; enumerate fully (or break) promptly.
+    /// connection is held by the enumeration; enumerate fully (or break) promptly. Leaving the enumeration before
+    /// the end of the result (<c>break</c>, <c>Take</c>, an exception) cancels the command, so the server stops
+    /// producing rows and the connection is free at once. Inside a transaction
+    /// (<see cref="ISqlStatementSession.CurrentTransaction"/>, or an ambient <see cref="System.Transactions.Transaction"/>)
+    /// it does not: PostgreSQL aborts the transaction a cancelled statement ran in, so the rest of the result is read
+    /// instead; bound such a query with <c>LIMIT</c> or a keyset page.
     /// </summary>
     public static async IAsyncEnumerable<T> QueryUnbufferedAsync<T>(
         this ISqlStatementSession session, SqlStatement sql,
@@ -95,7 +100,8 @@ public static class SqlSessionExtensions {
         ArgumentNullException.ThrowIfNull(session);
         sql.EnsureBuilt();
         var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await foreach (var row in connection.QueryUnbufferedAsync<T>(sql, cancellationToken).ConfigureAwait(false))
+        var rows = connection.QueryUnbufferedAsync<T>(sql, session.CurrentTransaction is not null, cancellationToken);
+        await foreach (var row in rows.ConfigureAwait(false))
             yield return row;
     }
 
