@@ -470,7 +470,7 @@ packages are referenced and the host names PostgreSQL; the others are host calls
 | `AddElarionPostgreSqlResourceGrants()` | `Elarion.ResourceGrants` | `elarion_resource_grants_schema_history` | `elarion_resource_grants` |
 | `AddElarionPostgreSqlWebDav()` | `Elarion.WebDav` | `elarion_webdav_schema_history` | `elarion_dav_collections`, `elarion_dav_objects`, `elarion_dav_changes` |
 | `AddElarionPostgreSqlBlobStore()` | `Elarion.Blobs` | `elarion_blobs_schema_history` | `stored_blobs`, `blob_contents` |
-| `AddElarionPostgreSqlStagedUploads()` | `Elarion.Blobs.StagedUploads` | `elarion_staged_uploads_schema_history` | `staged_uploads` |
+| `AddElarionPostgreSqlStagedUploads()` | `Elarion.Blobs.StagedUploads` | `elarion_staged_uploads_schema_history` | `staged_uploads`, and the foreign key of its content rows on `blob_contents`; runs after `Elarion.Blobs` |
 | `AddElarionSqlSettings()` | `Elarion.Settings` | `elarion_settings_schema_history` | `elarion_settings` |
 | `AddElarionSqlWebPush()` | `Elarion.WebPush` | `elarion_webpush_schema_history` | `elarion_push_subscriptions` |
 | `AddElarionSqlWebPush()` | `Elarion.WebPush.Keys` (catalog) | `elarion_webpush_keys_schema_history` | `elarion_vapid_keys` |

@@ -305,10 +305,10 @@ public sealed class PostgreSqlBlobStoreIntegrationTests(PostgreSqlBlobStoreFixtu
         var blobRef = await store.SaveAsync(NewRequest(), new MemoryStream(content), Ct);
 
         // A dedicated streaming connection could not see the uncommitted rows, so inside a transaction the store
-        // reads (buffered) on the session's own connection.
+        // reads on the session's own connection, one row per statement, never the whole blob into a buffer.
         await using var download = await store.OpenReadAsync(blobRef, Ct);
         download.Should().NotBeNull();
-        download!.Content.Should().BeOfType<MemoryStream>();
+        download!.Content.Should().NotBeOfType<MemoryStream>();
         (await ReadAllAsync(download, Ct)).Should().Equal(content);
     }
 }

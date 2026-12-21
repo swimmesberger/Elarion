@@ -937,6 +937,12 @@ A blob written in parts through the protocol-neutral staged-upload seam and temp
 caller's transaction commits it.
 _Avoid_: multipart upload, tus upload (one protocol over the seam), temp file
 
+**Content row**:
+One piece of a blob's or a staged upload's content in the PostgreSQL blob store: a `bytea` row of at most the
+configured row size, keyed by its owner and the byte offset it starts at. Completing an upload hands its rows to the
+blob without copying them (ADR-0250).
+_Avoid_: chunk (a piece a client sends), block, page, segment
+
 **ElarionFile**:
 The small, in-memory file payload of a handler. Large exports and uploads use the staged-blob tier instead.
 _Avoid_: attachment, stream (for a small file), form file

@@ -1,7 +1,11 @@
+using System.Security.Cryptography;
 using AwesomeAssertions;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Blobs;
 using Elarion.Blobs.PostgreSql;
 using Elarion.Blobs.PostgreSql.Migrations.Blobs;
+using Elarion.Blobs.PostgreSql.Migrations.StagedUploads;
+using Elarion.Tests.Blobs;
 using Elarion.Migrations;
 using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Sqlite;
@@ -15,7 +19,8 @@ namespace Elarion.Tests.Migrations;
 /// The migration streams of the PostgreSQL blob store and staged-upload store on the SQL session (ADR-0143, ADR-0145):
 /// <c>Elarion.Blobs</c> creates <c>stored_blobs</c> and <c>blob_contents</c>, <c>Elarion.Blobs.StagedUploads</c>
 /// creates <c>staged_uploads</c>, each recorded in a history of its own; a database whose EF Core model created the
-/// tables keeps them, and the stores serve the rows. Docker-gated; each test gets a database of its own.
+/// tables keeps them, and the stores serve the rows. Version 2 of both turns the content into rows (ADR-0250) without
+/// copying what was stored. Docker-gated; each test gets a database of its own.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrationsFixture fixture)
@@ -24,9 +29,11 @@ public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrations
 
     // The names the removed EF Core mappings produced with their defaults (UseElarionBlobStorage,
     // UseElarionStagedUploads), which version 1 of the streams reproduces.
+    // Version 2 of the blob stream adds the content rows' indexes; PK_blob_contents becomes the rows' own key.
     private static readonly string[] Indexes = [
         "PK_stored_blobs", "PK_blob_contents", "PK_staged_uploads", "IX_stored_blobs_container_name",
-        "IX_stored_blobs_expires_at", "IX_staged_uploads_expires_at"
+        "IX_stored_blobs_expires_at", "IX_staged_uploads_expires_at", "IX_blob_contents_blob_id_byte_offset",
+        "IX_blob_contents_upload_id_byte_offset"
     ];
 
     private async Task<string> CreateDatabaseAsync() {
@@ -34,11 +41,13 @@ public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrations
         return await fixture.CreateDatabaseAsync(Ct);
     }
 
-    private static ServiceProvider BuildHost(string connectionString) {
+    private static ServiceProvider BuildHost(string connectionString, int? contentRowSize = null) {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddElarionPostgreSql(connectionString);
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
+        if (contentRowSize is int rowSize)
+            services.AddElarionPostgreSqlBlobStore(options => options.ContentRowSize = rowSize);
         services.AddElarionPostgreSqlStagedUploads();
         return services.BuildServiceProvider();
     }
@@ -64,10 +73,11 @@ public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrations
 
         var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
-        applied.Select(result => (result.Step.Stream, result.Step.Version, result.Outcome)).Should().BeEquivalentTo([
+        applied.Select(result => (result.Step.Stream, result.Step.Version, result.Outcome)).Should().Equal(
             ("Elarion.Blobs", "1", MigrationOutcome.Applied),
-            ("Elarion.Blobs.StagedUploads", "1", MigrationOutcome.Applied)
-        ]);
+            ("Elarion.Blobs", "2", MigrationOutcome.Applied),
+            ("Elarion.Blobs.StagedUploads", "1", MigrationOutcome.Applied),
+            ("Elarion.Blobs.StagedUploads", "2", MigrationOutcome.Applied));
         foreach (var table in new[] { "stored_blobs", "blob_contents", "staged_uploads" })
             (await ScalarAsync<long>(connectionString,
                     $"SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '{table}'"))
@@ -75,11 +85,22 @@ public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrations
         foreach (var index in Indexes)
             (await ScalarAsync<long>(connectionString, $"SELECT count(*) FROM pg_indexes WHERE indexname = '{index}'"))
                 .Should().Be(1, index);
-        (await ScalarAsync<string>(connectionString, "SELECT string_agg(version, ',') FROM elarion_blobs_schema_history"))
-            .Should().Be("1");
         (await ScalarAsync<string>(connectionString,
-                "SELECT string_agg(version, ',') FROM elarion_staged_uploads_schema_history"))
-            .Should().Be("1");
+                "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_blobs_schema_history"))
+            .Should().Be("1,2");
+        (await ScalarAsync<string>(connectionString,
+                "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_staged_uploads_schema_history"))
+            .Should().Be("1,2");
+        // The content rows keep their bytes uncompressed and out of line.
+        (await ScalarAsync<char>(connectionString,
+                """
+                SELECT attstorage FROM pg_attribute
+                WHERE attrelid = 'blob_contents'::regclass AND attname = 'data'
+                """))
+            .Should().Be('e');
+        (await ScalarAsync<long>(connectionString,
+                "SELECT count(*) FROM information_schema.columns WHERE table_name = 'staged_uploads' AND column_name = 'data'"))
+            .Should().Be(0);
 
         // The application's own history records none of the store steps.
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_schema_history")).Should().Be(0);
@@ -131,7 +152,7 @@ public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrations
         await using var host = BuildHost(connectionString);
         var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
-        applied.Should().HaveCount(2);
+        applied.Should().HaveCount(4);
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM stored_blobs")).Should().Be(1);
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM staged_uploads")).Should().Be(1);
         foreach (var index in Indexes)
@@ -158,6 +179,100 @@ public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrations
             },
             Ct);
         (await blobs.ReadAllBytesAsync(completed.BlobRef!.Value, Ct)).Should().Equal([10, 11, 12, 13]);
+    }
+
+    [Fact]
+    public async Task Version2_KeepsStoredContentWhereItIs_AndTheStoresReadWriteAndResumeIt() {
+        var connectionString = await CreateDatabaseAsync();
+        // Version 1 alone, as a release before ADR-0250 left the database: one value per blob and per upload.
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(connectionString);
+        services.AddElarionMigrations(options => options.ApplyOnStartup = false);
+        services.AddElarionMigrationStream(BlobMigrations.Stream);
+        services.AddElarionMigrationStream(StagedUploadMigrations.Stream);
+        services.AddCodeMigration<BlobTablesMigration>();
+        services.AddCodeMigration<StagedUploadTableMigration>();
+        await using (var versionOne = services.BuildServiceProvider()) {
+            (await versionOne.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(2);
+        }
+
+        // A blob large enough to live in the TOAST table, a small one, and an upload in progress.
+        var large = PostgreSqlBlobContentRowsIntegrationTests.Random(300_000, 21);
+        await using (var connection = new NpgsqlConnection(connectionString)) {
+            await connection.OpenAsync(Ct);
+            await using var command = new NpgsqlCommand(
+                """
+                INSERT INTO stored_blobs (id, container, name, content_type, size, created_at, state, content_sha256)
+                    VALUES ('legacy-large', 'legacy', 'large.bin', 'application/octet-stream', 300000, now(), 1, @sha),
+                           ('legacy-small', 'legacy', 'small.bin', 'application/octet-stream', 3, now(), 1, NULL);
+                INSERT INTO blob_contents (blob_id, data) VALUES ('legacy-large', @large), ('legacy-small', '\x010203');
+                INSERT INTO staged_uploads (id, container, name, length, upload_offset, content_type, expires_at,
+                                            created_at, data)
+                    VALUES ('legacy-upload', 'legacy', 'upload.bin', 5, 3, 'application/octet-stream',
+                            now() + interval '1 day', now(), '\x0a0b0c');
+                """, connection);
+            command.Parameters.AddWithValue("large", large);
+            command.Parameters.AddWithValue("sha", Convert.ToHexStringLower(SHA256.HashData(large)));
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        const string toast = "SELECT reltoastrelid FROM pg_class WHERE relname = 'blob_contents'";
+        var toastFile = await ScalarAsync<long>(connectionString, $"SELECT pg_relation_filenode(({toast}))::bigint");
+        var toastSize = await ScalarAsync<long>(connectionString, $"SELECT pg_relation_size(({toast}))");
+        toastSize.Should().BeGreaterThanOrEqualTo(large.Length);
+
+        // Rows of 64 KiB from now on.
+        await using var host = BuildHost(connectionString, 64 * 1024);
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct))
+            .Select(result => (result.Step.Stream, result.Step.Version)).Should().Equal(
+                ("Elarion.Blobs", "2"), ("Elarion.Blobs.StagedUploads", "2"));
+
+        // No content was copied: the TOAST table is the same file, no larger. The old values are rows at offset 0.
+        (await ScalarAsync<long>(connectionString, $"SELECT pg_relation_filenode(({toast}))::bigint"))
+            .Should().Be(toastFile);
+        (await ScalarAsync<long>(connectionString, $"SELECT pg_relation_size(({toast}))")).Should().Be(toastSize);
+        (await ScalarAsync<long>(connectionString,
+                "SELECT count(*) FROM blob_contents WHERE blob_id IS NOT NULL AND byte_offset = 0"))
+            .Should().Be(2);
+
+        await using (var scope = host.CreateAsyncScope()) {
+            var blobs = (PostgreSqlBlobStore)scope.ServiceProvider.GetRequiredService<IBlobStore>();
+            var largeRef = new BlobRef { Value = "legacy-large" };
+            (await blobs.ReadAllBytesAsync(largeRef, Ct)).Should().Equal(large);
+            (await blobs.ReadAllBytesAsync(new BlobRef { Value = "legacy-small" }, Ct)).Should().Equal([1, 2, 3]);
+            await using (var range = await blobs.OpenReadAsync(largeRef, 100_000, 50_000, Ct)) {
+                (await BlobTestContent.ReadAllAsync(range!, Ct)).Should().Equal(large[100_000..150_000]);
+            }
+
+            // Inside a transaction too, where the read fetches the old row whole, as before.
+            await using (var transaction = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+                             .BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+                (await blobs.ReadAllBytesAsync(largeRef, Ct)).Should().Equal(large);
+                await transaction.CommitAsync(Ct);
+            }
+
+            // Saved again, the blob is cut into rows.
+            await blobs.SaveAsync(
+                new BlobUploadRequest { Container = "legacy", Name = "large.bin", ContentType = "application/octet-stream" },
+                new MemoryStream(large),
+                Ct);
+            (await ScalarAsync<long>(connectionString,
+                    "SELECT count(*) FROM blob_contents WHERE blob_id = 'legacy-large'"))
+                .Should().Be(5);
+            (await blobs.ReadAllBytesAsync(largeRef, Ct)).Should().Equal(large);
+
+            // The upload in progress resumes where it was and completes into a blob.
+            var staging = scope.ServiceProvider.GetRequiredService<IStagedUploadStore>();
+            (await staging.GetAsync("legacy-upload", Ct))!.Offset.Should().Be(3);
+            await staging.AppendAsync("legacy-upload", 3, new MemoryStream([13, 14]), Ct);
+            var completed = await staging.CompleteAsync("legacy-upload",
+                new StagedUploadCompletion {
+                    SessionExpiresAt = DateTimeOffset.UtcNow.AddHours(1), BlobExpiresAt = DateTimeOffset.UtcNow.AddHours(1)
+                },
+                Ct);
+            (await blobs.ReadAllBytesAsync(completed.BlobRef!.Value, Ct)).Should().Equal([10, 11, 12, 13, 14]);
+        }
     }
 }
 
@@ -187,9 +302,11 @@ public sealed class SqliteBlobStoreMigrationStreamTests(SqliteMigrationsFixture 
         else {
             // The staged-upload stream alone, so its own step is the one that refuses.
             services.AddElarionPostgreSqlStagedUploads();
-            services.Remove(services.Single(descriptor =>
-                descriptor.ServiceType == typeof(ICodeMigration)
-                && descriptor.ImplementationType == typeof(BlobTablesMigration)));
+            foreach (var blobStep in services.Where(descriptor =>
+                             descriptor.ServiceType == typeof(ICodeMigration)
+                             && descriptor.ImplementationType?.Namespace == typeof(BlobTablesMigration).Namespace)
+                         .ToList())
+                services.Remove(blobStep);
         }
 
         await using var host = services.BuildServiceProvider();

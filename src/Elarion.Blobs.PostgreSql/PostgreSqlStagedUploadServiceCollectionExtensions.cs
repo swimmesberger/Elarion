@@ -45,6 +45,7 @@ public static class PostgreSqlStagedUploadServiceCollectionExtensions {
 
         StoreDatabase.AddStream(services, StagedUploadMigrations.Stream);
         services.AddCodeMigration<StagedUploadTableMigration>();
+        services.AddCodeMigration<StagedUploadContentRowsMigration>();
 
         // A completed staged upload produces a pending blob; without the blob lifecycle and its collector an abandoned
         // upload would leak that blob forever. AddElarionPostgreSqlBlobLifecycle is idempotent if the host already

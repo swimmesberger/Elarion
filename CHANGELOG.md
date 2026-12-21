@@ -1264,6 +1264,22 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **The PostgreSQL blob store keeps content in rows of a fixed size, so a blob may be larger than 1 GiB and the database
+  server holds about one row per read or write** (`Elarion.Blobs.PostgreSql`, ADR-0250). Content was one `bytea` value
+  per blob. PostgreSQL refuses a value over 1 GiB, and the server held about four times the blob to write it and twice
+  to read it. A staged upload's every append rewrote all the bytes before it: 64 MiB in 1 MiB chunks took 37 s and
+  3.1 GiB of WAL. Now `blob_contents` holds rows of at most `PostgreSqlBlobStoreOptions.ContentRowSize` bytes (1 MiB by
+  default, `AddElarionPostgreSqlBlobStore(options => …)`), keyed by byte offset. A save streams any source without
+  buffering, with or without a `ContentLength` hint, and still fails on a hint its bytes do not match. A read streams
+  row by row, and a read inside a unit of work no longer buffers the blob: it goes on after the commit and fails with an
+  `IOException` if the blob changes under it. Staged uploads keep their bytes as rows of the same table. An append
+  inserts rows under the offset guard and commits each one, and completion hands the rows to the blob without copying
+  them. Measured with 1 MiB rows, the backend stayed at 33 MiB to save and 28 MiB to read blobs of 16 MiB to 1.1 GiB.
+  A save ran at about 200 MB/s and a streaming read at about 2 GB/s. 256 MiB of staged appends took 0.7 s, and their
+  completion 122 KiB of WAL. Version 2 of the `Elarion.Blobs` stream keeps stored content where it is, as one row per
+  blob, without copying it. Version 2 of `Elarion.Blobs.StagedUploads` moves the bytes of uploads in progress into rows
+  and drops `staged_uploads.data`; that stream now runs after `Elarion.Blobs`. The store's contracts are unchanged.
+  See [Content I/O](https://elarion.wimmesberger.dev/docs/capabilities/blob-storage#content-io).
 - **`Elarion.EntityFrameworkCore` references `Microsoft.EntityFrameworkCore.Relational`** (ADR-0122). `JsonMember`'s
   translation is relational; every relational provider brings the package anyway.
 - **BREAKING: one build-time export writes the schema and the OpenAPI documents** (`Elarion.AspNetCore.SchemaGeneration`,
