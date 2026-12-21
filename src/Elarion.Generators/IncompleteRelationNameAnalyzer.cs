@@ -22,8 +22,11 @@ namespace Elarion.Generators;
 /// </para>
 /// <para>
 /// The text is read as the read generator reads it (<see cref="ModuleSqlText"/>), once per text, at its first name the
-/// text completes; membership is ADR-0140's, as the read generator applies it: the module the assembly is a part of, or
-/// the module whose namespace contains the type. Code of no module, and generated code, is not reported.
+/// text completes; membership is ADR-0140's, found by the read generator's own function
+/// (<see cref="ModuleProviders.CollectModules(Compilation, AnalyzerConfigOptions, CancellationToken)"/>): the module the
+/// assembly is a part of, or the module whose namespace contains the type. Code of no module, and generated code, is not
+/// reported. The table of another module's <c>[SqlRecord]</c> is a name the build reads, which the read generator checks;
+/// one whose table the build cannot read is a name the code completes, unless the record is the module's own.
 /// </para>
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -62,48 +65,54 @@ public sealed class IncompleteRelationNameAnalyzer : DiagnosticAnalyzer {
                 return;
 
             var compilation = start.Compilation;
-            IReadOnlyList<ModuleScanner.Module> modules;
-            if (ModuleMembership.ReadAssemblyModule(compilation.Assembly) is { IsContracts: false } part)
-                modules = [ModuleScanner.CreatePart(part.Name, string.Empty)];
-            else if (compilation.GetTypeByMetadataName(ElarionGeneratorConventions.AppModuleAttribute) is { } appModule)
-                modules = ModuleBoundaryAnalyzer.CollectModules(compilation, appModule, start.CancellationToken);
-            else
-                return;
-
+            // The modules as the read generator finds them, by the same function (ModuleProviders).
+            var modules = ModuleProviders.CollectModules(compilation,
+                start.Options.AnalyzerConfigOptionsProvider.GlobalOptions, start.CancellationToken);
             if (modules.Count == 0)
                 return;
 
             start.RegisterSyntaxNodeAction(
-                node => Analyze(node, modules),
+                node => Analyze(node, compilation.Assembly, modules),
                 SyntaxKind.StringLiteralExpression,
                 SyntaxKind.InterpolatedStringExpression,
                 SyntaxKind.AddExpression);
         });
     }
 
-    private static void Analyze(SyntaxNodeAnalysisContext context, IReadOnlyList<ModuleScanner.Module> modules) {
+    private static void Analyze(SyntaxNodeAnalysisContext context, IAssemblySymbol assembly,
+        IReadOnlyList<ModuleScanner.Module> modules) {
         // A text of a type's own: the read generator reads the strings of type declarations only.
-        if (context.Node.FirstAncestorOrSelf<BaseTypeDeclarationSyntax>() is not TypeDeclarationSyntax type)
-            return;
-
-        if (ModuleSqlText.TextOf(context.Node, context.SemanticModel, context.CancellationToken) is not { } text ||
-            !SqlRelationScanner.StartsLikeSql(text, SqlRelationScanner.Hole))
-            return;
-
-        var skipped = new List<SqlRelationScanner.Incomplete>();
-        SqlRelationScanner.Scan(text, true, skipped);
-        if (skipped.Count == 0 ||
+        if (context.Node.FirstAncestorOrSelf<BaseTypeDeclarationSyntax>() is not TypeDeclarationSyntax type ||
             context.SemanticModel.GetDeclaredSymbol(type, context.CancellationToken) is not INamedTypeSymbol symbol)
             return;
 
-        var ns = symbol.ContainingNamespace is { IsGlobalNamespace: false } containing
-            ? containing.ToDisplayString()
-            : string.Empty;
         // Code of no module reads across no module boundary (FR-018).
-        if (ModuleScanner.FindBest(ns, modules) is not { } module)
+        if (ModuleScanner.FindBest(NamespaceOf(symbol), modules) is not { } module)
+            return;
+
+        // A record of this assembly in the same module is the module's own, whatever its table.
+        bool IsOwnRecord(INamedTypeSymbol record) {
+            return SymbolEqualityComparer.Default.Equals(record.ContainingAssembly, assembly) &&
+                   ModuleScanner.FindBest(NamespaceOf(record), modules)?.Name == module.Name;
+        }
+
+        if (ModuleSqlText.TextOf(context.Node, context.SemanticModel, IsOwnRecord, context.CancellationToken) is not
+                { } text ||
+            !SqlRelationScanner.StartsLikeSql(text.Value, SqlRelationScanner.Hole))
+            return;
+
+        var skipped = new List<SqlRelationScanner.Incomplete>();
+        SqlRelationScanner.Scan(text.Value, true, skipped, text.Known);
+        if (skipped.Count == 0)
             return;
 
         context.ReportDiagnostic(Diagnostic.Create(Descriptor, context.Node.GetLocation(), module.Name,
-            ModuleSqlText.Fragment(text, skipped[0])));
+            ModuleSqlText.Fragment(text.Value, skipped[0])));
+    }
+
+    private static string NamespaceOf(INamedTypeSymbol type) {
+        return type.ContainingNamespace is { IsGlobalNamespace: false } containing
+            ? containing.ToDisplayString()
+            : string.Empty;
     }
 }

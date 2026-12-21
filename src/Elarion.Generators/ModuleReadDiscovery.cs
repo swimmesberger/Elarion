@@ -516,15 +516,17 @@ internal static class ModuleReadDiscovery {
         List<SqlUse>? uses = null;
         foreach (var node in type.DescendantNodes(node => node == type || node is not BaseTypeDeclarationSyntax)) {
             ct.ThrowIfCancellationRequested();
-            if (ModuleSqlText.TextOf(node, ctx.SemanticModel, ct) is not { } text)
+            // A record whose table cannot be read here names no relation this build records either way, so it is read
+            // as a whole name; the analyzer, which reports a name the code completes, tells the module's own apart.
+            if (ModuleSqlText.TextOf(node, ctx.SemanticModel, static _ => true, ct) is not { } text)
                 continue;
 
             // Only SQL text: a string that does not start like a statement is prose ("Loaded from settings.json").
-            if (!SqlRelationScanner.StartsLikeSql(text, Hole))
+            if (!SqlRelationScanner.StartsLikeSql(text.Value, Hole))
                 continue;
 
             var location = LocationInfo.From(node.GetLocation());
-            foreach (var use in SqlRelationScanner.Scan(text, true))
+            foreach (var use in SqlRelationScanner.Scan(text.Value, true, null, text.Known))
                 (uses ??= []).Add(ToSqlUse(use, location));
         }
 
@@ -547,17 +549,27 @@ internal static class ModuleReadDiscovery {
 
         var uses = new List<SqlUse>();
         foreach (var attribute in ctx.Attributes) {
-            if (attribute.ConstructorArguments.Length == 0 || attribute.ConstructorArguments[0].Value is not string table)
+            if (RecordTable(attribute) is not { } table)
                 continue;
 
             var location = LocationInfo.From(attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation());
-            if (SqlRelationScanner.ParseRelation(table) is { } relation)
-                uses.Add(new SqlUse(relation, false, location));
-            else if (SqlRelationScanner.ParseUnqualified(table) is { } name)
-                uses.Add(new SqlUse(name, false, location) { Unqualified = true });
+            uses.Add(table.Schema is null
+                ? new SqlUse(table.Name, false, location) { Unqualified = true }
+                : new SqlUse(table.Schema + "." + table.Name, false, location));
         }
 
         return uses.Count == 0 ? null : new CodeUses(NamespaceOf(type), OptionalSourcesOf(type), uses.ToEquatableArray());
+    }
+
+    /// <summary>
+    /// The table a <c>[SqlRecord]</c> names, normalized, or <see langword="null"/> when the build cannot read it here: the
+    /// attribute names none (the SQL generator derives it from the type's name), or names something that is no relation.
+    /// One reading for the record's own declaration and for its <c>Table</c> in another type's SQL text.
+    /// </summary>
+    internal static SqlRelationScanner.KnownRelation? RecordTable(AttributeData attribute) {
+        return attribute.ConstructorArguments.Length > 0 && attribute.ConstructorArguments[0].Value is string table
+            ? SqlRelationScanner.ParseName(table)
+            : null;
     }
 
     private static ScriptUses? ReadScript(AdditionalText file, CancellationToken ct) {

@@ -8,31 +8,48 @@ namespace Elarion.Generators;
 /// <summary>
 /// The SQL text of a C# expression as the module boundary's checks read it: a string literal, the text parts of an
 /// interpolated string, or a <c>+</c> concatenation of them, scanned as one text, with
-/// <see cref="SqlRelationScanner.Hole"/> for a value the code computes. Shared by <see cref="ModuleReadDiscovery"/>,
-/// which records the names the text reads, and <see cref="IncompleteRelationNameAnalyzer"/>, which reports a name the
-/// text completes at run time.
+/// <see cref="SqlRelationScanner.Hole"/> for a value the code computes and <see cref="SqlRelationScanner.KnownName"/>
+/// for the table of a <c>[SqlRecord]</c>. Shared by <see cref="ModuleReadDiscovery"/>, which records the names the text
+/// reads, and <see cref="IncompleteRelationNameAnalyzer"/>, which reports a name the text completes at run time.
 /// </summary>
 internal static class ModuleSqlText {
     private const char Hole = SqlRelationScanner.Hole;
 
     /// <summary>
-    /// The SQL text of <paramref name="node"/>, or <see langword="null"/> when it holds none. A literal inside a
-    /// concatenation is scanned with the concatenation, not alone.
+    /// One text: what is scanned, and the relation each <see cref="SqlRelationScanner.KnownName"/> in it stands for, by
+    /// its place in the text.
     /// </summary>
-    public static string? TextOf(SyntaxNode node, SemanticModel model, CancellationToken ct) {
-        if (node.Parent is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression })
+    public sealed record Text(string Value, Dictionary<int, SqlRelationScanner.KnownRelation> Known);
+
+    /// <summary>
+    /// The SQL text of <paramref name="node"/>, or <see langword="null"/> when it holds none. A literal inside a
+    /// concatenation, also one inside parentheses there, is scanned with the concatenation, not alone, so each text is
+    /// read once.
+    /// </summary>
+    /// <param name="node">The expression.</param>
+    /// <param name="model">The semantic model of its tree.</param>
+    /// <param name="isOwnRecord">
+    /// Whether a <c>[SqlRecord]</c> whose table cannot be read here belongs to the module of the text: its
+    /// <c>{Record.Table}</c> is then a whole name of the module's own, otherwise a name the code completes.
+    /// </param>
+    /// <param name="ct">The cancellation token.</param>
+    public static Text? TextOf(SyntaxNode node, SemanticModel model, Func<INamedTypeSymbol, bool> isOwnRecord,
+        CancellationToken ct) {
+        if (IsPartOfConcatenation(node))
             return null;
 
+        var sb = new StringBuilder();
+        var known = new Dictionary<int, SqlRelationScanner.KnownRelation>();
         switch (node) {
             case LiteralExpressionSyntax { RawKind: (int)SyntaxKind.StringLiteralExpression } literal:
-                return literal.Token.ValueText;
+                return new Text(literal.Token.ValueText, known);
             case InterpolatedStringExpressionSyntax interpolated:
-                return InterpolatedText(interpolated, model, ct);
+                AppendInterpolated(interpolated, sb, known, model, isOwnRecord, ct);
+                return new Text(sb.ToString(), known);
             case BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression } binary:
-                var sb = new StringBuilder();
                 var any = false;
-                AppendConcatenation(binary, sb, ref any, model, ct);
-                return any ? sb.ToString() : null;
+                AppendConcatenation(binary, sb, known, ref any, model, isOwnRecord, ct);
+                return any ? new Text(sb.ToString(), known) : null;
             default:
                 return null;
         }
@@ -44,55 +61,77 @@ internal static class ModuleSqlText {
             .Replace(SqlRelationScanner.KnownName.ToString(), "{…}");
     }
 
-    private static void AppendConcatenation(ExpressionSyntax expression, StringBuilder sb, ref bool any,
-        SemanticModel model, CancellationToken ct) {
+    // Whether the node is an operand of a concatenation, directly or inside parentheses, which is scanned whole.
+    private static bool IsPartOfConcatenation(SyntaxNode node) {
+        var parent = node.Parent;
+        while (parent is ParenthesizedExpressionSyntax)
+            parent = parent.Parent;
+
+        return parent is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression };
+    }
+
+    private static void AppendConcatenation(ExpressionSyntax expression, StringBuilder sb,
+        Dictionary<int, SqlRelationScanner.KnownRelation> known, ref bool any, SemanticModel model,
+        Func<INamedTypeSymbol, bool> isOwnRecord, CancellationToken ct) {
         switch (expression) {
             case BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression } binary:
-                AppendConcatenation(binary.Left, sb, ref any, model, ct);
-                AppendConcatenation(binary.Right, sb, ref any, model, ct);
+                AppendConcatenation(binary.Left, sb, known, ref any, model, isOwnRecord, ct);
+                AppendConcatenation(binary.Right, sb, known, ref any, model, isOwnRecord, ct);
                 return;
             case ParenthesizedExpressionSyntax parenthesized:
-                AppendConcatenation(parenthesized.Expression, sb, ref any, model, ct);
+                AppendConcatenation(parenthesized.Expression, sb, known, ref any, model, isOwnRecord, ct);
                 return;
             case LiteralExpressionSyntax { RawKind: (int)SyntaxKind.StringLiteralExpression } literal:
                 sb.Append(literal.Token.ValueText);
                 any = true;
                 return;
             case InterpolatedStringExpressionSyntax interpolated:
-                sb.Append(InterpolatedText(interpolated, model, ct));
+                AppendInterpolated(interpolated, sb, known, model, isOwnRecord, ct);
                 any = true;
                 return;
             default:
                 // A value the code computes breaks the text: nothing is read across it, and a name it touches is only
                 // part of a name ("FROM billing." + table), so the hole keeps the text's own spacing.
-                sb.Append(ValueOf(expression, model, ct));
+                AppendValue(expression, sb, known, model, isOwnRecord, ct);
                 return;
         }
     }
 
-    private static string InterpolatedText(InterpolatedStringExpressionSyntax interpolated, SemanticModel model,
-        CancellationToken ct) {
-        var sb = new StringBuilder();
+    private static void AppendInterpolated(InterpolatedStringExpressionSyntax interpolated, StringBuilder sb,
+        Dictionary<int, SqlRelationScanner.KnownRelation> known, SemanticModel model,
+        Func<INamedTypeSymbol, bool> isOwnRecord, CancellationToken ct) {
         foreach (var content in interpolated.Contents)
             if (content is InterpolatedStringTextSyntax text)
                 sb.Append(text.TextToken.ValueText);
             else if (content is InterpolationSyntax interpolation)
-                sb.Append(ValueOf(interpolation.Expression, model, ct));
+                AppendValue(interpolation.Expression, sb, known, model, isOwnRecord, ct);
             else
                 sb.Append(Hole);
-
-        return sb.ToString();
     }
 
-    // How a value the code computes is scanned: the table of a [SqlRecord] (Invoice.Table, which the SQL generator
-    // writes) is a whole relation the build knows, any other value a hole. The record's table is not read from it here:
-    // the record's own declaration reports it.
-    private static char ValueOf(ExpressionSyntax expression, SemanticModel model, CancellationToken ct) {
-        return expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Table" } access &&
-               model.GetSymbolInfo(access.Expression, ct).Symbol is INamedTypeSymbol type &&
-               type.GetAttributes().Any(static a =>
-                   a.AttributeClass?.ToDisplayString() == ModuleReadDiscovery.SqlRecordAttribute)
-            ? SqlRelationScanner.KnownName
-            : Hole;
+    // How a value the code computes is scanned. The table of a [SqlRecord] (Invoice.Table, which the SQL generator
+    // writes) is the relation the record declares, checked as if it were written out where the value stands; the build
+    // knows it, so the text's module owns the use as it owns any other. A record whose table cannot be read here is a whole
+    // name only when it is the module's own; another module's is a name the code completes. Any other value is a hole.
+    private static void AppendValue(ExpressionSyntax expression, StringBuilder sb,
+        Dictionary<int, SqlRelationScanner.KnownRelation> known, SemanticModel model,
+        Func<INamedTypeSymbol, bool> isOwnRecord, CancellationToken ct) {
+        if (expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Table" } access &&
+            model.GetSymbolInfo(access.Expression, ct).Symbol is INamedTypeSymbol type &&
+            type.GetAttributes().FirstOrDefault(static a =>
+                a.AttributeClass?.ToDisplayString() == ModuleReadDiscovery.SqlRecordAttribute) is { } record) {
+            if (ModuleReadDiscovery.RecordTable(record) is { } relation) {
+                known[sb.Length] = relation;
+                sb.Append(SqlRelationScanner.KnownName);
+                return;
+            }
+
+            if (isOwnRecord(type)) {
+                sb.Append(SqlRelationScanner.KnownName);
+                return;
+            }
+        }
+
+        sb.Append(Hole);
     }
 }

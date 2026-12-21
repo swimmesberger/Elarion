@@ -34,7 +34,10 @@ internal static class SqlRelationScanner {
 
     /// <summary>
     /// What a value the code computes is scanned as when the build knows it names a whole relation: the table of a
-    /// <c>[SqlRecord]</c> (<c>{Invoice.Table}</c>). It names no relation the scan reports, and no name the code completes.
+    /// <c>[SqlRecord]</c> (<c>{Invoice.Table}</c>). Where a relation stands it is the relation the caller says it is at
+    /// that place (<see cref="Scan(string, bool, List{Incomplete}, IReadOnlyDictionary{int, KnownRelation})"/>), read or
+    /// written as the statement says; without one it names no relation the scan reports. Either way it is no name the code
+    /// completes, unless the text goes on with more of a name right after it.
     /// </summary>
     public const char KnownName = '\u0002';
 
@@ -60,6 +63,12 @@ internal static class SqlRelationScanner {
     /// holds of it and the placeholder next to it.
     /// </summary>
     internal readonly record struct Incomplete(int Start, int Length);
+
+    /// <summary>
+    /// The relation a <see cref="KnownName"/> stands for, normalized as <see cref="ParseName"/> leaves it:
+    /// <paramref name="Schema"/> is <see langword="null"/> for a name without a schema.
+    /// </summary>
+    internal readonly record struct KnownRelation(string? Schema, string Name);
 
     private enum Kind {
         Word,
@@ -113,11 +122,21 @@ internal static class SqlRelationScanner {
     /// order.
     /// </summary>
     public static List<Use> Scan(string text, bool unqualified, List<Incomplete>? incomplete) {
+        return Scan(text, unqualified, incomplete, null);
+    }
+
+    /// <summary>
+    /// The relations <paramref name="text"/> names, as <see cref="Scan(string, bool, List{Incomplete})"/> finds them,
+    /// with the relation each <see cref="KnownName"/> stands for, keyed by its place in the text, read as if the name were
+    /// written out there.
+    /// </summary>
+    public static List<Use> Scan(string text, bool unqualified, List<Incomplete>? incomplete,
+        IReadOnlyDictionary<int, KnownRelation>? known) {
         var uses = new List<Use>();
-        if (!unqualified && incomplete is null && text.IndexOf('.') < 0)
+        if (!unqualified && incomplete is null && known is not { Count: > 0 } && text.IndexOf('.') < 0)
             return uses;
 
-        new Pass(Tokenize(text, int.MaxValue), unqualified, 0, null, null, uses, incomplete).Run();
+        new Pass(Tokenize(text, int.MaxValue), unqualified, 0, null, null, uses, incomplete, known).Run();
         return uses;
     }
 
@@ -177,6 +196,20 @@ internal static class SqlRelationScanner {
         return tokens.Count == 1 && IsName(tokens[0]) ? tokens[0].Text : null;
     }
 
+    /// <summary>
+    /// Parses one relation name, with a schema (<c>schema.name</c>) or without one, either part quoted or not, into its
+    /// normalized parts, or returns <see langword="null"/> when <paramref name="text"/> is not exactly such a name.
+    /// </summary>
+    public static KnownRelation? ParseName(string text) {
+        var tokens = Tokenize(text, 4);
+        if (tokens.Count == 1 && IsName(tokens[0]))
+            return new KnownRelation(null, tokens[0].Text);
+        if (tokens.Count == 3 && IsName(tokens[0]) && tokens[1].Kind == Kind.Dot && IsName(tokens[2]))
+            return new KnownRelation(tokens[0].Text, tokens[2].Text);
+
+        return null;
+    }
+
     /// <summary>The schema part of a normalized relation name.</summary>
     public static string SchemaOf(string relation) {
         var dot = relation.IndexOf('.');
@@ -223,7 +256,8 @@ internal static class SqlRelationScanner {
         string? searchPath,
         HashSet<string>? inheritedLocals,
         List<Use> uses,
-        List<Incomplete>? incomplete) {
+        List<Incomplete>? incomplete,
+        IReadOnlyDictionary<int, KnownRelation>? known) {
         // Common table expressions and transition tables the text declares: names that are no relation of a schema.
         private readonly HashSet<string> _locals = inheritedLocals is null
             ? new HashSet<string>(StringComparer.Ordinal)
@@ -477,7 +511,7 @@ internal static class SqlRelationScanner {
         private void ScanBody(Token literal) {
             var body = literal.Text;
             new Pass(Tokenize(body, int.MaxValue), unqualified, offset + literal.Start + 1, _searchPath, _locals, uses,
-                incomplete).Run();
+                incomplete, known).Run();
         }
 
         // A name at index: a plain or quoted identifier, then .identifier parts; false when none starts there or when it is
@@ -488,12 +522,25 @@ internal static class SqlRelationScanner {
             if (index >= tokens.Count)
                 return false;
 
-            // A relation the build knows by its record: complete unless the text goes on with more of a name.
-            if (tokens[index] is { Kind: Kind.Other, Text: var known } && known[0] == KnownName) {
+            // A relation the build knows by its record: complete unless the text goes on with more of a name, and then
+            // the relation the caller says it is, as if it were written out here.
+            if (tokens[index] is { Kind: Kind.Other, Text: var marker } && marker[0] == KnownName) {
                 if (index + 1 < tokens.Count && tokens[index + 1].Start == tokens[index].End &&
-                    (IsName(tokens[index + 1]) || IsPlaceholder(tokens[index + 1]) || tokens[index + 1].Kind == Kind.Dot))
+                    (IsName(tokens[index + 1]) || IsPlaceholder(tokens[index + 1]) || tokens[index + 1].Kind == Kind.Dot)) {
                     Skip(index, anchor);
-                return false;
+                    return false;
+                }
+
+                if (known is null || !known.TryGetValue(offset + tokens[index].Start, out var relation))
+                    return false;
+
+                // Quoted, so that a name spelled like a keyword is still the record's relation; the span is the marker's.
+                var start = tokens[index].Start;
+                if (relation.Schema is not null)
+                    parts.Add(new Token(Kind.Quoted, relation.Schema, start, 0));
+                parts.Add(new Token(Kind.Quoted, relation.Name, start, 1));
+                end = index + 1;
+                return true;
             }
 
             // Where a name stands, the code supplies all of it, or a placeholder begins its first part.

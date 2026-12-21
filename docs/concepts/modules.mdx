@@ -555,7 +555,9 @@ record, so a change of the view breaks the reader's build.
 Nothing declares that `Statistics` reads `TimeTracking`. The build finds the relations named after `FROM`, `JOIN`,
 `USING`, `REFERENCES` and in `COPY … TO` (reads) and after `INSERT INTO`, `UPDATE`, `DELETE FROM`, `MERGE INTO`,
 `TRUNCATE`, in `COPY … FROM` and a trigger's `ON` (writes) in the module's string literals, its `[SqlRecord]` tables and
-its `.sql` migration scripts, function bodies included, and derives a **read dependency**: `Statistics` and its migration stream come after `TimeTracking`, the
+its `.sql` migration scripts, function bodies included; the `Table` of a `[SqlRecord]` in the module's text
+(`$"SELECT … FROM {BookedHours.Table}"`) counts as the table the record names, written out there, whichever module
+declares the record. It derives a **read dependency**: `Statistics` and its migration stream come after `TimeTracking`, the
 composition document lists `"reads": ["TimeTracking"]`, and a host that composes `Statistics` without `TimeTracking`
 does not build (`ELMOD024`). A read of a relation `TimeTracking` keeps private is `ELMOD020` in the reader's build, or
 `ELMOD025` in the host's when the reader saw only the contract.

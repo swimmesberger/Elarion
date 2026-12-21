@@ -14,8 +14,12 @@ minor releases may include breaking changes.
   name: beside an interpolated or a concatenated value (`$"… FROM billing.{table}"`, `"… FROM " + table`), a format
   placeholder (`{0}`, `%I`), or before a dot that leads nowhere. The build cannot read such a name, so it checks no
   read of it against the module boundary; a host that runs as the module is refused it by the database. Reported once
-  per text, at its first such name; not for a value where a value stands (`WHERE id = {id}`), not for the generated
-  `Table` of a `[SqlRecord]`, and not in code of no module. It stays a warning under `TreatWarningsAsErrors`. Where the
+  per text, at its first such name; not for a value where a value stands (`WHERE id = {id}`) and not in code of no
+  module. The generated `Table` of a `[SqlRecord]` in a module's text (`{Invoice.Table}`) is the table the record
+  names, checked as if it were written out there: another module's private table through its record is `ELMOD020`, a
+  write of it `ELMOD021`, its read surface is allowed; the `Table` of another module's record that names no table
+  (`[SqlRecord]` alone) is `ELMOD035`. A concatenation in parentheses inside another is read once, as part of its text.
+  It stays a warning under `TreatWarningsAsErrors`. Where the
   name is the module's own (a partition, a table per period), suppress it where it stands: in code with
   `#pragma warning disable ELMOD035` and a reason; a migration script has no pragma, so its warning is switched off for
   the project (`<NoWarn>$(NoWarn);ELMOD035</NoWarn>`).
