@@ -7,7 +7,9 @@ status: stable
 ---
 # ADR-0172: Module boundaries are enforced by a role per module
 
-- Status: Accepted (implemented 2026-12-08)
+- Status: Accepted (implemented 2026-12-08; amended by
+  [ADR-0248](0248-a-module-role-belongs-to-a-connection-not-to-the-code-that-runs.md): the roles, their grants and
+  the streams that migrate under them stay, the role switch per statement is withdrawn)
 - Date: 2026-12-08
 - Related: [ADR-0171](0171-modules-read-each-other-through-read-surfaces.md) (read surfaces and the build-time checks
   this ADR backs), [ADR-0143](0143-module-migration-streams.md) (a schema and a stream per module),

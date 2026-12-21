@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0248: A module role belongs to a connection, not to the code that runs"
 description: "The roles a module owns its schema with stay, and db migrate keeps provisioning them; the application no longer switches roles per statement, so ModuleCode, its 25 entries, the contract forwarders and the role statement per transaction are removed. A host of several modules runs with what its modules own, a host can run as one module by a start-up parameter of its connections, and the build warns where it cannot read a relation name."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-21T09:40:00Z }
-status: draft
+status: stable
 ---
 # ADR-0248: A module role belongs to a connection, not to the code that runs
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-21
 - Related: [ADR-0171](0171-modules-read-each-other-through-read-surfaces.md) (read surfaces, and what the build checks),
   [ADR-0182](0182-the-read-scan-resolves-a-name-without-a-schema-as-the-application-would.md) (how the build reads a
@@ -147,11 +147,12 @@ An application renames the call, deletes the `ModuleCode.Enter` in a hosted serv
 `db migrate` before the new version serves, so that the login inherits the roles; a database with the old memberships
 refuses the application its modules' tables.
 
-The decision rests on behaviour of PostgreSQL that is taken from its documentation and has not been run for this
-record: `RESET ROLE` and `RESET ALL`, and with them the `DISCARD ALL` of the pool's reset, return to a `role` given
-when the connection started; a statement is checked "as though the named role were the one that had logged in
-originally"; and granting a membership again changes its `INHERIT` option. The plan runs them on the minimum version
-first and names what to do if one does not hold.
+The decision rests on behaviour of PostgreSQL that its documentation describes: `RESET ROLE` and `RESET ALL`, and
+with them the `DISCARD ALL` of the pool's reset, return to a `role` given when the connection started; a statement
+is checked "as though the named role were the one that had logged in originally"; and granting a membership again
+changes its `INHERIT` option. Before this record was accepted, all three were run with `psql` on PostgreSQL 18.7 and
+held, for a superuser login too. The minimum version and the pool of the driver are covered by the tests the plan
+names.
 
 Spec 0039 holds the requirements of the feature. Its requirements for the role switch go and those for the roles are
 reworded in the change that builds this decision; the plan lists them. If ADR-0247 is accepted as well, its point 5

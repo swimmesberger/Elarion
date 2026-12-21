@@ -238,8 +238,8 @@ A contributor adds an `AsyncLocal` to a package.
 
 - Who is checked and for what: spec 0086 holds, apart from the send that code makes by itself.
 - Module code, which stays on the execution flow; a session bound to its module is the alternative ADR-0247 names.
-  [Spec 0089](0089-module-roles-without-a-role-switch.md) proposes to remove it with the role switch; if both specs
-  are approved, the three values of FR-031 and SC-004 are two.
+  [Spec 0089](0089-module-roles-without-a-role-switch.md), approved, removes it with the role switch; the three
+  values of FR-031 and SC-004 are two once it is built.
 - Two flows in one scope: they are not supported, and nothing is added to detect them.
 - A handler registered by hand: it has no way in and gets none.
 - The in-memory event pump and the connection registry, whose two values stay.

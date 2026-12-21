@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0089: module roles without a role switch"
 description: "A PostgreSQL host keeps a role per module that owns the module's schema and runs its migrations, and stops switching roles while it serves: UseModuleRoles() replaces EnforceModuleBoundaries(), a host of several modules sends no role statement, a host can run as one module so the database refuses whatever lies outside it, ELMOD035 warns where the build cannot read a relation name, and ModuleCode with everything built on it is removed."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-21T09:40:00Z }
-status: draft
+status: stable
 ---
 # Spec 0089: module roles without a role switch
 

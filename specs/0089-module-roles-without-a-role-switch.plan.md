@@ -3,14 +3,15 @@ type: Plan
 title: "Plan 0089: module roles without a role switch"
 description: "How spec 0089 is built: the role statements leave the SQL session and ModuleCode leaves every runtime and generator, db migrate grants the login every role with INHERIT and hands over what a code step created, a host that runs as a module gets the role as a start-up option of its connections while migrations connect as the login, ELMOD035 reports what the relation scanner skips, and the tenant setting keeps the statement hook."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-21T09:40:00Z }
-status: draft
+status: stable
 ---
 # Plan 0089: module roles without a role switch
 
 Builds [spec 0089](0089-module-roles-without-a-role-switch.md). The decision is
 [ADR-0248](../docs/decisions/0248-a-module-role-belongs-to-a-connection-not-to-the-code-that-runs.md). The plan was
-written from the code at the head of `feat/operation-is-the-way-in`, without a PostgreSQL server: what the design
-takes from PostgreSQL's documentation is listed under [Not verified](#not-verified), and slice 1 runs it first.
+written from the code at the head of `feat/operation-is-the-way-in`. What the design takes from PostgreSQL was run
+with `psql` on PostgreSQL 18.7 before the spec was approved; what that did not cover is listed under
+[Not verified](#not-verified).
 
 ## What the code does today
 
@@ -82,11 +83,14 @@ database refuses such a read" now names a host that runs as the module.
 
 Each ends with a green build and the tests that need no database; the tests that need PostgreSQL run in CI.
 
-1. **The proof.** Two PostgreSQL tests, written first and kept as regression tests: a connection opened with a `role`
-   start-up option runs under that role again after it went back to the pool with a different role and other
-   settings set; and granting a membership again with `INHERIT TRUE` changes a membership that did not inherit. Both
-   on the minimum version (ADR-0177). If one fails, the work stops and ADR-0248 is revised before anything is
-   deleted.
+1. **The proof.** Run with `psql` on PostgreSQL 18.7 on 2026-12-21, on a cluster made for it: a connection opened
+   with a `role` start-up option runs under that role again after `SET ROLE` to another role and `DISCARD ALL`, after
+   `SET SESSION AUTHORIZATION DEFAULT` with `RESET ALL`, after `RESET ROLE`, and after a transaction with
+   `SET LOCAL ROLE`; it reads its own table and another module's surface and is refused a private table, with a
+   superuser login too; and granting a membership again with `INHERIT TRUE` changes a membership that did not
+   inherit, after which the login reads every module's tables and can hand a table it created to a module's role.
+   The same two facts are kept as PostgreSQL tests, written in slices 3 and 6, which run them through the driver's
+   pool and on the version of continuous integration.
 2. **The tenant setting keeps its hook.** The interceptors are attached by `SqlTenantRowsSetting`. Covers FR-020.
    Independent of the rest; it is a defect today.
 3. **Roles the login inherits.** `UseModuleRoles`, the options type, the membership, the hand-over after a stream.
@@ -156,20 +160,20 @@ the switch and of the login check go.
 
 ## Not verified
 
-Nothing here was run against a server.
+Slice 1 ran the statements with `psql` on PostgreSQL 18.7. Open after it:
 
-- **A `role` start-up option survives the pool's reset.** PostgreSQL's documentation says that `RESET ROLE` returns
-  to "the connection-time setting specified by the command-line options", and that `RESET` restores what a parameter
-  would have had without a `SET` in the session; Npgsql resets a pooled connection with `DISCARD ALL`, which runs
-  `SET SESSION AUTHORIZATION DEFAULT` and `RESET ALL`. That the two together leave the start-up role in force is an
-  inference. Minor releases have changed how a `role` default is restored, so slice 1 runs on the minimum version
-  and on the newest. If it does not hold, the fallback to weigh is a data source with `No Reset On Close` whose role
-  is set once per physical connection; the session already clears the tenant setting itself.
-- **A connection whose start-up role does not exist fails to open**, and with which SQLSTATE. The fixture starts the
-  host before it migrates, so on a new cluster the host's background work meets that failure until the migration has
-  run. It meets "relation does not exist" there today; whether every worker treats a failed open the same way is to
-  be read worker by worker in slice 6.
-- **Granting a membership again changes its `INHERIT` option** on PostgreSQL 16.
+- **The start-up role through the driver's pool, and on PostgreSQL 16**, the minimum (ADR-0177). The statements
+  Npgsql's reset sends were run by hand and leave the start-up role in force; that Npgsql sends them, and that the
+  older version answers the same, is for the PostgreSQL tests. Minor releases have changed how a `role` default is
+  restored. If it does not hold there, the fallback to weigh is a data source with `No Reset On Close` whose role is
+  set once per physical connection; the session already clears the tenant setting itself.
+- **A connection whose start-up role does not exist fails to open** with "role does not exist"; its SQLSTATE was not
+  read. The fixture starts the host before it migrates, so on a new cluster the host's background work meets that
+  failure until the migration has run. It meets "relation does not exist" there today; whether every worker treats a
+  failed open the same way is to be read worker by worker in slice 6.
+- **`SET ROLE NONE` takes a connection with a start-up role back to the login**, and `RESET ROLE` does not. Code on a
+  host that runs as a module can therefore leave the role on purpose; the migration connection of such a host
+  carries no start-up role, so its `RESET ROLE` is the login.
 - **`Options` of the slim data source builder** reaches the start-up packet unchanged, also with multiplexing off and
   on, and how a role name with a space has to be escaped there.
 - **The data sources that only listen** run no statement that needs a module's rights.
