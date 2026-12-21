@@ -78,7 +78,9 @@ one meaning, and it is the same for every record.
    [ADR-0155](0155-a-deleted-row-moves-to-an-archive-table.md): a set-based move into an archive table with the
    caller's predicate, and the purge of an archive by its own `archived_at`. Amended by
    [ADR-0157](0157-rows-and-children-are-loaded-by-keys.md): loading several rows by their keys, and the children of
-   a set of parents by a declared foreign key.)
+   a set of parents by a declared foreign key. Amended by
+   [ADR-0250](0250-a-sql-record-inserts-the-rows-of-a-query-by-column-name.md): the insert from a query, the caller's
+   query between the record's column lists, with the conflict clause from the key.)
 
 The rule in `.github/instructions/framework.instructions.md` ("not an ORM: no change tracking, LINQ, reflection
 fallback, or query-builder DSL") is unchanged and still holds. When this ADR is accepted, the rule gains the

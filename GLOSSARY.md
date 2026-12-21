@@ -762,6 +762,14 @@ the same copy into a temporary table, then one `INSERT … SELECT` the policy ch
 violation fails the whole copy.
 _Avoid_: bulk insert (the EF tier's `ExecuteInsertAsync`), bulk copy, import
 
+**Insert from a query**:
+The statement family of a SQL record that inserts the rows of the caller's query into the record's table in one
+statement, each column taken from the query's output column of the same name: `InsertFromAsync<T>`,
+`InsertFromReturningAsync<T>`, and, where the key statements allow them, `InsertMissingFromAsync<T>` (a key the table
+holds is skipped) and `UpsertFromAsync<T>`. The tier writes the column lists, the conflict clause from the key and the
+current tenant; the query stays the caller's SQL (ADR-0250).
+_Avoid_: INSERT … SELECT helper, insert-select, copy from query, bulk move, merge
+
 **Stale rows**:
 The rows of a versioned write of many rows that another writer changed or deleted since they were read:
 `UpdateManyAsync(rows)` then writes none and answers `concurrency.conflict` whose data, `StaleRowsData`, names their
