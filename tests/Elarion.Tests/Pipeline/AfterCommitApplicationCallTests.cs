@@ -297,16 +297,24 @@ public sealed class AfterCommitApplicationCallTests {
             new ApplicationCallGuardDecorator<Rebuild, Result<string>>(
                 Handler<RebuildHandler>(sp),
                 new HandlerMetadata(typeof(RebuildHandler), typeof(Rebuild), typeof(Result<string>)))));
-        services.AddScoped<IHandler<Probe, Result<bool>>>(static sp => AfterCommit(sp,
-            new AuthorizationDecorator<Probe, Result<bool>>(
-                new ProbeHandler(),
-                new HandlerMetadata(typeof(ProbeHandler), typeof(Probe), typeof(Result<bool>)),
-                sp.GetRequiredService<IAuthorizer>(),
-                ProbePermission)));
+        // The operation, registered as its handler and as its way in, whose authorization stage checks who may call.
+        services.AddScoped<IHandler<Probe, Result<bool>>>(static sp => ProbePipeline(sp, wayIn: false));
+        services.AddScoped<IOperation<Probe, Result<bool>>>(static sp =>
+            new Operation<Probe, Result<bool>>(ProbePipeline(sp, wayIn: true)));
         services.AddKeyedSingleton<IOperationGate>(typeof(Probe),
             new AuthorizationGate(new HandlerMetadata(typeof(ProbeHandler), typeof(Probe), typeof(Result<bool>)),
                 ProbePermission));
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+    }
+
+    private static IHandler<Probe, Result<bool>> ProbePipeline(IServiceProvider sp, bool wayIn) {
+        return AfterCommit(sp,
+            new AuthorizationDecorator<Probe, Result<bool>>(
+                new ProbeHandler(),
+                new HandlerMetadata(typeof(ProbeHandler), typeof(Probe), typeof(Result<bool>)),
+                sp.GetRequiredService<IAuthorizer>(),
+                ProbePermission,
+                checksCaller: wayIn));
     }
 
     private static DispatchScopeContext Context(bool mayPublish = true, bool anonymous = false) {

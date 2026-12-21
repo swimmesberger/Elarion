@@ -13,6 +13,7 @@ using Elarion.JsonRpc;
 using Elarion.JsonRpc.Mcp;
 using Elarion.Pipeline;
 using Elarion.Tests.Authorization;
+using Elarion.Tests.Infrastructure;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -83,11 +84,15 @@ public sealed class PreBindingAdmissionTests {
         services.AddScoped<IHandler<AdminCommand, Result<Reply>>>(sp =>
             new AuthorizationDecorator<AdminCommand, Result<Reply>>(
                 new AdminHandler(), adminMetadata, sp.GetRequiredService<IAuthorizer>()));
+        services.AddScoped<IOperation<AdminCommand, Result<Reply>>>(sp =>
+            new Operation<AdminCommand, Result<Reply>>(new AuthorizationDecorator<AdminCommand, Result<Reply>>(
+                new AdminHandler(), adminMetadata, sp.GetRequiredService<IAuthorizer>(), checksCaller: true)));
         // What the generated registration emits for a handler with an authorization decorator.
         services.AddKeyedSingleton<IOperationGate>(typeof(AdminCommand), new AuthorizationGate(adminMetadata));
 
         // An [AllowAnonymous] handler has no authorization decorator, hence no gate.
         services.AddScoped<IHandler<OpenCommand, Result<Reply>>, OpenHandler>();
+        services.AddWayIn<OpenCommand, Result<Reply>>();
     }
 
     private static (JsonRpcDispatcher Dispatcher, ServiceProvider Services, UserHolder Holder) BuildRpc() {

@@ -12,6 +12,7 @@ using Elarion.Tests.WebDav;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -129,14 +130,23 @@ public sealed class CardDavSourceAuthorizationTests {
                     Claims = user.UserId == "alice" ? [("permission", "customers.read")] : [],
                 };
             });
-            services.AddScoped<IHandler<CustomerAddressBooks, Result<CardDavSourceListing>>>(provider =>
-                new AuthorizationDecorator<CustomerAddressBooks, Result<CardDavSourceListing>>(
-                    new UncheckedCustomerSource(provider.GetRequiredService<ICurrentUser>()),
-                    new HandlerMetadata(typeof(UncheckedCustomerSource), typeof(CustomerAddressBooks), typeof(Result<CardDavSourceListing>)),
-                    new ClaimsAuthorizer(provider.GetRequiredService<ICurrentUser>(), [], new StubResourceAuthorizer(),
-                        new AuthorizationOptions(), NullLogger<ClaimsAuthorizer>.Instance)));
+            services.AddScoped<IHandler<CustomerAddressBooks, Result<CardDavSourceListing>>>(static provider =>
+                Pipeline(provider, wayIn: false));
+            // And the way in, whose authorization decorator checks who may call (spec 0088).
+            services.RemoveAll<IOperation<CustomerAddressBooks, Result<CardDavSourceListing>>>();
+            services.AddScoped<IOperation<CustomerAddressBooks, Result<CardDavSourceListing>>>(static provider =>
+                new Operation<CustomerAddressBooks, Result<CardDavSourceListing>>(Pipeline(provider, wayIn: true)));
         });
         return harness;
+    }
+
+    private static IHandler<CustomerAddressBooks, Result<CardDavSourceListing>> Pipeline(IServiceProvider provider, bool wayIn) {
+        return new AuthorizationDecorator<CustomerAddressBooks, Result<CardDavSourceListing>>(
+            new UncheckedCustomerSource(provider.GetRequiredService<ICurrentUser>()),
+            new HandlerMetadata(typeof(UncheckedCustomerSource), typeof(CustomerAddressBooks), typeof(Result<CardDavSourceListing>)),
+            new ClaimsAuthorizer(provider.GetRequiredService<ICurrentUser>(), [], new StubResourceAuthorizer(),
+                new AuthorizationOptions(), NullLogger<ClaimsAuthorizer>.Instance),
+            checksCaller: wayIn);
     }
 
     private static MetadataReference[] TrustedPlatformReferences() =>

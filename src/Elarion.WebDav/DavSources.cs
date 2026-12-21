@@ -1,6 +1,5 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
-using Elarion.Abstractions.Pipeline;
 using Elarion.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -17,12 +16,16 @@ internal sealed class DavSourceRegistration<TListing>(
     string name,
     Type queryType,
     Type handlerServiceType,
+    Type wayInServiceType,
     Func<IServiceProvider, CancellationToken, ValueTask<Result<TListing>>> invoke) {
     public string Name { get; } = name;
 
     public Type QueryType { get; } = queryType;
 
     public Type HandlerServiceType { get; } = handlerServiceType;
+
+    // The way in the source resolves per request (ADR-0246), closed here so the start check closes no type.
+    public Type WayInServiceType { get; } = wayInServiceType;
 
     public Func<IServiceProvider, CancellationToken, ValueTask<Result<TListing>>> Invoke { get; } = invoke;
 }
@@ -79,12 +82,10 @@ internal static class DavSources {
                 throw new InvalidOperationException($"Two {kind.Noun}s are named '{name}'; {typeof(TQuery).Name} must use another name.");
 
         services.AddSingleton(new DavSourceRegistration<TListing>(name, typeof(TQuery), typeof(IHandler<TQuery, Result<TListing>>),
-            static (provider, cancellationToken) => {
-                // A DAV client is a caller (ADR-0245): its source's operation checks it, even when the host serves the
-                // request from inside an application call; a handler that is no operation is refused.
-                using var caller = ApplicationCall.Leave();
-                return provider.GetRequiredService<IHandler<TQuery, Result<TListing>>>().HandleAsync(new TQuery(), cancellationToken);
-            }));
+            typeof(IOperation<TQuery, Result<TListing>>),
+            static (provider, cancellationToken) =>
+                // A DAV client is a caller (ADR-0245): the source calls its operation's way in, which checks it.
+                provider.GetRequiredService<IOperation<TQuery, Result<TListing>>>().HandleAsync(new TQuery(), cancellationToken)));
     }
 
     /// <summary>
@@ -140,8 +141,8 @@ internal static class DavSources {
 /// <summary>
 /// Fails the host's start when a registered source has no handler, instead of the first DAV request answering 500
 /// (spec 0006 FR-013, spec 0007 FR-014): the handler is resolved only per request, so nothing else would notice. It
-/// fails it too when the source's handler is no operation (spec 0086, FR-043): a DAV client is a caller, so a handler
-/// without <c>[Operation]</c> would be refused on every request and the source would show no collection to anybody.
+/// fails it too when the source's handler is no operation (spec 0086, FR-043): a DAV client is a caller, so the source
+/// calls the handler's way in, which a handler without <c>[Operation]</c> has not (ADR-0246).
 /// </summary>
 internal sealed class DavSourceHandlerValidator<TListing, TOptions>(
     IEnumerable<DavSourceRegistration<TListing>> sources,
@@ -158,7 +159,8 @@ internal sealed class DavSourceHandlerValidator<TListing, TOptions>(
                 + "or register it.")
             .ToList();
         missing.AddRange(sources.Where(source => services.IsService(source.HandlerServiceType))
-            .Select(source => HandlerWayIn.Refusal(provider, source.QueryType, $"the {kind.Noun} '{source.Name}'"))
+            .Select(source => HandlerWayIn.Refusal(provider, source.QueryType, source.WayInServiceType,
+                $"the {kind.Noun} '{source.Name}'"))
             .OfType<string>());
         return missing.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(missing);
     }

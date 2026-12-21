@@ -4,7 +4,6 @@ using System.Text.Json.Serialization.Metadata;
 using Elarion;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
-using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Results;
 using Elarion.Hosting;
 using Elarion.WebPush;
@@ -27,7 +26,7 @@ namespace Microsoft.AspNetCore.Builder;
 /// <item><c>POST {prefix}/unsubscribe</c> with <c>{"endpoint":"…"}</c> → <c>204</c></item>
 /// </list>
 /// The endpoints are HTTP bindings for three <b>handlers the application declares</b>, not an implementation:
-/// each request is dispatched to the <see cref="IHandler{TRequest,TResponse}"/> registered for
+/// each request is dispatched to the way in, <see cref="IOperation{TRequest,TResponse}"/>, of the operation declared for
 /// <see cref="PushSubscriptionRequest"/>, <see cref="WebPushUnsubscribeRequest"/> and
 /// <see cref="WebPushPublicKeyRequest"/>, so the full handler pipeline applies — global authorization rules,
 /// tenant and realm rules, audit, rate limiting, validation. A handler's failure maps to a bodyless status
@@ -35,7 +34,7 @@ namespace Microsoft.AspNetCore.Builder;
 /// anonymous, <c>403</c> forbidden); a malformed body is answered <c>401</c>/<c>403</c>
 /// by the handler's admission gate when the caller may not call it at all, otherwise <c>400</c>. The handlers
 /// usually delegate to <see cref="WebPushSubscriptionService"/>. <see cref="MapElarionWebPush"/> fails at
-/// startup, naming what is missing, when one of the three handlers is not registered — there is no undecorated
+/// startup, naming what is missing, when one of the three handlers is not registered or is no operation — there is no undecorated
 /// fallback to bypass the pipeline by accident. Apply endpoint-level conventions
 /// (<c>.RequireAuthorization()</c>) to the returned group as for any minimal API.
 /// </summary>
@@ -93,11 +92,16 @@ public static class WebPushEndpointsExtensions {
                 + string.Join("; ", missing)
                 + ". Declare [Operation]s that delegate to WebPushSubscriptionService (see the Web Push capability page).");
 
-        // A browser is a caller: a handler that is no operation would be refused on every request (spec 0086, FR-043).
+        // A browser is a caller: the endpoints resolve the way in, which a handler that is no operation has not (spec 0086,
+        // FR-043; ADR-0246).
         var refusals = new[] {
-                HandlerWayIn.Refusal(services, typeof(PushSubscriptionRequest), "the Web Push subscribe endpoint"),
-                HandlerWayIn.Refusal(services, typeof(WebPushUnsubscribeRequest), "the Web Push unsubscribe endpoint"),
-                HandlerWayIn.Refusal(services, typeof(WebPushPublicKeyRequest), "the Web Push public-key endpoint")
+                HandlerWayIn.Refusal(services, typeof(PushSubscriptionRequest),
+                    typeof(IOperation<PushSubscriptionRequest, Result<Unit>>), "the Web Push subscribe endpoint"),
+                HandlerWayIn.Refusal(services, typeof(WebPushUnsubscribeRequest),
+                    typeof(IOperation<WebPushUnsubscribeRequest, Result<Unit>>), "the Web Push unsubscribe endpoint"),
+                HandlerWayIn.Refusal(services, typeof(WebPushPublicKeyRequest),
+                    typeof(IOperation<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>>),
+                    "the Web Push public-key endpoint")
             }
             .OfType<string>()
             .ToList();
@@ -115,10 +119,9 @@ public static class WebPushEndpointsExtensions {
     }
 
     private static async Task GetPublicKeyAsync(HttpContext context) {
-        // A transport is always a caller's entry (ADR-0245): the application's operation checks the caller.
-        using var caller = ApplicationCall.Leave();
+        // A transport is always a caller's entry (ADR-0245): the operation's way in checks the caller.
         var handler = context.RequestServices
-            .GetRequiredService<IHandler<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>>>();
+            .GetRequiredService<IOperation<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>>>();
         var result = await handler.HandleAsync(new WebPushPublicKeyRequest(), context.RequestAborted);
         if (!result.IsSuccess) {
             context.Response.StatusCode = ToStatusCode(result.Error);
@@ -138,9 +141,8 @@ public static class WebPushEndpointsExtensions {
             return;
         }
 
-        // A transport is always a caller's entry (ADR-0245): the application's operation checks the caller.
-        using var caller = ApplicationCall.Leave();
-        var handler = context.RequestServices.GetRequiredService<IHandler<PushSubscriptionRequest, Result<Unit>>>();
+        // A transport is always a caller's entry (ADR-0245): the operation's way in checks the caller.
+        var handler = context.RequestServices.GetRequiredService<IOperation<PushSubscriptionRequest, Result<Unit>>>();
         var result = await handler.HandleAsync(
             request with { UserAgent = context.Request.Headers.UserAgent.ToString() }, context.RequestAborted);
         context.Response.StatusCode = result.IsSuccess ? StatusCodes.Status204NoContent : ToStatusCode(result.Error);
@@ -153,9 +155,8 @@ public static class WebPushEndpointsExtensions {
             return;
         }
 
-        // A transport is always a caller's entry (ADR-0245): the application's operation checks the caller.
-        using var caller = ApplicationCall.Leave();
-        var handler = context.RequestServices.GetRequiredService<IHandler<WebPushUnsubscribeRequest, Result<Unit>>>();
+        // A transport is always a caller's entry (ADR-0245): the operation's way in checks the caller.
+        var handler = context.RequestServices.GetRequiredService<IOperation<WebPushUnsubscribeRequest, Result<Unit>>>();
         var result = await handler.HandleAsync(request, context.RequestAborted);
         context.Response.StatusCode = result.IsSuccess ? StatusCodes.Status204NoContent : ToStatusCode(result.Error);
     }

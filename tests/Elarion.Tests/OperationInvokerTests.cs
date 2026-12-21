@@ -4,6 +4,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Identity;
 using Elarion.Identity;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -32,6 +33,7 @@ public sealed class OperationInvokerTests {
         using var provider = new ServiceCollection()
             .AddElarionClaimsCurrentUser()
             .AddScoped<IHandler<WhoAmIQuery, Result<WhoAmIResponse>>, WhoAmIHandler>()
+            .AddWayIn<WhoAmIQuery, Result<WhoAmIResponse>>()
             .BuildServiceProvider();
         var context = new DispatchScopeContext();
         context.Set<ClaimsPrincipal>(
@@ -60,6 +62,7 @@ public sealed class OperationInvokerTests {
         using var provider = new ServiceCollection()
             .AddElarionClaimsCurrentUser()
             .AddScoped<IHandler<InferredWhoAmIQuery, Result<WhoAmIResponse>>, InferredWhoAmIHandler>()
+            .AddWayIn<InferredWhoAmIQuery, Result<WhoAmIResponse>>()
             .BuildServiceProvider();
 
         var result = await OperationInvoker.InvokeAsync(
@@ -74,6 +77,7 @@ public sealed class OperationInvokerTests {
         using var provider = new ServiceCollection()
             .AddElarionClaimsCurrentUser()
             .AddScoped<IHandler<WhoAmIQuery, Result<WhoAmIResponse>>, WhoAmIHandler>()
+            .AddWayIn<WhoAmIQuery, Result<WhoAmIResponse>>()
             .BuildServiceProvider();
 
         var result = await OperationInvoker.InvokeAsync<WhoAmIQuery, WhoAmIResponse>(

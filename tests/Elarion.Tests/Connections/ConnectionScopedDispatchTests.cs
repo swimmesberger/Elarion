@@ -9,6 +9,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Idempotency;
 using Elarion.Identity;
 using Elarion.Pipeline;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Xunit;
@@ -164,7 +165,8 @@ public sealed class ConnectionScopedDispatchTests {
             services.AddScoped<IStreamHandler<StreamRequest, int>>(sp => {
                 streamProbe = sp.GetRequiredService<ScopedProbe>();
                 return new CountingStreamHandler();
-            }));
+            })
+            .AddStreamWayIn<StreamRequest, int>());
         await using var invoker = new ConnectionOperationInvoker(provider, Sink("user-1"), PerConnection);
 
         var unary = await invoker.InvokeAsync(new Request("a"), TestContext.Current.CancellationToken);
@@ -210,6 +212,7 @@ public sealed class ConnectionScopedDispatchTests {
             .AddScoped<MessageValues>()
             .AddSingleton<IDispatchScopeInitializer, MessageValuesInitializer>()
             .AddScoped<IHandler<Request, Result<Response>>, ProbeHandler>()
+            .AddWayIn<Request, Result<Response>>()
             .AddElarionClaimsCurrentUser(o => o.RoleClaimType = "role")
             .AddElarionIdempotency();
         configure?.Invoke(services);

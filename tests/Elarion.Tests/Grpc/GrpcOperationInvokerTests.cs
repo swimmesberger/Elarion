@@ -3,6 +3,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Grpc;
+using Elarion.Tests.Infrastructure;
 using Grpc.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -52,6 +53,7 @@ public sealed class GrpcOperationInvokerTests {
             .AddSingleton(captured)
             .AddSingleton<IDispatchScopeInitializer, ScopeProbeInitializer>()
             .AddScoped<IHandler<ApplicationRequest, Result<ApplicationResponse>>, ScopeObservingHandler>()
+            .AddWayIn<ApplicationRequest, Result<ApplicationResponse>>()
             .AddElarionGrpcTransport(context => {
                 principalFactoryContext = context;
                 return principal;
@@ -76,6 +78,7 @@ public sealed class GrpcOperationInvokerTests {
         var principal = new ClaimsPrincipal(new ClaimsIdentity("grpc"));
         using var provider = new ServiceCollection()
             .AddScoped<IHandler<ApplicationRequest, Result<ApplicationResponse>>, MappingHandler>()
+            .AddWayIn<ApplicationRequest, Result<ApplicationResponse>>()
             .AddElarionGrpcTransport(_ => principal)
             .BuildServiceProvider();
         var service = new GeneratedUnaryService(provider.GetRequiredService<GrpcOperationInvoker>());
@@ -92,6 +95,7 @@ public sealed class GrpcOperationInvokerTests {
         var principal = new ClaimsPrincipal(new ClaimsIdentity("grpc"));
         using var provider = new ServiceCollection()
             .AddScoped<IHandler<InferredRequest, Result<ApplicationResponse>>, InferredHandler>()
+            .AddWayIn<InferredRequest, Result<ApplicationResponse>>()
             .AddElarionGrpcTransport(_ => principal)
             .BuildServiceProvider();
         var invoker = provider.GetRequiredService<GrpcOperationInvoker>();
@@ -110,6 +114,7 @@ public sealed class GrpcOperationInvokerTests {
             .AddSingleton<IAppErrorTranslator<RpcException>>(translator)
             .AddElarionGrpcTransport(_ => new ClaimsPrincipal())
             .AddScoped<IHandler<ApplicationRequest, Result<ApplicationResponse>>, FailingHandler>()
+            .AddWayIn<ApplicationRequest, Result<ApplicationResponse>>()
             .BuildServiceProvider();
         var invoker = provider.GetRequiredService<GrpcOperationInvoker>();
 
@@ -132,6 +137,7 @@ public sealed class GrpcOperationInvokerTests {
             .AddScoped<InnerHandler>()
             .AddScoped<IHandler<ApplicationRequest, Result<ApplicationResponse>>>(sp =>
                 new RecordingDecorator(sp.GetRequiredService<InnerHandler>(), sp.GetRequiredService<CallLog>()))
+            .AddWayIn<ApplicationRequest, Result<ApplicationResponse>>()
             .AddElarionGrpcTransport(_ => new ClaimsPrincipal())
             .BuildServiceProvider();
         var invoker = provider.GetRequiredService<GrpcOperationInvoker>();

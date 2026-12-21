@@ -1,4 +1,3 @@
-using Elarion.Abstractions.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Abstractions.Dispatch;
@@ -57,13 +56,7 @@ public static class OperationGates {
         if (scope.GetKeyedService<IOperationGate>(requestType) is not { } gate)
             return ValueTask.FromResult<AppError?>(null);
 
-        // Only transports ask the gate, and a transport is always a caller's entry (ADR-0245).
-        return ApplicationCall.IsActive ? EvaluateAsCallerAsync(gate, scope, ct) : gate.EvaluateAsync(scope, ct);
-    }
-
-    private static async ValueTask<AppError?> EvaluateAsCallerAsync(IOperationGate gate, IServiceProvider scope,
-        CancellationToken ct) {
-        using var caller = ApplicationCall.Leave();
-        return await gate.EvaluateAsync(scope, ct).ConfigureAwait(false);
+        // Only transports ask the gate, and a gate is always asked for a caller, whatever code asks (ADR-0246).
+        return gate.EvaluateAsync(scope, ct);
     }
 }

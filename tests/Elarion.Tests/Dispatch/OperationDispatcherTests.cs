@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -76,6 +77,7 @@ public sealed class OperationDispatcherTests {
         var registry = new OperationDispatcher().Map<Ping, Pong>("ping").Freeze();
         using var provider = new ServiceCollection()
             .AddScoped<IHandler<Ping, Result<Pong>>, PingHandler>()
+            .AddWayIn<Ping, Result<Pong>>()
             .BuildServiceProvider();
         using var scope = provider.CreateScope();
 

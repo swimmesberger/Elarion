@@ -1,5 +1,4 @@
 using Elarion.Abstractions;
-using Elarion.Abstractions.Pipeline;
 using Elarion.AspNetCore;
 using Elarion.Pipeline;
 using Elarion.Session;
@@ -46,10 +45,9 @@ public static class ElarionSessionEndpointRouteBuilderExtensions {
     }
 
     private static async Task HandleAsync(HttpContext context) {
-        // An endpoint is a caller's entry (ADR-0245), wherever it is called from.
-        using var caller = ApplicationCall.Leave();
+        // An endpoint is a caller's entry (ADR-0245): it resolves the session's way in (ADR-0246).
         var handler = context.RequestServices
-            .GetRequiredService<IHandler<SessionRequest, Result<SessionResponse>>>();
+            .GetRequiredService<IOperation<SessionRequest, Result<SessionResponse>>>();
         var result = ElarionHttpResults.ToResult(
             await handler.HandleAsync(new SessionRequest(), context.RequestAborted));
         await result.ExecuteAsync(context);

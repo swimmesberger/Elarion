@@ -398,16 +398,15 @@ public sealed class ConnectionOperationInvoker : IAsyncDisposable {
         Action<DispatchScopeContext>? enrichContext,
         CancellationToken ct)
         where TRequest : notnull {
-        // This path resolves the handler itself, so it leaves the application call as OperationInvoker does (ADR-0245).
-        using var caller = ApplicationCall.Leave();
+        // This path resolves the operation itself, through its way in, as OperationInvoker does (ADR-0246).
         var provider = SeedConnectionScope(_connection.Connection, enrichContext);
 
-        IHandler<TRequest, Result<TResponse>> handler;
+        IOperation<TRequest, Result<TResponse>> handler;
         if (_handlerCache!.TryGetValue((typeof(TRequest), typeof(TResponse)), out var cached)) {
-            handler = (IHandler<TRequest, Result<TResponse>>)cached;
+            handler = (IOperation<TRequest, Result<TResponse>>)cached;
         }
         else {
-            handler = provider.GetRequiredService<IHandler<TRequest, Result<TResponse>>>();
+            handler = provider.GetRequiredService<IOperation<TRequest, Result<TResponse>>>();
             // Resolve first, then inspect: the generated pipeline metadata publishes its composed decorator
             // list on first resolution, so the warning sees the decorators actually attached in this process.
             WarnIfPerMessageScopedPipeline(typeof(TRequest));

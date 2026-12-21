@@ -4,6 +4,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Serialization;
 using Elarion.JsonRpc;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -74,8 +75,11 @@ public sealed class RpcDispatcherHandlerTests {
 
         var services = new ServiceCollection()
             .AddScoped<IHandler<EchoCommand, Result<EchoResponse>>, EchoHandler>()
+            .AddWayIn<EchoCommand, Result<EchoResponse>>()
             .AddScoped<IHandler<CancelCommand, Result<EchoResponse>>, CancelHandler>()
+            .AddWayIn<CancelCommand, Result<EchoResponse>>()
             .AddScoped<IHandler<ListQuery, Result<ListResponse>>, ListHandler>()
+            .AddWayIn<ListQuery, Result<ListResponse>>()
             .BuildServiceProvider();
 
         return (dispatcher, services);
@@ -253,6 +257,7 @@ public sealed class RpcDispatcherHandlerTests {
         var dispatcher = new JsonRpcDispatcher(Options).Map<EchoCommand, EchoResponse>("echo").Freeze();
         var services = new ServiceCollection()
             .AddScoped<IHandler<EchoCommand, Result<EchoResponse>>, EchoHandler>()
+            .AddWayIn<EchoCommand, Result<EchoResponse>>()
             .AddSingleton<IAppErrorTranslator<RpcError>, FixedCodeErrorTranslator>()
             .BuildServiceProvider();
         await using var scope = services.CreateAsyncScope();

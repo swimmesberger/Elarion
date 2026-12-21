@@ -8,6 +8,7 @@ using Elarion.AspNetCore;
 using Elarion.AspNetCore.Mcp;
 using Elarion.JsonRpc;
 using Elarion.JsonRpc.Mcp;
+using Elarion.Tests.Infrastructure;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -136,7 +137,9 @@ public sealed class ElarionMcpEndToEndTests {
         builder.Logging.ClearProviders();
 
         builder.Services.AddScoped<IHandler<EchoCommand, Result<EchoResponse>>, EchoHandler>();
+        builder.Services.AddWayIn<EchoCommand, Result<EchoResponse>>();
         builder.Services.AddScoped<IHandler<PurgeCommand, Result<EchoResponse>>, PurgeHandler>();
+        builder.Services.AddWayIn<PurgeCommand, Result<EchoResponse>>();
         // The plain test DTOs are not in a source-gen context, so opt the canonical serializer into reflection.
         builder.Services.ConfigureElarionJson(o => o.EnableReflectionFallback = true);
 

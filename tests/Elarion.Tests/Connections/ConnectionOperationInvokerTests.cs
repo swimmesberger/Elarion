@@ -3,6 +3,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Connections;
 using Elarion.Abstractions.Dispatch;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -119,6 +120,7 @@ public sealed class ConnectionOperationInvokerTests {
         var expected = AppError.Conflict("already handled");
         using var provider = new ServiceCollection()
             .AddScoped<IHandler<Request, Result<Response>>>(_ => new FailingHandler(expected))
+            .AddWayIn<Request, Result<Response>>()
             .BuildServiceProvider();
 
         var result =
@@ -135,6 +137,7 @@ public sealed class ConnectionOperationInvokerTests {
             .AddScoped<ScopeValues>()
             .AddSingleton<IDispatchScopeInitializer, ScopeValuesInitializer>()
             .AddScoped<IHandler<InferredRequest, Result<InferredResponse>>, InferredHandler>()
+            .AddWayIn<InferredRequest, Result<InferredResponse>>()
             .BuildServiceProvider();
         var invoker =
             new ConnectionOperationInvoker(provider, new CountingSink(Connection("inferred", Principal("user"))));
@@ -156,6 +159,7 @@ public sealed class ConnectionOperationInvokerTests {
     public async Task InvokeStreamAsync_InfersItemTypeFromSelfTypedStreamMarker() {
         using var provider = new ServiceCollection()
             .AddScoped<IStreamHandler<InferredStreamRequest, int>, InferredStreamHandler>()
+            .AddStreamWayIn<InferredStreamRequest, int>()
             .BuildServiceProvider();
         var invoker =
             new ConnectionOperationInvoker(provider, new CountingSink(Connection("inferred", Principal("user"))));
@@ -241,6 +245,7 @@ public sealed class ConnectionOperationInvokerTests {
             .AddScoped<ScopeProbe>(_ => probe = new ScopeProbe())
             .AddSingleton<IDispatchScopeInitializer, ScopeValuesInitializer>()
             .AddScoped<IStreamHandler<StreamRequest, int>, ObservingStreamHandler>()
+            .AddStreamWayIn<StreamRequest, int>()
             .BuildServiceProvider();
 
         var start = await new ConnectionOperationInvoker(provider, new CountingSink(snapshot))
@@ -263,6 +268,7 @@ public sealed class ConnectionOperationInvokerTests {
         using var provider = new ServiceCollection()
             .AddScoped<ScopeProbe>(_ => probe = new ScopeProbe())
             .AddScoped<IStreamHandler<StreamRequest, int>, RejectingStreamHandler>()
+            .AddStreamWayIn<StreamRequest, int>()
             .BuildServiceProvider();
 
         var start = await new ConnectionOperationInvoker(provider,
@@ -283,6 +289,7 @@ public sealed class ConnectionOperationInvokerTests {
         using var provider = new ServiceCollection()
             .AddSingleton(observed)
             .AddScoped<IHandler<Request, Result<Response>>, CancellationObservingHandler>()
+            .AddWayIn<Request, Result<Response>>()
             .BuildServiceProvider();
 
         var result =
@@ -320,6 +327,7 @@ public sealed class ConnectionOperationInvokerTests {
                 new RecordingDecorator(
                     services.GetRequiredService<UnaryHandler>(),
                     services.GetRequiredService<CallLog>()))
+            .AddWayIn<Request, Result<Response>>()
             .BuildServiceProvider();
     }
 

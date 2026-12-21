@@ -12,6 +12,7 @@ using Elarion.Tests.WebDav;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -129,14 +130,23 @@ public sealed class CalDavSourceAuthorizationTests {
                     Claims = user.UserId == "alice" ? [("permission", "shifts.read")] : [],
                 };
             });
-            services.AddScoped<IHandler<MyShiftCalendars, Result<CalDavSourceListing>>>(provider =>
-                new AuthorizationDecorator<MyShiftCalendars, Result<CalDavSourceListing>>(
-                    new UncheckedShiftSource(provider.GetRequiredService<ICurrentUser>()),
-                    new HandlerMetadata(typeof(UncheckedShiftSource), typeof(MyShiftCalendars), typeof(Result<CalDavSourceListing>)),
-                    new ClaimsAuthorizer(provider.GetRequiredService<ICurrentUser>(), [], new StubResourceAuthorizer(),
-                        new AuthorizationOptions(), NullLogger<ClaimsAuthorizer>.Instance)));
+            services.AddScoped<IHandler<MyShiftCalendars, Result<CalDavSourceListing>>>(static provider =>
+                Pipeline(provider, wayIn: false));
+            // And the way in, whose authorization decorator checks who may call (spec 0088).
+            services.RemoveAll<IOperation<MyShiftCalendars, Result<CalDavSourceListing>>>();
+            services.AddScoped<IOperation<MyShiftCalendars, Result<CalDavSourceListing>>>(static provider =>
+                new Operation<MyShiftCalendars, Result<CalDavSourceListing>>(Pipeline(provider, wayIn: true)));
         });
         return harness;
+    }
+
+    private static IHandler<MyShiftCalendars, Result<CalDavSourceListing>> Pipeline(IServiceProvider provider, bool wayIn) {
+        return new AuthorizationDecorator<MyShiftCalendars, Result<CalDavSourceListing>>(
+            new UncheckedShiftSource(provider.GetRequiredService<ICurrentUser>()),
+            new HandlerMetadata(typeof(UncheckedShiftSource), typeof(MyShiftCalendars), typeof(Result<CalDavSourceListing>)),
+            new ClaimsAuthorizer(provider.GetRequiredService<ICurrentUser>(), [], new StubResourceAuthorizer(),
+                new AuthorizationOptions(), NullLogger<ClaimsAuthorizer>.Instance),
+            checksCaller: wayIn);
     }
 
     private static MetadataReference[] TrustedPlatformReferences() =>

@@ -1,3 +1,4 @@
+using Elarion.Tests.Infrastructure;
 using Microsoft.AspNetCore.Builder;
 using Elarion.Identity;
 using System.Security.Claims;
@@ -106,6 +107,7 @@ public sealed class CurrentUserTransportTests {
         services.AddSingleton(dispatcher);
         services.AddElarionClaimsCurrentUser();
         services.AddScoped<IHandler<WhoAmIQuery, Result<WhoAmIResponse>>, WhoAmIHandler>();
+        services.AddWayIn<WhoAmIQuery, Result<WhoAmIResponse>>();
         return services.BuildServiceProvider();
     }
 

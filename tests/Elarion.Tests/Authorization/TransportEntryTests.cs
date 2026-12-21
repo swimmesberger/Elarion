@@ -197,7 +197,8 @@ public sealed class TransportEntryTests {
     }
 
     // The pipeline the generator emits for an operation that relies on its operation permission: the authorization
-    // decorator with that permission, and the gate keyed by the request type.
+    // decorator with that permission, and the gate keyed by the request type; and its way in, the pipeline built a second
+    // time with the authorization stage that checks who may call (spec 0088), which every transport resolves.
     private static ServiceProvider Services() {
         var services = new ServiceCollection()
             .AddLogging()
@@ -208,6 +209,13 @@ public sealed class TransportEntryTests {
             new HandlerMetadata(typeof(ProbeHandler), typeof(Probe), typeof(Result<bool>)),
             sp.GetRequiredService<IAuthorizer>(),
             Permission));
+        services.AddScoped<IOperation<Probe, Result<bool>>>(static sp => new Operation<Probe, Result<bool>>(
+            new AuthorizationDecorator<Probe, Result<bool>>(
+                new ProbeHandler(),
+                new HandlerMetadata(typeof(ProbeHandler), typeof(Probe), typeof(Result<bool>)),
+                sp.GetRequiredService<IAuthorizer>(),
+                Permission,
+                checksCaller: true)));
         services.AddKeyedSingleton<IOperationGate>(typeof(Probe),
             new AuthorizationGate(new HandlerMetadata(typeof(ProbeHandler), typeof(Probe), typeof(Result<bool>)),
                 Permission));
@@ -217,6 +225,13 @@ public sealed class TransportEntryTests {
                 new StreamHandlerMetadata(typeof(ProbeStreamHandler), typeof(ProbeStream), typeof(bool)),
                 sp.GetRequiredService<IAuthorizer>(),
                 Permission));
+        services.AddScoped<IStreamOperation<ProbeStream, bool>>(static sp =>
+            new StreamOperation<ProbeStream, bool>(new StreamAuthorizationDecorator<ProbeStream, bool>(
+                new ProbeStreamHandler(),
+                new StreamHandlerMetadata(typeof(ProbeStreamHandler), typeof(ProbeStream), typeof(bool)),
+                sp.GetRequiredService<IAuthorizer>(),
+                Permission,
+                checksCaller: true)));
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     }
 

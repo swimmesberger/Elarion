@@ -16,8 +16,8 @@ namespace Elarion.Tests.Testing;
 /// The SQL test fixture (ADR-0154, spec 0027) on every provider: the database is leased and migrated, a test scope
 /// rolls back what its handlers committed, a reset empties the tables and writes the required data again, a test scope
 /// after a committing test starts from a reset, the pool hands a database back clean, a host on another database is
-/// refused, the statement log reports a statement run many times on one session, and a test scope sends a handler that is
-/// no operation as the application.
+/// refused, the statement log reports a statement run many times on one session, and a test scope sends a caller's call
+/// through the way in and a handler that is no operation as the application.
 /// </summary>
 public abstract class ElarionTestFixtureScenarios {
     protected static CancellationToken TestToken => TestContext.Current.CancellationToken;
@@ -65,19 +65,35 @@ public abstract class ElarionTestFixtureScenarios {
         (await CountAsync(host, "SELECT count(*) FROM orders")).Should().Be(0);
     }
 
-    // Spec 0086, FR-038: a handler that is no operation runs only inside an application call; the test scope sends it as
-    // the application, as the job worker or an event's delivery would.
+    // Spec 0088, FR-023: the test scope sends a caller's call through the way in and the application's send through the
+    // handler. CountOrders has both registrations, and its way in answers what its handler does not, so the answer says
+    // which one was sent.
     [Fact]
-    public async Task Spec0086_FR038_ATestScope_SendsAHandlerThatIsNoOperation_AsTheApplication() {
+    public async Task Spec0088_FR023_ATestScope_SendsThroughTheWayIn_AndAsTheApplicationThroughTheHandler() {
         await using var host = await StartAsync();
         await using var scope = await host.BeginScopeAsync(cancellationToken: TestToken);
 
         var asACaller = await scope.SendAsync<CountOrders, long>(new CountOrders(), TestToken);
         var asTheApplication = await scope.SendAsApplicationAsync<CountOrders, long>(new CountOrders(), TestToken);
 
-        asACaller.Error!.Kind.Should().Be(ErrorKind.Forbidden);
-        asTheApplication.Value.Should().Be(0);
+        asACaller.Value.Should().Be(WayInAnswer, "SendAsync sends through the way in");
+        asTheApplication.Value.Should().Be(0, "SendAsApplicationAsync sends through the handler");
         ApplicationCall.IsActive.Should().BeFalse("the application call ends with the send");
+    }
+
+    // Spec 0086, FR-038, as spec 0088 keeps it: a handler that is no operation has no way in, so the test scope cannot
+    // send it as a caller; it sends it as the application, as the job worker or an event's delivery would.
+    [Fact]
+    public async Task Spec0088_FR023_ATestScope_SendsAHandlerThatIsNoOperation_OnlyAsTheApplication() {
+        await using var host = await StartAsync();
+        await using var scope = await host.BeginScopeAsync(cancellationToken: TestToken);
+
+        var asACaller = async () => await scope.SendAsync<CountNotes, long>(new CountNotes(), TestToken);
+        var asTheApplication = await scope.SendAsApplicationAsync<CountNotes, long>(new CountNotes(), TestToken);
+
+        (await asACaller.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
+            .Contain(nameof(CountNotes)).And.Contain("[Operation]").And.Contain("SendAsApplicationAsync");
+        asTheApplication.Value.Should().Be(0);
     }
 
     [Fact]
@@ -245,12 +261,16 @@ public abstract class ElarionTestFixtureScenarios {
             });
             services.AddRequiredData<OrderStatuses>();
             services.AddSeedData<DemoOrders>();
-            // A handler that is no operation, behind the guard its generated pipeline carries.
+            // An operation, registered as its handler and as its way in, and a handler that is no operation, behind the
+            // guard its generated pipeline carries.
             services.AddElarionHandlerSender();
             services.AddScoped<IHandler<CountOrders, Result<long>>>(static provider =>
-                new ApplicationCallGuardDecorator<CountOrders, Result<long>>(
-                    new CountOrdersHandler(provider.GetRequiredService<ISqlSession>()),
-                    new HandlerMetadata(typeof(CountOrdersHandler), typeof(CountOrders), typeof(Result<long>)),
+                new CountOrdersHandler(provider.GetRequiredService<ISqlSession>()));
+            services.AddScoped<IOperation<CountOrders, Result<long>>, CountOrdersWayIn>();
+            services.AddScoped<IHandler<CountNotes, Result<long>>>(static provider =>
+                new ApplicationCallGuardDecorator<CountNotes, Result<long>>(
+                    new CountNotesHandler(provider.GetRequiredService<ISqlSession>()),
+                    new HandlerMetadata(typeof(CountNotesHandler), typeof(CountNotes), typeof(Result<long>)),
                     null,
                     null));
             if (redirect) database.Redirect(services);
@@ -264,10 +284,26 @@ public abstract class ElarionTestFixtureScenarios {
         }
     }
 
+    private const long WayInAnswer = -1;
+
     private sealed record CountOrders : IQuery;
 
     private sealed class CountOrdersHandler(ISqlSession session) : IHandler<CountOrders, Result<long>> {
         public async ValueTask<Result<long>> HandleAsync(CountOrders request, CancellationToken ct) {
+            return await session.QueryValueAsync<long>($"SELECT count(*) FROM orders", ct);
+        }
+    }
+
+    private sealed class CountOrdersWayIn : IOperation<CountOrders, Result<long>> {
+        public ValueTask<Result<long>> HandleAsync(CountOrders request, CancellationToken ct) {
+            return ValueTask.FromResult<Result<long>>(WayInAnswer);
+        }
+    }
+
+    private sealed record CountNotes : IQuery;
+
+    private sealed class CountNotesHandler(ISqlSession session) : IHandler<CountNotes, Result<long>> {
+        public async ValueTask<Result<long>> HandleAsync(CountNotes request, CancellationToken ct) {
             return await session.QueryValueAsync<long>($"SELECT count(*) FROM orders", ct);
         }
     }

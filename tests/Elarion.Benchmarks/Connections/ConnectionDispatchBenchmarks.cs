@@ -60,25 +60,22 @@ public class ConnectionDispatchBenchmarks {
         // chain per resolution — observability outermost, custom stateless decorators inside it.
         services.AddScoped<EchoHandler>();
         services.AddScoped<IHandler<EchoRequest, Result<int>>>(BuildEchoPipeline);
+        // And its way in, which the connection resolves (spec 0088): the pipeline built a second time, wrapped.
+        services.AddScoped<IOperation<EchoRequest, Result<int>>>(sp =>
+            new Operation<EchoRequest, Result<int>>(BuildEchoPipeline(sp)));
         // The full low-alloc profile (ADR-0066): [HandlerScope(Singleton)] + [HandlerTelemetry(None)] —
         // singleton concrete, singleton chain with NO observability decorator, exactly what the generator
         // emits for that attribute combination.
         services.AddSingleton<LowAllocEchoHandler>();
         services.AddSingleton<IHandler<LowAllocEchoRequest, Result<int>>>(
             static sp => sp.GetRequiredService<LowAllocEchoHandler>());
+        services.AddSingleton<IOperation<LowAllocEchoRequest, Result<int>>>(static sp =>
+            new Operation<LowAllocEchoRequest, Result<int>>(sp.GetRequiredService<LowAllocEchoHandler>()));
 
         services.AddScoped<StructEchoHandler>();
-        services.AddScoped<IHandler<StructEchoRequest, Result<int>>>(static sp => {
-            IHandler<StructEchoRequest, Result<int>> handler = sp.GetRequiredService<StructEchoHandler>();
-            var metadata = new HandlerMetadata(
-                typeof(StructEchoHandler), typeof(StructEchoRequest), typeof(Result<int>));
-            return new ObservabilityDecorator<StructEchoRequest, Result<int>>(
-                handler,
-                "bench.structEcho",
-                metadata,
-                sp.GetServices<IHandlerContextEnricher>(),
-                sp.GetService<ILoggerFactory>());
-        });
+        services.AddScoped<IHandler<StructEchoRequest, Result<int>>>(BuildStructEchoPipeline);
+        services.AddScoped<IOperation<StructEchoRequest, Result<int>>>(static sp =>
+            new Operation<StructEchoRequest, Result<int>>(BuildStructEchoPipeline(sp)));
         // Realistic dispatch-scope seeding: the current-user initializer runs in every per-message scope.
         services.AddElarionClaimsCurrentUser();
 
@@ -92,6 +89,18 @@ public class ConnectionDispatchBenchmarks {
             _provider,
             new SimulatedClientConnection("bench-user", principal: principal),
             new ConnectionOperationInvokerOptions { ScopeMode = ConnectionDispatchScopeMode.PerConnection });
+    }
+
+    private static IHandler<StructEchoRequest, Result<int>> BuildStructEchoPipeline(IServiceProvider sp) {
+        IHandler<StructEchoRequest, Result<int>> handler = sp.GetRequiredService<StructEchoHandler>();
+        var metadata = new HandlerMetadata(
+            typeof(StructEchoHandler), typeof(StructEchoRequest), typeof(Result<int>));
+        return new ObservabilityDecorator<StructEchoRequest, Result<int>>(
+            handler,
+            "bench.structEcho",
+            metadata,
+            sp.GetServices<IHandlerContextEnricher>(),
+            sp.GetService<ILoggerFactory>());
     }
 
     private IHandler<EchoRequest, Result<int>> BuildEchoPipeline(IServiceProvider sp) {

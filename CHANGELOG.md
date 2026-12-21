@@ -1477,6 +1477,19 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **Every transport calls an operation through its way in** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
+  `Elarion.AspNetCore`, `Elarion.WebPush.AspNetCore`, `Elarion.WebDav`, `Elarion.Testing.Sql`, spec 0088 FR-006,
+  FR-010, FR-014, FR-023, ADR-0246) **[BREAKING]** for a custom transport and a handler registered by hand. The dispatch
+  by name (and with it the operation wire, MCP, a connection and an agent's tool call), `OperationInvoker`,
+  `StreamOperationInvoker`, `ConnectionOperationInvoker`, the gRPC invokers, the generated HTTP routes, the session
+  endpoint, the Web Push endpoints and the CalDAV and CardDAV sources resolve `IOperation<,>` (`IStreamOperation<,>`)
+  in place of `IHandler<,>`, so who may call is checked wherever the call is made, inside an application call too; the
+  operation gates are evaluated for a caller whoever asks. `OperationRoute.ServiceType` names the way in a route
+  resolves. A handler registered by hand has no way in: a transport that reaches it throws, naming the way in it looked
+  for; register an `IOperation<,>` beside it (`new Operation<TRequest, TResponse>(handler)`) where a caller should reach
+  it. `ElarionTestScope.SendAsync` sends through the way in and throws for a handler that is no operation, which
+  `SendAsApplicationAsync` sends. `ApplicationCall.Leave()` is removed: a custom transport resolves the way in, or sends
+  through `IOperationSender`, in place of leaving the application call.
 - **Module roles no longer switch the role per statement** (`Elarion.Abstractions`, `Elarion`, `Elarion.AspNetCore`,
   `Elarion.Generators`, `Elarion.Connections`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Sql.Tenancy`,
   `Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0248, spec 0089) **[BREAKING]** for code written against the unreleased

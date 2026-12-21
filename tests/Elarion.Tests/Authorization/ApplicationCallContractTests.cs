@@ -5,18 +5,17 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Pipeline;
-using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Elarion.Tests.Authorization;
 
 /// <summary>
 /// The application call is a contract of <c>Elarion.Abstractions</c> (ADR-0245, point 13): a package that references the
-/// contracts only enters and leaves it without a friend grant. And it is a fact of the execution context: code that
-/// begins or leaves it and then suspends does not change it for the code that started that code and has not awaited it
+/// contracts only enters it without a friend grant. And it is a fact of the execution context: code that
+/// begins it and then suspends does not change it for the code that started that code and has not awaited it
 /// yet. The second holds for compiler state machines and for runtime async (ADR-0092), which the <c>net11.0</c> build of
-/// this project compiles with; a mark that leaked to the starter would let it run as the application (spec 0086, FR-018,
-/// FR-024).
+/// this project compiles with; a mark that leaked to the starter would let it run as the application (spec 0086,
+/// FR-018).
 /// </summary>
 public sealed class ApplicationCallContractTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -38,20 +37,18 @@ public sealed class ApplicationCallContractTests {
     }
 
     [Fact]
-    public void Spec0086_TheMark_BeginsLeavesAndRestoresInScopes() {
+    public void Spec0086_TheMark_BeginsAndRestoresInScopes() {
         ApplicationCall.IsActive.Should().BeFalse();
 
         using (ApplicationCall.Begin()) {
             ApplicationCall.IsActive.Should().BeTrue();
-            using (ApplicationCall.Leave())
-                ApplicationCall.IsActive.Should().BeFalse();
+            using (ApplicationCall.Begin())
+                ApplicationCall.IsActive.Should().BeTrue();
 
-            ApplicationCall.IsActive.Should().BeTrue("leaving restores the call it left");
+            ApplicationCall.IsActive.Should().BeTrue("a nested call does not end the one it began in");
         }
 
         ApplicationCall.IsActive.Should().BeFalse();
-        using (ApplicationCall.Leave())
-            ApplicationCall.IsActive.Should().BeFalse("leaving outside a call writes nothing");
     }
 
     [Fact]
@@ -71,25 +68,6 @@ public sealed class ApplicationCallContractTests {
         handler.RanAsTheApplication.Should().Be((true, true), "the handler runs as the application before and after it suspends");
         answer.Value.Should().BeTrue();
         ApplicationCall.IsActive.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task Spec0086_FR024_AnInvocationThatSuspends_DoesNotLeaveTheCallForTheCodeThatStartedIt() {
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var handler = new Suspends(release.Task);
-        var services = new ServiceCollection();
-        services.AddScoped<IHandler<Probe, Result<bool>>>(_ => handler);
-        await using var provider = services.BuildServiceProvider();
-
-        using var call = ApplicationCall.Begin();
-        var running = OperationInvoker.InvokeAsync<Probe, bool>(provider, new Probe(), ct: Ct);
-        var starterStillTheApplication = ApplicationCall.IsActive;
-        release.SetResult();
-        await running;
-
-        starterStillTheApplication.Should().BeTrue("the invoker leaves the call for the call it makes, not for its starter");
-        handler.RanAsTheApplication.Should().Be((false, false), "a transport is a caller's entry");
-        ApplicationCall.IsActive.Should().BeTrue();
     }
 
     [Fact]

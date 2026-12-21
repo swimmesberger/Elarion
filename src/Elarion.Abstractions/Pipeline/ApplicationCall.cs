@@ -10,8 +10,8 @@ namespace Elarion.Abstractions.Pipeline;
 /// </summary>
 /// <remarks>
 /// <para>
-/// It is a contract (ADR-0245, point 13): the dispatcher, the operation gates and the packages that reference these
-/// contracts only (the actor runtime, a custom transport) enter and leave it as Elarion core does.
+/// It is a contract (ADR-0245, point 13): the packages that reference these contracts only (the actor runtime) enter it
+/// as Elarion core does.
 /// </para>
 /// <para>
 /// The framework begins an application call around the handler an authorization decorator admitted, around every
@@ -31,9 +31,9 @@ namespace Elarion.Abstractions.Pipeline;
 /// code.
 /// </para>
 /// <para>
-/// A transport never runs inside one: the dispatch by name and the framework's calls by type leave the application call
-/// they were started in (<see cref="Leave"/>), so an operation that code of the application dispatches through them
-/// checks who may call as for any caller.
+/// A transport does not read it: the dispatch by name and the framework's calls by type call an operation through its
+/// way in, <see cref="IOperation{TRequest,TResponse}"/> (ADR-0246), which checks who may call wherever it is called
+/// from, inside an application call too.
 /// </para>
 /// </remarks>
 /// <example>
@@ -61,33 +61,7 @@ public static class ApplicationCall {
         return Set(true);
     }
 
-    /// <summary>
-    /// Leaves the application call for the call of a caller that a transport serves, until the returned scope is
-    /// disposed: inside it the handler's pipeline checks who may call, as for a request that arrived on the wire.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// A transport is always a caller's entry (ADR-0245). The framework's transports leave the application call
-    /// themselves: the dispatch by name (<see cref="Elarion.Abstractions.Dispatch.OperationDispatcher"/>, and with it
-    /// the operation wire, MCP, a connection and an agent's tool call), the operation gates, <c>OperationInvoker</c>,
-    /// <c>StreamOperationInvoker</c> (the start and every step of the stream), the connection and gRPC invokers, the
-    /// generated HTTP routes, the session endpoint, the Web Push endpoints and the CalDAV and CardDAV sources. A custom
-    /// transport that resolves a handler from its scope itself, rather than through one of these, leaves it around that
-    /// call.
-    /// </para>
-    /// <para>
-    /// Outside an application call it writes nothing and costs a read. Inside one it clears the mark for the call it
-    /// wraps, and disposing the scope restores it, so the code that made the dispatch still runs as the application once
-    /// the dispatched call returns. Never leave it around code that runs for the application.
-    /// </para>
-    /// </remarks>
-    /// <returns>The scope; disposing it restores the previous state.</returns>
-    public static Scope Leave() {
-        return Set(false);
-    }
-
-    // Setting the mark to the value it holds writes nothing and gives a scope whose disposal writes nothing: a request
-    // that arrives on a transport is not inside an application call, so a transport that leaves one pays a read.
+    // Beginning a call inside one writes nothing and gives a scope whose disposal writes nothing.
     private static Scope Set(bool active) {
         if (Active.Value == active) return default;
 
@@ -95,7 +69,7 @@ public static class ApplicationCall {
         return new Scope(true, !active);
     }
 
-    /// <summary>The span of an application call, or of a call that left one; dispose it to end it.</summary>
+    /// <summary>The span of an application call; dispose it to end it.</summary>
     public readonly struct Scope : IDisposable {
         private readonly bool _changed;
         private readonly bool _previous;

@@ -277,17 +277,16 @@ An application call covers what the application sends **in process**. A transpor
 of an operation by name (the operation wire, MCP, a connection, an agent's tool call), the operation gates and the
 framework's calls by type (`OperationInvoker`, `StreamOperationInvoker`, the gRPC and connection invokers, a generated
 route, `ElarionHttpResults.ToStreamResult`, the session endpoint, the Web Push endpoints, the CalDAV and CardDAV
-sources) leave the application call they were started in. The operation checks who may call, the operation permission
-and the [permission ceiling](#permission-ceiling) included, against the user of the call's scope, as for a request that
-arrived on the wire. Once the dispatched call returns, the code that made it runs as the application again; inside the
-dispatched operation, what it sends in process after it admitted its caller is the application's, as always.
+sources) call the operation through its way in, `IOperation<TRequest, TResponse>`, which checks who may call wherever it
+is called from, the operation permission and the [permission ceiling](#permission-ceiling) included, against the user
+of the call's scope, as for a request that arrived on the wire. Inside the dispatched operation, what it sends in
+process after it admitted its caller is the application's, as always.
 
 An agent's tool call is the case this is for: it is dispatched while the operation that runs the agent is being served,
-and it is checked against the permissions of the turn's user. A stream leaves the application call at its start and at
-every step, since a step runs in the context of the code that reads the stream.
+and it is checked against the permissions of the turn's user. A stream is checked at its start.
 
-A custom transport that resolves a handler from its scope itself, rather than through one of these, leaves the
-application call around that call with `ApplicationCall.Leave()`.
+A custom transport that resolves an operation from its scope itself, rather than through one of these, resolves its way
+in, `IOperation<TRequest, TResponse>`, or sends through `IOperationSender`.
 
 ### Handlers that are no operation
 

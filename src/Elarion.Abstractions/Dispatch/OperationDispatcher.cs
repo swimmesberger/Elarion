@@ -1,5 +1,4 @@
 using System.Collections.Frozen;
-using Elarion.Abstractions.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Abstractions.Dispatch;
@@ -17,10 +16,10 @@ namespace Elarion.Abstractions.Dispatch;
 /// <c>[Operation]</c>), then <see cref="Freeze"/>d and shared across transports.
 /// </para>
 /// <para>
-/// Every route it builds is a caller's entry (ADR-0245): a route invoked inside an application call leaves it for the
-/// call, so the handler's pipeline checks who may call, the operation permission and the permission ceiling included,
-/// and the code that invoked the route runs as the application again once the call returns. Outside an application
-/// call this costs a read.
+/// Every route <see cref="Map{TRequest,TResponse}"/> builds is a caller's entry (ADR-0245): it calls the operation
+/// through its way in, <see cref="IOperation{TRequest,TResponse}"/> (ADR-0246), which checks who may call, the
+/// operation permission and the permission ceiling included, wherever the dispatch is made, also from code of the
+/// application.
 /// </para>
 /// </remarks>
 public sealed class OperationDispatcher {
@@ -30,7 +29,10 @@ public sealed class OperationDispatcher {
     private FrozenDictionary<string, OperationRoute> Routes =>
         _frozen ?? throw new InvalidOperationException("Call Freeze() after registering all handlers.");
 
-    /// <summary>Registers a handler under <paramref name="name"/>. Call before <see cref="Freeze"/>.</summary>
+    /// <summary>
+    /// Registers the operation of <typeparamref name="TRequest"/> under <paramref name="name"/>: the route calls its way
+    /// in, <see cref="IOperation{TRequest,TResponse}"/>, resolved from the call scope. Call before <see cref="Freeze"/>.
+    /// </summary>
     /// <typeparam name="TRequest">The handler request type.</typeparam>
     /// <typeparam name="TResponse">The handler success value type.</typeparam>
     /// <param name="name">The operation name.</param>
@@ -67,11 +69,9 @@ public sealed class OperationDispatcher {
             typeof(TResponse),
             transports,
             async (request, serviceProvider, ct) => {
-                // A transport is always a caller's entry (ADR-0245): a dispatch started inside an application call
-                // checks who may call, and the dispatching code is the application again once it returns.
-                using var caller = ApplicationCall.Leave();
-                var handler = serviceProvider.GetRequiredService<IHandler<TRequest, Result<TResponse>>>();
-                var result = await handler.HandleAsync((TRequest)request, ct).ConfigureAwait(false);
+                // A transport is always a caller's entry (ADR-0245): it calls the way in, which checks who may call.
+                var operation = serviceProvider.GetRequiredService<IOperation<TRequest, Result<TResponse>>>();
+                var result = await operation.HandleAsync((TRequest)request, ct).ConfigureAwait(false);
                 if (result.IsSuccess) return Result<object>.Success(result.Value!);
 
                 contract?.Verify(result.Error, serviceProvider);
@@ -79,7 +79,7 @@ public sealed class OperationDispatcher {
             },
             idempotent,
             errors,
-            client) { MaxRequestBytes = maxRequestBytes };
+            client) { MaxRequestBytes = maxRequestBytes, ServiceType = typeof(IOperation<TRequest, Result<TResponse>>) };
 
         return this;
     }
@@ -89,6 +89,10 @@ public sealed class OperationDispatcher {
     /// or a test, without a DI-registered <see cref="IHandler{TRequest,TResponse}"/>. The delegate receives the
     /// call scope's <see cref="IServiceProvider"/> so it can still resolve dependencies if it wants.
     /// </summary>
+    /// <remarks>
+    /// The delegate is the route's way in: the dispatcher checks no caller for it. A delegate that sends an operation
+    /// for a caller resolves its <see cref="IOperation{TRequest,TResponse}"/>, or <see cref="IOperationSender"/>.
+    /// </remarks>
     public OperationDispatcher MapDelegate<TRequest, TResponse>(
         string name,
         Func<TRequest, IServiceProvider, CancellationToken, ValueTask<Result<TResponse>>> handler,
@@ -111,7 +115,6 @@ public sealed class OperationDispatcher {
             typeof(TResponse),
             transports,
             async (request, serviceProvider, ct) => {
-                using var caller = ApplicationCall.Leave();
                 var result = await handler((TRequest)request, serviceProvider, ct).ConfigureAwait(false);
                 if (result.IsSuccess) return Result<object>.Success(result.Value!);
 

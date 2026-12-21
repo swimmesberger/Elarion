@@ -117,30 +117,26 @@ var response = await dispatcher.DispatchAsync(
     "clients.create", command, scope.ServiceProvider, ct);
 ```
 
-Both paths resolve the decorated handler and therefore retain tracing, validation, authorization,
-feature gates, resilience, caching, idempotency, transactions, and auditing configured for that handler.
+Both paths resolve the operation's way in, `IOperation<TRequest, TResponse>`, and therefore retain tracing,
+validation, authorization, feature gates, resilience, caching, idempotency, transactions, and auditing configured for
+that handler.
 
-Both are a caller's entry wherever they are called from. Started inside an
+Both are a caller's entry wherever they are called from. The way in checks who may call (its permission and the
+permission ceiling) against the user of the scope on every call, also when the call is started inside an
 [application call](/docs/concepts/authorization#on-whose-behalf-the-application-acts) (a consumer, a job, an admitted
-operation), they leave it for the call they make, so the operation checks who may call (its permission and the
-permission ceiling) against the user of the scope, and the calling code is the application again once the call
-returns. The operation gates, the stream invoker and the connection invoker do the same. An adapter that resolves
-`IHandler<TRequest, TResponse>` from its scope itself, rather than through one of these, leaves the application call
-around that call:
+operation). The operation gates, the stream invoker and the connection invoker do the same. An adapter that resolves
+the operation from its scope itself, rather than through one of these, resolves its way in, or sends through
+`IOperationSender`:
 
 ```csharp
-using Elarion.Abstractions.Pipeline;
-
-using var caller = ApplicationCall.Leave();
-var handler = scope.ServiceProvider.GetRequiredService<IHandler<CreateClientCommand, Result<ClientDto>>>();
-var result = await handler.HandleAsync(command, ct);
+var operation = scope.ServiceProvider.GetRequiredService<IOperation<CreateClientCommand, Result<ClientDto>>>();
+var result = await operation.HandleAsync(command, ct);
 ```
 
-`ApplicationCall` is a contract of `Elarion.Abstractions` (namespace `Elarion.Abstractions.Pipeline`), so an adapter
-that references the contracts only leaves the call as the framework's own transports do. Outside an application call
-`Leave()` writes nothing. A handler without `[Operation]` is no way in: an adapter that
-resolves one by its type gets `forbidden` (or an exception, for a response that is not a `Result`). To send a handler as
-the application, send it through `IHandlerSender` inside an application call, not through a transport's invoker: see
+`IOperation` is a contract of `Elarion.Abstractions`, so an adapter that references the contracts only calls the way in
+as the framework's own transports do. A handler without `[Operation]` has no way in: an adapter that resolves one gets
+an exception from the container. To send a handler as the application, send it through `IHandlerSender` inside an
+application call, not through a transport's invoker: see
 [Authorization](/docs/concepts/authorization#on-whose-behalf-the-application-acts).
 
 ## Invoke a server-streaming handler

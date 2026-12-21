@@ -165,17 +165,16 @@ public sealed class SessionHandlerTests {
         result.Value!.Sections.Should().BeNull();
     }
 
-    // Spec 0086, FR-042: a contributor is the application's code, run after the session endpoint admitted its caller
-    // (the endpoint leaves any application call, as a transport does): it runs inside an application call, so a handler
-    // that is no operation, which it sends, runs. The rest of the snapshot is not.
+    // Spec 0086, FR-042: a contributor is the application's code, run after the session endpoint admitted its caller:
+    // it runs inside an application call, so a handler that is no operation, which it sends, runs. The rest of the
+    // snapshot is not.
     [Fact]
     public async Task Spec0086_FR042_AContributor_RunsAsTheApplication() {
         var contributor = new ApplicationCallContributor();
         var handler = new SessionHandler(
             new FakeCurrentUser(), ClientCapabilityManifest.Empty, null, null, null, [contributor]);
 
-        using (Elarion.Abstractions.Pipeline.ApplicationCall.Leave())
-            await handler.HandleAsync(new SessionRequest(), TestContext.Current.CancellationToken);
+        await handler.HandleAsync(new SessionRequest(), TestContext.Current.CancellationToken);
 
         contributor.SawApplicationCall.Should().BeTrue();
         Elarion.Abstractions.Pipeline.ApplicationCall.IsActive.Should().BeFalse();

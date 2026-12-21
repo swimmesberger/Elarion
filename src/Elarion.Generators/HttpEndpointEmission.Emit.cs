@@ -261,12 +261,11 @@ internal static partial class HttpEndpointEmission {
         // exception gets the configured UnexpectedErrorOptions answer like the operation wire and MCP.
         sb.AppendLine($"{indent}global::Microsoft.AspNetCore.Http.IResult __result;");
         sb.AppendLine($"{indent}try {{");
-        // A route is a caller's entry wherever it is called from (ADR-0245): it resolves the handler itself, so it leaves
-        // an application call it was started in, as the framework's invokers do.
-        sb.AppendLine($"{indent}    using var __caller = global::Elarion.Abstractions.Pipeline.ApplicationCall.Leave();");
+        // A route is a caller's entry wherever it is called from (ADR-0245): it resolves the operation's way in, which
+        // checks who may call (ADR-0246).
         sb.AppendLine(
             $"{indent}    var __handler = global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions");
-        sb.AppendLine($"{indent}        .GetRequiredService<{HandlerIfaceFqn(entry)}>(__context.RequestServices);");
+        sb.AppendLine($"{indent}        .GetRequiredService<{WayInFqn(entry)}>(__context.RequestServices);");
         sb.AppendLine($"{indent}    __result = global::Elarion.AspNetCore.ElarionHttpResults.{resultCall}(");
         sb.AppendLine($"{indent}        await __handler.HandleAsync(__request, __context.RequestAborted));");
         sb.AppendLine($"{indent}}}");
@@ -462,8 +461,8 @@ internal static partial class HttpEndpointEmission {
         return $"{local}!";
     }
 
-    private static string HandlerIfaceFqn(Model entry) {
-        return $"global::Elarion.Abstractions.IHandler<{entry.RequestTypeFqn}, "
+    private static string WayInFqn(Model entry) {
+        return $"global::Elarion.Abstractions.IOperation<{entry.RequestTypeFqn}, "
                + $"global::Elarion.Abstractions.Result<{entry.ResponseTypeFqn}>>";
     }
 

@@ -63,19 +63,26 @@ public sealed class AgentToolCallerTests {
     }
 
     // The agents' host with one Notes operation that relies on its operation permission, wired as the generator wires
-    // it: the authorization decorator with the permission in front of the handler.
+    // it: the authorization decorator with the permission in front of the handler, and the way in, whose decorator checks
+    // who may call.
     private static AgentTestHost Host() {
         return AgentTestHost.Create(services: services => {
             services.AddElarionAuthorization();
             services.AddSingleton(new OperationDispatcher()
                 .Map<ReadSecret, Secret>(Permission, client: new OperationClientMetadata { Module = "Notes" })
                 .Freeze());
-            services.AddScoped<IHandler<ReadSecret, Result<Secret>>>(static sp =>
-                new AuthorizationDecorator<ReadSecret, Result<Secret>>(
-                    new ReadSecretHandler(sp.GetRequiredService<ICurrentUser>()),
-                    new HandlerMetadata(typeof(ReadSecretHandler), typeof(ReadSecret), typeof(Result<Secret>)),
-                    sp.GetRequiredService<IAuthorizer>(),
-                    Permission));
+            services.AddScoped<IHandler<ReadSecret, Result<Secret>>>(static sp => Pipeline(sp, wayIn: false));
+            services.AddScoped<IOperation<ReadSecret, Result<Secret>>>(static sp =>
+                new Operation<ReadSecret, Result<Secret>>(Pipeline(sp, wayIn: true)));
         });
+    }
+
+    private static IHandler<ReadSecret, Result<Secret>> Pipeline(IServiceProvider sp, bool wayIn) {
+        return new AuthorizationDecorator<ReadSecret, Result<Secret>>(
+            new ReadSecretHandler(sp.GetRequiredService<ICurrentUser>()),
+            new HandlerMetadata(typeof(ReadSecretHandler), typeof(ReadSecret), typeof(Result<Secret>)),
+            sp.GetRequiredService<IAuthorizer>(),
+            Permission,
+            checksCaller: wayIn);
     }
 }

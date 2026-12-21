@@ -5,6 +5,7 @@ using Elarion.CardDav;
 using Elarion.Tests.WebDav;
 using Elarion.WebDav;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Xunit;
 
@@ -140,8 +141,12 @@ public sealed class CardDavSourceTests {
     // is what the generated registration of a handler adds.
     [Fact]
     public async Task Spec0086_FR043_ASourceWhoseHandlerIsNoOperation_FailsTheStartNamingTheHandlerAndTheWayIn() {
-        await using var harness = CardDavTestHarness.Create(services => services.AddKeyedSingleton<HandlerMetadata>(typeof(CustomerAddressBooks),
-            new HandlerMetadata(typeof(ListCustomerAddressBooks), typeof(CustomerAddressBooks), typeof(Result<CardDavSourceListing>))));
+        // What the generator registers for a handler that is no operation: the handler and its metadata, no way in.
+        await using var harness = CardDavTestHarness.Create(services => {
+            services.RemoveAll<IOperation<CustomerAddressBooks, Result<CardDavSourceListing>>>();
+            services.AddKeyedSingleton<HandlerMetadata>(typeof(CustomerAddressBooks),
+                new HandlerMetadata(typeof(ListCustomerAddressBooks), typeof(CustomerAddressBooks), typeof(Result<CardDavSourceListing>)));
+        });
 
         var validate = () => _ = harness.Services.GetRequiredService<IOptions<CardDavOptions>>().Value;
 

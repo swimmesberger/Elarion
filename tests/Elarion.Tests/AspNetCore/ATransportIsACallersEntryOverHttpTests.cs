@@ -213,14 +213,14 @@ public sealed class ATransportIsACallersEntryOverHttpTests {
     }
 
     [Fact]
-    public async Task Spec0086_FR014_AStreamHandlerThatIsNoOperation_MappedByTheHost_IsRefused() {
+    public async Task Spec0088_FR010_AStreamHandlerThatIsNoOperation_MappedByTheHost_HasNoWayIn() {
         await using var host = await StartAsync();
 
-        var refused = await host.SendAsync("GET", "/api/tail-pages", "ed", MayCallAll);
+        var send = async () => await host.SendAsync("GET", "/api/tail-pages", "ed", MayCallAll);
 
-        refused.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        OperationEntryHost.ShouldHaveRefused("TailPages", AppError.Forbidden(await refused.Content.ReadAsStringAsync(Ct)),
-            host.Ran("TailPages") > 0, host.Logs);
+        (await send.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
+            .Contain("Elarion.Abstractions.IStreamOperation`2", "the host mapped a handler that has no way in");
+        host.Ran("TailPages").Should().Be(0, "TailPages is no operation");
     }
 
     private static async Task<TestApplication> StartAsync() {

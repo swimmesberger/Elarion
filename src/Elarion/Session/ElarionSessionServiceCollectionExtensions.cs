@@ -4,6 +4,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Serialization;
+using Elarion.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -37,6 +38,11 @@ public static class ElarionSessionServiceCollectionExtensions {
 
         services.TryAddSingleton(manifest);
         services.TryAddScoped<IHandler<SessionRequest, Result<SessionResponse>>, SessionHandler>();
+        // The way in the session's routes resolve (ADR-0246). The handler asks no permission, it answers the caller's
+        // own snapshot, so the way in is the handler itself.
+        services.TryAddScoped<IOperation<SessionRequest, Result<SessionResponse>>>(static sp =>
+            new Operation<SessionRequest, Result<SessionResponse>>(
+                sp.GetRequiredService<IHandler<SessionRequest, Result<SessionResponse>>>()));
 
         // The session's wire types are framework-owned, so this capability contributes its own source-generated JSON
         // context — the host never wires serialization for a framework feature (ADR-0023). Registered via

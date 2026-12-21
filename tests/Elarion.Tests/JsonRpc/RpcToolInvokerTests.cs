@@ -7,6 +7,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.JsonRpc;
 using Elarion.JsonRpc.Mcp;
+using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -67,8 +68,11 @@ public sealed class RpcToolInvokerTests {
             .Freeze();
         var services = new ServiceCollection()
             .AddScoped<IHandler<EchoCommand, Result<EchoResponse>>, EchoHandler>()
+            .AddWayIn<EchoCommand, Result<EchoResponse>>()
             .AddScoped<IHandler<ThrowCommand, Result<EchoResponse>>, ThrowHandler>()
+            .AddWayIn<ThrowCommand, Result<EchoResponse>>()
             .AddScoped<IHandler<ListQuery, Result<ListResponse>>, ListHandler>()
+            .AddWayIn<ListQuery, Result<ListResponse>>()
             .BuildServiceProvider();
         return (dispatcher.Registry, services);
     }
@@ -155,6 +159,7 @@ public sealed class RpcToolInvokerTests {
         var provider = new CapturingLoggerProvider();
         var services = new ServiceCollection()
             .AddScoped<IHandler<ThrowCommand, Result<EchoResponse>>, ThrowHandler>()
+            .AddWayIn<ThrowCommand, Result<EchoResponse>>()
             .AddLogging(logging => logging.AddProvider(provider))
             .BuildServiceProvider();
 

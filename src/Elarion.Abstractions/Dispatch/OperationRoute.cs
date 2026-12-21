@@ -2,8 +2,8 @@ namespace Elarion.Abstractions.Dispatch;
 
 /// <summary>
 /// A single named route in the transport-neutral handler dispatcher: a name bound to a handler, with the
-/// request/response types a transport needs to (de)serialize, and a delegate that resolves the decorated
-/// <see cref="IHandler{TRequest,TResponse}"/> and invokes it.
+/// request/response types a transport needs to (de)serialize, and a delegate that resolves the operation's way in,
+/// <see cref="IOperation{TRequest,TResponse}"/>, and invokes it.
 /// </summary>
 /// <remarks>
 /// The route carries no serialization or wire concern. A transport deserializes its wire payload into
@@ -35,6 +35,15 @@ public sealed record OperationRoute(
     /// when it declares none. A transport that reads a request body enforces it before it deserializes the request.
     /// </summary>
     public long? MaxRequestBytes { get; init; }
+
+    /// <summary>
+    /// The service the route resolves from the call scope: the operation's way in,
+    /// <see cref="IOperation{TRequest,TResponse}"/> of <see cref="RequestType"/> and a <see cref="Result{T}"/> of
+    /// <see cref="ResponseType"/>, for a route <see cref="OperationDispatcher.Map{TRequest,TResponse}"/> built
+    /// (ADR-0246); <see langword="null"/> for a route that calls a delegate. Closed where the generic arguments are
+    /// known, so a check at start can ask the container whether it is registered without closing a type at run time.
+    /// </summary>
+    public Type? ServiceType { get; init; }
 
     /// <summary>
     /// Evaluates the handler's request-independent admission check (see <see cref="IOperationGate"/>). A transport

@@ -170,7 +170,7 @@ public sealed class TwoRegistrationsTests {
         sent.Value.Should().Be("guarded ran");
     }
 
-    private static ServiceProvider Start(out WayInStages stages, out RecordingAuditTrail audit) {
+    internal static ServiceProvider Start(out WayInStages stages, out RecordingAuditTrail audit) {
         return Services(out stages, out audit).BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     }
 
@@ -194,19 +194,19 @@ public sealed class TwoRegistrationsTests {
         return services.Single(descriptor => descriptor.ServiceType == serviceType && !descriptor.IsKeyedService).Lifetime;
     }
 
-    private static DispatchScopeContext Caller(ClaimsPrincipal user) {
+    internal static DispatchScopeContext Caller(ClaimsPrincipal user) {
         var context = new DispatchScopeContext();
         context.Set(user);
         return context;
     }
 
-    private static ClaimsPrincipal User(string id, params string[] permissions) {
+    internal static ClaimsPrincipal User(string id, params string[] permissions) {
         var claims = new List<Claim> { new("sub", id) };
         claims.AddRange(permissions.Select(static permission => new Claim("permission", permission)));
         return new ClaimsPrincipal(new ClaimsIdentity(claims, "test"));
     }
 
-    private sealed class RecordingAuditTrail : IAuditTrail {
+    internal sealed class RecordingAuditTrail : IAuditTrail {
         private readonly ConcurrentQueue<AuditRecord> _records = new();
 
         public IReadOnlyList<AuditRecord> Records => [.. _records];

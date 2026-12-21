@@ -3,6 +3,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Pipeline;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -112,6 +113,7 @@ public sealed class StreamOperationInvokerTests {
         using var provider = new ServiceCollection()
             .AddScoped<Probe>(_ => probe = new Probe())
             .AddScoped<IStreamHandler<Request, int>, Handler>()
+            .AddStreamWayIn<Request, int>()
             .BuildServiceProvider();
 
         var start = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
@@ -146,6 +148,7 @@ public sealed class StreamOperationInvokerTests {
     public async Task InvokeAsync_SelfTypedStreamMarkerInfersBothTypeArguments() {
         using var provider = new ServiceCollection()
             .AddScoped<IStreamHandler<InferredRequest, int>, InferredHandler>()
+            .AddStreamWayIn<InferredRequest, int>()
             .BuildServiceProvider();
 
         var start = await StreamOperationInvoker.InvokeAsync(
@@ -164,6 +167,7 @@ public sealed class StreamOperationInvokerTests {
         using var provider = new ServiceCollection()
             .AddScoped<Probe>(_ => probe = new Probe())
             .AddScoped<IStreamHandler<Request, int>, Handler>()
+            .AddStreamWayIn<Request, int>()
             .BuildServiceProvider();
 
         var start = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
@@ -180,6 +184,7 @@ public sealed class StreamOperationInvokerTests {
         using var provider = new ServiceCollection()
             .AddScoped<Probe>(_ => probe = new Probe())
             .AddScoped<IStreamHandler<Request, int>, Handler>()
+            .AddStreamWayIn<Request, int>()
             .BuildServiceProvider();
 
         var start = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
@@ -198,6 +203,7 @@ public sealed class StreamOperationInvokerTests {
         using var provider = new ServiceCollection()
             .AddScoped<Probe>(_ => probe = new Probe())
             .AddScoped<IStreamHandler<Request, int>, FaultingHandler>()
+            .AddStreamWayIn<Request, int>()
             .BuildServiceProvider();
 
         var start = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
@@ -219,6 +225,7 @@ public sealed class StreamOperationInvokerTests {
         using var provider = new ServiceCollection()
             .AddScoped<Probe>(_ => probe = new Probe())
             .AddScoped<IStreamHandler<Request, int>>(sp => new CleanupHandler(sp.GetRequiredService<Probe>(), fault))
+            .AddStreamWayIn<Request, int>()
             .BuildServiceProvider();
 
         var start = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
@@ -242,6 +249,7 @@ public sealed class StreamOperationInvokerTests {
         using var provider = new ServiceCollection()
             .AddScoped<Probe>(_ => probe = new Probe())
             .AddScoped<IStreamHandler<Request, int>, WaitingHandler>()
+            .AddStreamWayIn<Request, int>()
             .BuildServiceProvider();
         using var cancelled = new CancellationTokenSource();
         var start = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
@@ -264,6 +272,7 @@ public sealed class StreamOperationInvokerTests {
             .AddSingleton(gate)
             .AddScoped<Probe>(_ => probe = new Probe())
             .AddScoped<IStreamHandler<Request, int>, BlockingHandler>()
+            .AddStreamWayIn<Request, int>()
             .BuildServiceProvider();
         var start = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
             ct: TestContext.Current.CancellationToken);
@@ -287,6 +296,7 @@ public sealed class StreamOperationInvokerTests {
         using var provider = new ServiceCollection()
             .AddScoped<Probe>()
             .AddScoped<IStreamHandler<Request, int>, Handler>()
+            .AddStreamWayIn<Request, int>()
             .BuildServiceProvider();
         var start = await StreamOperationInvoker.InvokeAsync<Request, int>(provider, new Request(),
             ct: TestContext.Current.CancellationToken);
@@ -359,6 +369,7 @@ public sealed class StreamOperationInvokerTests {
                 sp.GetRequiredService<TrackingHandler>(), "invoker-observed",
                 new StreamHandlerMetadata(typeof(TrackingHandler), typeof(Request), typeof(int)), [],
                 null))
+            .AddStreamWayIn<Request, int>()
             .BuildServiceProvider();
     }
 

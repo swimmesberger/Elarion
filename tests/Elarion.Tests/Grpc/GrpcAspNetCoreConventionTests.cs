@@ -4,6 +4,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Grpc;
 using Elarion.Grpc.AspNetCore;
+using Elarion.Tests.Infrastructure;
 using Grpc.Core;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,7 +22,8 @@ public sealed class GrpcAspNetCoreConventionTests {
         var services = new ServiceCollection()
             .AddSingleton(capture)
             .AddSingleton<IDispatchScopeInitializer, CaptureInitializer>()
-            .AddScoped<IHandler<ApplicationRequest, Result<ApplicationResponse>>, MappingHandler>();
+            .AddScoped<IHandler<ApplicationRequest, Result<ApplicationResponse>>, MappingHandler>()
+            .AddWayIn<ApplicationRequest, Result<ApplicationResponse>>();
         var grpc = services.AddGrpc();
 
         grpc.AddElarion().Should().BeSameAs(grpc);
@@ -46,7 +48,8 @@ public sealed class GrpcAspNetCoreConventionTests {
     [Fact]
     public async Task InvokeElarionAsync_TranslatesFailedResult() {
         var services = new ServiceCollection()
-            .AddScoped<IHandler<ApplicationRequest, Result<ApplicationResponse>>, FailingHandler>();
+            .AddScoped<IHandler<ApplicationRequest, Result<ApplicationResponse>>, FailingHandler>()
+            .AddWayIn<ApplicationRequest, Result<ApplicationResponse>>();
         services.AddGrpc().AddElarion();
         using var provider = services.BuildServiceProvider();
         var httpContext = new DefaultHttpContext { RequestServices = provider };
@@ -70,7 +73,8 @@ public sealed class GrpcAspNetCoreConventionTests {
         var services = new ServiceCollection()
             .AddSingleton(capture)
             .AddSingleton<IDispatchScopeInitializer, CaptureInitializer>()
-            .AddScoped<IStreamHandler<ApplicationRequest, ApplicationResponse>, StreamingHandler>();
+            .AddScoped<IStreamHandler<ApplicationRequest, ApplicationResponse>, StreamingHandler>()
+            .AddStreamWayIn<ApplicationRequest, ApplicationResponse>();
         services.AddGrpc().AddElarion();
         using var provider = services.BuildServiceProvider();
         var httpContext = new DefaultHttpContext {

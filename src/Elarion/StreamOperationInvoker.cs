@@ -1,6 +1,5 @@
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
-using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Results;
 using Elarion.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
@@ -10,7 +9,8 @@ namespace Elarion;
 /// <summary>Creates a dispatch scope for a request-driven stream and keeps it alive for enumeration.</summary>
 public static class StreamOperationInvoker {
     /// <summary>
-    /// Starts a decorated stream handler in a fresh seeded scope. A rejected startup disposes the scope before
+    /// Starts a stream operation through its way in, <see cref="IStreamOperation{TRequest,TItem}"/> (ADR-0246), which
+    /// checks who may call, in a fresh seeded scope. A rejected startup disposes the scope before
     /// returning; an accepted invocation owns it until enumeration ends or <see cref="StreamOperationInvocation{TItem}.DisposeAsync"/> is called.
     /// </summary>
     public static async ValueTask<Result<StreamOperationInvocation<TItem>>> InvokeAsync<TRequest, TItem>(
@@ -21,13 +21,11 @@ public static class StreamOperationInvoker {
         where TRequest : notnull {
         ArgumentNullException.ThrowIfNull(rootProvider);
 
-        // A transport is always a caller's entry (ADR-0245); each step of the stream leaves the application call too,
-        // in the enumerator, because a step runs in the execution context of the code that enumerates.
-        using var caller = ApplicationCall.Leave();
+        // A transport is always a caller's entry (ADR-0245): it calls the way in, which checks who may call.
         var scope = new DispatchScopeLease(rootProvider.CreateDispatchScope(context));
         try {
-            var handler = scope.ServiceProvider.GetRequiredService<IStreamHandler<TRequest, TItem>>();
-            var start = await handler.HandleAsync(request, ct).ConfigureAwait(false);
+            var operation = scope.ServiceProvider.GetRequiredService<IStreamOperation<TRequest, TItem>>();
+            var start = await operation.HandleAsync(request, ct).ConfigureAwait(false);
             if (!start.IsSuccess) {
                 await scope.DisposeAsync().ConfigureAwait(false);
                 return start.Error!;
@@ -149,10 +147,6 @@ public sealed class StreamOperationInvocation<TItem> : IAsyncEnumerable<TItem>, 
         public TItem Current => inner.Current;
 
         public async ValueTask<bool> MoveNextAsync() {
-            // A step of an async iterator runs in the execution context of the code that enumerates, not in the one
-            // the stream was started in, so every step leaves the application call of its own: a stream enumerated
-            // inside one still serves its caller, and the enumerating code is the application again between steps.
-            using var caller = ApplicationCall.Leave();
             try {
                 var moved = await inner.MoveNextAsync().ConfigureAwait(false);
                 if (!moved)
@@ -177,7 +171,6 @@ public sealed class StreamOperationInvocation<TItem> : IAsyncEnumerable<TItem>, 
                 return;
 
             // The iterator's finally blocks run here, as a step of the stream.
-            using var caller = ApplicationCall.Leave();
             try {
                 await inner.DisposeAsync().ConfigureAwait(false);
             }

@@ -5,6 +5,7 @@ using Elarion.CalDav;
 using Elarion.Tests.WebDav;
 using Elarion.WebDav;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Xunit;
 
@@ -158,13 +159,30 @@ public sealed class CalDavSourceTests {
     // is what the generated registration of a handler adds.
     [Fact]
     public async Task Spec0086_FR043_ASourceWhoseHandlerIsNoOperation_FailsTheStartNamingTheHandlerAndTheWayIn() {
-        await using var harness = CalDavTestHarness.Create(services => services.AddKeyedSingleton<HandlerMetadata>(typeof(MyShiftCalendars),
-            new HandlerMetadata(typeof(ListMyShiftCalendars), typeof(MyShiftCalendars), typeof(Result<CalDavSourceListing>))));
+        // What the generator registers for a handler that is no operation: the handler and its metadata, no way in.
+        await using var harness = CalDavTestHarness.Create(services => {
+            services.RemoveAll<IOperation<MyShiftCalendars, Result<CalDavSourceListing>>>();
+            services.AddKeyedSingleton<HandlerMetadata>(typeof(MyShiftCalendars),
+                new HandlerMetadata(typeof(ListMyShiftCalendars), typeof(MyShiftCalendars), typeof(Result<CalDavSourceListing>)));
+        });
 
         var validate = () => _ = harness.Services.GetRequiredService<IOptions<CalDavOptions>>().Value;
 
         validate.Should().Throw<OptionsValidationException>().Which.Failures.Should().ContainSingle()
             .Which.Should().Contain("ListMyShiftCalendars").And.Contain("calendar source 'shifts'")
+            .And.Contain("[Operation(Transports = OperationTransports.None)]");
+    }
+
+    // Spec 0088: a handler registered by hand has no way in either.
+    [Fact]
+    public async Task Spec0086_FR043_ASourceWhoseHandlerIsRegisteredByHand_FailsTheStartNamingTheRequestAndTheWayIn() {
+        await using var harness = CalDavTestHarness.Create(services =>
+            services.RemoveAll<IOperation<MyShiftCalendars, Result<CalDavSourceListing>>>());
+
+        var validate = () => _ = harness.Services.GetRequiredService<IOptions<CalDavOptions>>().Value;
+
+        validate.Should().Throw<OptionsValidationException>().Which.Failures.Should().ContainSingle()
+            .Which.Should().Contain("The handler of MyShiftCalendars").And.Contain("calendar source 'shifts'")
             .And.Contain("[Operation(Transports = OperationTransports.None)]");
     }
 

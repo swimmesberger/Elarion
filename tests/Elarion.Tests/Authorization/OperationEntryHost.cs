@@ -137,6 +137,18 @@ internal sealed class OperationEntryHost : IAsyncDisposable {
     }
 
     /// <summary>
+    /// Asserts that a transport found no way in to a handler that is no operation (spec 0088, FR-002, FR-010): the
+    /// transport resolves the way in, which only an operation has, so it threw naming the way in it looked for, and the
+    /// handler did not run.
+    /// </summary>
+    public void ShouldHaveFoundNoWayIn(string handler, Exception thrown) {
+        thrown.Should().BeOfType<InvalidOperationException>();
+        thrown.Message.Should().MatchRegex(@"Elarion\.Abstractions\.I(Stream)?Operation`2",
+            "the transport resolves the way in, which a handler that is no operation has not");
+        Runs.Ran.Should().NotContain(handler, $"{handler} is no operation");
+    }
+
+    /// <summary>
     /// What a caller gets today from a handler that is no operation, and what the warning says: the error
     /// <c>forbidden</c>, and the way in, <c>[Operation]</c>, named in the warning.
     /// </summary>

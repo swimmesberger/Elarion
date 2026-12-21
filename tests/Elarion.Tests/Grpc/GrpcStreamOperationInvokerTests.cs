@@ -4,6 +4,7 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Grpc;
+using Elarion.Tests.Infrastructure;
 using Grpc.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -28,6 +29,7 @@ public sealed class GrpcStreamOperationInvokerTests {
             .AddScoped<InnerHandler>()
             .AddScoped<IStreamHandler<ApplicationRequest, ApplicationItem>>(sp =>
                 new RecordingDecorator(sp.GetRequiredService<InnerHandler>(), sp.GetRequiredService<CallLog>()))
+            .AddStreamWayIn<ApplicationRequest, ApplicationItem>()
             .AddElarionGrpcTransport(_ => principal)
             .BuildServiceProvider();
         var invoker = provider.GetRequiredService<GrpcStreamOperationInvoker>();
@@ -53,6 +55,7 @@ public sealed class GrpcStreamOperationInvokerTests {
         using var provider = new ServiceCollection()
             .AddSingleton<IAppErrorTranslator<RpcException>>(translator)
             .AddScoped<IStreamHandler<ApplicationRequest, ApplicationItem>, RejectingHandler>()
+            .AddStreamWayIn<ApplicationRequest, ApplicationItem>()
             .AddElarionGrpcTransport(_ => new ClaimsPrincipal())
             .BuildServiceProvider();
         var invoker = provider.GetRequiredService<GrpcStreamOperationInvoker>();
@@ -70,6 +73,7 @@ public sealed class GrpcStreamOperationInvokerTests {
     public async Task InvokeServerStreamingAsync_MapsItemsAndWritesResponses() {
         using var provider = new ServiceCollection()
             .AddScoped<IStreamHandler<ApplicationRequest, ApplicationItem>, MappingHandler>()
+            .AddStreamWayIn<ApplicationRequest, ApplicationItem>()
             .AddElarionGrpcTransport(_ => new ClaimsPrincipal())
             .BuildServiceProvider();
         var invoker = provider.GetRequiredService<GrpcStreamOperationInvoker>();
@@ -93,6 +97,7 @@ public sealed class GrpcStreamOperationInvokerTests {
         using var provider = new ServiceCollection()
             .AddSingleton<IAppErrorTranslator<RpcException>>(translator)
             .AddScoped<IStreamHandler<ApplicationRequest, ApplicationItem>, FaultingHandler>()
+            .AddStreamWayIn<ApplicationRequest, ApplicationItem>()
             .AddElarionGrpcTransport(_ => new ClaimsPrincipal())
             .BuildServiceProvider();
         var invoker = provider.GetRequiredService<GrpcStreamOperationInvoker>();
@@ -117,6 +122,7 @@ public sealed class GrpcStreamOperationInvokerTests {
         using var provider = new ServiceCollection()
             .AddScoped<StreamScope>(_ => streamScope = new StreamScope())
             .AddScoped<IStreamHandler<ApplicationRequest, ApplicationItem>, WaitingHandler>()
+            .AddStreamWayIn<ApplicationRequest, ApplicationItem>()
             .AddElarionGrpcTransport(_ => new ClaimsPrincipal())
             .BuildServiceProvider();
         var invoker = provider.GetRequiredService<GrpcStreamOperationInvoker>();

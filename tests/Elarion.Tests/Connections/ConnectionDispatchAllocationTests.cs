@@ -4,6 +4,7 @@ using Elarion.Abstractions;
 using Elarion.Connections.Simulation;
 using Elarion.Idempotency;
 using Elarion.Identity;
+using Elarion.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -33,6 +34,9 @@ public sealed class ConnectionDispatchAllocationTests {
         using var provider = new ServiceCollection()
             .AddSingleton<EchoHandler>()
             .AddSingleton<IHandler<Echo, Result<int>>>(static sp => sp.GetRequiredService<EchoHandler>())
+            // The way in the connection resolves: a singleton too, as the generator registers it beside its handler.
+            .AddSingleton<IOperation<Echo, Result<int>>>(static sp =>
+                new Operation<Echo, Result<int>>(sp.GetRequiredService<EchoHandler>()))
             .AddElarionClaimsCurrentUser()
             .AddElarionIdempotency()
             .BuildServiceProvider();
