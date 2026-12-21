@@ -83,6 +83,9 @@ possibilities are explored first.
      application's own code may touch, and missing, the code runs under the application's role, which holds no
      module's private tables (ADR-0172). What inherits it is decided: the work a module's hosted service starts runs
      as that module (ADR-0181), and each step of a sequence enters it again.
+     [ADR-0248](0248-a-module-role-belongs-to-a-connection-not-to-the-code-that-runs.md) proposes to delete the value
+     with the role switch that reads it. If both records are accepted, two values stay, and both detect a flow that
+     waits for itself.
    - **The pump's own delivery** answers whether a publish comes from the flow that reads the pump's channel. That
      flow must not wait for room in the channel, because it is the only reader. A marker in the delivery's scope was
      tried: a consumer that publishes from a scope of its own would wait, and its event would be dropped when the wait
@@ -136,7 +139,9 @@ possibilities are explored first.
   by hand, an open generic and a factory would get the application's session and have to name their module, where
   today they run as the module that calls them. It is the move of ADR-0246, who code is follows from what it
   resolves. It is decided by building it for one sample that enforces module boundaries, counting what the
-  application had to change and measuring the request path, not by this record.
+  application had to change and measuring the request path, not by this record. ADR-0248 proposes a third answer,
+  which needs neither the value nor the bound session: no statement switches roles, and a host that is to be refused
+  by the database runs as one module.
 - **A marker in the delivery's scope for the pump**, and **a flag on the registration for the connection registry**:
   point 5 says where each gives the wrong answer.
 - **Keep the durable object chain on the flow** for the call that comes back through a scope of its own. The lock

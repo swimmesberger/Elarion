@@ -1273,6 +1273,13 @@ application's role, `{prefix}$app`, owns the application's stream and the framew
 in no module; `db migrate` creates and grants them all (ADR-0172).
 _Avoid_: module user, module login, schema owner (the login owns the schema)
 
+**Host that runs as a module** (proposed):
+A PostgreSQL host with module roles whose connections all carry one module's role from the moment they open
+(`UseModuleRoles(roles => roles.RunAs = "Name")`): a module's own test host, the reference host of a packaged module,
+or a process that serves one module. The database refuses it whatever lies outside that module's schema, the read
+surfaces it may read and the application's schema, and no statement switches roles (ADR-0248).
+_Avoid_: module sandbox, single-module mode, enforcing host
+
 **Module boundary**:
 The line between one module's data and another's that a module may cross only through a read surface or a module
 contract: checked at build time in the SQL text the build can read (ADR-0171) and, on PostgreSQL with
