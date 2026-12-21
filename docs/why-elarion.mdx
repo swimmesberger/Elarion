@@ -56,8 +56,9 @@ expressed the same way and enforced the same way: a generated decorator in the
 **Why:** a gate that lives in the pipeline runs **identically on the operation wire, MCP, and HTTP**, because
 all three call the same handler. There is no per-transport policy to keep in sync, and the gate is
 visible right next to the use case it guards. Only an `[Operation]` is a way in, and who may call is checked where a
-caller enters it; what the application then sends in process, or runs as a job or an event delivery, is an
-[application call](/docs/concepts/authorization#on-whose-behalf-the-application-acts) and is not asked again. A denied authorization fails closed with
+caller enters it, through the operation's way in; what the application then sends in process, or runs as a job or an
+event delivery, is [the application's](/docs/concepts/authorization#on-whose-behalf-the-application-acts) and is not
+asked again. A denied authorization fails closed with
 `AppError.Unauthorized`/`Forbidden` (401/403); a **closed feature gate short-circuits to
 `AppError.NotFound` (404)** — a gated-off operation is indistinguishable from one that doesn't exist, so
 the feature name is never leaked (MS-MVC-style hide-the-roadmap). Module flags decide *whether a feature

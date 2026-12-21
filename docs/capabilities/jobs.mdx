@@ -88,7 +88,7 @@ The name is a stored contract, because the store keeps it with every job. To ren
 | `WhenWaiting` | `Add` | What an enqueue does when a job of the same name and key already waits. See [One waiting job](#one-waiting-job). |
 | `OnInterrupted` | `Retry` | What happens to a run that a dead process or a shutdown cut off. See [Crashes and shutdown](#crashes-and-shutdown). |
 
-A job runs as an application call without a user. A [resource rule](/docs/concepts/authorization#a-resource-rule-holds-on-every-call)
+A job's run is the application's code, in a scope without a user. A [resource rule](/docs/concepts/authorization#a-resource-rule-holds-on-every-call)
 (`[RequireResource]`) is checked on every call against the user of the scope, so it would refuse every run, and
 `[Idempotent]` has no caller whose key it could read; both are a build error (`ELJOB005`). Check the record in the
 operation that enqueues the job. The [diagnostics reference](/docs/reference/diagnostics#eljob--durable-jobs) lists
@@ -104,8 +104,7 @@ public sealed class SendReminder(IMailer mailer) : IHandler<SendReminder.Command
 ```
 
 What the operation says about its callers applies to them: a caller without the role is refused, as at any operation.
-The worker sends the handler inside an application call, where who may call is not asked, so its run evaluates none of
-it: no operation permission, no declared requirement, no global rule. A `[RequireResource]` on it is still `ELJOB005`.
+The worker resolves the handler, not the way in, so who may call is not asked and its run evaluates none of it: no operation permission, no declared requirement, no global rule. A `[RequireResource]` on it is still `ELJOB005`.
 
 ## Enqueueing
 
@@ -614,7 +613,7 @@ public sealed record ExportCursor(int Page);
 ```
 
 ```csharp
-// No [Operation]: only the export sends it, inside its application call
+// No [Operation]: only the export sends it, through IHandlerSender
 public sealed class WriteExportPage(IJobContext job, ISqlSession sql) : IHandler<WriteExportPage.Command> {
     public sealed record Command(Guid ExportId, int Page);
 

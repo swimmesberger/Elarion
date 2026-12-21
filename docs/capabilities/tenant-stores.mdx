@@ -210,8 +210,12 @@ foreach (var failed in results.Where(r => !r.Succeeded))
     logger.LogError(failed.Error, "Counting failed for tenant {Tenant}.", failed.TenantId);
 ```
 
-The loop refuses to run in a scheduled job of a tenant, which already runs in every tenant, and the build warns when
-a `[Job]` class uses it (`ELTEN003`), because a loop that changes data repeats its work after a crash.
+`ITenantLoop` is a scoped service: a handler, a job and a scope a hosted service creates take it. A singleton takes
+`IServiceScopeFactory` instead, creates a scope and resolves the loop there. The loop reads from the scope it is
+resolved from whether that scope runs a schedule's job in a tenant's store, and refuses to run there, because such a
+job already runs in every tenant. A scope that code inside such a job creates for itself is not the job's run, and its
+loop is not refused. The build warns when a `[Job]` class uses the loop (`ELTEN003`), because a loop that changes data
+repeats its work after a crash.
 
 What an administrative view shows about every tenant, write into the catalog as it happens; a view that asks every
 store on every request does not scale past a handful.

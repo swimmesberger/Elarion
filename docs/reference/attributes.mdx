@@ -189,8 +189,11 @@ See [Decorator pipelines](/docs/concepts/decorator-pipelines).
 ### `[Operation]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class (single, not inherited)
-- **Triggers:** makes a handler an operation, the only way in: a handler without it has no permission and runs only
-  inside an application call ([handlers that are no operation](/docs/concepts/authorization#handlers-that-are-no-operation)).
+- **Triggers:** makes a handler an operation, the only way in: the generator registers its way in,
+  `IOperation<TRequest, TResponse>` (`IStreamOperation<TRequest, TItem>`), beside the handler, and a transport resolves
+  it. A handler without it has no permission and no way in: the application sends it through `IHandlerSender`
+  ([handlers that are no operation](/docs/concepts/authorization#handlers-that-are-no-operation)). On an event consumer
+  it is the error `ELAUTH022`.
   It marks a handler as a named operation on the transport-neutral request/reply bus (the handler implements `IHandler<TRequest, TResponse>`, or `IStreamHandler<TRequest, TItem>` for a stream operation the host maps). The operation name is declared once and shared by every transport that routes by name; `Transports` says which of them may carry it: the operation wire, MCP, connections, agents, any combination, or none. Each is a thin adapter over the one bus, so a handler is "define once, choose surfaces via the `Transports` flag". A route is a separate opt-in via `[HttpEndpoint]`, and gRPC, a connection adapter, a custom transport and an endpoint of the host reach an operation by its type, whatever its `Transports`.
 
 The operation name is **optional**: `[Operation]` alone is valid. When omitted, the name is inferred by convention as `{module}.{operation}`, where `operation` is the handler type name minus a `Handler`/`Command`/`Query`/`Request` suffix, camelCased (e.g. module `Clients` + `CreateClient` → `clients.createClient`). Supply an explicit name for stable public/wire contracts: on the operation wire the name is the URL (`POST /rpc/clients.create`). Two modules that declare one name are the build error [`ELMOD019`](/docs/reference/diagnostics#elmod--module-boundaries).
@@ -416,8 +419,8 @@ work or an integration event.
 
 - **Package:** `Elarion.Abstractions` (Jobs) · **Applies to:** class (single, not inherited)
 - **Triggers:** makes the command of this handler a durable job: `IJobs.EnqueueAsync` stores the command in the
-  caller's unit of work, and a worker of any node runs it later through the handler's whole pipeline, inside an
-  application call, where who may call is not asked. Without `[Operation]` the handler is no operation
+  caller's unit of work, and a worker of any node runs it later through the handler's whole pipeline, as the
+  application, so who may call is not asked. Without `[Operation]` the handler is no operation
   ([no way in](/docs/concepts/authorization#handlers-that-are-no-operation)), and a route, a requirement of who may
   call or `[AllowAnonymous]` on it is `ELAUTH019`. Beside `[Operation]` it is an operation as well: its callers are
   checked as at any operation, and the worker's run is not
@@ -513,8 +516,8 @@ A node timer runs in every process; work of the application is a [`[Schedule]`](
 
 - Every value takes a configuration placeholder, such as `"${Prices:Refresh:-5m}"`. A changed value ends the current
   wait, and the host refuses to start with a value that cannot be used.
-- A run has a scope of its own and is an application call, as its module's code. A run that throws is logged, and the
-  next run comes after the interval.
+- A run has a scope of its own and is the application's code: what it sends through `IHandlerSender` runs. A run that
+  throws is logged, and the next run comes after the interval.
 - Each run is a span and a failed run is counted, under the source and meter `Elarion.NodeTimers`.
 - Diagnostic: `ELJOB011`.
 
@@ -529,7 +532,7 @@ See [Schedules and node timers](/docs/capabilities/schedules-and-timers) and
 - **Triggers:** marks an event consumer, discovered by the event-consumer generator and registered as an `EventSubscriptionDescriptor`.
   - **Handler form (preferred):** on a class implementing `IHandler<TEvent>` (sugar over `IHandler<TEvent, Result<Unit>>`) whose request type *is* the event; runs through the full decorator pipeline. Always a fan-out subscriber — the event bus is pub/sub-only. A non-`Unit` `Result<T>` return is rejected (`ELEVT005`).
   - **Method form:** on a method of a `[Service]` class (no pipeline); plane taken from the message type marker (`IDomainEvent`/`IIntegrationEvent`). Always a fan-out subscriber, returning `void`/`Task`/`ValueTask` or the non-generic `Result`/`Task<Result>`/`ValueTask<Result>` (a failed `Result` → `EventConsumerFailedException`). A `Result<T>` with a value is request/reply and is rejected.
-  - **No operation:** the delivery of the event runs a consumer of either form as an application call. A consumer takes no permission; a handler-form consumer declares nothing about its callers (`ELAUTH019`) and, resolved by its type outside a delivery, is refused ([application calls](/docs/concepts/authorization#on-whose-behalf-the-application-acts)). With `[Operation]`, a handler-form consumer is an operation too: delivered, it runs as the application; reached by a caller, it is checked as any operation is.
+  - **No operation:** a consumer of either form is the application's code, and what it sends through `IHandlerSender` runs. A consumer takes no permission and has no way in: a handler-form consumer declares nothing about its callers (`ELAUTH019`), and `[Operation]` on it is the error `ELAUTH022`, because many consumers share one event type ([handlers that are no operation](/docs/concepts/authorization#handlers-that-are-no-operation)). Work a caller should run too is an operation with a request of its own, which the consumer sends.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -925,7 +928,7 @@ No parameters.
 
 ## Authorization
 
-Operation requirements are class attributes the handler-registration generator reads to auto-attach the `AuthorizationDecorator` (the outermost functional gate, just inside the observability decorator's handler span). Different attribute *kinds* AND together; multiple of one kind AND; OR lives inside a single `[RequireClaim]`. All are transport-neutral (identical on the operation wire, MCP, and HTTP) and evaluate against `ICurrentUser` — an unauthenticated caller yields `AppError.Unauthorized` (401), authenticated-but-denied yields `AppError.Forbidden` (403). The gated handler's response must be able to represent failure (`Result<T>`/`Result`) or `ELAUTH001` is reported. On a handler without `[Operation]` every one of them but `[RequireResource]` is `ELAUTH019`, carried or inherited. Every one but `[RequireResource]` says who may call, and is evaluated when a caller reaches the operation, never when the application sends the handler in process ([application calls](/docs/concepts/authorization#on-whose-behalf-the-application-acts)); `[RequireResource]` holds on every call.
+Operation requirements are class attributes the handler-registration generator reads to auto-attach the `AuthorizationDecorator` (the outermost functional gate, just inside the observability decorator's handler span). Different attribute *kinds* AND together; multiple of one kind AND; OR lives inside a single `[RequireClaim]`. All are transport-neutral (identical on the operation wire, MCP, and HTTP) and evaluate against `ICurrentUser` — an unauthenticated caller yields `AppError.Unauthorized` (401), authenticated-but-denied yields `AppError.Forbidden` (403). The gated handler's response must be able to represent failure (`Result<T>`/`Result`) or `ELAUTH001` is reported. On a handler without `[Operation]` every one of them but `[RequireResource]` is `ELAUTH019`, carried or inherited. Every one but `[RequireResource]` says who may call, and is evaluated when a caller reaches the operation, in the operation's way in, never when the application sends the handler in process ([on whose behalf the application acts](/docs/concepts/authorization#on-whose-behalf-the-application-acts)); `[RequireResource]` holds on every call.
 
 ### `[RequirePermission]`
 
@@ -1031,7 +1034,7 @@ Operation requirements are class attributes the handler-registration generator r
 ### `[AllowAnonymous]`
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (single, inherited)
-- **Triggers:** marks an operation as public; authorization is skipped entirely, the operation's own permission included, and wins over any `Require*` attribute that says who may call. Beside `[RequireResource]`, carried or inherited, it is the error `ELAUTH020`: a resource rule needs a user. What the operation sends in process runs as an application call. Marker only — no parameters.
+- **Triggers:** marks an operation as public; authorization is skipped entirely, the operation's own permission included, and wins over any `Require*` attribute that says who may call. Beside `[RequireResource]`, carried or inherited, it is the error `ELAUTH020`: a resource rule needs a user. What the operation sends in process is the application's. Marker only — no parameters.
 
 ### `[RequireAuthenticated]`
 
@@ -1051,8 +1054,8 @@ Operation requirements are class attributes the handler-registration generator r
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (`AllowMultiple`, inherited)
 - **Triggers:** the per-resource point check (the BOLA-class "may I touch *this* one?" gate). The decorator reads the resource id from the request by a **compile-checked path** (no reflection) and calls the `IResourceAuthorizer` seam. A resource type with a registered filter check (`AddElarionResourceFilterCheck`) is checked through its `IQueryAuthorizer<T>` — the same rule as the list filter, for the declared `Operation`; every other type is authorized from the grants table, and the check **fails closed** when no backend is registered. An unresolvable `Id` path is `ELAUTH002`.
-- **Every call:** on an operation and on a handler that is no operation alike, and inside an application call too, where
-  it is the only requirement evaluated, against the user of the scope; a scope without an authenticated user answers
+- **Every call:** on an operation and on a handler that is no operation alike, through the way in and through the
+  handler; when the application sends the handler it is the only requirement evaluated, against the user of the scope; a scope without an authenticated user answers
   `unauthorized` ([a resource rule holds on every call](/docs/concepts/authorization#a-resource-rule-holds-on-every-call)).
   On a `[Job]`'s handler it is `ELJOB005`, because a job's run has no user; on an `[AllowAnonymous]` operation it is
   `ELAUTH020`, because that operation admits callers without a user.

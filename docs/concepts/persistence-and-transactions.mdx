@@ -362,10 +362,11 @@ transaction has committed, so the handler you send is the outermost one of its r
 transaction on the same `DbContext`, commits it on success, and rolls back only its own writes on failure. The request's
 current user and tenant stay in place, because it runs in the same scope.
 
-The work runs as the application: it is code of the handler that enqueued it, which ran as an
-[application call](/docs/concepts/authorization#on-whose-behalf-the-application-acts), so a handler that is no operation,
-which the work sends, runs, and an operation it sends is not asked who may call it. Work that code outside the handler
-enqueued (a decorator in the outer slot, which runs for every caller) runs as that code ran.
+The work is the application's code, wherever it was enqueued
+([on whose behalf the application acts](/docs/concepts/authorization#on-whose-behalf-the-application-acts)): a handler
+it sends through `IHandlerSender` runs, an operation among them is not asked who may call it, and a handler that is no
+operation runs too. A dispatch through a transport from the work, by name or through `OperationInvoker`, is a caller's
+and is checked against the user of the scope.
 
 ```csharp
 afterCommit.Enqueue(async stopping => {
@@ -628,7 +629,9 @@ results.Where(result => !result.IsSuccess)
 ```
 
 - **Every copy is its own request.** Each runs in its own seeded dispatch scope (pass a `DispatchScopeContext` for
-  the caller's identity) through the handler's full pipeline, its transaction included. A factory overload,
+  the caller's identity) through the operation's way in, `IOperation<TRequest, TResponse>`, as a caller's request
+  would, its transaction included. A handler without `[Operation]` has no way in and `SendAsync` throws for it: race
+  the application's own sends with `RunAsync` and `IHandlerSender`. A factory overload,
   `SendAsync<TRequest, TResponse>(services, index => request, count)`, gives each copy a request of its own.
 - **The copies are released together.** Each first prepares its scope and handler, then waits until every copy has
   prepared, so none finishes before the last one starts. That makes the overlap as likely as a test can; it cannot

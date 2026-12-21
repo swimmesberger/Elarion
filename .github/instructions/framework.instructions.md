@@ -69,8 +69,10 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   resolves the handler (`IHandler<,>`, `IStreamHandler<,>`, `IHandlerSender`) is the application, and its pipeline
   checks only resource rules. No mark travels on the execution flow. A framework path that serves a caller never
   resolves the handler. A timer or a loop the framework starts for itself is started with the execution context's flow
-  suppressed (`OwnFlow`).
-- HTTP handlers resolve the typed handler directly and translate `Result` through framework HTTP helpers.
+  suppressed (`OwnFlow`). A scope serves one flow at a time; code that sends two handlers at once gives each its own
+  scope.
+- HTTP routes resolve the typed way in directly (`IOperation<,>`, or `IOperationSender` in a route written by hand) and
+  translate `Result` through framework HTTP helpers.
   Keep endpoint conventions in the host; do not infer host authorization policy from handler attributes.
 - Small, in-memory files use `ElarionFile`; large exports/uploads use the staged-blob tier, where a handler takes an
   upload as an `UploadedFile` and reads, keeps or discards it only through `IUploadedFiles` (owner, pending state

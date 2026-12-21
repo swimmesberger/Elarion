@@ -101,15 +101,16 @@ public sealed class OrderTests(OrdersHost host) : IClassFixture<OrdersHost> {
 }
 ```
 
-`scope.SendAsync` goes through `IHandlerSender`, so every decorator runs: authorization against the caller,
-validation, the unit of work. An EF Core context registered on the session (`AddElarionDbContext<T>`) writes in the
+`scope.SendAsync` calls the operation through its way in, `IOperation<TRequest, TResponse>`, as a transport would, so
+every decorator runs: authorization against the caller, validation, the unit of work. An EF Core context registered on the session (`AddElarionDbContext<T>`) writes in the
 same transaction and is rolled back with it. A host whose unit of work cannot roll back (no SQL session registered)
 is refused.
 
 `scope.SendAsync` sends as the caller, so it reaches operations only: a handler that is
 [no operation](/docs/concepts/authorization#handlers-that-are-no-operation) (a job's handler without `[Operation]`, an
-event consumer, a step only the application sends) answers `forbidden`. `scope.SendAsApplicationAsync` sends it as the
-application, inside an application call, as the job worker or an event's delivery would. Such a call is not asked who
+event consumer, a step only the application sends) has no way in, and the send throws an `InvalidOperationException`
+that names the request, `[Operation]` and `IHandlerSender`. `scope.SendAsApplicationAsync` sends it as the
+application, through `IHandlerSender`, as the job worker or an event's delivery would. Such a call is not asked who
 may call, as for any handler the application sends; only a `[RequireResource]` is checked, against the scope's user:
 
 ```csharp

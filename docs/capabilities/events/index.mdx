@@ -61,6 +61,12 @@ than going through the bus (see
 [calling a handler from other code](/docs/concepts/handlers#calling-a-handler-from-other-code)). Domain
 events are **never broker-portable** — they are an in-process, in-transaction mechanism by definition.
 
+A consumer may publish again, and the bus counts how deep its publishes are nested: a publish nested more than 32
+deep in one scope throws an `InvalidOperationException`, so a cycle of events that publish each other fails instead of
+running until the stack ends. The count belongs to the scope's bus, so it holds within one scope only: a cycle that
+creates a new scope at every step is not bounded by it, and a publish from a task a consumer started and does not wait
+for counts from the top once the publish returned.
+
 <Callout type="warn">
   **A domain-event handler runs nested in the command's pipeline.** Because the domain plane dispatches
   inline in the publisher's scope, a handler-form consumer's decorator pipeline runs *inside* the command

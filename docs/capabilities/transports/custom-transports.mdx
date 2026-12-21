@@ -122,9 +122,9 @@ validation, authorization, feature gates, resilience, caching, idempotency, tran
 that handler.
 
 Both are a caller's entry wherever they are called from. The way in checks who may call (its permission and the
-permission ceiling) against the user of the scope on every call, also when the call is started inside an
-[application call](/docs/concepts/authorization#on-whose-behalf-the-application-acts) (a consumer, a job, an admitted
-operation). The operation gates, the stream invoker and the connection invoker do the same. An adapter that resolves
+permission ceiling) against the user of the scope on every call, also when the call is started from the application's
+own code (a consumer, a job, an admitted operation), so a job or a consumer, which has no user, is refused. The
+operation gates, the stream invoker and the connection invoker do the same. An adapter that resolves
 the operation from its scope itself, rather than through one of these, resolves its way in, or sends through
 `IOperationSender`:
 
@@ -135,14 +135,15 @@ var result = await operation.HandleAsync(command, ct);
 
 `IOperation` is a contract of `Elarion.Abstractions`, so an adapter that references the contracts only calls the way in
 as the framework's own transports do. A handler without `[Operation]` has no way in: an adapter that resolves one gets
-an exception from the container. To send a handler as the application, send it through `IHandlerSender` inside an
-application call, not through a transport's invoker: see
+an exception from the container. To send a handler as the application, send it through `IHandlerSender`, not
+through a transport's invoker: see
 [Authorization](/docs/concepts/authorization#on-whose-behalf-the-application-acts).
 
 ## Invoke a server-streaming handler
 
 For an explicit server-streaming-capable transport (including Elarion's gRPC server-streaming adapter), invoke
-the typed seam. The stream handler carries `[Operation]`; one without it is refused before its stream starts. Startup
+the typed seam. The stream handler carries `[Operation]`; one without it has no way in, `IStreamOperation<,>`, and
+the invoker throws before a stream exists. Startup
 errors are normal `AppError`s; keep the accepted invocation alive while writing items:
 
 ```csharp
@@ -199,12 +200,13 @@ generic equivalent: a concrete per-endpoint registration keeps the request/respo
 trimmer and to OpenAPI, and its binding code concrete and AOT-safe (ADR-0071). A reusable feature therefore
 ships a concrete `MapElarionX(route)` extension.
 
-A mapped route is a caller's entry like every other: the handler runs with the pipeline its registration gives it, so
-one the generator registered checks who may call, and one that is
-[no operation](/docs/concepts/authorization#handlers-that-are-no-operation) answers `forbidden` on the route. A handler
-registered by hand, outside the generated registration, has no pipeline: neither that refusal nor the check of who may
-call, so an adapter that reaches it serves every caller. The other limits of the application call (work handed to an
-actor or an event, code that decides admission) are on the
+A mapped route is a caller's entry like every other: it resolves the operation's way in, so an operation the
+generator registered checks who may call, and a route mapped to a handler that is
+[no operation](/docs/concepts/authorization#handlers-that-are-no-operation) stops the host at start, naming the handler
+and `[Operation(Transports = OperationTransports.None)]`. A handler registered by hand, outside the generated
+registration, has no way in either; where a transport must reach it, register one beside it
+(`new Operation<TRequest, TResponse>(handler)`), which lets every caller in unless what it wraps checks them. The other
+limits (work handed to an actor or an event, code that decides admission) are on the
 [Authorization](/docs/concepts/authorization#on-whose-behalf-the-application-acts) page.
 
 ## Packaging boundary

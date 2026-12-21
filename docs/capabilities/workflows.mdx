@@ -60,7 +60,8 @@ public sealed class SafeDeploy : IWorkflow<SafeDeploy.Input> {
   so its writes and its record commit together; a `[NoTransaction]` handler runs at least once. A command that answers
   nothing is a plain `ICommand`: `await run.StepAsync("remind", new SendReminder.Command(invoiceId))` answers a
   `Result`, without `Unit`.
-- **A run is an application call.** A step's handler needs no `[Operation]` and is not asked who may call; a run has no
+- **A run is the application's code.** It sends a step's handler as the application does, so the handler needs no
+  `[Operation]` and is not asked who may call; a run has no
   user, so a handler with a [resource rule](/docs/concepts/authorization#a-resource-rule-holds-on-every-call) refuses it.
 - **A step whose handler is a `[Job]` runs as that job,** with its queue, key, limits and retries. The run waits,
   holding nothing, and goes on when the job ends. The job's id is the step's id, and `JobInfo.ParentId` names the run.

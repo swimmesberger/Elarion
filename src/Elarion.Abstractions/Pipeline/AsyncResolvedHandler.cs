@@ -32,9 +32,9 @@ public sealed class AsyncResolvedHandler<TRequest, TResponse>(
         return await inner.HandleAsync(request, ct).ConfigureAwait(false);
     }
 
-    // Single-flight build. Two concurrent first calls on the same scoped instance — the framework-endorsed
-    // IHandlerSender fan-out (Task.WhenAll on one command type in one scope) — must build the inner pipeline
-    // exactly once, not race a double build.
+    // Single-flight build, as a defence. A scope serves one flow at a time, and code that sends two handlers at once
+    // gives each its own scope (ADR-0247), so two concurrent first calls on one scoped instance are a misuse; if they
+    // happen anyway, the inner pipeline is still built exactly once rather than raced into a double build.
     private async ValueTask<IHandler<TRequest, TResponse>> GetInnerAsync(CancellationToken ct) {
         var inner = Volatile.Read(ref _inner);
         if (inner is not null) return inner;

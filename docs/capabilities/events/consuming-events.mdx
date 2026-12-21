@@ -134,20 +134,19 @@ event type would share that identity and are rejected by `ELEVT006`; rename or s
 A class-level `[ConsumeEvent]` on a non-handler class, or a method-form consumer not on a `[Service]`, is
 reported (`ELEVT005`/`ELEVT001`); an invalid signature is `ELEVT002`.
 
-The delivery runs a consumer of either form as an
-[application call](/docs/concepts/authorization#on-whose-behalf-the-application-acts): what a method-form consumer
+A consumer of either form is the
+[application's](/docs/concepts/authorization#on-whose-behalf-the-application-acts) code: what a method-form consumer
 sends in process through `IHandlerSender` is the application's, like a handler consumer's, and an operation it sends
 is not asked who may call it. A delivery has no user, so only a handler with a
 [resource rule](/docs/concepts/authorization#a-resource-rule-holds-on-every-call) (`[RequireResource]`) refuses it, as
 `unauthorized`.
 
 A consumer is a handler, no operation: it takes no permission, and a requirement, a route or `[AllowAnonymous]` on it is
-the build error `ELAUTH019`. Only the delivery runs it. A handler-form consumer that a caller should reach too gets
-`[Operation]`: the delivery still runs it as the application, and a caller who reaches it is asked for its permission,
-as for any operation. Resolved by its type outside a delivery, from an endpoint or a
-test, it is [refused](/docs/concepts/authorization#handlers-that-are-no-operation); a test that runs a handler-form
-consumer itself sends it with [`scope.SendAsApplicationAsync`](/docs/capabilities/testing#running-handlers-in-a-test-scope)
-or begins an application call first.
+the build error `ELAUTH019`. Only the delivery runs it, and no caller can reach it: many consumers share one event
+type, so no [way in](/docs/concepts/authorization#handlers-that-are-no-operation) is registered for a consumer, and
+`[Operation]` on one is the build error `ELAUTH022`. Work that a caller should run too is an operation with a request of
+its own, which the consumer sends through `IHandlerSender`. A test that runs a handler-form consumer itself sends it
+with [`scope.SendAsApplicationAsync`](/docs/capabilities/testing#running-handlers-in-a-test-scope).
 
 <Callout type="info">
   What the `CancellationToken` *means* differs by plane. For **domain** consumers it is the originating

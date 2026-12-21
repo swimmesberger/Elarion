@@ -54,17 +54,20 @@ public static partial class ClientsModule { }
 ```
 
 A handler is the unit of work; an **operation** (`[Operation]`) is the only way in. One class serves the operation
-wire, MCP, and (opt-in) REST. A handler without `[Operation]` (a job's, an event consumer, a step the application
-sends itself) has no permission and runs only inside an application call; reached any other way it answers
-`forbidden`, and a route, `[McpTool]`, `[AllowAnonymous]` or a requirement on it fails the build (`ELAUTH019`).
-**An application call** is the application acting for itself: an operation opens one once it admitted its caller, and
-so do the job worker, a schedule, a node timer, a workflow, a durable object, an actor's turn and an event's delivery,
-and the framework around application code it runs by itself (a write-behind buffer's flush, a client-event or
-connection observer, a session snapshot contributor, a seed, a code migration). The after-commit work a handler enqueues,
-and a streamed file it answers, run as the code that created them. A DAV source or Web Push handler without
-`[Operation]` stops the host from starting; an event consumer may carry `[Operation]` when a caller should reach it too.
-Host code that serves no caller (a hosted service, a startup task) sends a handler through `IHandlerSender`, with
-nothing to begin; a test sends one with `scope.SendAsApplicationAsync(request)`. `[HandlerScope(ServiceScope.Singleton)]` sets any handler's lifetime;
+wire, MCP, and (opt-in) REST. **Who calls is decided by what the code resolves.** An operation is registered twice: as its way in,
+`IOperation<,>` (`IStreamOperation<,>`), which a transport resolves and which checks who may call, and as its handler,
+`IHandler<,>` (`IStreamHandler<,>`), which the application resolves and which checks only `[RequireResource]`. A
+handler without `[Operation]` (a job's, an event consumer, a step the application sends itself) has no permission and
+no way in: the application sends it through `IHandlerSender` from anywhere (an operation, a job, a consumer, an actor,
+a hosted service, a seed, after-commit work) with nothing to call first, and a route, `[McpTool]`, `[AllowAnonymous]`
+or a requirement on it fails the build (`ELAUTH019`). A route by name, a DAV source or a Web Push handler without
+`[Operation]` stops the host from starting, and `IOperationSender` throws for one. An event consumer is never an
+operation (`ELAUTH022`): to let callers run its work, write an operation with a request of its own that the consumer
+sends. A route, a controller or a middleware written by hand serves a caller, so it sends through `IOperationSender`
+(or takes `IOperation<,>`); taking `IHandlerSender` or a handler there is the warning `ELAUTH021`, suppressed with a
+reason only where the route checks its caller itself (a webhook that verifies a signature). A test sends as a caller
+with `scope.SendAsync(request)` and as the application with `scope.SendAsApplicationAsync(request)`. See
+<https://elarion.wimmesberger.dev/docs/concepts/authorization#on-whose-behalf-the-application-acts>. `[HandlerScope(ServiceScope.Singleton)]` sets any handler's lifetime;
 `[McpTool("name")]` names an operation's MCP tool. New code reads and
 writes on the SQL session (`ISqlSession`, `Elarion.Sql`) with generated `[SqlRecord]` mappers; an application that
 already uses EF Core injects its context instead, and both commit in the same transaction:
@@ -216,15 +219,15 @@ public static partial class ClientsModule {
     public static IEndpointRouteBuilder ConfigureEndpointGroup(IEndpointRouteBuilder endpoints) =>
         endpoints.MapGroup("").RequireAuthorization();
 
-    // Hand-written minimal-API routes. Keep the lambda thin: resolve the handler, call it,
-    // translate the Result — the logic itself still lives in the handler, which carries [Operation]
-    // (Transports = OperationTransports.None keeps it off the operation wire).
+    // Hand-written minimal-API routes. Keep the lambda thin: send through the operation's way in, which
+    // checks the caller, and translate the Result — the logic itself still lives in the handler, which carries
+    // [Operation] (Transports = OperationTransports.None keeps it off the operation wire).
     public static void MapEndpoints(IEndpointRouteBuilder endpoints) {
         endpoints.MapPost("clients/{id}/archive", async (
             Guid id,
-            IHandler<ArchiveClient.Command, Result<ArchiveClient.Response>> handler,
+            IOperationSender sender,
             CancellationToken ct) =>
-            ElarionHttpResults.ToResult(await handler.HandleAsync(new(id), ct)));
+            ElarionHttpResults.ToResult(await sender.SendAsync<ArchiveClient.Command, ArchiveClient.Response>(new(id), ct)));
     }
 }
 ```
@@ -254,7 +257,7 @@ public sealed class OrderFulfillmentActor(IActorContext<Guid> context, IEmailSen
     public async Task<Result<Unit>> Ship(ShipmentInfo info, CancellationToken ct) { ... }
 }
 
-// callers — usually an operation, which stays the way in and the authorization gate (a turn runs as an application call):
+// callers — usually an operation, which stays the way in and the authorization gate (a turn is the application's code):
 var order = actors.Get<IOrderFulfillment>(orderId);         // IActorSystem; facade is generated
 var result = await order.Ship(info, ct);                    // mailbox-serialized, no locks
 ```
@@ -309,7 +312,9 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
 - Default is **non-reentrant** (one message start-to-finish; an actor→actor call cycle fails with a
   `TimeoutException` after ~30 s — that's the deadlock backstop, treat it as a design smell).
   `[Reentrant]` opts into Orleans-style interleaving at await points (never parallel); don't use
-  `ConfigureAwait(false)` inside a reentrant actor.
+  `ConfigureAwait(false)` inside a reentrant actor. Interleaved turns share the activation's one scope, so its unit of
+  work, after-commit work and durable-object call chain: a turn that needs its own creates a scope with
+  `IServiceScopeFactory`.
 - **Single-node by design**: in-memory activations on N nodes are N independent states (with
   `IActorState` they share one ETag-guarded snapshot row — safe, but optimistic). For one
   authoritative activation app-wide, mark it `[Actor(Placement = ActorPlacementMode.SingleHome)]` and register the home
@@ -325,7 +330,8 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   `AddElarionPostgreSqlActorSharding()` (fixed `actors:partition-N` role leases, ADR-0061).
   Reads from any instance use `IActorStateReader.ReadAsync<TState>(key)` (snapshot, no activation).
   For true placement/forwarding move to Orleans/Akka.NET/Proto.Actor instead of bending this.
-  Stateless parallelism never belongs in actors — that's handlers + `Task.WhenAll`.
+  Stateless parallelism never belongs in actors — that's handlers + `Task.WhenAll`, each send in a scope of its own
+  (`IServiceScopeFactory`): a scope serves one flow at a time.
 
 ## Long-lived connections — device gateways and interactive clients
 
@@ -507,8 +513,8 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   the operation they reach, or check `IPermissionChecker` in the handler. `[RequireResource]` holds on every call, against
   the scope's user; work without a user (jobs, consumers, schedules, workflows) is refused by it, and beside
   `[AllowAnonymous]` it is `ELAUTH020`. A transport is always a caller's entry: code that dispatches by name or through
-  `OperationInvoker` is checked as a caller even inside an application call; to act as the application, send with
-  `IHandlerSender`.
+  `OperationInvoker` resolves the way in and is checked as a caller wherever it runs; to act as the application, send
+  with `IHandlerSender`.
 - **The pipeline is fixed; decorators pick a slot.** The framework's stages (authorization, validation,
   idempotency, the transaction stage, …) need no declaration — there is no `[DecoratorList]`, no pipeline attribute and
   no `[assembly: DefaultPipeline]`, and you never list `TransactionDecorator`. An application decorator is an open

@@ -527,11 +527,10 @@ What happens around the bytes:
 - **When the content runs.** After the pipeline, in the request's service scope but after the handler's transaction has
   committed. Open what the content needs in the handler, where a missing record still answers `404`; a blob read
   opened outside a transaction streams from the database without buffering.
-- **On whose behalf.** The writer and the open run as the handler that created them ran: as the
-  [application](/docs/concepts/authorization#on-whose-behalf-the-application-acts), although the operation's own
-  application call has ended. A handler without `[Operation]` that the writer sends runs; a dispatch by name from it is
-  still checked as a caller's. A file created outside an application call, by a decorator in the outer slot, runs as it
-  was created.
+- **On whose behalf.** The writer and the open are the
+  [application's](/docs/concepts/authorization#on-whose-behalf-the-application-acts) code: a handler they send through
+  `IHandlerSender` runs, one without `[Operation]` included, and is not asked who may call it; a dispatch by name from
+  them is still checked as a caller's.
 - **Failures.** Before the first byte, an exception is an ordinary unexpected error, and a deferred file's refusal is
   its ordinary error response. After it, the status is already sent, so the connection is aborted: the client sees a
   failed download, never a truncated file that looks complete.

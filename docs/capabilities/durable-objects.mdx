@@ -144,14 +144,18 @@ public sealed class RedeemPairing(IDurableObjects objects) : IHandler<RedeemPair
 - **The isolation level:** under *repeatable read* or *serializable* a call that had to wait fails with a
   serialization conflict, and its command runs again. A busy object then fails often. Keep commands that call objects
   at *read committed*, the default.
-- **Calling back:** an object may call another one. A call back to an object whose method is still running further up
-  the chain throws and names both objects, a `[ReadsOnly]` method included: the object is locked by the call that
-  waits for the answer, and that call's changes are not saved yet. Pass what the inner object needs as an argument, or
-  let the outer object do the work itself.
-- **Calling back by a detour:** a call that comes back through other running code the method waits for, such as an
-  actor it asks, is not recognized. It waits for the object, which waits for it, and answers `concurrency.locked`
-  after the lock timeout, as for a busy object. An object that has to act again sets its alarm or enqueues a
+- **Calling back in the same scope:** an object may call another one. A call back, in the scope of the call, to an
+  object whose method is still running further up the chain is refused at once and names both objects, a
+  `[ReadsOnly]` method included: the object is locked by the call that waits for the answer, and that call's changes
+  are not saved yet. Pass what the inner object needs as an argument, or let the outer object do the work itself.
+- **Calling back through another scope:** the chain of running calls belongs to the scope, so a call that comes back
+  through a scope of its own (a scope the method creates, or an actor it asks, whose turn runs in the actor's scope) is
+  not recognized. It waits for the object, which waits for it, and answers `concurrency.locked` after the lock timeout,
+  as for a busy object. Neither form can succeed; an object that has to act again sets its alarm or enqueues a
   [job](/docs/capabilities/jobs): both run after the call has committed.
+- **Work the method does not wait for:** a task or a timer the method started, which calls the object later through a
+  scope of its own, is served as any other caller: it waits for the object at most the lock timeout, and runs once the
+  method's call has ended.
 
 A `[ReadsOnly]` method waits for no other call and opens no transaction. It sees the last committed state, or the state
 the caller's own transaction has saved. A page that shows an object uses one:

@@ -73,7 +73,7 @@ such an endpoint:
 ```csharp
 app.MapGroup("/sync")
     .RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = "Basic" })
-    .MapGet("/{id}", async (HttpContext context, Guid id, IHandlerSender sender, CancellationToken ct) => {
+    .MapGet("/{id}", async (HttpContext context, Guid id, IOperationSender sender, CancellationToken ct) => {
         context.SeedElarionCurrentUser();   // ICurrentUser is now the Basic-authenticated caller
         …
     });

@@ -127,8 +127,8 @@ concrete infrastructure classes, or deployment-specific packages.
 4. Add handlers implementing `IHandler<TRequest, Result<TResponse>>`, with DataAnnotations
    constraints on their request DTOs where the input has a shape to enforce.
 5. Make each handler a caller may reach an operation with `[Operation("billing.someAction")]`, and add
-   `[HttpEndpoint("billing")]` beside it for a REST route. A handler without `[Operation]` is no way in: it runs
-   only inside an application call, such as a job, the delivery of an event, or another handler that sends it.
+   `[HttpEndpoint("billing")]` beside it for a REST route. A handler without `[Operation]` is no way in: the application
+   runs it, from a job, the delivery of an event, or another handler that sends it through `IHandlerSender`.
 6. Build. The generators emit the module's `ConfigureDefaultServices`, which the host bootstrapper
    calls automatically, and the JSON metadata of its contract types — there is no registration list to
    maintain. A contract shape they cannot describe fails the build with `ELRPC016`, whose code fix

@@ -142,7 +142,7 @@ public sealed class PriceListCache(IPriceLists lists) {
 - **When.** It runs when the host starts, or after `InitialDelay`, and again when the interval has passed since the
   end of the run before. The interval is a time span (`"00:05:00"`) or a number with `ms`, `s`, `m`, `h` or `d`.
   There is no cron expression and no time zone: a cron value fails the build and names `[Schedule]`.
-- **Each run** has a scope of its own and is an application call, as its module's code. A run that throws is logged,
+- **Each run** has a scope of its own and is the application's code: what it sends through `IHandlerSender` runs. A run that throws is logged,
   and the next run comes after the interval. A run that a crash cuts off is lost.
 - **Configuration.** The interval, `InitialDelay` and `Enabled` take a placeholder, such as `"${Prices:Refresh:-5m}"`.
   A changed value ends the current wait. A timer switched on again runs as soon as its interval has passed since its
