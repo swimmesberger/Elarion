@@ -7,17 +7,22 @@ namespace Elarion.Sql.Generators;
 // NpgsqlBinaryImporter, one typed write per column that is not [SqlGenerated], without reflection.
 public sealed partial class SqlRecordMapperGenerator {
     /// <summary>The <c>COPY … FROM STDIN (FORMAT BINARY)</c> of the columns that are not [SqlGenerated].</summary>
-    private static string CopySql(SqlRecordModel model, string? into = null) {
-        return $"COPY {into ?? model.TableName} ({CopyColumns(model)}) FROM STDIN (FORMAT BINARY)";
+    private static string CopySql(SqlRecordModel model) {
+        return $"COPY {model.TableName} ({CopyColumns(model)}) FROM STDIN (FORMAT BINARY)";
+    }
+
+    /// <summary>
+    /// The constant expression of the same COPY into the staging table, whose name <c>SqlCopyStaging.Table</c> holds.
+    /// </summary>
+    private static string CopyStagedSql(SqlRecordModel model) {
+        return "\"COPY \" + global::Elarion.Sql.SqlCopyStaging.Table + "
+               + SourceLiterals.String($" ({CopyColumns(model)}) FROM STDIN (FORMAT BINARY)");
     }
 
     /// <summary>The columns the copy writes, comma-separated, in the order it writes them.</summary>
     private static string CopyColumns(SqlRecordModel model) {
         return string.Join(", ", model.Columns.Where(static column => !column.IsGenerated).Select(static column => column.SqlName));
     }
-
-    /// <summary>The staging table of a copy onto a table under row-level security; <c>SqlCopyStaging.Table</c>.</summary>
-    private const string CopyStagingTable = "pg_temp.elarion_copy_in";
 
     /// <summary>The mapper's COPY text, its writer and the instance method that writes the rows.</summary>
     private static void EmitCopyMembers(StringBuilder builder, SqlRecordModel model, SqlProviderKind provider) {
@@ -33,7 +38,7 @@ public sealed partial class SqlRecordMapperGenerator {
                                  public const string CopyIn = {{SourceLiterals.String(CopySql(model))}};
 
                                  /// <summary>The binary COPY into the staging table, for a table whose row-level security applies to the login (ADR-0174).</summary>
-                                 public const string CopyInStaged = {{SourceLiterals.String(CopySql(model, CopyStagingTable))}};
+                                 public const string CopyInStaged = {{CopyStagedSql(model)}};
 
                                  /// <summary>The writer <c>CopyInAsync</c> uses on a PostgreSQL connection.</summary>
                                  public static global::Elarion.Sql.SqlCopyIn<{{type}}> Copy { get; } = new CopyWriter();

@@ -217,7 +217,7 @@ public sealed class SqlWritesGeneratorTests {
             .And.Contain("WriteAsync(row.Discount.Value.Amount, \"numeric\", cancellationToken)")
             .And.Contain("NpgsqlDbType.Jsonb")
             // Under row-level security the same columns go to the staging table and move with INSERT … SELECT.
-            .And.Contain("CopyInStaged = \"COPY pg_temp.elarion_copy_in (id, quantity, discount_amount, discount_currency, note) FROM STDIN (FORMAT BINARY)\"")
+            .And.Contain("CopyInStaged = \"COPY \" + global::Elarion.Sql.SqlCopyStaging.Table + \" (id, quantity, discount_amount, discount_currency, note) FROM STDIN (FORMAT BINARY)\"")
             .And.Contain("new(\"copies\", \"id, quantity, discount_amount, discount_currency, note\")");
         mapper.Substring(mapper.IndexOf("CopyRowsAsync(", StringComparison.Ordinal)).Should().NotContain("row.Created");
         Generated(result, "Sample_Domain_CopyRow.SqlRecord.g.cs").Should()

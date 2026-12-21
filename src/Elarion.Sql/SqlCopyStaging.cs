@@ -27,15 +27,18 @@ public sealed class SqlCopyStaging {
         // row_security_active(text) parses the name as a table reference does, quotes and search_path included.
         _rowSecurityActive = "SELECT row_security_active('" + table.Replace("'", "''", StringComparison.Ordinal) + "')";
         // Only the written columns, with their types and without the table's constraints: the move checks them, with
-        // the defaults of the columns the copy leaves out.
-        _create = $"CREATE TEMPORARY TABLE elarion_copy_in ON COMMIT DROP AS SELECT {columns} FROM {table} WITH NO DATA";
+        // the defaults of the columns the copy leaves out. A staging table an earlier copy left in a transaction that
+        // goes on (a cancellation between two of its statements) is dropped in the same round trip.
+        _create = $"DROP TABLE IF EXISTS {Table}; "
+                  + $"CREATE TEMPORARY TABLE elarion_copy_in ON COMMIT DROP AS SELECT {columns} FROM {table} WITH NO DATA";
         _move = $"INSERT INTO {table} ({columns}) SELECT {columns} FROM {Table}";
     }
 
     /// <summary>
     /// Copies <paramref name="rows"/> through the staging table when the table's row-level security applies to the
-    /// connection's login, and answers the number of rows written; <see langword="null"/> when it does not, and the
-    /// caller copies straight into the table.
+    /// connection's login, and answers the number of rows the move stored, which a <c>BEFORE INSERT</c> trigger that
+    /// skips a row makes fewer than the rows copied, as a direct COPY answers; <see langword="null"/> when it does not,
+    /// and the caller copies straight into the table.
     /// </summary>
     internal async ValueTask<long?> CopyIfRowSecurityAsync<T>(DbConnection connection, SqlCopyIn<T> copy,
         IEnumerable<T> rows, SqlTenantStamp? tenant, DbTransaction? transaction, CancellationToken cancellationToken) {
@@ -47,17 +50,18 @@ public sealed class SqlCopyStaging {
             : null;
         try {
             await ExecuteAsync(connection, transaction ?? own, _create, cancellationToken).ConfigureAwait(false);
-            var written = await copy.CopyStagedAsync(connection, rows, tenant, cancellationToken).ConfigureAwait(false);
-            await ExecuteAsync(connection, transaction ?? own, _move, cancellationToken).ConfigureAwait(false);
+            await copy.CopyStagedAsync(connection, rows, tenant, cancellationToken).ConfigureAwait(false);
+            var stored = await ExecuteAsync(connection, transaction ?? own, _move, cancellationToken).ConfigureAwait(false);
             // Dropped now, not only at commit: a second copy in the same transaction creates it again.
             await ExecuteAsync(connection, transaction ?? own, "DROP TABLE " + Table, cancellationToken)
                 .ConfigureAwait(false);
             if (own is not null) await own.CommitAsync(cancellationToken).ConfigureAwait(false);
 
-            return written;
+            return stored;
         }
         catch {
-            if (own is not null) await own.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            // Not the caller's token: a cancelled one would throw from the rollback and hide the failure.
+            if (own is not null) await own.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
 
             throw;
         }
@@ -76,13 +80,13 @@ public sealed class SqlCopyStaging {
         }
     }
 
-    private static async ValueTask ExecuteAsync(DbConnection connection, DbTransaction? transaction, string sql,
+    private static async ValueTask<int> ExecuteAsync(DbConnection connection, DbTransaction? transaction, string sql,
         CancellationToken cancellationToken) {
         var command = connection.CreateCommand();
         await using (command.ConfigureAwait(false)) {
             command.Transaction = transaction;
             command.CommandText = sql;
-            await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            return await command.RunNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 }
