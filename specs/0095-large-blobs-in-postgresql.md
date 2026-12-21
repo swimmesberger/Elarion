@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0095: large blobs in the PostgreSQL blob store"
 description: "What an application gets when the PostgreSQL blob store stops keeping a blob in one value: blobs of any size at a bounded memory cost, staged uploads whose cost grows with their size, a failed save that leaves the stored blob alone, a download that can be given up, and an upgrade that keeps every stored blob."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-21T21:10:00Z }
-status: draft
+status: stable
 ---
 # Spec 0095: large blobs in the PostgreSQL blob store
 

@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0254: PostgreSQL blob content is stored in rows of a fixed size"
 description: "The PostgreSQL blob store keeps content as bytea rows of at most 1 MiB (configurable) keyed by byte offset in one blob_contents table that blobs and staged uploads share, so a write needs no length, memory stays at about one row, there is no 1 GiB limit, an append inserts rows under the offset guard and a completion hands the rows to the blob without copying them; existing one-value blobs stay where they are as one row at offset 0."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-21T17:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0254: PostgreSQL blob content is stored in rows of a fixed size
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-21
 - Related: [ADR-0035](0035-protocol-neutral-staged-upload-seam.md) (the staged-upload seam),
   [ADR-0041](0041-blob-streaming-connections-clone-the-context-connection.md) (the streaming read's own connection),
