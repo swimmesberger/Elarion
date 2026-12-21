@@ -1512,6 +1512,13 @@ minor releases may include breaking changes.
   still throws. What changes: a publish from a task a consumer started and does not wait for counts from the top once
   the publish returned, where it counted on from the consumer's depth; a cycle that creates a new scope at every step is
   no longer counted.
+- **A durable object's chain of running calls belongs to the scope** (`Elarion.DurableObjects`, spec 0088 FR-026,
+  FR-027, FR-033, ADR-0247): a field of the scoped runtime, which ends with the call. A call back to the same object in
+  the scope of the call is refused at once, with the message that names both objects, as before. What changes: a call
+  back through a scope of its own waits for the object as any caller does and answers `concurrency.locked` once the
+  lock timeout ends (5 seconds by default), as a call back through an actor already did, where it was refused at once;
+  work a method started and does not wait for is served as any caller when it later calls the object through a scope
+  of its own, where it was refused for as long as it ran.
 - **Module roles no longer switch the role per statement** (`Elarion.Abstractions`, `Elarion`, `Elarion.AspNetCore`,
   `Elarion.Generators`, `Elarion.Connections`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Sql.Tenancy`,
   `Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0248, spec 0089) **[BREAKING]** for code written against the unreleased

@@ -256,6 +256,71 @@ public sealed class DurableObjectTests(PostgreSqlJobStoreFixture fixture)
     }
 
     [Fact]
+    public async Task Spec0088_FR026_ACallBackToTheSameObjectInTheScopeOfTheCall_IsRefusedAtOnce_NamingBothObjects() {
+        // A lock timeout far longer than the test's wait: the refusal does not wait for the object.
+        var host = await ObjectHostAsync(TimeSpan.FromMinutes(1));
+        var key = Tag();
+
+        var reentry = () => OnScopeAsync(host, scope => CounterOf(scope, key).RunAsync(async call => {
+            await CounterOf(scope, key).AddAsync(1, call.Ct);
+            return Result.Success();
+        }, Ct).AsTask()).WaitAsync(TimeSpan.FromSeconds(20), Ct);
+
+        (await reentry.Should().ThrowAsync<InvalidOperationException>())
+            .WithMessage($"The durable object '{Counter.Name}' with key '{key}' is called again by '{Counter.Name}' with "
+                         + $"key '{key}', inside a call that '{Counter.Name}' started.*");
+        (await RowsAsync(host, Counter.Name, key)).Should().Be(0, "the call that threw changed nothing");
+    }
+
+    [Fact]
+    public async Task Spec0088_FR027_ACallBackToTheSameObjectThroughAScopeOfItsOwn_AnswersLocked_NoLaterThanTheLockTimeout() {
+        var lockTimeout = TimeSpan.FromMilliseconds(300);
+        var host = await ObjectHostAsync(lockTimeout);
+        var key = Tag();
+        var inner = default(Result<int>);
+        var waited = TimeSpan.Zero;
+
+        var outer = await OnScopeAsync(host, scope => CounterOf(scope, key).RunAsync(async call => {
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            inner = await OnScopeAsync(host, own => CounterOf(own, key).AddAsync(1, call.Ct).AsTask());
+            waited = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+            call.Self.State = new CounterState(7);
+            return Result.Success();
+        }, Ct).AsTask());
+
+        outer.IsSuccess.Should().BeTrue();
+        inner.IsSuccess.Should().BeFalse();
+        inner.Error!.Code.Should().Be(ErrorCodes.ConcurrencyLocked);
+        waited.Should().BeGreaterThanOrEqualTo(lockTimeout - TimeSpan.FromMilliseconds(50))
+            .And.BeLessThan(TimeSpan.FromSeconds(5), "the wait ends with the lock timeout");
+        (await OnScopeAsync(host, scope => CounterOf(scope, key).CountAsync(Ct).AsTask())).Value.Should().Be(7);
+    }
+
+    [Fact]
+    public async Task Spec0088_FR033_WorkAMethodStartedAndDidNotWaitFor_CallsTheObjectThroughAScopeOfItsOwn_AsAnyCaller() {
+        // On the execution flow the work inherited the chain of the method that started it, and every later call it made
+        // to the object was refused at once. The chain is the scope's now, and ends with the call.
+        var host = await ObjectHostAsync(TimeSpan.FromSeconds(5));
+        var key = Tag();
+        var release = new TaskCompletionSource();
+        Task<Result<int>>? work = null;
+
+        var started = await OnScopeAsync(host, scope => CounterOf(scope, key).RunAsync(call => {
+            work = Task.Run(async () => {
+                await release.Task;
+                return await OnScopeAsync(host, own => CounterOf(own, key).AddAsync(1, Ct).AsTask());
+            }, Ct);
+            call.Self.State = new CounterState(10);
+            return ValueTask.FromResult(Result.Success());
+        }, Ct).AsTask());
+        release.SetResult();
+        var later = await work!.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+
+        started.IsSuccess.Should().BeTrue();
+        later.Value.Should().Be(11);
+    }
+
+    [Fact]
     public async Task Spec0074_FR011_ACallThatWaitsLongerThanTheLockTimeout_AnswersLocked_OnTheSameNodeAndOnAnother() {
         var lockTimeout = TimeSpan.FromMilliseconds(300);
         var host = await ObjectHostAsync(lockTimeout);

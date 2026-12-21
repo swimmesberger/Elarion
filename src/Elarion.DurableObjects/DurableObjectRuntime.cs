@@ -28,8 +28,11 @@ namespace Elarion.DurableObjects;
 /// for the row by the lock timeout and answers <c>concurrency.locked</c> past it (FR-011).
 /// </para>
 /// <para>
-/// The objects on the stack of running calls of the execution context are refused a second call (FR-014): it would wait
-/// for itself.
+/// The objects whose calls run in this scope are refused a second call through it (FR-014): the inner call would load
+/// the stored state without the outer call's changes, and the outer call would write over what the inner one saved. The
+/// chain is a field of this scoped runtime (ADR-0247), so it ends with the call: a call that comes back to its object
+/// through a scope of its own, work the method started and does not wait for among them, waits for the object as any
+/// caller does and answers <c>concurrency.locked</c> past the lock timeout. A scope serves one flow at a time.
 /// </para>
 /// </remarks>
 internal sealed class DurableObjectRuntime(
@@ -41,8 +44,8 @@ internal sealed class DurableObjectRuntime(
     IUnitOfWork unitOfWork,
     IElarionJsonSerialization json,
     TimeProvider time) : IDurableObjects, IDurableObjectCalls {
-    // The objects whose calls run in this execution context, innermost first (FR-014).
-    private static readonly AsyncLocal<RunningCall?> Running = new();
+    // The objects whose calls run in this scope, innermost first (FR-014).
+    private RunningCall? _running;
 
     private IConcurrencyFailureClassifier[]? _classifiers;
 
@@ -114,8 +117,8 @@ internal sealed class DurableObjectRuntime(
         var activity = DurableObjectTelemetry.StartCall(descriptor.Name, DurableObjectTelemetry.AlarmMethod);
         var outcome = DurableObjectTelemetry.Error;
         string? error = null;
-        var previous = Running.Value;
-        Running.Value = new RunningCall(id, previous);
+        var previous = _running;
+        _running = new RunningCall(id, previous);
         try {
             var afterCommit = AfterCommit;
             var mark = afterCommit?.Mark() ?? 0;
@@ -177,7 +180,7 @@ internal sealed class DurableObjectRuntime(
             }
         }
         finally {
-            Running.Value = previous;
+            _running = previous;
             DurableObjectTelemetry.EndCall(activity, descriptor.Name, outcome, error);
         }
     }
@@ -199,11 +202,11 @@ internal sealed class DurableObjectRuntime(
         return label ?? "";
     }
 
-    private static void ThrowIfRunning(DurableObjectId id) {
-        for (var running = Running.Value; running is not null; running = running.Caller) {
+    private void ThrowIfRunning(DurableObjectId id) {
+        for (var running = _running; running is not null; running = running.Caller) {
             if (running.Id != id) continue;
 
-            var innermost = Running.Value!.Id;
+            var innermost = _running!.Id;
             throw new InvalidOperationException(
                 $"The durable object '{id.Name}' with key '{id.Key}' is called again by '{innermost.Name}' with key "
                 + $"'{innermost.Key}', inside a call that '{id.Name}' started. The call would wait for itself: an object "
@@ -219,8 +222,8 @@ internal sealed class DurableObjectRuntime(
         var activity = DurableObjectTelemetry.StartCall(descriptor.Name, call.Method.Name);
         var outcome = DurableObjectTelemetry.Error;
         string? error = null;
-        var previous = Running.Value;
-        Running.Value = new RunningCall(call.Id, previous);
+        var previous = _running;
+        _running = new RunningCall(call.Id, previous);
         try {
             var row = await DurableObjectStore.ReadAsync(session, call.Id,
                     DurableObjectCatalog.AlarmJobName(descriptor.Name), ct)
@@ -245,7 +248,7 @@ internal sealed class DurableObjectRuntime(
             throw;
         }
         finally {
-            Running.Value = previous;
+            _running = previous;
             DurableObjectTelemetry.EndCall(activity, descriptor.Name, outcome, error);
         }
     }
@@ -258,8 +261,8 @@ internal sealed class DurableObjectRuntime(
         var activity = DurableObjectTelemetry.StartCall(descriptor.Name, call.Method.Name);
         var outcome = DurableObjectTelemetry.Error;
         string? error = null;
-        var previous = Running.Value;
-        Running.Value = new RunningCall(call.Id, previous);
+        var previous = _running;
+        _running = new RunningCall(call.Id, previous);
         try {
             var options = Options;
             var waitStarted = DurableObjectTelemetry.StartWait();
@@ -321,7 +324,7 @@ internal sealed class DurableObjectRuntime(
             throw;
         }
         finally {
-            Running.Value = previous;
+            _running = previous;
             DurableObjectTelemetry.EndCall(activity, descriptor.Name, outcome, error);
         }
     }
@@ -334,8 +337,8 @@ internal sealed class DurableObjectRuntime(
         var activity = DurableObjectTelemetry.StartCall(descriptor.Name, call.Method.Name);
         var outcome = DurableObjectTelemetry.Error;
         string? error = null;
-        var previous = Running.Value;
-        Running.Value = new RunningCall(call.Id, previous);
+        var previous = _running;
+        _running = new RunningCall(call.Id, previous);
         try {
             var afterCommit = AfterCommit;
             var mark = afterCommit?.Mark() ?? 0;
@@ -377,7 +380,7 @@ internal sealed class DurableObjectRuntime(
             throw;
         }
         finally {
-            Running.Value = previous;
+            _running = previous;
             DurableObjectTelemetry.EndCall(activity, descriptor.Name, outcome, error);
         }
     }
@@ -515,7 +518,7 @@ internal sealed class DurableObjectRuntime(
         Func<object, TArgs, CancellationToken, ValueTask<TResult>> Invoke)
         where TKey : notnull where TState : class;
 
-    /// <summary>An object whose call runs in this execution context, and the call it runs inside.</summary>
+    /// <summary>An object whose call runs in this scope, and the call it runs inside.</summary>
     private sealed record RunningCall(DurableObjectId Id, RunningCall? Caller);
 
     private sealed class HandleFactory(DurableObjectRuntime runtime, object key) : IDurableObjectDescriptorVisitor<object> {
