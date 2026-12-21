@@ -81,7 +81,9 @@ public sealed class ModuleTemplateTests : IDisposable {
             .And.NotContain("Microsoft.Extensions.Hosting");
         Read(module, "tests/Contoso.TimeTracking.Tests/ReferenceHost.cs")
             .Should().Contain(": ElarionWebTestFixture(PostgreSqlTestServer.Default)")
-            .And.Contain("WebApplication.CreateEmptyBuilder(").And.Contain("builder.WebHost.UseTestServer();");
+            .And.Contain("WebApplication.CreateEmptyBuilder(").And.Contain("builder.WebHost.UseTestServer();")
+            .And.Contain(".UseModuleRoles(roles => roles.RunAs = \"TimeTracking\")",
+                "the module's tests run under its own role, which the template names after the module (spec 0089, FR-025)");
         Read(module, "tests/Contoso.TimeTracking.Tests/InstallTests.cs")
             .Should().Contain("host.CreateClient(ReferenceHost.Admin)")
             .And.Contain("PostAsJsonAsync(\"/time-tracking/items\"")

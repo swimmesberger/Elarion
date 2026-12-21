@@ -4,8 +4,9 @@ The module model of [ADR-0140](../../docs/decisions/0140-the-module-model.md) en
 contract, an implementation and a provider part, a second module that depends on it through the contract, a third
 that reports over both through their read surfaces (ADR-0171), and a host that composes them with nothing but project
 references. Each module keeps its tables in a schema of its own and brings its migrations as a stream of their own
-([ADR-0143](../../docs/decisions/0143-module-migration-streams.md)); the database holds every module to its own schema
-and to the others' read surfaces (ADR-0172).
+([ADR-0143](../../docs/decisions/0143-module-migration-streams.md)); each module's migrations run under a role of its
+own that the database holds to the module's schema and the others' read surfaces (ADR-0172), and a host that runs as
+one module is held to them while it serves (ADR-0248).
 
 ```
 TimeTracking.Contract   [assembly: ModuleContracts("TimeTracking")]   ITimesheet, the request and response types
@@ -94,11 +95,18 @@ data two other modules own, with plain SQL on the SQL session, and injects nothi
   `dotnet run --project samples/TimeTracking/TimeTracking.Api -p:ElarionSqlSnapshotBuild=true -- db snapshot --output samples/TimeTracking/TimeTracking.Api/elarion-sql-schema.json`.
 - **Module roles.** The host calls `UseModuleRoles()` after `UsePostgreSql`: `db migrate` gives each module
   with a schema a role of its own (`{login}_time_tracking`, `{login}_payroll`, `{login}_statistics`) that owns its
-  objects and may read the other modules' surfaces and nothing else of their schemas, and every handler's statements
-  run under its module's role. A statement of Statistics on `time_tracking.time_entries` is refused by the database
-  (SQLSTATE 42501), whatever SQL text the build saw. A call through a module's contract switches to that module: TimeTracking's
-  `Timesheet`, which Payroll calls and which reaches the database itself, runs as TimeTracking and not as its caller,
-  with nothing in its code to say so. The login that migrates needs `CREATEROLE`.
+  objects and may read the other modules' surfaces and nothing else of their schemas, and runs each module's migration
+  stream under its role, so a migration script of Statistics that reads `time_tracking.time_entries` is refused by the
+  database (SQLSTATE 42501). The login is a member of every role and inherits it. While the host serves it sends no
+  role statement: its statements run as the login, and the database refuses nothing between its modules. There the
+  build is the boundary (`ELMOD020`, `ELMOD025`), and `ELMOD035` says where it cannot read a name. The login that
+  migrates needs `CREATEROLE`.
+- **A host that runs as a module.** `UseModuleRoles(roles => roles.RunAs = "Statistics")` starts every connection of
+  the host's database with Statistics's role, so the database refuses whatever lies outside the module, whatever SQL
+  text the build saw. `TimeTrackingHost.RunningAs("Statistics", …)` builds such a host over the tests' migrated
+  database: it reads the earnings report over TimeTracking's and Payroll's surfaces and is refused
+  `time_tracking.time_entries`. The roles exist once `db migrate` ran, so migrate before such a host serves; its own
+  `db migrate` connects as the login.
 
 ## Run it
 
@@ -125,7 +133,7 @@ database of its own (`docker exec time-tracking-db createdb -U postgres time_tra
 `samples/TimeTracking/TimeTracking.Tests` runs the same requests in process against PostgreSQL in a container (the
 tests that need it skip without Docker), the start check, and the module's stream with the module switched on and off.
 `StatisticsTests` covers the reports, the derived order of the modules and their streams, the composition description,
-the optional source switched off, and the database refusing a private read. `WithoutPayrollTests` starts
+the optional source switched off, and the database refusing a host that runs as Statistics a private table. `WithoutPayrollTests` starts
 `TimeTracking.Lite` the same way and covers the optional source not composed.
 
 ## What the host composes

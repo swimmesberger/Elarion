@@ -193,10 +193,17 @@ with `[assembly: ExternalSchema("cron")]`. No `_v1` views: change the view, fix
 every reader in the same change, and write the snapshot with `dotnet run -p:ElarionSqlSnapshotBuild=true -- db snapshot`
 (`ELSQL043`/`ELSQL044` until you do). On PostgreSQL `.UseModuleRoles()` after `UsePostgreSql(…)` gives each module a
 role that owns its schema and runs its migrations, so a migration that reads another module's private table is refused
-(SQLSTATE 42501); while the host serves, its connections run as the login and send no role statement, so there the
-build's checks are the guard. Nothing in a module enters a role: a hosted service registered by hand needs no wrapper.
-In a module, use the injected `ISqlSession` or `AddElarionDbContext` context, not a connection from the data source,
-and avoid `SECURITY DEFINER` in migration scripts (`ELMOD029`).
+(SQLSTATE 42501). A host of several modules serves as the login, which inherits every role, and sends no role
+statement: the database refuses nothing between its modules, so there the build's checks are the boundary, and
+`ELMOD035` warns where a module's SQL text completes a relation name at run time (suppress it with
+`#pragma warning disable ELMOD035` and a reason when the name is the module's own). A host that runs as one module,
+`.UseModuleRoles(roles => roles.RunAs = "Billing")`, starts every connection with that module's role, so the database
+refuses whatever lies outside the module: give a module's own test host or a packaged module's reference host
+`RunAs`, and run `db migrate` first, which connects as the login and creates the roles. Nothing in a module enters a
+role: a contract is its implementation, a hosted service is itself. See
+<https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-roles>. In a module, use the injected
+`ISqlSession` or `AddElarionDbContext` context, not a connection from the data source, and avoid `SECURITY DEFINER` in
+migration scripts (`ELMOD029`).
 
 ## Custom endpoints — the escape hatch
 
