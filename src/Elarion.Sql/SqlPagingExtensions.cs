@@ -413,7 +413,10 @@ public static class SqlPagingExtensions {
     }
 
     // A cursor belongs to one record, one order and one type per column: FNV-1a over their names, stable across
-    // processes (string.GetHashCode is randomized per process), so a cursor of another list or sort is refused.
+    // processes (string.GetHashCode is randomized per process), so a cursor of another list or sort is refused. A sort
+    // that names keys of a family mixes them in too, so a cursor of field:a is refused for field:b although both may
+    // order by the one column the statement computes; an order of declared keys mixes nothing more, so its cursors keep
+    // the tag they always had.
     private static uint CursorTag<T>(SqlSortMap<T>.SqlOrder order) {
         var hash = 2166136261u;
         Mix(ref hash, typeof(T).FullName ?? typeof(T).Name);
@@ -422,6 +425,11 @@ public static class SqlPagingExtensions {
             Mix(ref hash, term.Column.ValueTypeName);
             Mix(ref hash, term.Descending ? "d" : "a");
         }
+
+        // One entry per requested key, empty at a declared key's position, so the position counts too.
+        if (order.FamilyKeys is { } familyKeys)
+            foreach (var key in familyKeys)
+                Mix(ref hash, key ?? "");
 
         return hash;
 

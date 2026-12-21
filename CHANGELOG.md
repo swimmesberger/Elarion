@@ -9,6 +9,34 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Sort keys known only at run time: a sort map declares key families a request binds** (`Elarion.Paging`,
+  `Elarion.Sql`, `Elarion.Schema`, `@swimmesberger/elarion-client-generator`, ADR-0122, spec 0087).
+  `SortMapBuilder<T>.AddFamily("field:")` and `SqlSortMapBuilder<T>.AddFamily` declare a prefix next to the keys, with
+  tiebreakers of its own; `SortMap<T>.WithFamily(prefix, resolver)` and `SqlSortMap<T>.WithFamily` return a map with a
+  resolver bound for one request, which answers what a name orders by (`SortKeySelector<T>.By(selector, SortNulls.Last)`
+  on EF Core, a sortable column on the SQL session) or `null`. A family key follows the sort grammar: it combines with
+  declared keys, counts towards the cap, takes `+` and `-`, and is refused with `paging.sort_key_unknown` when its name
+  is unknown or its family is not bound. `SortNulls.First`/`Last` place rows without a value at one end in both
+  directions. A keyset cursor read under a family key is refused under another. The schema exports
+  `methods.{method}.sortKeyFamilies` and the generated client `rpcSortKeyFamilies`; a map without a family exports what
+  it exported before, and existing cursors stay valid. `SortRefusal` gains `KeyFamilies`, and the default refusal
+  message names each family as `prefix*`. See
+  [Sort keys known only at run time](https://elarion.wimmesberger.dev/docs/capabilities/pagination#sort-keys-known-only-at-run-time).
+- **`JsonMember`: a member of a `jsonb` column read as text, a number, a date or a Boolean, on PostgreSQL and in memory
+  alike** (`Elarion.EntityFrameworkCore`, ADR-0122, spec 0087). `JsonMember.Text`, `Number`, `Date` and `Boolean` take
+  the JSON text an entity holds for a `jsonb` column and the name of a top-level member; a call is an ordinary
+  expression in an order, a filter or a projection. `UseElarionJsonMembers()` on the context's options translates the
+  calls for PostgreSQL with a test before every cast, so a value that does not read as the type is `NULL` and never
+  fails the query; the methods' bodies keep the same rules, so a unit test without a database answers alike. A number
+  reads up to 28 digits, a date as `yyyy-MM-dd`, a Boolean as `true` or `false`, and native JSON numbers and Booleans
+  read too. Another relational provider, and a column that is not `jsonb`, are refused by name. See
+  [Reading a member of a JSON column](https://elarion.wimmesberger.dev/docs/capabilities/entity-framework#reading-a-member-of-a-json-column).
+- **The generated client reads `const`, so a polymorphic record is a discriminated union**
+  (`@swimmesberger/elarion-client-generator`, ADR-0122, spec 0087). A schema node with `const` is that literal in
+  TypeScript and `z.literal` in Zod. A record with `[JsonPolymorphic]` and `[JsonDerivedType]` cases now generates a
+  union the discriminator narrows and a Zod union that refuses a value of no case; before, the discriminator was
+  `unknown` and cases of the same shape collapsed into one. See
+  [A value whose type is chosen at run time](https://elarion.wimmesberger.dev/docs/capabilities/serialization#a-value-whose-type-is-chosen-at-run-time).
 - **The `Elarion` package carries the skill for coding agents** (`Elarion`, ADR-0242). `skills/elarion/SKILL.md` teaches
   an agent to build on the framework and matches the package's version. `dotnet-package-skills install`, Microsoft's
   prerelease tool, copies it into the repository's `.agents/skills`; run it again after an upgrade.
@@ -1229,6 +1257,8 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **`Elarion.EntityFrameworkCore` references `Microsoft.EntityFrameworkCore.Relational`** (ADR-0122). `JsonMember`'s
+  translation is relational; every relational provider brings the package anyway.
 - **BREAKING: one build-time export writes the schema and the OpenAPI documents** (`Elarion.AspNetCore.SchemaGeneration`,
   `Elarion.AspNetCore.OpenApi`, `Elarion.AspNetCore`, `Elarion`, `Elarion.Schema`, ADR-0236, spec 0080). A build wrote
   `rpc-schema.json` with Elarion's export, which starts the host without its hosted services, and the OpenAPI document
@@ -1920,6 +1950,10 @@ minor releases may include breaking changes.
   policy applies, copies into a temporary table and moves the rows with one `INSERT … SELECT` that the policy checks, in
   the session's transaction or one of its own. Other tables keep the direct copy. The login needs the `TEMPORARY`
   privilege on the database, which PostgreSQL grants by default.
+- **The schema keeps the type discriminator of a polymorphic case required** (`Elarion.Schema`, spec 0087). The export
+  rebuilt each case's `required` list from the case's own members and so dropped the discriminator the serializer
+  always writes and needs; a client could not tell the cases apart by it. A schema without a polymorphic record is
+  unchanged.
 - **The in-memory integration bus delivers on a host without EF Core** (`Elarion.Messaging.InMemory`, ADR-0223). Only
   the EF Core interceptors ever flushed its buffer. A unit of work that committed on the SQL session without an EF Core
   context, or on `UseInMemory()`, therefore dropped every event it published, with the warning "no transaction committed

@@ -35,6 +35,20 @@ public abstract class SqlPagingTests {
         .ThenBy(PagingOrderCopy.SortBy.Id, SortDirection.Descending)
         .Build();
 
+    // Spec 0087: a family whose keys are known only at run time; "built" and "other" order by one column.
+    private static readonly SqlSortMap<PagingOrder> FamilySort = SqlSortMap<PagingOrder>
+        .CreateBuilder("createdAt", PagingOrder.SortBy.CreatedAt, SortDirection.Descending)
+        .ThenBy(PagingOrder.SortBy.Id, SortDirection.Descending)
+        .Add("customer", PagingOrder.SortBy.Customer).ThenBy(PagingOrder.SortBy.Id)
+        .AddFamily("field:").ThenBy(PagingOrder.SortBy.Id)
+        .Build();
+
+    private static SqlSortMap<PagingOrder> BoundFamilySort => FamilySort.WithFamily("field:", static name => name switch {
+        "built" or "other" => PagingOrder.SortBy.Amount,
+        "kind" => PagingOrder.SortBy.Status,
+        _ => null
+    });
+
     private static readonly string[] Customers = ["Cleo", "ada", "Bob", "dan", "Eve"];
 
     protected static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -457,6 +471,144 @@ public abstract class SqlPagingTests {
         copies.Items.Should().HaveCount(2);
         await act.Should().ThrowAsync<MalformedCursorException>();
     }
+
+    // ---- Sort by a key known only at run time (spec 0087) -------------------------------------------
+
+    [Theory]
+    [InlineData("-field:built", "amount DESC, id ASC")]
+    [InlineData("FIELD:built", "amount ASC, id ASC")]
+    [InlineData("customer,-field:kind", "customer ASC, status DESC, id ASC")]
+    [InlineData("field:kind,-customer", "status ASC, customer DESC, id ASC")]
+    public async Task OffsetPage_FamilyKey_OrdersByTheResolvedColumn_ThenTheFamilysTiebreakers(string sort, string orderBy) {
+        SkipUnlessAvailable();
+        var batch = await SeedAsync();
+        var expected = await HandWrittenAsync(batch, orderBy);
+
+        await using var session = NewSession();
+        var ids = new List<PagingOrderId>();
+        for (var number = 1; number <= 3; number++) {
+            var page = await session.QueryOffsetPageAsync(
+                Orders(batch), Offset(number, sort: sort), BoundFamilySort, cancellationToken: Ct);
+            ids.AddRange(page.Items.Select(static row => row.Id));
+        }
+
+        ids.Should().Equal(expected);
+        BoundFamilySort.Validate(sort).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("field,")]
+    [InlineData("my field:")]
+    [InlineData("+field:")]
+    [InlineData("-field:")]
+    public void Family_WithAPrefixThatCannotBeRead_IsRefusedWhenDeclared(string prefix) {
+        var builder = SqlSortMap<PagingOrder>.CreateBuilder("createdAt", PagingOrder.SortBy.CreatedAt);
+
+        var act = () => builder.AddFamily(prefix);
+
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void Map_WhoseKeysWouldReadTwoWays_IsRefusedWhenBuilt_AndAnUndeclaredFamilyCannotBeBound() {
+        var keyFirst = () => SqlSortMap<PagingOrder>.CreateBuilder("createdAt", PagingOrder.SortBy.CreatedAt)
+            .Add("fieldOrder", PagingOrder.SortBy.Amount).AddFamily("field").Build();
+        var familyFirst = () => SqlSortMap<PagingOrder>.CreateBuilder("createdAt", PagingOrder.SortBy.CreatedAt)
+            .AddFamily("field:").AddFamily("FIELD:x:").Build();
+
+        keyFirst.Should().Throw<ArgumentException>();
+        familyFirst.Should().Throw<ArgumentException>();
+        var unknown = () => FamilySort.WithFamily("calc:", static _ => null);
+        unknown.Should().Throw<ArgumentException>().WithParameterName("prefix");
+        FamilySort.KeyFamilies.Should().Equal(new SortKeyFamily("field:", SortDirection.Ascending));
+    }
+
+    [Fact]
+    public async Task KeysetPage_FamilyKey_VisitsEveryRowOnce_InTheResolvedOrder() {
+        SkipUnlessAvailable();
+        var batch = await SeedAsync();
+        var expected = await HandWrittenAsync(batch, "amount DESC, id ASC");
+
+        await using var session = NewSession();
+        var ids = new List<PagingOrderId>();
+        string? after = null;
+        do {
+            var page = await session.QueryKeysetPageAsync(
+                Orders(batch), Keyset(after, size: 7), BoundFamilySort, "-field:built", cancellationToken: Ct);
+            ids.AddRange(page.Items.Select(static row => row.Id));
+            after = page.HasNext ? page.EndCursor : null;
+        } while (after is not null);
+
+        ids.Should().Equal(expected);
+    }
+
+    [Theory]
+    [InlineData("field:other")]
+    [InlineData("amount")]
+    public async Task KeysetPage_CursorOfAFamilyKey_IsRefusedForAnotherKeyOfTheSameColumn(string otherSort) {
+        SkipUnlessAvailable();
+        var batch = await SeedAsync(5);
+        var amountSort = SqlSortMap<PagingOrder>
+            .CreateBuilder("amount", PagingOrder.SortBy.Amount).ThenBy(PagingOrder.SortBy.Id)
+            .AddFamily("field:").ThenBy(PagingOrder.SortBy.Id)
+            .Build()
+            .WithFamily("field:", static name =>
+                name.Equals("built", StringComparison.OrdinalIgnoreCase) || name == "other" ? PagingOrder.SortBy.Amount : null);
+
+        await using var session = NewSession();
+        var page = await session.QueryKeysetPageAsync(Orders(batch), Keyset(size: 2), amountSort, "field:built", cancellationToken: Ct);
+        // The same key in another case is the same key: its cursor reads.
+        var sameKey = await session.QueryKeysetPageAsync(
+            Orders(batch), Keyset(after: page.EndCursor, size: 2), amountSort, "FIELD:Built", cancellationToken: Ct);
+        var act = async () => await session.QueryKeysetPageAsync(
+            Orders(batch), Keyset(after: page.EndCursor), amountSort, otherSort, cancellationToken: Ct);
+
+        sameKey.Items.Should().HaveCount(2);
+        await act.Should().ThrowAsync<MalformedCursorException>();
+    }
+
+    [Fact]
+    public async Task Pages_FamilyKeyWithoutABoundResolver_ApplyTheDefaultOrder_AndValidateRefusesIt() {
+        SkipUnlessAvailable();
+        var batch = await SeedAsync();
+        var expected = await HandWrittenAsync(batch, "created_at DESC, id DESC");
+
+        await using var session = NewSession();
+        var offset = await session.QueryOffsetPageAsync(
+            Orders(batch), Offset(1, sort: "field:built"), FamilySort, cancellationToken: Ct);
+        var keyset = await session.QueryKeysetPageAsync(
+            Orders(batch), Keyset(), FamilySort, "field:built", cancellationToken: Ct);
+
+        offset.Items.Select(static row => row.Id).Should().Equal(expected.Take(10));
+        keyset.Items.Select(static row => row.Id).Should().Equal(expected.Take(10));
+        var refusal = FamilySort.Validate("field:built");
+        refusal!.Code.Should().Be(PagingErrorCodes.SortKeyUnknown);
+        refusal.Message.Should().Be("Unknown sort key 'field:built'. Allowed keys: createdAt, customer, field:*.");
+        BoundFamilySort.Validate("field:unknown").Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task KeysetPage_CursorOfADeclaredKey_KeepsTheTagItHadBeforeFamilies() {
+        SkipUnlessAvailable();
+        var batch = await SeedAsync(3);
+        // One column and no tiebreaker, so the cursor holds the tag and the amount 0 of the first row only.
+        var plain = SqlSortMap<PagingOrder>.CreateBuilder("amount", PagingOrder.SortBy.Amount).Build();
+        var withFamily = SqlSortMap<PagingOrder>.CreateBuilder("amount", PagingOrder.SortBy.Amount)
+            .AddFamily("field:")
+            .Build()
+            .WithFamily("field:", static _ => PagingOrder.SortBy.Amount);
+
+        await using var session = NewSession();
+        var before = await session.QueryKeysetPageAsync(Orders(batch), Keyset(size: 1), plain, cancellationToken: Ct);
+        var after = await session.QueryKeysetPageAsync(Orders(batch), Keyset(size: 1), withFamily, "amount", cancellationToken: Ct);
+
+        // Pinned: the cursor a declared key wrote before spec 0087, so a client's stored cursor still reads.
+        before.EndCursor.Should().Be(PinnedAmountCursor);
+        after.EndCursor.Should().Be(PinnedAmountCursor);
+    }
+
+    private const string PinnedAmountCursor = "Ahcd1gAAAAAA";
 
     // ---- Count a statement --------------------------------------------------------------------------
 

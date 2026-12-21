@@ -169,6 +169,57 @@ public sealed class ClientExportsSchemaTests {
         methods["invoices.byAccount"]!.AsObject().ContainsKey("maxSortLevels").Should().BeFalse();
     }
 
+    public sealed record Listing(int Id, string Name);
+
+    public sealed record ListListingsQuery {
+        public string? Sort { get; init; }
+    }
+
+    /// <summary>A handler whose sort map declares key families (spec 0087), the first descending.</summary>
+    public sealed class ListListings {
+        private static readonly SortMap<Listing> Sort = SortMap<Listing>
+            .CreateBuilder("name", l => l.Name).ThenBy(l => l.Id)
+            .AddFamily("field:", SortDirection.Descending).ThenBy(l => l.Id)
+            .AddFamily("calc:")
+            .Build();
+    }
+
+    [Fact]
+    public void SortKeyFamilies_AreExportedNextToTheSortKeys_InDeclarationOrder() {
+        var dispatcher = new JsonRpcDispatcher(Options)
+            .MapDelegate<ListListingsQuery, Row>(
+                "listings.list", (_, _, _) => ValueTask.FromResult<Result<Row>>(new Row("1")))
+            .Freeze();
+        var exportOptions = new OperationSchemaExportOptions {
+            HandlerTypes = new Dictionary<Type, Type> { [typeof(ListListingsQuery)] = typeof(ListListings) }
+        };
+
+        var method = JsonNode.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, Options, exportOptions))!
+            ["methods"]!["listings.list"]!.AsObject();
+
+        JsonNode.DeepEquals(
+                method["sortKeyFamilies"],
+                JsonNode.Parse("""
+                               [{"prefix":"field:","direction":"descending"},
+                                {"prefix":"calc:","direction":"ascending"}]
+                               """))
+            .Should().BeTrue();
+        JsonNode.DeepEquals(method["sortKeys"], JsonNode.Parse("""[{"key":"name","direction":"ascending","default":true}]"""))
+            .Should().BeTrue();
+        method.Select(static m => m.Key).Should().EndWith(["sortKeys", "maxSortLevels", "sortKeyFamilies"]);
+    }
+
+    [Fact]
+    public void SortKeyFamilies_AreAbsentForASortMapWithoutAFamily() {
+        var export = OperationSchemaExporter.Generate(Dispatcher().Registry, Options, ExportOptions());
+        var method = JsonNode.Parse(export)!["methods"]!["invoices.list"]!.AsObject();
+
+        method.ContainsKey("sortKeyFamilies").Should().BeFalse();
+        export.Should().NotContain("sortKeyFamilies");
+        // The members a method had before spec 0087, in the same order.
+        method.Select(static m => m.Key).Should().Equal("params", "result", "presets", "sortKeys", "maxSortLevels");
+    }
+
     [Fact]
     public void Constants_AreExportedPerCamelCasedModule_WithCanonicalValues() {
         var constants = Export()["constants"]!.AsObject();

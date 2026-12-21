@@ -2,6 +2,7 @@ import type {JsonSchema} from './schema.js'
 import {
   baseType,
   childContext,
+  constLiteral,
   formatPropertyName,
   isNullable,
   isNullOnly,
@@ -34,6 +35,13 @@ export function jsonSchemaToTypeScript(schema: JsonSchema, ctx: SchemaContext, i
   if (resolved['x-elarion-upload'] === true) {
     const upload = uploadInput === true ? 'File | Blob | UploadedFileRef' : 'UploadedFileRef'
     return nullable ? `${upload} | null | undefined` : upload
+  }
+
+  // A single admitted value (`const`): the type discriminator of a polymorphic record's case, typed as its literal so
+  // the discriminator narrows the union. Nullability as for an enum.
+  if (resolved.const !== undefined) {
+    const value = constLiteral(resolved, resolvedCtx)
+    return nullable && resolved.const !== null ? `${value} | null | undefined` : value
   }
 
   if (resolved.enum) {

@@ -1214,7 +1214,9 @@ a paged list needs it; a list that is not paged sorts by a nullable column with
 
 **The sort.** `SqlSortMap<T>` and the EF tier's `SortMap<T>` share their grammar (`key`, `+key`, `-key`, up to three
 comma-separated keys by default), their fallback to the default key, `Validate` with `paging.sort_key_unknown`, and
-their export in the schema (`sortKeys`, `maxSortLevels`), so the generated client and `useList` work with either. A
+their export in the schema (`sortKeys`, `maxSortLevels`), so the generated client and `useList` work with either. Both
+also declare [sort key families](/docs/capabilities/pagination#sort-keys-known-only-at-run-time) for keys known only at
+run time, which a request binds with `WithFamily`. A
 keyset list that lets a person pick the sort passes it as `requestedSort`; the keyset request has no sort.
 
 **Cursors.** A keyset cursor carries the sort columns' values and a tag of the record, the columns, their types and

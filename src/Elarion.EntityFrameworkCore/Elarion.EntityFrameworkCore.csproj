@@ -6,9 +6,12 @@
 
   <!-- The opt-in value-shape conventions (ElarionValueComparers, HasElarionJsonStringArray,
        UseElarionEnumStringConversions) configure a real ModelBuilder, so this package carries EF Core itself.
-       The provider-neutral base package is deliberate: nothing here touches a provider API. -->
+       Relational is for one feature: UseElarionJsonMembers registers a method-call translator that builds SQL for
+       the JsonMember reads (ADR-0122). Every relational provider brings it anyway. The package still references no
+       provider: the translator recognizes PostgreSQL by the provider's name and refuses every other one. -->
   <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore"/>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational"/>
   </ItemGroup>
 
   <!-- Ambient tenant scoping binds the provider-neutral ITenantScoped/ITenantContext contracts to an EF model

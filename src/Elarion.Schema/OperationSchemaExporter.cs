@@ -172,9 +172,11 @@ public static class OperationSchemaExporter {
             if (exportOptions?.HandlerTypes?.TryGetValue(route.RequestType, out var handlerType) == true) {
                 if (BuildPresetsNode(route, handlerType, requestSchema, valueOptions) is { } presetsNode)
                     method["presets"] = presetsNode;
-                if (BuildSortKeysNode(handlerType, out var maxSortLevels) is { } sortKeysNode) {
+                if (BuildSortKeysNode(handlerType, out var maxSortLevels, out var sortKeyFamilies) is { } sortKeysNode) {
                     method["sortKeys"] = sortKeysNode;
                     if (maxSortLevels is { } levels) method["maxSortLevels"] = levels;
+                    // The families of keys known only at run time (ADR-0122); absent without one, byte-identical.
+                    if (sortKeyFamilies is not null) method["sortKeyFamilies"] = sortKeyFamilies;
                 }
                 // What the method reads (a query) or writes (anything else) for client invalidation (ADR-0124). Only a
                 // handler that declares [Reads]/[Writes] exports it; without one the client applies the same default
@@ -409,15 +411,19 @@ public static class OperationSchemaExporter {
     /// <c>SortMap&lt;T&gt;</c> or a <c>SqlSortMap&lt;T&gt;</c>) — each key in declaration order with the direction a bare
     /// key applies and, on the default key, <c>default: true</c> — or <see langword="null"/> when the handler declares
     /// none or more than one (the generator warns, ELRPC012). <paramref name="maxLevels"/> is the map's
-    /// <c>MaxLevels</c>: how many keys one sort may combine.
+    /// <c>MaxLevels</c>: how many keys one sort may combine. <paramref name="keyFamilies"/> is the map's
+    /// <c>KeyFamilies</c> as <c>{ "prefix", "direction" }</c> in declaration order, or <see langword="null"/> when it
+    /// declares none.
     /// </summary>
     /// <remarks>
     /// The map is read by reflection because this build-time export references no paging package; the shape read
-    /// (<c>Keys</c> with <c>Key</c>, <c>Direction</c>, <c>IsDefault</c>, and <c>MaxLevels</c>) is <c>SortKeySet</c>'s.
+    /// (<c>Keys</c> with <c>Key</c>, <c>Direction</c>, <c>IsDefault</c>, <c>KeyFamilies</c> with <c>Prefix</c> and
+    /// <c>Direction</c>, and <c>MaxLevels</c>) is <c>SortKeySet</c>'s.
     /// </remarks>
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
-    private static JsonArray? BuildSortKeysNode(Type handlerType, out int? maxLevels) {
+    private static JsonArray? BuildSortKeysNode(Type handlerType, out int? maxLevels, out JsonArray? keyFamilies) {
         maxLevels = null;
+        keyFamilies = null;
         var maps = handlerType
             .GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
             .Where(static field => IsSortMap(field.FieldType))
@@ -439,6 +445,21 @@ public static class OperationSchemaExporter {
             };
             if (type.GetProperty("IsDefault")?.GetValue(key) is true) entry["default"] = true;
             array.Add((JsonNode)entry);
+        }
+
+        if (sortMap.GetType().GetProperty("KeyFamilies")?.GetValue(sortMap) is System.Collections.IEnumerable families) {
+            var familiesArray = new JsonArray();
+            foreach (var family in families) {
+                var type = family.GetType();
+                familiesArray.Add((JsonNode)new JsonObject {
+                    ["prefix"] = (string?)type.GetProperty("Prefix")?.GetValue(family),
+                    ["direction"] = type.GetProperty("Direction")?.GetValue(family)?.ToString() == "Descending"
+                        ? "descending"
+                        : "ascending"
+                });
+            }
+
+            if (familiesArray.Count > 0) keyFamilies = familiesArray;
         }
 
         return array.Count > 0 ? array : null;
@@ -932,6 +953,13 @@ public static class OperationSchemaExporter {
         obj.Remove("required");
 
         var required = new JsonArray();
+        // A case of a polymorphic record ([JsonPolymorphic], ADR-0122) carries the type discriminator as a constant. It
+        // is no member of the case's metadata, but the serializer always writes it and needs it to read the case, so it
+        // stays required: a client tells the cases apart by it.
+        if (ctx.BaseTypeInfo?.PolymorphismOptions?.TypeDiscriminatorPropertyName is { } discriminator
+            && properties.ContainsKey(discriminator))
+            required.Add((JsonNode?)JsonValue.Create(discriminator));
+
         var typeMarked = direction == SchemaDirection.Request
                          && ctx.TypeInfo.Type.IsDefined(typeof(PresenceRequiredAttribute), inherit: false);
         foreach (var property in ctx.TypeInfo.Properties) {

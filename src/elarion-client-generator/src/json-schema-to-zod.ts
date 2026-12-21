@@ -2,6 +2,7 @@ import type {JsonSchema} from './schema.js'
 import {
   baseType,
   childContext,
+  constLiteral,
   formatPropertyName,
   isNullable,
   isNullOnly,
@@ -41,6 +42,11 @@ export function jsonSchemaToZod(
   // carry the reference. Declared limits reject a file before it is uploaded; a reference was checked when it was.
   if (resolved['x-elarion-upload'] === true) {
     return nullish(uploadInput === true ? `z.union([${uploadFileSchema(resolved)}, z.string()])` : 'z.string()', nullable)
+  }
+
+  // A single admitted value (`const`), such as the type discriminator of a polymorphic record's case: only that value.
+  if (resolved.const !== undefined) {
+    return nullish(`z.literal(${constLiteral(resolved, resolvedCtx)})`, nullable && resolved.const !== null)
   }
 
   if (resolved.enum) {

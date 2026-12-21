@@ -204,10 +204,34 @@ public sealed class QueryablePagingExtensionsTests {
         page.HasNext.Should().BeTrue();
     }
 
+    [Fact]
+    public async Task ToOffsetPageAsync_BoundSortKeyFamily_OrdersByTheResolvedKey() {
+        var data = Items(10).AsAsyncQueryable();
+        var sort = FamilySort.WithFamily("attr:", name => name == "created"
+            ? SortKeySelector<TestEntity>.By(e => (DateTime?)e.CreatedAt, SortNulls.Last)
+            : null);
+
+        var page = await data.ToOffsetPageAsync(
+            new OffsetPageRequest { Page = 2, Size = 3, Sort = "-attr:created" }, Project, sort, cancellationToken: Token);
+        var unbound = await data.ToOffsetPageAsync(
+            new OffsetPageRequest { Page = 1, Size = 3, Sort = "-attr:created" }, Project, FamilySort,
+            cancellationToken: Token);
+
+        page.Items.Select(i => i.Name).Should().Equal("item6", "item5", "item4");
+        page.Total.Should().Be(10);
+        // Without a bound resolver the key is unknown and the default (name) applies.
+        unbound.Items.Select(i => i.Name).Should().Equal("item0", "item1", "item2");
+    }
+
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     private static readonly SortMap<TestEntity> DefaultSort =
         SortMap<TestEntity>.CreateBuilder("createdAt", e => e.CreatedAt).Add("name", e => e.Name).Build();
+
+    private static readonly SortMap<TestEntity> FamilySort = SortMap<TestEntity>
+        .CreateBuilder("name", e => e.Name)
+        .AddFamily("attr:").ThenBy(e => e.Id)
+        .Build();
 
     private static readonly Expression<Func<TestEntity, TestDto>> Project = e => new TestDto(e.Id, e.Name);
 
