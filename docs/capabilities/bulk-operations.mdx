@@ -46,6 +46,28 @@ await db.Orders.ExecuteInsertAsync(ReadRowsAsync(file, ct), ct);
 An insert never handles a conflict: a row that violates a constraint fails the call, and none of its rows is stored.
 To insert what is new and update or keep what is stored, use the upsert.
 
+### A stream from a query on the same connection
+
+A stream that reads from the database cannot feed a bulk verb on the same connection. The query's reader keeps the
+connection busy until it is read to the end, and Npgsql runs one command at a time on a connection, so the call fails
+before it writes a row:
+
+```csharp
+// Fails: NpgsqlOperationInProgressException, "A command is already in progress: SELECT …"
+await db.Archive.ExecuteInsertAsync(db.Orders.Where(o => o.ClosedAt < cutoff).AsAsyncEnumerable().Select(ToArchived), ct);
+```
+
+Inside an Elarion scope every context registered with `UseDbContext` shares the session's connection, so a second
+context does not help there. To move rows from one table to another:
+
+- **Let the database do it** with one `INSERT … SELECT` (`db.Database.ExecuteSqlAsync(…)`): the rows never leave the
+  server, and it is one statement in the current transaction.
+- **Page by keyset** when each row must pass through .NET: read a page of a few thousand rows into a list, write it
+  with a bulk verb, read the next page. Each page is a short statement on the one connection, in the one
+  transaction.
+- **Read through a context of its own**, on a connection of its own, only outside the unit of work: the read and the
+  write are then two transactions, not one.
+
 ## Upsert
 
 ```csharp
