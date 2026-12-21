@@ -12,7 +12,7 @@ import type {JsonSchema, RpcSchema} from './schema.js'
  * The values the server exports next to the method schemas (ADR-0100), rendered as typed constants at the end of the
  * schemas file: `rpcLimits` (every params member's limits, by path) with `rpcLimitsOf` (one member's), `rpcUploadLimits` (every upload member with its
  * limits, which the client's uploadFile checks), `rpcPresets` (named params values, typed by the method), `rpcSortKeys`
- * with `rpcMaxSortLevels`, and `rpcConstants`. Each block is emitted only when it has an entry, so a schema without any produces byte-identical
+ * with `rpcMaxSortLevels` and `rpcSortKeyFamilies`, and `rpcConstants`. Each block is emitted only when it has an entry, so a schema without any produces byte-identical
  * output.
  */
 export function generateClientExportsLines(schema: RpcSchema, methods: readonly string[], typesImport: string): {
@@ -125,6 +125,29 @@ export function generateClientExportsLines(schema: RpcSchema, methods: readonly 
       ' * keys is refused, so a sort picker stops offering keys at this count.',
       ' */',
       `export const rpcMaxSortLevels = ${literal(values, 0)} as const`,
+      '',
+    )
+  }
+
+  const familyMethods = methods.filter((method) => (schema.methods[method].sortKeyFamilies ?? []).length > 0)
+  if (familyMethods.length > 0) {
+    const values = Object.fromEntries(familyMethods.map((method) => [
+      method,
+      (schema.methods[method].sortKeyFamilies ?? []).map((family) => ({
+        prefix: family.prefix,
+        direction: family.direction,
+      })),
+    ]))
+    lines.push(
+      '/**',
+      ' * The sort key families each method\'s handler declares (ADR-0122), in declaration order. A key that starts with a',
+      ' * family\'s prefix and is no key of `rpcSortKeys` names a value the server knows only per request (`field:<id>`);',
+      ' * the server refuses a name it does not know. A bare family key sorts in the family\'s `direction`; `+` and `-`',
+      ' * force ascending and descending, and family keys combine with declared keys under the same level cap.',
+      ' */',
+      `export const rpcSortKeyFamilies = ${literal(values, 0)} as const`,
+      '',
+      'export type RpcSortKeyFamilies = typeof rpcSortKeyFamilies',
       '',
     )
   }

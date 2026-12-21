@@ -47,6 +47,10 @@
     <!-- The timeout-tag cases the generated TypeScript client is tested with; ClientTagAnalyzerTests reads the same. -->
     <None Include="../../src/elarion-client-generator/tests/timeout-tag-cases.json"
           Link="Analyzers/Fixtures/timeout-tag-cases.json" CopyToOutputDirectory="PreserveNewest"/>
+    <!-- The export of a polymorphic record the generated TypeScript client renders as a union; PolymorphicMemberSchemaTests
+         checks the export still writes it. -->
+    <None Include="../../src/elarion-client-generator/tests/polymorphic-member-schema.json"
+          Link="JsonRpc/Fixtures/polymorphic-member-schema.json" CopyToOutputDirectory="PreserveNewest"/>
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Elarion.Abstractions/Elarion.Abstractions.csproj"/>

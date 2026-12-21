@@ -285,6 +285,63 @@ builder.Services.ConfigureElarionJson(o =>
 Schema export reads the same accessor, so the exported operation schema matches exactly what the server
 serializes.
 
+## A value whose type is chosen at run time
+
+Some values have a type that is data: administrators define fields per kind of record (a text, a number, a date, a
+yes/no, a choice), and which type a field's value has is known only from its definition. Elarion ships no value type
+for them; the contract stays the application's, in one of two patterns. In both, which kind a field takes is data, so
+the wire contract checks at most that a value is *of some kind*. The handler checks every value against its definition
+inside the transaction and answers `AppError.Validation` at the value's path, as for any rule that needs data (see
+[Validation](/docs/concepts/validation)).
+
+**Canonical text with exported formats.** The value member is a string in one canonical form per kind: an ISO date, a
+decimal with a point and no grouping, `true` or `false`, the id of a choice. The format of each kind is a written
+contract: export it as a [client constant](/docs/reference/attributes#clientconstants), so the client formats and checks
+with the server's rules, and let the definitions query carry each field's kind.
+
+```csharp
+public sealed record FieldValueInput(string FieldId, string? Value);   // "2026-03-01", "12.50", "true"
+
+[ClientConstants]
+internal static class FieldFormats {
+    public const string NumberPattern = "^[+-]?[0-9]+(\\.[0-9]+)?$";     // rpcConstants.fields.numberPattern
+    public const string DatePattern = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$";   // rpcConstants.fields.datePattern
+}
+```
+
+**A discriminated union.** An abstract record with `[JsonPolymorphic]` and one `[JsonDerivedType]` per kind, each case
+carrying its value in its natural JSON type. The schema exports the cases with the discriminator as a constant, and the
+generated client renders a TypeScript union the discriminator narrows and a Zod union that refuses a value of no kind
+(see [a polymorphic record maps to a discriminated union](/docs/capabilities/transports/typescript-client#a-polymorphic-record-maps-to-a-discriminated-union)).
+
+```csharp
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
+[JsonDerivedType(typeof(TextValue), "text")]
+[JsonDerivedType(typeof(DateValue), "date")]
+[JsonDerivedType(typeof(YesNoValue), "yesNo")]
+public abstract record FieldValue;
+
+public sealed record TextValue(string Value) : FieldValue;
+public sealed record DateValue(DateOnly Value) : FieldValue;
+public sealed record YesNoValue(bool Value) : FieldValue;
+
+public sealed record FieldValueInput(string FieldId, FieldValue Value);   // { "kind": "date", "value": "2026-03-01" }
+```
+
+Which to pick:
+
+- **Canonical text when the store holds canonical text, or when values are decimals.** A union on the wire then adds a
+  conversion between the union and the stored text in both directions, on every save and read. A `decimal` holds 28
+  digits, the generated client's `number` 15 to 17; text carries every digit.
+- **The union for a new contract whose kinds have natural JSON types.** It adds the JSON type of each value and the
+  list of kinds to the schema, so the client and an MCP tool's input schema learn them.
+- **An application that already ships canonical text keeps it.** Moving to the union changes the wire shape of every
+  command and response that carries values, breaks every outside caller, and improves nothing a user sees; exporting
+  the formats as constants closes the gap of an unwritten second contract.
+
+[ADR-0122](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0122-typed-dynamic-values-and-runtime-sort-keys.md)
+records the trade-offs.
+
 ## AOT considerations
 
 The canonical options are **AOT-strict by default**: no reflection-based `DefaultJsonTypeInfoResolver`

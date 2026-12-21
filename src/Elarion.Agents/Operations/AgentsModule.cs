@@ -264,9 +264,7 @@ public sealed class RunAgent(AgentSessions sessions) : IStreamHandler<AgentRunRe
             return AppError.Validation("The body is not an AG-UI RunAgentInput with a threadId.", AgentRunErrors.InvalidInput);
 
         var run = await sessions.RunAsync(input, ct);
-        return run.IsSuccess
-            ? Result<IAsyncEnumerable<JsonElement>>.Success(Serialize(run.Value!))
-            : run.Error;
+        return run.IsSuccess ? Result.Success(Serialize(run.Value!)) : run.Error;
     }
 
     private static async IAsyncEnumerable<JsonElement> Serialize(IAsyncEnumerable<BaseEvent> events,

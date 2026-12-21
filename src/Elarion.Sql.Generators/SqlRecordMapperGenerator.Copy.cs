@@ -8,8 +8,20 @@ namespace Elarion.Sql.Generators;
 public sealed partial class SqlRecordMapperGenerator {
     /// <summary>The <c>COPY … FROM STDIN (FORMAT BINARY)</c> of the columns that are not [SqlGenerated].</summary>
     private static string CopySql(SqlRecordModel model) {
-        var written = model.Columns.Where(static column => !column.IsGenerated).Select(static column => column.SqlName);
-        return $"COPY {model.TableName} ({string.Join(", ", written)}) FROM STDIN (FORMAT BINARY)";
+        return $"COPY {model.TableName} ({CopyColumns(model)}) FROM STDIN (FORMAT BINARY)";
+    }
+
+    /// <summary>
+    /// The constant expression of the same COPY into the staging table, whose name <c>SqlCopyStaging.Table</c> holds.
+    /// </summary>
+    private static string CopyStagedSql(SqlRecordModel model) {
+        return "\"COPY \" + global::Elarion.Sql.SqlCopyStaging.Table + "
+               + SourceLiterals.String($" ({CopyColumns(model)}) FROM STDIN (FORMAT BINARY)");
+    }
+
+    /// <summary>The columns the copy writes, comma-separated, in the order it writes them.</summary>
+    private static string CopyColumns(SqlRecordModel model) {
+        return string.Join(", ", model.Columns.Where(static column => !column.IsGenerated).Select(static column => column.SqlName));
     }
 
     /// <summary>The mapper's COPY text, its writer and the instance method that writes the rows.</summary>
@@ -25,6 +37,9 @@ public sealed partial class SqlRecordMapperGenerator {
                                  /// <summary>The binary COPY of every column that is not [SqlGenerated], in the order <see cref="CopyRowsAsync"/> writes them (ADR-0174).</summary>
                                  public const string CopyIn = {{SourceLiterals.String(CopySql(model))}};
 
+                                 /// <summary>The binary COPY into the staging table, for a table whose row-level security applies to the login (ADR-0174).</summary>
+                                 public const string CopyInStaged = {{CopyStagedSql(model)}};
+
                                  /// <summary>The writer <c>CopyInAsync</c> uses on a PostgreSQL connection.</summary>
                                  public static global::Elarion.Sql.SqlCopyIn<{{type}}> Copy { get; } = new CopyWriter();
 
@@ -37,14 +52,25 @@ public sealed partial class SqlRecordMapperGenerator {
                                          global::System.Collections.Generic.IEnumerable<{{type}}> rows,
                                          global::System.Threading.CancellationToken cancellationToken) =>
                                          Instance.CopyRowsAsync((global::Npgsql.NpgsqlConnection)connection, rows, cancellationToken);
+
+                                     public override global::Elarion.Sql.SqlCopyStaging Staging { get; } =
+                                         new({{SourceLiterals.String(model.TableName)}}, {{SourceLiterals.String(CopyColumns(model))}});
+
+                                     public override global::System.Threading.Tasks.ValueTask<long> CopyStagedAsync(
+                                         global::System.Data.Common.DbConnection connection,
+                                         global::System.Collections.Generic.IEnumerable<{{type}}> rows,
+                                         global::Elarion.Sql.SqlTenantStamp? tenant,
+                                         global::System.Threading.CancellationToken cancellationToken) =>
+                                         Instance.CopyRowsAsync((global::Npgsql.NpgsqlConnection)connection, rows, cancellationToken{{(model.Tenant is null ? "" : ", tenant")}}, staged: true);
                              {{TenantCopyOverride(model)}}    }
 
-                                 /// <summary>Copies <paramref name="rows"/> with binary COPY on the open <paramref name="connection"/>, in its transaction.</summary>
+                                 /// <summary>Copies <paramref name="rows"/> with binary COPY on the open <paramref name="connection"/>, in its transaction: into the table, or into the staging table when <paramref name="staged"/>.</summary>
                                  public async global::System.Threading.Tasks.ValueTask<long> CopyRowsAsync(
                                      global::Npgsql.NpgsqlConnection connection,
                                      global::System.Collections.Generic.IEnumerable<{{type}}> rows,
-                                     global::System.Threading.CancellationToken cancellationToken{{(model.Tenant is null ? "" : ",\n        global::Elarion.Sql.SqlTenantStamp? tenant = null")}}) {
-                                     var importer = await connection.BeginBinaryImportAsync(CopyIn, cancellationToken).ConfigureAwait(false);
+                                     global::System.Threading.CancellationToken cancellationToken{{(model.Tenant is null ? "" : ",\n        global::Elarion.Sql.SqlTenantStamp? tenant = null")}},
+                                     bool staged = false) {
+                                     var importer = await connection.BeginBinaryImportAsync(staged ? CopyInStaged : CopyIn, cancellationToken).ConfigureAwait(false);
                                      await using (global::System.Threading.Tasks.TaskAsyncEnumerableExtensions.ConfigureAwait(importer, false)) {
                                          foreach (var row in rows) {
                                              await importer.StartRowAsync(cancellationToken).ConfigureAwait(false);

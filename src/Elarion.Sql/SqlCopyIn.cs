@@ -31,4 +31,20 @@ public abstract class SqlCopyIn<T> {
         CancellationToken cancellationToken) {
         return CopyAsync(connection, rows, cancellationToken);
     }
+
+    /// <summary>
+    /// The staged copy of the record's table, which <c>CopyInAsync</c> takes when the table's row-level security applies
+    /// to the login (PostgreSQL refuses <c>COPY … FROM</c> there); <see langword="null"/> when the writer cannot stage.
+    /// </summary>
+    public virtual SqlCopyStaging? Staging => null;
+
+    /// <summary>
+    /// Copies <paramref name="rows"/> into <see cref="SqlCopyStaging.Table"/>, which the open transaction of
+    /// <paramref name="connection"/> holds, writing a tenant-scoped record's tenant through <paramref name="tenant"/> as
+    /// <see cref="CopyAsync(DbConnection, IEnumerable{T}, SqlTenantStamp, CancellationToken)"/> does.
+    /// </summary>
+    public virtual ValueTask<long> CopyStagedAsync(DbConnection connection, IEnumerable<T> rows, SqlTenantStamp? tenant,
+        CancellationToken cancellationToken) {
+        throw new NotSupportedException($"The COPY writer of {typeof(T)} has no staged copy.");
+    }
 }

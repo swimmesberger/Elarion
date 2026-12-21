@@ -323,6 +323,58 @@ result: z.union([z.strictObject({ ... }), z.strictObject({ ... })])
 Validation attributes on the case types are enforced on the active case, at the property's path
 (see [Validation](/docs/concepts/validation)).
 
+## A polymorphic record maps to a discriminated union
+
+An abstract record with `[JsonPolymorphic]` and one `[JsonDerivedType]` per case is written with a type discriminator,
+a property whose value names the case. The schema exports it as `anyOf`, one object schema per case, each with the
+discriminator as a `const` and required; the generator turns that into a TypeScript union the discriminator narrows and
+a Zod `z.union` of strict objects:
+
+```csharp
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
+[JsonDerivedType(typeof(TextValue), "text")]
+[JsonDerivedType(typeof(NumberValue), "number")]
+[JsonDerivedType(typeof(DateValue), "date")]
+public abstract record FieldValue;
+
+public sealed record TextValue(string Value) : FieldValue;
+public sealed record NumberValue(decimal Value) : FieldValue;
+public sealed record DateValue(DateOnly Value) : FieldValue;
+
+public sealed record SaveFieldValues(FieldValue Value, IReadOnlyList<FieldValue> Values);
+```
+
+```ts
+// rpc-types.ts
+value: { kind: "text"; value: string } | { kind: "number"; value: number } | { kind: "date"; value: string }
+// rpc-schemas.ts
+value: z.union([
+  z.strictObject({ kind: z.literal("text"), value: z.string() }),
+  z.strictObject({ kind: z.literal("number"), value: z.number() }),
+  z.strictObject({ kind: z.literal("date"), value: z.string() }),
+])
+
+// The discriminator narrows: in each branch `field.value` has the case's type.
+function display(field: RpcParams<'fields.save'>['value']): string {
+  switch (field.kind) {
+    case 'text': return field.value
+    case 'number': return field.value.toFixed(2)
+    case 'date': return field.value
+  }
+}
+```
+
+- **Params validation refuses a value of no case**: a `kind` no case declares, a case without its `kind`, and a case
+  whose value has another JSON type (`{ kind: "number", value: "12" }`) fail before the request is sent.
+- **The discriminator's name is the record's** (`TypeDiscriminatorPropertyName`, `$type` when the attribute sets none),
+  and so are the case names.
+- **A `decimal` is a JS `number`** here like anywhere else, so it keeps 15 to 17 significant digits on the client. For
+  values whose kind is data rather than a type, see
+  [a value whose type is chosen at run time](/docs/capabilities/serialization#a-value-whose-type-is-chosen-at-run-time).
+
+The generator reads the keyword `const` wherever it appears: a member with `{ "const": "x" }` is typed as the literal
+`"x"` and validated with `z.literal("x")`, nullable when the member admits `null`.
+
 ## Client-event subscriptions
 
 When the schema declares an `events` block (the host registers
@@ -778,8 +830,8 @@ the same default, so a schema without declarations does not change.
 
 ## Limits, presets, sort keys and constants
 
-Four more exports at the end of `rpc-schemas.ts` carry values the server declares, so a page shows or sends them
-instead of copying them. Each is emitted only when the schema has an entry for it; `rpc-types.ts` and
+The exports at the end of `rpc-schemas.ts` carry values the server declares, so a page shows or sends them instead
+of copying them. Each is emitted only when the schema has an entry for it; `rpc-types.ts` and
 `rpc-client.ts` never change. (`rpcUploadLimits`, emitted whenever params take an uploaded file, is described under
 [upload limits](#upload-limits-in-the-users-language).)
 
@@ -789,10 +841,13 @@ instead of copying them. Each is emitted only when the schema has an entry for i
 | `rpcPresets` | Named request values per method, each typed as the method's params. | [`[RequestPreset]`](/docs/reference/attributes#requestpreset) on the handler |
 | `rpcSortKeys` | The keys the handler's sort map allows, in declaration order, with the direction a bare key applies and which one is the default. | The handler's [`SortMap` or `SqlSortMap`](/docs/capabilities/pagination#offset-pagination) |
 | `rpcMaxSortLevels` | How many of those keys one sort may combine (`+city,-name`), per method in `rpcSortKeys`. | The same sort map (`MaxLevels`) |
+| `rpcSortKeyFamilies` | The sort key families of the sort map, in declaration order, each a `prefix` and the `direction` a bare key applies. A key `<prefix><name>` sorts by a value whose names the server knows only per request (a field defined at run time); it combines with the declared keys under the same cap, and the server refuses a name it does not know. Typed as `RpcSortKeyFamilies`. | The same sort map (`AddFamily`) |
 | `rpcConstants` | Each module's exported constants, as literal types. | [`[ClientConstants]`](/docs/reference/attributes#clientconstants) |
 
 ```ts
-import { rpcConstants, rpcLimits, rpcMaxSortLevels, rpcPresets, rpcSortKeys } from './generated/rpc-schemas'
+import {
+  rpcConstants, rpcLimits, rpcMaxSortLevels, rpcPresets, rpcSortKeyFamilies, rpcSortKeys,
+} from './generated/rpc-schemas'
 
 // "up to 10 receipts" and the disabled button read the server's [MaxLength(10)], typed as 10.
 const maxReceipts = rpcLimits['documents.upload'].receipts.maxItems
@@ -805,6 +860,9 @@ const page = await rpc.invoices.list({ ...rpcPresets['invoices.list'].toTransfer
 const sortable = rpcSortKeys['invoices.list'].map((sortKey) => sortKey.key)
 // Shift-click adds a sort level until the handler's cap (3 unless its SortMap sets MaxLevels).
 const maxSortLevels = rpcMaxSortLevels['invoices.list']
+// A column of a field defined at run time sorts by its family key: "field:<id>", from the definitions the page shows.
+const [fields] = rpcSortKeyFamilies['invoices.list']                 // { prefix: "field:", direction: "ascending" }
+const fieldSortKeys = definitions.map((definition) => `${fields.prefix}${definition.id}`)
 
 const currencies = rpcConstants.billing.currencies   // readonly ["EUR", "CHF"]
 ```

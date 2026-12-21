@@ -1,7 +1,14 @@
 # Update log
 
+## 2026-12-21
+
+* **Update**: the amendment of [ADR-0174](decisions/0174-binary-copy-on-the-sql-session.md) gained the benchmark of the check and the staged copy, and says the staged copy answers the rows the move stored; the [glossary](../GLOSSARY.md) entry Copy-in names the staged case.
+* **Update**: [ADR-0174](decisions/0174-binary-copy-on-the-sql-session.md) gained an amendment: CopyInAsync stages the rows in a temporary table and moves them with one INSERT … SELECT where row-level security applies to the login, since PostgreSQL refuses COPY FROM there (the forced tenant policy of ADR-0190).
+
 ## 2026-12-20
 
+* **Update**: [ADR-0122](decisions/0122-typed-dynamic-values-and-runtime-sort-keys.md) now records what building it showed: a number reads at most 28 digits, the column must be `jsonb`, a date member cannot carry an expression index, a list on the SQL session sorts by one field of a family per computed column, and the discriminated union did not generate before the export kept the discriminator required.
+* **Update**: [ADR-0122](decisions/0122-typed-dynamic-values-and-runtime-sort-keys.md) revised from a draft for discussion into a decision: sort key families on both tiers and in the schema, a typed read of a JSON member (`JsonMember`) for EF Core on PostgreSQL instead of a filter map, and canonical text with exported formats as the recommended pattern for values whose type is chosen at run time, with the discriminated union proven by a generator test; [spec 0087](../specs/0087-run-time-sort-keys-and-json-members.md) and its [plan](../specs/0087-run-time-sort-keys-and-json-members.plan.md) build it
 * **Creation**: [ADR-0242](decisions/0242-an-agent-skill-ships-in-the-elarion-package.md) (accepted): the `elarion` skill ships in the `Elarion` NuGet package, after Microsoft described the convention for skills in packages
 * **Update**: [ADR-0243](decisions/0243-a-job-handler-is-application-only.md) and [ADR-0244](decisions/0244-the-events-client-reads-its-stream-with-fetch.md) accepted
 * **Added**: [ADR-0244](decisions/0244-the-events-client-reads-its-stream-with-fetch.md) (proposed), the events client reads its stream with fetch so a bearer token reaches it

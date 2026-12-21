@@ -427,6 +427,112 @@ UTC, so keep the local offset in its own column if the application needs it — 
 SQL client. This stays a documented recipe rather than a shipped API because it is provider-specific and
 lossy; Elarion's centre of gravity is PostgreSQL, where `timestamptz` sorts correctly with no surrogate.
 
+## Reading a member of a JSON column
+
+An entity that keeps a JSON object as text in a `jsonb` column, values whose keys are known only at run time for
+example, can order and filter by one of its members. `JsonMember` reads one top-level member of the object as text, a
+number, a date or a Boolean, with the same answer in a query on PostgreSQL and in memory. The column is a `string?`
+property mapped to `jsonb`, and the context's options turn the translation on:
+
+```csharp
+builder.Property(e => e.Details).HasColumnType("jsonb");   // string? Details: { "built": "1998", "listed": "2026-03-01" }
+
+builder.Services.AddDbContext<AppDbContext>(options => options
+    .UseNpgsql(connectionString)
+    .UseElarionJsonMembers());
+```
+
+| Method | Reads | As |
+| --- | --- | --- |
+| `JsonMember.Text(json, member)` | a string as itself; a JSON number or Boolean as its text; an object or array is no text | `string?` |
+| `JsonMember.Number(json, member)` | a JSON number, or a string of an optional sign, digits and an optional fraction of a point and digits, with at most 28 digits in all | `decimal?` |
+| `JsonMember.Date(json, member)` | a string `yyyy-MM-dd` that is a calendar date | `DateOnly?` |
+| `JsonMember.Boolean(json, member)` | a JSON Boolean, or the string `true` or `false` | `bool?` |
+
+**Reading never fails.** A `NULL` column, JSON that is not an object, a missing member, JSON `null`, or a value that does
+not read as the type (`"abc"`, `"1e5"`, `"12,5"`, `"2026-13-45"`, `"yes"`) is `null`. On PostgreSQL a number or a date
+is cast only inside a `CASE` whose test (`regexp_like`, `pg_input_is_valid`) proved that the member's text reads as one,
+so one hand-edited row costs that row its value, not the list. Each method reads the member's text as
+`jsonb_extract_path_text` prints it, so canonical text (`"12.50"`) and a native JSON number (`12.50`) read alike, and a
+number with an exponent reads as its value: `jsonb` stores `1e5` as `100000`, and `Text` answers that. A number reads
+when it has at most 28 digits, counting those before and after the point, because a `decimal` holds every such number
+exactly; a longer one is `null` on both sides, where PostgreSQL would otherwise hand back a value that overflows a
+`decimal`.
+
+**One meaning in two places.** The methods have bodies with the same rules, so a rule applied to loaded objects and a
+unit test over LINQ to objects give the PostgreSQL answer. The one difference is that of every text column: texts
+compare by the database's collation on PostgreSQL and by ordinal in memory, so an order by `Text` can differ for
+strings the collation ranks differently.
+
+**PostgreSQL only.** On another relational provider a query that reaches a call throws an `InvalidOperationException`
+that names the provider: SQLite has no test for "this text is a date" that could keep the rules. A context without
+`UseElarionJsonMembers()` cannot translate an order or a filter by a call and fails loudly; only a final projection is
+evaluated on the loaded text instead.
+
+The member name is a value: a captured variable is sent as a parameter, and a constant is written as a quoted literal.
+A name that comes from a request is looked up in what the application knows first, never spliced into a statement.
+
+### Filters and orders
+
+A call is an ordinary expression, so it goes into a `Where`, an `OrderBy` and a projection. A filter by a member is a
+typed request member the handler translates, and written once over an interface the entities share, it serves every
+one of them ([ADR-0122](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0122-typed-dynamic-values-and-runtime-sort-keys.md),
+section 3). `DetailFilter` and `DetailKind` are the application's own types:
+
+```csharp
+public interface IHasDetails {
+    string? Details { get; }
+}
+
+public static IQueryable<T> WhereDetail<T>(IQueryable<T> query, string key, DetailFilter filter)
+    where T : class, IHasDetails {
+    return filter.Kind switch {
+        DetailKind.Number => query.Where(r => JsonMember.Number(r.Details, key) >= filter.From
+                                           && JsonMember.Number(r.Details, key) <= filter.To),
+        DetailKind.Date => query.Where(r => JsonMember.Date(r.Details, key) >= filter.FromDate),
+        DetailKind.Choice => query.Where(r => filter.Values.Contains(JsonMember.Text(r.Details, key))),
+        _ => query.Where(r => JsonMember.Text(r.Details, key)!.Contains(filter.Text)),
+    };
+}
+```
+
+A member is absent on many rows. To order the rows without a value last in both directions, order by the null test
+first. Without it PostgreSQL puts them first in a descending order and LINQ to objects first in an ascending one; with it
+both put them last:
+
+```csharp
+var ascending = query
+    .OrderBy(r => JsonMember.Number(r.Details, key) == null)
+    .ThenBy(r => JsonMember.Number(r.Details, key));
+var descending = query
+    .OrderBy(r => JsonMember.Number(r.Details, key) == null)
+    .ThenByDescending(r => JsonMember.Number(r.Details, key));
+```
+
+A list whose sort keys exist only at run time binds such a selector to a sort key family; see
+[Pagination](/docs/capabilities/pagination).
+
+### An index for a member that is read often
+
+At the scale Elarion targets, a sort or a filter over a `jsonb` expression on a few thousand rows needs no index. A
+number member that is filtered often gets an expression index on exactly the expression the query reads, with the member
+as a literal (the expression `ToQueryString()` shows). PostgreSQL then uses it for a filter such as `>=` or a range, also
+when the query sends the member as a parameter:
+
+```csharp
+migrationBuilder.Sql("""
+    CREATE INDEX ix_listings_built ON listings ((CASE
+        WHEN jsonb_typeof(details) = 'object'
+         AND regexp_like(jsonb_extract_path_text(details, 'built'), '^[+-]?[0-9]+(\.[0-9]+)?$')
+         AND length(translate(jsonb_extract_path_text(details, 'built'), '+-.', '')) <= 28
+        THEN jsonb_extract_path_text(details, 'built')::numeric
+    END));
+    """);
+```
+
+A date member cannot be indexed that way, because `pg_input_is_valid` is not immutable: a date member that is sorted or
+filtered often belongs in a column of its own, with a declared sort key.
+
 ## Interceptors and their order
 
 Elarion's EF Core features attach their interceptors through `IDbContextOptionsConfiguration<TContext>`, so a host

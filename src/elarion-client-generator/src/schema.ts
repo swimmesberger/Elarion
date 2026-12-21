@@ -5,6 +5,12 @@ export interface JsonSchema {
   required?: string[]
   items?: JsonSchema
   enum?: Array<string | number | boolean | null>
+  /**
+   * The one value the node admits (JSON Schema 2020-12). The server exports the type discriminator of each case of a
+   * polymorphic record (`[JsonPolymorphic]`) this way; the generator renders it as that literal. Only a scalar is
+   * supported.
+   */
+  const?: string | number | boolean | null
   format?: string
   default?: unknown
   oneOf?: unknown[]
@@ -119,6 +125,11 @@ export interface RpcMethodSchema {
   sortKeys?: RpcSortKeySchema[]
   /** How many keys one sort may combine (the sort map's `MaxLevels`); exported with `sortKeys`. */
   maxSortLevels?: number
+  /**
+   * The sort key families the handler's sort map declares (ADR-0122), in declaration order: a key that starts with a
+   * family's prefix and is no declared key is resolved by the server per request. Omitted when it declares none.
+   */
+  sortKeyFamilies?: RpcSortKeyFamilySchema[]
 }
 
 /**
@@ -157,6 +168,15 @@ export interface RpcSortKeySchema {
   direction: 'ascending' | 'descending'
   /** Set on the key applied when the request names none. */
   default?: boolean
+}
+
+/**
+ * One sort key family: a key `<prefix><name>` whose names the server knows per request. A bare key sorts in `direction`;
+ * `+key`/`-key` force ascending/descending.
+ */
+export interface RpcSortKeyFamilySchema {
+  prefix: string
+  direction: 'ascending' | 'descending'
 }
 
 /**

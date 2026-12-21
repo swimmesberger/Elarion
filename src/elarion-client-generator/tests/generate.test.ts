@@ -1,7 +1,8 @@
 import {describe, expect, it, vi} from 'vitest'
-import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
+import {mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs'
+import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {dirname, join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import ts from 'typescript'
 import {
@@ -3306,8 +3307,8 @@ function generatedSources(schema: RpcSchema): Record<string, string> {
 }
 
 // One schema that reaches every optional part of the output: events, decisions, files, uploads with their limits,
-// limits with their messages, permission-scoped members, requirements, presets, sort keys, constants, capabilities and
-// the session client.
+// limits with their messages, permission-scoped members, requirements, presets, sort keys and their families, constants,
+// capabilities and the session client.
 function everySurfaceSchema(): RpcSchema {
   const parts = [decisionTestSchema(), fileClientTestSchema(), uploadClientTestSchema(), sessionSchema()]
   const documents: RpcSchema['methods'] = {
@@ -3351,6 +3352,7 @@ function everySurfaceSchema(): RpcSchema {
         {key: 'number', direction: 'ascending'},
       ],
       maxSortLevels: 2,
+      sortKeyFamilies: [{prefix: 'field:', direction: 'ascending'}],
     },
     'documents.upload': {
       params: {
@@ -4240,6 +4242,10 @@ describe('client exports (ADR-0100)', () => {
             {key: 'number', direction: 'ascending'},
           ],
           maxSortLevels: 3,
+          sortKeyFamilies: [
+            {prefix: 'field:', direction: 'descending'},
+            {prefix: 'measure:', direction: 'ascending'},
+          ],
         },
         'documents.upload': {
           params: {
@@ -4378,6 +4384,27 @@ describe('client exports (ADR-0100)', () => {
       '  "invoices.list": 3,',
       '} as const',
     ].join('\n'))
+    // Spec 0087, FR-013: the families of the sort map, after the level cap, for the methods that declare one.
+    expect(generated.schemasSource).toContain([
+      'export const rpcSortKeyFamilies = {',
+      '  "invoices.list": [',
+      '    {',
+      '      prefix: "field:",',
+      '      direction: "descending",',
+      '    },',
+      '    {',
+      '      prefix: "measure:",',
+      '      direction: "ascending",',
+      '    },',
+      '  ],',
+      '} as const',
+      '',
+      'export type RpcSortKeyFamilies = typeof rpcSortKeyFamilies',
+    ].join('\n'))
+    expect(generated.schemasSource.indexOf('export const rpcMaxSortLevels'))
+      .toBeLessThan(generated.schemasSource.indexOf('export const rpcSortKeyFamilies'))
+    expect(generated.schemasSource.indexOf('export const rpcSortKeyFamilies'))
+      .toBeLessThan(generated.schemasSource.indexOf('export const rpcConstants'))
     expect(generated.schemasSource).toContain([
       'export const rpcConstants = {',
       '  archive: {',
@@ -4572,6 +4599,31 @@ describe('client exports (ADR-0100)', () => {
     })).toEqual([])
   })
 
+  it('spec 0087, FR-013: types the sort key families as literals under NodeNext', () => {
+    const generated = generateRpcClientFiles(exportsSchema())
+    const usage = [
+      "import { rpcSortKeyFamilies, type RpcSortKeyFamilies } from './rpc-schemas.js'",
+      '',
+      "export const prefix: 'field:' = rpcSortKeyFamilies['invoices.list'][0].prefix",
+      "export const direction: 'ascending' = rpcSortKeyFamilies['invoices.list'][1].direction",
+      "export const prefixes: readonly string[] = rpcSortKeyFamilies['invoices.list'].map((family) => family.prefix)",
+      "export type Prefix = RpcSortKeyFamilies['invoices.list'][number]['prefix']",
+      "export const both: Prefix[] = ['field:', 'measure:']",
+      '// @ts-expect-error a prefix the method does not declare',
+      "export const other: Prefix = 'custom:'",
+      '// @ts-expect-error a method without a family',
+      "export const none = rpcSortKeyFamilies['math.ping']",
+      '',
+    ].join('\n')
+
+    expect(typeCheck({
+      'rpc-types.ts': generated.typesSource,
+      'rpc-schemas.ts': generated.schemasSource,
+      'rpc-client.ts': generated.clientSource,
+      'usage.ts': usage,
+    })).toEqual([])
+  }, 120_000)
+
   it('leaves the types and the client byte-identical, and emits no block for a schema without any', () => {
     const declared = generateRpcClientFiles(exportsSchema())
     const plain = exportsSchema()
@@ -4579,6 +4631,7 @@ describe('client exports (ADR-0100)', () => {
       delete method.presets
       delete method.sortKeys
       delete method.maxSortLevels
+      delete method.sortKeyFamilies
     }
     delete plain.constants
     const statement = plain.methods['documents.upload'].params.properties?.statement as JsonSchema
@@ -4591,6 +4644,7 @@ describe('client exports (ADR-0100)', () => {
     expect(undeclared.schemasSource).not.toContain('rpcPresets')
     expect(undeclared.schemasSource).not.toContain('rpcSortKeys')
     expect(undeclared.schemasSource).not.toContain('rpcMaxSortLevels')
+    expect(undeclared.schemasSource).not.toContain('rpcSortKeyFamilies')
     expect(undeclared.schemasSource).not.toContain('rpcConstants')
     expect(undeclared.schemasSource).toContain('statement: z.union([z.instanceof(Blob), z.string()]),')
 
@@ -4602,3 +4656,194 @@ describe('client exports (ADR-0100)', () => {
     expect(limitFree.schemasSource.endsWith('export type RpcErrorDataSchemas = typeof rpcErrorDataSchemas\n')).toBe(true)
   })
 })
+
+describe('a polymorphic record as a discriminated union (spec 0087)', () => {
+  // What OperationSchemaExporter writes for a request with a member and a list member of an abstract record declared
+  // [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")] with the cases text (string), number (decimal) and date
+  // (DateOnly). PolymorphicMemberSchemaTests in tests/Elarion.Tests exports it and checks it equals this file.
+  const polymorphicSchema = (): RpcSchema => JSON.parse(readFileSync(
+    new URL('./polymorphic-member-schema.json', import.meta.url), 'utf-8')) as RpcSchema
+
+  it('FR-021: types the member as a union of one object type per case, the discriminator typed as its literal', () => {
+    const generated = generateRpcClientFiles(polymorphicSchema())
+    const union = [
+      '{',
+      '      kind: "text"',
+      '      value: string',
+      '    } | {',
+      '      kind: "number"',
+      '      value: number',
+      '    } | {',
+      '      kind: "date"',
+      '      value: string',
+      '    }',
+    ].join('\n')
+
+    expect(generated.typesSource).toContain(`    value: ${union}\n`)
+    expect(generated.typesSource).toContain(`    values: (${union})[]\n`)
+    expect(generated.typesSource).not.toContain('unknown')
+    expect(generated.schemasSource).toContain([
+      '    value: z.union([z.strictObject({',
+      '      kind: z.literal("text"),',
+      '      value: z.string(),',
+      '    }), z.strictObject({',
+      '      kind: z.literal("number"),',
+      '      value: z.number(),',
+      '    }), z.strictObject({',
+      '      kind: z.literal("date"),',
+      '      value: z.string(),',
+      '    })]),',
+    ].join('\n'))
+    expect(generated.schemasSource).not.toContain('z.unknown()')
+  })
+
+  it('FR-021: narrows the union on the discriminator under NodeNext', () => {
+    const files = generatedSources(polymorphicSchema())
+    const usage = [
+      "import type { RpcMethods } from './rpc-types.js'",
+      '',
+      "type FieldValue = RpcMethods['fields.save']['params']['value']",
+      '',
+      'export function display(field: FieldValue): string {',
+      '  switch (field.kind) {',
+      "    case 'text':",
+      '      return field.value.toUpperCase()',
+      "    case 'number':",
+      '      return field.value.toFixed(2)',
+      "    case 'date':",
+      '      return field.value',
+      '    default: {',
+      '      const unreachable: never = field',
+      '      return unreachable',
+      '    }',
+      '  }',
+      '}',
+      '',
+      "export const values: RpcMethods['fields.save']['params']['values'] = [",
+      "  { kind: 'text', value: 'Wien' },",
+      "  { kind: 'number', value: 12.5 },",
+      "  { kind: 'date', value: '2026-03-01' },",
+      ']',
+      '// @ts-expect-error a discriminator of no case',
+      "export const unknownKind: FieldValue = { kind: 'yes', value: true }",
+      '// @ts-expect-error a number case whose value is a string',
+      "export const textNumber: FieldValue = { kind: 'number', value: '12' }",
+      '// @ts-expect-error a case without its discriminator',
+      "export const noKind: FieldValue = { value: 'Wien' }",
+      '',
+    ].join('\n')
+
+    expect(typeCheck({...files, ...tanstackStartStub(), 'usage.ts': usage})).toEqual([])
+  }, 120_000)
+
+  it('FR-021: accepts a value of each case with Zod, and refuses an unknown kind and a number case holding a string', async () => {
+    const generated = generateRpcClientFiles(polymorphicSchema())
+    const {rpcParamsSchemas} = await importGeneratedSchemas(generated.schemasSource)
+    const params = rpcParamsSchemas['fields.save']
+    const text = {kind: 'text', value: 'Wien'}
+    const number = {kind: 'number', value: 12.5}
+    const date = {kind: 'date', value: '2026-03-01'}
+
+    for (const value of [text, number, date]) {
+      expect(params.safeParse({value, values: [text, number, date]}).success).toBe(true)
+    }
+    for (const value of [{kind: 'yes', value: true}, {kind: 'number', value: '12'}, {value: 'Wien'}]) {
+      expect(params.safeParse({value, values: []}).success).toBe(false)
+      expect(params.safeParse({value: text, values: [value]}).success).toBe(false)
+    }
+  })
+
+  it('FR-020: renders const as its literal in TypeScript and as a z.literal, nullable as an enum is', async () => {
+    const schema: RpcSchema = {
+      methods: {
+        'flags.set': {
+          params: {
+            type: 'object',
+            properties: {
+              name: {const: 'dark-mode'},
+              version: {const: 2},
+              on: {const: true},
+              off: {const: null},
+              scope: {type: ['string', 'null'], const: 'user'},
+            },
+            required: ['name', 'version', 'on', 'off'],
+          },
+          result: {type: 'string'},
+        },
+      },
+    }
+
+    const generated = generateRpcClientFiles(schema)
+
+    expect(generated.typesSource).toContain([
+      '    name: "dark-mode"',
+      '    version: 2',
+      '    on: true',
+      '    off: null',
+      '    scope?: "user" | null | undefined',
+    ].join('\n'))
+    expect(generated.schemasSource).toContain([
+      '    name: z.literal("dark-mode"),',
+      '    version: z.literal(2),',
+      '    on: z.literal(true),',
+      '    off: z.literal(null),',
+      '    scope: z.literal("user").nullish().optional(),',
+    ].join('\n'))
+    const {rpcParamsSchemas} = await importGeneratedSchemas(generated.schemasSource)
+    const valid = {name: 'dark-mode', version: 2, on: true, off: null, scope: 'user'}
+    expect(rpcParamsSchemas['flags.set'].safeParse(valid).success).toBe(true)
+    expect(rpcParamsSchemas['flags.set'].safeParse({...valid, scope: null}).success).toBe(true)
+    expect(rpcParamsSchemas['flags.set'].safeParse({...valid, scope: undefined}).success).toBe(true)
+    for (const invalid of [{name: 'light-mode'}, {version: 3}, {on: false}, {off: 0}, {scope: 'team'}]) {
+      expect(rpcParamsSchemas['flags.set'].safeParse({...valid, ...invalid}).success).toBe(false)
+    }
+  })
+
+  it('FR-020: refuses a const that is no scalar', () => {
+    const schema: RpcSchema = {
+      methods: {
+        'flags.set': {
+          params: {type: 'object', properties: {shape: {const: {a: 1}} as unknown as JsonSchema}},
+          result: {type: 'string'},
+        },
+      },
+    }
+
+    expect(() => generateRpcClientFiles(schema)).toThrow(UnsupportedJsonSchemaError)
+  })
+
+  it('FR-022: generates the committed clients of a schema with neither const nor sort key families unchanged', async () => {
+    const billing = generateFromCommittedSample('Billing.Web', 'Billing sample (rpc-schema.json)')
+    const timeTracking = generateFromCommittedSample('suite/time-tracking/web', 'TimeTracking module (rpc-schema.json)', 'rpc-schema.json')
+    for (const schemaPath of ['../../../samples/Billing/rpc-schema.json', '../../../samples/Billing/suite/time-tracking/web/rpc-schema.json']) {
+      const text = readFileSync(new URL(schemaPath, import.meta.url), 'utf-8')
+      expect(text).not.toContain('"const"')
+      expect(text).not.toContain('"sortKeyFamilies"')
+    }
+
+    expect(billing.generated.typesSource).toBe(billing.committed('rpc-types.ts'))
+    expect(billing.generated.schemasSource).toBe(billing.committed('rpc-schemas.ts'))
+    expect(billing.generated.clientSource).toBe(billing.committed('rpc-client.ts'))
+    expect(billing.generated.schemasSource).not.toContain('rpcSortKeyFamilies')
+    await expect(timeTracking.generated.typesSource).toMatchFileSnapshot('__snapshots__/time-tracking/rpc-types.ts')
+    await expect(timeTracking.generated.schemasSource).toMatchFileSnapshot('__snapshots__/time-tracking/rpc-schemas.ts')
+    await expect(timeTracking.generated.clientSource).toMatchFileSnapshot('__snapshots__/time-tracking/rpc-client.ts')
+  })
+})
+
+interface ZodLikeSchema {
+  safeParse(value: unknown): { success: boolean }
+}
+
+// Transpiles a generated rpc-schemas.ts and imports it with the package's own zod, so its schemas parse for real. Its
+// `import type` lines are erased; zod is found the way typeCheck finds it, hoisted by the npm workspace.
+async function importGeneratedSchemas(source: string): Promise<{ rpcParamsSchemas: Record<string, ZodLikeSchema> }> {
+  const dir = mkdtempSync(join(tmpdir(), 'elarion-rpc-zod-'))
+  mkdirSync(join(dir, 'node_modules'), {recursive: true})
+  symlinkSync(dirname(createRequire(import.meta.url).resolve('zod/package.json')), join(dir, 'node_modules', 'zod'), 'dir')
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({type: 'module'}), 'utf-8')
+  writeFileSync(join(dir, 'rpc-schemas.js'), ts.transpileModule(source, {
+    compilerOptions: {module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022},
+  }).outputText, 'utf-8')
+  return await import(pathToFileURL(join(dir, 'rpc-schemas.js')).href) as { rpcParamsSchemas: Record<string, ZodLikeSchema> }
+}

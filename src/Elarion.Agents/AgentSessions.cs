@@ -203,7 +203,7 @@ public sealed class AgentSessions(
         var session = found.Value!;
         if (!options.Agents.TryGetValue(session.Agent, out var agent))
             return AppError.NotFound($"The session's agent '{session.Agent}' is no longer defined.", AgentNotFound);
-        return Result<IAsyncEnumerable<BaseEvent>>.Success(Run(input, session, agent));
+        return Result.Success(Run(input, session, agent));
     }
 
     // A model the endpoint says cannot call tools cannot run an agent, whose every tool would go unused: the user learns

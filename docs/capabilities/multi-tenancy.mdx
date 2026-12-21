@@ -247,7 +247,9 @@ builder.AddElarion(elarion => elarion
 too, and the policy `elarion_tenant_rows`; a table no record scopes any longer loses it. The SQL session sets
 `elarion.tenant` on its connection to the current tenant, `*` in the system scope and empty without a tenant, once per
 change rather than per statement; the policy lets a statement see the tenant's rows, every row, or none. A connection
-past the session sets nothing and sees no scoped row.
+past the session sets nothing and sees no scoped row. PostgreSQL refuses `COPY … FROM` under the policy, so
+`CopyInAsync` [stages the rows](/docs/capabilities/sql-mapping#copy-many-rows) in a temporary table and moves them with
+one `INSERT … SELECT` that the policy checks.
 
 Row-level security does not apply to a superuser or a login with `BYPASSRLS`: the host warns at startup
 (`TenantRowsLoginSkipsPolicies`) when its login is one. SQLite has no row-level security; `EnforceTenantRows()` throws
