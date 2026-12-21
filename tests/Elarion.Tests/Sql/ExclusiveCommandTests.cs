@@ -3,7 +3,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Pipeline;
 using Elarion.Sql;
-using Elarion.Testing;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -44,8 +44,8 @@ public abstract class ExclusiveCommandTests {
         var probe = new Probe();
         await using var host = BuildHost(probe);
 
-        var results = await ConcurrentCalls.SendAsync<Count.Command, int>(
-            host, new Count.Command(name), Callers, cancellationToken: Ct);
+        var results = await ConcurrentSends.OfTheApplicationAsync<Count.Command, int>(
+            host, new Count.Command(name), Callers, Ct);
 
         results.Should().AllSatisfy(result => result.IsSuccess.Should().BeTrue());
         probe.MostInside.Should().Be(1, "commands on the same key run one after another");
@@ -63,16 +63,16 @@ public abstract class ExclusiveCommandTests {
         await holding.AdvisoryLockAsync([Count.Key(name)], null, Ct);
 
         await using var host = BuildHost(new Probe(), TimeSpan.FromMilliseconds(200));
-        var results = await ConcurrentCalls.SendAsync<Count.Command, int>(
-            host, new Count.Command(name), 1, cancellationToken: Ct);
+        var results = await ConcurrentSends.OfTheApplicationAsync<Count.Command, int>(
+            host, new Count.Command(name), 1, Ct);
 
         results.Single().Error.Kind.Should().Be(ErrorKind.Conflict);
         results.Single().Error.Code.Should().Be(ErrorCodes.ConcurrencyLocked);
 
         await held.RollbackAsync(Ct);
         await held.DisposeAsync();
-        var after = await ConcurrentCalls.SendAsync<Count.Command, int>(
-            host, new Count.Command(name), 1, cancellationToken: Ct);
+        var after = await ConcurrentSends.OfTheApplicationAsync<Count.Command, int>(
+            host, new Count.Command(name), 1, Ct);
         after.Single().Value.Should().Be(1, "the lock went with the holder's transaction");
     }
 

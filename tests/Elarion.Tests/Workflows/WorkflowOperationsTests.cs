@@ -734,7 +734,8 @@ public abstract class WorkflowOperationsTests(IJobStoreFixture fixture) : JobSto
         await using var scope = host.CreateScope();
         scope.Get<JobOperationsTests.TestCaller>().Role = role;
         using var entered = tenant is null ? null : scope.Get<ITenantContext>().Scope(tenant);
-        return await scope.Get<IHandler<TRequest, Result<TResponse>>>().HandleAsync(request, Ct);
+        // A caller's call: the way in, which asks who may call (spec 0088, FR-006).
+        return await scope.Get<IOperation<TRequest, Result<TResponse>>>().HandleAsync(request, Ct);
     }
 
     private static async Task<Guid[]> IdsAsync(JobTestHost host, WorkflowRunFilter filter) {

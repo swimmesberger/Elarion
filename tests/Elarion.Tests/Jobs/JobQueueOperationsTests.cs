@@ -327,7 +327,8 @@ public abstract class JobQueueOperationsTests(IJobStoreFixture fixture) : JobSto
             SystemCaller => scope.Get<ITenantContext>().SystemScope(),
             _ => scope.Get<ITenantContext>().Scope(tenant)
         };
-        return await scope.Get<IHandler<TRequest, Result<TResponse>>>().HandleAsync(request, Ct);
+        // A caller's call: the way in, which asks who may call (spec 0088, FR-006).
+        return await scope.Get<IOperation<TRequest, Result<TResponse>>>().HandleAsync(request, Ct);
     }
 
     private static Task<T> OkAsync<T>(Result<T> result) {

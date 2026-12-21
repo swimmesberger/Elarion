@@ -5,6 +5,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Pipeline;
 using Elarion.Sql;
 using Elarion.Testing;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -190,8 +191,8 @@ public abstract class SqlSessionLockTests {
         var order = await StoreOrderAsync(3);
         await using var host = BuildHost();
 
-        var results = await ConcurrentCalls.SendAsync<EditOrder.Command, KeyOrder>(
-            host, caller => new EditOrder.Command(order.Id, 3, "Caller " + caller), Callers, cancellationToken: Ct);
+        var results = await ConcurrentSends.OfTheApplicationAsync<EditOrder.Command, KeyOrder>(
+            host, caller => new EditOrder.Command(order.Id, 3, "Caller " + caller), Callers, Ct);
 
         results.Should().ContainSingle(result => result.IsSuccess);
         results.Where(result => !result.IsSuccess)
