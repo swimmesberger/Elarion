@@ -293,6 +293,12 @@ by its type or its route. A handler without it is no operation: it has no permis
 application call (ADR-0245).
 _Avoid_: RPC method, command (a kind of request), endpoint (which has a route of its own)
 
+**Stream operation**:
+A stream handler (`IStreamHandler<TRequest, TItem>`) that carries `[Operation]`: an operation whose answer is a stream
+of items, served by the host's mapping (gRPC, server-sent events, a connection) and by none of the transports that
+route by name. It runs as an application call at its start and at every step (ADR-0245).
+_Avoid_: streaming handler, stream endpoint
+
 **Way in** (proposed):
 The registration through which a caller reaches an operation, `IOperation<TRequest, TResponse>`: the operation's
 handler pipeline with the check of who may call. A transport resolves the way in and the application resolves the
@@ -387,9 +393,18 @@ _Avoid_: shared generated metadata, assembly metadata (the manifest's word)
 ### Authorization, gating and validation
 
 **Requirement**:
-A declarative authorization condition on a handler (`[Require*]`), enforced in the handler pipeline whatever
-the transport and whatever the provider.
+A declarative condition of who may call an operation: `[RequirePermission]`, `[RequirePermissionFor]`,
+`[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]` or `[RequireAuthenticated]`, declared on the operation in place of
+its operation permission. The handler pipeline checks it where a caller enters, whatever the transport and the
+provider, and never when the application sends the handler in process (ADR-0245). `[RequireResource]` declares a
+resource rule instead.
 _Avoid_: policy (an ASP.NET host concept), guard, permission check
+
+**Statement about callers**:
+An attribute that offers a handler to callers or says who may call it: `[HttpEndpoint]`, `[McpTool]`, a requirement
+or `[AllowAnonymous]`. It concerns an operation only, so on a handler that is no operation, carried or inherited, it is
+the build error `ELAUTH019` (ADR-0245).
+_Avoid_: caller attribute, exposure attribute
 
 **Resource rule**:
 The rule that decides which records of a type a principal may access for a resource operation, one per entity
