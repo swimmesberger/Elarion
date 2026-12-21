@@ -6,6 +6,9 @@
        one module per subsystem. The benchmarks use the same modules. -->
   <PropertyGroup>
     <IsPackable>false</IsPackable>
+    <!-- ELAUTH015 tells a module not to require a role, which only the application knows; the operations of spec 0086's
+         tests stand for an application's own, one of which requires a role. -->
+    <NoWarn>$(NoWarn);ELAUTH015</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
