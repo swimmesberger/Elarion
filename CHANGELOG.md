@@ -1265,7 +1265,7 @@ minor releases may include breaking changes.
 
 ### Changed
 - **The PostgreSQL blob store keeps content in rows of a fixed size, so a blob may be larger than 1 GiB and the database
-  server holds about one row per read or write** (`Elarion.Blobs.PostgreSql`, ADR-0250). Content was one `bytea` value
+  server holds about one row per read or write** (`Elarion.Blobs.PostgreSql`, ADR-0254). Content was one `bytea` value
   per blob. PostgreSQL refuses a value over 1 GiB, and the server held about four times the blob to write it and twice
   to read it. A staged upload's every append rewrote all the bytes before it: 64 MiB in 1 MiB chunks took 37 s and
   3.1 GiB of WAL. Now `blob_contents` holds rows of at most `PostgreSqlBlobStoreOptions.ContentRowSize` bytes (1 MiB by

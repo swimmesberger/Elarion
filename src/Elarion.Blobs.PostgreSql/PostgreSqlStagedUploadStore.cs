@@ -10,7 +10,7 @@ namespace Elarion.Blobs.PostgreSql;
 /// <summary>
 /// The durable PostgreSQL <see cref="IStagedUploadStore"/>, written once against the scope's <see cref="ISqlSession"/>
 /// (ADR-0145): a session is a row of <c>staged_uploads</c>, and the bytes it received are content rows of
-/// <c>blob_contents</c> that it holds until completion (ADR-0250), so an upload survives a restart and any instance can
+/// <c>blob_contents</c> that it holds until completion (ADR-0254), so an upload survives a restart and any instance can
 /// resume it.
 /// </summary>
 /// <remarks>

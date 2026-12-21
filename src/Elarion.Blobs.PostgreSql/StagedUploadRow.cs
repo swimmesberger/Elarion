@@ -5,7 +5,7 @@ namespace Elarion.Blobs.PostgreSql;
 /// <summary>
 /// The durable staging row of an in-progress resumable upload, persisted by <see cref="PostgreSqlStagedUploadStore"/>:
 /// a row of <c>staged_uploads</c>, the table the package's <c>Elarion.Blobs.StagedUploads</c> migration stream creates
-/// (ADR-0145). The bytes received so far are content rows of <c>blob_contents</c> the session holds (ADR-0250).
+/// (ADR-0145). The bytes received so far are content rows of <c>blob_contents</c> the session holds (ADR-0254).
 /// </summary>
 [SqlRecord("staged_uploads")]
 internal sealed partial record StagedUploadRow {

@@ -940,7 +940,7 @@ _Avoid_: multipart upload, tus upload (one protocol over the seam), temp file
 **Content row**:
 One piece of a blob's or a staged upload's content in the PostgreSQL blob store: a `bytea` row of at most the
 configured row size, keyed by its owner and the byte offset it starts at. Completing an upload hands its rows to the
-blob without copying them (ADR-0250).
+blob without copying them (ADR-0254).
 _Avoid_: chunk (a piece a client sends), block, page, segment
 
 **ElarionFile**:

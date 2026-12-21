@@ -66,7 +66,7 @@ internal sealed class StagedUploadTableMigration : ICodeMigration {
 }
 
 /// <summary>
-/// Version 2 of the staged-upload stream (ADR-0250): the bytes of an upload in progress are content rows of
+/// Version 2 of the staged-upload stream (ADR-0254): the bytes of an upload in progress are content rows of
 /// <c>blob_contents</c> that the session holds, so <c>staged_uploads.data</c> goes, and the rows get their foreign key to
 /// the session, which deletes them with it. Runs after version 2 of <c>Elarion.Blobs</c>, which shapes the rows.
 /// </summary>

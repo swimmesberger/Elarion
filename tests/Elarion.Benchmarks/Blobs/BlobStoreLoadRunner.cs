@@ -11,7 +11,7 @@ using Npgsql;
 namespace Elarion.Benchmarks.Blobs;
 
 /// <summary>
-/// The PostgreSQL blob store's content rows (ADR-0250) under large blobs, through the store as an application uses it:
+/// The PostgreSQL blob store's content rows (ADR-0254) under large blobs, through the store as an application uses it:
 /// save and read throughput, the peak memory of the database server process that serves one save or read, a staged
 /// upload's appends and completion, and a range read. Not BenchmarkDotNet: one pass over sizes too large to repeat.
 /// <para>

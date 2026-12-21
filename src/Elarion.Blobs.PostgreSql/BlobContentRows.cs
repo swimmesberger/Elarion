@@ -8,7 +8,7 @@ using NpgsqlTypes;
 namespace Elarion.Blobs.PostgreSql;
 
 /// <summary>
-/// The statements on the content rows of <c>blob_contents</c> (ADR-0250): a write that cuts a stream of unknown length
+/// The statements on the content rows of <c>blob_contents</c> (ADR-0254): a write that cuts a stream of unknown length
 /// into rows and hashes it on the way, the row queries the two read streams run, and the hash of a blob's rows.
 /// </summary>
 internal static class BlobContentRows {
@@ -227,7 +227,7 @@ internal static class BlobContentRows {
 }
 
 /// <summary>
-/// A blob's content read from the rows one statement on a connection of its own returns (ADR-0250): each row's
+/// A blob's content read from the rows one statement on a connection of its own returns (ADR-0254): each row's
 /// <c>data</c> streams from the wire in <see cref="CommandBehavior.SequentialAccess"/>, so neither this process nor the
 /// database server holds more than about one row of it. The reader, its command and its connection belong to the
 /// <see cref="BlobDownload"/>, which disposes them after this stream.
@@ -383,7 +383,7 @@ internal sealed class RowReaderContentStream(
 }
 
 /// <summary>
-/// Content read one row per statement on the scope's SQL session (ADR-0250): what a read inside an open transaction
+/// Content read one row per statement on the scope's SQL session (ADR-0254): what a read inside an open transaction
 /// uses, since only the session's connection sees the transaction's own writes, and a reader left open on it would
 /// block every other statement of the scope. Between two rows the connection is free, so the caller may run other
 /// statements while it reads, and the read goes on after the transaction ends; then each row is read as committed.
@@ -391,7 +391,7 @@ internal sealed class RowReaderContentStream(
 /// <remarks>
 /// Every row is fetched by the position of the next byte, under the guard the fetch statement carries, so a row that no
 /// longer exists or no longer holds that byte fails the read with an <see cref="IOException"/>. One row is in memory at
-/// a time, in a pooled buffer; a row stored before ADR-0250 holds a whole blob and is read whole, as before.
+/// a time, in a pooled buffer; a row stored before ADR-0254 holds a whole blob and is read whole, as before.
 /// </remarks>
 internal sealed class SessionContentStream(
     ISqlStatementSession session,

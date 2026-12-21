@@ -13,7 +13,7 @@ using static Elarion.Tests.Blobs.BlobTestContent;
 namespace Elarion.Tests.Blobs;
 
 /// <summary>
-/// The PostgreSQL blob store's content rows (ADR-0250), on a store whose rows hold 1 KiB, so a few kilobytes span
+/// The PostgreSQL blob store's content rows (ADR-0254), on a store whose rows hold 1 KiB, so a few kilobytes span
 /// several rows: a save cuts a source of unknown length into rows, reads stream them row by row on both paths and from
 /// any offset, a read in a transaction leaves the session free and fails loudly when the blob changes under it, and a
 /// staged upload's appends become rows that completion hands to the blob without copying their bytes. Both hosts;

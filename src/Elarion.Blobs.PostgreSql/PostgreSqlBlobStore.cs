@@ -12,7 +12,7 @@ namespace Elarion.Blobs.PostgreSql;
 /// <summary>
 /// The PostgreSQL <see cref="IBlobStore"/> and <see cref="IBlobLifecycle"/>, written once against the scope's
 /// <see cref="ISqlSession"/> (ADR-0145): the metadata is a row of <c>stored_blobs</c>, the content rows of
-/// <c>blob_contents</c> of at most <see cref="PostgreSqlBlobStoreOptions.ContentRowSize"/> bytes each (ADR-0250), and
+/// <c>blob_contents</c> of at most <see cref="PostgreSqlBlobStoreOptions.ContentRowSize"/> bytes each (ADR-0254), and
 /// both join the unit of work's transaction when one is open, whether the handler wrote through the session or through
 /// an EF Core context enlisted in it (ADR-0142).
 /// </summary>
@@ -113,7 +113,7 @@ internal sealed class PostgreSqlBlobStore(
     }
 
     /// <summary>
-    /// Makes the content rows a staged upload holds the content of a blob (ADR-0250): upserts the blob's metadata as
+    /// Makes the content rows a staged upload holds the content of a blob (ADR-0254): upserts the blob's metadata as
     /// <see cref="SaveAsync"/> does, drops the content it had, hands the upload's rows to it with one <c>UPDATE</c>,
     /// which keeps every row's stored bytes where they are, and records the size and the SHA-256 it reads back from
     /// them. Runs in the caller's open transaction, which must hold the upload's row lock so no append adds a row

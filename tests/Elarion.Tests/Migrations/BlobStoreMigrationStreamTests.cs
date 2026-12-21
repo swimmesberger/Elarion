@@ -19,7 +19,7 @@ namespace Elarion.Tests.Migrations;
 /// The migration streams of the PostgreSQL blob store and staged-upload store on the SQL session (ADR-0143, ADR-0145):
 /// <c>Elarion.Blobs</c> creates <c>stored_blobs</c> and <c>blob_contents</c>, <c>Elarion.Blobs.StagedUploads</c>
 /// creates <c>staged_uploads</c>, each recorded in a history of its own; a database whose EF Core model created the
-/// tables keeps them, and the stores serve the rows. Version 2 of both turns the content into rows (ADR-0250) without
+/// tables keeps them, and the stores serve the rows. Version 2 of both turns the content into rows (ADR-0254) without
 /// copying what was stored. Docker-gated; each test gets a database of its own.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -184,7 +184,7 @@ public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrations
     [Fact]
     public async Task Version2_KeepsStoredContentWhereItIs_AndTheStoresReadWriteAndResumeIt() {
         var connectionString = await CreateDatabaseAsync();
-        // Version 1 alone, as a release before ADR-0250 left the database: one value per blob and per upload.
+        // Version 1 alone, as a release before ADR-0254 left the database: one value per blob and per upload.
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddElarionPostgreSql(connectionString);

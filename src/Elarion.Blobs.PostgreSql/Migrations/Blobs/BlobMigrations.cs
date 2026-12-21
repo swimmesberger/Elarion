@@ -71,7 +71,7 @@ internal sealed class BlobTablesMigration : ICodeMigration {
 }
 
 /// <summary>
-/// Version 2 of the blob stream (ADR-0250): <c>blob_contents</c> becomes content rows. A row belongs to a blob
+/// Version 2 of the blob stream (ADR-0254): <c>blob_contents</c> becomes content rows. A row belongs to a blob
 /// (<c>blob_id</c>) or, while it is in progress, to a staged upload (<c>upload_id</c>, whose foreign key the
 /// <c>Elarion.Blobs.StagedUploads</c> stream adds), starts at <c>byte_offset</c>, keeps its <c>data</c> uncompressed
 /// out of line (<c>STORAGE EXTERNAL</c>), and has a key of its own, <c>id</c>.

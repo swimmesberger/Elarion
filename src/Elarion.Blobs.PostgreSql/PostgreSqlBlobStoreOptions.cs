@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 namespace Elarion.Blobs.PostgreSql;
 
 /// <summary>
-/// Configures the PostgreSQL blob store and its staged-upload store (ADR-0250).
+/// Configures the PostgreSQL blob store and its staged-upload store (ADR-0254).
 /// </summary>
 public sealed class PostgreSqlBlobStoreOptions {
     /// <summary>The default <see cref="ContentRowSize"/>: 1 MiB.</summary>

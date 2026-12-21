@@ -3,7 +3,7 @@ using Elarion.Sql;
 namespace Elarion.Blobs.PostgreSql;
 
 /// <summary>
-/// One content row (ADR-0250): a row of <c>blob_contents</c> holding the bytes of a blob, or of a staged upload while it
+/// One content row (ADR-0254): a row of <c>blob_contents</c> holding the bytes of a blob, or of a staged upload while it
 /// is in progress, from <see cref="ByteOffset"/> on. A blob's content is its rows in offset order; a row holds at most
 /// <see cref="PostgreSqlBlobStoreOptions.ContentRowSize"/> bytes, except a blob stored before version 2 of the stream,
 /// which kept its whole content in one row at offset 0. The store never materializes it through the mapper, since

@@ -214,7 +214,7 @@ tables, the change is a new step of the stream and runs at the next start.
 ### Content I/O
 
 The store keeps content in rows of at most `ContentRowSize` bytes, 1 MiB by default
-([ADR-0250](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0250-postgresql-blob-content-is-stored-in-rows-of-a-fixed-size.md)).
+([ADR-0254](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0254-postgresql-blob-content-is-stored-in-rows-of-a-fixed-size.md)).
 About one row is in memory at a time, in your process and in the database server, whatever the blob's size, and a blob
 is not held to PostgreSQL's 1 GiB limit on one value.
 
