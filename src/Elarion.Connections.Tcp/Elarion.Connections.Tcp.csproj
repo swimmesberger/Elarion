@@ -16,4 +16,10 @@
     <ProjectReference Include="..\Elarion.Connections\Elarion.Connections.csproj"/>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Starts the outbound writer's drainer without the execution context of the sender that starts it (spec 0086,
+         FR-042). -->
+    <Compile Include="..\Shared\OwnFlow\**\*.cs" LinkBase="OwnFlow"/>
+  </ItemGroup>
+
 </Project>

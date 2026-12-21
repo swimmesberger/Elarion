@@ -259,9 +259,11 @@ A developer, or a coding agent, upgrades an application that uses the old names.
   `IClientConnectionObserver`, an `IClientSnapshotContributor`, an `ISeedData`, and the check and the run of an
   `ICodeMigration` and of an `IRequiredData`. A timer or a task the framework starts for such code MUST NOT take on the
   execution context of the code that created it. The loop of an actor's activation, which runs the turns of every later
-  caller, MUST NOT take on the execution context of the code that reached the actor first either. Code that decides
-  admission (an `IResourceAuthorizer`, an `IAuthorizationPolicy`, a global rule) and a decorator in a slot outside
-  authorization run before a caller is admitted, outside an application call; this requirement does not change them.
+  caller, MUST NOT take on the execution context of the code that reached the actor first either, and the drainer of a
+  TCP connection's outbound writer, which frames the messages of the senders queued behind the one that started it,
+  MUST NOT take on that sender's. Code that decides admission (an `IResourceAuthorizer`, an `IAuthorizationPolicy`, a
+  global rule) and a decorator in a slot outside authorization run before a caller is admitted, outside an application
+  call; this requirement does not change them.
 
 ### Who may call
 

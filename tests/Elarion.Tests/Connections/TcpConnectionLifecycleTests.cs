@@ -96,6 +96,25 @@ public sealed class TcpConnectionLifecycleTests {
     }
 
     [Fact]
+    public async Task Spec0086_FR042_TheDrainerFramesQueuedSendsWithoutTheFlowOfTheSenderThatHandedItTheQueue() {
+        var ct = TestContext.Current.CancellationToken;
+        await using var stream = new GatedWriteStream();
+        var framer = new FlowRecordingFramer();
+        var (connection, _) = TcpConnectionAdapterTests.CreateStandaloneConnection(stream, framer, 16, 64);
+
+        // The inline writer finishes on its own flow and starts the drainer for the frames queued behind it.
+        FlowRecordingFramer.SenderValue.Value = "the inline writer";
+        var first = connection.SendTextAsync("m-0", ct).AsTask();
+        await stream.WaitForEnteredWritesAsync(1, ct);
+        FlowRecordingFramer.SenderValue.Value = null;
+        var queued = connection.SendTextAsync("m-1", ct).AsTask();
+
+        stream.ReleaseAll();
+        await Task.WhenAll(first, queued).WaitAsync(ct);
+        framer.SeenWhileFraming.Should().Equal(("m-0", "the inline writer"), ("m-1", null));
+    }
+
+    [Fact]
     public async Task Saturation_FailsDeterministically_CountsInProgressWork_AndAllocatesNoFrame() {
         var ct = TestContext.Current.CancellationToken;
         await using var stream = new GatedWriteStream();
@@ -669,6 +688,44 @@ public sealed class TcpConnectionLifecycleTests {
         public override void CompleteMessage(Span<byte> prologue, Span<byte> payload,
             IBufferWriter<byte> output) {
             WriteCalls++;
+        }
+    }
+
+    /// <summary>A delimited framer, as an application may write one, that records what a sender's flow holds while
+    /// it frames each message.</summary>
+    private sealed class FlowRecordingFramer : TcpMessageFramer {
+        public static readonly AsyncLocal<string?> SenderValue = new();
+
+        private readonly Lock _gate = new();
+        private readonly List<(string Message, string? Value)> _seen = [];
+
+        public IReadOnlyList<(string Message, string? Value)> SeenWhileFraming {
+            get {
+                lock (_gate) {
+                    return [.. _seen];
+                }
+            }
+        }
+
+        public override bool TryReadMessage(
+            ReadOnlyMemory<byte> buffer, out int consumed, out ReadOnlyMemory<byte> message) {
+            consumed = 0;
+            message = default;
+            return false;
+        }
+
+        public override int BeginMessage(IBufferWriter<byte> output) {
+            return 0;
+        }
+
+        public override void CompleteMessage(Span<byte> prologue, Span<byte> payload,
+            IBufferWriter<byte> output) {
+            lock (_gate) {
+                _seen.Add((Encoding.UTF8.GetString(payload), SenderValue.Value));
+            }
+
+            output.GetSpan(1)[0] = (byte)'\n';
+            output.Advance(1);
         }
     }
 

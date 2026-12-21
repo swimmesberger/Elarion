@@ -2398,6 +2398,12 @@ minor releases may include breaking changes.
   on an empty execution context; its turns still run as the actor's module and inside an application call, and the
   `actor.process` span still parents under the caller's `actor.call` span. What to do: nothing, unless a turn relied
   on the first caller's context; pass what it needs as an argument of the call.
+- **A TCP connection frames a queued send without another sender's execution context** (`Elarion.Connections.Tcp`,
+  spec 0086 FR-042). When sends contend, the frames queued behind the current writer are framed and written by a
+  drainer task, which started on the execution context of the sender that handed it the queue. A custom
+  `TcpMessageFramer` therefore framed every queued message with that sender's `Activity.Current`, logging scopes and
+  `AsyncLocal` values. The drainer now starts on an empty execution context. What to do: nothing, unless a custom framer
+  reads a value from the sender's flow: under contention it saw another sender's, and now it sees none there.
 - **The outbox no longer sorts its whole backlog for every claim** (`Elarion.Messaging.Outbox`). The claim takes the
   oldest pending groups in the order of `occurred_on_utc, id`, but the only index for pending rows started with
   `target_role`, so PostgreSQL read every pending row and sorted them for each batch of 100: 0.1 ms with 100 rows

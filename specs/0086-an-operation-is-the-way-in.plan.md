@@ -155,16 +155,20 @@ exist only there. Type names in this plan are today's unless a slice says otherw
     them. The actor cell already began the call for its whole activation, but its loop started on the execution context
     of the code that reached the actor first and kept it until the actor passivated, so that code's activity, culture,
     tenant schedule and durable object call reached every later turn; it starts the loop through `OwnFlow.Start` too
-    (compiled into `Elarion.Actors`) and keeps entering the module code and beginning the call. Read for the same shape
-    and left as they are: the node timers, the job worker, workflows and durable objects (they begin it already); the
-    outbox and the in-memory bus (the generated delivery delegate begins it); `ModuleHostedService` and an application's own
-    `IElarionCommand` (an entry point of the application's own, which begins the call itself, as the hosted service of
-    `ApplicationCall`'s example does; the framework's `db seed` runs the seeds through `SeedAsync`); `ISqlHintListener`
-    (a synchronous notification on the listening connection's reads, which cannot send a handler); the TCP outbound
-    writer, the agent run's expiry, the tenant directory's refresh and the periodic purge services (framework code that
-    runs no application delegate). Rejected: capturing the creator's mark, as for after-commit work (choice 14), since
-    a buffer created at start-up and one created inside an operation would then run the same delegate differently; and
-    leaving it to the delegate, the trap choice 14 rejected.
+    (compiled into `Elarion.Actors`) and keeps entering the module code and beginning the call. The TCP outbound
+    writer's drainer, started by whichever sender finds the queue without a writer, frames and writes the frames of the
+    senders queued behind it with the framer, which an application may write, so it starts through `OwnFlow.Start` as
+    well (compiled into `Elarion.Connections.Tcp`). Read for the same shape and left as they are: the node timers, the
+    job worker, workflows and durable objects (they begin it already; the job worker's lease renewal starts once, on the
+    hosted service's start, like its claim loop); the outbox and the in-memory bus (the generated delivery delegate
+    begins it); `ModuleHostedService` and an application's own `IElarionCommand` (an entry point of the application's
+    own, which begins the call itself, as the hosted service of `ApplicationCall`'s example does; the framework's
+    `db seed` runs the seeds through `SeedAsync`); `ISqlHintListener` (a synchronous notification on the listening
+    connection's reads, which cannot send a handler); the agent run's expiry, the tenant directory's refresh and the
+    periodic purge services (framework code that runs no application delegate; the refresh is one read of the catalog
+    on the node's data source, outside any SQL session). Rejected: capturing the creator's mark, as for after-commit
+    work (choice 14), since a buffer created at start-up and one created inside an operation would then run the same
+    delegate differently; and leaving it to the delegate, the trap choice 14 rejected.
 18. **A protocol refuses a source handler that is no operation at start** (spec FR-043, revisable). The DAV start check
     (`DavSourceHandlerValidator`, which already fails the start for a source without a handler) and
     `MapElarionWebPush` (which already fails for a missing handler) read the `HandlerMetadata` the generated
@@ -243,7 +247,7 @@ clause with no test is under "Not verified".
 | A handler is code: no attribute, no permission | `PermissionCatalogGeneratorTests.Spec0086_FR011_…`, `AuthorizationGeneratorTests.Spec0086_FR001_FR011_FR014_…`, `JobGeneratorTests.Spec0086_FR001_FR011_FR014_…` (no permission, a job's handler); `AuthorizationGeneratorTests.Spec0086_FR020_…` (a consumer); `OperationApplicationCallTests.Spec0086_FR018_…`, `AfterCommitApplicationCallTests`, `ElarionTestFixtureScenarios.Spec0086_FR038_…` (an admitted operation and the application send it) |
 | An operation lets callers in | `PermissionCatalogGeneratorTests.Spec0086_FR010_FR012_…`, `ModuleBootstrapperTransportTests.Bootstrapper_InfersOperationName_FromModuleAndHandlerName`, `StreamHandlerRegistrationGeneratorTests.Spec0086_FR002_FR012_…`, `ATransportIsACallersEntryOverHttpTests.Spec0086_FR021_…` |
 | A caller cannot reach a handler that is no operation | `NoCallerReachesAHandlerThatIsNoOperationTests` (gRPC, connections, a custom transport, an endpoint of the host, a response that is no `Result`), `ATransportIsACallersEntryOverHttpTests.Spec0086_FR014_…` and `ApplicationCallGuardDecoratorTests` (a mapped stream, the warning, the throw), `EventConsumerRegistrationGeneratorTests.Spec0086_FR020_…` and `.Spec0086_AConsumerThatIsAnOperation_…`, `ElarionTestFixtureScenarios.Spec0086_FR038_…` |
-| What an operation says about its callers guards its entry, and only that | `TheApplicationSendsAnyHandlerTests` (a role at the entry, two operations sent in process, a consumer, a stream operation), `InProcessAuthorizationTests` (a policy, a global rule, the ceiling, no user), `AfterCommitApplicationCallTests`, `CalDavSourceTests`, `CardDavSourceTests` and `WebPushEndpointsTests` (`Spec0086_FR043_…`), `StreamedFileApplicationCallTests`, `BufferApplicationCallTests`, `ClientEventObserverApplicationCallTests`, `ClientConnectionRegistryTests.Spec0086_FR042_…`, `SessionHandlerTests.Spec0086_FR042_…`, `MigrationApplicationCallTests`, `ActorActivationFlowTests` (an actor's loop keeps nothing of the code that reached it first) |
+| What an operation says about its callers guards its entry, and only that | `TheApplicationSendsAnyHandlerTests` (a role at the entry, two operations sent in process, a consumer, a stream operation), `InProcessAuthorizationTests` (a policy, a global rule, the ceiling, no user), `AfterCommitApplicationCallTests`, `CalDavSourceTests`, `CardDavSourceTests` and `WebPushEndpointsTests` (`Spec0086_FR043_…`), `StreamedFileApplicationCallTests`, `BufferApplicationCallTests`, `ClientEventObserverApplicationCallTests`, `ClientConnectionRegistryTests.Spec0086_FR042_…`, `SessionHandlerTests.Spec0086_FR042_…`, `MigrationApplicationCallTests`, `ActorActivationFlowTests` (an actor's loop keeps nothing of the code that reached it first), `TcpConnectionLifecycleTests.Spec0086_FR042_…` (the TCP drainer frames without the flow of the sender that started it) |
 | A transport is always a caller's entry | `AgentToolCallerTests`, `TransportEntryTests`, `ATransportIsACallersEntryTests`, `ATransportIsACallersEntryOverHttpTests`, `CalDavSourceAuthorizationTests` and `CardDavSourceAuthorizationTests` (`Spec0086_FR024_…`), `ApplicationCallContractTests` |
 | A resource rule holds on every call | `TheApplicationSendsAnyHandlerTests.Spec0086_FR026_…` and `.Spec0086_FR027_…` (an event's delivery without a user), `InProcessAuthorizationTests.Spec0086_FR026_…`, `JobGeneratorTests.Spec0068_FR007_Spec0086_FR031_…` (`ELJOB005`), `AuthorizationGeneratorTests.Spec0086_FR040_…` (`ELAUTH020`) |
 | An operation is carried where it can be | `ElarionManifestGeneratorTests.Spec0086_FR008_…`, `ModuleBootstrapperTransportTests.Spec0086_FR006_…` and `.Spec0086_FR008_…`, `TheApplicationSendsAnyHandlerTests.Spec0086_FR021_AStreamOperation_…`, `TransportEntryTests.Spec0086_FR024_AStreamEnumerated…`, `AuthorizationGeneratorTests.Spec0086_FR009_FR010_…`, `PermissionCatalogGeneratorTests.Spec0086_FR010_FR012_…` |
