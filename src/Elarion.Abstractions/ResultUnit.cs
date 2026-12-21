@@ -41,6 +41,39 @@ public readonly struct Result : IResultLike, IResultError, IResultFailureFactory
         return new Result(true, null);
     }
 
+    /// <summary>
+    /// Creates a successful <see cref="Result{T}"/> wrapping <paramref name="value"/>, with <typeparamref name="T"/>
+    /// inferred from the argument: <c>Result.Success(rows)</c> is <c>Result&lt;T&gt;.Success(rows)</c> without the type.
+    /// </summary>
+    /// <remarks>
+    /// C# applies no user-defined conversion from an interface type, so the implicit conversion of
+    /// <see cref="Result{T}"/> from its value does not apply to an expression whose type is an interface, such as the
+    /// <see cref="IAsyncEnumerable{T}"/> a stream handler returns or an <see cref="IReadOnlyList{T}"/>. This factory
+    /// covers that case. It infers from the expression's own type, so a class gives a result of that class: return a
+    /// class directly, where the conversion applies.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// public async ValueTask&lt;Result&lt;IAsyncEnumerable&lt;Row&gt;&gt;&gt; HandleAsync(Query query, CancellationToken ct) {
+    ///     var report = await db.FindAsync(ReportRow.ByKey(query.ReportId), ct);
+    ///     if (report is null) return AppError.NotFound("Report not found.");
+    ///
+    ///     return Result.Success(Rows(ct));
+    ///
+    ///     async IAsyncEnumerable&lt;Row&gt; Rows([EnumeratorCancellation] CancellationToken token = default) {
+    ///         await foreach (var row in db.QueryUnbufferedAsync&lt;Row&gt;(
+    ///             $"SELECT id, value FROM report_row WHERE report_id = {report.Id}", token))
+    ///             yield return row;
+    ///     }
+    /// }
+    /// </code>
+    /// </example>
+    /// <typeparam name="T">The success value's type, inferred from <paramref name="value"/>.</typeparam>
+    /// <param name="value">The success value.</param>
+    public static Result<T> Success<T>(T value) {
+        return Result<T>.Success(value);
+    }
+
     /// <summary>Creates a failed result wrapping <paramref name="error"/>.</summary>
     public static Result Failure(AppError error) {
         return new Result(false, error);

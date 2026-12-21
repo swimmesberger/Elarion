@@ -65,6 +65,9 @@ typeof(EmailTaken))]`.
   back equal to the rows given.
 - Given a session on SQLite, when the handler calls `CopyInAsync(rows)`, then the rows are inserted by the batched
   insert, and the answer is the number of rows.
+- Given a table whose row-level security applies to the login (a forced policy, a login without `SUPERUSER` or
+  `BYPASSRLS`), when the handler calls `CopyInAsync(rows)`, then the rows are written and checked by the policy, in the
+  session's transaction or one of the copy's own, and the answer is the number of rows.
 
 ### Update and delete many rows by key (P1)
 
@@ -111,7 +114,9 @@ typeof(EmailTaken))]`.
   `SqlInsertOrGet<T>(Row, Inserted)`, with `ON CONFLICT (key) DO NOTHING` and the find by key.
 - **FR-008**: `CopyInAsync(rows)` MUST write the rows with binary COPY inside the session's transaction on PostgreSQL
   for a record generated under the Npgsql provider, through a writer the generator emits without reflection, skipping
-  `[SqlGenerated]` columns, and MUST answer the number of rows written.
+  `[SqlGenerated]` columns, and MUST answer the number of rows written. On a table whose row-level security applies
+  to the login, where PostgreSQL refuses `COPY … FROM`, it MUST copy into a temporary table and move the rows with
+  one `INSERT … SELECT` in the same transaction (ADR-0174, amendment of 2026-12-21).
 - **FR-009**: The copy MUST write each column with its PostgreSQL type: the one the property declares, else the
   column's type in the snapshot, else the type the provider infers from the value.
 - **FR-010**: `CopyInAsync` on another provider, or for a record generated without the Npgsql provider, MUST insert

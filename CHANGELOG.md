@@ -290,6 +290,41 @@ minor releases may include breaking changes.
   `Elarion.Generators`, ADR-0239). A handler with it is recorded in a host with an audit trail and runs unrecorded in
   a host without one, which is not refused at start for it (`ElarionCapabilityUse.IsOptional`). It is for the
   operations of a module that a package ships; an application's own `[Auditable]` handlers still require a trail.
+- **`Result.Success(value)` infers the result type, so a stream handler returns its sequence without naming it**
+  (`Elarion.Abstractions`). `Result.Success(Rows(ct))` is `Result<IAsyncEnumerable<Row>>`. C# applies no user-defined
+  conversion from an interface type, so `return Rows(ct);` does not compile, and a handler wrote
+  `Result<IAsyncEnumerable<Row>>.Success(…)`, often inside `ValueTask.FromResult<…>`. The stream handler contract is
+  unchanged. The published example is now an `async` `HandleAsync` that returns an `AppError` directly and its items
+  from a local iterator function. See
+  [The handler contract](https://elarion.wimmesberger.dev/docs/capabilities/transports/server-streaming#the-handler-contract).
+- **Sort keys known only at run time: a sort map declares key families a request binds** (`Elarion.Paging`,
+  `Elarion.Sql`, `Elarion.Schema`, `@swimmesberger/elarion-client-generator`, ADR-0122, spec 0087).
+  `SortMapBuilder<T>.AddFamily("field:")` and `SqlSortMapBuilder<T>.AddFamily` declare a prefix next to the keys, with
+  tiebreakers of its own; `SortMap<T>.WithFamily(prefix, resolver)` and `SqlSortMap<T>.WithFamily` return a map with a
+  resolver bound for one request, which answers what a name orders by (`SortKeySelector<T>.By(selector, SortNulls.Last)`
+  on EF Core, a sortable column on the SQL session) or `null`. A family key follows the sort grammar: it combines with
+  declared keys, counts towards the cap, takes `+` and `-`, and is refused with `paging.sort_key_unknown` when its name
+  is unknown or its family is not bound. `SortNulls.First`/`Last` place rows without a value at one end in both
+  directions. A keyset cursor read under a family key is refused under another. The schema exports
+  `methods.{method}.sortKeyFamilies` and the generated client `rpcSortKeyFamilies`; a map without a family exports what
+  it exported before, and existing cursors stay valid. `SortRefusal` gains `KeyFamilies`, and the default refusal
+  message names each family as `prefix*`. See
+  [Sort keys known only at run time](https://elarion.wimmesberger.dev/docs/capabilities/pagination#sort-keys-known-only-at-run-time).
+- **`JsonMember`: a member of a `jsonb` column read as text, a number, a date or a Boolean, on PostgreSQL and in memory
+  alike** (`Elarion.EntityFrameworkCore`, ADR-0122, spec 0087). `JsonMember.Text`, `Number`, `Date` and `Boolean` take
+  the JSON text an entity holds for a `jsonb` column and the name of a top-level member; a call is an ordinary
+  expression in an order, a filter or a projection. `UseElarionJsonMembers()` on the context's options translates the
+  calls for PostgreSQL with a test before every cast, so a value that does not read as the type is `NULL` and never
+  fails the query; the methods' bodies keep the same rules, so a unit test without a database answers alike. A number
+  reads up to 28 digits, a date as `yyyy-MM-dd`, a Boolean as `true` or `false`, and native JSON numbers and Booleans
+  read too. Another relational provider, and a column that is not `jsonb`, are refused by name. See
+  [Reading a member of a JSON column](https://elarion.wimmesberger.dev/docs/capabilities/entity-framework#reading-a-member-of-a-json-column).
+- **The generated client reads `const`, so a polymorphic record is a discriminated union**
+  (`@swimmesberger/elarion-client-generator`, ADR-0122, spec 0087). A schema node with `const` is that literal in
+  TypeScript and `z.literal` in Zod. A record with `[JsonPolymorphic]` and `[JsonDerivedType]` cases now generates a
+  union the discriminator narrows and a Zod union that refuses a value of no case; before, the discriminator was
+  `unknown` and cases of the same shape collapsed into one. See
+  [A value whose type is chosen at run time](https://elarion.wimmesberger.dev/docs/capabilities/serialization#a-value-whose-type-is-chosen-at-run-time).
 - **The `Elarion` package carries the skill for coding agents** (`Elarion`, ADR-0242). `skills/elarion/SKILL.md` teaches
   an agent to build on the framework and matches the package's version. `dotnet-package-skills install`, Microsoft's
   prerelease tool, copies it into the repository's `.agents/skills`; run it again after an upgrade.
@@ -1729,6 +1764,8 @@ minor releases may include breaking changes.
   the first valid instant after the gap, 03:00 in that example; several skipped times lead to one run. An expression
   whose hour field names every hour still skips such times, since the hours after the gap have times of their own. A
   local time that the clock repeats occurs once, as before. `[Schedule]` reads it.
+- **`Elarion.EntityFrameworkCore` references `Microsoft.EntityFrameworkCore.Relational`** (ADR-0122). `JsonMember`'s
+  translation is relational; every relational provider brings the package anyway.
 - **BREAKING: one build-time export writes the schema and the OpenAPI documents** (`Elarion.AspNetCore.SchemaGeneration`,
   `Elarion.AspNetCore.OpenApi`, `Elarion.AspNetCore`, `Elarion`, `Elarion.Schema`, ADR-0236, spec 0080). A build wrote
   `rpc-schema.json` with Elarion's export, which starts the host without its hosted services, and the OpenAPI document
@@ -2467,12 +2504,6 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
-- **An EF Core command outside a transaction sees the tenant's rows under `EnforceTenantRows()`**
-  (`Elarion.EntityFrameworkCore.UnitOfWork`, spec 0089 FR-020, ADR-0190). A context created on the SQL session sets
-  `elarion.tenant` through the interceptors that also switched the role of a module, and they were attached only on a
-  host that enforced module boundaries. On a host with `EnforceTenantRows()` and without them, a context's query or
-  save outside a session transaction ran with no tenant set, so the policy showed it no row and refused its writes. The
-  interceptors are now attached when the host enforces tenant rows too. What to do: nothing.
 - **`[RequireResource]` on an `[AllowAnonymous]` operation is a build error** (`Elarion.Generators`, spec 0086
   FR-040) **[BREAKING]**. An anonymous operation gets no authorization check, so its resource rule was never evaluated,
   and nothing said so. A resource rule needs a user, so the pair is now `ELAUTH020`, carried or inherited, on a handler
@@ -2511,6 +2542,24 @@ minor releases may include breaking changes.
   `ix_elarion_outbox_messages_claim`, which nothing else used. A claim is now an index scan that stops after its batch,
   0.1 ms with 100,000 rows pending. The step runs with the next migration. It builds the index over the pending rows only, and publishing waits while it
   does: a moment with a normal backlog, longer when the step meets a large one.
+- **An EF Core context runs in the tenant in scope under `EnforceTenantRows()`** (`Elarion.EntityFrameworkCore.UnitOfWork`,
+  ADR-0190). The context asked the session to prepare the connection before its commands only on a host that also
+  enforced module boundaries. Without them, a query outside a transaction on a connection the context opened itself ran
+  with no `elarion.tenant` and saw no row; one on a connection the session had opened ran in the tenant of the session's
+  last statement, so after the scope changed it saw the previous tenant's rows; and inside a unit of work it ran in the
+  tenant the transaction began with. The context now sets the tenant before each command whenever the host enforces
+  tenant rows, and empties it before it closes a connection it opened.
+- **`CopyInAsync` writes to a table under a forced tenant policy** (`Elarion.Sql`, `Elarion.Sql.Generators`, ADR-0174).
+  PostgreSQL refuses `COPY … FROM` on a table whose row-level security applies to the login, so with
+  `EnforceTenantRows()` and a login without `SUPERUSER` or `BYPASSRLS` every copy of a `[SqlTenantScoped]` record failed
+  with `COPY FROM not supported with row-level security`. The copy now asks `row_security_active` first and, where the
+  policy applies, copies into a temporary table and moves the rows with one `INSERT … SELECT` that the policy checks, in
+  the session's transaction or one of its own. Other tables keep the direct copy. The login needs the `TEMPORARY`
+  privilege on the database, which PostgreSQL grants by default.
+- **The schema keeps the type discriminator of a polymorphic case required** (`Elarion.Schema`, spec 0087). The export
+  rebuilt each case's `required` list from the case's own members and so dropped the discriminator the serializer
+  always writes and needs; a client could not tell the cases apart by it. A schema without a polymorphic record is
+  unchanged.
 - **The in-memory integration bus delivers on a host without EF Core** (`Elarion.Messaging.InMemory`, ADR-0223). Only
   the EF Core interceptors ever flushed its buffer. A unit of work that committed on the SQL session without an EF Core
   context, or on `UseInMemory()`, therefore dropped every event it published, with the warning "no transaction committed

@@ -31,6 +31,18 @@ return AppError.Conflict("Invoice number is already reserved.");
 AppError.Conflict("The seat is taken.", code: "seat.taken", data: new SeatTaken(4)); // specific code + payload
 ```
 
+C# applies no user-defined conversion from an interface type, so the implicit success does not reach a value whose
+type is an interface, such as the `IAsyncEnumerable<T>` of a [stream handler](/docs/capabilities/transports/server-streaming)
+or an `IReadOnlyList<T>`. `Result.Success(value)` infers the result type from the value instead:
+
+```csharp
+return Result.Success(Rows(ct));                        // Result<IAsyncEnumerable<Row>>
+```
+
+It infers from the value's own type, so a `List<Row>` gives `Result<List<Row>>`: return a class directly, where the
+conversion applies. The non-generic `Result` with `Result.Success()` is the outcome of an `IHandler<T>` that
+returns no value.
+
 Because it is a struct with `ValueTask`-friendly ergonomics, the success path stays allocation-light.
 
 ## `AppError`

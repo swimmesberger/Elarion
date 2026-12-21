@@ -202,6 +202,9 @@ public static class SqlSessionExtensions {
     /// The writer is generated under <c>[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]</c>. A record
     /// generated without it, or a connection that is not PostgreSQL's (SQLite), gets
     /// <see cref="InsertManyAsync{T}(ISqlStatementSession, IEnumerable{T}, string?, CancellationToken)"/>'s behavior instead: one command per row in one transaction.
+    /// PostgreSQL refuses <c>COPY … FROM</c> on a table whose row-level security applies to the login (the forced
+    /// policy of tenant rows, ADR-0190): there the rows are copied into a temporary table and moved with one
+    /// <c>INSERT … SELECT</c>, which the policy checks row by row, inside the session's transaction or one of its own.
     /// </remarks>
     public static async Task<long> CopyInAsync<T>(
         this ISqlStatementSession session, IEnumerable<T> rows, CancellationToken cancellationToken = default)
@@ -217,6 +220,11 @@ public static class SqlSessionExtensions {
 
         var wasClosed = await SqlKeyStatements.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
         try {
+            if (copy.Staging is { } staging
+                && await staging.CopyIfRowSecurityAsync(connection, copy, rows, tenant, session.CurrentTransaction,
+                    cancellationToken).ConfigureAwait(false) is { } staged)
+                return staged;
+
             return tenant is null
                 ? await copy.CopyAsync(connection, rows, cancellationToken).ConfigureAwait(false)
                 : await copy.CopyAsync(connection, rows, tenant, cancellationToken).ConfigureAwait(false);

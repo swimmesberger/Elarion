@@ -26,6 +26,19 @@ export function isNullable(schema: JsonSchema): boolean {
   return false
 }
 
+/**
+ * The value of a node's `const` keyword as a literal, the same text in TypeScript and as the argument of `z.literal`:
+ * a string, a number, a Boolean or `null`. A `const` of an object or an array is refused, as no export writes one.
+ */
+export function constLiteral(schema: JsonSchema, ctx: SchemaContext): string {
+  const value: unknown = schema.const
+  if (value === null || typeof value === 'string' || typeof value === 'boolean'
+    || (typeof value === 'number' && Number.isFinite(value))) {
+    return JSON.stringify(value)
+  }
+  throw new UnsupportedJsonSchemaError(ctx.path, 'const is supported for a string, a number, a boolean or null only')
+}
+
 export function baseType(schema: JsonSchema): string | undefined {
   if (Array.isArray(schema.type)) {
     return schema.type.find((type) => type !== 'null')
