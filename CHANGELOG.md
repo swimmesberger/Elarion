@@ -165,7 +165,7 @@ minor releases may include breaking changes.
   node: at the start, or after `InitialDelay`, and again when the interval has passed since the end of the run before.
   Nothing is stored and a run that a crash cuts off is lost, so it suits what one process keeps for itself, such as a
   cache it refreshes. Work the application must do once is a `[Job]` with `[Schedule]`.
-  - **A run:** it has a scope of its own, is an application call and runs as its module's code. A run that throws is
+  - **A run:** it has a scope of its own and runs as its module's code; what it sends through `IHandlerSender` runs. A run that throws is
     logged, and the next one comes after the interval. The host needs no database.
   - **Configuration:** the interval, `InitialDelay` and `Enabled` take a placeholder. A changed value ends the current
     wait, and the host refuses to start with a value that cannot be used.
@@ -1483,49 +1483,74 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
-- **Every transport calls an operation through its way in** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
-  `Elarion.AspNetCore`, `Elarion.WebPush.AspNetCore`, `Elarion.WebDav`, `Elarion.Testing.Sql`, spec 0088 FR-006,
-  FR-010, FR-014, FR-023, ADR-0246) **[BREAKING]** for a custom transport and a handler registered by hand. The dispatch
-  by name (and with it the operation wire, MCP, a connection and an agent's tool call), `OperationInvoker`,
-  `StreamOperationInvoker`, `ConnectionOperationInvoker`, the gRPC invokers, the generated HTTP routes, the session
-  endpoint, the Web Push endpoints and the CalDAV and CardDAV sources resolve `IOperation<,>` (`IStreamOperation<,>`)
-  in place of `IHandler<,>`, so who may call is checked wherever the call is made, inside an application call too; the
-  operation gates are evaluated for a caller whoever asks. `OperationRoute.ServiceType` names the way in a route
-  resolves. A handler registered by hand has no way in: a transport that reaches it throws, naming the way in it looked
-  for; register an `IOperation<,>` beside it (`new Operation<TRequest, TResponse>(handler)`) where a caller should reach
-  it. `ElarionTestScope.SendAsync` sends through the way in and throws for a handler that is no operation, which
-  `SendAsApplicationAsync` sends. `ApplicationCall.Leave()` is removed: a custom transport resolves the way in, or sends
-  through `IOperationSender`, in place of leaving the application call.
-- **After-commit work is kept by the scope, not by the execution flow** (`Elarion`, `Elarion.Generators`,
-  `Elarion.Jobs`, `Elarion.Workflows`, `Elarion.DurableObjects`, spec 0088 FR-024, ADR-0247): the queue the outermost
-  handler of a scope opens is a field of the scoped `AfterCommitWork`. For a scope that serves one flow nothing changes:
-  the work runs after the outermost handler succeeded, a nested handler that failed has its work discarded, and a handler
-  the work sends runs as the outermost of its own run. The stages that own a unit of work discard what a rolled-back
-  run enqueued from the queue the generated pipeline hands them: `TransactionDecorator`, `IdempotencyDecorator` and
-  `PreviewDecorator` take `afterCommit` (optional, last); a decorator composed by hand passes the scope's
-  `AfterCommitWork`, or keeps the work of a run it rolled back. What changes: a task or a timer that a handler started
-  and does not wait for can no longer enqueue once the outermost handler returned, `Enqueue` throws, where the work used
-  to join a queue that had already run and was lost; two handlers that run at once in one scope share its queue, so code
-  that sends two handlers at once gives each its own scope.
-- **The depth of nested domain-event publishes is counted per scope** (`Elarion`, spec 0088 FR-025, ADR-0247): a field
-  of the scoped bus, whose consumers run in the scope that published. A publish nested more than 32 deep in one scope
-  still throws. What changes: a publish from a task a consumer started and does not wait for counts from the top once
-  the publish returned, where it counted on from the consumer's depth; a cycle that creates a new scope at every step is
-  no longer counted.
-- **A durable object's chain of running calls belongs to the scope** (`Elarion.DurableObjects`, spec 0088 FR-026,
-  FR-027, FR-033, ADR-0247): a field of the scoped runtime, which ends with the call. A call back to the same object in
-  the scope of the call is refused at once, with the message that names both objects, as before. What changes: a call
-  back through a scope of its own waits for the object as any caller does and answers `concurrency.locked` once the
-  lock timeout ends (5 seconds by default), as a call back through an actor already did, where it was refused at once;
-  work a method started and does not wait for is served as any caller when it later calls the object through a scope
-  of its own, where it was refused for as long as it ran.
-- **`ITenantLoop` is a scoped service** (`Elarion.Sql.Tenancy`, `Elarion.Jobs`, `Elarion`, spec 0088 FR-028,
-  ADR-0247) **[BREAKING]** for a singleton that takes it. The loop reads from the scope it is resolved from whether a
-  schedule's job runs there in a tenant's store, and refuses there as before (spec 0069 FR-023); the internal mark that
-  travelled on the execution flow is gone. A handler, a job and a scope a hosted service creates take it as before.
-  What to write instead: a singleton that took `ITenantLoop` takes `IServiceScopeFactory`, creates a scope, and
-  resolves the loop there. A scope that code inside a schedule's job creates for itself is not that job's run, and its
-  loop is not refused.
+- **Who calls is decided by what code resolves** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
+  `Elarion.AspNetCore`, `Elarion.WebPush.AspNetCore`, `Elarion.WebDav`, `Elarion.Testing`, `Elarion.Testing.Sql`,
+  `Elarion.Jobs`, `Elarion.Workflows`, `Elarion.DurableObjects`, `Elarion.Sql.Tenancy`, spec 0088, ADR-0246, ADR-0247)
+  **[BREAKING]** for code written against the unreleased application call of spec 0086. A transport resolves an
+  operation's way in (`IOperation<,>`, `IStreamOperation<,>`, see Added), which checks who may call; the application
+  resolves the handler (`IHandler<,>`, `IStreamHandler<,>`, `IHandlerSender`), whose pipeline evaluates only resource
+  rules (`[RequireResource]`). Nothing marks a call any more. The dispatch by name (the operation wire, MCP, a
+  connection, an agent's tool call), the operation gates, `OperationInvoker`, `StreamOperationInvoker`,
+  `ConnectionOperationInvoker`, the gRPC invokers, the generated HTTP routes, `ElarionHttpResults.ToStreamResult`, the
+  session endpoint, the Web Push endpoints and the CalDAV and CardDAV sources resolve the way in, wherever they are
+  called from; the delivery of an event, an actor's turn and relay, a job's run and the framework's own runs (timers,
+  buffers, observers, contributors, seeds, migrations, a streamed file's writer) send the handler and mark nothing.
+  `OperationRoute.ServiceType` names the way in a route resolves, and `HandlerMetadata.Pipeline` lists the stages of
+  the way in. Four values that travelled on the execution flow are fields of scoped services (ADR-0247); a scope serves
+  one flow at a time, so code that sends two handlers at once gives each its own scope. See
+  [On whose behalf the application acts](https://elarion.wimmesberger.dev/docs/concepts/authorization#on-whose-behalf-the-application-acts).
+
+  **What fails the build, and what to write instead:**
+
+  | Before | Now |
+  | --- | --- |
+  | `using var call = ApplicationCall.Begin();` | delete it; nothing replaces it. Code that serves no caller sends through `IHandlerSender` |
+  | `using var caller = ApplicationCall.Leave();` around a call a custom transport makes | delete it, and resolve `IOperation<,>` (`IStreamOperation<,>`) or send through `IOperationSender` in place of `IHandler<,>` |
+  | `ApplicationCall.IsActive` (`Elarion.Abstractions.Pipeline`) | nothing: what the code resolves says who is calling |
+  | `ApplicationCallDecorator`, `StreamApplicationCallDecorator`, `ApplicationCallGuardDecorator`, `ApplicationCallThrowingGuardDecorator`, `StreamApplicationCallGuardDecorator` (`Elarion.Pipeline`) | nothing; the generator emits none. An `AuthorizationDecorator` or `StreamAuthorizationDecorator` composed by hand takes `checksCaller` |
+  | `[Operation]` on an event consumer | the error `ELAUTH022`: remove it; to let callers run the same work, write an operation with a request of its own and send it from the consumer through `IHandlerSender` |
+  | A route, a controller or a middleware that takes `IHandlerSender`, `IHandler<,>` or `IStreamHandler<,>` | the warning `ELAUTH021`, an error under `TreatWarningsAsErrors`: take `IOperationSender`, `IOperation<,>` or `IStreamOperation<,>`; where the route checks its caller itself, suppress it with a reason |
+
+  **What does not fail the build, and what to do:**
+
+  - **A send through `IHandlerSender` outside an operation is the application's.** A handler without `[Operation]`
+    runs wherever the application sends it (a hosted service, a seed, after-commit work, a middleware), with nothing
+    to begin, and an operation sent that way is not asked who may call it, only its resource rules. A route written by
+    hand that sends through `IHandlerSender` is therefore no longer checked: send through `IOperationSender`, which has
+    the signatures of `IHandlerSender` and checks the scope's user as the caller.
+  - **What looks for a way in refuses a handler without `[Operation]` before it runs**, where a guard answered
+    `forbidden` at run time. `IOperationSender.SendAsync` and `ElarionTestScope.SendAsync` throw an
+    `InvalidOperationException` that names the request type, `[Operation]` and `IHandlerSender` (in a test, send it
+    with `SendAsApplicationAsync`); `ConcurrentCalls.SendAsync` (`Elarion.Testing`) sends through the way in and throws
+    the same way (race the application's own sends with `ConcurrentCalls.RunAsync` and `IHandlerSender`); a host whose
+    route by name (`OperationDispatcher.Map`) leads to such a handler refuses to start, naming the route; gRPC by type,
+    a typed connection call and a custom transport throw, naming the way in they looked for. A handler registered by
+    hand has no way in either: register an `IOperation<,>` beside it (`new Operation<TRequest, TResponse>(handler)`)
+    where a transport, a DAV source or the Web Push endpoints should reach it.
+  - **`ITenantLoop` is a scoped service** for a singleton that takes it. The loop reads from the scope it is resolved
+    from whether a schedule's job runs there in a tenant's store, and refuses there as before (spec 0069 FR-023). A
+    handler, a job and a scope a hosted service creates take it as before. What to write instead: a singleton that took
+    `ITenantLoop` takes `IServiceScopeFactory`, creates a scope, and resolves the loop there. A scope that code inside a
+    schedule's job creates for itself is not that job's run, and its loop is not refused.
+  - **A durable object that reaches itself through another scope answers `concurrency.locked` after the lock
+    timeout.** The chain of running calls belongs to the scope and ends with the call. A call back to the same object in
+    the scope of the call is refused at once, with the message that names both objects, as before. A call back through
+    a scope of its own waits for the object as any caller does and answers `concurrency.locked` once the lock timeout
+    ends (5 seconds by default), as a call back through an actor already did, where it was refused at once; work a
+    method started and does not wait for is served as any caller when it later calls the object through a scope of its
+    own, where it was refused for as long as it ran. What to do: an object that has to act again sets its alarm or
+    enqueues a job.
+  - **After-commit work enqueued too late throws.** The queue the outermost handler of a scope opens belongs to the
+    scoped `AfterCommitWork`. For a scope that serves one flow nothing changes: the work runs after the outermost handler
+    succeeded, a nested handler that failed has its work discarded, and a handler the work sends runs as the outermost
+    of its own run. A task or a timer that a handler started and does not wait for can no longer enqueue once the
+    outermost handler returned: `Enqueue` throws, where the work used to join a queue that had already run and was
+    lost. `TransactionDecorator`, `IdempotencyDecorator` and `PreviewDecorator` take `afterCommit` (optional, last); a
+    decorator composed by hand passes the scope's `AfterCommitWork`, or keeps the work of a run it rolled back.
+  - **Nested domain-event publishes are counted per scope.** A publish nested more than 32 deep in one scope still
+    throws. A publish from a task a consumer started and does not wait for counts from the top once the publish
+    returned, where it counted on from the consumer's depth, and a cycle that creates a new scope at every step is not
+    bounded by the limit.
 - **Module roles no longer switch the role per statement** (`Elarion.Abstractions`, `Elarion`, `Elarion.AspNetCore`,
   `Elarion.Generators`, `Elarion.Connections`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Sql.Tenancy`,
   `Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0248, spec 0089) **[BREAKING]** for code written against the unreleased
@@ -1557,8 +1582,9 @@ minor releases may include breaking changes.
   declaration that lets a caller reach a handler: on the operation wire, MCP, connections and agents, under a route with
   `[HttpEndpoint]`, through the host's mapping of a stream, and by type through gRPC, a custom transport or an endpoint
   of the host. Only an operation has a permission. A handler without it (a job's, an event consumer, a step a job sends)
-  is code the application runs: it needs no attribute, has no permission and runs only inside an application call. Who
-  may call is checked where a caller enters, never when the application sends a handler in process; `[RequireResource]`
+  is code the application runs: it needs no attribute, has no permission and has no way in, and the application sends
+  it through `IHandlerSender`. Who may call is checked where a caller enters, never when the application sends a
+  handler in process; `[RequireResource]`
   holds on every call. A transport is always a caller's entry. Nothing on a wire changes for what was an operation:
   operation names (inferred ones included), URLs, permissions, MCP tool names, the exported schema and the generated
   client stay, and a handler that had only `[HttpEndpoint]`, or a stream handler, keeps its name and permission when it
@@ -1595,90 +1621,80 @@ minor releases may include breaking changes.
   block when it has a route, and is in no name-routed surface; `[McpTool]` on one is the warning `ELMCP003`, as on an
   operation whose `Transports` exclude MCP. `[Job]` beside `[Operation]` builds: a caller is checked as at any
   operation, the worker's run is not, and `ELJOB005` reports only `[RequireResource]` and `[Idempotent]` on a job's
-  handler. `AuthorizationRequirements.InProcess` and `ElarionTestScope.SendAsApplicationAsync` are new, and
-  `ApplicationCall` (see Added) is a contract of `Elarion.Abstractions`, so a package or a custom transport that
-  references the contracts only enters and leaves the application call too.
+  handler. `AuthorizationRequirements.InProcess` and `ElarionTestScope.SendAsApplicationAsync` are new, and the way in
+  (`IOperation<,>`, `IOperationSender`, see Added) is a contract of `Elarion.Abstractions`, so a package or a custom
+  transport that references the contracts only calls an operation as the framework's transports do.
 
   **What does not fail the build, and what to do.** These change what runs; check each against the application.
 
-  - **A handler without `[Operation]` is refused outside an application call.** Reached from gRPC by type, a custom
-    transport, a typed connection call, an endpoint of the host (a minimal API endpoint that injects the handler or
-    sends it with `IHandlerSender`), a hosted service, or a test that sends it directly, it answers `forbidden` with the
-    configured message, logs a warning in the category `Elarion.Authorization` that names the handler and both ways out,
-    and counts as a denial. One whose response is not a `Result` throws an `InvalidOperationException` instead. A stream
-    handler the host maps without `[Operation]` is refused before its stream starts, and an event consumer resolved by
-    its type outside a delivery is refused too, unless it carries `[Operation]`: a handler-form consumer may, and then
-    runs as the application when its event is delivered and checks a caller who reaches it, as any operation does. What
-    to do: put `[Operation]` on what a caller reaches (`Transports = OperationTransports.None` keeps it off the
-    transports that route by name), which gives it the permission it had, so grants keep working; in host code that
-    serves no caller, send inside `using var call = ApplicationCall.Begin();`; in a test, send with
-    `scope.SendAsApplicationAsync`, or enqueue the job and run it with `host.Jobs.RunDueAsync()`.
+  - **A handler without `[Operation]` has no way in.** Reached from gRPC by type, a custom transport or a typed
+    connection call, it throws, naming the way in that was looked for; a route by name to it stops the host at start;
+    `IOperationSender` and a test that sends it with `SendAsync` throw an `InvalidOperationException` that names the
+    request, `[Operation]` and `IHandlerSender`. A stream handler the host maps without `[Operation]` throws before its
+    stream starts. Sent by the application through `IHandlerSender`, from any code, it runs. An endpoint of the host
+    that injects the handler or sends it with `IHandlerSender` serves its caller unchecked, and the build warns
+    (`ELAUTH021`). What to do: put `[Operation]` on what a caller reaches (`Transports = OperationTransports.None`
+    keeps it off the transports that route by name), which gives it the permission it had, so grants keep working;
+    in a route written by hand, send through `IOperationSender`; in a test, send with `scope.SendAsApplicationAsync`,
+    or enqueue the job and run it with `host.Jobs.RunDueAsync()`.
   - **A CalDAV or CardDAV source handler and a Web Push handler need `[Operation]`.** The DAV sources and the
     `MapElarionWebPush()` endpoints serve a caller over HTTP, as a transport does. A source handler without
     `[Operation(Transports = OperationTransports.None)]` builds, and the host refuses to start, naming the handler, its
     source and the attribute; a Web Push handler without `[Operation]` makes `MapElarionWebPush()` throw the same way.
     One that declares `[RequirePermission]` without `[Operation]` fails the build with `ELAUTH019`. A handler registered
-    by hand, outside the generated registration, is not checked. What to do: add the attribute.
+    by hand, outside the generated registration, has no way in and is refused the same way. What to do: add the
+    attribute.
   - **A handler without `[Operation]` has no permission.** Its permission leaves the catalog, the manifest, the grants
     file, the exported schema and the TypeScript `Permissions`. A grant that names it as text (`Grant(role, "…")`, a
     permission claim an identity provider issues, the scope of an API token) grants nothing and is not reported; a grant
     snapshot test names what each role lost. What to do: delete those grants, or add `[Operation]` where a caller should
     reach the handler.
-  - **A requirement an operation declares no longer protects it on an in-process call.** Inside an application call
-    (what an admitted operation, a job, a schedule, an event consumer, a workflow step, a node timer, a durable object
-    or an actor sends in process) the pipeline evaluates none of the operation permission, `[RequirePermission]`,
-    `[RequirePermissionFor]`, `[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]` and `[RequireAuthenticated]`, nor the
-    global rules (`IGlobalAuthorizationRule`, which now run once for a call that enters) or the permission ceiling. Only
-    `[RequireResource]` is, against the user of the scope, answering `unauthorized` in a scope without one. An
-    `IAuthorizer` of the host's own is given those resource rules alone, marked `AuthorizationRequirements.InProcess`,
-    and is not asked for a handler without one. A caller who enters is checked as before. This fails open, and no
-    analyzer sees it. What to do: put a requirement meant to stop the callers of an outer operation on that operation,
-    or check in the handler with `ICurrentUser` or `IPermissionChecker` (which the ceiling still cuts); make a policy
-    that decides by the record a `[RequireResource]` rule or a check in the handler; move a global rule that must also
-    hold for work the application starts by itself into that handler or the code that starts the work.
-  - **A stream operation runs as an application call**, at its start and at every step, like every admitted operation
-    (an `[AllowAnonymous]` one included). What its handler sends in process was checked against its caller and is not
-    any more, by the rule above. What to do: as above.
-  - **A dispatch started inside an application call is checked as a caller's.** The dispatch by name
+  - **A requirement an operation declares no longer protects it on an in-process call.** A handler sent through
+    `IHandlerSender`, a module contract or an injected handler (what an admitted operation, a job, a schedule, an event
+    consumer, a workflow step, a node timer, a durable object, an actor or any other application code sends in process)
+    evaluates none of the operation permission, `[RequirePermission]`, `[RequirePermissionFor]`, `[RequireRole]`,
+    `[RequireClaim]`, `[RequirePolicy]` and `[RequireAuthenticated]`, nor the global rules (`IGlobalAuthorizationRule`,
+    which now run once for a call that enters) or the permission ceiling. Only `[RequireResource]` is, against the user
+    of the scope, answering `unauthorized` in a scope without one. An `IAuthorizer` of the host's own is given those
+    resource rules alone, marked `AuthorizationRequirements.InProcess`, and is not asked for a handler without one. A
+    caller who enters through the way in is checked as before. This fails open, and no analyzer sees it in process.
+    What to do: put a requirement meant to stop the callers of an outer operation on that operation, or check in the
+    handler with `ICurrentUser` or `IPermissionChecker` (which the ceiling still cuts); make a policy that decides by
+    the record a `[RequireResource]` rule or a check in the handler; move a global rule that must also hold for work
+    the application starts by itself into that handler or the code that starts the work.
+  - **A stream operation checks its caller once, at its start.** A transport starts it through its way in; what its
+    handler sends in process, at its start and at every step, was checked against its caller and is not any more, by
+    the rule above. What to do: as above.
+  - **A dispatch through a transport is checked as a caller's, wherever it is made.** The dispatch by name
     (`OperationDispatcher`: the operation wire, JSON-RPC, MCP, a connection, an agent's tool call), the operation gates,
     `OperationInvoker`, `StreamOperationInvoker`, the gRPC and connection invokers, the generated HTTP routes,
     `ElarionHttpResults.ToStreamResult`, the session endpoint, the Web Push endpoints and the CalDAV and CardDAV sources
-    leave the application call they are started in, so application code that dispatched through them to act as the
-    application is now checked against the user of the scope, and refused in a job or a consumer, which has none. The
-    code that dispatched is the application again once the call returns. What to do: send the handler with
-    `IHandlerSender`; a custom transport that resolves a handler itself wraps that call in
-    `using var caller = ApplicationCall.Leave();`.
-  - **An event's delivery, an actor's relay and an actor's activation run as the application.** The delivery of every
-    domain and integration event begins the application call, for a handler-form consumer and a `[ConsumeEvent]`
-    method alike; a consumer's own pipeline no longer does. What a `[ConsumeEvent]` method sends in process ran outside
-    any application call and was refused for want of a user, unless the event was published inside an admitted
-    operation; it now runs. An actor's turn ran as the application only when the code that activated the actor did; now
-    every turn does, so what it sends in process is not checked against whoever activated it. What to do: nothing,
-    unless code relied on that check; then check in the handler.
-  - **After-commit work runs as the application.** Work a handler enqueues on `IAfterCommit` runs inside an
-    application call, although the after-commit stage runs it after the operation's own call has ended: a handler that
-    is no operation, which the work sends, runs, and an operation it sends with `IHandlerSender` is not checked against
+    resolve the operation's way in, so application code that dispatches through them is checked against the user of
+    the scope, and refused in a job or a consumer, which has none. What to do: send the handler with `IHandlerSender`;
+    a custom transport resolves `IOperation<,>` or sends through `IOperationSender`.
+  - **What an event consumer and an actor send is the application's.** What a `[ConsumeEvent]` method sends in process
+    through `IHandlerSender` was refused for want of a user, unless the event was published inside an admitted
+    operation; it now runs, as a handler-form consumer's sends do. What an actor's turn sends in process is not checked
+    against whoever activated the actor. What to do: nothing, unless code relied on that check; then check in the
+    handler.
+  - **After-commit work is the application's.** A handler that work enqueued on `IAfterCommit` sends through
+    `IHandlerSender` runs, one that is no operation included, and an operation it sends that way is not checked against
     the request's caller any more, by the rule above. A dispatch by name or `OperationInvoker` from the work is still a
-    caller's. Work that a decorator in the outer slot enqueues, outside authorization, runs as that decorator ran. What
-    to do: nothing, unless the work relied on the caller's check; then check in the handler it sends.
-  - **A streamed file's content runs as the application.** The writer of `ElarionStreamedFile.FromWriter` and the open
-    of `ElarionStreamedFile.Deferred` run after the handler returned, outside the operation's application call, so a
-    handler without `[Operation]` that they sent was refused, and an operation sent with `IHandlerSender` was checked
-    against the caller. Created inside an application call (by a handler), they now run inside one, as after-commit
-    work does; created outside one, as they were. The writers of `SpreadsheetWorkbook`, `CalendarWriter` and
-    `ContactWriter` that answer a streamed file are writers of the same kind. What to do: nothing, unless the writer
-    relied on the caller's check; then check in the handler it sends.
-  - **Application code the framework runs by itself runs as the application.** The flush of a `WriteBehindBuffer`,
+    caller's. What to do: nothing, unless the work relied on the caller's check; then check in the handler it sends.
+  - **A streamed file's content is the application's.** The writer of `ElarionStreamedFile.FromWriter` and the open of
+    `ElarionStreamedFile.Deferred` run after the handler returned; a handler without `[Operation]` that they send
+    through `IHandlerSender` runs, and an operation sent that way is not checked against the caller. The writers of
+    `SpreadsheetWorkbook`, `CalendarWriter` and `ContactWriter` that answer a streamed file are writers of the same
+    kind. What to do: nothing, unless the writer relied on the caller's check; then check in the handler it sends.
+  - **Application code the framework runs by itself is the application's.** What the flush of a `WriteBehindBuffer`,
     the publish of a `KeyedConflater`, the write of a `StagedBatchFlusher`, an `IClientEventSubscriptionObserver`, an
     `IClientConnectionObserver`, an `IClientSnapshotContributor`, an `ISeedData`, an `ICodeMigration` and an
-    `IRequiredData` ran inside an application call or not depending on the code that happened to create the buffer,
-    subscribe, connect, or start the run: the same delegate was refused when created at start-up and ran unchecked for
-    other callers' items when created inside an operation, and a seed that sent a handler without `[Operation]`
-    through `IHandlerSender`, as its documentation said, was refused. Each now runs inside one, always, and the timers
-    and loops these helpers start no longer take on their creator's execution context. What to do: nothing, unless such
-    code relied on a caller's check; then check in the handler it sends. An `IResourceAuthorizer`, an
-    `IAuthorizationPolicy`, a global rule and a decorator in the `Outer` slot still run before the caller is admitted,
-    outside an application call.
+    `IRequiredData` send through `IHandlerSender` runs, whoever created the buffer, subscribed, connected or started the
+    run, so a seed that sends a handler without `[Operation]`, as its documentation says, runs. The timers and loops
+    these helpers start no longer take on their creator's execution context. What to do: nothing, unless such code
+    relied on a caller's check; then check in the handler it sends. An `IResourceAuthorizer`, an
+    `IAuthorizationPolicy`, a global rule and a decorator in the `Outer` slot still run before the caller is admitted;
+    what they send through `IHandlerSender` is the application's too.
   - **`Transports = 0` means no transport.** `(HandlerTransports)0` was mapped on the operation wire, while the JSON
     check took it for in-process only; `OperationTransports.None` is on none of the transports that route by name, and
     is reached by its route and by type only. What to do: name the transports the operation is meant for.
@@ -2367,24 +2383,6 @@ minor releases may include breaking changes.
   [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
 
 ### Removed
-- **BREAKING: the application call and its stages** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, spec
-  0088 FR-007, FR-008, FR-012, FR-013, FR-015 to FR-019, ADR-0246). Who calls is decided by what code resolves: a
-  caller is checked only through the way in (`IOperation<,>`, `IStreamOperation<,>`, `IOperationSender`, a transport),
-  and code that resolves the handler (`IHandler<,>`, `IStreamHandler<,>`, `IHandlerSender`) is the application, whose
-  handler pipeline evaluates only resource rules (`[RequireResource]`). Removed: `ApplicationCall` with `Begin()` and
-  `IsActive` (`Elarion.Abstractions.Pipeline`), `ApplicationCallDecorator`, `StreamApplicationCallDecorator`,
-  `ApplicationCallGuardDecorator`, `ApplicationCallThrowingGuardDecorator` and `StreamApplicationCallGuardDecorator`
-  (`Elarion.Pipeline`); the generator emits none of them, and the delivery of an event, an actor's turn and relay, a
-  job's run and the framework's own runs (timers, buffers, observers, contributors, seeds, migrations, a streamed file's
-  writer) mark nothing. What to write instead: delete every `using var call = ApplicationCall.Begin();`; nothing
-  replaces it. Host code that serves no caller sends through `IHandlerSender`; host code that serves a caller sends
-  through `IOperationSender`. What changes without failing the build: a handler without `[Operation]` runs wherever the
-  application sends it, so a send through `IHandlerSender` outside an operation is the application's and is not refused;
-  `IOperationSender.SendAsync` throws an `InvalidOperationException` for a handler without `[Operation]`, naming the
-  request type, `[Operation]` and `IHandlerSender`; a host whose route by name (`OperationDispatcher.Map`) leads to a
-  handler without `[Operation]` refuses to start, naming the route; `ConcurrentCalls.SendAsync` (`Elarion.Testing`)
-  sends through the way in and throws for a handler without `[Operation]` (race the application's own sends with
-  `ConcurrentCalls.RunAsync` and `IHandlerSender`); `HandlerMetadata.Pipeline` lists the stages of the way in.
 - **BREAKING: `[ScheduledJob]` and the in-memory scheduler** (`Elarion.Abstractions`, `Elarion`,
   `Elarion.Scheduling.PostgreSql`, spec 0069 FR-032 to FR-036, ADR-0221). Recurring work is now one of two things, and
   [Work that runs later](docs/concepts/background-work.mdx) says which: work the application does once, whatever the
@@ -2483,8 +2481,8 @@ minor releases may include breaking changes.
   declares no requirement and with no resource rule, admitted every caller and ran the handler as the application. The
   generator never builds one, but both types are public, and one built by hand on a handler without attributes was a way
   in for everyone. It now answers `forbidden` before the handler or the stream starts, without asking the authorizer,
-  and counts the denial. Inside an application call it still runs, as who may call is not asked there. What to do: pass
-  the operation permission, or the requirement the handler is meant to have.
+  and counts the denial. Built for the handler's pipeline (`checksCaller: false`), it asks only the resource rules.
+  What to do: pass the operation permission, or the requirement the handler is meant to have.
 - **An actor's turns no longer run on the execution context of the code that reached it first** (`Elarion.Actors`,
   spec 0086 FR-042). An activation's loop started on the execution context of the first call, and kept it until the
   actor passivated: every later turn, whoever sent it, saw that caller's `Activity.Current`, culture, logging scopes and
@@ -2492,7 +2490,7 @@ minor releases may include breaking changes.
   application traced inside a turn hung under the first caller's trace. Framework state leaked the same way: an actor
   first reached inside a call of a durable object was refused every later call to that object, and one first reached
   inside a schedule's job that runs in a tenant's store refused `ITenantLoop` in every later turn. The loop now starts
-  on an empty execution context; its turns still run as the actor's module and inside an application call, and the
+  on an empty execution context; its turns still run as the actor's module and as the application's code, and the
   `actor.process` span still parents under the caller's `actor.call` span. What to do: nothing, unless a turn relied
   on the first caller's context; pass what it needs as an argument of the call.
 - **A TCP connection frames a queued send without another sender's execution context** (`Elarion.Connections.Tcp`,

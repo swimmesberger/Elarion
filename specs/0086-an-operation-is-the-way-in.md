@@ -24,6 +24,11 @@ and an event consumer can send any operation. `[RequireResource]`, which says wh
 old names are removed, not deprecated. The reasons and the rejected alternatives are in
 [ADR-0245](../docs/decisions/0245-a-handler-is-code-an-operation-is-the-way-in.md).
 
+How this spec tells a caller's call from the application's, a mark on the execution flow called the application call,
+is replaced by [spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md): a transport resolves an operation's way
+in and the application resolves its handler. Where a scenario below says inside or outside an application call, read
+through the handler or through the way in; the requirements it replaced point to it.
+
 ```csharp
 [Operation("invoices.export")]                        // callers with "invoices.export" may do this
 public sealed class StartInvoiceExport(IJobs jobs) : IHandler<…> { … }
@@ -233,37 +238,31 @@ A developer, or a coding agent, upgrades an application that uses the old names.
 
 ### Entering a handler
 
-- **FR-014**: A handler that is no operation and is reached outside an application call MUST NOT run and MUST answer
-  `forbidden`, with the configured forbidden message.
-- **FR-015**: That refusal MUST write a warning in the category `Elarion.Authorization` that names the handler and both
-  ways out, MUST set the denied outcome on the activity and MUST count in the denial counter.
-- **FR-016**: A handler that is no operation and whose response is not a `Result` MUST throw an exception that names
-  the handler when it is reached outside an application call.
-- **FR-017**: A handler reached inside an application call MUST run, subject to FR-026 and FR-027.
-- **FR-018**: An operation that admitted its caller, a stream operation included, MUST run as an application call.
-- **FR-019**: The framework MUST run a handler for the application inside an application call wherever it does so: the
-  job worker, a schedule, a node timer, a workflow, a durable object, an actor's relay, an actor's activation, and the
-  delivery of a domain event and of an integration event, for a consumer of either form. It MUST run the after-commit
-  work that code enqueued inside an application call inside one too, although the work runs after that call has ended;
-  work enqueued outside one runs outside one (FR-041). The application's code that the framework runs by itself, with
-  no handler of its own, runs inside one as FR-042 says.
-- **FR-020**: An event consumer that is no operation and is reached outside an application call MUST be refused as
-  FR-014 says.
-- **FR-041**: Code an operation hands the framework to run after its handler returned MUST run as the code that created
-  it ran: inside an application call when it was created inside one, outside one otherwise. This holds for after-commit
-  work (FR-019), for the writer of `ElarionStreamedFile.FromWriter` and for the open of `ElarionStreamedFile.Deferred`,
-  and for a copy of such a file.
-- **FR-042**: The framework MUST run inside an application call the application's code that it runs by itself, whoever
-  created or touched what runs it: the flush of a `WriteBehindBuffer`, the publish of a `KeyedConflater` and the write
-  of a `StagedBatchFlusher`, the callbacks of an `IClientEventSubscriptionObserver` and of an
-  `IClientConnectionObserver`, an `IClientSnapshotContributor`, an `ISeedData`, and the check and the run of an
-  `ICodeMigration` and of an `IRequiredData`. A timer or a task the framework starts for such code MUST NOT take on the
+How a call that enters is told from a call the application makes is replaced by [spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md): an operation is resolved as
+its way in by a transport and as its handler by the application, and nothing marks a call. The requirements of this
+section that it replaced point to it.
+
+- **FR-014**: Replaced by [spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md), FR-002, FR-012 and FR-013: a handler that is no operation has no way in, so no
+  caller reaches it; the operation sender throws for it, and a host whose route by name leads to it refuses to start.
+- **FR-015**: Replaced by [spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md), FR-012 and FR-013: no refusal at run time is left to log or count.
+- **FR-016**: Replaced by [spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md), FR-012.
+- **FR-017**: Replaced by [spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md), FR-015: a handler sent through `IHandlerSender` or resolved as `IHandler` runs, wherever
+  the send is made, subject to FR-026 and FR-027.
+- **FR-018**: Replaced by [spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md), FR-006 and FR-007: an operation checks its caller through its way in, and what it sends
+  in process after that is the application's.
+- **FR-019**: Replaced by [spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md), FR-015 and FR-016: the job worker, a schedule, a node timer, a workflow, a durable
+  object, an actor's relay and activation, the delivery of an event and after-commit work send a handler that is no
+  operation without calling anything first.
+- **FR-020**: Replaced by [spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md), FR-002 and FR-035: an event consumer has no way in, and `[Operation]` on one is the
+  build error `ELAUTH022`.
+- **FR-041**: Replaced by [spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md), FR-015 and FR-016: after-commit work and the writer and the open of a streamed file are
+  the application's code wherever they were created.
+- **FR-042**: Its first sentence is replaced by [spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md), FR-016: the framework runs this code with nothing to begin, and
+  what it sends through `IHandlerSender` runs. A timer or a task the framework starts for such code MUST NOT take on the
   execution context of the code that created it. The loop of an actor's activation, which runs the turns of every later
   caller, MUST NOT take on the execution context of the code that reached the actor first either, and the drainer of a
   TCP connection's outbound writer, which frames the messages of the senders queued behind the one that started it,
-  MUST NOT take on that sender's. Code that decides admission (an `IResourceAuthorizer`, an `IAuthorizationPolicy`, a
-  global rule) and a decorator in a slot outside authorization run before a caller is admitted, outside an application
-  call; this requirement does not change them.
+  MUST NOT take on that sender's.
 
 ### Who may call
 
@@ -280,27 +279,22 @@ A developer, or a coding agent, upgrades an application that uses the old names.
   evaluated.
 - **FR-044**: An authorization decorator, of a handler or of a stream, that has nothing to decide for a caller (no
   operation permission, no declared requirement, no resource rule, and not anonymous) MUST answer `forbidden` without
-  asking the authorizer and without running the handler or starting the stream. Inside an application call it MUST run
-  the handler, as FR-022 says.
+  asking the authorizer and without running the handler or starting the stream. Its second sentence, that it runs the
+  handler inside an application call, is replaced by [spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md), FR-007: in the handler's pipeline the decorator does not ask
+  who may call, so it has nothing of the kind to decide.
 
 ### A transport is a caller's entry
 
-- **FR-024**: Every place that is a caller's entry MUST evaluate FR-021 for every call, also when it is started inside
-  an application call: the dispatch of an operation by name (the operation wire, MCP, a connection and an agent's tool
-  call), the operation gates (`OperationGates`), and the framework's calls by type: `OperationInvoker`,
-  `StreamOperationInvoker` at the start and at every step, the gRPC invokers, `ConnectionOperationInvoker`, a generated
-  route, `ElarionHttpResults.ToStreamResult`, the session endpoint (`MapElarionSession`), the Web Push endpoints and the
-  CalDAV and CardDAV sources.
+- **FR-024**: Replaced by [spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md), FR-006, FR-010 and FR-014: every place that is a caller's entry calls the operation
+  through its way in, which evaluates FR-021 on every call, wherever it is started from.
 - **FR-043**: The host MUST refuse to start when the handler of a CalDAV or CardDAV source, or one of the handlers the
   Web Push endpoints dispatch to, is registered by the generated registration and is no operation; `MapElarionWebPush`
   MAY refuse it when it maps the endpoints instead. The message MUST name the handler, what serves it, and
   `[Operation(Transports = OperationTransports.None)]`. The check MUST NOT scan assemblies: it reads the handler type
-  the generated `HandlerMetadata` names. A handler registered by hand is not checked.
-- **FR-045**: `ApplicationCall` MUST be a public contract of `Elarion.Abstractions` (namespace
-  `Elarion.Abstractions.Pipeline`), so code that references the contracts only can enter and leave an application call:
-  `Begin()` MUST mark the code it wraps as an application call and `Leave()` MUST clear the mark for the code it wraps,
-  each until its scope is disposed, which MUST restore the mark it found; `IsActive` MUST tell whether the code runs
-  inside one. A mark an asynchronous call begins or clears MUST NOT reach the code that started that call.
+  the generated `HandlerMetadata` names. It also holds for a handler registered by hand: such a handler has no way in
+  ([spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md)), so the host refuses it in the same way.
+- **FR-045**: Replaced by [spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md), FR-018: `ApplicationCall` does not exist; code that references the contracts only
+  resolves the way in, `IOperation`, or sends through `IOperationSender`, to serve a caller.
 - **FR-025**: An agent's tool call MUST be checked against the permissions of the turn's user while the operation that
   runs the agent is being served.
 
@@ -398,8 +392,11 @@ A developer, or a coding agent, upgrades an application that uses the old names.
   only, which becomes an operation carried by its route.
 - [ADR-0234](../docs/decisions/0234-mcp-serves-the-operations-the-host-chooses.md): the tool selection, which keeps
   choosing among the operations whose transports allow it.
-- An event consumer may be an operation (FR-020, revisable). `[Operation]` on a handler-form consumer builds: the
-  delivery runs it inside an application call, as every consumer, and a caller who reaches it by its type is checked
+- Replaced by [spec 0088](0088-who-calls-is-decided-by-what-code-resolves.md), FR-035: an event consumer is no
+  operation, and `[Operation]` on one is the build error `ELAUTH022`, because many consumers share one event type and
+  no way in can be registered for one. What this spec decided first: an event consumer may be an operation (FR-020,
+  revisable). `[Operation]` on a handler-form consumer builds: the delivery runs it inside an application call, as every
+  consumer, and a caller who reaches it by its type is checked
   against what the operation says about its callers, with its operation permission by default. A consumer is no
   operation unless it says so, so a new consumer still needs no grant (SC-002). Rejected: a build error for the pair
   (an application with a handler it both subscribes and lets a caller send would need two classes for one piece of

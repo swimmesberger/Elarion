@@ -111,21 +111,42 @@ Each slice builds without warnings and passes the tests that need no database.
 
 ## Not verified
 
-- The first fix pass was read from its commits and its report, not line by line: where each of its `Begin()` calls
-  sits is taken from a search for the call.
-- Which registration `Elarion.Testing/ConcurrentCalls.cs` and `DbContextEachInTransactionExtensions.cs` should
-  resolve; both resolve `IHandler<,>` today.
-- Whether MCP and the agent tools reach an operation only through the dispatcher.
-- How the asynchronous pipeline builder for variant contracts (`AsyncResolvedHandler`) and the error-union edge
-  (`ErrorUnionHandler`) carry over to the way in. Both wrap the registration today and need a counterpart.
-- How far `ELAUTH021` can see a sender that is resolved from `HttpContext.RequestServices` and not taken as a
-  parameter.
-- The cost of this design. The mark it removes is measured (plan 0086, `HandlerPipelineBenchmarks`): beginning and
-  ending the application call costs an operation that admits its caller without a check about 32 ns and 192 B per
-  call, two writes of the `AsyncLocal`. The second registration has not been measured.
-- The allocation gate of connection dispatch (`ConnectionDispatchAllocationTests`) builds its chain by hand, without
-  the stage that begins the application call, and says it is what the generator emits. The generated chain of an
-  anonymous singleton operation has that stage, on `main` too, so the 0 B per message of
-  `docs/capabilities/connections/low-allocation.mdx` is not what such an operation costs today. This follows from the
-  pipeline benchmark and the generator; the connection path itself was not measured. With the mark gone, the gate is
-  built from the generated registration and the page's number is checked against it.
+What the plan left open, as the build found it:
+
+- **MCP and the agent tools reach an operation only through the dispatcher.** Both call `RpcToolInvoker` over
+  `OperationDispatcher` (`ElarionMcpServerTool`, `AgentToolInvoker`), so they resolve the way in through the route; no
+  code of theirs resolves a handler.
+- **`AsyncResolvedHandler` and `ErrorUnionHandler` carry over unchanged.** For a handler with variant contracts the way
+  in wraps an `AsyncResolvedHandler` over a second builder, `BuildWayInAsync`, which builds the pipeline with the check
+  of who may call; the edge of a handler with declared errors, `ErrorUnionHandler`, stands outside the way in as it
+  stands outside the handler's pipeline, inside the `Operation` adapter. Neither needed a counterpart type.
+- **`ConcurrentCalls`.** `SendAsync` resolves the way in, as a caller's request would, and throws for a handler without
+  `[Operation]`; `RunAsync` with `IHandlerSender` races the application's own sends. `DbContextEachInTransactionExtensions`
+  resolves no handler; it tells the reader to dispatch each item through `IHandlerSender`.
+- **`ELAUTH021`** sees a resolve whose receiver is `HttpContext.RequestServices` itself, which covers the delegate of a
+  delegate route, an inline middleware, a controller and a filter. It does not follow the request's services once they
+  are kept in a variable, a field or a parameter, nor a handler a service the request code calls resolves; the
+  diagnostics reference says so.
+- **The allocation gate of connection dispatch** (`ConnectionDispatchAllocationTests`) is built from the generated
+  registration since the mark went (`LowAllocationTestsModule`), and holds 0 B per message after warm-up, which is the
+  number `docs/capabilities/connections/low-allocation.mdx` gives.
+- **The cost.** Before, measured in plan 0086 (`HandlerPipelineBenchmarks`): beginning and ending the application call
+  cost an operation that admits its caller without a check about 32 ns and 192 B per call, and a handler that is no
+  operation 1.6 ns for its guard. After, by construction and not measured in this stack: the way in is the same chain
+  behind the `Operation` adapter, one object per resolution and nothing per call, so an operation that admits its caller
+  without a check costs what the `Decorated` arm of that benchmark costs (33.7 ns, 0 B without a listener), and a
+  handler that is no operation, which has no stage in the authorization slot any more, costs the same. The benchmark
+  and the end-to-end web benchmark were not run before and after on one machine; SC-005 rests on the allocation gate and
+  on that reading.
+
+Limits the build found, which the published pages state:
+
+- **A reentrant actor's turns share one scope.** `[Reentrant]` turns interleave in the activation's one scope
+  (`ActorCell.RunReentrantAsync`), so they share its unit of work, its after-commit work, its publish depth and its
+  chain of durable object calls: a second turn that calls a durable object the first turn is inside is refused at once
+  instead of waiting. A turn that needs work of its own creates a scope with `IServiceScopeFactory`. The code is
+  unchanged.
+- **The publish depth is per scope.** The limit of 32 nested domain-event publishes holds within one scope; a cycle
+  that creates a new scope at every step is not bounded by it.
+- **After-commit work enqueued too late throws.** A task or a timer a handler started and does not wait for can no
+  longer enqueue once the handler that owned the queue returned: `Enqueue` throws, where the work used to be lost.

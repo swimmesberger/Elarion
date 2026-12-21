@@ -109,7 +109,8 @@ for every other caller. The same handler can be an operation, a job and a workfl
 - **The name is required and is the stored identity.** `Aliases` names former ones. Two jobs with one name, and an
   enqueue of a command whose handler is no `[Job]`, are build errors.
 - The command's JSON metadata is generated already, so nothing new is needed for NativeAOT.
-- **It runs as an application call**, like a consumer or a scheduled job. The row keeps the tenant, the trace and
+- **It runs as the application's code**, like a consumer or a scheduled job: the worker sends the handler, not its way
+  in. The row keeps the tenant, the trace and
   the id of the user who caused it; the last one is for the audit trail and grants nothing.
 - The in-memory one-offs go: `IJobScheduler.EnqueueAsync`, `ScheduleAsync` and `IScheduledJob<TPayload>`. Two ways
   to enqueue, of which one forgets, is the trap the applications fell into. Work that may be lost has `IAfterCommit`.

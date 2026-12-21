@@ -281,29 +281,32 @@ _Avoid_: integration package, web package
 
 **Transport**:
 A projection of operations onto a wire: the operation wire, an `[HttpEndpoint]` route, MCP or gRPC. Transports are
-parallel and optional, and none of them carries business behavior. A transport is always a caller's entry: it leaves
-any application call it is started in (ADR-0245).
+parallel and optional, and none of them carries business behavior. A transport is always a caller's entry: it resolves
+the operation's way in, wherever it is started from (ADR-0246).
 _Avoid_: API, protocol (which names the format alone), channel
 
 **Operation**:
 A handler a caller may reach, exposed under a name (`invoices.create`) that the operation wire, MCP, connections and
 agents share. Declared with `[Operation]`, the only declaration that lets a caller in: a handler with a route and a
 stream handler need it too, and one on no transport that routes by name (`OperationTransports.None`) is still reached
-by its type or its route. A handler without it is no operation: it has no permission and runs only inside an
-application call (ADR-0245).
+by its type or its route. A handler without it is no operation: it has no permission and no way in, and the
+application sends it through `IHandlerSender` (ADR-0245, ADR-0246).
 _Avoid_: RPC method, command (a kind of request), endpoint (which has a route of its own)
 
 **Stream operation**:
 A stream handler (`IStreamHandler<TRequest, TItem>`) that carries `[Operation]`: an operation whose answer is a stream
 of items, served by the host's mapping (gRPC, server-sent events, a connection) and by none of the transports that
-route by name. It runs as an application call at its start and at every step (ADR-0245).
+route by name. A transport checks its caller once, at its start, through its way in, `IStreamOperation<TRequest, TItem>`
+(ADR-0245, ADR-0246).
 _Avoid_: streaming handler, stream endpoint
 
-**Way in** (proposed):
-The registration through which a caller reaches an operation, `IOperation<TRequest, TResponse>`: the operation's
-handler pipeline with the check of who may call. A transport resolves the way in and the application resolves the
-handler, so what code resolves says who is calling; a handler without `[Operation]` has none (ADR-0246).
-_Avoid_: entry point, door, endpoint
+**Way in**:
+The `IOperation<TRequest, TResponse>` registration of an operation (`IStreamOperation<TRequest, TItem>` for a stream
+operation), which a transport resolves: the operation's handler pipeline, built a second time with the check of who
+may call. A transport, and code that serves a caller through `IOperationSender`, resolves the way in; the application
+resolves the handler (`IHandler`, `IHandlerSender`), which checks only resource rules. So what code resolves says who
+is calling, and nothing marks a call; a handler without `[Operation]` has no way in (ADR-0246).
+_Avoid_: entry point, door, endpoint, application call (there is no such mark)
 
 **Operation wire**:
 The transport that serves each operation of a host at its own URL, `POST {prefix}/{operation}` with the request as a
@@ -466,17 +469,6 @@ of every authenticated caller, sets expanded. `ElarionGrantSnapshot.VerifyAsync`
 differs, naming what each role gained and lost, so a module update that widens a role is a reviewed diff
 (ADR-0217).
 _Avoid_: permission snapshot, role export
-
-**Application call**:
-Code that runs on behalf of the application rather than of a caller (`ApplicationCall`, a contract of
-`Elarion.Abstractions`): an operation the authorization check admitted (a stream operation at every step), an anonymous
-operation, an event's delivery, a job, a schedule, a node timer, a workflow, a durable object, an actor's turn and its
-event relay, what code inside one hands the framework to run later (after-commit work, a streamed file's writer or
-open), application code the framework runs by itself (a buffer's flush, a subscription or connection observer, a
-snapshot contributor, a seed, a code migration), and host code that serves no caller and begins one
-(`ApplicationCall.Begin()`). A transport always leaves it (`ApplicationCall.Leave()`). A handler it sends in process is not asked who may call it (its operation permission, what it declares
-about its callers, the global rules, the permission ceiling); only its `[RequireResource]` is checked, against the
-scope's user. A handler that is no operation runs only inside one and is refused outside it (ADR-0245).
 
 **Resource (invalidation)**:
 What an operation reads (a query, `[Reads]`) or writes (a command, `[Writes]`), as a plain lower-case string; by default
