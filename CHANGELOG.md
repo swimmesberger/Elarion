@@ -9,6 +9,13 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **`Result.Success(value)` infers the result type, so a stream handler returns its sequence without naming it**
+  (`Elarion.Abstractions`). `Result.Success(Rows(ct))` is `Result<IAsyncEnumerable<Row>>`. C# applies no user-defined
+  conversion from an interface type, so `return Rows(ct);` does not compile, and a handler wrote
+  `Result<IAsyncEnumerable<Row>>.Success(…)`, often inside `ValueTask.FromResult<…>`. The stream handler contract is
+  unchanged. The published example is now an `async` `HandleAsync` that returns an `AppError` directly and its items
+  from a local iterator function. See
+  [The handler contract](https://elarion.wimmesberger.dev/docs/capabilities/transports/server-streaming#the-handler-contract).
 - **Sort keys known only at run time: a sort map declares key families a request binds** (`Elarion.Paging`,
   `Elarion.Sql`, `Elarion.Schema`, `@swimmesberger/elarion-client-generator`, ADR-0122, spec 0087).
   `SortMapBuilder<T>.AddFamily("field:")` and `SqlSortMapBuilder<T>.AddFamily` declare a prefix next to the keys, with
