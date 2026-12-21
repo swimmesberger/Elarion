@@ -1347,9 +1347,10 @@ minor releases may include breaking changes.
   permission.
 - **`ApplicationCall`** (`Elarion.Abstractions`, namespace `Elarion.Abstractions.Pipeline`): marks code that runs on
   behalf of the application. An operation that admitted its caller, the delivery of an event, a job, a schedule, a
-  node timer, a workflow, a durable object, an actor and an actor event relay run as one, and a handler sent in process from it is not asked who may call, only which record
-  (`[RequireResource]`). `ApplicationCall.Begin()` starts one at an application's own entry point that serves no
-  caller; `ApplicationCall.Leave()` leaves one around a call a custom transport makes for a caller. See
+  node timer, a workflow, a durable object, an actor and an actor event relay run as one, and a handler sent in process
+  from it is not asked who may call, only its resource rules (`[RequireResource]`). `ApplicationCall.Begin()` starts
+  one at an application's own entry point that serves no caller; `ApplicationCall.Leave()` leaves one around a call a
+  custom transport makes for a caller. See
   [On whose behalf the application acts](https://elarion.wimmesberger.dev/docs/concepts/authorization#on-whose-behalf-the-application-acts).
 - **`Queries` and `Commands` permission groups**: `ElarionPermissions.Queries`/`.Commands`, the same two on each
   resource's accessor class (`ElarionPermissions.Invoices.Commands`), on `IPermissionCatalog` and on
@@ -1503,11 +1504,9 @@ minor releases may include breaking changes.
   | `HandlerInvoker`, `StreamHandlerInvoker`, `StreamHandlerInvocation<TItem>` | `OperationInvoker`, `StreamOperationInvoker`, `StreamOperationInvocation<TItem>` |
   | `ConnectionHandlerInvoker`, `ConnectionHandlerInvokerOptions` | `ConnectionOperationInvoker`, `ConnectionOperationInvokerOptions` |
   | `GrpcHandlerInvoker`, `GrpcStreamHandlerInvoker` | `GrpcOperationInvoker`, `GrpcStreamOperationInvoker` |
-  | `Elarion.Pipeline.ApplicationCall` (`using Elarion.Pipeline;`, in `Elarion`) | `Elarion.Abstractions.Pipeline.ApplicationCall` (`using Elarion.Abstractions.Pipeline;`, in `Elarion.Abstractions`), with the same `Begin()`, `Leave()`, `IsActive` and `Scope`: a package or a custom transport that references the contracts only enters and leaves the application call too |
   | `[HttpEndpoint]` on a handler without `[Handler]` | `[Operation]` beside it, else `ELAUTH019`. `[Operation(Transports = OperationTransports.None)]` keeps it off the transports that route by name; any other `Transports` puts the operation on the operation wire too |
   | `[RequirePermission]`, `[RequirePermissionFor]`, `[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]`, `[RequireAuthenticated]`, `[AllowAnonymous]`, `[HttpEndpoint]` or `[McpTool]` on a handler without `[Operation]`, carried or inherited: an event consumer, a job's handler, a base class | the error `ELAUTH019`: add `[Operation]` to let callers reach the handler, or remove the attribute. A job that callers may start gets an operation that enqueues it, or `[Operation]` beside `[Job]`. `[RequireResource]` needs neither |
   | `[Operation]` on a handler whose response is not a `Result` (the warning `ELRPC002`) | the error `ELRPC002`: answer a `Result` |
-  | `[McpTool]` on an operation that answers `ElarionStreamedFile` or is a stream | the warning `ELMCP003`: remove `[McpTool]` |
   | `[AllowAnonymous]` beside `[RequireResource]` | the error `ELAUTH020` (see Fixed) |
   | A member of `ElarionPermissions`, an entry of a `[PermissionSet]` or of the TypeScript `Permissions` that names the permission of a handler without `[Operation]` | gone: the handler has no permission (`ELAUTH012` for a set). Delete the reference, or add `[Operation]` if callers should reach the handler; the permission comes back with its name |
 
@@ -1515,33 +1514,33 @@ minor releases may include breaking changes.
   `ElarionStreamedFile`, and a stream operation, are not carried by them and need no `Transports` to say so; `ELRPC005`
   ("A transport that routes by name cannot carry this operation") is reported only for a `Transports` argument that
   names one. Such an operation, and one with `OperationTransports.None`, is listed in the exported schema's `endpoints`
-  block when it has a route, and is in no name-routed surface. `[Job]` beside `[Operation]` builds: a caller is checked
-  as at any operation, the worker's run is not, and `ELJOB005` reports only `[RequireResource]` and `[Idempotent]` on a
-  job's handler. `ApplicationCall.Leave()`, `AuthorizationRequirements.InProcess` and
-  `ElarionTestScope.SendAsApplicationAsync` are new.
+  block when it has a route, and is in no name-routed surface; `[McpTool]` on one is the warning `ELMCP003`, as on an
+  operation whose `Transports` exclude MCP. `[Job]` beside `[Operation]` builds: a caller is checked as at any
+  operation, the worker's run is not, and `ELJOB005` reports only `[RequireResource]` and `[Idempotent]` on a job's
+  handler. `AuthorizationRequirements.InProcess` and `ElarionTestScope.SendAsApplicationAsync` are new, and
+  `ApplicationCall` (see Added) is a contract of `Elarion.Abstractions`, so a package or a custom transport that
+  references the contracts only enters and leaves the application call too.
 
   **What does not fail the build, and what to do.** These change what runs; check each against the application.
 
   - **A handler without `[Operation]` is refused outside an application call.** Reached from gRPC by type, a custom
     transport, a typed connection call, an endpoint of the host (a minimal API endpoint that injects the handler or
-    sends it with `IHandlerSender`), a hosted service, or a test that sends it directly, it answers `forbidden` with the configured message,
-    logs a warning in the category `Elarion.Authorization` that names the handler and both ways out, and counts as a
-    denial. One whose response is not a `Result` throws an `InvalidOperationException` instead. A stream handler the
-    host maps without `[Operation]` is refused before its stream starts, and an event consumer resolved by its type
-    outside a delivery is refused too. What to do: put `[Operation]` on what a caller reaches
-    (`Transports = OperationTransports.None` keeps it off the transports that route by name), which gives it the
-    permission it had, so grants keep working; in host code that serves no caller, send inside
-    `using var call = ApplicationCall.Begin();`; in a test, send with `scope.SendAsApplicationAsync`, or enqueue the job
-    and run it with `host.Jobs.RunDueAsync()`.
+    sends it with `IHandlerSender`), a hosted service, or a test that sends it directly, it answers `forbidden` with the
+    configured message, logs a warning in the category `Elarion.Authorization` that names the handler and both ways out,
+    and counts as a denial. One whose response is not a `Result` throws an `InvalidOperationException` instead. A stream
+    handler the host maps without `[Operation]` is refused before its stream starts, and an event consumer resolved by
+    its type outside a delivery is refused too, unless it carries `[Operation]`: a handler-form consumer may, and then
+    runs as the application when its event is delivered and checks a caller who reaches it, as any operation does. What
+    to do: put `[Operation]` on what a caller reaches (`Transports = OperationTransports.None` keeps it off the
+    transports that route by name), which gives it the permission it had, so grants keep working; in host code that
+    serves no caller, send inside `using var call = ApplicationCall.Begin();`; in a test, send with
+    `scope.SendAsApplicationAsync`, or enqueue the job and run it with `host.Jobs.RunDueAsync()`.
   - **A CalDAV or CardDAV source handler and a Web Push handler need `[Operation]`.** The DAV sources and the
     `MapElarionWebPush()` endpoints serve a caller over HTTP, as a transport does. A source handler without
     `[Operation(Transports = OperationTransports.None)]` builds, and the host refuses to start, naming the handler, its
     source and the attribute; a Web Push handler without `[Operation]` makes `MapElarionWebPush()` throw the same way.
     One that declares `[RequirePermission]` without `[Operation]` fails the build with `ELAUTH019`. A handler registered
     by hand, outside the generated registration, is not checked. What to do: add the attribute.
-  - **An event consumer may be an operation.** A handler-form consumer with `[Operation]` runs as the application
-    when its event is delivered and checks a caller who reaches it by its type, as any operation does. One without
-    `[Operation]` is still refused outside a delivery.
   - **A handler without `[Operation]` has no permission.** Its permission leaves the catalog, the manifest, the grants
     file, the exported schema and the TypeScript `Permissions`. A grant that names it as text (`Grant(role, "…")`, a
     permission claim an identity provider issues, the scope of an API token) grants nothing and is not reported; a grant
@@ -1550,25 +1549,26 @@ minor releases may include breaking changes.
   - **A requirement an operation declares no longer protects it on an in-process call.** Inside an application call
     (what an admitted operation, a job, a schedule, an event consumer, a workflow step, a node timer, a durable object
     or an actor sends in process) the pipeline evaluates none of the operation permission, `[RequirePermission]`,
-    `[RequirePermissionFor]`, `[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]` and `[RequireAuthenticated]`, nor
-    the global rules (`IGlobalAuthorizationRule`, which now run once for a call that enters) or the permission ceiling.
-    Only `[RequireResource]` is, against the user of the scope, answering `unauthorized` in a scope without one. An
-    `IAuthorizer` of the host's own is given those resource rules alone, marked `AuthorizationRequirements.InProcess`, and
-    is not asked for a handler without one. A caller who enters is checked as before. This fails open, and no analyzer
-    sees it. What to do: put a requirement meant to stop the callers of an outer operation on that operation, or check
-    in the handler with `ICurrentUser` or `IPermissionChecker` (which the ceiling still cuts); make a policy that
-    decides by the record a `[RequireResource]` rule or a check in the handler; move a global rule that must also hold
-    for work the application starts by itself into that handler or the code that starts the work.
+    `[RequirePermissionFor]`, `[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]` and `[RequireAuthenticated]`, nor the
+    global rules (`IGlobalAuthorizationRule`, which now run once for a call that enters) or the permission ceiling. Only
+    `[RequireResource]` is, against the user of the scope, answering `unauthorized` in a scope without one. An
+    `IAuthorizer` of the host's own is given those resource rules alone, marked `AuthorizationRequirements.InProcess`,
+    and is not asked for a handler without one. A caller who enters is checked as before. This fails open, and no
+    analyzer sees it. What to do: put a requirement meant to stop the callers of an outer operation on that operation,
+    or check in the handler with `ICurrentUser` or `IPermissionChecker` (which the ceiling still cuts); make a policy
+    that decides by the record a `[RequireResource]` rule or a check in the handler; move a global rule that must also
+    hold for work the application starts by itself into that handler or the code that starts the work.
   - **A stream operation runs as an application call**, at its start and at every step, like every admitted operation
     (an `[AllowAnonymous]` one included). What its handler sends in process was checked against its caller and is not
     any more, by the rule above. What to do: as above.
   - **A dispatch started inside an application call is checked as a caller's.** The dispatch by name
     (`OperationDispatcher`: the operation wire, JSON-RPC, MCP, a connection, an agent's tool call), the operation gates,
-    `OperationInvoker`, `StreamOperationInvoker`, the gRPC and connection invokers, the generated HTTP routes and
-    `ElarionHttpResults` leave the application call they are started in, so application code that dispatched through
-    them to act as the application is now checked against the user of the scope, and refused in a job or a consumer,
-    which has none. The code that dispatched is the application again once the call returns. What to do: send the
-    handler with `IHandlerSender`; a custom transport that resolves a handler itself wraps that call in
+    `OperationInvoker`, `StreamOperationInvoker`, the gRPC and connection invokers, the generated HTTP routes,
+    `ElarionHttpResults.ToStreamResult`, the session endpoint, the Web Push endpoints and the CalDAV and CardDAV sources
+    leave the application call they are started in, so application code that dispatched through them to act as the
+    application is now checked against the user of the scope, and refused in a job or a consumer, which has none. The
+    code that dispatched is the application again once the call returns. What to do: send the handler with
+    `IHandlerSender`; a custom transport that resolves a handler itself wraps that call in
     `using var caller = ApplicationCall.Leave();`.
   - **An event's delivery, an actor's relay and an actor's activation run as the application.** The delivery of every
     domain and integration event begins the application call, for a handler-form consumer and a `[ConsumeEvent]`
@@ -1599,8 +1599,8 @@ minor releases may include breaking changes.
     through `IHandlerSender`, as its documentation said, was refused. Each now runs inside one, always, and the timers
     and loops these helpers start no longer take on their creator's execution context. What to do: nothing, unless such
     code relied on a caller's check; then check in the handler it sends. An `IResourceAuthorizer`, an
-    `IAuthorizationPolicy`, a global rule and a decorator in a slot outside authorization still run before the caller
-    is admitted, outside an application call.
+    `IAuthorizationPolicy`, a global rule and a decorator in the `Outer` slot still run before the caller is admitted,
+    outside an application call.
   - **`Transports = 0` means no transport.** `(HandlerTransports)0` was mapped on the operation wire, while the JSON
     check took it for in-process only; `OperationTransports.None` is on none of the transports that route by name, and
     is reached by its route and by type only. What to do: name the transports the operation is meant for.
