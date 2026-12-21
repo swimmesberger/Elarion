@@ -1053,16 +1053,32 @@ at that moment. It is answered by a CTag only, without sync tokens; its address-
 _Avoid_: dynamic address book, virtual address book, unpublished address book
 
 **App password**:
-A credential Elarion issues to a person for one device or client: a random secret returned once, stored as a hash,
-revocable on its own, and accepted only by the routes of its scope (a calendar app over HTTP Basic, or one feed).
-Only one with the `api` scope, an API token, signs in to the application's operations (ADR-0237).
+A credential Elarion issues to a person or a service account for one device or client: a random secret returned once,
+stored as a hash, revocable on its own, and accepted only by the routes of its scope (a calendar app over HTTP Basic, or
+one feed). Only one with the `api` scope, an API token, signs in to the application's operations (ADR-0237).
 _Avoid_: API key, token (for the Basic credential), device password
 
 **API token**:
 An app password with the `api` scope, which names the permissions and permission sets it may use and may expire. A
-script sends it as a Bearer credential and runs the application's operations as the token's user, under a permission
-ceiling of the names in its scope (ADR-0237).
+script sends it as a Bearer credential, or as the host allows over HTTP Basic or in a named header, and runs the
+application's operations as the token's owner, under a permission ceiling of the names in its scope (ADR-0237, ADR-0256).
 _Avoid_: API key, personal access token (PAT), service token, bearer password
+
+**Service account**:
+A principal that is not a person, stored by Elarion for a machine that calls the application: a name, the roles it holds
+and whether it is disabled. It signs in only with an app password it owns, never as a user of the application
+(ADR-0256, proposed).
+_Avoid_: technical user, bot user, machine user, robot account, client (for the principal)
+
+**Rotation**:
+Replacing an app password by a successor with the same owner, name and scope, while the replaced one keeps working for the
+**overlap**. Revoking is the other act: it ends an app password at once, without a successor (ADR-0256, proposed).
+_Avoid_: renewal, regeneration, rollover; grace period (for the overlap)
+
+**Application scope**:
+An app password scope the application defines (`registry:pull=acme/web`), accepted by a scheme only when the host names
+it with a check, whose answer also says which permissions its caller may use (ADR-0256, proposed).
+_Avoid_: custom scope, other scope, OAuth scope
 
 **Feed token**:
 An app password scoped to one published calendar and carried in the path of its ICS feed URL, for calendar apps that

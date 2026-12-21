@@ -10,6 +10,9 @@ status: stable
 - Status: Accepted
 - Date: 2026-12-18
 - Amends: [ADR-0111](0111-caldav.md) (an app password with the `api` scope signs in to the application's operations)
+- Amended by: [ADR-0256](0256-a-service-account-owns-app-passwords-and-a-rotation-overlaps.md) (proposed: a service account
+  owns API tokens too, a token may arrive over HTTP Basic or in a named header where the host asks for it, and the scheme
+  accepts scopes the application defines)
 - Related: [ADR-0141](0141-an-operation-requires-its-own-permission-by-default.md) (every operation requires a
   permission by default), [ADR-0217](0217-modules-bundle-their-permissions-into-permission-sets-the-host-grants-to-roles.md)
   (permission sets), [spec 0081](../../specs/0081-api-tokens.md)

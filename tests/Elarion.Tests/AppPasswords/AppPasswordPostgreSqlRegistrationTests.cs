@@ -19,6 +19,8 @@ public sealed class AppPasswordPostgreSqlRegistrationTests {
 
         services.Should().ContainSingle(descriptor => descriptor.ServiceType == typeof(IAppPasswordStore))
             .Which.ImplementationType.Should().Be<PostgreSqlAppPasswordStore>();
+        services.Should().ContainSingle(descriptor => descriptor.ServiceType == typeof(IServiceAccountStore))
+            .Which.ImplementationType.Should().Be<PostgreSqlServiceAccountStore>();
     }
 
     [Fact]
@@ -35,6 +37,7 @@ public sealed class AppPasswordPostgreSqlRegistrationTests {
         stream.HistoryTableName.Should().Be("elarion_app_passwords_schema_history");
         provider.GetServices<ICodeMigration>().Select(static step => (step.GetType(), step.Version)).Should().Equal(
             (typeof(AppPasswordsTableMigration), "1"),
-            (typeof(AppPasswordsExpiryMigration), "2"));
+            (typeof(AppPasswordsExpiryMigration), "2"),
+            (typeof(ServiceAccountsMigration), "3"));
     }
 }

@@ -85,6 +85,27 @@ minor releases may include breaking changes.
   listing, the match and the record carry `ExpiresAt`, and creating a password removes the user's expired ones first,
   so they do not count toward `MaxPerUser`. The PostgreSQL store's migration stream gains version 2: the column
   `expires_at`, and `scope` widened to 2000 characters for API scopes. Existing passwords get no expiry.
+- **Service accounts: a machine signs in as itself, not as a person** (`Elarion.AppPasswords`,
+  `Elarion.AppPasswords.PostgreSql`, `Elarion.AppPasswords.AspNetCore`, ADR-0256, spec 0094). `IServiceAccounts` creates,
+  changes, lists, disables, enables and deletes accounts with a name, a description and roles; an app password belongs to
+  an `AppPasswordOwner`, a person or a service account. The schemes sign an account in with its id, name and roles without
+  code of the host (`OnCreateServiceAccountPrincipal` replaces that), and `ICurrentUser.IsServiceAccount()` tells it from a
+  person. Disabling an account refuses its app passwords from the next request on. `IAppPasswords.ListAllAsync` and
+  `RevokeAnyAsync` let an administrator see and revoke the app passwords of everyone. The PostgreSQL store's migration
+  stream gains version 3: the table `elarion_service_accounts` and four columns on `elarion_app_passwords`. Existing app
+  passwords stay valid, as people's. See
+  [Service accounts](https://elarion.wimmesberger.dev/docs/capabilities/app-passwords#service-accounts).
+- **An app password is replaced without a gap** (`Elarion.AppPasswords`, ADR-0256, spec 0094). `IAppPasswords.RotateAsync`
+  returns a successor with the same name, scope and lifetime, while the old secret keeps working for
+  `AppPasswords:RotationOverlap` (24 hours by default) or the overlap the call names; an overlap of zero ends it at once,
+  with every one it replaced. The listing shows for each what replaced it, until when it works and when it was last used.
+- **API tokens over HTTP Basic, in a named header, and with scopes of the application**
+  (`Elarion.AppPasswords.AspNetCore`, ADR-0256, spec 0094). `ApiTokenAuthenticationOptions.AcceptBasic` reads a token from
+  the Basic password, `TokenHeaders` from headers such as `X-Api-Key`; both are off by default, and a calendar app's
+  password or a feed token is refused however it is sent. `AcceptScope(name, check)` accepts tokens of an
+  `AppPasswordScope.Application(name, argument)` the application's check admits, under a permission ceiling of what the
+  check names, or of nothing (`PermissionCeiling.Nothing`). `Events.OnChallenge` changes the `WWW-Authenticate` challenges
+  of a `401` on both schemes, and Elarion writes and quotes them.
 - **A permission ceiling any authentication scheme can set** (`Elarion.Abstractions`, `Elarion`, ADR-0237). A principal
   with `elarion:permission-ceiling` claims (`PermissionCeiling.ClaimType`) holds a permission only when its user holds
   it and a claim names it or a permission set that contains it: in the gate, `[VisibleWith]`, the client snapshot,
@@ -1264,6 +1285,15 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: an app password has an owner that is a person or a service account** (`Elarion.AppPasswords`,
+  `Elarion.AppPasswords.PostgreSql`, `Elarion.AppPasswords.AspNetCore`, ADR-0256, spec 0094). Calls of `IAppPasswords` with
+  a user id and rows copied into `elarion_app_passwords` keep working. What changes: an implementation of
+  `IAppPasswords` or `IAppPasswordStore` implements the members with `AppPasswordOwner`, `ReplaceAsync`, `FindAsync` and
+  `ListAllAsync`, and `AddAsync` instead of `TryAddAsync`; `AppPasswordCredentialContext.RequiredKind` is
+  `Accepts(scope)`, because a scheme no longer accepts one kind; the contexts' `Options` is `AppPasswordSchemeOptions`, the
+  base of both schemes' options; `AppPasswordScopeKind.Other` is `Application`. `Elarion.AppPasswords.PostgreSql` now
+  references `Npgsql`, and `Elarion.AppPasswords.AspNetCore` references `Elarion`. Run the migration plan before the new
+  version serves requests, as for every store.
 - **BREAKING: the bulk verbs are one package with nothing to register, and the upsert is a verb of its own**
   (`Elarion.EntityFrameworkCore.BulkOperations`, ADR-0249, spec 0090). `ExecuteInsertAsync` and the new
   `ExecuteUpsertAsync` on `DbSet<T>` run on any EF Core context on the Npgsql provider, with no registration; the

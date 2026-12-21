@@ -18,6 +18,13 @@ public static class PermissionCeiling {
     /// <summary>The claim type of a ceiling entry: <c>elarion:permission-ceiling</c>, one claim per permission or set.</summary>
     public const string ClaimType = "elarion:permission-ceiling";
 
+    /// <summary>
+    /// The value of a <see cref="ClaimType"/> claim that names nothing: a principal whose only ceiling claim has it holds no
+    /// permission at all (ADR-0256). A scheme adds it for a credential that names no permission, because a principal without
+    /// any ceiling claim has no ceiling.
+    /// </summary>
+    public const string Nothing = "";
+
     /// <summary>Whether <paramref name="user"/> carries a ceiling: at least one <see cref="ClaimType"/> claim.</summary>
     /// <param name="user">The caller.</param>
     /// <returns><see langword="true"/> when the caller's permissions are cut to a ceiling.</returns>
@@ -46,6 +53,8 @@ public static class PermissionCeiling {
         var ceiling = false;
         foreach (var name in user.GetClaimValues(ClaimType)) {
             ceiling = true;
+            // Nothing names no permission, not even one a host declares with an empty name.
+            if (name.Length == 0) continue;
             if (string.Equals(name, permission, StringComparison.Ordinal)) return true;
             if (grants is not null && PermissionSetAttribute.IsSetId(name) && grants.SetContains(name, permission))
                 return true;
