@@ -735,13 +735,27 @@ internal static partial class ElarionCommands {
 
         public string DefaultMigrationsDirectory => Path.Combine(Environment.ContentRootPath, "Migrations");
 
-        /// <summary>A provider over a copy of the application's registrations, changed by <paramref name="change"/>.</summary>
+        /// <summary>
+        /// A provider over a copy of the application's registrations, changed by <paramref name="change"/>, that says it
+        /// runs a database command and does not serve (<see cref="DatabaseCommandServices"/>).
+        /// </summary>
         public ServiceProvider BuildProvider(Action<IServiceCollection>? change = null) {
-            IServiceCollection copy = new ServiceCollection();
-            foreach (var descriptor in Services) copy.Add(descriptor);
-
-            change?.Invoke(copy);
-            return copy.BuildServiceProvider();
+            return BuildCommandProvider(Services, change);
         }
+    }
+
+    /// <summary>
+    /// The services a database command runs with: a copy of <paramref name="services"/>, the application's registrations,
+    /// that says it runs a database command and does not serve (<see cref="DatabaseCommandServices"/>), changed by
+    /// <paramref name="change"/>.
+    /// </summary>
+    internal static ServiceProvider BuildCommandProvider(IServiceCollection services,
+        Action<IServiceCollection>? change = null) {
+        IServiceCollection copy = new ServiceCollection();
+        foreach (var descriptor in services) copy.Add(descriptor);
+        copy.AddSingleton(DatabaseCommandServices.Instance);
+
+        change?.Invoke(copy);
+        return copy.BuildServiceProvider();
     }
 }

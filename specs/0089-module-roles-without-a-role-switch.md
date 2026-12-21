@@ -211,7 +211,13 @@ The hook that set the role before a statement also sets the tenant; it stays.
 - Refusing a statement across a module boundary in a host of several modules while it serves: given up, and ADR-0248
   says why.
 - A session bound to its module: the alternative ADR-0248 leaves open for a host that needs that refusal.
-- Holding the session a code migration step resolves itself to the role of the step's stream.
+- Holding the session a code migration step resolves itself to the role of the step's stream. A database command
+  connects as the login throughout, so on a host that runs as a module `db migrate`, `db seed` and `db reset` run such
+  a step, required data and a seed as the login. Where services that serve migrate (a migration at start, the test
+  fixture's migration and the repeatable steps of its reset, a store per tenant that a serving host migrates at run
+  time), the migration
+  connection is the login's and a step, required data or a seed that resolves a session of its own runs under the
+  host's module role.
 - SQL that is assembled outside the text the build reads, such as a string builder or a text from configuration: no
   diagnostic is added for it.
 - A way for a test to arrange another module's data on a host that runs as a module: the test uses a second host or a

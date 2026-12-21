@@ -58,7 +58,7 @@ with `psql` on PostgreSQL 18.7 before the spec was approved; what that did not c
 | `Elarion.Sql.PostgreSql`, the builder | `EnforceModuleBoundaries` becomes `UseModuleRoles(Action<PostgreSqlModuleRoleOptions>?)`; the options keep `RolePrefix` and gain `RunAs`, a module's name as `[AppModule]` declares it. The registration adds the options and nothing else: no `ModuleCodeTracking`, no `ISqlSessionRoles`, no login check |
 | `ModuleRolePlan.MembershipStatements` | `INHERIT TRUE, SET TRUE` for every role (FR-007). The same statement changes an existing membership |
 | `ModuleRoleProvisioner.CompleteAsync` | as the login, hand the schema's objects that the login owns to the module's role, then enter the role and grant the surface (FR-009). `TransferOwnershipAsync` exists and is reused |
-| `BuildDataSource` | with `RunAs`, resolve the role (`ModuleRoleNames.Module(prefix, schema)` of the composed module of that name) and add `-c role=<name>` to the connection string's `Options`, after the application's `configure`, with a space and a backslash in the name escaped (FR-011). `PostgreSqlTenantStores.CreateDataSource` calls the same method |
+| `BuildDataSource` | with `RunAs`, resolve the role (`ModuleRoleNames.Module(prefix, schema)` of the composed module of that name) and add `-c role=<name>` to the connection string's `Options`, after the application's `configure`, with every whitespace character and a backslash in the name escaped (FR-011). `PostgreSqlTenantStores.CreateDataSource` calls the same method |
 | the migration factory | with `RunAs`, `PostgreSqlMigrationDatabase` is built over the connection string without the option, which opens an unpooled connection, as its connection-string constructor already does (FR-014). The same for a tenant store's migration |
 | at start | `RunAs` that names no composed module with a schema, and `RunAs` beside a data source the application handed to `AddElarionPostgreSql`, stop the host with their message (FR-015, FR-016); the factory of the data source throws the same message when it is resolved first |
 | `Elarion.Sql` | delete `ISqlSessionRoles.cs` and `SqlSessionRoleStatements.cs`; remove the role state and statements from `SqlSession`, `OwnedSqlSession`, `OwnedSqlTransaction`, `SqlDatabaseExtensions` and the four database handles, and the `roles` argument from the registrations. The tenant half of each method stays as it is |
@@ -119,8 +119,18 @@ goes first if both are approved.
 - **Migrations connect unpooled on a host that runs as a module.** A connection with the option cannot open before
   the role exists, and `db migrate` creates the role. One short connection of the login is what the connection-string
   constructor of the migration database already does.
-- **A seed is application code.** On a host that runs as a module it runs under the module's role, and a seed of
-  another module is refused there.
+- **Services that run a database command do not serve, so they do not run as the module.** `ElarionCommands` builds
+  every provider of a command from a copy of the application's registrations and adds `DatabaseCommandServices` to the
+  copy; `RunAsModuleRole` adds no start-up role where it is registered, and the migration factory then migrates over
+  the data source as on a host that runs as no module. `db migrate`, `db seed`, `db reset`, `db drop-stream` and the
+  others connect as the login throughout, a code step, required data and a seed with a session of their own included.
+  Rejected: the role of a step's stream for the session it resolves (out of scope, a seam the session does not have);
+  leaving commands under the host's role (a step or a seed of another composed module is refused its own tables, so
+  `db migrate` would not work as on a host that does not run as a module, FR-014). Where services that serve
+  migrate, a migration at start, the test fixture and a store per tenant a serving host migrates at run time, a step
+  that resolves a session of its own still runs under the host's role.
+- **A seed is application code.** One that the host's own services run (a test's `SeedAsync`) runs under the module's
+  role on a host that runs as a module, and a seed of another module is refused there; `db seed` runs it as the login.
 - **The connections that only listen stay the login's.** `Elarion.Settings.PostgreSql` and
   `Elarion.ClientEvents.PostgreSql` build a data source of their own for `LISTEN`.
 - **`ELMOD035` is reported once per text**, at the first name the text completes, not once per hole.

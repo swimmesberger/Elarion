@@ -15,6 +15,8 @@ namespace Elarion.Sql.PostgreSql;
 /// (<see cref="PostgreSqlModuleRoleOptions.RunAs"/>, spec 0089, FR-014) the data source's connections start with the
 /// module's role, which <c>db migrate</c> creates and which <c>RESET ROLE</c> does not leave: the database then connects
 /// by <paramref name="login"/>, the connection string without the start-up role, on a connection of its own.
+/// <paramref name="runAs"/> is that module, or <see langword="null"/> where the services run as none, a database
+/// command's among them, whose data source carries no start-up role.
 /// </summary>
 internal sealed class PostgreSqlMigrationDatabaseFactory(
     NpgsqlDataSource dataSource,
@@ -22,10 +24,11 @@ internal sealed class PostgreSqlMigrationDatabaseFactory(
     PostgreSqlModuleRoleOptions? moduleRoles = null,
     IReadOnlyList<string>? modulesWithoutSchema = null,
     SqlTenantRowsSetting? tenantRows = null,
+    string? runAs = null,
     PostgreSqlLoginConnection? login = null)
     : IMigrationDatabaseFactory {
     public IMigrationDatabase Create(MigrationOptions options, ILogger? logger) {
-        if (moduleRoles?.RunAs is { } module)
+        if (runAs is { } module)
             return new PostgreSqlMigrationDatabase(
                 login?.ConnectionString
                 ?? throw new InvalidOperationException(RunAsModuleRole.HandedDataSource(module)),

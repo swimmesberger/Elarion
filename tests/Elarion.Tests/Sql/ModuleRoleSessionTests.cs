@@ -181,6 +181,16 @@ public sealed class ModuleRoleSessionTests {
         RunAsModuleRole.WithRole(null, "app$statistics").Should().Be("-c role=app$statistics");
     }
 
+    // PostgreSQL splits the start-up options at any whitespace, a tab and a line break as much as a space.
+    [Theory]
+    [InlineData("shop\tlogin", "-c role=shop\\\tlogin_shipping")]
+    [InlineData("shop\nlogin", "-c role=shop\\\nlogin_shipping")]
+    [InlineData("shop\rlogin", "-c role=shop\\\rlogin_shipping")]
+    [InlineData("shop\u00a0login", "-c role=shop\\\u00a0login_shipping")]
+    public void TheRolesName_EscapesEveryWhitespaceCharacter(string prefix, string option) {
+        RunAsModuleRole.WithRole(null, prefix + "_shipping").Should().Be(option);
+    }
+
     // Spec 0089, FR-011: each tenant store's data source is built the same way, so its connections carry the role too.
     [Fact]
     public void ATenantStoresDataSource_CarriesTheRole_AndItsMigrationConnectsWithout() {
@@ -193,7 +203,9 @@ public sealed class ModuleRoleSessionTests {
         var migration = (PostgreSqlMigrationDatabase)stores.CreateMigrationDatabase(dataSource, new MigrationOptions(), null);
 
         new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Options.Should().Be("-c role=shop_login_shipping");
-        var login = new NpgsqlConnectionStringBuilder(migration.ConnectionString);
+        migration.OpensItsOwnConnection.Should().BeTrue("a connection of the store's data source starts with the role");
+        var login = new NpgsqlConnectionStringBuilder(
+            PostgreSqlTenantStoreProvider.StoreConnectionString(catalog, dataSource));
         login.Options.Should().BeNullOrEmpty();
         login.Database.Should().Be("shop_acme");
         login.Password.Should().Be("secret", "the migration opens a connection of its own, which needs the password");
@@ -209,7 +221,8 @@ public sealed class ModuleRoleSessionTests {
         var migration = (PostgreSqlMigrationDatabase)services.GetRequiredService<IMigrationDatabaseFactory>()
             .Create(new MigrationOptions(), null);
 
-        var login = new NpgsqlConnectionStringBuilder(migration.ConnectionString);
+        migration.OpensItsOwnConnection.Should().BeTrue("a connection of the data source starts with the role");
+        var login = new NpgsqlConnectionStringBuilder(services.GetRequiredService<PostgreSqlLoginConnection>().ConnectionString);
         login.Options.Should().BeNullOrEmpty();
         login.Username.Should().Be("shop_login");
         login.Password.Should().Be("secret");
@@ -218,7 +231,48 @@ public sealed class ModuleRoleSessionTests {
         elarion.UsePostgreSql(connectionString).UseModuleRoles();
         using var withoutRunAs = elarion.Services.BuildServiceProvider();
         ((PostgreSqlMigrationDatabase)withoutRunAs.GetRequiredService<IMigrationDatabaseFactory>()
-            .Create(new MigrationOptions(), null)).ConnectionString.Should().BeNull("it borrows the data source's connections");
+            .Create(new MigrationOptions(), null)).OpensItsOwnConnection.Should()
+            .BeFalse("it borrows the data source's connections");
+    }
+
+    // Nothing prints the login's connection string: not the registration, not the service descriptor that holds it.
+    [Fact]
+    public void TheLoginsConnectionString_IsPrintedNowhere() {
+        const string connectionString = "Host=localhost;Database=shop;Username=shop_login;Password=secret";
+        var elarion = Builder();
+        elarion.UsePostgreSql(connectionString).UseModuleRoles(roles => roles.RunAs = "Shipping");
+
+        var descriptor = elarion.Services.Single(static d => d.ServiceType == typeof(PostgreSqlLoginConnection));
+
+        descriptor.ImplementationInstance!.ToString().Should().NotContain("secret").And.NotContain("Host=");
+        descriptor.ToString().Should().NotContain("secret");
+    }
+
+    // Spec 0089, FR-014: the services of a database command do not serve, so they do not run as the module; the same
+    // registrations built as the host do.
+    [Fact]
+    public void TheServicesOfADatabaseCommand_CarryNoStartupRole_WhereTheHostsDo() {
+        const string catalog = "Host=localhost;Database=shop;Username=shop_login;Password=secret";
+        var elarion = Builder();
+        elarion.UsePostgreSql(catalog).UseModuleRoles(roles => roles.RunAs = "Shipping");
+        elarion.Services.AddSingleton(Composition());
+
+        using (var host = elarion.Services.BuildServiceProvider())
+            new NpgsqlConnectionStringBuilder(host.GetRequiredService<NpgsqlDataSource>().ConnectionString).Options
+                .Should().Be("-c role=shop_login_shipping");
+
+        using var command = ElarionCommands.BuildCommandProvider(elarion.Services);
+        new NpgsqlConnectionStringBuilder(command.GetRequiredService<NpgsqlDataSource>().ConnectionString).Options
+            .Should().BeNullOrEmpty();
+        ((PostgreSqlMigrationDatabase)command.GetRequiredService<IMigrationDatabaseFactory>()
+            .Create(new MigrationOptions(), null)).OpensItsOwnConnection.Should()
+            .BeFalse("the command's data source is the login's, as on a host that runs as no module");
+        var stores = new PostgreSqlTenantStoreProvider(command, catalog, new PostgreSqlTenantStoreOptions(),
+            PostgreSqlMigrationRunner.DefaultAdvisoryLockKey);
+        using var store = (NpgsqlDataSource)stores.CreateDataSource("shop_acme");
+        new NpgsqlConnectionStringBuilder(store.ConnectionString).Options.Should().BeNullOrEmpty();
+        ((PostgreSqlMigrationDatabase)stores.CreateMigrationDatabase(store, new MigrationOptions(), null))
+            .OpensItsOwnConnection.Should().BeFalse();
     }
 
     // Spec 0089, FR-015: a module the host does not compose stops the host at start, and the data source refuses to be

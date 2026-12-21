@@ -638,11 +638,11 @@ schema to put it behind a boundary ([Module migration streams](#module-migration
 A view runs with its owner's rights, so a reader reads the surface view without any right on the tables under it.
 
 **A code step that resolves a session of its own.** A `DbContext` or `ISqlSession` a code step resolves from
-`context.Services` connects as the application does, not on the plan's connection. On a host of several modules
-that is the login, and what it creates in the module's schema is handed to the module's role when the stream
-completes (step 5), so the other roles hold on it what they hold on any table of that schema. On a host that runs as a
-module it is that module's role, whichever stream the step belongs to: a step of another module's stream that writes
-its own schema through such a session is refused there, and so is required data or a seed that does. Use
+`context.Services` connects as the services that run the migration do, not on the plan's connection. A database command
+(`db migrate`, `db reset`, `db seed`, `db drop-stream` and the others) runs with services that do not serve, so they
+connect as the login on every host, a host that runs as a module included; and so does a host of several modules that
+migrates at start. What such a step creates in the module's schema is handed to the module's role when the stream
+completes (step 5), so the other roles hold on it what they hold on any table of that schema. Use
 `context.ExecuteSqlAsync`, or adopt `context.Connection`, to run under the stream's role.
 
 **While the host serves** it sends no role statement: no statement per transaction, none when a connection is taken
@@ -676,7 +676,14 @@ packaged module, or a process that serves one module.
 - **The host refuses to start** when `RunAs` names a module it does not compose, or one that declares no schema, and
   when the application handed `AddElarionPostgreSql` a data source it built itself: the role is set on a data source
   the framework builds, so pass the connection string and configure the builder through the `configure` argument.
-- **A seed runs as the module**, like the rest of the application's code: a seed of another module is refused there.
+- **`db seed` connects as the login**, as every database command does, so a seed of any composed module writes its
+  tables, and so do a code step and required data that resolve a session of their own during `db migrate`.
+- **Three paths migrate inside the host's own services**, which run as the module: a migration at start
+  (`ApplyOnStartup`), the test fixture (its migration, and the repeatable steps `ResetAsync` runs again) and a store
+  per tenant the host migrates while it serves. Their
+  migration connection is the login's, but a code step, required data or a seed that resolves a session of its own
+  runs under the host's module role there, whichever stream it belongs to: one of another module that writes its own
+  schema through such a session is refused. On those paths use `context.ExecuteSqlAsync` or `context.Connection`.
 - **The connections that only listen** (`Elarion.Settings.PostgreSql`, `Elarion.ClientEvents.PostgreSql`) build data
   sources of their own and stay the login's.
 - **A test fixture** over such a host migrates and resets as on any host: `ElarionTestFixture` and

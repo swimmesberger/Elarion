@@ -59,9 +59,9 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
     }
 
     /// <summary>
-    /// The connection string a session opens its own connection by; <see langword="null"/> over a borrowed data source.
+    /// Whether a session opens a connection of its own, by a connection string, rather than borrowing one of a data source.
     /// </summary>
-    internal string? ConnectionString => _connectionString;
+    internal bool OpensItsOwnConnection => _connectionString is not null;
 
     private int CommandTimeoutSeconds => ToSeconds(_options.CommandTimeout);
 

@@ -199,13 +199,12 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
             var dataSource = sp.GetRequiredService<NpgsqlDataSource>();
             // A data source the application handed over has no connection string of the framework's to connect as the
             // login by, whatever else was registered beside it.
-            var login = sp.GetService<PostgreSqlHandedDataSource>() is { } handed
-                        && ReferenceEquals(handed.DataSource, dataSource)
+            var login = PostgreSqlHandedDataSource.IsUsed(sp, dataSource)
                 ? null
                 : sp.GetService<PostgreSqlLoginConnection>();
             return new PostgreSqlMigrationDatabaseFactory(dataSource, advisoryLockKey,
                 sp.GetService<PostgreSqlModuleRoleOptions>(), ModuleRolePlan.ModulesWithoutSchema(sp),
-                sp.GetService<SqlTenantRowsSetting>(), login);
+                sp.GetService<SqlTenantRowsSetting>(), RunAsModuleRole.Module(sp), login);
         });
         // The fixed-text statements db snapshot describes (ADR-0159): the ones the generator registered for the loaded
         // assemblies.

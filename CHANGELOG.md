@@ -867,9 +867,11 @@ minor releases may include breaking changes.
   do, a superuser included; the module's own tables, the read surfaces and the framework's stores stay open to it. It
   is for a module's own test host, the reference host of a packaged module, or a process that serves one module.
   `db migrate` and `db drop-stream` connect as the login, on a connection of their own, so they work on a database
-  that has no roles yet; run `db migrate` before such a host serves. A code step, required data or a seed that
-  resolves a session of its own runs there under the module's role; one that uses its step's context runs as the
-  login. The host refuses to start when `RunAs` names no composed module, or one without a schema, and when the
+  that has no roles yet; run `db migrate` before such a host serves. The services of a database command do not serve,
+  so they do not run as the module: `db migrate`, `db seed`, `db reset` and the others connect as the login throughout,
+  a code step, required data and a seed that resolve a session of their own included. Where the host's own services
+  migrate (a migration at start, the test fixture, a store per tenant migrated while the host serves), such a step
+  runs under the module's role; one that uses its step's context runs as the login. The host refuses to start when `RunAs` names no composed module, or one without a schema, and when the
   application handed `AddElarionPostgreSql` a data source of its own: the role is set on a data source the framework
   builds. `ElarionTestDatabase.ResetAsync`, and with it `ElarionTestFixture`, empties the tables over the test
   database's own connection string, and `TenantStoreTestFixture` each tenant's store over the store's own, so a fixture

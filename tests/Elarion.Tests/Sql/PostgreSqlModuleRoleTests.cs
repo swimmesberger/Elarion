@@ -10,6 +10,8 @@ using Elarion.Tests.SqlMapping.BoundarySteps;
 using Elarion.Tests.SqlMapping.BoundarySteps.Billing;
 using Elarion.Tests.SqlMapping.BoundarySteps.Shipping;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
@@ -376,6 +378,37 @@ public sealed class PostgreSqlModuleRoleTests(PostgreSqlMigrationsFixture fixtur
             .Should().Be(0L);
     }
 
+    // Spec 0089, FR-014: the services of a database command do not serve, so on a host that runs as Shipping db migrate
+    // and db seed connect as the login throughout: a code step of Billing that writes through a session of its own, one on
+    // a connection of its own, and a seed of Billing write Billing's tables, as on a host that runs as no module.
+    [Fact]
+    public async Task ADatabaseCommand_OnAHostThatRunsAsAModule_ConnectsAsTheLoginThroughout() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        _connectionString = await fixture.CreateDatabaseAsync(Ct);
+        var registrations = Registrations(_connectionString, services => services.AddSeedData<BillingSeed>(),
+            moduleRoles: true, runAs: "Shipping", withOwnSessionSteps: true);
+
+        var migrate = await RunCommandAsync(registrations, "db", "migrate");
+        var seed = await RunCommandAsync(registrations, "db", "seed");
+
+        migrate.ExitCode.Should().Be(0, migrate.Output);
+        seed.ExitCode.Should().Be(0, seed.Output);
+        (await ScalarAsync(_connectionString,
+                "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'billing.notes'::regclass"))
+            .Should().Be(_prefix + "_billing");
+        (await ScalarAsync(_connectionString,
+                "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'billing.login_notes'::regclass"))
+            .Should().Be(_prefix + "_billing");
+        (await ScalarAsync(_connectionString, "SELECT count(*) FROM billing.invoices WHERE id = 2")).Should().Be(1L,
+            "the seed of Billing wrote Billing's table");
+        // The host itself still serves as Shipping.
+        var shipping = registrations.BuildServiceProvider();
+        _providers.Add(shipping);
+        await using var scope = shipping.CreateAsyncScope();
+        (await ScalarAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), "SELECT current_user::text"))
+            .Should().Be(_prefix + "_shipping");
+    }
+
     private static string? SqlStateOf(Exception? exception) {
         for (; exception is not null; exception = exception.InnerException)
             if (exception is PostgresException postgres) return postgres.SqlState;
@@ -432,6 +465,15 @@ public sealed class PostgreSqlModuleRoleTests(PostgreSqlMigrationsFixture fixtur
     // With runAs, the host runs as that module (spec 0089): the composition names both modules with their schemas.
     private ServiceProvider Compose(string connectionString, Action<IServiceCollection>? configure = null,
         bool moduleRoles = true, string? runAs = null, params ICodeMigration[] steps) {
+        var provider = Registrations(connectionString, configure, moduleRoles, runAs, runAs is null, steps)
+            .BuildServiceProvider();
+        _providers.Add(provider);
+        return provider;
+    }
+
+    // The registrations of Compose. withOwnSessionSteps adds the two Billing steps that do not use the plan's connection.
+    private ServiceCollection Registrations(string connectionString, Action<IServiceCollection>? configure,
+        bool moduleRoles, string? runAs, bool withOwnSessionSteps, params ICodeMigration[] steps) {
         var assembly = typeof(PostgreSqlModuleRoleTests).Assembly;
         var services = new ServiceCollection();
         services.AddLogging();
@@ -468,10 +510,12 @@ public sealed class PostgreSqlModuleRoleTests(PostgreSqlMigrationsFixture fixtur
                 // The application's stream: a table of the application's schema, the application role's.
                 new ApplicationStep("1",
                     "CREATE TABLE app_notes (id int PRIMARY KEY); INSERT INTO app_notes (id) VALUES (1);"));
-            // A step that resolves a session or a data source of its own gets a connection of the application: the
-            // login's on a host of several modules, the module's role on a host that runs as one, where Shipping may not
-            // create Billing's tables. Such a host migrates without them.
-            if (runAs is null)
+            // A step that resolves a session or a data source of its own gets a connection of the services that run
+            // the migration: the login's under a database command, and on a host of several modules; the module's role
+            // on a host that runs as one and migrates while it serves (the test fixture, a tenant store migrated at run
+            // time), where Shipping may not create Billing's tables. Such a host migrates here without them;
+            // ADatabaseCommand_OnAHostThatRunsAsAModule_ConnectsAsTheLoginThroughout runs them through db migrate.
+            if (withOwnSessionSteps)
                 options.AddCodeMigrations(
                     // A step that writes through a session of its own, which runs as the login.
                     new BillingSessionStep("3", "CREATE TABLE billing.notes (id int PRIMARY KEY)"),
@@ -480,9 +524,29 @@ public sealed class PostgreSqlModuleRoleTests(PostgreSqlMigrationsFixture fixtur
                     new BillingLoginStep("4", "CREATE TABLE billing.login_notes (id int PRIMARY KEY)"));
             if (steps.Length > 0) options.AddCodeMigrations(steps);
         });
-        var provider = services.BuildServiceProvider();
-        _providers.Add(provider);
-        return provider;
+        return services;
+    }
+
+    // Runs a database command over the registrations, as the application command line does.
+    private static async Task<(int ExitCode, string Output)> RunCommandAsync(IServiceCollection services,
+        params string[] args) {
+        var output = new StringWriter();
+        var environment = new CommandHostEnvironment {
+            ApplicationName = typeof(PostgreSqlModuleRoleTests).Assembly.GetName().Name!,
+            ContentRootPath = AppContext.BaseDirectory
+        };
+        var exitCode = await ElarionCommands.RunAsync(services, environment, args, output, Ct);
+        return (exitCode ?? -1, output.ToString());
+    }
+
+    private sealed class CommandHostEnvironment : IHostEnvironment {
+        public string EnvironmentName { get; set; } = Environments.Development;
+
+        public string ApplicationName { get; set; } = "";
+
+        public string ContentRootPath { get; set; } = "";
+
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 
     // Runs sql behind a savepoint and reports whether the database refused it for want of a privilege; the savepoint
