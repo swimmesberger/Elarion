@@ -1042,11 +1042,11 @@ internal sealed class JobWorker : BackgroundService {
             // A job that a workflow run waits for keeps its handler's answer for the run (spec 0083, FR-012).
             if (job.ParentId is not null && descriptor.SerializeAnswer is { } serializeAnswer)
                 jobRun.ExpectAnswer(response => serializeAnswer(response, _json.Options));
-            // A schedule's job in a tenant's store runs once per tenant already: the loop across tenants refuses inside it
-            // (spec 0069, FR-023). The application's own store has the key of no tenant: a job there is not marked.
-            using var scheduled = job.ScheduleName is not null && run.Store.Key.Length > 0
-                ? ScheduleRunInTenant.Enter(descriptor.Name)
-                : null;
+            // A schedule's job in a tenant's store runs once per tenant already: the loop across tenants of this scope
+            // refuses inside it (spec 0069, FR-023). The application's own store has the key of no tenant: a job there is
+            // not marked.
+            if (job.ScheduleName is not null && run.Store.Key.Length > 0)
+                jobRun.ScheduleInTenant = descriptor.Name;
             using var longTransaction = descriptor.RunsInTransaction
                 ? TimeProvider.System.CreateTimer(WarnLongTransaction, run, _timings.LongTransaction, Timeout.InfiniteTimeSpan)
                 : null;

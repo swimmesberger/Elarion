@@ -1,4 +1,5 @@
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -8,8 +9,15 @@ namespace Elarion.Sql.Tenancy;
 /// The loop across tenants (ADR-0160): the active tenants as the catalog lists them now, a scope inside each, a few at a
 /// time, one result per tenant. A tenant whose work throws gets its exception as its result; the others go on.
 /// </summary>
-internal sealed class TenantLoop(IServiceProvider services, ITenantCatalog catalog, ILogger<TenantLoop>? logger)
-    : ITenantLoop {
+/// <remarks>
+/// Scoped: the scope it is resolved from says whether a schedule's job runs in it (spec 0069, FR-023). Each tenant's
+/// scope is a new scope of the application, beside that one, not inside it.
+/// </remarks>
+internal sealed class TenantLoop(
+    IServiceProvider services,
+    ITenantCatalog catalog,
+    JobRun? job,
+    ILogger<TenantLoop>? logger) : ITenantLoop {
     /// <inheritdoc />
     public async Task<IReadOnlyList<TenantRunResult>> ForEachTenantAsync(
         Func<IServiceProvider, CancellationToken, Task> work, TenantLoopOptions? options = null,
@@ -17,7 +25,7 @@ internal sealed class TenantLoop(IServiceProvider services, ITenantCatalog catal
         ArgumentNullException.ThrowIfNull(work);
         // Spec 0069, FR-023: a schedule's job already runs in every tenant's store, inside the tenant; a job across tenants
         // runs in the application's own store and is not marked (spec 0070, FR-008).
-        if (global::Elarion.Jobs.ScheduleRunInTenant.Schedule is { } schedule)
+        if (job?.ScheduleInTenant is { } schedule)
             throw new InvalidOperationException(
                 $"The loop across tenants cannot run inside the job '{schedule}': its schedule already runs the job in "
                 + "every tenant's store, inside the tenant, so the loop would visit every tenant once per tenant. Do the "

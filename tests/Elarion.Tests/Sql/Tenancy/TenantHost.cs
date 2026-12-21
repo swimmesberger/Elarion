@@ -25,8 +25,6 @@ internal sealed class TenantHost : IAsyncDisposable {
 
     public ITenantCatalog Catalog => Services.GetRequiredService<ITenantCatalog>();
 
-    public ITenantLoop Loop => Services.GetRequiredService<ITenantLoop>();
-
     /// <param name="register">The provider's registration of the store per tenant.</param>
     /// <param name="newer">Whether the node runs the newer plan, with the email column.</param>
     public static TenantHost Create(Action<IServiceCollection> register, bool newer = false) {

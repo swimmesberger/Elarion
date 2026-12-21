@@ -53,6 +53,13 @@ internal sealed class JobRun : IJobContext {
     public bool EndsCancelled { get; set; }
 
     /// <summary>
+    /// The schedule whose job this scope runs in a tenant's store, or <see langword="null"/> (spec 0069, FR-023): set by
+    /// the worker before it dispatches. Such a job runs once per tenant already, so the loop across tenants, which is
+    /// resolved from this scope, refuses to start in it. A job in the application's own store is not marked.
+    /// </summary>
+    public string? ScheduleInTenant { get; set; }
+
+    /// <summary>
     /// Whether the run is one of the test support's drain (spec 0068, FR-049), where a workflow run replays its method a
     /// second time after each advance and fails the test when the steps differ (spec 0083, FR-041).
     /// </summary>

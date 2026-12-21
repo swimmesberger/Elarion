@@ -106,11 +106,17 @@ public interface ITenantStores {
 /// there; a few tenants run at a time, and every tenant gets a result, whether its work completed or failed.
 /// </summary>
 /// <remarks>
+/// <para>
+/// A scoped service: resolve it in the scope of the code that loops (a handler, a job, a scope a hosted service creates).
+/// A singleton that loops creates a scope first and resolves the loop there.
+/// </para>
+/// <para>
 /// In a job the loop belongs to a job across tenants (<c>[Job]</c> with <c>[AcrossTenants]</c>) that only reads, or that
 /// builds one result over all tenants; inside a job of a tenant it throws, since that job already runs in every tenant.
 /// A job that dies in the loop starts again from the first tenant, so a job that changes each tenant's data hands the
 /// work out with <see cref="ITenantJobs.EnqueueInEachAsync{TCommand}"/> instead, and the build warns about a loop in a
 /// job (<c>ELTEN003</c>).
+/// </para>
 /// </remarks>
 /// <example>
 /// <code>

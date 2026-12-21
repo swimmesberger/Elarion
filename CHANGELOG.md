@@ -1519,6 +1519,13 @@ minor releases may include breaking changes.
   lock timeout ends (5 seconds by default), as a call back through an actor already did, where it was refused at once;
   work a method started and does not wait for is served as any caller when it later calls the object through a scope
   of its own, where it was refused for as long as it ran.
+- **`ITenantLoop` is a scoped service** (`Elarion.Sql.Tenancy`, `Elarion.Jobs`, `Elarion`, spec 0088 FR-028,
+  ADR-0247) **[BREAKING]** for a singleton that takes it. The loop reads from the scope it is resolved from whether a
+  schedule's job runs there in a tenant's store, and refuses there as before (spec 0069 FR-023); the internal mark that
+  travelled on the execution flow is gone. A handler, a job and a scope a hosted service creates take it as before.
+  What to write instead: a singleton that took `ITenantLoop` takes `IServiceScopeFactory`, creates a scope, and
+  resolves the loop there. A scope that code inside a schedule's job creates for itself is not that job's run, and its
+  loop is not refused.
 - **Module roles no longer switch the role per statement** (`Elarion.Abstractions`, `Elarion`, `Elarion.AspNetCore`,
   `Elarion.Generators`, `Elarion.Connections`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Sql.Tenancy`,
   `Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0248, spec 0089) **[BREAKING]** for code written against the unreleased

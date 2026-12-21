@@ -75,8 +75,10 @@ public static class TenantStoreServiceCollectionExtensions {
             sp.GetService<ILogger<TenantStores>>()));
         services.AddSingleton<ITenantStores>(sp => sp.GetRequiredService<TenantStores>());
         services.AddSingleton<ITenantStoreMigrator>(sp => sp.GetRequiredService<TenantStores>());
-        services.AddSingleton<ITenantLoop>(sp => new TenantLoop(
-            sp, sp.GetRequiredService<ITenantCatalog>(), sp.GetService<ILogger<TenantLoop>>()));
+        // Scoped: the loop asks the scope whether a schedule's job runs in a tenant's store (spec 0069, FR-023).
+        services.AddScoped<ITenantLoop>(sp => new TenantLoop(
+            sp, sp.GetRequiredService<ITenantCatalog>(),
+            sp.GetService<global::Elarion.Jobs.JobRun>(), sp.GetService<ILogger<TenantLoop>>()));
         // Scoped: the hand-out asks the scope which job runs (spec 0070, FR-013). The job context, the job catalog and the
         // JSON options come with the jobs; a host without them is refused when it calls.
         services.AddScoped<ITenantJobs>(sp => new TenantJobs(

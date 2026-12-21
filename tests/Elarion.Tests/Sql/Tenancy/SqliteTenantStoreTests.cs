@@ -204,7 +204,10 @@ public sealed class SqliteTenantStoreTests(SqliteMigrationsFixture fixture) : IC
         var running = 0;
         var most = 0;
 
-        var results = await host.Loop.ForEachTenantAsync(async (services, token) => {
+        // The loop is scoped (spec 0088, FR-028): it is resolved in the scope of the code that loops.
+        await using var looping = host.Services.CreateAsyncScope();
+        var loop = looping.ServiceProvider.GetRequiredService<ITenantLoop>();
+        var results = await loop.ForEachTenantAsync(async (services, token) => {
             var now = Interlocked.Increment(ref running);
             InterlockedMax(ref most, now);
             try {
