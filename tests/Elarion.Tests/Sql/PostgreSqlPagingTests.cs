@@ -41,6 +41,12 @@ public sealed class PostgreSqlPagingFixture : IAsyncLifetime {
                     note text NULL
                 );
                 CREATE INDEX paging_orders_batch_created ON paging_orders (batch, created_at, id);
+                CREATE TABLE paging_listings (
+                    id uuid PRIMARY KEY,
+                    batch text NOT NULL,
+                    name text NOT NULL,
+                    field_values jsonb NULL
+                );
                 """);
             await command.ExecuteNonQueryAsync();
 
@@ -109,6 +115,56 @@ public sealed class PostgreSqlPagingTests(PostgreSqlPagingFixture fixture)
         plan.ToString().Should().Contain("paging_orders_batch_created").And.NotContain("Sort");
     }
 
+    // Spec 0087: a family key over a value of a jsonb column, which the list's statement computes as its sort column.
+    private static readonly SqlSortMap<PagingListing> ListingSort = SqlSortMap<PagingListing>
+        .CreateBuilder("name", PagingListing.SortBy.Name).ThenBy(PagingListing.SortBy.Id)
+        .AddFamily("field:").ThenBy(PagingListing.SortBy.Id)
+        .Build();
+
+    [Fact]
+    public async Task Pages_FamilyKeyOverAJsonMember_OrderByTheFieldTheSortNames() {
+        SkipUnlessAvailable();
+        var batch = "fields" + Guid.CreateVersion7().ToString("N");
+        // The run-time definitions: the name a client sorts by, and the key the value is stored under.
+        var fields = new Dictionary<string, string> { ["built"] = "f1", ["area"] = "f2" };
+        await using var session = NewSession();
+        foreach (var (name, values) in new[] {
+                     ("d", """{"f1":"1990","f2":"80"}"""), ("a", """{"f1":"1975"}"""), ("c", null),
+                     ("b", """{"f1":"2001","f2":"95"}""")
+                 })
+            await session.ExecuteAsync(
+                $"INSERT INTO paging_listings (id, batch, name, field_values) VALUES ({Guid.CreateVersion7()}, {batch}, {name}, {values}::jsonb)",
+                Ct);
+
+        // The one field the sort names, read when the sort is validated, so the statement computes its value.
+        string? sorted = null;
+        var sort = ListingSort.WithFamily("field:", name => {
+            if (!fields.TryGetValue(name, out var key) || (sorted is not null && sorted != key)) return null;
+
+            sorted = key;
+            return PagingListing.SortBy.FieldSort;
+        });
+
+        sort.Validate("-field:built").Should().BeNull();
+        SqlStatement Listings() {
+            return new SqlStatement(
+                $"SELECT id, batch, name, coalesce((field_values ->> {sorted ?? ""})::numeric, 0) AS field_sort FROM paging_listings WHERE batch = {batch}");
+        }
+
+        var offset = await session.QueryOffsetPageAsync(
+            Listings(), new OffsetPageRequest { Page = 1, Size = 10, Sort = "-field:built" }, sort, cancellationToken: Ct);
+        var first = await session.QueryKeysetPageAsync(
+            Listings(), new KeysetPageRequest { Size = 2 }, sort, "-field:built", cancellationToken: Ct);
+        var second = await session.QueryKeysetPageAsync(
+            Listings(), new KeysetPageRequest { After = first.EndCursor, Size = 2 }, sort, "-field:built", cancellationToken: Ct);
+
+        offset.Items.Select(static row => row.Name).Should().Equal("b", "d", "a", "c");
+        first.Items.Select(static row => row.Name).Should().Equal("b", "d");
+        second.Items.Select(static row => row.Name).Should().Equal("a", "c");
+        // One computed column holds one field: a second field in the same sort is refused.
+        sort.Validate("-field:built,field:area").Should().NotBeNull();
+    }
+
     // The listeners are process-wide: keep only this test's statement, the one that binds its batch.
     private sealed class PlanListener(string batch) : ISqlCommandListener {
         public string Text { get; private set; } = "";
@@ -131,4 +187,19 @@ public sealed class PostgreSqlPagingTests(PostgreSqlPagingFixture fixture)
             }
         }
     }
+}
+
+/// <summary>
+/// A row of a list sorted by a value known only at run time (spec 0087): <see cref="FieldSort"/> is no stored column but
+/// the value the list's statement computes from the row's jsonb member, which a sort key family orders by.
+/// </summary>
+[SqlRecord("paging_listings")]
+public sealed partial record PagingListing {
+    [SqlKey] public required Guid Id { get; init; }
+
+    public required string Batch { get; init; }
+
+    public required string Name { get; init; }
+
+    public required decimal FieldSort { get; init; }
 }

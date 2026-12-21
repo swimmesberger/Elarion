@@ -5,10 +5,11 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 namespace Elarion.EntityFrameworkCore.UnitOfWork;
 
 /// <summary>
-/// Brings the session connection's database role in line with the module code that runs now before each command of a
-/// context created on the SQL session (ADR-0172): a context runs its commands on the connection itself, past the session's
-/// own statements, so it asks the session the same question first. Attached only when the host enforces module
-/// boundaries (an <c>ISqlSessionRoles</c> is registered).
+/// Brings the session connection in line with the code that runs now before each command of a context created on the
+/// SQL session: its database role with the module code (ADR-0172) and its <c>elarion.tenant</c> setting with the tenant in
+/// scope (ADR-0190). A context runs its commands on the connection itself, past the session's own statements, so it asks
+/// the session to prepare the connection first. Attached when the host enforces module boundaries (an
+/// <c>ISqlSessionRoles</c> is registered) or tenant rows (a <c>SqlTenantRowsSetting</c> is registered).
 /// </summary>
 internal sealed class SessionRoleCommandInterceptor(ISqlSessionEnlistment session) : DbCommandInterceptor {
     public override InterceptionResult<DbDataReader> ReaderExecuting(
@@ -52,8 +53,9 @@ internal sealed class SessionRoleCommandInterceptor(ISqlSessionEnlistment sessio
 }
 
 /// <summary>
-/// Resets a role the session set on the connection before a context closes a connection it opened itself (ADR-0172), so
-/// the connection goes back to the pool as the login.
+/// Resets a role (ADR-0172) and empties the tenant setting (ADR-0190) the session set on the connection before a context
+/// closes a connection it opened itself, so the connection goes back to the pool as the login, with no tenant. Attached
+/// with <see cref="SessionRoleCommandInterceptor"/>.
 /// </summary>
 internal sealed class SessionRoleConnectionInterceptor(ISqlSessionEnlistment session) : DbConnectionInterceptor {
     public override InterceptionResult ConnectionClosing(

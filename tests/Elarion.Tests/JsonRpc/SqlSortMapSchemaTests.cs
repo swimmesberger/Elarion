@@ -66,4 +66,44 @@ public sealed class SqlSortMapSchemaTests {
         method["maxSortLevels"]!.GetValue<int>().Should().Be(2);
         JsonNode.DeepEquals(method["presets"]!["acme"], JsonNode.Parse("""{"customer":"acme"}""")).Should().BeTrue();
     }
+
+    public sealed class ListOrdersWithFields {
+        private static readonly SqlSortMap<PagingOrder> Sort = SqlSortMap<PagingOrder>
+            .CreateBuilder("createdAt", PagingOrder.SortBy.CreatedAt, SortDirection.Descending)
+            .ThenBy(PagingOrder.SortBy.Id, SortDirection.Descending)
+            .AddFamily("field:", SortDirection.Descending).ThenBy(PagingOrder.SortBy.Id)
+            .Build();
+    }
+
+    [Fact]
+    public void SqlSortMap_ExportsItsKeyFamilies_AsTheEfCoreTierDoes() {
+        var dispatcher = new JsonRpcDispatcher(Options)
+            .MapDelegate<ListOrdersQuery, OrderRow>(
+                "orders.list", (_, _, _) => ValueTask.FromResult<Result<OrderRow>>(new OrderRow("acme")))
+            .Freeze();
+        var exportOptions = new OperationSchemaExportOptions {
+            HandlerTypes = new Dictionary<Type, Type> { [typeof(ListOrdersQuery)] = typeof(ListOrdersWithFields) }
+        };
+
+        var method = JsonNode.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, Options, exportOptions))!["methods"]!["orders.list"]!;
+
+        JsonNode.DeepEquals(method["sortKeyFamilies"], JsonNode.Parse("""[{"prefix":"field:","direction":"descending"}]"""))
+            .Should().BeTrue();
+        method["maxSortLevels"]!.GetValue<int>().Should().Be(3);
+    }
+
+    [Fact]
+    public void SqlSortMap_WithoutAFamily_ExportsNoKeyFamilies() {
+        var dispatcher = new JsonRpcDispatcher(Options)
+            .MapDelegate<ListOrdersQuery, OrderRow>(
+                "orders.list", (_, _, _) => ValueTask.FromResult<Result<OrderRow>>(new OrderRow("acme")))
+            .Freeze();
+        var exportOptions = new OperationSchemaExportOptions {
+            HandlerTypes = new Dictionary<Type, Type> { [typeof(ListOrdersQuery)] = typeof(ListOrders) }
+        };
+
+        var method = JsonNode.Parse(OperationSchemaExporter.Generate(dispatcher.Registry, Options, exportOptions))!["methods"]!["orders.list"]!;
+
+        method.AsObject().ContainsKey("sortKeyFamilies").Should().BeFalse();
+    }
 }
