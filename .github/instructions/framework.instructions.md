@@ -64,8 +64,8 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   transport seams (by type, and by wire name), not an application mediator: they serve a caller. Event buses are
   pub/sub only and never implement request/reply.
 - The application call (`ApplicationCall`, `Elarion.Abstractions.Pipeline`, ADR-0245) has two invariants. A transport,
-  and every framework path that serves a caller (a dispatcher, an invoker, a host endpoint, a DAV source, the Web
-  Push endpoints), leaves the application call before it reaches a handler, so a caller is checked even when the host
+  and every framework path that serves a caller (a dispatcher, the operation gates, an invoker, a host endpoint, a DAV
+  source, the Web Push endpoints), leaves the application call before it reaches a handler, so a caller is checked even when the host
   serves it from inside one. The framework begins an application call around application code it runs by itself, with
   no caller (a job, a timer, an event's delivery, a buffer's flush, an observer, a snapshot contributor, a seed, a code
   migration), always, never inheriting the mark of whoever created what runs it; work an operation hands over to run
