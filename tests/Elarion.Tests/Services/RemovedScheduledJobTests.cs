@@ -6,7 +6,8 @@ namespace Elarion.Tests.Services;
 
 /// <summary>
 /// Spec 0069, FR-032: the in-memory scheduler is gone, and <c>[ScheduledJob]</c> with it. No type stays behind to name
-/// the replacements in the build: the changelog and the attribute reference name them.
+/// the replacements in the build: the changelog names what went and what to write instead, and the published pages show
+/// only the new form.
 /// </summary>
 public sealed class RemovedScheduledJobTests {
     [Fact]

@@ -118,8 +118,8 @@ instant. The change is in the shared type and gets its own tests for Vienna, New
 - `NodeTimerGenerator` replaces `SchedulerRegistrationGenerator`: it emits a descriptor per method with a direct call,
   and reports `ELJOB011`. Timers are module content like jobs were, behind the module's switch.
 - `ELSG004` to `ELSG009` are retired. `ScheduledJobAttribute` is deleted with the scheduler: a replaced API is removed,
-  not kept as an obsolete type for its message (`AGENTS.md`, "Remove, do not deprecate"). The changelog's table and the
-  attribute reference name both replacements.
+  not kept as an obsolete type for its message (`AGENTS.md`, "Remove, do not deprecate"). The changelog's table names both
+  replacements; the attribute reference shows `[Schedule]` and `[NodeTimer]` and no section on what was removed.
 
 ## Node timers (FR-025 to FR-030)
 
