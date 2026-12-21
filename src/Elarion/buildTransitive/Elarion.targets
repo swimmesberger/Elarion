@@ -10,9 +10,10 @@
        TreatWarningsAsErrors: a SECURITY DEFINER routine in a module's migration script (ELMOD029). The deliberate case
        is suppressed where it is written, with its reason. So does a name without a schema that several schemas hold
        (ELMOD030, ADR-0182): the snapshot cannot tell which one the connection reads, so the build asks for the schema
-       without failing. -->
+       without failing. And so does a relation name a module's SQL text completes at run time (ELMOD035, ADR-0248): it
+       may well be one of the module's own tables, a partition or a table per period. -->
   <PropertyGroup>
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);ELMOD029;ELMOD030</WarningsNotAsErrors>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);ELMOD029;ELMOD030;ELMOD035</WarningsNotAsErrors>
   </PropertyGroup>
 
   <!-- A switch expression that misses a case is an error (ADR-0210): a handler that gains a declared error must be seen

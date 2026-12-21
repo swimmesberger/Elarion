@@ -7,7 +7,11 @@
     <!-- ELMOD011: the package is a library (IWorkflows on the job store, its registration, the operations' requests and
          answers) and a part of the Jobs module (its operations on runs) at once. The rule that a part exports nothing holds
          for an application's part, whose registrar registers all it offers; this package's public types are its API. -->
-    <NoWarn>$(NoWarn);ELMOD011</NoWarn>
+    <!-- ELMOD035: the run statements join the job store's jobs table, which JobTables picks at run time from the two sets of
+         the Jobs module's own tables (a store on one database or a tenant's, and the application's own beside the
+         catalog). The name is the module's own; the build cannot read which of the two it is. The diagnostic stands at a
+         place no #pragma reaches (a generator's), so it is suppressed for the project. -->
+    <NoWarn>$(NoWarn);ELMOD011;ELMOD035</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

@@ -98,7 +98,6 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
     [InlineData("\"/* JOIN billing.payments /* nested */ */ SELECT 1\"")]
     [InlineData("\"SELECT 'FROM billing.payments'\"")]
     [InlineData("\"SELECT * FROM \\\"Billing\\\".payments\"")]
-    [InlineData("$\"SELECT * FROM {Schema}.payments\"")]
     [InlineData("\"SELECT * FROM payments\"")]
     [InlineData("\"SELECT * FROM analytics.totals\"")]
     [InlineData("\"SELECT * FROM pg_catalog.pg_class\"")]

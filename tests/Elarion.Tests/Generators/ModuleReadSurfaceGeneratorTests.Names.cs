@@ -9,7 +9,7 @@ namespace Elarion.Tests.Generators;
 /// The names the read scan resolves beyond <c>schema.name</c> after a reading or writing keyword (ADR-0182): a name
 /// without a schema, resolved as the application's connection would resolve it against the schema snapshot, and
 /// reported ambiguous (<c>ELMOD030</c>) where the snapshot cannot tell; <c>COPY</c> and the target of a trigger; and a
-/// name the code builds at run time, of which nothing is reported.
+/// name the code builds at run time, of which no read is reported (<c>ELMOD035</c> says the build could not read it).
 /// </summary>
 public sealed partial class ModuleReadSurfaceGeneratorTests {
     private const string AnalyticsScript = "/proj/Analytics/Migrations/V1__analytics.sql";
@@ -210,7 +210,8 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
     [InlineData("string.Format(\"SELECT * FROM billing.{0}\", Schema)")]
     [InlineData("string.Format(\"SELECT * FROM payments{0}\", Schema)")]
     public void ANameTheCodeBuildsAtRunTime_IsNotReported(string expression) {
-        RunLocal(Analytics(expression), BillingSnapshot).Diagnostics.Should().BeEmpty();
+        // Not as a read of the part the text holds; ELMOD035 says the build could not read the name (spec 0089).
+        RunLocal(Analytics(expression), BillingSnapshot).Diagnostics.Select(d => d.Id).Should().Equal("ELMOD035");
     }
 
     [Fact]

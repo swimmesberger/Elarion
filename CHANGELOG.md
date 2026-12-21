@@ -22,6 +22,15 @@ minor releases may include breaking changes.
   the role is set on a data source the framework builds. `ElarionTestDatabase.ResetAsync`, and with it
   `ElarionTestFixture`, empties the tables over the test database's own connection string, not the host's data source,
   so a fixture over such a host migrates and resets. Run `db migrate` before such a host serves.
+- **`ELMOD035`, a relation name completed at run time** (`Elarion.Generators`, spec 0089 FR-017 to FR-019,
+  ADR-0248): a warning where a module's SQL text, in code or in a migration script, holds only a part of a relation's
+  name: beside an interpolated or a concatenated value (`$"… FROM billing.{table}"`, `"… FROM " + table`), a format
+  placeholder (`{0}`, `%I`), or before a dot that leads nowhere. The build cannot read such a name, so it checks no
+  read of it against the module boundary; a host that runs as the module is refused it by the database. Reported once
+  per text, at its first such name; not for a value where a value stands (`WHERE id = {id}`), not for the generated
+  `Table` of a `[SqlRecord]`, and not in code of no module. It stays a warning under `TreatWarningsAsErrors`. Where the
+  name is the module's own (a partition, a table per period), suppress it for the project (`<NoWarn>ELMOD035</NoWarn>`):
+  the diagnostic comes from a generator, so `#pragma warning disable` does not reach it.
 - **`IJobContext.Id`** (`Elarion.Abstractions`): the job's id without a null check, the same in every attempt; read
   outside a job it throws with a message that says so. `JobId` stays for a handler that also runs outside a job.
 - **A plain command as a workflow step** (`Elarion.Abstractions`, `Elarion.Generators`): `run.StepAsync(name, command)`
