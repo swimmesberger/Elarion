@@ -88,9 +88,9 @@ database. The worker reads the section again at every claim, so a changed limit 
 | `Elarion:Jobs:Queues:{name}:AcrossNodes` | none | How many jobs of the queue run at once across all nodes. |
 | `Elarion:Jobs:Queues:{name}:Priority` | `0` | The queue's [priority](/docs/capabilities/jobs#a-priority-among-queues), a whole number that may be negative: a node offers its free places to the highest first. Read at every claim. |
 
-Time spans are written as `TimeSpan` text and must be positive; counts are positive integers. A value that cannot be
-read stops the host and names the key. To set the options in code, call `AddElarionJobs(configuration, options => …)`
-before `AddElarion`; the configuration section is read on top of it.
+Time spans are written as `TimeSpan` text and must be positive; counts are positive integers, and `PerNode` may also be
+`0`. A value that cannot be read stops the host and names the key. The options can also be
+[set in code](/docs/capabilities/jobs#limits-in-code); the configuration section is read on top of them.
 
 See [Durable jobs](/docs/capabilities/jobs).
 

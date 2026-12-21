@@ -431,6 +431,24 @@ is resumed, while enqueues are still accepted.
 A node that should only enqueue sets `Elarion:Jobs:RunWorker` to `false`. It still enqueues, follows, cancels and
 retries jobs.
 
+### Limits in code
+
+The same options can be set in code. Call `AddElarionJobs` before `AddElarion`, which registers the jobs with the
+configuration alone when nothing registered them:
+
+```csharp
+builder.Services.AddElarionJobs(builder.Configuration, options => {
+    options.MaxConcurrentJobs = 4;
+    options.Queues["deploy"] = new JobQueueOptions { PerNode = 1, AcrossNodes = 2 };
+});
+
+builder.AddElarion(/* … */);
+```
+
+The configuration is read on top, value by value: with `Elarion:Jobs:Queues:deploy:PerNode` set to `0` on one node,
+that node runs no deployments, and `AcrossNodes` stays `2`. So the code holds the application's defaults, and a node
+overrides what it needs without a release. Pass the configuration: without it, the section is not read.
+
 ### Choosing the queue at enqueue
 
 An application reads scanned documents with OCR for customers of two tiers, and the documents of the premium tier
