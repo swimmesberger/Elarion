@@ -11,8 +11,8 @@ namespace Elarion.Tests.Authorization;
 /// <summary>
 /// Spec 0086, scenario "A caller cannot reach a handler that is no operation" (FR-014 to FR-016), as spec 0088 keeps
 /// it (FR-002, FR-010): a transport, gRPC, a connection or a custom transport, resolves the way in, which a handler
-/// that is no operation has not, so it finds none and the handler does not run; an endpoint of the host that resolves
-/// the handler by its type is refused, and a warning names it. The handlers are the generated pipelines of
+/// that is no operation has not, so it finds none and the handler does not run, and a route by name mapped to one stops
+/// the host (FR-013); an endpoint of the host that resolves the handler by its type is the application, and it runs. The handlers are the generated pipelines of
 /// <see cref="OperationEntryTestsModule"/>; the transports are the framework's.
 /// </summary>
 public sealed class NoCallerReachesAHandlerThatIsNoOperationTests {
@@ -122,28 +122,48 @@ public sealed class NoCallerReachesAHandlerThatIsNoOperationTests {
         host.ShouldHaveFoundNoWayIn(nameof(WritePage), (await call.Should().ThrowAsync<Exception>()).Which);
     }
 
-    // An endpoint of the host resolves the handler by its type in the request's scope, as a hand-written route does.
+    // A route by name mapped by hand to a handler that is no operation could serve no call: the host refuses to start.
     [Fact]
-    public async Task Spec0086_FR014_AnEndpointOfTheHost_ThatResolvesTheHandlerByItsType_IsRefused() {
-        await using var host = OperationEntryHost.Start();
-        await using var scope = host.Services.CreateDispatchScope(OperationEntryHost.Caller(Holder));
+    public async Task Spec0088_FR013_ARouteByName_ToAHandlerThatIsNoOperation_StopsTheHost_NamingTheHandler() {
+        await using var host = OperationEntryHost.Start(configure: static services => services.AddSingleton(
+            new OperationDispatcher().Map<WritePage.Command, string>("custom.writePage").Freeze()));
 
-        var refused = await scope.ServiceProvider.GetRequiredService<IHandler<WritePage.Command, Result<string>>>()
-            .HandleAsync(new WritePage.Command("1"), Ct);
+        var gaps = Elarion.Hosting.ElarionStartCheck.RouteGaps(host.Services).ToList();
 
-        host.ShouldHaveRefused(nameof(WritePage), refused.Error);
+        gaps.Should().ContainSingle().Which.Should().Contain(nameof(WritePage)).And.Contain("'custom.writePage'")
+            .And.Contain("[Operation(Transports = OperationTransports.None)]");
     }
 
     [Fact]
-    public async Task Spec0086_FR016_AHandlerThatIsNoOperationAndAnswersNoResult_ReachedByACaller_ThrowsNamingIt() {
+    public async Task Spec0088_FR013_ARouteByName_ToAnOperation_PassesTheStartCheck() {
+        await using var host = OperationEntryHost.Start(configure: static services => services.AddSingleton(
+            new OperationDispatcher().Map<Target.Command, string>("custom.target").Freeze()));
+
+        Elarion.Hosting.ElarionStartCheck.RouteGaps(host.Services).Should().BeEmpty();
+    }
+
+    // An endpoint of the host that resolves the handler by its type is the application (ELAUTH021 warns on it): the
+    // handler runs, and no caller is checked.
+    [Fact]
+    public async Task Spec0088_FR015_AnEndpointOfTheHost_ThatResolvesTheHandlerByItsType_RunsItAsTheApplication() {
+        await using var host = OperationEntryHost.Start();
+        await using var scope = host.Services.CreateDispatchScope(OperationEntryHost.Caller(OperationEntryHost.Anonymous));
+
+        var ran = await scope.ServiceProvider.GetRequiredService<IHandler<WritePage.Command, Result<string>>>()
+            .HandleAsync(new WritePage.Command("1"), Ct);
+
+        ran.IsSuccess.Should().BeTrue();
+        host.Runs.Ran.Should().Contain(nameof(WritePage));
+    }
+
+    [Fact]
+    public async Task Spec0088_FR015_AHandlerThatIsNoOperationAndAnswersNoResult_RunsWhenTheApplicationResolvesIt() {
         await using var host = OperationEntryHost.Start();
         await using var scope = host.Services.CreateDispatchScope(OperationEntryHost.Caller(Holder));
         var handler = scope.ServiceProvider.GetRequiredService<IHandler<CountPages.Query, int>>();
 
-        var call = async () => await handler.HandleAsync(new CountPages.Query(), Ct);
+        await handler.HandleAsync(new CountPages.Query(), Ct);
 
-        (await call.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
-            .Contain(typeof(CountPages).FullName!);
-        host.Runs.Ran.Should().NotContain(nameof(CountPages));
+        host.Runs.Ran.Should().Contain(nameof(CountPages));
     }
 }

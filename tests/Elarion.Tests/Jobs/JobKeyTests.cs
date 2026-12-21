@@ -238,7 +238,7 @@ public abstract class JobKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(f
     [Theory]
     [InlineData(StoreHost.Sql)]
     [InlineData(StoreHost.EntityFrameworkCore)]
-    public async Task Spec0068_FR017_AJobRunsAsAnApplicationCall_UnderTheTraceThatEnqueuedIt(StoreHost kind) {
+    public async Task Spec0068_FR017_AJobRuns_UnderTheTraceThatEnqueuedIt(StoreHost kind) {
         var host = await RunningHostAsync(kind);
         var tag = Tag();
         using var enqueuing = new System.Diagnostics.Activity("enqueuing command").Start();
@@ -248,7 +248,6 @@ public abstract class JobKeyTests(IJobStoreFixture fixture) : JobStoreTestBase(f
 
         await host.WaitForStateAsync(job.Id, JobState.Succeeded);
         var call = Script.CallsOf(tag).Single();
-        call.IsApplicationCall.Should().BeTrue();
         call.IsJob.Should().BeTrue();
         call.JobId.Should().Be(job.Id);
         call.Activity.Should().NotBeNull();

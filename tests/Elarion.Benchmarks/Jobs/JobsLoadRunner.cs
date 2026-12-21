@@ -248,7 +248,6 @@ public static class JobsLoadRunner {
             Deserialize = static (json, _) => JsonSerializer.Deserialize(json, JobsLoadJsonContext.Default.JobsLoadCommand)!,
             // What the generator emits for a job (HandlerRegistrationGenerator.Jobs).
             DispatchAsync = static async (services, command, ct) => {
-                using var call = ApplicationCall.Begin();
                 var result = await services.GetRequiredService<IHandler<JobsLoadCommand, Result>>()
                     .HandleAsync((JobsLoadCommand)command, ct);
                 return ResultInspection.TryGetError(result, out var error) ? error : null;

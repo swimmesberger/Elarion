@@ -171,9 +171,9 @@ public sealed class JobDescriptorEndToEndTests {
     }
 
     [Fact]
-    public async Task AJobsHandler_SentOutsideAnApplicationCall_IsRefused_WhileTheWorkersDispatchRunsIt() {
-        // A job's handler is no operation: the worker's dispatch runs it as an application call, and a caller that
-        // reaches it by type from outside the application (gRPC, a custom transport, an endpoint) is refused.
+    public async Task Spec0088_FR015_FR017_AJobsHandler_RunsWhenTheApplicationSendsIt_AndWhenTheWorkerDispatchesIt() {
+        // A job's handler is no operation: the worker's dispatch runs it, and so does the application when it resolves
+        // the handler by its type; no caller reaches it, since it has no way in.
         var (assembly, provider) = Compose();
         await using var _ = provider;
         var commandType = assembly.GetType("Sample.App.SendReminder")!;
@@ -186,17 +186,21 @@ public sealed class JobDescriptorEndToEndTests {
             var handle = handler.GetType().GetMethod("HandleAsync")!;
             var outside = await (ValueTask<Result<string>>)handle.Invoke(handler, [command, Ct])!;
 
-            outside.IsSuccess.Should().BeFalse();
-            outside.Error.Kind.Should().Be(ErrorKind.Forbidden);
-            Static(assembly, "LastRecipient").Should().NotBe("outside@example.com");
+            outside.IsSuccess.Should().BeTrue();
+            Static(assembly, "LastRecipient").Should().Be("outside@example.com");
+            scope.ServiceProvider.GetService(
+                    typeof(IOperation<,>).MakeGenericType(commandType, typeof(Result<string>)))
+                .Should().BeNull("a job's handler has no way in");
         }
+
+        var dispatched = Command(assembly, Guid.CreateVersion7(), "worker@example.com", 0);
 
         using (var scope = provider.CreateScope()) {
             scope.ServiceProvider.GetRequiredService<JobRun>()
-                .Begin(command, Guid.CreateVersion7(), 1, new FakeCompletion());
+                .Begin(dispatched, Guid.CreateVersion7(), 1, new FakeCompletion());
 
-            (await reminder.DispatchAsync(scope.ServiceProvider, command, Ct)).Should().BeNull();
-            Static(assembly, "LastRecipient").Should().Be("outside@example.com");
+            (await reminder.DispatchAsync(scope.ServiceProvider, dispatched, Ct)).Should().BeNull();
+            Static(assembly, "LastRecipient").Should().Be("worker@example.com");
         }
     }
 
@@ -212,10 +216,11 @@ public sealed class JobDescriptorEndToEndTests {
         var text = "caller " + role;
 
         using var scope = provider.CreateScope();
-        var handler = scope.ServiceProvider.GetRequiredService(
-            typeof(IHandler<,>).MakeGenericType(commandType, typeof(Result<string>)));
-        var answer = await (ValueTask<Result<string>>)handler.GetType().GetMethod("HandleAsync")!
-            .Invoke(handler, [Activator.CreateInstance(commandType, text)!, Ct])!;
+        // A caller reaches the operation through its way in (spec 0088, FR-006).
+        var wayInType = typeof(IOperation<,>).MakeGenericType(commandType, typeof(Result<string>));
+        var wayIn = scope.ServiceProvider.GetRequiredService(wayInType);
+        var answer = await (ValueTask<Result<string>>)wayInType.GetMethod("HandleAsync")!
+            .Invoke(wayIn, [Activator.CreateInstance(commandType, text)!, Ct])!;
 
         if (refusal is null) {
             answer.Value.Should().Be("sent");

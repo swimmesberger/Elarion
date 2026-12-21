@@ -165,8 +165,8 @@ A contributor adds an `AsyncLocal` to a package.
   activation, turn and event relay, after-commit work, a seed, a hosted service, the flush of a write-behind buffer,
   a conflater or a staged batch, a client-event observer, a connection observer, a session contributor and the writer
   of a streamed file MUST be able to send a handler that is no operation without calling anything first.
-- **FR-017**: A handler that is an operation and a job, or an operation and an event consumer, MUST be checked when a
-  caller reaches it and MUST NOT be when its job runs or its event is delivered.
+- **FR-017**: A handler that is an operation and a job MUST be checked when a caller reaches it and MUST NOT be when
+  its job runs.
 
 ### Removed
 
@@ -183,6 +183,9 @@ A contributor adds an `AsyncLocal` to a package.
   `IStreamHandler<TRequest, TItem>` as a parameter or resolves one from the request's services.
 - **FR-022**: `ELAUTH021` MUST NOT be reported for a handler, a job, an event consumer, an actor, a hosted service or
   a seed.
+- **FR-035**: The build MUST refuse `[Operation]` on an event consumer with an error (`ELAUTH022`) at the attribute,
+  whose message says to remove it and to write an operation of its own, with a request of its own, that the consumer
+  sends through `IHandlerSender`.
 
 ### Tests
 
@@ -251,3 +254,10 @@ A contributor adds an `AsyncLocal` to a package.
   execution flow, the five that go and the two that stay.
 - [ADR-0245](../docs/decisions/0245-a-handler-is-code-an-operation-is-the-way-in.md): what an operation is and who
   is checked; its points 6, 7 and 13 are amended.
+- An event consumer is no operation (FR-035). No transport can reach one: a consumer is registered keyed by its own
+  identity, because many consumers share one event type, so no way in is registered for it, a route by name to it
+  reaches nothing and the start check (FR-013) refuses the host. `[Operation]` on a consumer, which spec 0086 allowed,
+  therefore promised a caller a way that does not exist; the build refuses it. Rejected: a way in per consumer, which
+  collides on the event type; a way in for the only consumer that is an operation, which changes meaning when a second
+  consumer of the event appears. Revisable: an application that wants callers to run a consumer's work writes an
+  operation with a request of its own, which the consumer sends.

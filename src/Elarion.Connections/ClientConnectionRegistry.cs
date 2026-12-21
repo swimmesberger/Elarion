@@ -3,7 +3,6 @@ using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using System.Security.Claims;
 using Elarion.Abstractions.Connections;
-using Elarion.Abstractions.Pipeline;
 using Elarion.Connections.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -15,7 +14,7 @@ namespace Elarion.Connections;
 /// lifecycle broker — observers are notified after the index mutation (a connect observer already sees the
 /// connection in lookups, a disconnect observer no longer does), and an observer failure is logged, never
 /// propagated, so one faulty observer can neither tear down a connection nor starve its peers. Observers run as the
-/// application (an <see cref="ApplicationCall"/>), whoever registers the connection (spec 0086, FR-042).
+/// application, whoever registers the connection: a handler they send through <c>IHandlerSender</c> runs (ADR-0246).
 /// </summary>
 internal sealed class ClientConnectionRegistry(
     IEnumerable<IClientConnectionObserver> observers,
@@ -158,7 +157,6 @@ internal sealed class ClientConnectionRegistry(
         IClientConnectionSink connection,
         string connectionId,
         CancellationToken ct) {
-        using var call = ApplicationCall.Begin();
         foreach (var observer in _observers)
             try {
                 await observer.OnConnectedAsync(connection, ct);
@@ -175,7 +173,6 @@ internal sealed class ClientConnectionRegistry(
 
     private async ValueTask NotifyDisconnectedAsync(ClientConnection connection, string connectionId,
         CancellationToken ct) {
-        using var call = ApplicationCall.Begin();
         foreach (var observer in _observers)
             try {
                 await observer.OnDisconnectedAsync(connection, ct);
@@ -195,7 +192,6 @@ internal sealed class ClientConnectionRegistry(
         ClientConnection current,
         string connectionId,
         CancellationToken ct) {
-        using var call = ApplicationCall.Begin();
         foreach (var observer in _observers)
             try {
                 await observer.OnIdentityPromotedAsync(previous, current, ct);

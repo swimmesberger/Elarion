@@ -86,7 +86,7 @@ public sealed class MemberPermissionGeneratorTests {
 
                                           private static async Task<string> Run<TRequest>(IServiceProvider services, TRequest request) {
                                               using var scope = services.CreateScope();
-                                              var handler = scope.ServiceProvider.GetRequiredService<IHandler<TRequest, Result<string>>>();
+                                              var handler = scope.ServiceProvider.GetRequiredService<IOperation<TRequest, Result<string>>>();
                                               var result = await handler.HandleAsync(request, CancellationToken.None);
                                               return result.IsSuccess ? result.Value : result.Error.Kind.ToString();
                                           }

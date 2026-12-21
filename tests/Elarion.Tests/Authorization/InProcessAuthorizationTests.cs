@@ -12,10 +12,11 @@ using Xunit;
 namespace Elarion.Tests.Authorization;
 
 /// <summary>
-/// Spec 0086, FR-021 to FR-023, FR-026 and FR-027 (ADR-0245, points 4 and 5): who may call is checked where a caller
-/// enters and never when the application sends the handler in process, inside an application call; a resource rule
-/// (<c>[RequireResource]</c>) holds on every call, against the user of the scope. The decorators and the authorizer are
-/// the ones the generator wires.
+/// Spec 0086, FR-021 to FR-023, FR-026 and FR-027 (ADR-0245, points 4 and 5), as spec 0088, FR-006 to FR-008, keeps
+/// them: who may call is checked in the way in, where a caller enters, and never in the handler's pipeline, which the
+/// application sends in process; a resource rule (<c>[RequireResource]</c>) holds on every call, against the user of
+/// the scope. The decorators and the authorizer are the ones the generator wires: the way in's stage checks who may call
+/// (the default), the handler pipeline's is built with <c>checksCaller: false</c>.
 /// </summary>
 public sealed class InProcessAuthorizationTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -33,14 +34,13 @@ public sealed class InProcessAuthorizationTests {
 
     [Theory]
     [MemberData(nameof(CallerRequirements))]
-    public async Task Spec0086_FR022_InsideAnApplicationCall_WhoMayCallIsNotAsked_WithoutAUser(
+    public async Task Spec0088_FR007_InTheHandlersPipeline_WhoMayCallIsNotAsked_WithoutAUser(
         Type handlerType, string? operationPermission) {
         var policy = new AtLeast21Policy();
-        var decorator = Decorate(handlerType, new FakeCurrentUser(), operationPermission, policy: policy);
+        var decorator = Decorate(handlerType, new FakeCurrentUser(), operationPermission, policy: policy,
+            checksCaller: false);
 
-        Result<string> answer;
-        using (ApplicationCall.Begin())
-            answer = await decorator.HandleAsync(new GuardedCommand(1), Ct);
+        var answer = await decorator.HandleAsync(new GuardedCommand(1), Ct);
 
         answer.Value.Should().Be("ok");
         policy.LastResource.Should().BeNull("a policy says who may call, and the application is no caller");
@@ -48,14 +48,12 @@ public sealed class InProcessAuthorizationTests {
 
     [Theory]
     [MemberData(nameof(CallerRequirements))]
-    public async Task Spec0086_FR022_InsideAnApplicationCall_WhoMayCallIsNotAsked_ForAUserWhoLacksIt(
+    public async Task Spec0088_FR007_InTheHandlersPipeline_WhoMayCallIsNotAsked_ForAUserWhoLacksIt(
         Type handlerType, string? operationPermission) {
         var decorator = Decorate(handlerType, new FakeCurrentUser { IsAuthenticated = true, Claims = [("age", "12")] },
-            operationPermission);
+            operationPermission, checksCaller: false);
 
-        Result<string> answer;
-        using (ApplicationCall.Begin())
-            answer = await decorator.HandleAsync(new GuardedCommand(1), Ct);
+        var answer = await decorator.HandleAsync(new GuardedCommand(1), Ct);
 
         answer.Value.Should().Be("ok");
     }
@@ -90,11 +88,9 @@ public sealed class InProcessAuthorizationTests {
         calls.Should().Equal("lockdown");
 
         calls.Clear();
-        Result<string> inProcess;
-        using (ApplicationCall.Begin())
-            inProcess = await DecorateWithResource(typeof(NoAttributesHandler), user, new OwnerResourceAuthorizer(),
-                    rules: [rule])
-                .HandleAsync(new GuardedCommand(1), Ct);
+        var inProcess = await DecorateWithResource(typeof(NoAttributesHandler), user, new OwnerResourceAuthorizer(),
+                rules: [rule], checksCaller: false)
+            .HandleAsync(new GuardedCommand(1), Ct);
 
         inProcess.Value.Should().Be("ok");
         calls.Should().BeEmpty("a global rule concerns a caller, also when the handler has a resource rule");
@@ -110,11 +106,9 @@ public sealed class InProcessAuthorizationTests {
 
         var caller = await DecorateWithResource(typeof(NoAttributesHandler), ceilingCaller, new OwnerResourceAuthorizer())
             .HandleAsync(new GuardedCommand(1), Ct);
-        Result<string> inProcess;
-        using (ApplicationCall.Begin())
-            inProcess = await DecorateWithResource(typeof(NoAttributesHandler), ceilingCaller,
-                    new OwnerResourceAuthorizer())
-                .HandleAsync(new GuardedCommand(1), Ct);
+        var inProcess = await DecorateWithResource(typeof(NoAttributesHandler), ceilingCaller,
+                new OwnerResourceAuthorizer(), checksCaller: false)
+            .HandleAsync(new GuardedCommand(1), Ct);
 
         caller.Error!.Kind.Should().Be(ErrorKind.Forbidden);
         inProcess.Value.Should().Be("ok");
@@ -124,16 +118,14 @@ public sealed class InProcessAuthorizationTests {
     [InlineData(OwnerResourceAuthorizer.Owner, true, null)]
     [InlineData("someone-else", true, ErrorKind.Forbidden)]
     [InlineData(OwnerResourceAuthorizer.Owner, false, ErrorKind.Unauthorized)]
-    public async Task Spec0086_FR026_FR027_InsideAnApplicationCall_AResourceRule_IsCheckedAgainstTheUserOfTheScope(
+    public async Task Spec0088_FR008_InTheHandlersPipeline_AResourceRule_IsCheckedAgainstTheUserOfTheScope(
         string userId, bool authenticated, ErrorKind? refusal) {
         var resources = new OwnerResourceAuthorizer();
         // The handler says who may call as well; only the resource rule holds in process.
         var decorator = DecorateWithResource(typeof(RequireRoleHandler),
-            new FakeCurrentUser { IsAuthenticated = authenticated, UserId = userId }, resources);
+            new FakeCurrentUser { IsAuthenticated = authenticated, UserId = userId }, resources, checksCaller: false);
 
-        Result<string> answer;
-        using (ApplicationCall.Begin())
-            answer = await decorator.HandleAsync(new GuardedCommand(7), Ct);
+        var answer = await decorator.HandleAsync(new GuardedCommand(7), Ct);
 
         if (refusal is null)
             answer.Value.Should().Be("ok");
@@ -148,10 +140,8 @@ public sealed class InProcessAuthorizationTests {
 
         var caller = await DecorateWithResource(typeof(NoAttributesHandler), user, new OwnerResourceAuthorizer(),
             denyAs: ResourceDenial.NotFound).HandleAsync(new GuardedCommand(7), Ct);
-        Result<string> inProcess;
-        using (ApplicationCall.Begin())
-            inProcess = await DecorateWithResource(typeof(NoAttributesHandler), user, new OwnerResourceAuthorizer(),
-                denyAs: ResourceDenial.NotFound).HandleAsync(new GuardedCommand(7), Ct);
+        var inProcess = await DecorateWithResource(typeof(NoAttributesHandler), user, new OwnerResourceAuthorizer(),
+            denyAs: ResourceDenial.NotFound, checksCaller: false).HandleAsync(new GuardedCommand(7), Ct);
 
         caller.Error!.Kind.Should().Be(ErrorKind.NotFound);
         inProcess.Error!.Kind.Should().Be(ErrorKind.NotFound);
@@ -165,10 +155,10 @@ public sealed class InProcessAuthorizationTests {
             new HandlerMetadata(typeof(PolicyAndRoleHandler), typeof(GuardedCommand), typeof(Result<string>)),
             authorizer,
             "guarded.run",
-            [ResourceBinding()]);
+            [ResourceBinding()],
+            checksCaller: false);
 
-        using (ApplicationCall.Begin())
-            await decorator.HandleAsync(new GuardedCommand(7), Ct);
+        await decorator.HandleAsync(new GuardedCommand(7), Ct);
 
         var seen = authorizer.Seen.Should().ContainSingle().Which;
         seen.InProcess.Should().BeTrue();
@@ -203,55 +193,44 @@ public sealed class InProcessAuthorizationTests {
     }
 
     [Fact]
-    public async Task Spec0086_FR022_InProcess_AHandlerWithoutAResourceRule_NeverCallsTheAuthorizer() {
+    public async Task Spec0088_FR007_InTheHandlersPipeline_AHandlerWithoutAResourceRule_NeverCallsTheAuthorizer() {
         var authorizer = new RecordingAuthorizer();
         var inner = new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok"));
         var decorator = new AuthorizationDecorator<GuardedCommand, Result<string>>(
             inner,
             new HandlerMetadata(typeof(RequireRoleHandler), typeof(GuardedCommand), typeof(Result<string>)),
-            authorizer);
+            authorizer,
+            checksCaller: false);
 
-        using (ApplicationCall.Begin())
-            await decorator.HandleAsync(new GuardedCommand(1), Ct);
+        await decorator.HandleAsync(new GuardedCommand(1), Ct);
 
         authorizer.Seen.Should().BeEmpty();
         inner.WasInvoked.Should().BeTrue();
     }
 
     [Fact]
-    public async Task Spec0086_FR014_FR026_AHandlerThatIsNoOperation_WithAResourceRule_IsGuardedFirst_ThenChecked() {
+    public async Task Spec0088_FR008_FR015_AHandlerThatIsNoOperation_WithAResourceRule_IsCheckedWhereverItIsSent() {
         var resources = new OwnerResourceAuthorizer();
-        var authorization = DecorateWithResource(typeof(NoAttributesHandler),
-            new FakeCurrentUser { IsAuthenticated = true, UserId = "someone-else" }, resources);
-        // The generator's order for a handler that is no operation: the guard outside its resource rules.
-        var pipeline = new ApplicationCallGuardDecorator<GuardedCommand, Result<string>>(
-            authorization,
-            new HandlerMetadata(typeof(NoAttributesHandler), typeof(GuardedCommand), typeof(Result<string>)));
+        // The generator's stage for a handler that is no operation: its resource rules only.
+        var pipeline = DecorateWithResource(typeof(NoAttributesHandler),
+            new FakeCurrentUser { IsAuthenticated = true, UserId = "someone-else" }, resources, checksCaller: false);
 
-        var outside = await pipeline.HandleAsync(new GuardedCommand(7), Ct);
-        outside.Error!.Kind.Should().Be(ErrorKind.Forbidden);
-        resources.Calls.Should().BeEmpty("the guard refuses before the record is looked at");
+        var answer = await pipeline.HandleAsync(new GuardedCommand(7), Ct);
 
-        Result<string> inside;
-        using (ApplicationCall.Begin())
-            inside = await pipeline.HandleAsync(new GuardedCommand(7), Ct);
-
-        inside.Error!.Kind.Should().Be(ErrorKind.Forbidden);
+        answer.Error!.Kind.Should().Be(ErrorKind.Forbidden);
         resources.Calls.Should().ContainSingle().Which.ResourceId.Should().Be(7);
     }
 
     [Fact]
-    public async Task Spec0086_FR022_AStreamOperation_InsideAnApplicationCall_IsNotAskedWhoMayCall() {
+    public async Task Spec0088_FR007_AStreamOperation_InTheStreamHandlersPipeline_IsNotAskedWhoMayCall() {
         var authorizer = Authorizer(new FakeCurrentUser(), new OwnerResourceAuthorizer());
-        var stream = new StreamAuthorizationDecorator<GuardedCommand, int>(
-            new CountingStream(),
-            new StreamHandlerMetadata(typeof(RequireRoleHandler), typeof(GuardedCommand), typeof(int)),
-            authorizer);
+        var metadata = new StreamHandlerMetadata(typeof(RequireRoleHandler), typeof(GuardedCommand), typeof(int));
+        var wayIn = new StreamAuthorizationDecorator<GuardedCommand, int>(new CountingStream(), metadata, authorizer);
+        var handler = new StreamAuthorizationDecorator<GuardedCommand, int>(new CountingStream(), metadata, authorizer,
+            checksCaller: false);
 
-        var caller = await stream.HandleAsync(new GuardedCommand(1), Ct);
-        Result<IAsyncEnumerable<int>> inProcess;
-        using (ApplicationCall.Begin())
-            inProcess = await stream.HandleAsync(new GuardedCommand(1), Ct);
+        var caller = await wayIn.HandleAsync(new GuardedCommand(1), Ct);
+        var inProcess = await handler.HandleAsync(new GuardedCommand(1), Ct);
 
         caller.Error!.Kind.Should().Be(ErrorKind.Unauthorized);
         (await Collect(inProcess.Value!)).Should().Equal(1, 2);
@@ -270,11 +249,10 @@ public sealed class InProcessAuthorizationTests {
             new StreamHandlerMetadata(typeof(RequireRoleHandler), typeof(GuardedCommand), typeof(int)),
             recording,
             null,
-            [ResourceBinding()]);
+            [ResourceBinding()],
+            checksCaller: false);
 
-        Result<IAsyncEnumerable<int>> started;
-        using (ApplicationCall.Begin())
-            started = await stream.HandleAsync(new GuardedCommand(7), Ct);
+        var started = await stream.HandleAsync(new GuardedCommand(7), Ct);
 
         if (refusal is null)
             (await Collect(started.Value!)).Should().Equal(1, 2);
@@ -288,23 +266,26 @@ public sealed class InProcessAuthorizationTests {
 
     private static AuthorizationDecorator<GuardedCommand, Result<string>> Decorate(
         Type handlerType, ICurrentUser user, string? operationPermission, AtLeast21Policy? policy = null,
-        IEnumerable<IGlobalAuthorizationRule>? rules = null) {
+        IEnumerable<IGlobalAuthorizationRule>? rules = null, bool checksCaller = true) {
         return new AuthorizationDecorator<GuardedCommand, Result<string>>(
             new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok")),
             new HandlerMetadata(handlerType, typeof(GuardedCommand), typeof(Result<string>)),
             Authorizer(user, new OwnerResourceAuthorizer(), policy, rules),
-            operationPermission);
+            operationPermission,
+            checksCaller: checksCaller);
     }
 
     private static AuthorizationDecorator<GuardedCommand, Result<string>> DecorateWithResource(
         Type handlerType, ICurrentUser user, IResourceAuthorizer resources,
-        IEnumerable<IGlobalAuthorizationRule>? rules = null, ResourceDenial denyAs = ResourceDenial.Forbidden) {
+        IEnumerable<IGlobalAuthorizationRule>? rules = null, ResourceDenial denyAs = ResourceDenial.Forbidden,
+        bool checksCaller = true) {
         return new AuthorizationDecorator<GuardedCommand, Result<string>>(
             new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok")),
             new HandlerMetadata(handlerType, typeof(GuardedCommand), typeof(Result<string>)),
             Authorizer(user, resources, rules: rules),
             null,
-            [ResourceBinding(denyAs)]);
+            [ResourceBinding(denyAs)],
+            checksCaller: checksCaller);
     }
 
     private static ResourceRequirementBinding<GuardedCommand> ResourceBinding(

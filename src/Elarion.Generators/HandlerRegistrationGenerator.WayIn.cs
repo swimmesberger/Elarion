@@ -2,9 +2,10 @@ using Microsoft.CodeAnalysis;
 
 namespace Elarion.Generators;
 
-// A handler without [Operation] is no way in (ADR-0245): it has no permission, its guard refuses it outside an application
-// call, and a statement about its callers — a route, an MCP tool, a requirement of who may call, [AllowAnonymous] — is
+// A handler without [Operation] has no way in (ADR-0245, ADR-0246): it has no permission and is registered as a handler
+// only, and a statement about its callers — a route, an MCP tool, a requirement of who may call, [AllowAnonymous] — is
 // the build error ELAUTH019, since it would be a way in without a permission. The stream registration reports the same.
+// An event consumer is never an operation (ELAUTH022): many consumers share one event type, so none has a way in.
 public sealed partial class HandlerRegistrationGenerator {
     internal static readonly DiagnosticDescriptor CallerStatementWithoutOperationDescriptor = new(
         "ELAUTH019",
@@ -69,5 +70,39 @@ public sealed partial class HandlerRegistrationGenerator {
             ResourceRuleOnAnonymousOperationDescriptor,
             declared?.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? location,
             handlerFqn));
+    }
+
+    internal static readonly DiagnosticDescriptor OperationOnEventConsumerDescriptor = new(
+        "ELAUTH022",
+        "An event consumer cannot be an operation",
+        "Event consumer '{0}' carries [Operation], but an event consumer has no way in: many consumers share one event "
+        + "type, so a caller cannot reach one of them by the event; remove [Operation], and to let callers run the same "
+        + "work write an operation of its own, with a request of its own, that the consumer sends through IHandlerSender",
+        "Elarion.Abstractions.Authorization",
+        DiagnosticSeverity.Error,
+        true);
+
+    /// <summary>
+    /// Reports <c>ELAUTH022</c> for a handler-form event consumer that carries <c>[Operation]</c> (spec 0088, FR-035): a
+    /// transport and <c>IOperationSender</c> resolve the way in by the request type, and many consumers share one event
+    /// type, so no way in can be registered for one of them. The diagnostic sits on the <c>[Operation]</c>.
+    /// </summary>
+    /// <returns>Whether the diagnostic was reported, so the consumer is registered as no operation.</returns>
+    internal static bool CheckOperationOnEventConsumer(
+        INamedTypeSymbol classSymbol,
+        bool isEventConsumer,
+        Location? location,
+        string handlerFqn,
+        Action<DiagnosticInfo> report) {
+        if (!isEventConsumer || !OperationDefaults.IsOperation(classSymbol))
+            return false;
+
+        var operation = classSymbol.GetAttributes().FirstOrDefault(static attribute =>
+            attribute.AttributeClass?.ToDisplayString() == OperationDefaults.OperationAttribute);
+        report(DiagnosticInfo.Create(
+            OperationOnEventConsumerDescriptor,
+            operation?.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? location,
+            handlerFqn));
+        return true;
     }
 }

@@ -118,14 +118,10 @@ public sealed partial class HandlerRegistrationGenerator {
         // The handler's [Job] (ADR-0221): a descriptor in its module's registration and, when it runs in a transaction,
         // the completion stage; null for every other handler.
         JobInfo? Job = null,
-        // The handler carries [Operation] (ADR-0245): a caller may reach it, so the authorization slot holds the check of
-        // who may call, or, for an operation without one ([AllowAnonymous]), the decorator that opens the application call.
-        // A handler that is no operation gets the guard that refuses it outside an application call instead, as an event
-        // consumer and a generated actor relay do.
-        bool IsOperation = false,
-        // The response can carry a refusal (IResultFailureFactory<TResponse>): the guard of a handler that is no
-        // operation answers forbidden; one whose response cannot throws instead.
-        bool CanRefuse = true
+        // The handler carries [Operation] (ADR-0245): a caller may reach it, so it is registered a second time as its way
+        // in, IOperation<TReq, TResp>, whose authorization stage checks who may call (ADR-0246). A handler that is no
+        // operation has no way in. An event consumer is never an operation (ELAUTH022).
+        bool IsOperation = false
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.

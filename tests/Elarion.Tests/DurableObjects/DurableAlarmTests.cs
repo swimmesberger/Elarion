@@ -30,7 +30,6 @@ public sealed class DurableAlarmTests(PostgreSqlJobStoreFixture fixture)
         var call = Probe(host).Calls.Should().ContainSingle().Subject;
         call.Key.Should().Be(key);
         call.AlarmAt.Should().BeNull("the alarm is emptied as it runs");
-        call.IsApplicationCall.Should().BeTrue("an alarm runs on behalf of the application, without a user");
         call.State!.Code.Should().Be("1234");
         (await RowsAsync(host, Pairing.Name, key.ToString())).Should().Be(0, "the alarm cleared the object, without a worker");
     }

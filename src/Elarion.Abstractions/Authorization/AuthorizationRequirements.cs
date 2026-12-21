@@ -47,9 +47,9 @@ public readonly record struct AuthorizationRequirements(
     }
 
     /// <summary>
-    /// Whether these are the requirements of a call the application makes in process, inside an application call, rather
-    /// than of a caller who enters (ADR-0245, points 4 and 5). Who may call is asked only where a caller enters, so the
-    /// pipeline then passes the handler's resource rules (<see cref="Resources"/>) and nothing else: no permission,
+    /// Whether these are the requirements of a call the application makes in process, through the handler's registration,
+    /// rather than of a caller who enters through the way in (ADR-0245, points 4 and 5; ADR-0246). Who may call is asked
+    /// only where a caller enters, so the pipeline then passes the handler's resource rules (<see cref="Resources"/>) and nothing else: no permission,
     /// role, claim, policy or member permission. An <see cref="IAuthorizer"/> evaluates them against the user of the
     /// scope and runs no <see cref="IGlobalAuthorizationRule"/> and no permission ceiling for them, since both concern
     /// the caller. An authorizer that ignores the mark evaluates what it is given, which is only the resource rules. It

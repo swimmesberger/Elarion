@@ -1,7 +1,6 @@
 using System.Security.Claims;
 using AwesomeAssertions;
 using Elarion.Abstractions.Connections;
-using Elarion.Abstractions.Pipeline;
 using Elarion.Connections;
 using Elarion.Connections.Diagnostics;
 using Elarion.Connections.Simulation;
@@ -377,47 +376,6 @@ public sealed class ClientConnectionRegistryTests {
         byInstrument["connection.opened"].Sum().Should().Be(1);
         byInstrument["connection.closed"].Sum().Should().Be(1);
         byInstrument["connection.active"].Sum().Should().Be(0);
-    }
-
-    // Spec 0086, FR-042: an observer is the application's reaction to a connection, not the connecting caller's call: it
-    // runs inside an application call whether a transport registers the connection, outside one, or code inside one does.
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Spec0086_FR042_Observers_RunAsTheApplication_WhoeverRegistersTheConnection(bool insideACall) {
-        var ct = TestContext.Current.CancellationToken;
-        var observer = new ApplicationCallObserver();
-        await using var provider = BuildProvider(observer);
-        var registry = provider.GetRequiredService<IClientConnectionRegistry>();
-
-        using (insideACall ? ApplicationCall.Begin() : default) {
-            await registry.RegisterAsync(AnonymousSink("conn-1"), ct);
-            await registry.PromoteAsync("conn-1", AuthenticatedIdentity("user-1"), ct);
-            await registry.UnregisterAsync("conn-1", ct);
-            ApplicationCall.IsActive.Should().Be(insideACall, "the registering code keeps its own standing");
-        }
-
-        observer.Seen.Should().Equal(("connected", true), ("promoted", true), ("disconnected", true));
-    }
-
-    private sealed class ApplicationCallObserver : IClientConnectionObserver {
-        public List<(string, bool)> Seen { get; } = [];
-
-        public ValueTask OnConnectedAsync(IClientConnectionSink connection, CancellationToken ct = default) {
-            Seen.Add(("connected", ApplicationCall.IsActive));
-            return ValueTask.CompletedTask;
-        }
-
-        public ValueTask OnDisconnectedAsync(ClientConnection connection, CancellationToken ct = default) {
-            Seen.Add(("disconnected", ApplicationCall.IsActive));
-            return ValueTask.CompletedTask;
-        }
-
-        public ValueTask OnIdentityPromotedAsync(
-            ClientConnection previous, ClientConnection current, CancellationToken ct = default) {
-            Seen.Add(("promoted", ApplicationCall.IsActive));
-            return ValueTask.CompletedTask;
-        }
     }
 
     private static ServiceProvider BuildProvider(params IClientConnectionObserver[] observers) {

@@ -245,8 +245,8 @@ public sealed record AgentRunRequest : ICommand {
 /// A body that is not a <c>RunAgentInput</c>, and a thread that is not the caller's session, are refused before the
 /// stream starts; protocol misuse after that ends the run with <c>RUN_ERROR</c> and an <c>agui.*</c> code. A consumer that
 /// leaves before the run ends cancels the turn; a run that ended on interrupts leaves it parked for the resume. It is a
-/// stream operation (ADR-0245): a caller reaches it through the host's mapping, it opens an application call for the
-/// caller it admitted, and an agent's tool call inside the run still checks the turn's user.
+/// stream operation (ADR-0245): a caller reaches it through the host's mapping, which resolves its way in, and an
+/// agent's tool call inside the run still checks the turn's user.
 /// </remarks>
 [Operation]
 [RequireAuthenticated]

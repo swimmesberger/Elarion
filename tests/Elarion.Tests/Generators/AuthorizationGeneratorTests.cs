@@ -141,7 +141,11 @@ public sealed class AuthorizationGeneratorTests {
         diagnostics.Should().NotContain(d => d.Severity >= DiagnosticSeverity.Warning);
         generated.Should().Contain("global::Elarion.Abstractions.IHandler<global::Sample.App.GetQuoteQuery, global::Elarion.Abstractions.Result<int>>")
             .And.Contain("operationPermission: \"quotes.get\"")
-            .And.NotContain("ApplicationCallGuardDecorator");
+            .And.NotContain("ApplicationCall");
+        // Spec 0088, FR-007: without a resource rule, the authorization stage is in the way in only.
+        generated.IndexOf("if (wayIn)", StringComparison.Ordinal).Should()
+            .BePositive().And.BeLessThan(generated.IndexOf("AuthorizationDecorator<", StringComparison.Ordinal));
+        generated.Should().NotContain("checksCaller");
         AssertCompiles(source, generated);
     }
 
@@ -178,15 +182,16 @@ public sealed class AuthorizationGeneratorTests {
 
         var (result, _) = Run(source);
 
+        // Spec 0088, FR-007 and FR-008: with a resource rule, the stage is in both registrations, told which it is in.
         GetGenerated(result, "Sample_App_EditThingHandler.g.cs")
-            .Should().Contain("operationPermission: \"app.editThing\"");
+            .Should().Contain("operationPermission: \"app.editThing\"").And.Contain("checksCaller: wayIn");
         var profile = GetGenerated(result, "Sample_App_ShowProfileHandler.g.cs");
         profile.Should().Contain("global::Elarion.Pipeline.AuthorizationDecorator<");
         profile.Should().NotContain("operationPermission");
     }
 
     [Fact]
-    public void AllowAnonymousTakesNoRequirement_AndRunsAsAnApplicationCall() {
+    public void AllowAnonymousTakesNoRequirement() {
         const string source = Preamble +
                               """
 
@@ -210,14 +215,14 @@ public sealed class AuthorizationGeneratorTests {
 
         open.Should().NotContain("AuthorizationDecorator");
         open.Should().NotContain("IOperationGate");
-        open.Should().Contain("global::Elarion.Pipeline.ApplicationCallDecorator<");
+        open.Should().NotContain("ApplicationCall");
         AssertCompiles(source, open);
     }
 
     [Fact]
     public void AHandlerThatCannotRefuseACall_TakesNoRequirement() {
         // A response that is not a Result is dispatched by no transport, so only application code reaches it: it is no
-        // operation, and its guard throws outside an application call (spec 0086, FR-016).
+        // operation, and its pipeline has no authorization stage (spec 0088, FR-007).
         const string source = Preamble +
                               """
 
@@ -236,7 +241,7 @@ public sealed class AuthorizationGeneratorTests {
         var (result, diagnostics) = Run(source);
 
         GetGenerated(result, "Sample_App_PlainHandler.g.cs").Should().NotContain("AuthorizationDecorator")
-            .And.Contain("global::Elarion.Pipeline.ApplicationCallThrowingGuardDecorator<global::Sample.App.PlainQuery, int>");
+            .And.NotContain("ApplicationCall").And.NotContain("IOperation<");
         diagnostics.Should().NotContain(d => d.Id == "ELAUTH001");
     }
 
@@ -360,7 +365,7 @@ public sealed class AuthorizationGeneratorTests {
     }
 
     [Fact]
-    public void Spec0086_FR020_AnEventConsumer_IsNoOperation_TakesNoRequirement_AndIsRefusedOutsideADelivery() {
+    public void Spec0086_FR020_AnEventConsumer_IsNoOperation_AndTakesNoRequirement() {
         // An event consumer acts on behalf of the application (ADR-0141): its delivery begins the application call
         // (spec 0086, FR-019), so its own pipeline no longer marks one; reached by its type from outside a delivery,
         // its guard refuses it.
@@ -390,8 +395,7 @@ public sealed class AuthorizationGeneratorTests {
 
         var (result, _) = Run(source);
         var consumer = GetGenerated(result, "Sample_App_OrderPlacedConsumer.g.cs");
-        consumer.Should().NotContain("AuthorizationDecorator").And.NotContain("ApplicationCallDecorator<");
-        consumer.Should().Contain("global::Elarion.Pipeline.ApplicationCallGuardDecorator<");
+        consumer.Should().NotContain("AuthorizationDecorator").And.NotContain("ApplicationCall");
     }
 
     [Fact]
@@ -429,7 +433,7 @@ public sealed class AuthorizationGeneratorTests {
     }
 
     [Fact]
-    public void Spec0086_FR001_FR011_FR014_AHandlerWithoutOperation_TakesNoPermission_AndIsRefusedOutsideAnApplicationCall() {
+    public void Spec0086_FR001_FR011_Spec0088_FR007_AHandlerWithoutOperation_TakesNoPermission_AndHasNoAuthorizationStage() {
         const string source = Preamble +
                               """
 
@@ -450,15 +454,13 @@ public sealed class AuthorizationGeneratorTests {
         var generated = GetGenerated(result, "Sample_App_WritePageHandler.g.cs");
 
         diagnostics.Should().NotContain(d => d.Severity >= DiagnosticSeverity.Warning);
-        generated.Should().Contain(
-            "global::Elarion.Pipeline.ApplicationCallGuardDecorator<global::Sample.App.WritePageCommand, ");
         generated.Should().NotContain("AuthorizationDecorator").And.NotContain("operationPermission")
-            .And.NotContain("IOperationGate").And.NotContain("ApplicationCallDecorator<");
+            .And.NotContain("IOperationGate").And.NotContain("ApplicationCall").And.NotContain("IOperation<");
         AssertCompiles(source, generated);
     }
 
     [Fact]
-    public void Spec0086_FR011_FR028_ARequireResourceOnAHandlerWithoutOperation_Builds_WithoutAPermission_InsideTheGuard() {
+    public void Spec0086_FR011_FR028_ARequireResourceOnAHandlerWithoutOperation_Builds_WithoutAPermission() {
         const string source = Preamble +
                               """
 
@@ -481,12 +483,10 @@ public sealed class AuthorizationGeneratorTests {
         var generated = GetGenerated(result, "Sample_App_EditThingHandler.g.cs");
 
         diagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
+        // Spec 0088, FR-008: the resource rule is checked wherever the handler is sent; no caller reaches it.
         generated.Should().Contain("global::Elarion.Pipeline.AuthorizationDecorator<")
-            .And.Contain("global::Elarion.Pipeline.ApplicationCallGuardDecorator<")
-            .And.NotContain("operationPermission");
-        // The guard sits outside the resource check: a call from outside the application is refused before it.
-        generated.IndexOf("ApplicationCallGuardDecorator<", StringComparison.Ordinal)
-            .Should().BeGreaterThan(generated.IndexOf("AuthorizationDecorator<", StringComparison.Ordinal));
+            .And.Contain("checksCaller: false")
+            .And.NotContain("operationPermission").And.NotContain("ApplicationCall");
         AssertCompiles(source, generated);
     }
 
@@ -594,7 +594,7 @@ public sealed class AuthorizationGeneratorTests {
         run.Diagnostics.Should().ContainSingle(d => d.Id == "ELAUTH019").Which.GetMessage().Should()
             .Contain("FollowHandler").And.Contain("[RequireAuthenticated]");
         var tail = GetGenerated(run, "Sample_App_TailHandler.stream.g.cs");
-        tail.Should().Contain("global::Elarion.Pipeline.StreamApplicationCallGuardDecorator<")
+        tail.Should().NotContain("ApplicationCall")
             .And.NotContain("StreamAuthorizationDecorator").And.NotContain("operationPermission");
     }
 

@@ -314,9 +314,6 @@ public sealed class JobCall(ITestJob command, IServiceProvider services, StoreHo
 
     public System.Diagnostics.Activity? Activity { get; } = System.Diagnostics.Activity.Current;
 
-    /// <summary>Whether the handler runs as an application call, without a user.</summary>
-    public bool IsApplicationCall { get; } = ApplicationCall.IsActive;
-
     /// <summary>The tenant the handler runs inside, on a host whose tenants share one database.</summary>
     public string? TenantId { get; } = (services.GetService(typeof(ITenantContext)) as ITenantContext)?.TenantId;
 
@@ -693,7 +690,6 @@ internal static class TestJobs {
             Serialize = static (command, _) => JsonSerializer.Serialize((TCommand)command, TypeInfo<TCommand>()),
             Deserialize = static (json, _) => JsonSerializer.Deserialize(json, TypeInfo<TCommand>())!,
             DispatchAsync = static async (services, command, ct) => {
-                using var call = ApplicationCall.Begin();
                 var result = await services.GetRequiredService<IHandler<TCommand, Result>>()
                     .HandleAsync((TCommand)command, ct);
                 return ResultInspection.TryGetError(result, out var error) ? error : null;

@@ -100,24 +100,6 @@ public sealed class CardDavSourceAuthorizationTests {
         deniedDirect.Status.Should().Be(404);
     }
 
-    // Spec 0086, FR-024: a DAV client is a caller wherever the host serves its request from, also inside an application
-    // call, so the source's operation still checks the user of the request.
-    [Fact]
-    public async Task Spec0086_FR024_ASourceReachedInsideAnApplicationCall_ShowsItsAddressBookOnlyToAUserWithThePermission() {
-        await using var harness = GuardedHarness();
-        harness.Directory.Teams.Clear();
-        harness.Directory.GateOpen = false;
-        var depthOne = new Dictionary<string, string> { ["Depth"] = "1" };
-        var query = CardDavTestHarness.PropFind("D:displayname");
-
-        var (allowed, denied) = await AsTheApplication.RunAsync(async () => (
-            await harness.SendAsync("PROPFIND", "/addressbooks/alice/", query, user: "alice", headers: depthOne),
-            await harness.SendAsync("PROPFIND", "/addressbooks/bob/", query, user: "bob", headers: depthOne)));
-
-        allowed.Responses.Keys.Should().Contain("/dav/addressbooks/alice/customers.u-alice/");
-        denied.Responses.Keys.Should().NotContain(href => href.Contains("customers.", StringComparison.Ordinal));
-    }
-
     private static CardDavTestHarness GuardedHarness() {
         var harness = CardDavTestHarness.Create(services => {
             // As the generated module registration does: the handler behind the authorization decorator, with the

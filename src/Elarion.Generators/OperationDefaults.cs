@@ -103,7 +103,7 @@ internal static class OperationDefaults {
     /// Whether the handler or stream handler is an operation: it carries <c>[Operation]</c> itself (spec 0086, FR-001).
     /// The attribute is read where it is declared, as the registration of the transports that route by name reads it, so
     /// a derived handler is an operation only when it says so. A handler that is no operation has no permission, no
-    /// catalog entry, no schema entry and no client function, and its guard refuses it outside an application call.
+    /// catalog entry, no schema entry, no client function and no way in (ADR-0246).
     /// </summary>
     public static bool IsOperation(INamedTypeSymbol type) {
         foreach (var attribute in type.GetAttributes())

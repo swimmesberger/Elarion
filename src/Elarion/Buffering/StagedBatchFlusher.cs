@@ -1,4 +1,3 @@
-using Elarion.Abstractions.Pipeline;
 using Elarion.Threading;
 
 namespace Elarion.Buffering;
@@ -37,8 +36,8 @@ namespace Elarion.Buffering;
 /// </para>
 /// <para>
 /// <b>The write runs as the application.</b> The writer loop is the flusher's own, started without the creator's
-/// execution context, and the delegate and both callbacks run inside an <see cref="ApplicationCall"/> (spec 0086,
-/// FR-042): whoever created the flusher, the write is the application's.
+/// execution context (spec 0086, FR-042), and whoever created the flusher, the write is the application's: a handler
+/// the delegate or a callback sends through <c>IHandlerSender</c> runs (ADR-0246).
 /// </para>
 /// <para>
 /// <b>Shutdown drains.</b> <see cref="DisposeAsync"/> lets any in-flight write run to completion,
@@ -181,8 +180,6 @@ public sealed class StagedBatchFlusher<TBatch> : IAsyncDisposable where TBatch :
     // Never faults: the write delegate and both callbacks are guarded, so the loop task is
     // deliberately observed-by-construction.
     private async Task RunAsync() {
-        // The write of every staged batch is the application's own (spec 0086, FR-042).
-        using var call = ApplicationCall.Begin();
         while (true) {
             await _signal.WaitAsync().ConfigureAwait(false);
             var batch = Interlocked.Exchange(ref _pending, null);

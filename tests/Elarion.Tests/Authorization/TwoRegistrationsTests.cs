@@ -5,7 +5,6 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Dispatch;
-using Elarion.Abstractions.Pipeline;
 using Elarion.Diagnostics;
 using Elarion.Tests.Services;
 using Elarion.Tests.WayIn;
@@ -107,13 +106,12 @@ public sealed class TwoRegistrationsTests {
                                                            && activity.DisplayName.Contains(nameof(Feed)));
     }
 
-    // The way in is told by its construction what it checks: who may call, whatever code calls it. The handler, inside an
-    // application call, does not ask.
+    // The way in is told by its construction what it checks: who may call, whatever code calls it. The handler, which the
+    // application resolves, does not ask.
     [Fact]
-    public async Task Spec0088_FR006_TheWayIn_ChecksWhoMayCall_InsideAnApplicationCallToo() {
+    public async Task Spec0088_FR006_FR007_TheWayIn_ChecksWhoMayCall_AndTheHandlerDoesNot() {
         await using var host = Start(out var stages, out _);
         await using var scope = host.CreateDispatchScope(Caller(Stranger));
-        using var call = ApplicationCall.Begin();
 
         var throughTheWayIn = await scope.ServiceProvider
             .GetRequiredService<IOperation<Guarded.Command, Result<string>>>().HandleAsync(new Guarded.Command(), Ct);
@@ -156,10 +154,9 @@ public sealed class TwoRegistrationsTests {
     }
 
     [Fact]
-    public async Task Spec0088_FR011_TheOperationSender_InsideAnApplicationCall_StillChecksTheScopesUser() {
+    public async Task Spec0088_FR011_FR007_TheOperationSender_ChecksTheScopesUser_AndTheHandlerSenderDoesNot() {
         await using var host = Start(out _, out _);
         await using var scope = host.CreateDispatchScope(Caller(Stranger));
-        using var call = ApplicationCall.Begin();
 
         var refused = await scope.ServiceProvider.GetRequiredService<IOperationSender>()
             .SendAsync<Guarded.Command, string>(new Guarded.Command(), Ct);
@@ -168,6 +165,48 @@ public sealed class TwoRegistrationsTests {
 
         refused.Error!.Kind.Should().Be(ErrorKind.Forbidden);
         sent.Value.Should().Be("guarded ran");
+    }
+
+    [Fact]
+    public async Task Spec0088_FR012_TheOperationSender_Throws_ForAHandlerThatIsNoOperation_NamingTheWaysOut() {
+        await using var host = Start(out var stages, out _);
+        await using var scope = host.CreateDispatchScope(Caller(Holder));
+        var sender = scope.ServiceProvider.GetRequiredService<IOperationSender>();
+
+        var send = async () => await sender.SendAsync<Chore.Command, string>(new Chore.Command(), Ct);
+
+        var thrown = (await send.Should().ThrowAsync<InvalidOperationException>()).Which;
+        thrown.Message.Should().Contain(typeof(Chore.Command).FullName!).And.Contain("[Operation]")
+            .And.Contain("IHandlerSender");
+        stages.Seen.Should().BeEmpty("nothing of the handler ran");
+    }
+
+    [Fact]
+    public async Task Spec0088_FR015_AHandlerThatIsNoOperation_RunsWhenTheApplicationSendsIt() {
+        await using var host = Start(out var stages, out _);
+        await using var scope = host.CreateDispatchScope(Caller(Stranger));
+
+        var sent = await scope.ServiceProvider.GetRequiredService<IHandlerSender>()
+            .SendAsync<Chore.Command, string>(new Chore.Command(), Ct);
+        var resolved = await scope.ServiceProvider.GetRequiredService<IHandler<Chore.Command, Result<string>>>()
+            .HandleAsync(new Chore.Command(), Ct);
+
+        sent.IsSuccess.Should().BeTrue();
+        resolved.IsSuccess.Should().BeTrue();
+    }
+
+    // Plan choice 7: the metadata of a handler is one for both registrations, and lists the stages of the way in, whichever
+    // registration was built first.
+    [Fact]
+    public async Task Spec0088_TheHandlersMetadata_ListsTheStagesOfTheWayIn_WhenOnlyTheHandlerWasBuilt() {
+        await using var host = Start(out var stages, out _);
+        await using var scope = host.CreateDispatchScope(Caller(Stranger));
+
+        await scope.ServiceProvider.GetRequiredService<IHandler<Guarded.Command, Result<string>>>()
+            .HandleAsync(new Guarded.Command(), Ct);
+
+        stages.Metadata[typeof(Guarded)].Pipeline.Contains(typeof(Elarion.Pipeline.AuthorizationDecorator<,>))
+            .Should().BeTrue();
     }
 
     internal static ServiceProvider Start(out WayInStages stages, out RecordingAuditTrail audit) {

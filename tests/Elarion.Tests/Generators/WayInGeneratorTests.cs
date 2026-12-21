@@ -108,7 +108,8 @@ public sealed class WayInGeneratorTests {
         ping.Should().Contain($"typeof(global::Elarion.Abstractions.IHandler<{request}, {response}>),\n            sp => BuildPipeline(sp),")
             .And.Contain($"typeof(global::Elarion.Abstractions.IOperation<{request}, {response}>),\n            sp => new global::Elarion.Pipeline.Operation<{request}, {response}>(BuildPipeline(sp, wayIn: true)),")
             .And.Contain("BuildPipeline(global::System.IServiceProvider sp, bool wayIn = false)")
-            .And.Contain("checksCaller: wayIn");
+            .And.Contain("if (wayIn)")
+            .And.NotContain("checksCaller", "without a resource rule, the stage is in the way in only (FR-007)");
         generated["Sample_App_Open.g.cs"].Should()
             .Contain("new global::Elarion.Pipeline.Operation<global::Sample.App.Open.Query, global::Elarion.Abstractions.Result<string>>(BuildPipeline(sp, wayIn: true))")
             .And.NotContain("checksCaller");
@@ -148,7 +149,8 @@ public sealed class WayInGeneratorTests {
         tail.Should().Contain(
                 "typeof(global::Elarion.Abstractions.IStreamOperation<global::Sample.App.Tail.Request, string>), "
                 + "sp => new global::Elarion.Pipeline.StreamOperation<global::Sample.App.Tail.Request, string>(Build(sp, wayIn: true))")
-            .And.Contain("checksCaller: wayIn");
+            .And.Contain("if (wayIn)")
+            .And.NotContain("checksCaller", "without a resource rule, the stage is in the way in only (FR-007)");
     }
 
     [Fact]

@@ -239,19 +239,14 @@ Three limits follow, by design:
   that is no operation nor the check of who may call, and the start check of the DAV sources and the Web Push
   endpoints cannot see it. Whatever reaches it reaches it unchecked; register handlers through their module.
 
-Start an application call yourself only at an entry point of your own that serves no caller, such as a hosted service
-that sends commands, never around code that serves a caller. A test sends as the application the same way, or with
+An entry point of your own that serves no caller, such as a hosted service that sends commands, sends through
+`IHandlerSender`; there is nothing to begin. Code that serves a caller resolves the operation's way in instead
+(`IOperationSender`, or a transport). A test sends as the application with
 [`SendAsApplicationAsync`](/docs/capabilities/testing):
 
 ```csharp
-using Elarion.Abstractions.Pipeline;
-
-using var call = ApplicationCall.Begin();
-await sender.SendAsync(new PurgeExpired.Command(), ct);
+await handlerSender.SendAsync(new PurgeExpired.Command(), ct);
 ```
-
-`ApplicationCall` is a contract of `Elarion.Abstractions` (namespace `Elarion.Abstractions.Pipeline`), so a package that
-references the contracts only begins and leaves it too.
 
 ### A resource rule holds on every call
 

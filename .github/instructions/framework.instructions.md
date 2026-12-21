@@ -63,15 +63,13 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   `IHandlerSender` or a typed generated module API. `OperationInvoker` and the named `OperationDispatcher` are
   transport seams (by type, and by wire name), not an application mediator: they serve a caller. Event buses are
   pub/sub only and never implement request/reply.
-- The application call (`ApplicationCall`, `Elarion.Abstractions.Pipeline`, ADR-0245) has two invariants. A transport,
-  and every framework path that serves a caller (a dispatcher, the operation gates, an invoker, a host endpoint, a DAV
-  source, the Web Push endpoints), leaves the application call before it reaches a handler, so a caller is checked even when the host
-  serves it from inside one. The framework begins an application call around application code it runs by itself, with
-  no caller (a job, a timer, an event's delivery, a buffer's flush, an observer, a snapshot contributor, a seed, a code
-  migration), always, never inheriting the mark of whoever created what runs it; work an operation hands over to run
-  later (after-commit work, a streamed file's content) keeps the standing of the code that created it. A timer or a
-  loop the framework starts for itself is started with the execution context's flow suppressed (`OwnFlow`). Code that
-  decides admission and a decorator outside the authorization slot run before a caller is admitted, outside one.
+- Who calls is decided by what code resolves (ADR-0246, spec 0088): a transport, and every framework path that serves a
+  caller (a dispatcher, the operation gates, an invoker, `IOperationSender`, a DAV source, the Web Push endpoints),
+  resolves the operation's way in (`IOperation<,>`, `IStreamOperation<,>`), which checks who may call; code that
+  resolves the handler (`IHandler<,>`, `IStreamHandler<,>`, `IHandlerSender`) is the application, and its pipeline
+  checks only resource rules. No mark travels on the execution flow. A framework path that serves a caller never
+  resolves the handler. A timer or a loop the framework starts for itself is started with the execution context's flow
+  suppressed (`OwnFlow`).
 - HTTP handlers resolve the typed handler directly and translate `Result` through framework HTTP helpers.
   Keep endpoint conventions in the host; do not infer host authorization policy from handler attributes.
 - Small, in-memory files use `ElarionFile`; large exports/uploads use the staged-blob tier, where a handler takes an

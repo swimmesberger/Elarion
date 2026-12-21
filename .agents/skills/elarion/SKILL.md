@@ -63,9 +63,8 @@ and the framework around application code it runs by itself (a write-behind buff
 connection observer, a session snapshot contributor, a seed, a code migration). The after-commit work a handler enqueues,
 and a streamed file it answers, run as the code that created them. A DAV source or Web Push handler without
 `[Operation]` stops the host from starting; an event consumer may carry `[Operation]` when a caller should reach it too.
-Host code that serves no caller (a hosted service, a startup task) opens one with
-`using var call = ApplicationCall.Begin();` (`using Elarion.Abstractions.Pipeline;`) before it sends a handler; a test sends one with
-`scope.SendAsApplicationAsync(request)`. `[HandlerScope(ServiceScope.Singleton)]` sets any handler's lifetime;
+Host code that serves no caller (a hosted service, a startup task) sends a handler through `IHandlerSender`, with
+nothing to begin; a test sends one with `scope.SendAsApplicationAsync(request)`. `[HandlerScope(ServiceScope.Singleton)]` sets any handler's lifetime;
 `[McpTool("name")]` names an operation's MCP tool. New code reads and
 writes on the SQL session (`ISqlSession`, `Elarion.Sql`) with generated `[SqlRecord]` mappers; an application that
 already uses EF Core injects its context instead, and both commit in the same transaction:
@@ -796,8 +795,8 @@ High-value pages (`<path>` in the URLs above):
 ## You're off the rails if…
 
 - an `Endpoints/`/`Controllers/` folder or a fat `MapPost` lambda is growing in the host project;
-- a handler a caller reaches (a route, gRPC, a stream the host maps, a DAV source) has no `[Operation]`, or a hosted
-  service sends a handler without `ApplicationCall.Begin()`;
+- a handler a caller reaches (a route, gRPC, a stream the host maps, a DAV source) has no `[Operation]`, or host code
+  that serves a caller resolves `IHandler<,>` or `IHandlerSender` instead of the operation's way in;
 - you're writing `services.AddScoped<SomeHandler>()`, MediatR/`IRequestHandler`, or any manual
   handler registration;
 - a repository interface, `IAppDbContext`, or hand-rolled unit-of-work is wrapping EF;

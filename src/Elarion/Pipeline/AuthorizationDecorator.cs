@@ -18,16 +18,17 @@ namespace Elarion.Pipeline;
 /// <remarks>
 /// <para>
 /// Who may call guards the call that enters the application (ADR-0245, point 4): the operation permission or the
-/// declared caller requirements, the global rules and the permission ceiling are evaluated when a caller reaches the
-/// operation. An admitted handler runs as an <see cref="ApplicationCall"/>. A decorator built with nothing to decide (no
-/// operation permission, no requirement on the handler, no resource rule), which the generator never builds, refuses
-/// every caller with <c>forbidden</c> rather than admit them.
+/// declared caller requirements, the global rules and the permission ceiling are evaluated in the way in of an operation,
+/// <see cref="IOperation{TRequest,TResponse}"/>, which a transport resolves (ADR-0246). A decorator built with nothing
+/// to decide (no operation permission, no requirement on the handler, no resource rule), which the generator never
+/// builds, refuses every caller with <c>forbidden</c> rather than admit them.
 /// </para>
 /// <para>
-/// Inside an application call the application, not a caller, decided to make the call, so none of that is asked.
-/// Only <c>[RequireResource]</c>, which says which record, holds on every call (point 5): the authorizer is given the
-/// resource rules alone, marked <see cref="AuthorizationRequirements.InProcess"/>, and evaluates them against the user
-/// of the scope. A handler without a resource rule runs without a call to the authorizer.
+/// In the handler's pipeline, <see cref="IHandler{TRequest,TResponse}"/>, which the application resolves, none of that
+/// is asked, wherever the call is made: the application decided to make it. Only <c>[RequireResource]</c>, which says
+/// which record, holds on every call (point 5): the authorizer is given the resource rules alone, marked
+/// <see cref="AuthorizationRequirements.InProcess"/>, and evaluates them against the user of the scope. The generator
+/// leaves the stage out of a handler's pipeline without a resource rule.
 /// </para>
 /// </remarks>
 /// <param name="inner">The next handler in the pipeline.</param>
@@ -40,9 +41,9 @@ namespace Elarion.Pipeline;
 /// <param name="resourceBindings">The typed accessors of the handler's <c>[RequireResource]</c> ids.</param>
 /// <param name="memberPermissionBindings">The typed accessors of the handler's <c>[RequirePermissionFor]</c> members.</param>
 /// <param name="checksCaller">
-/// Whether the stage checks who may call on every call: <see langword="true"/> in the way in of an operation
+/// Whether the stage checks who may call: <see langword="true"/>, the default, in the way in of an operation
 /// (<see cref="IOperation{TRequest,TResponse}"/>, ADR-0246), which a transport resolves; <see langword="false"/> in the
-/// handler's pipeline, which checks who may call only outside an application call.
+/// handler's pipeline, which evaluates the resource rules only.
 /// </param>
 public sealed class AuthorizationDecorator<TRequest, TResponse>(
     IHandler<TRequest, TResponse> inner,
@@ -51,19 +52,18 @@ public sealed class AuthorizationDecorator<TRequest, TResponse>(
     string? operationPermission = null,
     IReadOnlyList<ResourceRequirementBinding<TRequest>>? resourceBindings = null,
     IReadOnlyList<MemberPermissionBinding<TRequest>>? memberPermissionBindings = null,
-    bool checksCaller = false
+    bool checksCaller = true
 ) : IHandler<TRequest, TResponse>
     where TResponse : IResultFailureFactory<TResponse> {
     /// <inheritdoc />
     public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
-        // Who may call is asked where a caller enters, never when the application sends the handler in process
-        // (ADR-0245, points 4 and 5): inside an application call only the resource rules are evaluated, and a handler
-        // without one goes straight in, without a call to the authorizer. The way in, which a transport resolves, asks
-        // who may call wherever it is called from (ADR-0246).
-        if (!checksCaller && ApplicationCall.IsActive)
-            return resourceBindings is { Count: > 0 } ? HandleInProcessAsync(request, ct) : inner.HandleAsync(request, ct);
+        // Who may call is asked in the way in, which a transport resolves, never in the handler's pipeline, which the
+        // application resolves (ADR-0246): there only the resource rules are evaluated, and a handler without one goes
+        // straight in, without a call to the authorizer.
+        if (checksCaller)
+            return HandleCallerAsync(request, ct);
 
-        return HandleCallerAsync(request, ct);
+        return resourceBindings is { Count: > 0 } ? HandleInProcessAsync(request, ct) : inner.HandleAsync(request, ct);
     }
 
     private async ValueTask<TResponse> HandleCallerAsync(TRequest request, CancellationToken ct) {
@@ -86,7 +86,6 @@ public sealed class AuthorizationDecorator<TRequest, TResponse>(
         var error = await authorizer.AuthorizeAsync(requirements, request, ct).ConfigureAwait(false);
         if (error is not null) return Deny(error);
 
-        using var call = ApplicationCall.Begin();
         return await inner.HandleAsync(request, ct).ConfigureAwait(false);
     }
 

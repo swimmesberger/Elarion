@@ -95,7 +95,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                         binding.IdPath, binding.ResourceTypeName, binding.DenyAsNotFound))
                     .ToImmutableArray().ToEquatableArray();
             // A stream handler that a caller reaches is a stream operation (ADR-0245): without [Operation] it is code the
-            // application runs, its guard refuses a caller, and a statement about callers on it is ELAUTH019.
+            // application runs and has no way in (ADR-0246), and a statement about callers on it is ELAUTH019.
             var isOperation = OperationDefaults.IsOperation(type);
             HandlerRegistrationGenerator.CheckCallerStatements(
                 type, classDeclaration?.Identifier.GetLocation() ?? type.Locations.FirstOrDefault(),
@@ -401,42 +401,38 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                 "        steps?.Add(new(typeof(global::Elarion.Pipeline.StreamFeatureGateDecorator<,>), false));");
         }
 
-        if (handler.HasAuthorization) {
+        // The way in checks who may call; the stream handler's pipeline, which the application resolves, evaluates the
+        // resource rules only, and has the stage only when there is one (ADR-0246). The step is recorded whichever
+        // registration is resolved first, so StreamHandlerMetadata.Pipeline lists the stages of the way in.
+        var hasResourceRules = handler.Resources.Count > 0;
+        if (handler.HasAuthorization && (handler.IsOperation || hasResourceRules)) {
+            var inWayInOnly = handler.IsOperation && !hasResourceRules;
+            var indent = inWayInOnly ? "            " : "        ";
+            if (inWayInOnly)
+                sb.AppendLine("        if (wayIn) {");
             sb.AppendLine(
-                $"        handler = new global::Elarion.Pipeline.StreamAuthorizationDecorator<{handler.RequestFqn}, {handler.ItemFqn}>(handler, __metadata, sp.GetRequiredService<global::Elarion.Abstractions.Authorization.IAuthorizer>(), {(handler.OperationPermission is { } permission ? HandlerRegistrationGenerator.FormatStringLiteral(permission) : "null")}, new global::Elarion.Abstractions.Authorization.ResourceRequirementBinding<{handler.RequestFqn}>[] {{");
+                $"{indent}handler = new global::Elarion.Pipeline.StreamAuthorizationDecorator<{handler.RequestFqn}, {handler.ItemFqn}>(handler, __metadata, sp.GetRequiredService<global::Elarion.Abstractions.Authorization.IAuthorizer>(), {(handler.OperationPermission is { } permission ? HandlerRegistrationGenerator.FormatStringLiteral(permission) : "null")}, new global::Elarion.Abstractions.Authorization.ResourceRequirementBinding<{handler.RequestFqn}>[] {{");
             foreach (var resource in handler.Resources)
                 sb.AppendLine(
-                    $"            new(typeof({resource.ResourceTypeFqn}), new global::Elarion.Abstractions.Authorization.ResourceOperation({HandlerRegistrationGenerator.FormatStringLiteral(resource.Operation)}), static request => request.{resource.IdPath}, {(resource.ResourceTypeName is null ? "null" : HandlerRegistrationGenerator.FormatStringLiteral(resource.ResourceTypeName))}{(resource.DenyAsNotFound ? $", {HandlerRegistrationGenerator.ResourceDenialNotFoundFqn}" : string.Empty)}),");
-            // The way in checks who may call on every call (ADR-0246).
-            var close = handler.IsOperation ? "        }, checksCaller: wayIn);" : "        });";
+                    $"{indent}    new(typeof({resource.ResourceTypeFqn}), new global::Elarion.Abstractions.Authorization.ResourceOperation({HandlerRegistrationGenerator.FormatStringLiteral(resource.Operation)}), static request => request.{resource.IdPath}, {(resource.ResourceTypeName is null ? "null" : HandlerRegistrationGenerator.FormatStringLiteral(resource.ResourceTypeName))}{(resource.DenyAsNotFound ? $", {HandlerRegistrationGenerator.ResourceDenialNotFoundFqn}" : string.Empty)}),");
+            // A stage in both registrations is told which it is in; one in the way in only checks who may call, the
+            // default.
+            var close = !hasResourceRules ? $"{indent}}});" : handler.IsOperation ? $"{indent}}}, checksCaller: wayIn);" : $"{indent}}}, checksCaller: false);";
             if (handler.MemberPermissions.IsEmpty) {
                 sb.AppendLine(close);
             }
             else {
                 sb.AppendLine(
-                    $"        }}, new global::Elarion.Abstractions.Authorization.MemberPermissionBinding<{handler.RequestFqn}>[] {{");
+                    $"{indent}}}, new global::Elarion.Abstractions.Authorization.MemberPermissionBinding<{handler.RequestFqn}>[] {{");
                 foreach (var requirement in handler.MemberPermissions)
-                    HandlerRegistrationGenerator.AppendMemberPermissionBinding(sb, requirement, "            ", "new");
+                    HandlerRegistrationGenerator.AppendMemberPermissionBinding(sb, requirement, indent + "    ", "new");
                 sb.AppendLine(close);
             }
 
+            if (inWayInOnly)
+                sb.AppendLine("        }");
             sb.AppendLine(
                 "        steps?.Add(new(typeof(global::Elarion.Pipeline.StreamAuthorizationDecorator<,>), false));");
-        }
-
-        if (handler.IsOperation && !handler.HasAuthorization) {
-            // An [AllowAnonymous] stream operation serves its caller as an application call (ADR-0245, FR-018).
-            sb.AppendLine(
-                $"        handler = new global::Elarion.Pipeline.StreamApplicationCallDecorator<{handler.RequestFqn}, {handler.ItemFqn}>(handler);");
-            sb.AppendLine(
-                "        steps?.Add(new(typeof(global::Elarion.Pipeline.StreamApplicationCallDecorator<,>), false));");
-        }
-        else if (!handler.IsOperation) {
-            // A stream handler that is no operation runs only inside an application call (ADR-0245, point 6).
-            sb.AppendLine(
-                $"        handler = new global::Elarion.Pipeline.StreamApplicationCallGuardDecorator<{handler.RequestFqn}, {handler.ItemFqn}>(handler, __metadata, sp.GetService<global::Elarion.Abstractions.Authorization.AuthorizationOptions>(), sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
-            sb.AppendLine(
-                "        steps?.Add(new(typeof(global::Elarion.Pipeline.StreamApplicationCallGuardDecorator<,>), false));");
         }
 
         AppendSlot(sb, handler, HandlerDecoratorDiscovery.SlotOuter);
@@ -528,7 +524,7 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         // The effective leveled [HandlerTelemetry] resolution (ADR-0066); false skips the stream
         // observability decorator entirely.
         bool EmitObservability,
-        // The stream handler carries [Operation] (ADR-0245); one that does not gets the guard.
+        // The stream handler carries [Operation] (ADR-0245), so it has a way in, IStreamOperation (ADR-0246).
         bool IsOperation,
         EquatableArray<DiagnosticInfo> Diagnostics);
 

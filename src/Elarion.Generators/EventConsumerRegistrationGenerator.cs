@@ -670,13 +670,6 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
             $"{owner.Replace("global::", string.Empty)}.{consumer.MethodName}({consumer.EventTypeFqn.Replace("global::", string.Empty)})";
     }
 
-    // The delivery of an event runs its consumer for the application (ADR-0245, point 6), whichever bus delivers it and
-    // whichever form the consumer has: the method form has no pipeline that could mark the call. A delegate that returns
-    // the consumer's task without awaiting it still covers the whole consumer: an async method keeps the execution
-    // context it started in across its awaits, and it starts inside the scope.
-    internal const string ApplicationCallLine =
-        "                using var __applicationCall = global::Elarion.Abstractions.Pipeline.ApplicationCall.Begin();";
-
     private static void AppendSubscriberInvoke(StringBuilder sb, EventConsumerInfo consumer) {
         var arguments = BuildArguments(consumer, "@event");
         var invocation = $"service.{consumer.MethodName}({arguments})";
@@ -687,7 +680,6 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
             case ReturnShape.SubscriberValueTask:
                 sb.AppendLine("            InvokeAsync = static (serviceProvider, @event, context, ct) =>");
                 sb.AppendLine("            {");
-                sb.AppendLine(ApplicationCallLine);
                 sb.AppendLine(
                     $"                var service = serviceProvider.GetRequiredService<{consumer.ServiceTypeFqn}>();");
                 switch (consumer.Return) {
@@ -710,7 +702,6 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
                 // A synchronous non-generic Result: invoke, surface a failure as EventConsumerFailedException, complete.
                 sb.AppendLine("            InvokeAsync = static (serviceProvider, @event, context, ct) =>");
                 sb.AppendLine("            {");
-                sb.AppendLine(ApplicationCallLine);
                 sb.AppendLine(
                     $"                var service = serviceProvider.GetRequiredService<{consumer.ServiceTypeFqn}>();");
                 sb.AppendLine($"                var result = {invocation};");
@@ -726,7 +717,6 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
                 // Task<Result> / ValueTask<Result>: await, surface a failure as EventConsumerFailedException.
                 sb.AppendLine("            InvokeAsync = static async (serviceProvider, @event, context, ct) =>");
                 sb.AppendLine("            {");
-                sb.AppendLine(ApplicationCallLine);
                 sb.AppendLine(
                     $"                var service = serviceProvider.GetRequiredService<{consumer.ServiceTypeFqn}>();");
                 sb.AppendLine($"                var result = await {invocation}.ConfigureAwait(false);");
@@ -746,7 +736,6 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
         // subscriber has no return channel, so a failed Result is surfaced as an EventConsumerFailedException.
         sb.AppendLine("            InvokeAsync = static async (serviceProvider, @event, context, ct) =>");
         sb.AppendLine("            {");
-        sb.AppendLine(ApplicationCallLine);
         sb.AppendLine(
             $"                var handler = serviceProvider.GetRequiredKeyedService<{consumer.ServiceTypeFqn}>({FormatStringLiteral(consumer.ConsumerKey!)});");
         sb.AppendLine(

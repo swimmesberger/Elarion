@@ -163,9 +163,8 @@ stops on a failing loop, and a hosted service the host registers by hand (`AddHo
 On a host with [module roles](/docs/capabilities/migrations#module-roles) a scope it opens connects as every other
 code of the host does: as the login on a host of several modules, under the module's role on a host that runs as one.
 
-A hosted service serves no caller, and it is no [application call](/docs/concepts/authorization#on-whose-behalf-the-application-acts)
-until it begins one: a handler it sends that is no operation is refused, and an operation it sends checks the user of
-its scope. Begin one around the work it does for the application (`using var call = ApplicationCall.Begin();`).
+A hosted service serves no caller: it is the application, and it sends a handler through `IHandlerSender`, which asks
+nobody [who may call](/docs/concepts/authorization#on-whose-behalf-the-application-acts). There is nothing to begin.
 
 <Callout type="info">
   For recurring or delayed background work, prefer a [durable job, a schedule or a node timer](/docs/concepts/background-work)

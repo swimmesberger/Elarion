@@ -81,7 +81,7 @@ public sealed class ElarionTestScope : IAsyncDisposable {
 
     /// <summary>
     /// Sends <paramref name="request"/> to its handler in this scope as the application does, through
-    /// <see cref="IHandlerSender"/> inside an <see cref="Elarion.Abstractions.Pipeline.ApplicationCall"/>: the way to test
+    /// <see cref="IHandlerSender"/>: the way to test
     /// a handler that is no operation (a step a job sends, a job's handler, an event consumer), which has no way in for
     /// <see cref="SendAsync{TRequest,TResponse}(TRequest,CancellationToken)"/> (ADR-0246). A handler sent this way is not
     /// asked who may call it,
@@ -92,11 +92,10 @@ public sealed class ElarionTestScope : IAsyncDisposable {
     /// <typeparam name="TResponse">The success value type.</typeparam>
     /// <param name="request">The request.</param>
     /// <param name="cancellationToken">Cancels the handler.</param>
-    public async ValueTask<Result<TResponse>> SendAsApplicationAsync<TRequest, TResponse>(TRequest request,
+    public ValueTask<Result<TResponse>> SendAsApplicationAsync<TRequest, TResponse>(TRequest request,
         CancellationToken cancellationToken = default)
         where TRequest : notnull {
-        using var call = Elarion.Abstractions.Pipeline.ApplicationCall.Begin();
-        return await GetRequiredService<IHandlerSender>().SendAsync<TRequest, TResponse>(request, cancellationToken);
+        return GetRequiredService<IHandlerSender>().SendAsync<TRequest, TResponse>(request, cancellationToken);
     }
 
     /// <summary>
@@ -107,11 +106,10 @@ public sealed class ElarionTestScope : IAsyncDisposable {
     /// <typeparam name="TResponse">The success value type (inferred from the marker).</typeparam>
     /// <param name="request">The request.</param>
     /// <param name="cancellationToken">Cancels the handler.</param>
-    public async ValueTask<Result<TResponse>> SendAsApplicationAsync<TRequest, TResponse>(
+    public ValueTask<Result<TResponse>> SendAsApplicationAsync<TRequest, TResponse>(
         IRequest<TRequest, TResponse> request, CancellationToken cancellationToken = default)
         where TRequest : notnull, IRequest<TRequest, TResponse> {
-        using var call = Elarion.Abstractions.Pipeline.ApplicationCall.Begin();
-        return await GetRequiredService<IHandlerSender>().SendAsync(request, cancellationToken);
+        return GetRequiredService<IHandlerSender>().SendAsync(request, cancellationToken);
     }
 
     /// <summary>Rolls the transaction back, with everything the scope wrote, and disposes the scope.</summary>

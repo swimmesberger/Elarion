@@ -730,69 +730,54 @@ public sealed partial class HandlerRegistrationGenerator {
     }
 
     private static void AppendAuthorizationDecorator(StringBuilder sb, HandlerInfo handler, bool wayIn) {
-        // An operation that admits its caller without a check of its own ([AllowAnonymous]) opens the application call
-        // for what it sends in process, as the authorization decorator does for an admitted caller (ADR-0245, FR-018).
-        if (handler.IsOperation && !handler.HasAuthorization) {
-            sb.AppendLine(
-                $"                handler = new global::Elarion.Pipeline.ApplicationCallDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(handler);");
-            AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.ApplicationCallDecorator<,>", false);
-            return;
-        }
-
-        if (handler.HasAuthorization) {
-            sb.AppendLine(
-                $"                handler = new global::Elarion.Pipeline.AuthorizationDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
-            sb.AppendLine("                    handler,");
-            sb.AppendLine("                    __handlerMetadata,");
-            sb.Append(
-                "                    sp.GetRequiredService<global::Elarion.Abstractions.Authorization.IAuthorizer>()");
-            if (handler.OperationPermission is { } operationPermission) {
-                sb.Append(",");
-                sb.AppendLine();
-                sb.Append($"                    operationPermission: {FormatStringLiteral(operationPermission)}");
-            }
-
-            if (!handler.ResourceBindings.IsEmpty) {
-                sb.Append(",");
-                sb.AppendLine();
-                sb.Append("                    resourceBindings: __resourceBindings");
-            }
-
-            if (!handler.MemberPermissions.IsEmpty) {
-                sb.Append(",");
-                sb.AppendLine();
-                sb.Append("                    memberPermissionBindings: __memberPermissionBindings");
-            }
-
-            // The way in checks who may call on every call (ADR-0246).
-            if (wayIn) {
-                sb.Append(",");
-                sb.AppendLine();
-                sb.Append("                    checksCaller: wayIn");
-            }
-
-            sb.AppendLine(");");
-            AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.AuthorizationDecorator<,>", false);
-        }
-
-        if (handler.IsOperation)
+        if (!handler.HasAuthorization)
             return;
 
-        // A handler that is no operation runs only inside an application call (ADR-0245, point 6); its resource rules
-        // ([RequireResource]) are checked inside the guard. The guard is attached whatever the host registers, since
-        // it needs no authorizer: a handler that cannot carry the refusal throws instead.
-        var guard = handler.CanRefuse
-            ? "global::Elarion.Pipeline.ApplicationCallGuardDecorator"
-            : "global::Elarion.Pipeline.ApplicationCallThrowingGuardDecorator";
-        sb.AppendLine($"                handler = new {guard}<{handler.RequestFqn}, {handler.ResponseFqn}>(");
-        sb.AppendLine("                    handler,");
-        sb.AppendLine("                    __handlerMetadata,");
-        if (handler.CanRefuse)
-            sb.AppendLine(
-                "                    sp.GetService<global::Elarion.Abstractions.Authorization.AuthorizationOptions>(),");
+        // The way in checks who may call; the handler's pipeline, which the application resolves, evaluates the resource
+        // rules only, and has the stage only when there is one (ADR-0246). HandlerMetadata.Pipeline lists the stages of
+        // the way in, so the step is recorded whichever registration is resolved first.
+        var hasResourceRules = !handler.ResourceBindings.IsEmpty;
+        if (!wayIn && !hasResourceRules)
+            return;
+
+        var indent = "                ";
+        if (wayIn && !hasResourceRules) {
+            sb.AppendLine("                if (wayIn)");
+            sb.AppendLine("                {");
+            indent = "                    ";
+        }
+
         sb.AppendLine(
-            "                    sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
-        AppendPipelineStep(sb, "                ", guard + "<,>", false);
+            $"{indent}handler = new global::Elarion.Pipeline.AuthorizationDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
+        sb.AppendLine($"{indent}    handler,");
+        sb.AppendLine($"{indent}    __handlerMetadata,");
+        sb.Append($"{indent}    sp.GetRequiredService<global::Elarion.Abstractions.Authorization.IAuthorizer>()");
+        if (handler.OperationPermission is { } operationPermission) {
+            sb.AppendLine(",");
+            sb.Append($"{indent}    operationPermission: {FormatStringLiteral(operationPermission)}");
+        }
+
+        if (hasResourceRules) {
+            sb.AppendLine(",");
+            sb.Append($"{indent}    resourceBindings: __resourceBindings");
+        }
+
+        if (!handler.MemberPermissions.IsEmpty) {
+            sb.AppendLine(",");
+            sb.Append($"{indent}    memberPermissionBindings: __memberPermissionBindings");
+        }
+
+        // A stage in both registrations is told which it is in; one in the way in only checks who may call, the default.
+        if (hasResourceRules) {
+            sb.AppendLine(",");
+            sb.Append($"{indent}    checksCaller: {(wayIn ? "wayIn" : "false")}");
+        }
+
+        sb.AppendLine(");");
+        if (wayIn && !hasResourceRules)
+            sb.AppendLine("                }");
+
+        AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.AuthorizationDecorator<,>", false);
     }
 
     private static void AppendValidationDecorator(StringBuilder sb, HandlerInfo handler) {

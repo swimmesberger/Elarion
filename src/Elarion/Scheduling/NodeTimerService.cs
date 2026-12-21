@@ -13,7 +13,7 @@ namespace Elarion.Scheduling;
 
 /// <summary>
 /// Runs the node timers of the composed modules (spec 0069, FR-025 to FR-030): one loop per timer, on this node only.
-/// A loop runs the method in a scope of its own as an application call, then waits on <see cref="TimeProvider"/> for the
+/// A loop runs the method in a scope of its own as the application, then waits on <see cref="TimeProvider"/> for the
 /// interval, counted from the end of the run. No queue, no limit and no store: a host without a database runs timers.
 /// </summary>
 /// <remarks>
@@ -137,7 +137,6 @@ internal sealed class NodeTimerService(
         var outcome = "succeeded";
         try {
             // A timer runs on behalf of the application (ADR-0141), in a scope of its own.
-            using var call = ApplicationCall.Begin();
             await using var scope = scopeFactory.CreateAsyncScope();
             // A routine run is not news: a timer on a short interval must not flood the log.
             logger.LogDebug("Running node timer {NodeTimer}.", descriptor.Name);

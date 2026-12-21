@@ -3,7 +3,6 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
 using Elarion.Abstractions.Modules;
-using Elarion.Abstractions.Pipeline;
 using Elarion.Authorization;
 using Elarion.Pipeline;
 using Elarion.Session;
@@ -172,9 +171,8 @@ public sealed class PermissionCeilingTests {
             with { InProcess = true };
         (await authorizer.AuthorizeAsync(inProcess, null, Ct)).Should()
             .BeNull("the application decided to make the nested call");
-        using (ApplicationCall.Begin())
-            (await authorizer.AuthorizeAsync(Requirements(roles: ["admin"]), null, Ct))!.Kind.Should()
-                .Be(ErrorKind.Forbidden, "requirements without the mark are a caller's, wherever they are evaluated");
+        (await authorizer.AuthorizeAsync(Requirements(roles: ["admin"]), null, Ct))!.Kind.Should()
+            .Be(ErrorKind.Forbidden, "requirements without the mark are a caller's, wherever they are evaluated");
     }
 
     private static FakeCurrentUser User(IReadOnlyList<string> roles, IReadOnlyList<string>? ceiling = null,

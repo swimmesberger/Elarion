@@ -9,8 +9,8 @@ namespace Elarion.Abstractions;
 /// <remarks>
 /// <para>
 /// It is the one declaration that lets a caller reach a handler (ADR-0245): a route, a stream the host maps, gRPC and
-/// any other transport by type all need it. A handler without it is code the application runs: it has no permission,
-/// and outside an application call it is refused. A statement about callers on such a handler (<c>[HttpEndpoint]</c>,
+/// any other transport by type all need it, since only an operation has a way in (ADR-0246). A handler without it is
+/// code the application runs: it has no permission and no way in, so no caller can reach it. A statement about callers on such a handler (<c>[HttpEndpoint]</c>,
 /// <see cref="McpToolAttribute"/>, a requirement of who may call, <c>[AllowAnonymous]</c>) is the build error
 /// <c>ELAUTH019</c>. The attribute is read on the class that declares it: a derived handler is an operation only when it
 /// carries it itself.

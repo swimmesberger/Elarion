@@ -451,7 +451,7 @@ internal sealed class TcpOutboundWriter : IDisposable {
 
     // The drainer frames and writes the frames of every sender queued behind the one that starts it, and outlives
     // that sender's own send, so it starts without that sender's execution context: a custom framer, the telemetry and
-    // the stream must not see one sender's activity, logging scope or application call while they handle another's
+    // the stream must not see one sender's activity, logging scope or after-commit queue while they handle another's
     // frame (spec 0086, FR-042).
     private void StartDrainer() {
         _ = OwnFlow.Start(this, static writer => Task.Run(writer.DrainQueueAsync));

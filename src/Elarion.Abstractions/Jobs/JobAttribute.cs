@@ -14,9 +14,8 @@ namespace Elarion.Abstractions.Jobs;
 /// the commit is after-commit work (<c>IAfterCommit</c>).
 /// </para>
 /// <para>
-/// The job worker runs the handler as an application call without a user (ADR-0245), where who may call is not asked.
-/// Without <c>[Operation]</c> the handler is no operation: it has no permission, is refused outside an application call,
-/// and a route or a requirement of who may call on it is the build error <c>ELAUTH019</c>. With <c>[Operation]</c> beside
+/// The job worker runs the handler through its handler registration without a user (ADR-0246), where who may call is
+/// not asked. Without <c>[Operation]</c> the handler is no operation: it has no permission and no way in, and a route or a requirement of who may call on it is the build error <c>ELAUTH019</c>. With <c>[Operation]</c> beside
 /// <c>[Job]</c> it is an operation as well: a caller is checked as at any operation and runs the work now, and the worker
 /// runs it later without evaluating any of that. A resource rule (<c>[RequireResource]</c>) is checked on every call
 /// against the user of the scope and would refuse every run, and <c>[Idempotent]</c> has no caller whose key it could

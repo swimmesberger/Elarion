@@ -99,7 +99,7 @@ public sealed class JobGeneratorTests {
             .And.Contain("?? throw new global::System.Text.Json.JsonException(\"The stored command of the job 'stacks.deploy' is null.\");")
             .And.Contain("services.GetRequiredService<global::Elarion.Abstractions.IHandler<global::Sample.App.Deploy, global::Elarion.Abstractions.Result<int>>>()")
             .And.Contain("global::Elarion.Abstractions.ResultInspection.TryGetError(response, out var error) ? error : null;")
-            .And.Contain("using var __applicationCall = global::Elarion.Abstractions.Pipeline.ApplicationCall.Begin();");
+            .And.NotContain("ApplicationCall");
     }
 
     [Fact]
@@ -341,23 +341,26 @@ public sealed class JobGeneratorTests {
         result.Diagnostics.Should().BeEmpty();
         var handler = Generated(result);
         handler.Should().Contain("__JobDescriptor")
-            .And.NotContain("ApplicationCallGuardDecorator", "an operation is a way in, and needs no guard");
+            .And.NotContain("ApplicationCall");
     }
 
     [Fact]
-    public void Spec0086_FR032_AJobThatIsAnOperation_HasItsPermission_AndTheWorkerRunsItAsTheApplication() {
+    public void Spec0086_FR032_Spec0088_FR017_AJobThatIsAnOperation_HasItsPermissionInTheWayIn_AndTheWorkerSendsTheHandler() {
         var handler = Generated(Run(Handler("[Job(\"x\"), Operation(\"stacks.deploy\")]")));
 
         handler.Should().Contain("new global::Elarion.Pipeline.AuthorizationDecorator<global::Sample.App.Deploy, ")
             .And.Contain("operationPermission: \"stacks.deploy\"")
-            .And.Contain("using var __applicationCall = global::Elarion.Abstractions.Pipeline.ApplicationCall.Begin();");
+            .And.Contain("services.GetRequiredService<global::Elarion.Abstractions.IHandler<global::Sample.App.Deploy, ")
+            .And.NotContain("ApplicationCall");
+        handler.IndexOf("if (wayIn)", StringComparison.Ordinal).Should().BePositive()
+            .And.BeLessThan(handler.IndexOf("AuthorizationDecorator<", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void Spec0086_FR001_FR011_FR014_AJobsHandler_IsNoOperation_WithoutAPermission_AndRefusedOutsideAnApplicationCall() {
+    public void Spec0086_FR001_FR011_Spec0088_FR007_AJobsHandler_IsNoOperation_WithoutAPermission_OrAnAuthorizationStage() {
         var handler = Generated(Run(Handler("[Job(\"stacks.deploy\")]")));
 
-        handler.Should().Contain("new global::Elarion.Pipeline.ApplicationCallGuardDecorator<global::Sample.App.Deploy, ")
+        handler.Should().NotContain("ApplicationCall")
             .And.NotContain("AuthorizationDecorator")
             .And.NotContain("operationPermission")
             .And.NotContain("IOperationGate");

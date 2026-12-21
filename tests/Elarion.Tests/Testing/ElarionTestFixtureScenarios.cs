@@ -78,7 +78,6 @@ public abstract class ElarionTestFixtureScenarios {
 
         asACaller.Value.Should().Be(WayInAnswer, "SendAsync sends through the way in");
         asTheApplication.Value.Should().Be(0, "SendAsApplicationAsync sends through the handler");
-        ApplicationCall.IsActive.Should().BeFalse("the application call ends with the send");
     }
 
     // Spec 0086, FR-038, as spec 0088 keeps it: a handler that is no operation has no way in, so the test scope cannot
@@ -261,18 +260,14 @@ public abstract class ElarionTestFixtureScenarios {
             });
             services.AddRequiredData<OrderStatuses>();
             services.AddSeedData<DemoOrders>();
-            // An operation, registered as its handler and as its way in, and a handler that is no operation, behind the
-            // guard its generated pipeline carries.
+            // An operation, registered as its handler and as its way in, and a handler that is no operation, which has
+            // no way in.
             services.AddElarionHandlerSender();
             services.AddScoped<IHandler<CountOrders, Result<long>>>(static provider =>
                 new CountOrdersHandler(provider.GetRequiredService<ISqlSession>()));
             services.AddScoped<IOperation<CountOrders, Result<long>>, CountOrdersWayIn>();
             services.AddScoped<IHandler<CountNotes, Result<long>>>(static provider =>
-                new ApplicationCallGuardDecorator<CountNotes, Result<long>>(
-                    new CountNotesHandler(provider.GetRequiredService<ISqlSession>()),
-                    new HandlerMetadata(typeof(CountNotesHandler), typeof(CountNotes), typeof(Result<long>)),
-                    null,
-                    null));
+                new CountNotesHandler(provider.GetRequiredService<ISqlSession>()));
             if (redirect) database.Redirect(services);
             _provider = services.BuildServiceProvider();
             return ValueTask.FromResult<IServiceProvider>(_provider);

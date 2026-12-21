@@ -1,6 +1,5 @@
 using Billing.Application.Domain;
 using Elarion.Abstractions;
-using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
 
 namespace Billing.Tests;
@@ -10,12 +9,11 @@ internal static class TestData {
     public const string Owner = "test-admin";
 
     /// <summary>
-    /// Sends a job's command as the job worker runs it: as an application call. A job's handler is no operation, so sent
-    /// from anywhere else (a test, an endpoint) it is refused with <c>Forbidden</c>.
+    /// Sends a job's command as the job worker runs it: through the handler, as the application. A job's handler is no
+    /// operation, so it has no way in, and no caller reaches it.
     /// </summary>
     public static async Task<Result<TResponse>> RunJobAsync<TCommand, TResponse>(IHandlerSender sender, TCommand command,
         CancellationToken ct) where TCommand : notnull {
-        using var call = ApplicationCall.Begin();
         return await sender.SendAsync<TCommand, TResponse>(command, ct);
     }
 

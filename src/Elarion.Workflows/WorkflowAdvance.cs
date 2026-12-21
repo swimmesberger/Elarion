@@ -91,8 +91,6 @@ internal sealed class WorkflowAdvance(
     }
 
     private async ValueTask<AppError?> RunCoreAsync(WorkflowDescriptor workflow, object input, CancellationToken ct) {
-        // A run works on behalf of the application, as a job does (ADR-0141).
-        using var call = ApplicationCall.Begin();
         var runId = job.RunJobId
                     ?? throw new InvalidOperationException("A workflow run advances only as a job of the job store.");
         var run = await session.QueryFirstOrDefaultAsync<WorkflowRunRow>(

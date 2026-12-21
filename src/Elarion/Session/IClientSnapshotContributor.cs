@@ -14,9 +14,9 @@ namespace Elarion.Session;
 /// conditional on the caller without the frontend having to distinguish "absent" from "null".
 /// </para>
 /// <para>
-/// A contributor runs inside an application call (<c>ApplicationCall</c>): the session endpoint admitted its caller,
-/// and the contributor is the application's code, so a handler that is no operation, which it sends, runs, and an
-/// operation it sends is not asked who may call (spec 0086, FR-042). Decide what the caller may see in the contributor
+/// A contributor is the application's code, which runs once the session endpoint admitted its caller: a handler that
+/// is no operation, which it sends through <c>IHandlerSender</c>, runs, and an operation it sends that way is not asked
+/// who may call (ADR-0246). Decide what the caller may see in the contributor
 /// itself, from the current user, as the rest of the snapshot does.
 /// </para>
 /// <para>

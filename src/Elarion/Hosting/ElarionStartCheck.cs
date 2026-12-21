@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Workflows;
@@ -14,8 +15,8 @@ namespace Elarion.Hosting;
 /// infrastructure: the host names a database, every composed module and part is written for it (ADR-0209), every
 /// capability a composed module uses has its provider, every required port of a composed module has exactly one
 /// implementation, and no two composed jobs share a name or a former name (ADR-0221). The rest run when the host starts, as its first
-/// hosted service: the database's connection string, which a host that only builds (the schema export) may lack, and
-/// the checks packages added that read the built provider.
+/// hosted service: the database's connection string, which a host that only builds (the schema export) may lack, every
+/// route by name has a way in (spec 0088, FR-013), and the checks packages added that read the built provider.
 /// </summary>
 internal sealed class ElarionStartCheck(
     IServiceProvider provider,
@@ -213,11 +214,27 @@ internal sealed class ElarionStartCheck(
                 ? $"The host keeps a store per tenant on {database.Kind} without the tenant catalog's connection string."
                 : $"The host names a {database.Kind} database without a connection string.");
 
+        gaps.AddRange(RouteGaps(provider));
         foreach (var check in checks)
             if (check(provider) is { Length: > 0 } gap)
                 gaps.Add(gap);
 
         return gaps;
+    }
+
+    /// <summary>
+    /// A route by name whose handler is no operation (spec 0088, FR-013): the route calls the operation's way in, which
+    /// a handler without <c>[Operation]</c> has not, so it could serve no call. The generated registration maps only
+    /// operations; a route mapped by hand, or a handler registered by hand, can name one.
+    /// </summary>
+    internal static IEnumerable<string> RouteGaps(IServiceProvider provider) {
+        if (provider.GetService<OperationDispatcher>() is not { } dispatcher)
+            yield break;
+
+        foreach (var route in dispatcher.AllRoutes.OrderBy(static route => route.Name, StringComparer.Ordinal))
+            if (route.ServiceType is { } wayIn
+                && HandlerWayIn.Refusal(provider, route.RequestType, wayIn, $"the route '{route.Name}'") is { } gap)
+                yield return gap;
     }
 
     public Task StartAsync(CancellationToken cancellationToken) {

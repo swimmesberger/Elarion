@@ -7,7 +7,7 @@ using Xunit;
 namespace Elarion.Tests.Generators;
 
 /// <summary>
-/// Spec 0086, FR-030 and FR-035, and spec 0089, FR-021 to FR-023: the names these changes removed are gone, with nothing
+/// Spec 0086, FR-030 and FR-035, spec 0088, FR-018 and FR-019, and spec 0089, FR-021 to FR-023: the names these changes removed are gone, with nothing
 /// standing in for them. The
 /// diagnostics are read from the descriptors the generators report with, the types from every Elarion package this test
 /// suite loads.
@@ -28,6 +28,21 @@ public sealed class RemovedNamesTests {
         var types = ElarionPackageTypes();
 
         types.Should().Contain(static type => type.FullName == "Elarion.Abstractions.OperationAttribute",
+            "the packages' types are found");
+        types.Where(type => removed.Contains(type.Name, StringComparer.Ordinal))
+            .Select(static type => type.FullName).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Spec0088_FR018_FR019_TheApplicationCallAndItsStages_AreNoTypeOfAnyElarionPackage() {
+        string[] removed = [
+            "ApplicationCall", "ApplicationCallGuardDecorator`2", "ApplicationCallThrowingGuardDecorator`2",
+            "StreamApplicationCallGuardDecorator`2", "ApplicationCallDecorator`2", "StreamApplicationCallDecorator`2"
+        ];
+
+        var types = ElarionPackageTypes();
+
+        types.Should().Contain(static type => type.FullName == "Elarion.Abstractions.IOperation`2",
             "the packages' types are found");
         types.Where(type => removed.Contains(type.Name, StringComparer.Ordinal))
             .Select(static type => type.FullName).Should().BeEmpty();

@@ -273,13 +273,11 @@ internal static class WorkflowTestRegistration {
             SerializeAnswer = static (response, options) => JobAnswers.Serialize(((Result<StepValue>)response).Value, options),
             DispatchAsync = transactional
                 ? static async (services, command, ct) => {
-                    using var call = ApplicationCall.Begin();
                     var response = await services.GetRequiredService<IHandler<TCommand, Result<StepValue>>>()
                         .HandleAsync((TCommand)command, ct);
                     return ResultInspection.TryGetError(response, out var error) ? error : null;
                 }
                 : static async (services, command, ct) => {
-                    using var call = ApplicationCall.Begin();
                     var response = await services.GetRequiredService<IHandler<TCommand, Result<StepValue>>>()
                         .HandleAsync((TCommand)command, ct);
                     if (ResultInspection.TryGetError(response, out var error)) return error;

@@ -1,6 +1,5 @@
 using System.Threading.Channels;
 using Elarion.Abstractions.Dispatch;
-using Elarion.Abstractions.Pipeline;
 using Elarion.Actors.Diagnostics;
 using Elarion.Threading;
 using Microsoft.Extensions.DependencyInjection;
@@ -254,10 +253,6 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
             }
 
         var scope = _scopeFactory.CreateAsyncScope();
-        // An actor runs for the application (ADR-0245, point 6): what its activation, turns and deactivation send in
-        // process is the application's. The empty context the loop starts on is outside an application call, so the
-        // activation begins its own; a reentrant turn runs on a task started inside this loop and keeps both.
-        using var applicationCall = ApplicationCall.Begin();
         TActor instance;
         ActorStateTracker? states;
         try {

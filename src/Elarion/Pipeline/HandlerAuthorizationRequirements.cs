@@ -55,9 +55,9 @@ internal static class HandlerAuthorizationRequirements {
     }
 
     /// <summary>
-    /// The requirements of a call the application makes in process, inside an <see cref="ApplicationCall"/>: the
-    /// handler's resource rules and nothing else, marked <see cref="AuthorizationRequirements.InProcess"/>. Who may
-    /// call was asked where the caller entered, or there is no caller (ADR-0245, points 4 and 5).
+    /// The requirements of a call the application makes through the handler's pipeline: the handler's resource rules
+    /// and nothing else, marked <see cref="AuthorizationRequirements.InProcess"/>. Who may call is asked in the way in,
+    /// where a caller enters, or there is no caller (ADR-0245, points 4 and 5; ADR-0246).
     /// </summary>
     /// <param name="handlerType">The concrete handler type, passed on as context.</param>
     /// <param name="resources">The resource rules, resolved from the request.</param>

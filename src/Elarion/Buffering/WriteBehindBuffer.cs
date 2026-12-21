@@ -1,4 +1,3 @@
-using Elarion.Abstractions.Pipeline;
 using Elarion.Threading;
 
 namespace Elarion.Buffering;
@@ -27,9 +26,9 @@ namespace Elarion.Buffering;
 /// <see cref="FlushAsync"/> rethrows to its caller instead.
 /// </para>
 /// <para>
-/// <b>The flush runs as the application.</b> The delegate writes every producer's samples, so it runs inside an
-/// <see cref="ApplicationCall"/> whoever created the buffer or added the item that triggered it, and the interval timer
-/// does not capture the creator's execution context (spec 0086, FR-042).
+/// <b>The flush runs as the application.</b> The delegate writes every producer's samples, so a handler it sends
+/// through <c>IHandlerSender</c> runs as the application's whoever created the buffer or added the item that triggered
+/// it (ADR-0246), and the interval timer does not capture the creator's execution context (spec 0086, FR-042).
 /// </para>
 /// <para>
 /// <b>Shutdown flushes.</b> <see cref="DisposeAsync"/> stops the timer, flushes the remaining tail
@@ -206,8 +205,6 @@ public sealed class WriteBehindBuffer<T> : IAsyncDisposable {
                 }
 
                 try {
-                    // The application's own write of every producer's samples (spec 0086, FR-042).
-                    using var call = ApplicationCall.Begin();
                     await _flush(batch, cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception exception) when (!rethrow) {

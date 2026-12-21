@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using AwesomeAssertions;
-using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Scheduling;
 using Elarion.Hosting;
 using Elarion.Pipeline;
@@ -90,11 +89,11 @@ public sealed class NodeTimerTests {
     }
 
     [Fact]
-    public async Task Spec0069_FR026_ARun_HasAScopeOfItsOwn_AndRunsAsAnApplicationCall() {
+    public async Task Spec0069_FR026_ARun_HasAScopeOfItsOwn() {
         var clock = new Clock();
-        var runs = new Channel<(Guid Scope, bool ApplicationCall)>();
+        var runs = new Channel<Guid>();
         var timer = Timer("scoped", "1m", (services, _) => {
-            runs.Write((services.GetRequiredService<ScopeProbe>().Id, ApplicationCall.IsActive));
+            runs.Write(services.GetRequiredService<ScopeProbe>().Id);
             return ValueTask.CompletedTask;
         });
         await using var node = await StartAsync(clock, timer, static services => services.AddScoped<ScopeProbe>());
@@ -104,9 +103,7 @@ public sealed class NodeTimerTests {
         clock.Advance(TimeSpan.FromMinutes(1));
         var second = await runs.ReadAsync();
 
-        first.ApplicationCall.Should().BeTrue();
-        second.Scope.Should().NotBe(first.Scope);
-        ApplicationCall.IsActive.Should().BeFalse();
+        second.Should().NotBe(first);
     }
 
     [Fact]

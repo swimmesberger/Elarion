@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using Elarion.Abstractions.Pipeline;
 using Elarion.Threading;
 
 namespace Elarion.Buffering;
@@ -27,9 +26,9 @@ namespace Elarion.Buffering;
 /// (ignoring windows) before returning and never throws; posts after dispose are dropped.
 /// </para>
 /// <para>
-/// <b>The publish runs as the application.</b> The delegate publishes every producer's values, so it runs inside an
-/// <see cref="ApplicationCall"/> whoever created the conflater or posted the value, and a key's timer does not capture
-/// the poster's execution context (spec 0086, FR-042).
+/// <b>The publish runs as the application.</b> The delegate publishes every producer's values, so a handler it sends
+/// through <c>IHandlerSender</c> runs as the application's whoever created the conflater or posted the value
+/// (ADR-0246), and a key's timer does not capture the poster's execution context (spec 0086, FR-042).
 /// </para>
 /// </remarks>
 /// <typeparam name="TKey">The conflation key (symbol, device id, …).</typeparam>
@@ -159,8 +158,7 @@ public sealed class KeyedConflater<TKey, TValue> : IAsyncDisposable where TKey :
         await Task.Yield();
         try {
             // Deliberately uncancellable: dispose flushes pending values rather than cancelling them; the
-            // delegate bounds its own work. It is the application's own publish of every poster's values (FR-042).
-            using var call = ApplicationCall.Begin();
+            // delegate bounds its own work.
             await _publish(key, value, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exception) {

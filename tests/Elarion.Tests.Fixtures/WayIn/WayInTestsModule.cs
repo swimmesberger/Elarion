@@ -23,6 +23,9 @@ public sealed class WayInStages {
     /// <summary>Every entry, in the order it was recorded.</summary>
     public IReadOnlyList<string> Seen => [.. _seen];
 
+    /// <summary>The metadata the Outer probe was built with, by handler type.</summary>
+    public ConcurrentDictionary<Type, HandlerMetadata> Metadata { get; } = new();
+
     /// <summary>Records <paramref name="entry"/>.</summary>
     public void Add(string entry) {
         _seen.Enqueue(entry);
@@ -39,6 +42,7 @@ public sealed class WayInStages {
 public sealed class OuterProbe<TRequest, TResponse>(
     IHandler<TRequest, TResponse> inner, WayInStages stages, HandlerMetadata handler) : IHandler<TRequest, TResponse> {
     public async ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
+        stages.Metadata[handler.HandlerType] = handler;
         stages.Add("outer " + handler.HandlerType.Name);
         var response = await inner.HandleAsync(request, ct).ConfigureAwait(false);
         stages.Add("outer " + handler.HandlerType.Name + " "

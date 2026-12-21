@@ -175,10 +175,13 @@ public sealed partial class HandlerRegistrationGenerator {
         var resiliencePolicyName = ParseResilient(classDecl, classSymbol, requestType, compilation, diagnostics);
         diagnostics.AddRange(ValidateCacheMetadata(classSymbol, cacheable, cacheInvalidation));
 
-        // A handler is an operation exactly when it carries [Operation] (ADR-0245): only an operation has a permission,
-        // and a handler that is no operation gets the guard that refuses it outside an application call. A statement
-        // about callers on one is ELAUTH019.
-        var isOperation = OperationDefaults.IsOperation(classSymbol);
+        // A handler is an operation exactly when it carries [Operation] (ADR-0245): only an operation has a permission and
+        // a way in (ADR-0246). A statement about callers on one that is not is ELAUTH019, and [Operation] on an event
+        // consumer is ELAUTH022, after which the consumer is registered as no operation.
+        var isOperation = OperationDefaults.IsOperation(classSymbol)
+                          && !CheckOperationOnEventConsumer(
+                              classSymbol, isEventConsumer, classDecl.Identifier.GetLocation(), handlerFqn,
+                              diagnostics.Add);
         CheckCallerStatements(classSymbol, classDecl.Identifier.GetLocation(), handlerFqn, diagnostics.Add);
         CheckAnonymousResourceRule(classSymbol, classDecl.Identifier.GetLocation(), handlerFqn, diagnostics.Add);
         var (hasAuthorization, operationPermission, resourceBindings, memberPermissions) = ParseAuthorization(
@@ -319,8 +322,7 @@ public sealed partial class HandlerRegistrationGenerator {
             errorUnion,
             hasOptionalSources,
             job,
-            isOperation,
-            ResponseSupportsFailure(responseType, compilation));
+            isOperation);
     }
 
     private const string OptionalSourceAttributeMetadataName = "Elarion.Abstractions.Modules.OptionalSourceAttribute";

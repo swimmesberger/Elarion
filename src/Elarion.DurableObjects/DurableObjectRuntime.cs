@@ -99,8 +99,6 @@ internal sealed class DurableObjectRuntime(
     /// </summary>
     public async ValueTask<AppError?> RunAlarmAsync<TKey, TState>(DurableObjectDescriptor<TKey, TState> descriptor,
         DurableAlarmCommand command, CancellationToken ct) where TKey : notnull where TState : class {
-        // An alarm runs on behalf of the application, as every job does (ADR-0141), and without a user (FR-024).
-        using var applicationCall = ApplicationCall.Begin();
         var tenant = TenantLabel.Read(services) ?? "";
         if (!string.Equals(tenant, command.Tenant, StringComparison.Ordinal))
             return AppError.Internal(

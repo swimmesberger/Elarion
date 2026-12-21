@@ -3,7 +3,7 @@ namespace Elarion.Jobs;
 /// <summary>
 /// Whether the current flow runs a schedule's job in a tenant's store (spec 0069, FR-023): the job store sets it around
 /// the run, and the loop across tenants refuses to start inside it. The loop is a singleton that cannot see the scope's
-/// <see cref="Abstractions.Jobs.IJobContext"/>, so the mark travels with the flow, as an application call's does.
+/// <see cref="Abstractions.Jobs.IJobContext"/>, so the mark travels with the flow.
 /// </summary>
 internal static class ScheduleRunInTenant {
     private static readonly AsyncLocal<string?> Current = new();

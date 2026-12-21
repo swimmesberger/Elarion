@@ -494,12 +494,8 @@ public sealed class ActorRegistrationGeneratorTests {
         generated.Should()
             .Contain(
                 "OrderFulfillment_OnShipped_EventRelayRegistration.AddOrderFulfillment_OnShipped_EventRelay(services)");
-        // Spec 0086, FR-019: the delivery to the relay begins the application call before it resolves the relay.
-        var begin = generated.IndexOf(
-            "using var __applicationCall = global::Elarion.Abstractions.Pipeline.ApplicationCall.Begin();", StringComparison.Ordinal);
-        begin.Should().BeGreaterThan(0);
-        begin.Should().BeLessThan(generated.IndexOf(
-            "serviceProvider.GetRequiredKeyedService<", begin, StringComparison.Ordinal));
+        // Spec 0088, FR-018: the delivery to the relay resolves the relay, and records no standing.
+        generated.Should().Contain("serviceProvider.GetRequiredKeyedService<").And.NotContain("ApplicationCall");
     }
 
     [Fact]

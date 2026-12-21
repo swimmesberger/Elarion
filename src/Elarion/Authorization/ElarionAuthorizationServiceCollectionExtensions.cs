@@ -117,7 +117,7 @@ public static class ElarionAuthorizationServiceCollectionExtensions {
     /// <remarks>
     /// A rule runs for every caller who reaches an operation: every operation is authorized by default (ADR-0141).
     /// <c>[AllowAnonymous]</c> operations skip authorization entirely, rules included. A handler the application sends in
-    /// process, inside an application call, runs no rule at all (ADR-0245): the handler an admitted operation sends, an
+    /// process, through its handler registration, runs no rule at all (ADR-0245, ADR-0246): the handler an admitted operation sends, an
     /// event consumer, a job, a schedule, a node timer, a workflow step and a durable object.
     /// </remarks>
     /// <example>

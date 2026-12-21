@@ -13,7 +13,8 @@ namespace Elarion.Abstractions;
 /// service, a seed) takes <see cref="IHandlerSender"/>.
 /// </para>
 /// <para>
-/// Only an operation has a way in: a request whose handler carries no <c>[Operation]</c> has nothing to send to here.
+/// Only an operation has a way in: for a request whose handler carries no <c>[Operation]</c> the send throws an
+/// <see cref="InvalidOperationException"/> that names the request, <c>[Operation]</c> and <see cref="IHandlerSender"/>.
 /// </para>
 /// </remarks>
 /// <example>
@@ -27,6 +28,7 @@ public interface IOperationSender {
     /// Resolves <see cref="IOperation{TRequest, TResponse}"/> (with a <c>Result&lt;TResponse&gt;</c> response) from the
     /// scope and calls it, returning its <see cref="Result{T}"/>.
     /// </summary>
+    /// <exception cref="InvalidOperationException">The request's handler is no operation, so it has no way in.</exception>
     /// <typeparam name="TRequest">The request type.</typeparam>
     /// <typeparam name="TResponse">The success value type.</typeparam>
     ValueTask<Result<TResponse>> SendAsync<TRequest, TResponse>(TRequest request, CancellationToken ct = default)

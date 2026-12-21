@@ -14,9 +14,10 @@ using Xunit;
 namespace Elarion.Tests.Authorization;
 
 /// <summary>
-/// Spec 0086, FR-024: a transport is always a caller's entry. The dispatch by name and the framework's calls by type
-/// check who may call (the operation permission and the permission ceiling) on every call, also when they are started
-/// inside an application call, and the code that made the call is the application again once it returns.
+/// Spec 0086, FR-021 and FR-024, as spec 0088, FR-006 and FR-010, keeps them: a transport is always a caller's entry.
+/// The dispatch by name, the operation gate and the framework's calls by type resolve the way in, which checks who may
+/// call (the operation permission and the permission ceiling) on every call, whatever code started them; the handler's
+/// pipeline, which the application resolves, has no such check.
 /// </summary>
 public sealed class TransportEntryTests {
     private const string Permission = "probe.run";
@@ -27,14 +28,14 @@ public sealed class TransportEntryTests {
 
     public sealed record ProbeStream;
 
-    /// <summary>Answers whether it ran inside an application call: after its caller was admitted, it does.</summary>
+    /// <summary>Answers that it ran.</summary>
     public sealed class ProbeHandler : IHandler<Probe, Result<bool>> {
         public ValueTask<Result<bool>> HandleAsync(Probe request, CancellationToken ct) {
-            return ValueTask.FromResult<Result<bool>>(ApplicationCall.IsActive);
+            return ValueTask.FromResult<Result<bool>>(true);
         }
     }
 
-    /// <summary>Yields, at each of its three steps, whether that step runs inside an application call.</summary>
+    /// <summary>Yields three steps, each after it suspended.</summary>
     public sealed class ProbeStreamHandler : IStreamHandler<ProbeStream, bool> {
         public ValueTask<Result<IAsyncEnumerable<bool>>> HandleAsync(ProbeStream request, CancellationToken ct) {
             return ValueTask.FromResult(Result<IAsyncEnumerable<bool>>.Success(Steps(ct)));
@@ -44,7 +45,7 @@ public sealed class TransportEntryTests {
             for (var step = 0; step < 3; step++) {
                 await Task.Yield();
                 ct.ThrowIfCancellationRequested();
-                yield return ApplicationCall.IsActive;
+                yield return true;
             }
         }
     }
@@ -57,35 +58,18 @@ public sealed class TransportEntryTests {
 
     [Theory]
     [MemberData(nameof(Refused))]
-    public async Task Spec0086_FR024_ADispatchByName_InsideAnApplicationCall_ChecksTheCaller(string caller, string kind) {
+    public async Task Spec0088_FR006_ADispatchByName_ChecksTheCaller(string caller, string kind) {
         await using var provider = Services();
         var dispatcher = Dispatcher();
         await using var scope = provider.CreateDispatchScope(Context(caller));
 
-        using (ApplicationCall.Begin()) {
-            var refused = await dispatcher.DispatchAsync(Permission, new Probe(), scope.ServiceProvider, Ct);
+        var refused = await dispatcher.DispatchAsync(Permission, new Probe(), scope.ServiceProvider, Ct);
 
-            refused.Error!.Kind.ToString().Should().Be(kind);
-            ApplicationCall.IsActive.Should().BeTrue("the dispatching code is the application again");
-        }
+        refused.Error!.Kind.ToString().Should().Be(kind);
     }
 
     [Fact]
-    public async Task Spec0086_FR024_ADispatchByName_InsideAnApplicationCall_AdmitsACallerWhoMay_WhoseHandlerThenRunsAsTheApplication() {
-        await using var provider = Services();
-        var dispatcher = Dispatcher();
-        await using var scope = provider.CreateDispatchScope(Context("with the permission"));
-
-        using (ApplicationCall.Begin()) {
-            var admitted = await dispatcher.DispatchAsync(Permission, new Probe(), scope.ServiceProvider, Ct);
-
-            admitted.Value.Should().Be(true, "an admitted operation sends in process as the application");
-            ApplicationCall.IsActive.Should().BeTrue();
-        }
-    }
-
-    [Fact]
-    public async Task Spec0086_FR021_ADispatchByName_OutsideAnApplicationCall_RefusesACallerWithoutThePermission_AndServesOneWithIt() {
+    public async Task Spec0086_FR021_ADispatchByName_RefusesACallerWithoutThePermission_AndServesOneWithIt() {
         await using var provider = Services();
         var dispatcher = Dispatcher();
         await using var refusedScope = provider.CreateDispatchScope(Context("without the permission"));
@@ -96,38 +80,31 @@ public sealed class TransportEntryTests {
 
         refused.Error!.Kind.Should().Be(ErrorKind.Forbidden);
         admitted.Value.Should().Be(true);
-        ApplicationCall.IsActive.Should().BeFalse();
     }
 
     [Theory]
     [MemberData(nameof(Refused))]
-    public async Task Spec0086_FR024_TheOperationGate_InsideAnApplicationCall_ChecksTheCaller(string caller, string kind) {
+    public async Task Spec0088_FR014_TheOperationGate_ChecksTheCaller(string caller, string kind) {
         await using var provider = Services();
         await using var scope = provider.CreateDispatchScope(Context(caller));
 
-        using (ApplicationCall.Begin()) {
-            var refused = await OperationGates.EvaluateAsync<Probe>(scope.ServiceProvider, Ct);
+        var refused = await OperationGates.EvaluateAsync<Probe>(scope.ServiceProvider, Ct);
 
-            refused!.Kind.ToString().Should().Be(kind);
-            ApplicationCall.IsActive.Should().BeTrue();
-        }
+        refused!.Kind.ToString().Should().Be(kind);
     }
 
     [Theory]
     [MemberData(nameof(Refused))]
-    public async Task Spec0086_FR024_TheOperationInvoker_InsideAnApplicationCall_ChecksTheCaller(string caller, string kind) {
+    public async Task Spec0088_FR010_TheOperationInvoker_ChecksTheCaller(string caller, string kind) {
         await using var provider = Services();
 
-        using (ApplicationCall.Begin()) {
-            var refused = await OperationInvoker.InvokeAsync<Probe, bool>(provider, new Probe(), Context(caller), Ct);
+        var refused = await OperationInvoker.InvokeAsync<Probe, bool>(provider, new Probe(), Context(caller), Ct);
 
-            refused.Error!.Kind.ToString().Should().Be(kind);
-            ApplicationCall.IsActive.Should().BeTrue();
-        }
+        refused.Error!.Kind.ToString().Should().Be(kind);
     }
 
     [Fact]
-    public async Task Spec0086_FR021_TheOperationInvoker_OutsideAnApplicationCall_RefusesACallerWithoutThePermission_AndServesOneWithIt() {
+    public async Task Spec0086_FR021_TheOperationInvoker_RefusesACallerWithoutThePermission_AndServesOneWithIt() {
         await using var provider = Services();
 
         var refused = await OperationInvoker.InvokeAsync<Probe, bool>(
@@ -137,101 +114,87 @@ public sealed class TransportEntryTests {
 
         refused.Error!.Kind.Should().Be(ErrorKind.Forbidden);
         admitted.Value.Should().Be(true);
-        ApplicationCall.IsActive.Should().BeFalse();
     }
 
     [Theory]
     [MemberData(nameof(Refused))]
-    public async Task Spec0086_FR024_TheStreamInvoker_InsideAnApplicationCall_ChecksTheCaller(string caller, string kind) {
+    public async Task Spec0088_FR010_TheStreamInvoker_ChecksTheCaller(string caller, string kind) {
         await using var provider = Services();
 
-        using (ApplicationCall.Begin()) {
-            var refused = await StreamOperationInvoker.InvokeAsync<ProbeStream, bool>(
-                provider, new ProbeStream(), Context(caller), Ct);
+        var refused = await StreamOperationInvoker.InvokeAsync<ProbeStream, bool>(
+            provider, new ProbeStream(), Context(caller), Ct);
 
-            refused.Error!.Kind.ToString().Should().Be(kind);
-            ApplicationCall.IsActive.Should().BeTrue();
-        }
+        refused.Error!.Kind.ToString().Should().Be(kind);
     }
 
     [Fact]
-    public async Task Spec0086_FR024_AStreamEnumeratedInsideAnApplicationCall_ServesItsCallerAtEveryStep() {
+    public async Task Spec0088_FR010_AStreamOfAnAdmittedCaller_ServesEveryStep() {
         await using var provider = Services();
 
-        using (ApplicationCall.Begin()) {
-            var started = await StreamOperationInvoker.InvokeAsync<ProbeStream, bool>(
-                provider, new ProbeStream(), Context("with the permission"), Ct);
-            await using var invocation = started.Value!;
+        var started = await StreamOperationInvoker.InvokeAsync<ProbeStream, bool>(
+            provider, new ProbeStream(), Context("with the permission"), Ct);
+        await using var invocation = started.Value!;
 
-            var steps = new List<bool>();
-            await foreach (var insideApplicationCall in invocation.WithCancellation(Ct)) {
-                steps.Add(insideApplicationCall);
-                ApplicationCall.IsActive.Should().BeTrue("the enumerating code is the application between steps");
-            }
+        var steps = new List<bool>();
+        await foreach (var step in invocation.WithCancellation(Ct))
+            steps.Add(step);
 
-            // The stream invoker leaves the enumerating code's application call for every step, so the caller is checked;
-            // the admitted stream operation then runs each step as an application call of its own (FR-018).
-            steps.Should().Equal(true, true, true);
-            ApplicationCall.IsActive.Should().BeTrue();
-        }
+        steps.Should().Equal(true, true, true);
     }
 
     [Theory]
     [MemberData(nameof(Refused))]
-    public async Task Spec0086_FR024_TheConnectionInvoker_WithItsReusedScope_InsideAnApplicationCall_ChecksTheCaller(
-        string caller, string kind) {
+    public async Task Spec0088_FR010_TheConnectionInvoker_WithItsReusedScope_ChecksTheCaller(string caller, string kind) {
         await using var provider = Services();
         await using var invoker = new ConnectionOperationInvoker(provider, new Sink(Principal(caller)),
             new ConnectionOperationInvokerOptions { ScopeMode = ConnectionDispatchScopeMode.PerConnection });
 
-        using (ApplicationCall.Begin()) {
-            var refused = await invoker.InvokeAsync<Probe, bool>(new Probe(), Ct);
+        var refused = await invoker.InvokeAsync<Probe, bool>(new Probe(), Ct);
 
-            refused.Error!.Kind.ToString().Should().Be(kind);
-            ApplicationCall.IsActive.Should().BeTrue();
-        }
+        refused.Error!.Kind.ToString().Should().Be(kind);
+    }
+
+    [Fact]
+    public async Task Spec0088_FR007_TheHandler_ResolvedByTheApplication_IsNotAskedWhoMayCall() {
+        await using var provider = Services();
+        await using var scope = provider.CreateDispatchScope(Context("anonymous"));
+
+        var ran = await scope.ServiceProvider.GetRequiredService<IHandler<Probe, Result<bool>>>()
+            .HandleAsync(new Probe(), Ct);
+
+        ran.Value.Should().BeTrue("the application resolves the handler, and the application is no caller");
     }
 
     private static OperationDispatcher Dispatcher() {
         return new OperationDispatcher().Map<Probe, bool>(Permission).Freeze();
     }
 
-    // The pipeline the generator emits for an operation that relies on its operation permission: the authorization
-    // decorator with that permission, and the gate keyed by the request type; and its way in, the pipeline built a second
-    // time with the authorization stage that checks who may call (spec 0088), which every transport resolves.
+    // The pipeline the generator emits for an operation that relies on its operation permission: the handler without an
+    // authorization stage, since it has no resource rule, and the gate keyed by the request type; and its way in, the
+    // pipeline built a second time with the authorization stage that checks who may call (spec 0088), which every
+    // transport resolves.
     private static ServiceProvider Services() {
         var services = new ServiceCollection()
             .AddLogging()
             .AddElarionClaimsCurrentUser()
             .AddElarionAuthorization();
-        services.AddScoped<IHandler<Probe, Result<bool>>>(static sp => new AuthorizationDecorator<Probe, Result<bool>>(
-            new ProbeHandler(),
-            new HandlerMetadata(typeof(ProbeHandler), typeof(Probe), typeof(Result<bool>)),
-            sp.GetRequiredService<IAuthorizer>(),
-            Permission));
+        services.AddScoped<IHandler<Probe, Result<bool>>>(static _ => new ProbeHandler());
         services.AddScoped<IOperation<Probe, Result<bool>>>(static sp => new Operation<Probe, Result<bool>>(
             new AuthorizationDecorator<Probe, Result<bool>>(
                 new ProbeHandler(),
                 new HandlerMetadata(typeof(ProbeHandler), typeof(Probe), typeof(Result<bool>)),
                 sp.GetRequiredService<IAuthorizer>(),
-                Permission,
-                checksCaller: true)));
+                Permission)));
         services.AddKeyedSingleton<IOperationGate>(typeof(Probe),
             new AuthorizationGate(new HandlerMetadata(typeof(ProbeHandler), typeof(Probe), typeof(Result<bool>)),
                 Permission));
-        services.AddScoped<IStreamHandler<ProbeStream, bool>>(static sp =>
-            new StreamAuthorizationDecorator<ProbeStream, bool>(
-                new ProbeStreamHandler(),
-                new StreamHandlerMetadata(typeof(ProbeStreamHandler), typeof(ProbeStream), typeof(bool)),
-                sp.GetRequiredService<IAuthorizer>(),
-                Permission));
+        services.AddScoped<IStreamHandler<ProbeStream, bool>>(static _ => new ProbeStreamHandler());
         services.AddScoped<IStreamOperation<ProbeStream, bool>>(static sp =>
             new StreamOperation<ProbeStream, bool>(new StreamAuthorizationDecorator<ProbeStream, bool>(
                 new ProbeStreamHandler(),
                 new StreamHandlerMetadata(typeof(ProbeStreamHandler), typeof(ProbeStream), typeof(bool)),
                 sp.GetRequiredService<IAuthorizer>(),
-                Permission,
-                checksCaller: true)));
+                Permission)));
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     }
 

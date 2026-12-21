@@ -11,8 +11,7 @@ namespace Elarion.Tests.Actors;
 /// <summary>
 /// Spec 0086, FR-042: an activation's loop is the actor's own and serves every later caller, so it starts on an empty
 /// execution context, never on the one of the code that happened to reach the actor first. What a turn needs of its
-/// caller travels with the call. That its turns still run inside an application call, whatever flow reached the actor,
-/// is <see cref="ActorApplicationCallTests"/>.
+/// caller travels with the call.
 /// </summary>
 public sealed class ActorActivationFlowTests {
     private static readonly AsyncLocal<string?> CallerValue = new();

@@ -20,36 +20,30 @@ namespace Elarion.Benchmarks.Handlers;
 /// builds them (concrete handler + a scoped decorator factory, or a cached chain), so they measure the real runtime
 /// decorator types without the module-bootstrapper machinery — the ActorCallBenchmarks philosophy.
 ///
-/// The generator emits one stage in the authorization slot of every handler (ADR-0245, <c>AppendAuthorizationDecorator</c>):
-/// <see cref="ApplicationCallDecorator{TRequest,TResponse}"/> for an operation that admits its caller without a check of
-/// its own, <see cref="AuthorizationDecorator{TRequest,TResponse}"/> for every other operation, and
-/// <see cref="ApplicationCallGuardDecorator{TRequest,TResponse}"/> for a handler that is no operation. The chain of
-/// <c>Decorated</c>, <c>ScopeAndBareHandler</c>, <c>ResolveScopedAndCall</c>, <c>ResolveScopedWithHostWideDecorator</c>
-/// and <c>ViaHandlerSender</c> has none of them: the host contributor's three slots, then the always-on
-/// <see cref="ObservabilityDecorator{TRequest,TResponse}"/> (merged tracing + context enrichment, ADR-0059), outermost.
-/// It is the generated chain minus that stage, kept as it was so earlier results stay comparable, and it is the base the
-/// arms with the stage compare against.
+/// The generator puts the check of who may call in the way in of an operation (ADR-0246,
+/// <c>AppendAuthorizationDecorator</c>): <see cref="AuthorizationDecorator{TRequest,TResponse}"/> in the chain behind the
+/// <see cref="Operation{TRequest,TResponse}"/> adapter, for every operation that does not admit its caller without a
+/// check (<c>[AllowAnonymous]</c>). The handler's pipeline, which the application resolves, has the stage only for a
+/// resource rule. The chain of <c>Decorated</c>, <c>ScopeAndBareHandler</c>, <c>ResolveScopedAndCall</c>,
+/// <c>ResolveScopedWithHostWideDecorator</c> and <c>ViaHandlerSender</c> has no stage in the authorization slot: the host
+/// contributor's three slots, then the always-on <see cref="ObservabilityDecorator{TRequest,TResponse}"/> (merged
+/// tracing + context enrichment, ADR-0059), outermost. It is the generated handler pipeline of a handler without a
+/// resource rule, an operation's included, and the base the arms of the way in compare against.
 ///
 /// The matrix (each arm runs with and without an OTel listener on the <c>Elarion.Handlers</c> source,
 /// via <see cref="TracingListener"/> — the whole point of tracing being "free when nothing listens"):
 /// <list type="bullet">
 /// <item><c>DirectCall</c> — the bare handler's <c>HandleAsync</c> (no DI, no decorators): the floor.</item>
 /// <item><c>Decorated</c> — a cached chain without the authorization-slot stage: the per-call cost of the always-on
-/// observability decorator, and the base of the three arms below.</item>
-/// <item><c>AnonymousOperation</c> — the cached chain the generator builds for an operation that admits its caller
-/// without a check (<c>[AllowAnonymous]</c>): <c>Decorated</c> plus <see cref="ApplicationCallDecorator{TRequest,TResponse}"/>,
-/// which begins an application call around the handler (an <c>AsyncLocal</c> write and its restore).</item>
+/// observability decorator, what a handler sent by the application costs (a handler that is no operation, or an
+/// operation's handler pipeline without a resource rule), and the base of the arms below.</item>
+/// <item><c>AnonymousOperation</c> — the cached way in the generator builds for an operation that admits its caller
+/// without a check (<c>[AllowAnonymous]</c>): <c>Decorated</c> behind the <see cref="Operation{TRequest,TResponse}"/>
+/// adapter, what a transport calls.</item>
 /// <item><c>AuthorizedOperation</c> — the cached chain of an operation with authorization whose caller is admitted:
 /// <c>Decorated</c> plus <see cref="AuthorizationDecorator{TRequest,TResponse}"/> over the real
 /// <see cref="ClaimsAuthorizer"/>, deciding the implicit requirement (ADR-0141: authenticated, holding the permission
-/// named like the operation, granted to every authenticated caller), then beginning the application call.</item>
-/// <item><c>SentHandlerThatIsNoOperation</c> — the cached chain of a handler that is no operation, called inside an
-/// application call as when an operation sends it: <c>Decorated</c> plus
-/// <see cref="ApplicationCallGuardDecorator{TRequest,TResponse}"/>, which reads the mark. The application call is begun
-/// once in its global setup, so the arm measures the send, not the begin.</item>
-/// <item><c>DecoratedWithAsyncPassThrough</c> — <c>Decorated</c> plus an <c>async</c> pass-through decorator shaped like
-/// <see cref="ApplicationCallDecorator{TRequest,TResponse}"/> without the mark: <c>AnonymousOperation</c> minus this arm
-/// is the cost of beginning and ending the application call alone.</item>
+/// named like the operation, granted to every authenticated caller).</item>
 /// <item><c>ScopeAndBareHandler</c> — a fresh scope + resolve the bare concrete handler + call: the DI
 /// scope + scoped-instance cost a minimal API pays for <em>any</em> handler, decorators or not.</item>
 /// <item><c>ResolveScopedAndCall</c> — a fresh DI scope, resolve <c>IHandler&lt;,&gt;</c> (builds a fresh chain), call: the
@@ -60,9 +54,8 @@ namespace Elarion.Benchmarks.Handlers;
 /// host-wide decorator in the <c>Outer</c> slot: the per-request cost of a host-wide decorator.</item>
 /// <item><c>ViaHandlerSender</c> — the same through the typed <see cref="IHandlerSender"/> mediator.</item>
 /// <item><c>AuthorizedOperationThroughTheWayIn</c> — <c>AuthorizedOperation</c> as a transport reaches it (ADR-0246): the
-/// same cached chain, its authorization stage told to check who may call on every call, behind the
-/// <see cref="Operation{TRequest,TResponse}"/> adapter that is the way in. The difference to <c>AuthorizedOperation</c> is
-/// the adapter's call.</item>
+/// same cached chain behind the <see cref="Operation{TRequest,TResponse}"/> adapter that is the way in. The difference to
+/// <c>AuthorizedOperation</c> is the adapter's call.</item>
 /// <item><c>ResolveWayInScopedAndCall</c> / <c>ViaOperationSender</c> — <c>ResolveScopedAndCall</c> and
 /// <c>ViaHandlerSender</c> through the way in: <see cref="IOperation{TRequest,TResponse}"/> resolved from a fresh scope
 /// (the chain built again behind the adapter, one object more per resolution), directly and through
@@ -83,8 +76,8 @@ namespace Elarion.Benchmarks.Handlers;
 ///
 /// Read the ABSOLUTE numbers, not the ratios: the baseline is a near-no-op awaited call (~4 ns), so
 /// the ratio column is large by construction. <c>Decorated</c> with no listener allocates <b>zero bytes</b> and adds
-/// only tens of nanoseconds; whether a generated chain does too is what the three arms with the authorization-slot stage
-/// show. Tracing is free until observed: attaching a listener makes the decorated chain allocate an <c>Activity</c> per
+/// only tens of nanoseconds; whether the way in does too is what <c>AnonymousOperation</c> and the two arms with the
+/// authorization stage show. Tracing is free until observed: attaching a listener makes the decorated chain allocate an <c>Activity</c> per
 /// call.
 /// </summary>
 [MemoryDiagnoser]
@@ -99,12 +92,9 @@ public class HandlerPipelineBenchmarks {
     private IHandler<EchoRequest, Result<int>> _decoratedWithAfterCommit = null!;
     private SuspendingEchoHandler _suspendingDirect = null!;
     private IHandler<EchoRequest, Result<int>> _suspendingDecorated = null!;
-    private IHandler<EchoRequest, Result<int>> _anonymousOperation = null!;
+    private IOperation<EchoRequest, Result<int>> _anonymousOperation = null!;
     private IHandler<EchoRequest, Result<int>> _authorizedOperation = null!;
     private IOperation<EchoRequest, Result<int>> _authorizedOperationWayIn = null!;
-    private IHandler<EchoRequest, Result<int>> _handlerThatIsNoOperation = null!;
-    private IHandler<EchoRequest, Result<int>> _decoratedWithAsyncPassThrough = null!;
-    private ApplicationCall.Scope _applicationCall;
     private ActivityListener? _listener;
     private readonly EchoRequest _request = new(7);
 
@@ -148,12 +138,12 @@ public class HandlerPipelineBenchmarks {
             [],
             _provider.GetService<ILoggerFactory>());
 
-        // The three stages the generator puts in the authorization slot (AppendAuthorizationDecorator), each in the
-        // chain of Decorated: inside the Outer slot and observability, outside the Admitted and Inner slots, which add
-        // nothing without a host contributor.
+        // The way in as the generator builds it (AppendAuthorizationDecorator): the authorization stage in the chain of
+        // Decorated, inside the Outer slot and observability, outside the Admitted and Inner slots, which add nothing
+        // without a host contributor; none for an anonymous operation.
         var loggerFactory = _provider.GetService<ILoggerFactory>();
-        _anonymousOperation = Observed(
-            new ApplicationCallDecorator<EchoRequest, Result<int>>(new EchoHandler()), "bench.echo.anonymous");
+        _anonymousOperation = new Operation<EchoRequest, Result<int>>(
+            Observed(new EchoHandler(), "bench.echo.anonymous"));
 
         // The implicit requirement of an operation (ADR-0141), decided by the default authorizer for an authenticated
         // caller to whom the host grants the permission named like the operation.
@@ -170,16 +160,8 @@ public class HandlerPipelineBenchmarks {
             operationPermission);
         _authorizedOperationWayIn = new Operation<EchoRequest, Result<int>>(Observed(
             new AuthorizationDecorator<EchoRequest, Result<int>>(
-                new EchoHandler(), EchoMetadata, authorizer, operationPermission, checksCaller: true),
+                new EchoHandler(), EchoMetadata, authorizer, operationPermission),
             operationPermission));
-
-        _handlerThatIsNoOperation = Observed(
-            new ApplicationCallGuardDecorator<EchoRequest, Result<int>>(
-                new EchoHandler(), EchoMetadata, new AuthorizationOptions(), loggerFactory),
-            "bench.echo.no-operation");
-
-        _decoratedWithAsyncPassThrough = Observed(
-            new AsyncPassThroughDecorator<EchoRequest, Result<int>>(new EchoHandler()), "bench.echo.async-pass-through");
 
         IHandler<EchoRequest, Result<int>> Observed(IHandler<EchoRequest, Result<int>> inner, string name) {
             return new ObservabilityDecorator<EchoRequest, Result<int>>(
@@ -187,19 +169,11 @@ public class HandlerPipelineBenchmarks {
         }
     }
 
-    // A handler that is no operation is sent from inside an application call: the call is begun once here, on the thread
-    // that runs the workload, so the arm measures the send without the begin. The arm refuses to report a refused call.
-    [GlobalSetup(Target = nameof(SentHandlerThatIsNoOperation))]
-    public void SetupInsideApplicationCall() {
-        Setup();
-        _applicationCall = ApplicationCall.Begin();
-    }
-
     private static readonly HandlerMetadata EchoMetadata =
         new(typeof(EchoHandler), typeof(EchoRequest), typeof(Result<int>));
 
-    // The shape the handler registration generator emits for a handler outside the host's assembly, without the stage it
-    // puts in the authorization slot (see the summary): the concrete handler scoped, and IHandler<TReq, TResp> a scoped
+    // The shape the handler registration generator emits for a handler outside the host's assembly, without a stage in
+    // the authorization slot (see the summary): the concrete handler scoped, and IHandler<TReq, TResp> a scoped
     // factory that builds the decorator chain per resolution — the host contributor's slots, then one always-on
     // observability decorator (merged tracing + context enrichment), outermost.
     private static ServiceProvider BuildProvider(IHandlerPipelineContributor? contributor) {
@@ -237,7 +211,6 @@ public class HandlerPipelineBenchmarks {
 
     [GlobalCleanup]
     public void Cleanup() {
-        _applicationCall.Dispose();
         _scope.Dispose();
         _provider.Dispose();
         _hostProvider.Dispose();
@@ -277,20 +250,6 @@ public class HandlerPipelineBenchmarks {
     public async ValueTask<int> AuthorizedOperationThroughTheWayIn() {
         var result = await _authorizedOperationWayIn.HandleAsync(_request, Ct);
         return result.IsSuccess ? result.Value : throw new InvalidOperationException("The caller was refused.");
-    }
-
-    [Benchmark]
-    public async ValueTask<int> SentHandlerThatIsNoOperation() {
-        var result = await _handlerThatIsNoOperation.HandleAsync(_request, Ct);
-        return result.IsSuccess
-            ? result.Value
-            : throw new InvalidOperationException("The guard refused the call: the workload ran outside the application call.");
-    }
-
-    [Benchmark]
-    public async ValueTask<int> DecoratedWithAsyncPassThrough() {
-        var result = await _decoratedWithAsyncPassThrough.HandleAsync(_request, Ct);
-        return result.Value;
     }
 
     [Benchmark]
@@ -407,14 +366,6 @@ public class HandlerPipelineBenchmarks {
     public sealed class PassThroughDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
         : IHandler<TRequest, TResponse> {
         public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) => inner.HandleAsync(request, ct);
-    }
-
-    // ApplicationCallDecorator without the application call: the same async method around the inner handler.
-    public sealed class AsyncPassThroughDecorator<TRequest, TResponse>(IHandler<TRequest, TResponse> inner)
-        : IHandler<TRequest, TResponse> {
-        public async ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
-            return await inner.HandleAsync(request, ct).ConfigureAwait(false);
-        }
     }
 
     // An authenticated caller without roles or claims; the host's grant gives it the operation's permission.

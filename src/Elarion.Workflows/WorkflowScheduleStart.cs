@@ -26,8 +26,6 @@ internal static class WorkflowScheduleStart {
     /// <summary>Starts the run of <paramref name="workflow"/> for the schedule's job of the scope.</summary>
     public static async ValueTask<AppError?> RunAsync(IServiceProvider services, WorkflowDescriptor workflow, string key,
         object input, CancellationToken ct) {
-        // A schedule's job runs on behalf of the application, as every job does (ADR-0141).
-        using var call = ApplicationCall.Begin();
         var job = services.GetRequiredService<JobRun>();
         var workflows = services.GetRequiredService<SqlWorkflows>();
         await using var scope = await services.GetRequiredService<IUnitOfWork>().BeginAsync(default, ct).ConfigureAwait(false);

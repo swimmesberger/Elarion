@@ -10,12 +10,13 @@ using Xunit;
 namespace Elarion.Tests.Authorization;
 
 /// <summary>
-/// Spec 0086, FR-017 and FR-018: an operation that admitted its caller runs as an application call, so a handler that is
-/// no operation, which it sends in process, runs. That holds for an <c>[AllowAnonymous]</c> operation, for an operation
-/// whose host's authorizer checks nothing of the caller, and for every step of a stream operation. The pipelines are the
-/// ones the generator emits: the guard on the handler, and the operation's authorization slot.
+/// Spec 0086, FR-017 and FR-018, as spec 0088, FR-015, keeps them: a handler that is no operation runs wherever the
+/// application sends it, so an operation that admitted its caller sends it and it runs. That holds for an
+/// <c>[AllowAnonymous]</c> operation, for an operation whose host's authorizer checks nothing of the caller, and for every
+/// step of a stream operation. The pipelines are the ones the generator emits: the handler without an authorization
+/// stage, and the operation's way in.
 /// </summary>
-public sealed class OperationApplicationCallTests {
+public sealed class HandlerSentByAnOperationTests {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public sealed record WritePage;
@@ -56,31 +57,33 @@ public sealed class OperationApplicationCallTests {
     }
 
     [Fact]
-    public async Task Spec0086_FR014_TheHandler_ReachedByItsTypeOutsideAnyOperation_IsRefused() {
+    public async Task Spec0088_FR015_TheHandler_ResolvedByItsTypeOutsideAnyOperation_Runs() {
         await using var provider = Services();
         await using var scope = provider.CreateAsyncScope();
 
-        var refused = await scope.ServiceProvider.GetRequiredService<IHandler<WritePage, Result<string>>>()
+        var ran = await scope.ServiceProvider.GetRequiredService<IHandler<WritePage, Result<string>>>()
             .HandleAsync(new WritePage(), Ct);
 
-        refused.Error!.Kind.Should().Be(ErrorKind.Forbidden);
+        ran.Value.Should().Be("written", "resolving the handler is the application's call");
+        scope.ServiceProvider.GetService<IOperation<WritePage, Result<string>>>().Should()
+            .BeNull("a handler that is no operation has no way in");
     }
 
     [Fact]
-    public async Task Spec0086_FR018_AnAnonymousOperation_RunsAsAnApplicationCall_AndTheHandlerItSendsRuns() {
+    public async Task Spec0086_FR018_AnAnonymousOperation_ReachedThroughItsWayIn_SendsTheHandler_WhichRuns() {
         await using var provider = Services();
         await using var scope = provider.CreateAsyncScope();
-        var operation = new ApplicationCallDecorator<Publish, Result<string>>(
+        // The way in of an [AllowAnonymous] operation has no authorization stage.
+        var operation = new Operation<Publish, Result<string>>(
             new PublishHandler(scope.ServiceProvider.GetRequiredService<IHandler<WritePage, Result<string>>>()));
 
         var answer = await operation.HandleAsync(new Publish(), Ct);
 
         answer.Value.Should().Be("written");
-        ApplicationCall.IsActive.Should().BeFalse("the application call ends with the operation");
     }
 
     [Fact]
-    public async Task Spec0086_FR018_AnOperation_WhoseAuthorizerChecksNothing_RunsAsAnApplicationCall() {
+    public async Task Spec0086_FR018_AnOperation_WhoseAuthorizerChecksNothing_SendsTheHandler_WhichRuns() {
         await using var provider = Services();
         await using var scope = provider.CreateAsyncScope();
         var operation = new AuthorizationDecorator<Publish, Result<string>>(
@@ -92,11 +95,10 @@ public sealed class OperationApplicationCallTests {
         var answer = await operation.HandleAsync(new Publish(), Ct);
 
         answer.Value.Should().Be("written");
-        ApplicationCall.IsActive.Should().BeFalse();
     }
 
     [Fact]
-    public async Task Spec0086_FR018_AStreamOperation_RunsEveryStepAsAnApplicationCall_AndSendsTheHandlerForItsLastItem() {
+    public async Task Spec0086_FR018_AStreamOperation_SendsTheHandlerForItsLastItem_WhichRuns() {
         await using var provider = Services();
         await using var scope = provider.CreateAsyncScope();
         var operation = new StreamAuthorizationDecorator<Tail, string>(
@@ -107,19 +109,17 @@ public sealed class OperationApplicationCallTests {
 
         var started = await operation.HandleAsync(new Tail(), Ct);
         var items = new List<string>();
-        await foreach (var item in started.Value!.WithCancellation(Ct)) {
+        await foreach (var item in started.Value!.WithCancellation(Ct))
             items.Add(item);
-            ApplicationCall.IsActive.Should().BeFalse("the enumerating code is not inside the operation between steps");
-        }
 
         items.Should().Equal("first", "second", "written");
     }
 
     [Fact]
-    public async Task Spec0086_FR018_AnAnonymousStreamOperation_RunsEveryStepAsAnApplicationCall() {
+    public async Task Spec0088_AnAnonymousStreamOperation_ReachedThroughItsWayIn_SendsTheHandlerAtAStep() {
         await using var provider = Services();
         await using var scope = provider.CreateAsyncScope();
-        var operation = new StreamApplicationCallDecorator<Tail, string>(
+        var operation = new StreamOperation<Tail, string>(
             new TailHandler(scope.ServiceProvider.GetRequiredService<IHandler<WritePage, Result<string>>>()));
 
         var started = await operation.HandleAsync(new Tail(), Ct);
@@ -130,19 +130,14 @@ public sealed class OperationApplicationCallTests {
         items.Should().Equal("first", "second", "written");
     }
 
-    // The handler's generated pipeline: its guard, which needs neither an authorizer nor a user.
+    // The handler's generated pipeline: no authorization stage, since it has no resource rule, and no way in.
     private static ServiceProvider Services() {
         var services = new ServiceCollection();
-        services.AddScoped<IHandler<WritePage, Result<string>>>(static _ =>
-            new ApplicationCallGuardDecorator<WritePage, Result<string>>(
-                new WritePageHandler(),
-                new HandlerMetadata(typeof(WritePageHandler), typeof(WritePage), typeof(Result<string>)),
-                null,
-                null));
+        services.AddScoped<IHandler<WritePage, Result<string>>>(static _ => new WritePageHandler());
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     }
 
-    /// <summary>A host's authorizer that admits every caller and reads nothing of the application call.</summary>
+    /// <summary>A host's authorizer that admits every caller.</summary>
     private sealed class AdmitsEveryone : IAuthorizer {
         public ValueTask<AppError?> AuthorizeAsync(
             AuthorizationRequirements requirements, object? resource, CancellationToken ct) {

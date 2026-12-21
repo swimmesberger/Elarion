@@ -19,7 +19,12 @@ minor releases may include breaking changes.
   no way in. `IOperationSender` has the signatures of `IHandlerSender` and sends through the way in, in the scope it is
   resolved from, so the scope's user is checked as the caller: the sender for a route or a middleware written by hand.
   `AddElarion` registers it; `AddElarionOperationSender()` registers it in a host composed by hand.
-  `AuthorizationDecorator` and `StreamAuthorizationDecorator` take `checksCaller`, which the way in sets.
+  `AuthorizationDecorator` and `StreamAuthorizationDecorator` take `checksCaller`, `true` unless the generator builds
+  the handler's pipeline of a handler with a resource rule, so a decorator built by hand checks who may call.
+- **`ELAUTH022`, an event consumer that carries `[Operation]`** (`Elarion.Generators`, spec 0088 FR-035): an error at
+  the attribute. No transport reaches an event consumer, since many consumers share one event type, so it has no way
+  in. What to write instead: remove `[Operation]`; to let callers run the same work, write an operation with a request
+  of its own and send it from the consumer through `IHandlerSender`.
 - **`ELMOD035`, a relation name completed at run time** (`Elarion.Generators`, spec 0089 FR-017 to FR-019,
   ADR-0248): a warning where a module's SQL text, in code or in a migration script, holds only a part of a relation's
   name: beside an interpolated or a concatenated value (`$"… FROM billing.{table}"`, `"… FROM " + table`), a format
@@ -1349,13 +1354,6 @@ minor releases may include breaking changes.
   [Granting permissions](https://elarion.wimmesberger.dev/docs/concepts/authorization#granting-permissions).
 - **`[RequireAuthenticated]`** (`Elarion.Abstractions`): any signed-in caller, in place of the operation's own
   permission.
-- **`ApplicationCall`** (`Elarion.Abstractions`, namespace `Elarion.Abstractions.Pipeline`): marks code that runs on
-  behalf of the application. An operation that admitted its caller, the delivery of an event, a job, a schedule, a
-  node timer, a workflow, a durable object, an actor and an actor event relay run as one, and a handler sent in process
-  from it is not asked who may call, only its resource rules (`[RequireResource]`). `ApplicationCall.Begin()` starts
-  one at an application's own entry point that serves no caller; `ApplicationCall.Leave()` leaves one around a call a
-  custom transport makes for a caller. See
-  [On whose behalf the application acts](https://elarion.wimmesberger.dev/docs/concepts/authorization#on-whose-behalf-the-application-acts).
 - **`Queries` and `Commands` permission groups**: `ElarionPermissions.Queries`/`.Commands`, the same two on each
   resource's accessor class (`ElarionPermissions.Invoices.Commands`), on `IPermissionCatalog` and on
   `PermissionCatalogModule`. The manifest carries each permission's kind to the catalogs of other assemblies.
@@ -2331,6 +2329,24 @@ minor releases may include breaking changes.
   [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
 
 ### Removed
+- **BREAKING: the application call and its stages** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, spec
+  0088 FR-007, FR-008, FR-012, FR-013, FR-015 to FR-019, ADR-0246). Who calls is decided by what code resolves: a
+  caller is checked only through the way in (`IOperation<,>`, `IStreamOperation<,>`, `IOperationSender`, a transport),
+  and code that resolves the handler (`IHandler<,>`, `IStreamHandler<,>`, `IHandlerSender`) is the application, whose
+  handler pipeline evaluates only resource rules (`[RequireResource]`). Removed: `ApplicationCall` with `Begin()` and
+  `IsActive` (`Elarion.Abstractions.Pipeline`), `ApplicationCallDecorator`, `StreamApplicationCallDecorator`,
+  `ApplicationCallGuardDecorator`, `ApplicationCallThrowingGuardDecorator` and `StreamApplicationCallGuardDecorator`
+  (`Elarion.Pipeline`); the generator emits none of them, and the delivery of an event, an actor's turn and relay, a
+  job's run and the framework's own runs (timers, buffers, observers, contributors, seeds, migrations, a streamed file's
+  writer) mark nothing. What to write instead: delete every `using var call = ApplicationCall.Begin();`; nothing
+  replaces it. Host code that serves no caller sends through `IHandlerSender`; host code that serves a caller sends
+  through `IOperationSender`. What changes without failing the build: a handler without `[Operation]` runs wherever the
+  application sends it, so a send through `IHandlerSender` outside an operation is the application's and is not refused;
+  `IOperationSender.SendAsync` throws an `InvalidOperationException` for a handler without `[Operation]`, naming the
+  request type, `[Operation]` and `IHandlerSender`; a host whose route by name (`OperationDispatcher.Map`) leads to a
+  handler without `[Operation]` refuses to start, naming the route; `ConcurrentCalls.SendAsync` (`Elarion.Testing`)
+  sends through the way in and throws for a handler without `[Operation]` (race the application's own sends with
+  `ConcurrentCalls.RunAsync` and `IHandlerSender`); `HandlerMetadata.Pipeline` lists the stages of the way in.
 - **BREAKING: `[ScheduledJob]` and the in-memory scheduler** (`Elarion.Abstractions`, `Elarion`,
   `Elarion.Scheduling.PostgreSql`, spec 0069 FR-032 to FR-036, ADR-0221). Recurring work is now one of two things, and
   [Work that runs later](docs/concepts/background-work.mdx) says which: work the application does once, whatever the

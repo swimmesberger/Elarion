@@ -22,39 +22,33 @@ internal sealed class ReadSecretHandler(ICurrentUser user) : IHandler<ReadSecret
 }
 
 /// <summary>
-/// Spec 0086, FR-025: an agent's tool call is checked against the permissions of the turn's user while the operation
-/// that runs the agent is being served, also when the turn runs inside an application call (as it will once a stream
-/// operation opens one for the caller it admitted).
+/// Spec 0086, FR-025: an agent's tool call is checked against the permissions of the turn's user, whatever code runs the
+/// turn: the tool call is a caller's call, and it goes through the operation's way in.
 /// </summary>
 public sealed class AgentToolCallerTests {
     private const string Permission = "notes.secret";
 
     [Fact]
-    public async Task Spec0086_FR025_InsideAnApplicationCall_AToolCallForAUserWithoutThePermission_IsRefused() {
+    public async Task Spec0086_FR025_AToolCallForAUserWithoutThePermission_IsRefused() {
         await using var host = Host();
         var rita = User("rita");
 
-        using (ApplicationCall.Begin()) {
-            var session = await host.OpenAsync(rita);
-            var run = await host.RunAsync(rita, session, "call notes_secret {}");
+        var session = await host.OpenAsync(rita);
+        var run = await host.RunAsync(rita, session, "call notes_secret {}");
 
-            run.Results.Single().Content.ToString().Should().Contain("forbidden");
-            ApplicationCall.IsActive.Should().BeTrue("the code that ran the turn is the application again");
-        }
+        run.Results.Single().Content.ToString().Should().Contain("forbidden");
     }
 
     [Fact]
-    public async Task Spec0086_FR025_InsideAnApplicationCall_AToolCallForAUserWithThePermission_RunsAsThatUser() {
+    public async Task Spec0086_FR025_AToolCallForAUserWithThePermission_RunsAsThatUser() {
         await using var host = Host();
         var ed = User("ed", Permission);
 
-        using (ApplicationCall.Begin()) {
-            var session = await host.OpenAsync(ed);
-            var run = await host.RunAsync(ed, session, "call notes_secret {}");
+        var session = await host.OpenAsync(ed);
+        var run = await host.RunAsync(ed, session, "call notes_secret {}");
 
-            var result = run.Results.Single().Content.ToString();
-            result.Should().NotContain("forbidden").And.Contain("\"ed\"");
-        }
+        var result = run.Results.Single().Content.ToString();
+        result.Should().NotContain("forbidden").And.Contain("\"ed\"");
     }
 
     private static ClaimsPrincipal User(string id, params string[] permissions) {
@@ -63,8 +57,8 @@ public sealed class AgentToolCallerTests {
     }
 
     // The agents' host with one Notes operation that relies on its operation permission, wired as the generator wires
-    // it: the authorization decorator with the permission in front of the handler, and the way in, whose decorator checks
-    // who may call.
+    // it: the handler without an authorization stage, since it has no resource rule, and the way in, whose authorization
+    // stage checks who may call.
     private static AgentTestHost Host() {
         return AgentTestHost.Create(services: services => {
             services.AddElarionAuthorization();
@@ -78,11 +72,13 @@ public sealed class AgentToolCallerTests {
     }
 
     private static IHandler<ReadSecret, Result<Secret>> Pipeline(IServiceProvider sp, bool wayIn) {
-        return new AuthorizationDecorator<ReadSecret, Result<Secret>>(
-            new ReadSecretHandler(sp.GetRequiredService<ICurrentUser>()),
-            new HandlerMetadata(typeof(ReadSecretHandler), typeof(ReadSecret), typeof(Result<Secret>)),
-            sp.GetRequiredService<IAuthorizer>(),
-            Permission,
-            checksCaller: wayIn);
+        var handler = new ReadSecretHandler(sp.GetRequiredService<ICurrentUser>());
+        return wayIn
+            ? new AuthorizationDecorator<ReadSecret, Result<Secret>>(
+                handler,
+                new HandlerMetadata(typeof(ReadSecretHandler), typeof(ReadSecret), typeof(Result<Secret>)),
+                sp.GetRequiredService<IAuthorizer>(),
+                Permission)
+            : handler;
     }
 }
