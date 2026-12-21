@@ -1,33 +1,28 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 
 namespace Elarion.EntityFrameworkCore.BulkOperations;
 
 /// <summary>
-/// Resolves the insert shape (<see cref="BulkInsertTarget"/>) for an entity type from EF model
-/// metadata, shared by every provider so the column rules stay identical across databases.
+/// Resolves the write shape (<see cref="BulkInsertTarget"/>) for an entity type from EF model
+/// metadata: which columns every bulk verb writes, and which mapping shapes it refuses.
 /// </summary>
 /// <remarks>
 /// The rules mirror what EF's own change-tracked INSERT would send, minus everything a non-tracking
-/// bulk path cannot honor: store-generated columns are omitted (the database fills them; their values
-/// are deliberately not fetched back), client-side value generators do not run (callers assign keys —
+/// bulk path cannot honor: store-generated columns are omitted (the database fills them; only the read-back
+/// verbs fetch their values, listed in <see cref="BulkInsertTarget.GeneratedColumns"/>), client-side value
+/// generators do not run (callers assign keys —
 /// with Elarion's client-assigned v7 Guid convention, ADR-0038, entities own their ids anyway), and
 /// unsupported mapping shapes fail loud rather than writing partial rows.
 /// </remarks>
-public static class BulkInsertTargetResolver {
+internal static class BulkInsertTargetResolver {
     /// <summary>Resolves the bulk-insert target for <paramref name="entityClrType"/> in <paramref name="model"/>.</summary>
     /// <param name="model">The EF model.</param>
     /// <param name="entityClrType">The CLR entity type being inserted.</param>
-    /// <param name="isProviderStoreGenerated">
-    /// Optional provider refinement recognizing store-generated columns the relational metadata alone
-    /// cannot (e.g. Npgsql identity/serial strategies). Such columns are omitted from the insert.
-    /// </param>
     /// <exception cref="InvalidOperationException">The type is not part of the model or not mapped to a table.</exception>
     /// <exception cref="NotSupportedException">The mapping uses a shape bulk insert does not support.</exception>
-    public static BulkInsertTarget Resolve(
-        IModel model,
-        Type entityClrType,
-        Func<IProperty, StoreObjectIdentifier, bool>? isProviderStoreGenerated = null) {
+    public static BulkInsertTarget Resolve(IModel model, Type entityClrType) {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(entityClrType);
 
@@ -55,12 +50,14 @@ public static class BulkInsertTargetResolver {
                 $"The entity type '{entityType.DisplayName()}' owns '{ownedNavigation.Name}'; owned types are not supported by bulk insert.");
 
         var columns = new List<BulkInsertColumn>();
-        CollectColumns(entityType, entityType, [], storeObject, isProviderStoreGenerated, columns);
+        var generated = new List<BulkInsertColumn>();
+        CollectColumns(entityType, entityType, [], storeObject, columns, generated);
 
         return new BulkInsertTarget {
             EntityType = entityType,
             StoreObject = storeObject,
             Columns = columns,
+            GeneratedColumns = generated,
             RequiresExactRuntimeType = entityType.GetDirectlyDerivedTypes().Any()
         };
     }
@@ -73,8 +70,8 @@ public static class BulkInsertTargetResolver {
         ITypeBase structuralType,
         IReadOnlyList<IComplexProperty> complexPath,
         in StoreObjectIdentifier storeObject,
-        Func<IProperty, StoreObjectIdentifier, bool>? isProviderStoreGenerated,
-        List<BulkInsertColumn> columns) {
+        List<BulkInsertColumn> columns,
+        List<BulkInsertColumn> generated) {
         var discriminatorProperty = entityType.FindDiscriminatorProperty();
         foreach (var property in structuralType.GetProperties()) {
             var columnName = property.GetColumnName(storeObject);
@@ -91,9 +88,14 @@ public static class BulkInsertTargetResolver {
             }
 
             if (IsStoreGenerated(property, storeObject) ||
-                (isProviderStoreGenerated?.Invoke(property, storeObject) ?? false)) continue;
-
-            if (property.GetBeforeSaveBehavior() == PropertySaveBehavior.Ignore) continue;
+                property.GetBeforeSaveBehavior() == PropertySaveBehavior.Ignore) {
+                // Left to the database; read-back returns it into the instance that has a member for it.
+                if (!property.IsShadowProperty())
+                    generated.Add(new BulkInsertColumn {
+                        ColumnName = columnName, Property = property, ComplexPath = complexPath
+                    });
+                continue;
+            }
 
             if (property.IsShadowProperty())
                 throw new NotSupportedException(
@@ -112,18 +114,23 @@ public static class BulkInsertTargetResolver {
                     "(JSON-mapped), which bulk insert does not support.");
 
             IReadOnlyList<IComplexProperty> childPath = [.. complexPath, complexProperty];
-            CollectColumns(entityType, complexProperty.ComplexType, childPath, storeObject, isProviderStoreGenerated,
-                columns);
+            CollectColumns(entityType, complexProperty.ComplexType, childPath, storeObject, columns, generated);
         }
     }
 
-    // Store-generated per relational metadata alone: computed columns always; on-update generation
-    // (concurrency tokens like xmin / rowversion) always; on-add generation only when the store
-    // demonstrably fills the column (a default constraint) — an on-add property WITHOUT a store
-    // default is client-generated, and since value generators need tracked entries the caller must
-    // have assigned it, so it stays in the column list.
+    // Store-generated: computed columns always; identity and serial columns always (the Npgsql strategy,
+    // which the relational metadata alone does not show); on-update generation (concurrency tokens like
+    // xmin / rowversion) always; on-add generation only when the store demonstrably fills the column (a
+    // default constraint) — an on-add property WITHOUT a store default is client-generated, and since
+    // value generators need tracked entries the caller must have assigned it, so it stays in the column
+    // list.
     private static bool IsStoreGenerated(IProperty property, in StoreObjectIdentifier storeObject) {
         if (property.GetComputedColumnSql(storeObject) is not null) return true;
+
+        if (property.GetValueGenerationStrategy(storeObject) is NpgsqlValueGenerationStrategy.IdentityAlwaysColumn
+            or NpgsqlValueGenerationStrategy.IdentityByDefaultColumn
+            or NpgsqlValueGenerationStrategy.SerialColumn)
+            return true;
 
         return property.ValueGenerated switch {
             ValueGenerated.OnAddOrUpdate or ValueGenerated.OnUpdate or ValueGenerated.OnUpdateSometimes => true,

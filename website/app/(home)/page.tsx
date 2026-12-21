@@ -360,8 +360,8 @@ const capabilityGroups: CapabilityGroup[] = [
         href: '/docs/capabilities/pagination',
       },
       {
-        name: 'Bulk inserts',
-        desc: 'Non-tracking inserts over PostgreSQL binary COPY, shaped for high-rate write paths.',
+        name: 'Bulk inserts and upserts',
+        desc: 'Non-tracking insert, upsert and read-back on a DbSet, in one package with nothing to register.',
         tag: 'ExecuteInsertAsync',
         href: '/docs/capabilities/bulk-operations',
       },

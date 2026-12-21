@@ -63,9 +63,8 @@ dedup below for free.
 ## 2. Ingest: bulk insert, idempotent by constraint
 
 Telemetry arrives in batches and retransmits after connection drops — device gateways resend what they
-are not sure was received. [Bulk insert](/docs/capabilities/bulk-operations) with `DoNothing` conflict
-handling makes ingestion both fast (binary `COPY`) and naturally idempotent (a replayed batch hits the
-primary key and inserts nothing):
+are not sure was received. A [bulk upsert](/docs/capabilities/bulk-operations) with `DoNothing()` makes
+ingestion both fast and naturally idempotent: a replayed batch matches the primary key and inserts nothing:
 
 ```csharp
 [Handler("telemetry.ingest")]
@@ -86,11 +85,10 @@ public sealed class IngestSamples(AppDbContext db, IIntegrationEventBus events)
             Value = p.Value,
         });
 
-        await db.DeviceSamples.ExecuteInsertAsync(rows,
-            new BulkInsertOptions { OnConflict = BulkInsertConflictBehavior.DoNothing }, ct);
+        await db.DeviceSamples.ExecuteUpsertAsync(rows, u => u.DoNothing(), ct);
 
         await events.PublishAsync(new SamplesIngested { DeviceId = command.DeviceId }, ct);
-        await db.SaveChangesAsync(ct);   // COPY bypasses SaveChanges — this flushes only the outbox row
+        await db.SaveChangesAsync(ct);   // the bulk verb bypasses SaveChanges — this flushes only the outbox row
         return Result.Success();
     }
 }

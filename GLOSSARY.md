@@ -760,6 +760,30 @@ the SQL session, through a writer the generator emits under the Npgsql provider;
 (ADR-0174). It has no conflict handling: one violation fails the whole copy.
 _Avoid_: bulk insert (the EF tier's `ExecuteInsertAsync`), bulk copy, import
 
+**Bulk insert**:
+The write of many entities of one `DbSet` in one call that tracks none of them: `ExecuteInsertAsync(entities)` from
+`Elarion.EntityFrameworkCore.BulkOperations`. A violated constraint fails the whole call. The SQL tier's counterpart
+is the copy-in (ADR-0249).
+_Avoid_: bulk copy, batch insert, import, bulk save
+
+**Bulk upsert**:
+The bulk insert that updates or leaves the stored rows its match key finds, and inserts the others:
+`ExecuteUpsertAsync(entities, u => …)`, whose builder says the match key, the columns that change
+(`SetProperties`, `SetAllExcept`, `SetProperty`), a condition (`Where`), or `DoNothing`. It keeps the primary key of
+a stored row (ADR-0249).
+_Avoid_: merge, insert-or-update, bulk merge, synchronize
+
+**Match key**:
+The properties by which a bulk upsert decides that an incoming row is a stored one: the primary key, or the key or
+unique index of the model that `Match` names (ADR-0249).
+_Avoid_: conflict target, conflict properties, upsert key, merge key
+
+**Read-back**:
+The assignment of what the database stored to the instances a bulk verb was given: the primary key of each row and
+the values the database generated for it, matched by key or by an ordinal the statement carries, never by position:
+`ExecuteInsertReadBackAsync`, `ExecuteUpsertReadBackAsync` (ADR-0249).
+_Avoid_: set output identity, write-back, output mapping, returning
+
 **Stale rows**:
 The rows of a versioned write of many rows that another writer changed or deleted since they were read:
 `UpdateManyAsync(rows)` then writes none and answers `concurrency.conflict` whose data, `StaleRowsData`, names their

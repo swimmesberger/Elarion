@@ -51,7 +51,7 @@
 * [ADR-0048](0048-single-homed-actors.md) - Single-homed actors — a PostgreSQL home lease, not a cluster
 * [ADR-0049](0049-role-leases.md) - Role leases — the leader-election primitive, extracted from the actor home
 * [ADR-0050](0050-role-holder-proxy.md) - The role-holder proxy — an in-app ingress rule, not a cluster
-* [ADR-0051](0051-postgresql-bulk-insert.md) - Bulk insert as an EF-shaped seam with a PostgreSQL binary COPY provider
+* [ADR-0051](0051-postgresql-bulk-insert.md) - Bulk insert as an EF-shaped seam with a PostgreSQL binary COPY provider (superseded by ADR-0249)
 * [ADR-0052](0052-ordered-streams.md) - Ordered streams — a sequencer-owned hub, actor stream methods, and a resumable SSE leg
 * [ADR-0053](0053-bidirectional-client-connections.md) - Bidirectional client connections — a transport-neutral connection seam; adapters adopted whole
 * [ADR-0054](0054-device-identity-and-provisioning.md) - Device identity and provisioning
@@ -228,3 +228,4 @@
 * [ADR-0237](0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md) - An API token is an app password cut to the permissions it names: an app password with the `api` scope names the permissions and permission sets it may use and may expire; it signs in as Bearer on a scheme of its own, its caller holds only what both its user and the token hold, and it reaches only operations a permission admits; amends ADR-0111
 * [ADR-0238](0238-the-openapi-document-says-how-each-operation-authenticates.md) - The OpenAPI document says how each operation authenticates: the schemes that authenticate the document's routes become security schemes, each operation's requirement follows from its handler and its route's authorization, and a scheme describes itself through a record the package registering it adds
 * [ADR-0242](0242-an-agent-skill-ships-in-the-elarion-package.md) - An agent skill ships in the Elarion package: the `elarion` skill is packed at `skills/elarion/` from its one source, into this package only, so an application's coding agent gets the skill of the version the application references
+* [ADR-0249](0249-the-bulk-verbs-use-ef-core-s-words-in-a-shape-of-their-own-in-one-package-that-stands-alone.md) - The bulk verbs use EF Core's words in a shape of their own, in one package that stands alone: `ExecuteInsertAsync` and `ExecuteUpsertAsync` on a `DbSet` with EF Core's planned verbs, words and meaning, one flat `UpsertBuilder` (`Match`, `SetProperty`, `SetProperties`, `SetAllExcept`, `Where`, `DoNothing`), stream sources and read-back of stored keys and generated values; the call picks `COPY`, one statement over arrays or a staging table itself; one package without registration that needs no framework; supersedes ADR-0051

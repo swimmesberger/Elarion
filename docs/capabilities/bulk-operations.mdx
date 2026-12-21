@@ -1,142 +1,274 @@
 ---
 title: Bulk operations
-description: Insert large entity sets at PostgreSQL COPY speed with a non-tracking, EF-native ExecuteInsertAsync.
+description: Insert, upsert and read back large entity sets on a DbSet, with no tracking, no registration and no other Elarion package.
 ---
 
-`SaveChanges` is the right write path for handlers — change-tracked, batched, transactional. It is the
-wrong tool for *volume*: importing files, seeding, backfills, or projecting large event streams pushes
-tens of thousands of rows through a tracker that was built for tens. Elarion's bulk operations add one
-verb for that case:
+`SaveChanges` is the right write path for handlers: change-tracked, batched, transactional. It is the wrong tool for
+volume: importing files, seeding, backfills, or projecting large event streams pushes tens of thousands of rows
+through a tracker that was built for tens. The bulk verbs are for that case:
 
 ```csharp
-await context.Orders.ExecuteInsertAsync(orders, cancellationToken: ct);
+await db.Orders.ExecuteInsertAsync(orders, ct);
+await db.Counters.ExecuteUpsertAsync(counters, ct);
 ```
 
-On PostgreSQL this streams the entities through binary `COPY … FROM STDIN` — the database's native
-ingestion path. Measured against comparable libraries (see
-[ADR-0051](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0051-postgresql-bulk-insert.md)
-for the full table): ~12× faster than `SaveChanges` at 100k rows with ~0.5% of its allocations, at
-parity with a hand-written `NpgsqlBinaryImporter` loop.
+They join EF Core's `ExecuteUpdateAsync` and `ExecuteDeleteAsync`: set-based, not tracked, past the change tracker.
+The verbs and their words (`Match`, `SetProperty`, `Where`, `DoNothing`) are the ones the EF Core team has planned
+([dotnet/efcore#29897](https://github.com/dotnet/efcore/issues/29897),
+[#4526](https://github.com/dotnet/efcore/issues/4526)); the shape is one builder of this package's own
+([below](#beside-ef-cores-planned-verbs)).
 
 This page is the EF tier's. A `[SqlRecord]` on the SQL tier copies with `CopyInAsync(rows)` on the SQL session, a
 generated writer that also runs under NativeAOT: see [Copy many rows](/docs/capabilities/sql-mapping#copy-many-rows).
 
-The API deliberately follows the design sketched for EF Core itself
-([dotnet/efcore#27333](https://github.com/dotnet/efcore/issues/27333),
-[#29897](https://github.com/dotnet/efcore/issues/29897)): it joins the `ExecuteUpdateAsync` /
-`ExecuteDeleteAsync` family — set-based, non-tracking, bypasses the change tracker — so if EF ships the
-native API, migrating is a rename.
-
-## Package split
-
-| Package | Use it in | Contains |
-| --- | --- | --- |
-| `Elarion.EntityFrameworkCore.BulkOperations` | Application code | `ExecuteInsertAsync` extensions on `DbSet<T>`, `BulkInsertOptions`, the `IBulkInsertProvider` seam, and the shared column-selection rules. Depends on EF Core relational APIs only. |
-| `Elarion.BulkOperations.PostgreSql` | Infrastructure / host | The binary-COPY provider and its `UseElarionPostgreSqlBulkOperations()` options-builder registration. |
-
 ## Setup
 
-The provider registers on the context options — the same composition point as `UseNpgsql` itself, no
-service-collection call:
+Reference one package. There is nothing to register.
 
-```csharp
-builder.AddElarion(elarion => elarion
-    .UsePostgreSql(connectionString)
-    .UseDbContext<AppDbContext>((options, connection) => options
-        .UseNpgsql(connection)
-        .UseElarionPostgreSqlBulkOperations()));
+```xml
+<PackageReference Include="Elarion.EntityFrameworkCore.BulkOperations" />
 ```
 
-Calling `ExecuteInsertAsync` without a registered provider fails with the registration hint.
+`Elarion.EntityFrameworkCore.BulkOperations` references only `Npgsql.EntityFrameworkCore.PostgreSQL`, so any EF Core
+application on PostgreSQL can use it, with or without the rest of Elarion. A call reads the context's provider; on
+another provider (SQLite, SQL Server) it fails before anything is sent, with a message that names the provider.
 
-## Usage
-
-```csharp
-// Materialized input
-long written = await context.Orders.ExecuteInsertAsync(orders, cancellationToken: ct);
-
-// Streaming input — rows are written as they are produced, nothing is materialized
-await context.Orders.ExecuteInsertAsync(ReadRowsAsync(file, ct), cancellationToken: ct);
-
-// Options bag
-await context.Orders.ExecuteInsertAsync(orders, new BulkInsertOptions { Timeout = TimeSpan.FromMinutes(5) }, ct);
-```
-
-### Upsert
-
-Conflict handling is opt-in per call — the default streams straight into the table (fastest, any
-conflict aborts all-or-nothing); the upsert behaviors stage through a temporary table and merge with
-PostgreSQL's native `ON CONFLICT`:
+## Insert
 
 ```csharp
-// Skip rows that already exist (any unique constraint)
-await context.Counters.ExecuteInsertAsync(counters,
-    new BulkInsertOptions { OnConflict = BulkInsertConflictBehavior.DoNothing }, ct);
+// A list or any other sequence
+long written = await db.Orders.ExecuteInsertAsync(orders, ct);
 
-// Overwrite existing rows (conflict target = primary key)
-await context.Counters.ExecuteInsertAsync(counters,
-    new BulkInsertOptions { OnConflict = BulkInsertConflictBehavior.Update }, ct);
-
-// Overwrite matched on an alternate unique index
-await context.Counters.ExecuteInsertAsync(counters,
-    new BulkInsertOptions {
-        OnConflict = BulkInsertConflictBehavior.Update,
-        ConflictProperties = [nameof(Counter.Key)],
-    }, ct);
+// An asynchronous stream: rows are written as they are produced, the stream is never held
+await db.Orders.ExecuteInsertAsync(ReadRowsAsync(file, ct), ct);
 ```
 
-`Update` sets every insertable non-target column to the incoming value. The conflict target must
-match a declared key or unique index — a mismatch throws before the database is touched. The staged
-path joins the ambient transaction like the direct path, and the returned count is the number of rows
-inserted or updated.
+An insert never handles a conflict: a row that violates a constraint fails the call, and none of its rows is stored.
+To insert what is new and update or keep what is stored, use the upsert.
 
-### Transactions
+## Upsert
 
-The COPY runs on the context's own connection, so an open transaction contains it — inside a handler,
-the framework unit of work already provides one and a failure rolls the bulk rows back together with
-every other write. COPY itself is all-or-nothing: any error (e.g. a unique violation) aborts the whole
-stream; partial rows are never left behind.
+```csharp
+// Match on the primary key; a stored row takes every incoming value, the others are inserted
+await db.Counters.ExecuteUpsertAsync(counters, ct);
 
-### Semantics to know
+// Insert the new tags, leave the stored ones, matched by the unique name
+await db.Tags.ExecuteUpsertAsync(tags, u => u.Match(t => t.Name).DoNothing(), ct);
 
-- **Non-tracking.** Inserted entities are not attached; nothing is written back to them.
-- **Store-generated columns stay store-generated.** Identity/serial keys, computed columns, and on-add
-  store defaults are omitted from the insert and filled by the database — and deliberately **not
-  fetched back** (the bulk-import tradeoff, same as the EF sketch). Client-side value generators do not
-  run either: callers assign keys, which Elarion entities do anyway (client-assigned v7 Guids,
-  ADR-0038).
-- **Value converters are honored** — enum-to-string, strongly-typed ids, and friends convert exactly as
-  `SaveChanges` would, compiled into the write path once per model.
-- **Complex properties (value objects) flatten**, including nesting; a null anywhere along an optional
-  chain nulls the columns. Entities without complex properties pay nothing for the capability.
-- **TPH works** (the discriminator constant is written per set); a derived instance passed through a
-  base-type set throws instead of silently dropping its columns.
-- **Fail-loud shapes**: TPT / entity splitting, owned types, JSON-mapped complex collections, and
-  non-discriminator shadow properties are not supported and throw before touching the database.
-- **RETURNING is out of scope** for now — fetching database-generated values back mirrors how the EF
-  team splits plain import from `ExecuteInsertReturning`, and client-assigned v7 Guid keys make it
-  rarely needed.
+// Match on a unique index over two properties; a stored reading keeps its primary key
+await db.Readings.ExecuteUpsertAsync(readings, u => u.Match(r => new { r.DeviceId, r.At }), ct);
+
+// Only these columns take the incoming values
+await db.Readings.ExecuteUpsertAsync(readings, u => u
+    .Match(r => new { r.DeviceId, r.At })
+    .SetProperties(r => new { r.Value, r.ReceivedAt }), ct);
+
+// Every incoming value but one
+await db.Customers.ExecuteUpsertAsync(customers, u => u.SetAllExcept(c => c.CreatedAt), ct);
+```
+
+`configure` takes one `UpsertBuilder<TEntity>`:
+
+| Call | Says |
+| --- | --- |
+| `Match(key)` | The match key: one property, or an anonymous type of several. It must be the primary key, an alternate key or a unique index of the model. Without `Match`, the primary key. |
+| `SetProperties(properties)` | Only these columns take the incoming values. |
+| `SetAllExcept(properties)` | Every written column takes the incoming value, but these. |
+| `SetProperty(property, value)` | One column takes a constant. |
+| `SetProperty(property, (stored, incoming) => value)` | One column takes a value computed from the stored and the incoming row ([below](#computed-values-and-conditions)). |
+| `Where((stored, incoming) => condition)` | A stored row is updated only when the condition holds. |
+| `DoNothing()` | A stored row is left as it is. |
+
+What an upsert does:
+
+- **Without a list and without `DoNothing()`, every written column is updated**, except the match key's, the primary
+  key's and the discriminator's. An update never assigns the match key or the primary key: a row matched on another
+  unique index keeps its own primary key, whatever key the incoming instance holds.
+- **A `SetProperty` wins over a list** for its one column, so `SetAllExcept(c => c.CreatedAt)` followed by a
+  `SetProperty` for `Hits` updates every column but `CreatedAt`, and `Hits` from its value.
+- **`DoNothing()` applies to the match key only.** A conflict on another unique constraint is an error, as it is for
+  every upsert: only the match key decides between insert and update.
+- **`Where` gates the update only.** A stored row that fails the condition is neither updated nor inserted, and the
+  answer does not count it.
+- **A filtered unique index as the match key** matches the rows it covers: an index over live rows matches live
+  rows and inserts beside archived ones.
+- **A key twice in the source** fails an upsert that updates, with a message that says so, and nothing is stored.
+  With `DoNothing()` the first row of the key is inserted and the second skipped. The package does not remove
+  duplicates for you.
+- **Rows are applied in the order of the match key**, so two upserts of the same keys, sent in opposite orders at
+  the same time, do not deadlock each other.
+- **The answer** is the number of rows inserted and updated.
+
+On a table with a second unique constraint beside the match key, two upserts that insert the same new row at the same
+time can see one of them fail with a unique violation: PostgreSQL arbitrates the race on the conflict target only. Two
+upserts that update stored rows do not.
+
+## Computed values and conditions
+
+```csharp
+// Add the incoming hits to the stored ones, only when the incoming reading is newer
+await db.Counters.ExecuteUpsertAsync(counters, u => u
+    .Match(c => c.Key)
+    .SetProperty(c => c.LastSeen, (stored, incoming) => incoming.LastSeen)
+    .SetProperty(c => c.Hits, (stored, incoming) => stored.Hits + incoming.Hits)
+    .SetProperty(c => c.Source, "import")
+    .Where((stored, incoming) => incoming.LastSeen > stored.LastSeen), ct);
+```
+
+The first parameter of a value or condition is the stored row, the second the incoming one. A small, stated grammar
+translates them, not EF Core's query pipeline:
+
+- The mapped scalar properties of both rows, members of complex properties included.
+- Constants and captured local variables and fields. Each is read once and sent as a parameter, never as text of
+  the statement, typed by the property it is compared with or assigned to, through its value converter. A
+  property of a captured object runs code, so it is refused: read it into a local first.
+- `+ - * /` and unary minus on numbers without a value converter; a widening conversion such as `(double)a / b`.
+- `== !=`, `< <= > >=`, `&& || !`, a comparison with `null`, `??`, `?:`, and `HasValue` and `Value` of a nullable.
+
+Anything else fails the call before the connection is used, with a message that names the expression: a method
+call, a navigation, string concatenation, arithmetic on a property with a value converter, ordering by a property
+with a converter other than an enum's number, ordering by a `Guid`, and an incoming property the insert does not
+write (the database fills it, so the incoming row holds no value of the instance).
+
+Nulls follow C#, not SQL: two nulls are equal (`==` is `IS NOT DISTINCT FROM`), and an ordered comparison with a null
+is false, so `!(stored.At < incoming.At)` is true when one of them is null. A condition that comes out null counts as
+false.
+
+## Read back what the database stored
+
+The plain verbs write nothing back to the instances. The read-back verbs do: after the call, every instance whose row
+was inserted or updated holds the primary key of its stored row and every value the database generated for it, an
+identity or sequence key, a column default the insert left to the database, a computed column and the row version.
+
+```csharp
+// Parents whose keys the database generates, then their children, with no query in between
+await db.Orders.ExecuteInsertReadBackAsync(orders, ct);
+foreach (var order in orders)
+foreach (var line in order.Lines) line.OrderId = order.Id;
+await db.OrderLines.ExecuteInsertAsync(orders.SelectMany(o => o.Lines), ct);
+
+// Upsert matched on the e-mail address; a stored customer's instance gets the stored primary key
+await db.Customers.ExecuteUpsertReadBackAsync(customers, u => u.Match(c => c.Email), ct);
+```
+
+- `ExecuteInsertReadBackAsync` and `ExecuteUpsertReadBackAsync` take the arguments of their plain verbs, over an
+  `IReadOnlyCollection<TEntity>`: read-back holds the instances anyway.
+- **Each value goes to the instance its row came from**, never by the position of the answer. The database joins the
+  written rows back to the source on the match key or the assigned primary key, comparing as its unique index does
+  (a collation, a time's precision, a numeric scale). Where the database generates the key, the row's position in
+  the source travels through `MERGE … RETURNING`; that needs **PostgreSQL 17**, and on an older server the call
+  fails before anything is written, naming the server's version and the way out: assign the key in the application.
+- **A row that was not written is not read back**: an instance whose row `DoNothing()` left or the condition turned
+  down is left as it was. With `DoNothing()` and a key twice, the first instance is read back and the second left.
+- **The instances change only when the call succeeds.** A read-back that fails leaves every instance as it was. A
+  read-back inside a transaction of the context that the caller then rolls back leaves the instances holding the
+  values they were given: the rows go with the rollback, the instances do not.
+- **A returned property needs a setter** (an `init` accessor is enough) or a field EF Core writes; one without is
+  refused before anything is sent. An instance whose match key holds null is refused too.
+- The instances stay untracked; with their keys and row versions they can be attached.
+
+## Transactions, timeout and interceptors
+
+- **Every call is all or nothing.** It runs on the context's connection, inside `Database.CurrentTransaction` when
+  one is open, so a rollback takes its rows with it; inside an Elarion handler the unit of work provides that
+  transaction. A call that needs more than one statement, and every read-back, runs in a transaction of its own when
+  the context has none.
+- **The context's command timeout** bounds every statement. A long import raises it on the context
+  (`db.Database.SetCommandTimeout(…)`), as for `ExecuteUpdate`; the verbs have no timeout of their own.
+- **Every statement but a binary `COPY` is a command of the context**, so the application's command interceptors
+  (`IDbCommandInterceptor`) run before it and EF Core's command logging shows it. A `COPY` into the table is
+  preceded by one such command, the check whether the table's row-level security applies, so session state an
+  interceptor sets (a tenant for a row policy, a user for an audit trigger) holds for the copy too.
+
+## Row-level security
+
+A table whose row-level security applies to the connection's role can be written, and its policy checks every row:
+a row the policy refuses fails the call, and none of its rows is stored. PostgreSQL refuses `COPY` into such a table,
+so the call writes it with an `INSERT` the policy checks. That path creates a temporary table for a larger set,
+which needs the `TEMPORARY` privilege on the database, granted to every role by default.
+
+On an Elarion host with `EnforceTenantRows()`, the unit of work's command interceptor sets the tenant before each
+command of the context, so the tenant policy checks bulk rows too. The verbs do not stamp the tenant on the
+entities: set it on each one yourself, or the policy refuses the row.
+
+## How a call is sent
+
+The call chooses; there is no option for it, and what you can observe is the same on every path.
+
+| What was asked | What runs |
+| --- | --- |
+| A list of up to 2,000 rows for an insert, or 4,000 for an upsert or a read-back | One `INSERT … SELECT … FROM unnest(…)` over one array per column, with the conflict clause and the read-back in the same statement. No database object is created. |
+| A larger insert, or a stream, on a table without row-level security for the role | Binary `COPY` into the table. |
+| Anything else | Binary `COPY` into a temporary table dropped at commit, then one `INSERT … SELECT` (or `MERGE`) from it. |
+
+A list whose columns cannot travel as arrays (an entity with an array column, a range or a mapped PostgreSQL enum)
+takes the second or the third path. The two limits are measured, not an option, and may move; a list of 1,000 rows
+or fewer always takes the one statement.
+
+## Performance
+
+Measured on a local PostgreSQL 17 against the package's previous version and hand-written Npgsql code; the tables
+and the method are in the
+[ADR](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0249-the-bulk-verbs-use-ef-core-s-words-in-a-shape-of-their-own-in-one-package-that-stands-alone.md#benchmarks).
+
+- **A plain insert runs at the speed of a hand-written `NpgsqlBinaryImporter`**, with the same allocations: about
+  120 ms for 100,000 rows, 12 to 18 times faster than `SaveChanges` from 10,000 rows on.
+- **A small upsert takes half the time it did**: 1.5 ms for 100 rows, where the previous version staged every upsert
+  and took 2.9 ms. A large upsert is no slower (about 650 ms for 100,000 rows, half of them stored).
+- **Read-back** adds under 0.5 ms at 100 rows, about 1 ms at 1,000, and 10 to 35 % at 10,000.
+- **The row-level security check** before a direct `COPY` costs one round trip, 0.1 to 0.5 ms locally.
+
+Run them with:
+
+```bash
+dotnet run --project tests/Elarion.Benchmarks -c Release -- --filter "*Bulk*"
+```
+
+## Entity shapes
+
+- **Value converters** are honored: enum to string, strongly-typed ids and the like convert as `SaveChanges` would,
+  compiled once per model.
+- **Complex properties** (value objects) flatten, nested ones included; a null anywhere along an optional chain
+  nulls the columns.
+- **A table per hierarchy** works: the discriminator is written per set, and a derived instance passed through a
+  base-type set fails the call instead of dropping its columns.
+- **Store-generated columns** stay store-generated: identity and serial keys, computed columns and column defaults
+  are left to the database. Client-side value generators do not run, so a key the database does not generate is
+  assigned by the caller, as Elarion entities do (v7 Guids,
+  [ADR-0038](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0038-client-assigned-entity-identity.md)).
+- **Refused before the database is touched:** a table per type and entity splitting, owned types, JSON-mapped
+  complex collections, and shadow properties other than the discriminator.
+
+## Beside EF Core's planned verbs
+
+When EF Core ships its verbs, the plain insert is the same call, and an upsert is rewritten by hand, mechanically.
+With both namespaces imported nothing is ambiguous: a call in this shape binds to this package, one in EF Core's shape
+to EF Core.
+
+| Here | EF Core's planned design |
+| --- | --- |
+| `ExecuteInsertAsync(orders, ct)` | `ExecuteInsertAsync(orders, ct)` |
+| `ExecuteUpsertAsync(counters, ct)` | `ExecuteUpsertAsync(counters, cancellationToken: ct)` |
+| `u => u.Match(t => t.Name).DoNothing()` | `match => match.Match(t => t.Name, s => s.Name), upsert => upsert.WhenMatched(u => u.DoNothing())` |
+| `u => u.SetProperty(c => c.Hits, (stored, incoming) => stored.Hits + incoming.Hits)` | `upsert => upsert.WhenMatched(u => u.SetProperty(c => c.Hits, (stored, incoming) => stored.Hits + incoming.Hits))` |
+| `u => u.Where((stored, incoming) => …)` | `upsert => upsert.WhenMatched(u => u.Where((stored, incoming) => …))` |
+| `u => u.SetProperties(r => new { r.Value, r.ReceivedAt })`, `u => u.SetAllExcept(c => c.CreatedAt)` | One `SetProperty` per column |
+| `ExecuteInsertReadBackAsync`, `ExecuteUpsertReadBackAsync` | No equivalent: EF Core's design returns a projection and assigns nothing |
+| `Task<long>` | `Task<int>` |
+
+EF Core's design is not final; the
+[ADR](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0249-the-bulk-verbs-use-ef-core-s-words-in-a-shape-of-their-own-in-one-package-that-stands-alone.md)
+records which parts are taken from it and why the shape differs.
 
 ## When to use which write path
 
 | Rows | Path |
 | --- | --- |
-| A handful, as part of domain work | `Add`/`AddRange` + `SaveChanges` — tracking, events, interceptors all apply |
-| Thousands to millions, import-shaped | `ExecuteInsertAsync` |
+| A handful, as part of domain work | `Add`/`AddRange` + `SaveChanges`: tracking, events and interceptors all apply |
+| Thousands to millions, import-shaped | `ExecuteInsertAsync`, `ExecuteUpsertAsync` |
+| Parents and children, keys from the database | `ExecuteInsertReadBackAsync` for the parents, then `ExecuteInsertAsync` for the children |
 
-Note that bulk-inserted rows bypass everything that hangs off the change tracker: audit change capture
-(`SaveChangesInterceptor`), [tenant stamping](/docs/capabilities/multi-tenancy) (set the tenant on each
-entity yourself), domain events raised from tracked entities, and concurrency tokens. That is
-the point — but it means bulk insert is for *ingestion*, not for domain mutations that other machinery
-must observe.
-
-## Benchmarks
-
-`tests/Elarion.Benchmarks` contains the comparison suite (real PostgreSQL via Testcontainers):
-
-```bash
-dotnet run --project tests/Elarion.Benchmarks -c Release -- --filter "*BulkInsert*"
-```
-
-It compares `SaveChanges`, Elarion, EFCore.BulkExtensions (MIT fork), linq2db, PhenX, and a raw
-`NpgsqlBinaryImporter` ceiling.
+Bulk rows bypass everything that hangs off the change tracker: audit change capture (a `SaveChangesInterceptor`),
+[tenant stamping](/docs/capabilities/multi-tenancy) (set the tenant on each entity yourself), domain events raised
+from tracked entities, and the concurrency token check. That is the point, and it means the bulk verbs are for
+ingestion, not for domain changes that other code must observe.

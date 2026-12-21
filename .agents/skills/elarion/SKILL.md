@@ -280,7 +280,7 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
 - **Data-rate shaping (ADR-0055)** — don't hand-roll batching/throttling between "samples arrive" and
   "database/UI consume": `Elarion.Buffering` (in `Elarion` core, BCL-only, no DI) ships
   `WriteBehindBuffer<T>` (`Add(item)`; flushes batches via your async delegate — naturally
-  `ExecuteInsertAsync` — on `MaxItems` or `FlushInterval`, whichever first; bounded drop-oldest,
+  `ExecuteInsertAsync` or `ExecuteUpsertAsync` — on `MaxItems` or `FlushInterval`, whichever first; bounded drop-oldest,
   single-flight, `FlushAsync` + flush-on-dispose; pass `onFlushError` to observe dropped batches) and
   `KeyedConflater<TKey,TValue>` (`Post(key, value)` latest-wins; at most one emit per key per
   `MinInterval` via your delegate — naturally `IClientEventPublisher.PublishAsync`; leading emit
@@ -721,7 +721,7 @@ High-value pages (`<path>` in the URLs above):
 | EF, transactions, pagination, rules in queries | `capabilities/entity-framework`, `concepts/persistence-and-transactions`, `capabilities/pagination`, `concepts/rules` |
 | SQL tier (AOT row mapping, rows by key, the drift check, records from the schema) | `capabilities/sql-mapping` |
 | Migrations, the schema snapshot, `db` commands | `capabilities/migrations`, `reference/commands` |
-| Bulk insert (imports, backfills) | `capabilities/bulk-operations` |
+| Bulk insert, upsert, read-back of generated keys (imports, backfills) | `capabilities/bulk-operations` |
 | Preview before commit (imports, bulk changes) | `concepts/previewable-commands` |
 | Events, outbox, idempotency | `capabilities/events/`, `concepts/idempotency` |
 | Client events (live browser updates / SSE) | `capabilities/events/client-events` |

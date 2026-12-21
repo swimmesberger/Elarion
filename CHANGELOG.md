@@ -1229,6 +1229,27 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: the bulk verbs are one package with nothing to register, and the upsert is a verb of its own**
+  (`Elarion.EntityFrameworkCore.BulkOperations`, ADR-0249, spec 0090). `ExecuteInsertAsync` and the new
+  `ExecuteUpsertAsync` on `DbSet<T>` run on any EF Core context on the Npgsql provider, with no registration; the
+  package references only `Npgsql.EntityFrameworkCore.PostgreSQL`, so an application uses it without the rest of
+  Elarion. An upsert is said in one builder with EF Core's planned words: `u => u.Match(key)`, `SetProperties`,
+  `SetAllExcept`, `SetProperty` with a constant or `(stored, incoming) => value`, `Where((stored, incoming) => …)` and
+  `DoNothing()`. `ExecuteInsertReadBackAsync` and `ExecuteUpsertReadBackAsync` write the stored primary key and the
+  database-generated values into the given instances, matched by key or, for a key the database generates, by a source
+  ordinal through `MERGE … RETURNING` (PostgreSQL 17; refused by name on 16). Every call is all or nothing, with or
+  without a transaction of the context's; a table under row-level security can be written and its policy checks every
+  row; every statement but a binary `COPY` is a command of the context, so command interceptors and logging see it; the
+  context's command timeout bounds it. A list of up to 1,000 rows (more, up to a measured limit) is one statement and
+  creates no table; a small upsert takes about half the time it did. To move: drop
+  `UseElarionPostgreSqlBulkOperations()` and the `Elarion.BulkOperations.PostgreSql` reference; write
+  `ExecuteInsertAsync(rows, new BulkInsertOptions { OnConflict = BulkInsertConflictBehavior.Update }, ct)` as
+  `ExecuteUpsertAsync(rows, ct)`, `ConflictProperties = [nameof(Counter.Key)]` as `u => u.Match(c => c.Key)`,
+  `OnConflict = BulkInsertConflictBehavior.DoNothing` as `u => u.DoNothing()` (with `Match` when the key was not the
+  primary key), and raise a long import's timeout with `Database.SetCommandTimeout`. Two behaviors change: an update
+  never assigns the primary key, so a row matched on another unique index keeps its own; and `DoNothing()` skips a row
+  that conflicts on the match key only, where it skipped a conflict on any unique constraint, so another conflict is
+  now an error.
 - **BREAKING: one build-time export writes the schema and the OpenAPI documents** (`Elarion.AspNetCore.SchemaGeneration`,
   `Elarion.AspNetCore.OpenApi`, `Elarion.AspNetCore`, `Elarion`, `Elarion.Schema`, ADR-0236, spec 0080). A build wrote
   `rpc-schema.json` with Elarion's export, which starts the host without its hosted services, and the OpenAPI document
@@ -1890,6 +1911,9 @@ minor releases may include breaking changes.
   [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
 
 ### Removed
+- **BREAKING: `Elarion.BulkOperations.PostgreSql`, `UseElarionPostgreSqlBulkOperations()`, `BulkInsertOptions`,
+  `BulkInsertConflictBehavior` and `IBulkInsertProvider`** (`Elarion.EntityFrameworkCore.BulkOperations`, ADR-0249):
+  the bulk verbs need no provider and no registration; see the bulk verbs entry under Changed for the replacements.
 - **BREAKING: JSON-RPC over HTTP** (`Elarion.AspNetCore`, `Elarion.JsonRpc`, ADR-0161): `MapElarionJsonRpc`,
   `AddElarionJsonRpc`, `JsonRpcOptions`, the batch, `MaxBatchSize`, `IBatchExecutionStrategy`, the key at
   `params._meta.idempotencyKey` on HTTP, and the client's `batch`. A caller of `POST /rpc` moves to
