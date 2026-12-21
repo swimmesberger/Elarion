@@ -213,6 +213,14 @@ public static partial class ClientsModule {
 `ElarionHttpResults.ToResult` / `.ToNoContentResult` / `.ToProblem` produce the same RFC 7807
 responses as generated routes; `.ProducesElarionErrors()` adds the OpenAPI failure metadata.
 
+A response that is a lazy sequence (an export, token output, a tail query) is an `IStreamHandler<TRequest, TItem>`,
+mapped with `ElarionHttpResults.ToStreamResult` for SSE (ADR-0044). Its `HandleAsync` is an `async` method that
+accepts or rejects before the response starts: it returns an `AppError` directly, and on success
+`Result.Success(Rows(ct))` over a local `async IAsyncEnumerable<TItem> Rows([EnumeratorCancellation] CancellationToken token = default)`
+that reads what the check loaded through its closure. `return Rows(ct);` does not compile: C# applies no
+user-defined conversion from an interface type. See
+<https://elarion.wimmesberger.dev/docs/capabilities/transports/server-streaming>.
+
 ## Stateful in-memory work — actors
 
 Handlers are stateless. **Default to the database for concurrency** — optimistic concurrency (version

@@ -9,6 +9,13 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **`Result.Success(value)` infers the result type, so a stream handler returns its sequence without naming it**
+  (`Elarion.Abstractions`). `Result.Success(Rows(ct))` is `Result<IAsyncEnumerable<Row>>`. C# applies no user-defined
+  conversion from an interface type, so `return Rows(ct);` does not compile, and a handler wrote
+  `Result<IAsyncEnumerable<Row>>.Success(…)`, often inside `ValueTask.FromResult<…>`. The stream handler contract is
+  unchanged. The published example is now an `async` `HandleAsync` that returns an `AppError` directly and its items
+  from a local iterator function. See
+  [The handler contract](https://elarion.wimmesberger.dev/docs/capabilities/transports/server-streaming#the-handler-contract).
 - **Sort keys known only at run time: a sort map declares key families a request binds** (`Elarion.Paging`,
   `Elarion.Sql`, `Elarion.Schema`, `@swimmesberger/elarion-client-generator`, ADR-0122, spec 0087).
   `SortMapBuilder<T>.AddFamily("field:")` and `SqlSortMapBuilder<T>.AddFamily` declare a prefix next to the keys, with
@@ -1967,6 +1974,12 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **Leaving `QueryUnbufferedAsync` early no longer reads the rest of the result** (`Elarion.Sql`). A `break`, a `Take`
+  or an exception disposed the reader, and Npgsql then read every row that was left before the call returned: 1.3 s
+  after 10 of 3,000,000 rows. Outside a transaction the enumeration now cancels the command first, so the server stops
+  and the connection is free within milliseconds. Inside the session's transaction or an ambient `TransactionScope` it
+  still reads the rest, because PostgreSQL aborts the transaction a cancelled statement ran in. See
+  [Insert many rows](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#insert-many-rows).
 - **An EF Core context runs in the tenant in scope under `EnforceTenantRows()`** (`Elarion.EntityFrameworkCore.UnitOfWork`,
   ADR-0190). The context asked the session to prepare the connection before its commands only on a host that also
   enforced module boundaries. Without them, a query outside a transaction on a connection the context opened itself ran
