@@ -757,7 +757,9 @@ _Avoid_: get-or-create, find-or-insert, insert-ignore
 **Copy-in**:
 The write of many rows of a SQL record as one PostgreSQL binary `COPY … FROM STDIN` statement, `CopyInAsync(rows)` on
 the SQL session, through a writer the generator emits under the Npgsql provider; on another database it is `InsertManyAsync`
-(ADR-0174). It has no conflict handling: one violation fails the whole copy.
+(ADR-0174). On a table whose row-level security applies to the login, where PostgreSQL refuses `COPY FROM`, it is staged:
+the same copy into a temporary table, then one `INSERT … SELECT` the policy checks. It has no conflict handling: one
+violation fails the whole copy.
 _Avoid_: bulk insert (the EF tier's `ExecuteInsertAsync`), bulk copy, import
 
 **Stale rows**:
