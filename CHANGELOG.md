@@ -21,7 +21,8 @@ minor releases may include breaking changes.
   module, or one without a schema, and when the application handed `AddElarionPostgreSql` a data source of its own:
   the role is set on a data source the framework builds. `ElarionTestDatabase.ResetAsync`, and with it
   `ElarionTestFixture`, empties the tables over the test database's own connection string, not the host's data source,
-  so a fixture over such a host migrates and resets. Run `db migrate` before such a host serves.
+  so a fixture over such a host migrates and resets; `TenantStoreTestFixture` empties each tenant's store the same way,
+  over the store's own connection string. Run `db migrate` before such a host serves.
 - **`ELMOD035`, a relation name completed at run time** (`Elarion.Generators`, spec 0089 FR-017 to FR-019,
   ADR-0248): a warning where a module's SQL text, in code or in a migration script, holds only a part of a relation's
   name: beside an interpolated or a concatenated value (`$"… FROM billing.{table}"`, `"… FROM " + table`), a format

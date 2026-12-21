@@ -32,6 +32,18 @@ public abstract class ElarionTestDatabase {
     public virtual string? TenantDirectory => null;
 
     /// <summary>
+    /// The connection string, as the login of <see cref="ConnectionString"/>, of the tenant store at
+    /// <paramref name="location"/> (a database name, as the tenant catalog records it) when this database is the catalog;
+    /// <see langword="null"/> where a store is reached through the host's own registrations (SQLite, which has no roles).
+    /// A reset empties a tenant's store over it, because a host that runs as a module (ADR-0248) connects to the store
+    /// with the module's role, which may not empty another module's tables.
+    /// </summary>
+    /// <param name="location">Where the store is, as <c>TenantInfo.Location</c> names it.</param>
+    protected internal virtual string? StoreConnectionString(string location) {
+        return null;
+    }
+
+    /// <summary>
     /// Whether <paramref name="connection"/>, open or not, connects to this database. Decides which statements the
     /// <see cref="SqlStatementLog"/> counts, and guards <see cref="ResetAsync"/>.
     /// </summary>

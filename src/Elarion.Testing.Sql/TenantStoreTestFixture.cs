@@ -164,12 +164,28 @@ public abstract class TenantStoreTestFixture : ElarionTestFixture {
             }
 
             await using var store = await migrator.OpenAsync(tenantId, cancellationToken);
-            await store.Tools.EmptyTablesAsync(new SchemaEmptyOptions {
+            var empty = new SchemaEmptyOptions {
                 KeptHistories = [.. store.Runner.DescribePlan().Select(stream => stream.History)],
                 KeptTables = ResetOptions.KeptTables
-            }, cancellationToken);
+            };
+            if (tenant?.Location is { } location && Database.StoreConnectionString(location) is { } own)
+                await EmptyAsTheLoginAsync(store.Tools, own, empty, cancellationToken);
+            else
+                await store.Tools.EmptyTablesAsync(empty, cancellationToken);
             await store.Runner.RunRepeatableStepsAsync(cancellationToken);
         }
+    }
+
+    // The store's tables are emptied over the store's own connection string, as ElarionTestDatabase.ResetAsync empties
+    // the catalog: a host that runs as a module (spec 0089, FR-030) connects to the store with the module's role, which
+    // may not empty another module's tables. The store's tools make the provider's registrations for it.
+    private static async Task EmptyAsTheLoginAsync(IMigrationDatabaseTools tools, string connectionString,
+        SchemaEmptyOptions options, CancellationToken cancellationToken) {
+        await using var own = await tools.CreateScratchDatabaseAsync(connectionString, cancellationToken);
+        var registrations = new ServiceCollection();
+        own.Redirect(registrations);
+        await using var provider = registrations.BuildServiceProvider();
+        await provider.GetRequiredService<IMigrationDatabaseTools>().EmptyTablesAsync(options, cancellationToken);
     }
 
     // An erased tenant keeps its row, so that its id is never given out again; a test's tenant does not.
