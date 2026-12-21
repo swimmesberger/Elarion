@@ -1,0 +1,63 @@
+using System.Reflection;
+using AwesomeAssertions;
+using Elarion.Generators;
+using Microsoft.CodeAnalysis;
+using Xunit;
+
+namespace Elarion.Tests.Generators;
+
+/// <summary>
+/// Spec 0086, FR-030 and FR-035: the names this change removed are gone, with nothing standing in for them. The
+/// diagnostics are read from the descriptors the generators report with, the types from every Elarion package this test
+/// suite loads.
+/// </summary>
+public sealed class RemovedNamesTests {
+    [Fact]
+    public void Spec0086_FR030_TheDiagnosticsELAUTH017AndELAUTH018_DoNotExist() {
+        var ids = Descriptors().Select(static descriptor => descriptor.Id).ToHashSet(StringComparer.Ordinal);
+
+        ids.Should().Contain("ELAUTH019", "the generators' descriptors are found");
+        ids.Should().NotContain("ELAUTH017").And.NotContain("ELAUTH018");
+    }
+
+    [Fact]
+    public void Spec0086_FR035_TheRemovedAttributesAndTypes_AreNoTypeOfAnyElarionPackage() {
+        string[] removed = ["HandlerAttribute", "HandlerTransports", "McpHandlerAttribute", "ApplicationOnlyAttribute"];
+
+        var types = ElarionPackageTypes();
+
+        types.Should().Contain(static type => type.FullName == "Elarion.Abstractions.OperationAttribute",
+            "the packages' types are found");
+        types.Where(type => removed.Contains(type.Name, StringComparer.Ordinal))
+            .Select(static type => type.FullName).Should().BeEmpty();
+    }
+
+    private static IEnumerable<DiagnosticDescriptor> Descriptors() {
+        return typeof(AppModuleDiscoveryGenerator).Assembly.GetTypes()
+            .Where(static type => !type.ContainsGenericParameters)
+            .SelectMany(static type => type.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+            .Where(static field => field.FieldType == typeof(DiagnosticDescriptor))
+            .Select(static field => (DiagnosticDescriptor)field.GetValue(null)!);
+    }
+
+    // The packages are the Elarion assemblies beside the test suite, its own and the benchmarks' excepted.
+    private static List<Type> ElarionPackageTypes() {
+        var types = new List<Type>();
+        foreach (var path in ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)) {
+            var file = Path.GetFileNameWithoutExtension(path);
+            if (file != "Elarion" && !file.StartsWith("Elarion.", StringComparison.Ordinal)) continue;
+            if (file.StartsWith("Elarion.Tests", StringComparison.Ordinal)
+                || file.StartsWith("Elarion.Benchmarks", StringComparison.Ordinal)) continue;
+
+            var assembly = Assembly.Load(AssemblyName.GetAssemblyName(path));
+            try {
+                types.AddRange(assembly.GetExportedTypes());
+            }
+            catch (ReflectionTypeLoadException partial) {
+                types.AddRange(partial.Types.OfType<Type>().Where(static type => type.IsPublic || type.IsNestedPublic));
+            }
+        }
+
+        return types;
+    }
+}
