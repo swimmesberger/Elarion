@@ -147,9 +147,10 @@ public static class DbContextServiceCollectionExtensions {
             var enlistment = Enlistment(sp);
             configure(sp, options, enlistment.Connection);
             options.AddInterceptors(sp.GetRequiredService<SessionTransactionReplay>());
-            // A host that enforces module boundaries (ADR-0172): the context's commands run under the role of the
-            // module code that runs them, as the session's own statements do.
-            if (sp.GetService<ISqlSessionRoles>() is not null)
+            // A host that enforces module boundaries (ADR-0172) or tenant rows (ADR-0190): the context's commands run
+            // under the role of the module code that runs them and in the tenant in scope, as the session's own
+            // statements do. Outside a transaction the context opens the connection itself, so nothing else sets them.
+            if (sp.GetService<ISqlSessionRoles>() is not null || sp.GetService<SqlTenantRowsSetting>() is not null)
                 options.AddInterceptors(
                     new SessionRoleCommandInterceptor(enlistment), new SessionRoleConnectionInterceptor(enlistment));
             ((IDbContextOptionsBuilderInfrastructure)options).AddOrUpdateExtension(

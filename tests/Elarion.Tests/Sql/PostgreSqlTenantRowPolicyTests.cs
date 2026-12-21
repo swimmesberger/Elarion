@@ -7,6 +7,7 @@ using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
 using Elarion.Tests.Migrations;
 using Elarion.Tests.SqlMapping.BoundarySteps;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -253,6 +254,64 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
         }
     }
 
+    // An EF Core context on the session opens the connection itself outside a transaction: the session sets the tenant
+    // before its command as before its own statements, though the host enforces no module boundaries.
+    [Fact]
+    public async Task AnEfCoreQueryOutsideATransaction_SeesTheTenantsRowsOnly() {
+        var services = await MigratedAsync(efCore: true);
+        await InsertAsync(services, TenantA, "a1");
+        await InsertAsync(services, TenantA, "a2");
+        await InsertAsync(services, TenantB, "b1");
+
+        (await EfNamesAsync(services, TenantA)).Should().BeEquivalentTo("a1", "a2");
+        (await EfNamesAsync(services, TenantB)).Should().BeEquivalentTo("b1");
+        (await EfNamesAsync(services, null, system: true)).Should().HaveCount(3);
+    }
+
+    [Fact]
+    public async Task AnEfCoreCommandInAUnitOfWork_WritesAndReadsInTheTenant() {
+        var services = await MigratedAsync(efCore: true);
+        await InsertAsync(services, TenantA, "a1");
+        await InsertAsync(services, TenantB, "b1");
+
+        await using (var scope = services.CreateAsyncScope()) {
+            scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(TenantA);
+            var context = scope.ServiceProvider.GetRequiredService<TenantRowsDbContext>();
+            await using var transaction =
+                await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, Ct);
+            context.Projects.Add(new EfTenantProject { Id = Guid.CreateVersion7(), TenantId = Guid.Parse(TenantA), Name = "a2" });
+            await context.SaveChangesAsync(Ct);
+            (await context.Projects.CountAsync(Ct)).Should().Be(2);
+            await transaction.CommitAsync(Ct);
+        }
+
+        (await CountAsync(services, TenantA)).Should().Be(2L);
+        (await CountAsync(services, TenantB)).Should().Be(1L);
+    }
+
+    // The session's own statement leaves the connection open with the first tenant set: an EF Core command after the
+    // scope changed runs in the second tenant, outside a transaction and inside one.
+    [Fact]
+    public async Task AnEfCoreCommand_AfterTheTenantScopeChanged_RunsInTheNewTenant() {
+        var services = await MigratedAsync(efCore: true);
+        await InsertAsync(services, TenantA, "a1");
+        await InsertAsync(services, TenantA, "a2");
+        await InsertAsync(services, TenantB, "b1");
+
+        await using var scope = services.CreateAsyncScope();
+        var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var context = scope.ServiceProvider.GetRequiredService<TenantRowsDbContext>();
+        using (tenant.Scope(TenantA)) (await UnscopedCountAsync(session)).Should().Be(2L);
+
+        using (tenant.Scope(TenantB)) (await context.Projects.CountAsync(Ct)).Should().Be(1);
+
+        await using var transaction =
+            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, Ct);
+        using (tenant.Scope(TenantA)) (await context.Projects.CountAsync(Ct)).Should().Be(2);
+        using (tenant.Scope(TenantB)) (await context.Projects.CountAsync(Ct)).Should().Be(1);
+    }
+
     [Fact]
     public async Task Migrate_TakesThePolicyOffATableNoRecordScopes_AndLeavesTheOthersAlone() {
         var services = await MigratedAsync();
@@ -287,7 +346,7 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
         (await LoginCheckAsync(_appConnectionString!)).Should().BeEmpty();
     }
 
-    private async Task<ServiceProvider> MigratedAsync() {
+    private async Task<ServiceProvider> MigratedAsync(bool efCore = false) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         _ownerConnectionString = await fixture.CreateDatabaseAsync(Ct);
         await ExecuteAsync(_ownerConnectionString,
@@ -304,6 +363,9 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
         services.AddElarionPostgreSql(_appConnectionString);
         services.AddPostgreSqlTenantRows();
         services.AddScoped<ITenantContext>(static _ => new TenantContext(new NoTenantResolver()));
+        // Without module boundaries: no ISqlSessionRoles, only the tenant setting.
+        if (efCore)
+            services.AddElarionDbContext<TenantRowsDbContext>(static (options, connection) => options.UseNpgsql(connection));
         services.AddElarionMigrations(options => {
             options.ApplyOnStartup = false;
             options.AddCodeMigrations(new ApplicationStep("1", SqlTenantRowsTests.Schema));
@@ -326,6 +388,15 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
         var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
         using var entered = system ? tenant.SystemScope() : tenant.Scope(tenantId!);
         return await UnscopedCountAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>());
+    }
+
+    // Outside a transaction, in a fresh scope: the context opens the session's connection itself.
+    private static async Task<List<string>> EfNamesAsync(IServiceProvider services, string? tenantId, bool system = false) {
+        await using var scope = services.CreateAsyncScope();
+        var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
+        using var entered = system ? tenant.SystemScope() : tenant.Scope(tenantId!);
+        var context = scope.ServiceProvider.GetRequiredService<TenantRowsDbContext>();
+        return await context.Projects.Select(static project => project.Name).ToListAsync(Ct);
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Elarion.Sql", "ELSQL068",
@@ -372,4 +443,27 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
             lock (entries) entries.Add((logLevel, eventId, formatter(state, exception)));
         }
     }
+}
+
+/// <summary>An EF Core context over <c>tenant_projects</c>, which the policy scopes; the model adds no tenant filter.</summary>
+public sealed class TenantRowsDbContext(DbContextOptions<TenantRowsDbContext> options) : DbContext(options) {
+    public DbSet<EfTenantProject> Projects => Set<EfTenantProject>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder) {
+        modelBuilder.Entity<EfTenantProject>(project => {
+            project.ToTable("tenant_projects");
+            project.Property(p => p.Id).HasColumnName("id");
+            project.Property(p => p.TenantId).HasColumnName("tenant_id");
+            project.Property(p => p.Name).HasColumnName("name");
+        });
+    }
+}
+
+/// <summary>A row of <c>tenant_projects</c> as an EF Core entity.</summary>
+public sealed class EfTenantProject {
+    public required Guid Id { get; init; }
+
+    public required Guid TenantId { get; init; }
+
+    public required string Name { get; init; }
 }
