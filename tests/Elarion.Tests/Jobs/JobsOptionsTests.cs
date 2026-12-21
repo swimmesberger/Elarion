@@ -41,6 +41,47 @@ public sealed class JobsOptionsTests {
         read.Should().Throw<InvalidOperationException>().WithMessage($"*'{key}' must be {expected}.");
     }
 
+    [Fact]
+    public void Spec0093_FR001_FR002_AWeight_IsOneByDefault_AndConfigurationIsReadOnTopOfCode() {
+        var options = Options(
+            [
+                new("Elarion:Jobs:Queues:ocr-normal:Weight", "3"), new("Elarion:Jobs:Queues:ocr-premium:PerNode", "4"),
+                new("Elarion:Jobs:Queues:ocr:PerNode", "2")
+            ],
+            static options => {
+                options.Queues["ocr-normal"] = new JobQueueOptions { Weight = 5 };
+                options.Queues["ocr-premium"] = new JobQueueOptions { Weight = 8 };
+            });
+
+        options.Queues["ocr"].Weight.Should().Be(1);
+        options.Queues["ocr-normal"].Weight.Should().Be(3);
+        options.Queues["ocr-premium"].Weight.Should().Be(8, "the section sets a limit of the queue and no weight");
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("1.5")]
+    [InlineData("1001")]
+    [InlineData("x")]
+    public void Spec0093_FR003_AWeightThatIsNoWholeNumberFromOneToAThousand_IsRefused_AndTheMessageSaysWhatToUse(string value) {
+        var read = () => Options([new("Elarion:Jobs:Queues:ocr:Weight", value)]);
+
+        read.Should().Throw<InvalidOperationException>()
+            .WithMessage("*'Elarion:Jobs:Queues:ocr:Weight' must be a whole number from 1 to 1000.*lower Priority*PerNode to 0*pause*");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(1001)]
+    public void Spec0093_FR003_AWeightOutsideTheRange_IsRefusedInCodeToo(int value) {
+        var set = () => new JobQueueOptions { Weight = value };
+
+        set.Should().Throw<ArgumentOutOfRangeException>().WithMessage("*Weight*from 1 to 1000*lower Priority*");
+        new JobQueueOptions { Weight = 1000 }.Weight.Should().Be(1000);
+    }
+
     private static JobsOptions Options(
         IEnumerable<KeyValuePair<string, string?>> configuration, Action<JobsOptions>? configure = null) {
         var root = new ConfigurationBuilder().AddInMemoryCollection(configuration).Build();

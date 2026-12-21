@@ -138,9 +138,10 @@ that is paused:
 | `oldestOverdueAt` | The due time of the oldest waiting job whose due time has passed; empty when none is due. It says how long the queue's work has waited for a place. |
 | `perNode`, `acrossNodes` | The [limits](/docs/capabilities/jobs#queues-and-limits) as the answering node is configured; empty for none. |
 | `priority` | The queue's [priority](/docs/capabilities/jobs#a-priority-among-queues) as the answering node is configured; `0` for none. |
+| `weight` | The queue's [weight](/docs/capabilities/jobs#a-weight-among-the-queues-of-one-priority) among the queues of its priority as the answering node is configured; `1` for none. |
 | `pausedAt`, `pauseNote` | Since when the queue is paused and why; empty when it is not paused. |
 
-A queue's limits stay configuration. No operation changes them.
+A queue's limits, priority and weight stay configuration. No operation changes them.
 
 ## Tenants
 
@@ -264,7 +265,7 @@ export const labels = createLabels({
 | --- | --- | --- |
 | `/jobs` | The jobs with the filter of `jobs.list`, newest first, with state, attempts, last error and progress | `jobs.list` |
 | `/jobs/$jobId` | One job with its stored command and saved state; retry and cancel | `jobs.get` |
-| `/jobs/queues` | Each queue with its waiting and running jobs, oldest overdue job, limits, priority and pause | `jobs.queues.list` |
+| `/jobs/queues` | Each queue with its waiting and running jobs, oldest overdue job, limits, priority, weight and pause | `jobs.queues.list` |
 | `/jobs/schedules` | Each schedule with its next time and pause; pause, resume and run now | `jobs.schedules.list` |
 
 - **A control is offered only to a user who holds the permission of its operation.** A user with the `Read` set sees

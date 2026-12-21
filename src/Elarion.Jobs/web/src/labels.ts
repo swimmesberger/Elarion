@@ -112,6 +112,7 @@ export const labels = {
   "jobs.queues.column.oldestOverdueAt": "Oldest overdue",
   "jobs.queues.column.limits": "Limits",
   "jobs.queues.column.priority": "Priority",
+  "jobs.queues.column.weight": "Weight",
   "jobs.queues.column.pause": "Paused",
   "jobs.queues.limits": "{perNode} per node, {acrossNodes} across nodes",
   "jobs.queues.limit.none": "none",
