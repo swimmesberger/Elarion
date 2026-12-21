@@ -32,6 +32,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
+    <!-- The blob-store load runner times range reads, which the IBlobStore contract does not offer yet (ADR-0250). -->
+    <InternalsVisibleTo Include="Elarion.Benchmarks"/>
   </ItemGroup>
 
 </Project>
