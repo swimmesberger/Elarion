@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: "Spec 0039: module read surfaces"
-description: "What a developer gets when modules read each other's data in the one database: a read surface a module publishes with [ReadSurface], private relations, read dependencies derived from the SQL, a host that refuses an uncomposed required source, optional sources behind a gate, a drift check that fails every reader of a changed surface, safe composition changes between deployments, and, opt-in on PostgreSQL, a database role per module that enforces the boundary at run time."
+description: "What a developer gets when modules read each other's data in the one database: a read surface a module publishes with [ReadSurface], private relations, read dependencies derived from the SQL, a host that refuses an uncomposed required source, optional sources behind a gate, a drift check that fails every reader of a changed surface, safe composition changes between deployments, and, opt-in on PostgreSQL, a database role per module that holds the boundary in its migrations and on a host that runs as the module."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-08T22:00:00Z }
 status: stable
 ---
@@ -64,8 +64,8 @@ A module owns its tables; another module reports over them.
   (`Copy_ReadsOrWritesTheRelationItNames`, `AMigrationScript_ThatHooksOrWritesAnotherModulesTable_IsReported`).
 - Given a name the code completes at run time (`$"… FROM billing.{table}"`, `"… FROM billing." + table`, a `{0}`
   placeholder, PL/pgSQL's `EXECUTE`), when the module builds, then nothing is reported for the part the text holds
-  (`ANameTheCodeBuildsAtRunTime_IsNotReported`, `DynamicSqlInAMigrationScript_IsNotReported`); on a host with
-  `EnforceModuleBoundaries()` the database refuses such a read of a private table.
+  (`ANameTheCodeBuildsAtRunTime_IsNotReported`, `DynamicSqlInAMigrationScript_IsNotReported`); on a host that runs
+  as the module the database refuses such a read of a private table.
 - Given a packaged module that sees only the owner's contract assembly, when the host builds, then a read of a private
   relation recorded in the module's manifest is `ELMOD025`
   (`TheManifest_RecordsTheSurface_TheReads_AndTheOptionalSources`,
@@ -159,77 +159,35 @@ An operator deploys releases in which a module is absent, composed, switched off
 
 ### Enforce module boundaries in PostgreSQL (P2)
 
-- Given a PostgreSQL host with `EnforceModuleBoundaries()`, when `db migrate` runs, then every module with a schema has
+What a host does with the roles while it serves, and a host that runs as one module, are specified in
+[spec 0089](0089-module-roles-without-a-role-switch.md), which withdrew the role switch per statement of this story.
+
+- Given a PostgreSQL host with `UseModuleRoles()`, when `db migrate` runs, then every module with a schema has
   a role that owns its objects, every other role may read its surface, and a second run changes nothing
-  (`PostgreSqlModuleBoundaryTests.Migrate_GivesEachModuleItsObjects_AndASecondRunChangesNothing`,
-  `ModuleRolePlanTests`).
-- Given that host, when a module's code reads another module's surface, then it succeeds; when it reads a private
-  table, then the database refuses it with SQLSTATE 42501; when it calls the other module through its contract in the
-  same transaction, then the callee writes its own tables and the caller is itself again afterwards
-  (`AModule_ReadsAnotherModulesSurface_ButNotItsTables_AndACallIntoItWritesThem_InOneTransaction`,
-  `StatisticsTests.TheDatabase_RefusesStatistics_ATableTimeTrackingKeepsPrivate`,
-  `ModuleContractCallTests.ACallThroughTheContract_RunsAsTheCallee_AndTheCallerIsItselfAfterwards`).
-- Given module code outside a transaction, when it runs a statement, then it runs under its module's role and the
-  connection goes back to the pool as the login
-  (`OutsideATransaction_ModuleCodeRunsUnderItsRole_AndTheConnectionGoesBackAsTheLogin`,
-  `SqlSessionRoleTests.OutsideATransaction_TheSessionSetsTheRoleOnce_AndResetsItBeforeTheConnectionGoes`).
-- Given code in no module and a superuser login, when it runs a statement inside or outside a transaction, then it
-  runs under the application's role, reads the read surface and the application's schema, and a module's private table
-  is refused with SQLSTATE 42501 (`CodeInNoModule_RunsAsTheApplicationsRole_EvenForASuperuserLogin`,
-  `SqlSessionRoleTests.CodeInNoModule_RunsAsTheApplicationsRole_NeverAsTheLogin`).
-- Given a one-shot session or transaction of a database handle, when module code runs a statement on it, then it runs
-  under the module's role and the connection goes back as the login
-  (`SqlSessionRoleTests.AOneShotSession_SwitchesLikeTheScopedSession_AndGoesBackAsTheLogin`,
-  `SqlSessionRoleTests.AOneShotTransaction_TakesOnTheRoleWithSetLocal_AndTheCatalogsSessionSwitchesToo`).
+  (`PostgreSqlModuleRoleTests.Migrate_GivesEachModuleItsObjects_AndASecondRunChangesNothing`, `ModuleRolePlanTests`).
+- Given a migration script of a module that reads another module's private table, when `db migrate` runs it, then the
+  database refuses it with SQLSTATE 42501
+  (`PostgreSqlModuleRoleTests.AMigrationScript_ThatReadsAnotherModulesPrivateTable_IsRefused`).
+- Given a host that runs as a module, when its code reads another module's surface, then it succeeds; when it reads a
+  private table, then the database refuses it with SQLSTATE 42501
+  (`PostgreSqlModuleRoleTests.AHostThatRunsAsAModule_ReadsASurfaceAndWritesItsOwnTables`,
+  `AHostThatRunsAsAModule_IsRefusedAnotherModulesPrivateTable`,
+  `StatisticsTests.TheDatabase_RefusesStatistics_ATableTimeTrackingKeepsPrivate`).
 - Given a code migration step that resolves its own session, when `db migrate` runs it, then the objects it creates
-  are owned by its stream's role (`ACodeStepThatResolvesItsOwnSession_CreatesObjectsItsStreamsRoleOwns`,
-  `ModuleCodeEntryTests.ACodeMigrationStep_AndASeed_RunAsTheirModuleCode_WhenTheHostTracksIt`).
-- Given a stream handler of a module, when a caller reads the stream, then its startup and every step run under its
-  module's role (`AStreamHandlerOfAModule_StartsAndReadsEveryStepAsItsRole`,
-  `StreamHandlerRegistrationGeneratorTests.AStream_RunsAsItsModuleCode_JustInsideObservability_WhenTheHostTracksIt`).
-- Given an actor, a connection or a connection observer of a module, when it runs, then it runs as its own module's
-  code, not its caller's (`ModuleCodeEntryTests.AnActorsTurns_RunAsTheActorsModuleCode_NotAsTheFirstCallers`,
-  `ModuleCodeEntryTests.AConnectionObserver_RunsAsItsOwnModuleCode_NotAsTheConnectionsHandler`,
-  `ConnectionSocketEndpointTests.UnderModuleCodeTracking_TheConnectionRunsAsItsHandlersModule`).
-- Given a nested unit of work of another module that rolls back, when the outer one continues, then it runs under its
-  own role (`SqlSessionRoleTests.ANestedUnitOfWorkThatRollsBack_LeavesTheRoleToTheSavepoint`).
+  are owned by its stream's role (`PostgreSqlModuleRoleTests.ACodeStepWithASessionOfItsOwn_LeavesObjectsItsStreamsRoleOwns`).
 - Given a login without `CREATEROLE`, when `db migrate` runs, then it stops and says so
   (`Migrate_WithALoginThatMayNotCreateRoles_StopsAndSaysSo`); given an orphaned stream, when `db drop-stream` runs, then
   the module's role is dropped too (`DropStream_DropsTheModulesRole`).
-- Given a SQLite host, when it calls `EnforceModuleBoundaries()`, then it throws
-  (`SqlSessionRoleTests.EnforceModuleBoundaries_OnSqlite_Throws`).
-- Given a host without `EnforceModuleBoundaries()`, when a contract is resolved or a statement runs, then it gets the
-  implementation itself and sends no role statement
-  (`ModuleContractCallTests.AHostThatDoesNotTrackModuleCode_GetsTheImplementationItself`,
-  `SqlSessionRoleTests.WithoutRoles_TheSessionSendsNoRoleStatement`).
-- Given a contract the generated forwarder cannot implement, when the module builds, then it warns `ELSG021` and
-  registers the implementation as before
-  (`ModuleContractCallGeneratorTests.AContractTheForwarderCannotImplement_IsReported_AndRegisteredAsBefore`).
+- Given a SQLite host, when it calls `UseModuleRoles()`, then it throws
+  (`ModuleRoleSessionTests.UseModuleRoles_OnSqlite_ThrowsAndNamesIt`).
+- Given a host without `UseModuleRoles()`, when `db migrate` runs, then it creates no role
+  (`ModuleRoleSessionTests.WithoutModuleRoles_NoRoleIsCreated`).
 
 ### Close the edges ordinary code goes around (P2)
 
 The boundary stops accidental coupling, not code that goes around the framework on purpose
 ([ADR-0181](../docs/decisions/0181-the-module-boundary-stops-accidental-coupling.md)).
 
-- Given a module's `[Service]` that is a `BackgroundService` on a host that enforces module boundaries, when the host
-  runs it, then its start, its loop, what the loop awaits, a `Task.Run` and a timer it starts, and its stop run as its
-  module's code, and a lifecycle service's lifecycle calls too; a kernel hosted service runs as no module; a host that
-  does not track module code gets the service itself; a failing loop still stops the host
-  (`ModuleHostedServiceTests.AModulesBackgroundService_AndWhatItStarts_RunAsItsModuleCode_WhenTheHostTracksIt`,
-  `AKernelHostedService_RunsAsNoModulesCode`, `AHostThatDoesNotTrackModuleCode_GetsTheHostedServiceItself`,
-  `AFailingModuleLoop_StillStopsTheHost`,
-  `ModuleServiceRegistrationGeneratorTests.GenerateServices_HostedSingleton_RegistersHostedServiceLookup`).
-- Given that hosted service on PostgreSQL, when its loop and a timer it starts read the module's own table and another
-  module's private table, then the first succeeds under the module's role and the second is refused with SQLSTATE 42501
-  (`PostgreSqlModuleBoundaryTests.AModulesHostedService_ReadsItsOwnTables_ButNotAnotherModules_AndSoDoesATimerItStarts`).
-- Given code of a module that opens a connection from a `DbDataSource`, constructs an `NpgsqlConnection`, or constructs
-  an EF Core context or creates one from `IDbContextFactory<T>`, when it builds, then it warns `ELMOD028`; an injected
-  context, code in no module, generated code and an `IDesignTimeDbContextFactory<T>` are not reported
-  (`ModuleConnectionAnalyzerTests`).
-- Given a host that enforces module boundaries and logs in as a superuser, when it starts, then it logs the warning
-  `ModuleBoundaryLoginSkipsRoles`; with a login that is neither a superuser nor `BYPASSRLS`, it logs none, and with a
-  `BYPASSRLS` login it warns again (`PostgreSqlModuleBoundaryTests.ASuperuserLogin_IsWarnedAtStartup`,
-  `ALoginWithoutSuperuserOrBypassRls_IsNotWarned_AndOneWithBypassRlsIs`).
 - Given `SECURITY DEFINER` in a module's migration script, when the module builds, then it warns `ELMOD029`; the same
   words in a comment, a string literal, a script of no module or a `.sql` file that is no migration script are not
   reported, nor are `SECURITY INVOKER` and a role named `definer`
@@ -239,7 +197,7 @@ The boundary stops accidental coupling, not code that goes around the framework 
 ### See it in a sample (P3)
 
 - Given the TimeTracking sample, when it runs, then a `Statistics` module reports over TimeTracking's read surface and
-  Payroll's optional one, its stream runs after both, and the host enforces the module boundaries
+  Payroll's optional one, its stream runs after both, and the host gives each module a role
   (`StatisticsTests.StatisticsMigrationStream_RunsAfterTheStreamsOfTheModulesItReads`,
   `HoursByProject_ReadsTimeTrackingsSurface`, `ModuleCompositionTests.TheModulesStartInDependencyOrder`).
 
@@ -307,34 +265,14 @@ The boundary stops accidental coupling, not code that goes around the framework 
   application sets `AheadOfPlan` to `Ignore`.
 - **FR-024**: The database commands of this spec MUST take `--tenant`, `--all-tenants` and `--catalog` on a store per
   tenant.
-- **FR-025**: `EnforceModuleBoundaries()` MUST be opt-in, and a host without it MUST behave as before.
-- **FR-026**: Under `EnforceModuleBoundaries()`, `db migrate` MUST give every module with a schema a role that owns its
+- **FR-025**: `UseModuleRoles()` MUST be opt-in, and a host without it MUST behave as before.
+- **FR-026**: Under `UseModuleRoles()`, `db migrate` MUST give every module with a schema a role that owns its
   objects and may read only the other modules' read surfaces, idempotently on every run, and MUST stop with a message
   when the login may not create roles.
-- **FR-027**: Under `EnforceModuleBoundaries()`, a handler, a stream handler (its startup and every step), an event
-  consumer, a scheduled job, an actor (activation, turns, deactivation), a connection and its observers, a code
-  migration step and a seed, and a call through a module contract implemented by a module's `[Service]` MUST run their
-  statements under their module's role, and the caller MUST be its own module again after a contract call.
-- **FR-028**: A contract the generated forwarder cannot implement MUST be warned (`ELSG021`).
-- **FR-029**: `db drop-stream` MUST drop the module's role under `EnforceModuleBoundaries()`.
-- **FR-030**: `EnforceModuleBoundaries()` MUST throw on a host that names SQLite.
-- **FR-032**: Under `EnforceModuleBoundaries()`, a statement of code in no module MUST run under the application's role,
-  taken on explicitly, so that it reads the read surfaces and the application's schema and never a module's private
-  table, whatever privileges the login holds.
-- **FR-033**: Under `EnforceModuleBoundaries()`, a one-shot session or transaction opened from a database handle the
-  framework registers (`ISqlDatabase`, `ISqlCatalogDatabase`, a tenant store's) MUST switch roles like the scoped
-  session, and MUST go back to the pool as the login.
+- **FR-029**: `db drop-stream` MUST drop the module's role under `UseModuleRoles()`.
+- **FR-030**: `UseModuleRoles()` MUST throw on a host that names SQLite.
 - **FR-031**: The TimeTracking sample MUST show a composing module over a required and an optional source on a host
-  that enforces module boundaries.
-- **FR-036**: Under `EnforceModuleBoundaries()`, a module's `[Service]` that is an `IHostedService` or a
-  `BackgroundService` MUST run as its module's code from its start to its stop, including the work it starts, and a
-  `BackgroundService` MUST stay one to the host.
-- **FR-037**: Code of a module that opens a connection past the SQL session (`OpenConnection`, `OpenConnectionAsync`,
-  `CreateConnection`, `CreateCommand` or `CreateBatch` on a `DbDataSource`, `new NpgsqlConnection`, an EF Core context
-  constructed or created from `IDbContextFactory<T>`) MUST be warned (`ELMOD028`), and the warning MUST stay one under
-  `TreatWarningsAsErrors`; code in no module, generated code and an `IDesignTimeDbContextFactory<T>` MUST NOT be.
-- **FR-038**: Under `EnforceModuleBoundaries()`, a host whose login is a superuser or has `BYPASSRLS` MUST log a warning
-  at startup that names the fix, in every environment, and MUST NOT hold up or refuse its start.
+  with `UseModuleRoles()`.
 - **FR-039**: `SECURITY DEFINER` in a module's migration script, outside comments and string literals, MUST be warned
   (`ELMOD029`), and the warning MUST stay one under `TreatWarningsAsErrors`.
 
@@ -345,8 +283,8 @@ The boundary stops accidental coupling, not code that goes around the framework 
 - **SC-002**: A module author can change any relation outside its read surface without breaking another module.
 - **SC-003**: A change of a read surface that breaks a reader is found before the change merges.
 - **SC-004**: A module removed from an application and composed again later finds its data as it left it.
-- **SC-005**: On PostgreSQL, no module reads another module's private data through the SQL session, whatever text its
-  statements are built from; a module whose code goes around the session is told so by its build.
+- **SC-005**: On PostgreSQL, no module's migrations, and no host that runs as one module, read another module's
+  private data, whatever text their statements are built from.
 
 ## Out of scope
 
@@ -360,11 +298,10 @@ The boundary stops accidental coupling, not code that goes around the framework 
 - Versioned read surfaces.
 - Enforcement on SQLite, which has no roles.
 - Code that goes around the framework on purpose
-  ([ADR-0181](../docs/decisions/0181-the-module-boundary-stops-accidental-coupling.md)): a hosted service the host
-  registers by hand or a thread of a module's own, which enters its module by hand; a connection opened straight from the
-  data source and an EF Core context not enlisted in the session, which take on no role and are warned at build time
-  (`ELMOD028`); a custom `AddElarionSqlDatabase<TDatabase>` handle's one-shot session; a `SECURITY DEFINER` routine,
-  warned in a module's migration script (`ELMOD029`).
+  ([ADR-0181](../docs/decisions/0181-the-module-boundary-stops-accidental-coupling.md)): a `SECURITY DEFINER`
+  routine, warned in a module's migration script (`ELMOD029`).
+- A database refusal between the modules of a host of several modules: there the build is the boundary
+  ([spec 0089](0089-module-roles-without-a-role-switch.md)).
 - Materialized views as framework machinery: a scheduled job that refreshes one is a recipe.
 
 ## Decisions
@@ -374,6 +311,8 @@ The boundary stops accidental coupling, not code that goes around the framework 
 - [ADR-0172](../docs/decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md): module boundaries are
   enforced by a role per module.
 - [ADR-0181](../docs/decisions/0181-the-module-boundary-stops-accidental-coupling.md): the module boundary stops
-  accidental coupling; hosted services, `ELMOD028`, the login check, `ELMOD029`.
+  accidental coupling; `ELMOD029`.
+- [ADR-0248](../docs/decisions/0248-a-module-role-belongs-to-a-connection-not-to-the-code-that-runs.md): a module role
+  belongs to a connection, not to the code that runs; withdraws the role switch per statement.
 - [ADR-0143](../docs/decisions/0143-module-migration-streams.md) and
   [ADR-0140](../docs/decisions/0140-the-module-model.md): module migration streams and the module model.

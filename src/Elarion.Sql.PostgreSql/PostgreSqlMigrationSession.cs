@@ -41,7 +41,7 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
         _connection = connection;
         // A host that enforces tenant rows (ADR-0190): the session works in the system scope and keeps the policies.
         _tenantRows = tenantRows ? new TenantRowPolicyProvisioner(connection, commandTimeoutSeconds, logger) : null;
-        // A host that enforces module boundaries (ADR-0172): each stream runs under its module's database role.
+        // A host with module roles (ADR-0172, ADR-0248): each stream runs under its module's database role.
         _roles = rolePrefix is null
             ? null
             : new ModuleRoleProvisioner(connection, rolePrefix, schema, historyTableName, commandTimeoutSeconds, holdsLock,

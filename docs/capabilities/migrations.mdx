@@ -548,7 +548,7 @@ that. Every one of these keeps the database's history:
   module that reads a removed one does not build unless it reads it as an
   [optional source](/docs/concepts/modules#optional-sources), which then answers not-found
   ([Switched off is not absent](/docs/concepts/modules#switched-off-is-not-absent)).
-- **Its role follows**, on a host that [enforces module boundaries](#module-roles): kept while the module is switched
+- **Its role follows**, on a host with [module roles](#module-roles): kept while the module is switched
   off, dropped by `db drop-stream`, created again when the module comes back.
 
 ### A downgrade is refused
@@ -569,28 +569,38 @@ when the module's old steps were the newest of that stream.
 
 The build checks what a module reads of another module's schema in the SQL text it can see
 ([Reading across modules](/docs/concepts/modules#reading-across-modules)), with or without a schema, in `COPY` and in
-a trigger's `ON`. On PostgreSQL a host can make the database refuse what it cannot see: a name composed at run time
-(interpolated, concatenated, PL/pgSQL's `EXECUTE`), a table named without its schema in a project without the schema
-snapshot, DDL on another module's table other than a trigger, a module built without Elarion's generators
-([ADR-0172](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md)):
+a trigger's `ON`, and warns (`ELMOD035`) where the text completes a relation name at run time. On PostgreSQL the
+database can hold a module to its schema too: each module gets a role of its own that owns its schema and runs its
+migrations, and a host can run as one module, whose connections the database then holds to that module
+([ADR-0172](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md),
+[ADR-0248](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0248-a-module-role-belongs-to-a-connection-not-to-the-code-that-runs.md)):
 
 ```csharp
 builder.Services.AddElarionMigrations();
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(connectionString)          // or UsePostgreSqlTenantStores(…)
-    .UseModuleRoles());                       // o => o.RolePrefix = "shop" to name the roles yourself
+    .UseModuleRoles());                       // roles => roles.RolePrefix = "shop" to name the roles yourself
 ```
 
-It is opt-in, and a host without it runs as before. On SQLite it throws: SQLite has no roles, and the build-time
+It is opt-in, and a host without it creates no role. On SQLite it throws: SQLite has no roles, and the build-time
 checks are the guard there.
 
-**What it is for.** The boundary stops one module from coupling to another's data by accident: a query that names a
-private table, a view built on one, a join a new developer adds without knowing whose table it is. It is not a sandbox
-against code that goes around the framework on purpose: code that opens its own connection, logs in with a superuser, or
-declares a `SECURITY DEFINER` function can read past it. Those edges are reported instead, at build time
-(`ELMOD028`, `ELMOD029`) or at startup (`ModuleBoundaryLoginSkipsRoles`), each described below
-([ADR-0181](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0181-the-module-boundary-stops-accidental-coupling.md)). The [module template](/docs/concepts/modules#a-packaged-module-from-the-template)'s
-reference host turns it on.
+**What it is for.** The boundary stops one module from coupling to another's data by accident: a migration that names a
+private table, a view built on one, a query a new developer adds without knowing whose table it is. It is not a sandbox
+against code that goes around the framework on purpose: code that sends a role statement of its own, or declares a
+`SECURITY DEFINER` function, can read past it; the function is reported at build time (`ELMOD029`)
+([ADR-0181](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0181-the-module-boundary-stops-accidental-coupling.md)).
+
+**Who is refused what.**
+
+| | A migration script, a code step on the plan's connection | The application while it serves |
+| --- | --- | --- |
+| A host of several modules | the stream's module role: refused another module's private relations | the login, which inherits every role: refused nothing between its modules |
+| A host that runs as one module (`RunAs`) | the same | that module's role: refused whatever lies outside the module |
+
+So in a host of several modules the build is the boundary while it serves: `ELMOD020`, `ELMOD021` and `ELMOD025` on
+the names it reads, `ELMOD035` where it cannot read one. A module's own tests, run on a host that runs as the module,
+are where the database refuses what the build could not see.
 
 **The roles.** Every module with a schema gets a `NOLOGIN` role, `{prefix}_{schema}`, that owns the module's objects;
 the application gets `{prefix}$app`, which owns the application's stream and the framework's stores. The prefix is the
@@ -612,68 +622,69 @@ schema to put it behind a boundary ([Module migration streams](#module-migration
    each on (`INHERIT TRUE, SET TRUE`), also where an earlier version granted a module's role without `INHERIT`, so
    run `db migrate` before a new version serves. The grant's options need PostgreSQL 16, Elarion's minimum
    ([ADR-0177](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0177-postgresql-16-is-the-minimum.md)).
-3. Grants each module's role `USAGE` and `CREATE` on its schema and every other role `USAGE`, and hands the objects the login owns in a
-   module's schema (created before enforcement was on) to the module's role.
-4. Runs each stream's steps under its role (`SET ROLE`), so the objects a module's migrations create are its own.
-5. After each module's stream, hands the module's role what the login created in its schema while the stream ran
-   (a code step on a connection of its own), then revokes whatever the other roles held on its tables and sequences and grants them
-   `SELECT` on the relations of its read surface that exist; a relation that left the surface is taken back, and one
-   the migrations did not create is a warning.
+3. Grants each module's role `USAGE` and `CREATE` on its schema and every other role `USAGE`, and hands the objects
+   the login owns in a module's schema (created before the module had a role) to the module's role.
+4. Runs each stream's steps under its role (`SET ROLE` on the plan's own connection), so the objects a module's
+   migrations create are its own, and a script that reads another module's private relation fails with SQLSTATE
+   `42501` and stops the migration.
+5. After each module's stream, hands the module's role what the login created in its schema while the stream ran,
+   then revokes whatever the other roles held on its tables and sequences and grants them `SELECT` on the relations of
+   its read surface that exist; a relation that left the surface is taken back, and one the migrations did not create
+   is a warning.
 6. At the end, lets every module role read and write the tables of the application's schema and use its sequences,
-   now and later, because the framework's stores (the outbox, idempotency records, the audit trail) are written inside
-   every module's transaction; the application's history table stays the application's.
+   now and later, because the framework's stores (the outbox, idempotency records, the audit trail) are written by
+   every module; the application's history table stays the application's.
 
 A view runs with its owner's rights, so a reader reads the surface view without any right on the tables under it.
 
-**At run time** the code of a module runs as its module's code (`ModuleCode`): every handler, stream handler (its
-startup and every step of its sequence), event consumer, node timer and seed; an actor's activation, turns and
-deactivation, as the module of the actor type; a connection, as the module of its handler (the handshake, the codec
-and what it does outside a handler), each connection observer as its own; a code migration step, as the module of its
-stream, so a session it resolves from `context.Services` creates objects its stream's role owns; a module's hosted
-service (a `[Service]` that is an `IHostedService` or a `BackgroundService`), from its start to its stop, with its loop
-and the work it starts (a `Task.Run`, a timer); a route the module maps in its `MapEndpoints` hook, for the whole
-request (the generated mapping marks it with `ModuleCodeMetadata` and `MapElarion` applies it; the host's middleware,
-authorization included, and the routes a host maps with `[ModuleEndpoints]` stay the application's); and a call through
-another module's contract, whose generated forwarder enters the implementation's module. The SQL session takes on that
-module's role before each statement: inside a transaction with `SET LOCAL ROLE`, so a rollback to a savepoint takes it
-back and a nested unit of work of another module puts the caller's role back when it commits; outside a transaction
-with `SET ROLE`, reset before the connection goes back to the pool. A one-shot session or transaction opened from
-`ISqlDatabase` or `ISqlCatalogDatabase` (`OpenSessionAsync`, `BeginTransactionAsync`) switches the same way, and an EF
-Core context enlisted in the session follows. Every module shares one connection pool. A read of another module's
-private table fails with SQLSTATE `42501`.
+**A code step that resolves a session of its own.** A `DbContext` or `ISqlSession` a code step resolves from
+`context.Services` connects as the application does, not on the plan's connection. On a host of several modules
+that is the login, and what it creates in the module's schema is handed to the module's role when the stream
+completes (step 5), so the other roles hold on it what they hold on any table of that schema. On a host that runs as a
+module it is that module's role, whichever stream the step belongs to: a step of another module's stream that writes
+its own schema through such a session is refused there, and so is required data or a seed that does. Use
+`context.ExecuteSqlAsync`, or adopt `context.Connection`, to run under the stream's role.
 
-**Code in no module runs as the application's role.** A statement of no module's code (the framework's own work, the
-application's code outside its modules, a test) runs as `{prefix}$app`, set explicitly like a module's role, never as
-the bare login: it reads every module's read surface and the application's schema, never a module's private tables,
-whatever the login is, a superuser or the owner of the module schemas included. It costs what a module's statements
-cost: one `SET LOCAL ROLE` per transaction, or one `SET ROLE` and one `RESET ROLE` per connection a scope holds outside
-a transaction. Code that none of the paths above starts and that must run as a module, a hosted service the host
-registers by hand (`AddHostedService<T>()`) or a thread of its own, enters its module's code by hand:
+**While the host serves** it sends no role statement: no statement per transaction, none when a connection is taken
+from the pool, in a handler, a job, a consumer, a hosted service or a call through a module contract alike. Its
+connections run as the login, which inherits every module's role, so the request path costs what it costs without
+module roles and the database refuses nothing between the host's modules. Nothing in a module's code enters a role: a
+module contract resolves to its implementation, and a module's hosted service is the service itself.
+
+### A host that runs as a module
+
+`RunAs` names a module as its `[AppModule("Name")]` declares it, and the host then runs as that module:
 
 ```csharp
-using var code = ModuleCode.Enter(typeof(DraftSweeper));
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseModuleRoles(roles => roles.RunAs = "Statistics"));
 ```
 
-A connection the code opens itself from the data source, past the session and the database handles, is not switched,
-nor is an EF Core context the session does not enlist (one built with `new` or created from an `IDbContextFactory<T>`):
-in a module's code both are the build warning
-[`ELMOD028`](/docs/reference/diagnostics#elmod--module-boundaries). Nor is a custom `ISqlDatabase` handle's one-shot
-session (`AddElarionSqlDatabase<TDatabase>`), nor the plan's own migration connection, which takes on each stream's role
-itself and runs the provisioning as the login.
+Every connection of the application's database, and of each tenant's store, starts with the module's role (the
+start-up option `-c role=…`, added after the `Options` the application set). PostgreSQL checks each statement as
+though the role had logged in, so a statement on another module's private relation fails with SQLSTATE `42501`
+whatever built its text and whatever the login may do, a superuser included; the pool's reset returns a connection to
+that role, so it holds in a transaction and outside one, after the connection went back to the pool. The module's own
+tables, the read surfaces it may read and the framework's stores in the application's schema stay open to it. It is
+for a module's own test host, the [reference host](/docs/concepts/modules#a-packaged-module-from-the-template) of a
+packaged module, or a process that serves one module.
 
-**The login.** Such a connection has the login's own rights. For a login without either attribute below they are the
-application role's; for a superuser they are every module's tables, and row-level security does not apply to a login
-with `BYPASSRLS`. So a host that enforces module boundaries reads the login's `rolsuper` and `rolbypassrls` when it
-starts, beside the start, and logs a warning, `ModuleBoundaryLoginSkipsRoles` (event id 1 of
-`Elarion.Sql.PostgreSql.ModuleBoundaryLoginCheck`), when either is set. It warns in every environment and never stops
-the start: the framework's own paths take on the roles whatever the login is. Connect with a login that is neither,
-with `CREATEROLE` so `db migrate` can provision the roles:
+- **`db migrate` connects as the login**, on a connection of its own without the start-up role, because it creates
+  the role a connection with the option cannot open without; `db drop-stream` does the same. So it migrates a database
+  that has no roles yet, and such a host needs `db migrate` before it serves.
+- **The host refuses to start** when `RunAs` names a module it does not compose, or one that declares no schema, and
+  when the application handed `AddElarionPostgreSql` a data source it built itself: the role is set on a data source
+  the framework builds, so pass the connection string and configure the builder through the `configure` argument.
+- **A seed runs as the module**, like the rest of the application's code: a seed of another module is refused there.
+- **The connections that only listen** (`Elarion.Settings.PostgreSql`, `Elarion.ClientEvents.PostgreSql`) build data
+  sources of their own and stay the login's.
+- **A test fixture** over such a host migrates and resets as on any host: `ElarionTestFixture` and
+  `TenantStoreTestFixture` empty the tables over the test database's own connection string, as the login
+  ([Testing](/docs/capabilities/testing)). A test that arranges another module's data uses a second host or a
+  connection of its own.
 
-```sql
-CREATE ROLE shop LOGIN PASSWORD '…' CREATEROLE NOSUPERUSER NOBYPASSRLS;
-```
-
-The container image's default `postgres` login is a superuser, so a development host logs the warning.
+### Functions, and when the composition changes
 
 **Functions.** Not held to a boundary: a `SECURITY DEFINER` function, which runs with its owner's rights for every
 caller, and the `EXECUTE` right on functions, which PostgreSQL grants to `PUBLIC` by default. A `SECURITY DEFINER`

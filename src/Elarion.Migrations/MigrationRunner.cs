@@ -249,7 +249,7 @@ public class MigrationRunner : IMigrationRunner {
     /// <summary>
     /// Drops one orphaned stream recorded at <paramref name="history"/>, under the plan's exclusive lock: everything
     /// <c>db drop-stream</c> removes for a module the application no longer composes happens here: the provider drops the
-    /// schema and, where the host enforces module boundaries, the module's database role (ADR-0172).
+    /// schema and, where the host gives each module a role (UseModuleRoles), the module's database role (ADR-0172).
     /// </summary>
     /// <returns>Whether the stream's tables and data were dropped with its history.</returns>
     private async Task<bool> DropOrphanedStreamAsync(IMigrationSession session, MigrationHistoryLocation history,

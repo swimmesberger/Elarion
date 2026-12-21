@@ -403,31 +403,35 @@ builder.AddElarion(elarion => elarion
 See [Authorization](/docs/concepts/authorization) and
 [Resource authorization](/docs/concepts/resource-authorization#hidden-not-forbidden).
 
-## Module boundaries (options, not config)
+## Module roles (options, not config)
 
-`UseModuleRoles(o => …)` after `UsePostgreSql(…)` or `UsePostgreSqlTenantStores(…)` gives every module with a
-schema a PostgreSQL role of its own, which may read another module's schema only through its read surface
-(`[ReadSurface]`); `db migrate` creates and grants the roles, and every path that runs a module's code (a handler,
-stream handler, job, event consumer, actor, connection, code migration step, seed, and a call through another
-module's contract) runs its statements under its module's role. A host that names SQLite throws: SQLite has no roles,
+`UseModuleRoles(roles => …)` after `UsePostgreSql(…)` or `UsePostgreSqlTenantStores(…)` gives every module with a
+schema a PostgreSQL role of its own, which owns the module's objects and may read another module's schema only through
+its read surface (`[ReadSurface]`); `db migrate` creates and grants the roles and runs each module's migrations under
+its role. While the host serves it sends no role statement: a host of several modules runs as the login, which inherits
+every role, and the database refuses nothing between its modules. A host that names SQLite throws: SQLite has no roles,
 and the build-time module checks are the guard there.
 
 ```csharp
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(connectionString)
-    .UseModuleRoles());
+    .UseModuleRoles());                                   // or roles => roles.RunAs = "Statistics"
 ```
 
 | Option | Default |
 | --- | --- |
 | `RolePrefix` | the login (`Username`) of the connection string — what the role names start with: `{prefix}_{schema}` for a module, `{prefix}$app` for the application. A name longer than 63 bytes keeps its start and ends in `_` and eight hex digits of a hash of the whole name. Set it when the connection string names no login, or when the login that migrates is not the login that serves |
+| `RunAs` | `null`, the host runs as the login. A module's name, as `[AppModule("Name")]` declares it: every connection of the application's database and of each tenant's store starts with that module's role (the start-up option `-c role=…`, after the `Options` the application set), so the database refuses a statement on another module's private relation with SQLSTATE `42501`, whatever the login may do. `db migrate` and `db drop-stream` connect as the login, without it |
+
+The host refuses to start, with one sentence, when `RunAs` names a module it does not compose or one that declares no
+schema (the sentence names the module), and when the application handed `AddElarionPostgreSql` a data source it built
+itself (the sentence says that the role is set on a data source the framework builds: pass the connection string and
+configure the builder through `configure`).
 
 The login that migrates needs `CREATEROLE` (or is a superuser); without it `db migrate` stops and says so. The login is a
 member of every role, inherits it and may take it on (PostgreSQL 16, the minimum, ADR-0177); `db migrate` runs before
-a new version serves. Code in no module does
-not run as the login: its statements take on the application's role, one role statement per transaction like a
-module's, so it reads the read surfaces and the application's schema and never a module's private table, even when the
-login is a superuser.
+a new version serves, and before a host that runs as a module serves, because it creates the role. See
+[Migrations › Module roles](/docs/capabilities/migrations#module-roles).
 
 ## Idempotency purge (options, not config)
 

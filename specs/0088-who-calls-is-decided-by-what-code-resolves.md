@@ -108,7 +108,7 @@ A developer uses after-commit work, domain events, a durable object and the loop
 
 A contributor adds an `AsyncLocal` to a package.
 
-- **Given** an `AsyncLocal`, a `ThreadLocal` or a `[ThreadStatic]` field under `src/` that is not one of the three
+- **Given** an `AsyncLocal`, a `ThreadLocal` or a `[ThreadStatic]` field under `src/` that is not one of the two
   ADR-0247 keeps, **when** `make check` runs, **then** it fails and names the file and ADR-0247.
 
 ### An application upgrades from the changelog (P3)
@@ -212,8 +212,8 @@ A contributor adds an `AsyncLocal` to a package.
 ### The repository
 
 - **FR-030**: `make check` MUST fail on an `AsyncLocal`, a `ThreadLocal` or a `[ThreadStatic]` field in a file under
-  `src/` that is not on the list of the three ADR-0247 keeps, and the failure MUST name the file and ADR-0247.
-- **FR-031**: `make check` MUST fail when one of the three is not preceded by a comment that starts with
+  `src/` that is not on the list of the two ADR-0247 keeps, and the failure MUST name the file and ADR-0247.
+- **FR-031**: `make check` MUST fail when one of the two is not preceded by a comment that starts with
   `// Ambient state (ADR-0247):`.
 
 ### Upgrade
@@ -231,15 +231,14 @@ A contributor adds an `AsyncLocal` to a package.
   the framework, does nothing to make a handler without `[Operation]` reachable from it.
 - **SC-003**: No caller reaches a handler that is no operation, and the reason is that no such way exists, not that a
   check refused.
-- **SC-004**: Three values remain on the execution flow in the packages, each with its reason beside it.
+- **SC-004**: Two values remain on the execution flow in the packages, each with its reason beside it.
 - **SC-005**: A call of an operation and a send of a handler are not slower than before the change.
 
 ## Out of scope
 
 - Who is checked and for what: spec 0086 holds, apart from the send that code makes by itself.
-- Module code, which stays on the execution flow; a session bound to its module is the alternative ADR-0247 names.
-  [Spec 0089](0089-module-roles-without-a-role-switch.md), approved, removes it with the role switch; the three
-  values of FR-031 and SC-004 are two once it is built.
+- Module code: [spec 0089](0089-module-roles-without-a-role-switch.md) removed it with the role switch, so seven
+  values were on the execution flow when this spec was started, and five of them go.
 - Two flows in one scope: they are not supported, and nothing is added to detect them.
 - A handler registered by hand: it has no way in and gets none.
 - The in-memory event pump and the connection registry, whose two values stay.
@@ -249,6 +248,6 @@ A contributor adds an `AsyncLocal` to a package.
 - [ADR-0246](../docs/decisions/0246-the-way-in-is-a-registration-of-its-own.md): the two registrations, and why not a
   mark, a scoped state or a parameter.
 - [ADR-0247](../docs/decisions/0247-ambient-state-needs-a-reason-no-object-can-meet.md): the rule for a value on the
-  execution flow, the five that go and the three that stay.
+  execution flow, the five that go and the two that stay.
 - [ADR-0245](../docs/decisions/0245-a-handler-is-code-an-operation-is-the-way-in.md): what an operation is and who
   is checked; its points 6, 7 and 13 are amended.

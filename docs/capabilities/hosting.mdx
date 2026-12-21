@@ -369,7 +369,7 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
 | `schema` | The schema it owns, whose migration stream it brings, or `null` |
 | `database` | The database its stores and migration stream are written for (`[AppModule(…, Database = …)]`), or `null` |
 | `databaseParts` | The part it declares for each database it supports (`[ModuleDatabasePart]`), each with `database` and `assembly`, composed or not |
-| `requiredPorts` | Each required port and the types registered for it, a module-internal port included while the module is switched on: exactly one when the host starts; a factory registration is shown as `a factory`; a module's `[Service]` registered under a module contract, resolved through its generated [contract forwarder](/docs/concepts/cross-module-communication#what-a-contracts-consumer-must-know), is shown by its type |
+| `requiredPorts` | Each required port and the types registered for it, a module-internal port included while the module is switched on: exactly one when the host starts; a factory registration is shown as `a factory` |
 | `extensionPoints` | Each extension point and its contributions, any number |
 | `capabilities` | Each capability the module's handlers use whose provider the host registers, the provider's service, the handlers, and whether the host's registrations provide it; the start check refuses the host when one is `false` ([host requirements](#a-modules-host-requirements)) |
 | `operations` | The names of its operations on the [operation wire](/docs/capabilities/transports/operations), each served at `{prefix}/{operation}`; an operation off the wire (MCP or a connection only) is not listed |

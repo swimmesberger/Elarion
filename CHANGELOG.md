@@ -9,20 +9,6 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
-- **A host that runs as one module** (`Elarion.Sql.PostgreSql`, `Elarion.Testing.Sql`, spec 0089 FR-011 to FR-016,
-  FR-030, ADR-0248): `UseModuleRoles(roles => roles.RunAs = "Statistics")` names a module as `[AppModule]` declares it,
-  and every connection of the application's database and of each tenant's store starts with that module's role (the
-  start-up option `-c role=…`, after the `Options` the application set). The database then refuses a statement on
-  another module's private relation with SQLSTATE `42501`, whatever the login may do, a superuser included, and a
-  connection keeps the role after it went back to the pool; the module's own tables, the read surfaces and the
-  framework's stores stay open to it. For a module's own test host, the reference host of a packaged module, or a
-  process that serves one module. `db migrate` and `db drop-stream` connect as the login, on a connection of their
-  own, so they work on a database that has no roles yet. The host refuses to start when `RunAs` names no composed
-  module, or one without a schema, and when the application handed `AddElarionPostgreSql` a data source of its own:
-  the role is set on a data source the framework builds. `ElarionTestDatabase.ResetAsync`, and with it
-  `ElarionTestFixture`, empties the tables over the test database's own connection string, not the host's data source,
-  so a fixture over such a host migrates and resets; `TenantStoreTestFixture` empties each tenant's store the same way,
-  over the store's own connection string. Run `db migrate` before such a host serves.
 - **`ELMOD035`, a relation name completed at run time** (`Elarion.Generators`, spec 0089 FR-017 to FR-019,
   ADR-0248): a warning where a module's SQL text, in code or in a migration script, holds only a part of a relation's
   name: beside an interpolated or a concatenated value (`$"… FROM billing.{table}"`, `"… FROM " + table`), a format
@@ -745,7 +731,7 @@ minor releases may include breaking changes.
   `CreatedAt` reads `created_at`. A property that matches several columns alike is the new error `ELSQL065`; name its
   column with `[SqlColumn]`. See
   [Records from the schema](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#records-from-the-schema).
-- **`EnforceModuleBoundaries()` names the modules it leaves to the application role** (`Elarion.Sql.PostgreSql`). A
+- **`UseModuleRoles()` names the modules it leaves to the application role** (`Elarion.Sql.PostgreSql`). A
   module that declares no schema gets no role, and a host whose modules all own no schema got only the application's
   role, with nothing in the log but `Handed N object(s) of schema public to the database role {prefix}$app`. `db migrate`
   now logs once, at `Information`, how many modules own no schema and which, and that their tables stay with the
@@ -769,30 +755,6 @@ minor releases may include breaking changes.
   outside comments and string literals; it stays a warning under `TreatWarningsAsErrors` and is suppressed the normal way
   when the door is intended. See
   [Diagnostics](https://elarion.wimmesberger.dev/docs/reference/diagnostics#elmod--module-boundaries).
-- **A login that skips the module roles is warned at startup** (`Elarion.Sql.PostgreSql`, ADR-0181). A host that
-  enforces module boundaries now reads its login's `rolsuper` and `rolbypassrls` when it starts, beside the start, and
-  logs the warning `ModuleBoundaryLoginSkipsRoles` (event id 1) when either is set: the framework's paths take on the
-  module roles whatever the login is, but a connection opened past the SQL session has the login's rights, every module's
-  tables for a superuser. It warns in every environment, Production included, and never stops the start; a check that
-  cannot connect logs at debug level. Connect with a `NOSUPERUSER NOBYPASSRLS` login that has `CREATEROLE`. See
-  [Module roles](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-roles).
-- **A connection a module opens past the SQL session is a build warning** (`Elarion`, ADR-0181). Module code that called
-  `OpenConnection`, `OpenConnectionAsync`, `CreateConnection`, `CreateCommand` or `CreateBatch` on a `DbDataSource`,
-  constructed an `NpgsqlConnection`, or built an EF Core context with `new` or from an `IDbContextFactory<T>` ran outside
-  the request's unit of work and, on a host that enforces module boundaries, under no module role, without a word. It is
-  now `ELMOD028` (warning), which stays a warning under `TreatWarningsAsErrors`; an injected context registered with
-  `AddElarionDbContext`, code in no module, generated code and an `IDesignTimeDbContextFactory<T>` are not reported. A
-  connection meant to go around the session is suppressed where it is opened. See
-  [Diagnostics](https://elarion.wimmesberger.dev/docs/reference/diagnostics#elmod--module-boundaries).
-- **A module's hosted services run as its module code** (`Elarion`, ADR-0181). On a host that enforces module
-  boundaries, a module's `[Service]` that is an `IHostedService` or a `BackgroundService` ran as no module's code, so its
-  loop ran under the application's role and could not read its own module's tables without `ModuleCode.Enter` by hand.
-  The generated registration now hands the host the service through the new `ModuleHostedService.For`, which wraps it
-  while the host tracks module code: `StartAsync`, `StopAsync` and the `IHostedLifecycleService` calls enter the
-  service's module, and the loop and what it starts (an awaited continuation, a `Task.Run`, a timer) carry it. A
-  `BackgroundService` stays one to the host, which still stops on a failing loop. A kernel hosted service, a host that
-  does not enforce module boundaries, and a module switched off are unchanged. See
-  [Hosted services](https://elarion.wimmesberger.dev/docs/concepts/services#hosted-services).
 - **JSON metadata of types many modules share is generated once** (`Elarion`, `Elarion.Abstractions`, ADR-0180). Every
   module that reached a shared-kernel type described it again in its `{ModuleClass}ElarionJsonMetadata`, though only
   one copy is used. An assembly marked `[assembly: SharedJsonMetadata]` now gets one
@@ -824,7 +786,7 @@ minor releases may include breaking changes.
   another module's, `ELMOD030` (warning) asks for the schema. `COPY name FROM` is a write and `COPY name TO` a read,
   `CREATE`, `DROP` and `ALTER TRIGGER … ON name` a write, and a function body written as a string literal is scanned
   like a dollar-quoted one. A name the code completes at run time (`$"… FROM billing.{table}"`, `"… FROM billing." +
-  table`, `{0}`, `%I`) is no longer read as the part the text holds; module roles refuse such a read at run time.
+  table`, `{0}`, `%I`) is no longer read as the part the text holds; `ELMOD035` warns about it (see above).
   See [Reading across modules](https://elarion.wimmesberger.dev/docs/concepts/modules#reading-across-modules).
 - **A view column's nullability follows subqueries and unions** (`Elarion.Sql.PostgreSql`, ADR-0183). `db snapshot`
   follows a view's plan below its root: a subquery in `FROM`, or a grouped view another view joins, by the column names
@@ -879,41 +841,41 @@ minor releases may include breaking changes.
   [Unique constraints as declared errors](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#unique-constraints-as-declared-errors).
 - **`InsertOrGetAsync(row)`** (`Elarion.Sql`, ADR-0173). A keyed record whose key is not generated inserts the row
   unless one with its key exists, and answers `SqlInsertOrGet<T>(Row, Inserted)` with the row as stored.
-- **Module boundaries enforced by PostgreSQL** (`Elarion.Abstractions`, `Elarion`, `Elarion.Sql`,
-  `Elarion.Sql.PostgreSql`, `Elarion.Migrations`, `Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0172).
-  `UsePostgreSql(…).EnforceModuleBoundaries()` (or after `UsePostgreSqlTenantStores`) gives every module with a schema
-  a `NOLOGIN` role, `{login}_{schema}`, that owns its schema's objects and may only use the other modules' schemas and
+- **Module roles in PostgreSQL** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Migrations`,
+  `Elarion.EntityFrameworkCore.UnitOfWork`, `Elarion.Testing.Sql`, ADR-0172, ADR-0248, spec 0089).
+  `UsePostgreSql(…).UseModuleRoles()` (or after `UsePostgreSqlTenantStores`) gives every module with a schema a
+  `NOLOGIN` role, `{login}_{schema}`, that owns its schema's objects and may only use the other modules' schemas and
   read their read surfaces, and the application a role, `{login}$app`, for its own stream and the framework's stores;
-  `PostgreSqlModuleBoundaryOptions.RolePrefix` replaces the login in the names. `db migrate` creates the roles, grants
-  the login membership (on PostgreSQL 16 and later `WITH INHERIT FALSE, SET TRUE`, inheriting only the application's),
-  hands each module's objects to its role, runs each stream under its role, and grants each read surface and revokes
-  the rest on every run; a login without `CREATEROLE` stops it with a message that says so. `db drop-stream` drops the
-  module's role with its schema, after each role that granted it a right on a table takes the right back (a role with
-  rights on the application's tables could not be dropped otherwise). Every handler, stream handler (its startup and
-  each step, through the new `StreamModuleCodeDecorator`), scheduled job and event consumer runs as its module's code
-  (`ModuleCode`, entered by the new `ModuleCodeDecorator` the generated pipeline attaches while the host tracks module
-  code), and so do an actor's activation, turns and deactivation (as the actor's module, no longer the first caller's),
-  a connection (as its handler's module) and each connection observer (as its own), a code migration step (as its
-  stream's module, so a session it resolves creates objects its stream's role owns) and a seed. The SQL session
-  switches the role per transaction (`SET LOCAL ROLE`), back after a nested unit of work of another module, and outside
-  a transaction with `SET ROLE`, reset before the connection goes back to the pool; an EF Core context in the session
-  switches before each command, and the one-shot sessions and transactions of the framework's database handles
-  (`ISqlDatabase`, `ISqlCatalogDatabase`, a tenant store's) switch too. Code in no module fails closed: it runs under
-  the application's role, set explicitly at one role statement per transaction, never as the login, so even a
-  superuser login reads only the read surfaces and the application's schema. A module that reads another module's
-  private table is refused by the database (SQLSTATE 42501). Calling it on a SQLite host throws. The module template's reference host
-  turns it on. See [Module roles](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-roles). New API: `ModuleCode`, `ModuleCodeTracking`, `ISqlSessionRoles`, the `ISqlSessionEnlistment` members
-  `PrepareStatement[Async]` and `ReleaseConnection`, the `IMigrationSession` hooks `BeginPlanAsync`,
-  `EnterStreamAsync`, `CompleteStreamAsync` and `EndPlanAsync` with `MigrationSessionPlan`, and an optional
-  `PostgreSqlModuleBoundaryOptions` on the `PostgreSqlMigrationDatabase` constructors.
-- **A call through a module contract runs as the callee's module** (`Elarion`, ADR-0172). A module's `[Service]`
-  registered under a module contract (a type of a module contract assembly, or an interface marked `[ModuleContract]`,
-  `[ExtensionPoint]` or `[RequiredPort]`) gets a generated forwarder that enters the implementation's module code around
-  every call and leaves it on return; a `Task` or `ValueTask` keeps it across its awaits, an `IAsyncEnumerable<T>`
-  (through the new `ModuleCodeAsyncEnumerable<T>`) across each step. It is put in front of the implementation only while
-  the host tracks module code, so a host without `EnforceModuleBoundaries()` resolves the implementation as before; the
-  implementation is now also registered as itself. A contract implementation that reaches the database itself no longer
-  calls `ModuleCode.Enter`. A contract the forwarder cannot implement is reported as `ELSG021` (warning).
+  `PostgreSqlModuleRoleOptions.RolePrefix` replaces the login in the names. `db migrate` creates the roles, grants the
+  login membership in each `WITH INHERIT TRUE, SET TRUE` (PostgreSQL 16 and later), hands each module's objects to its
+  role, runs each stream under its role, so a migration script that reads another module's private table is refused
+  (SQLSTATE 42501), then hands the role what the login created in the module's schema while the stream ran (a code step
+  on a connection of its own), and grants each read surface and revokes the rest, on every run; a login without
+  `CREATEROLE` stops it with a message that says so. `db drop-stream` drops the module's role with its schema, after
+  each role that granted it a right on a table takes the right back. While it serves, a host of several modules sends
+  no role statement and costs the database what a host without module roles costs: it runs as the login, which
+  inherits every role, so the database refuses nothing between its modules, and the build's checks on the SQL text are
+  the boundary there. A host that runs as one module is refused the rest:
+  `UseModuleRoles(roles => roles.RunAs = "Statistics")` names a module as `[AppModule]` declares it, and every
+  connection of the application's database and of each tenant's store starts with that module's role (the start-up
+  option `-c role=…`, after the `Options` the application set), and keeps it after it went back to the pool. The
+  database then refuses a statement on another module's private relation with SQLSTATE `42501`, whatever the login may
+  do, a superuser included; the module's own tables, the read surfaces and the framework's stores stay open to it. It
+  is for a module's own test host, the reference host of a packaged module, or a process that serves one module.
+  `db migrate` and `db drop-stream` connect as the login, on a connection of their own, so they work on a database
+  that has no roles yet; run `db migrate` before such a host serves. A code step, required data or a seed that
+  resolves a session of its own runs there under the module's role; one that uses its step's context runs as the
+  login. The host refuses to start when `RunAs` names no composed module, or one without a schema, and when the
+  application handed `AddElarionPostgreSql` a data source of its own: the role is set on a data source the framework
+  builds. `ElarionTestDatabase.ResetAsync`, and with it `ElarionTestFixture`, empties the tables over the test
+  database's own connection string, and `TenantStoreTestFixture` each tenant's store over the store's own, so a fixture
+  over such a host migrates and resets. Calling `UseModuleRoles()` on a SQLite host throws. The module template's
+  reference host, and the Billing sample's packaged module's, run as their module. See
+  [Module roles](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-roles). New API:
+  `PostgreSqlModuleRoleOptions` (`RolePrefix`, `RunAs`), the `ISqlSessionEnlistment` members `PrepareStatement[Async]`
+  and `ReleaseConnection`, the `IMigrationSession` hooks `BeginPlanAsync`, `EnterStreamAsync`, `CompleteStreamAsync`
+  and `EndPlanAsync` with `MigrationSessionPlan`, and an optional `PostgreSqlModuleRoleOptions` on the
+  `PostgreSqlMigrationDatabase` constructors.
 - **Read surfaces and derived read dependencies** (`Elarion.Abstractions`, `Elarion`, `Elarion.Migrations`,
   ADR-0171). A module publishes the relations of its schema other modules may read with `[ReadSurface("schema.name", …)]`
   on its `[AppModule]` class or `[assembly: ReadSurface]` in its contract assembly; every other relation of its schema
@@ -949,7 +911,8 @@ minor releases may include breaking changes.
   its own, reports in SQL over TimeTracking's read surface `time_tracking.booked_hours` (a required source, with a view
   of its own over it) and joins Payroll's `payroll.hourly_rates` in an `[OptionalSource("Payroll")]` handler, without
   referencing Payroll. Payroll gains the `payroll` schema with a rates table and `payroll.setRate`; the host turns on
-  `EnforceModuleBoundaries()`, and the module projects check their statements against the host's schema snapshot. See
+  `UseModuleRoles()`, a test of Statistics runs on a host that runs as Statistics and is refused TimeTracking's private
+  table, and the module projects check their statements against the host's schema snapshot. See
   `samples/TimeTracking/README.md`.
 - **Orphaned migration streams are reported, and `db drop-stream` drops one** (`Elarion.Migrations`,
   `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`, `Elarion.Sql.Tenancy`). A history table that no stream of the plan
@@ -1497,68 +1460,30 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
-- **`UseModuleRoles()` replaces `EnforceModuleBoundaries()`, and the login inherits every module role**
-  (`Elarion.Sql.PostgreSql`, spec 0089 FR-001 to FR-003, FR-007 to FR-010, FR-021, ADR-0248) **[BREAKING]**. The roles,
-  their names, the prefix and the grants stay. `db migrate` now grants the login every role `WITH INHERIT TRUE, SET
-  TRUE`; a module's role had `INHERIT FALSE`, and the same statement changes such a membership, so a database migrated
-  by an earlier version keeps its roles and its login inherits them from then on. After a module's stream it also hands
-  the module's role what the login created in the module's schema while the stream ran (a code step on a connection of
-  its own), before it grants the read surface. While the application serves nothing changes yet: statements of module
-  code still run under their module's role. The old names are removed, with no stub.
+- **Module roles no longer switch the role per statement** (`Elarion.Abstractions`, `Elarion`, `Elarion.AspNetCore`,
+  `Elarion.Generators`, `Elarion.Connections`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Sql.Tenancy`,
+  `Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0248, spec 0089) **[BREAKING]** for code written against the unreleased
+  module boundaries of ADR-0172. The SQL session, the one-shot sessions and transactions and an EF Core context no
+  longer switch the connection's role to the module whose code runs (`SET LOCAL ROLE`, `SET ROLE`, `RESET ROLE`), and
+  nothing records which module's code runs: a module contract resolves to the implementation its module registered, a
+  module's hosted `[Service]` is registered as itself, so a `BackgroundService` stays one to the host, and the routes a
+  module maps in `MapEndpoints` map as they are. The roles, their names, the prefix, the grants and the streams that
+  migrate under them stay (see Added). A database migrated by the earlier form keeps its roles; its module roles had
+  `INHERIT FALSE`, and the next `db migrate` makes the login inherit them, so run it before the new version serves.
 
-  | Before | Now |
+  | Removed | Instead |
   | --- | --- |
-  | `UsePostgreSql(…).EnforceModuleBoundaries()` | `UsePostgreSql(…).UseModuleRoles()` |
-  | `EnforceModuleBoundaries(o => o.RolePrefix = "shop")` | `UseModuleRoles(o => o.RolePrefix = "shop")` |
+  | `EnforceModuleBoundaries()`, `EnforceModuleBoundaries(o => o.RolePrefix = "shop")` | `UseModuleRoles()`, `UseModuleRoles(roles => roles.RolePrefix = "shop")`; `roles.RunAs = "Name"` for a host the database is to refuse |
   | `PostgreSqlModuleBoundaryOptions` | `PostgreSqlModuleRoleOptions`, with `RolePrefix` unchanged |
-
-  What to do: rename the call and the options type, and run `db migrate` before the new version serves, because the
-  login's memberships change. See
-  [Module roles](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-roles).
-- **A host with module roles sends no role statement while it serves** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`,
-  `Elarion.Sql.Tenancy`, `Elarion.EntityFrameworkCore.UnitOfWork`, spec 0089 FR-004, FR-023, ADR-0248) **[BREAKING]**.
-  The SQL session, the one-shot sessions and transactions and an EF Core context no longer switch the connection's role
-  to the module whose code runs (`SET LOCAL ROLE`, `SET ROLE`, `RESET ROLE`): a request on a host with
-  `UseModuleRoles()` costs the database the statements it costs without it. Its statements run as the login, which
-  inherits every module's role, so the database no longer refuses a module's code a private table of another module
-  while the host serves; the build's checks on the SQL text (`ELMOD020` to `ELMOD027`, `ELMOD030`) still do, and a
-  migration still runs under its stream's role. The warning at start for a login that is a superuser or has
-  `BYPASSRLS` under module roles (`ModuleBoundaryLoginSkipsRoles`) is gone with the switch it warned about. The tenant
-  setting (`elarion.tenant`, `EnforceTenantRows()`) is set as before, also on an EF Core context's commands.
-
-  | Removed | Instead |
-  | --- | --- |
-  | `ISqlSessionRoles` (`Elarion.Sql`), the role the session asked for before each statement | nothing: a connection keeps the login's role |
+  | `ModuleCode`, `ModuleCode.Enter(type)`, `ModuleCode.EnterIfTracked(services, type)`, `ModuleCode.Current`, `ModuleCodeTracking` (`Elarion.Abstractions`) | delete the call; nothing replaces it. A test that read `ModuleCode.Current` asserts what the code does |
+  | `ISqlSessionRoles` (`Elarion.Sql`) | nothing: a connection keeps the role it opened with |
+  | `ModuleCodeDecorator<TRequest, TResponse>`, `StreamModuleCodeDecorator<TRequest, TItem>`, `ModuleCodeAsyncEnumerable<T>` (`Elarion`), the stages the generated pipelines added | nothing |
+  | `ModuleHostedService` (`Elarion`) | the service itself |
+  | `ModuleContractServiceDescriptor` (`Elarion`) and the generated contract forwarder | a plain `ServiceDescriptor` of the contract and its implementation |
+  | `ModuleCodeMetadata` (`Elarion.AspNetCore`) | nothing |
   | the log message `ModuleBoundaryLoginSkipsRoles` (`Elarion.Sql.PostgreSql`, event id 1) | nothing; `TenantRowsLoginSkipsPolicies` still warns under `EnforceTenantRows()` |
-
-  What to do: an application that implemented or resolved `ISqlSessionRoles` deletes that code; a log filter or alert
-  on `ModuleBoundaryLoginSkipsRoles` can go.
-- **`ModuleCode` is removed, and with it everything that entered it** (`Elarion.Abstractions`, `Elarion`,
-  `Elarion.AspNetCore`, `Elarion.Generators`, `Elarion.Connections`, spec 0089 FR-005, FR-006, FR-022, FR-023,
-  ADR-0248) **[BREAKING]**. Nothing read the module code that runs once the SQL session stopped switching roles, so the
-  value that travelled on the execution flow goes, with the stages and wrappers that set it. A module contract resolves
-  to the implementation its module registered, with no generated forwarder in front of it; a module's hosted
-  `[Service]` is registered as the service itself, so the host starts and stops that instance and a `BackgroundService`
-  stays one; the routes a module maps in its `MapEndpoints` map onto the host's group as they are. Handlers, stream
-  handlers, event consumers, node timers, actors, durable objects, connections, connection observers, code migration
-  steps and seeds no longer enter anything. The generated pipeline of a handler and of a stream handler loses its
-  conditional stage.
-
-  | Removed | Instead |
-  | --- | --- |
-  | `ModuleCode`, `ModuleCode.Enter(type)`, `ModuleCode.EnterIfTracked(services, type)`, `ModuleCode.Current` (`Elarion.Abstractions`) | delete the call; nothing replaces it |
-  | `ModuleCodeTracking` (`Elarion.Abstractions`) | nothing |
-  | `ModuleCodeDecorator<TRequest, TResponse>`, `StreamModuleCodeDecorator<TRequest, TItem>` (`Elarion`), the stages the generated pipelines added | nothing |
-  | `ModuleHostedService` (`Elarion`), the wrapper of a module's hosted service | the service itself |
-  | `ModuleContractServiceDescriptor` (`Elarion`), the registration of a module contract's forwarder | a plain `ServiceDescriptor` of the contract and its implementation |
-  | `ModuleCodeMetadata` (`Elarion.AspNetCore`), the metadata on a module's own routes | nothing |
-  | `ELMOD028`, a module that opens a database connection past the SQL session | nothing; a `#pragma warning disable ELMOD028` can go |
-  | `ELSG021`, a module contract its forwarder could not implement | nothing; a suppression of it can go |
-
-  What to do: delete every `using var code = ModuleCode.Enter(typeof(…));` and `ModuleCode.EnterIfTracked(…)`, for
-  example in a hosted service an application registers by hand; nothing replaces it. Remove `ELMOD028` and `ELSG021`
-  from `#pragma` lines, `NoWarn` and `.editorconfig`. A test that read `ModuleCode.Current` asserts what the code does
-  instead.
+  | `ELMOD028`, a module that opens a connection past the SQL session | nothing; remove it from `#pragma` lines, `NoWarn` and `.editorconfig` |
+  | `ELSG021`, a module contract its forwarder could not implement | nothing; remove its suppressions |
 - **A handler is code; an operation is the way in** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
   `Elarion.Grpc`, `Elarion.AspNetCore`, `Elarion.Actors`, `Elarion.WebDav`, `Elarion.WebPush.AspNetCore`,
   `Elarion.Testing.Sql`, ADR-0245, spec 0086) **[BREAKING]**. `[Operation]`, the new name of `[Handler]`, is the one
@@ -1988,13 +1913,8 @@ minor releases may include breaking changes.
   (`ELMOD024`). See
   [Reading across modules](https://elarion.wimmesberger.dev/docs/concepts/modules#reading-across-modules).
 - **BREAKING (binary): `PostgreSqlMigrationDatabase`'s constructors take a trailing optional
-  `PostgreSqlModuleBoundaryOptions? boundaries`** (`Elarion.Sql.PostgreSql`, ADR-0172). Source that calls them compiles
+  `PostgreSqlModuleRoleOptions? moduleRoles`** (`Elarion.Sql.PostgreSql`, ADR-0172). Source that calls them compiles
   unchanged; an assembly compiled against the previous signature must be rebuilt.
-- **A module's `[Service]` registered under a module contract is resolved through a factory** (`Elarion`, ADR-0172).
-  The registration (`ModuleContractServiceDescriptor`) puts the generated contract forwarder in front of the
-  implementation while the host tracks module code and keeps the implementation's type, so the composition document
-  and the start check still name it. Code that reads `ServiceDescriptor.ImplementationType` of such a contract sees
-  `null`.
 - **A database ahead of the migration plan is refused** (`Elarion.Migrations`). A stream whose history records a
   version above every version its plan knows (its versioned steps and baseline scripts) was migrated by a newer
   release; `ValidateAsync` now reports it and `MigrateAsync` refuses it before any step runs, naming the stream, the
@@ -2540,13 +2460,6 @@ minor releases may include breaking changes.
   `[SettingDefinitions]` containers declare, and the types it reaches. A value type the generator does not describe
   is not an `ELRPC016` error: it still comes from a context, the module's or the host's, as before. A context a module
   declared only for its settings can be removed.
-- **A route a module maps itself runs as the module's code** (`Elarion.AspNetCore`, `Elarion.Generators`, ADR-0172). With
-  `EnforceModuleBoundaries`, a route a module mapped in its `MapEndpoints` hook ran its statements under the
-  application's role, so it could not read the module's own tables (`42501`) unless it entered `ModuleCode` by hand. The
-  generated mapping now puts `ModuleCodeMetadata` on those routes, and `MapElarion` runs each of them as the module's
-  code for the whole request when the host enforces module boundaries; a host that does not gets no wrapper. The host's
-  middleware, authorization included, and the routes a host maps with `[ModuleEndpoints]` still run as the
-  application. Remove a hand-written `ModuleCode.Enter` from such a route; it is harmless if left.
 - **The host requirements name the types that protect columns** (`Elarion`). A module whose types inject
   `IColumnProtector` was listed as "handlers that use ProtectedColumns: …"; it now reads "types that protect columns:
   …", in the requirements list and the module template's README block.

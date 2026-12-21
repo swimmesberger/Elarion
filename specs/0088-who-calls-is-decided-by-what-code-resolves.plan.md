@@ -37,7 +37,7 @@ that refuses while the mark is not set. The packages leave the mark in 9 files a
 | the transports that call the application's handlers by type resolve the way in; the check at start asks whether the way in is registered, where it reads `[Operation]` from the handler's metadata today | `Elarion.WebPush.AspNetCore`, `Elarion.WebDav`, `src/Shared/WayIn/HandlerWayIn.cs` |
 | the after-commit queue, the publish depth and the durable object chain become fields | `AfterCommitWork`, `InMemoryDomainEventBus`, `DurableObjectRuntime` |
 | `ITenantLoop` scoped; the job's scope says that a schedule's job runs in a tenant's store; `ScheduleRunInTenant` deleted | `Elarion.Sql.Tenancy`, `Elarion/Jobs`, `Elarion.Jobs` |
-| the comment at the three values that stay; the pump's field gets a name of its own, since `OwnFlow` now names the helper that starts a flow that inherits nothing (`src/Shared/OwnFlow`), which stays | `ModuleCode`, `EventDispatchPump`, `ClientConnectionRegistry` |
+| the comment at the two values that stay; the pump's field gets a name of its own, since `OwnFlow` now names the helper that starts a flow that inherits nothing (`src/Shared/OwnFlow`), which stays | `EventDispatchPump`, `ClientConnectionRegistry` |
 | the check for ambient state, its tests, and its requirement in spec 0001 | `tools/check_repo.py`, `tools/tests`, `specs/0001-repository-check.md` |
 | `SendAsync` through the way in, `SendAsApplicationAsync` through the handler | `Elarion.Testing.Sql/ElarionTestScope.cs` |
 
@@ -59,7 +59,7 @@ Each slice builds without warnings and passes the tests that need no database.
 4. **`ELAUTH021`.** Covers FR-021, FR-022.
 5. **Fields.** The after-commit queue, the publish depth, the durable object chain, the tenant loop. Covers FR-024 to
    FR-028 and FR-033.
-6. **The repository check**, the three comments and the requirement in spec 0001. Covers FR-030, FR-031.
+6. **The repository check**, the two comments and the requirement in spec 0001. Covers FR-030, FR-031.
 7. **Records.** The pages (Authorization, Custom transports, Handlers, Testing, Background work, Durable objects,
    Tenant stores, Persistence and transactions), the diagnostics reference, `CHANGELOG.md`, `GLOSSARY.md`, the
    `elarion` skill, the framework pattern rule (its two invariants of the application call become one: a transport
@@ -87,7 +87,7 @@ Each slice builds without warnings and passes the tests that need no database.
 7. **`HandlerMetadata.Pipeline` lists the stages of the way in for an operation**, which are the handler's plus one.
 8. **That a schedule's job runs in a tenant's store is an internal fact of the scope's job run**, not a member of
    `IJobContext`: only the loop across tenants asks.
-9. **The ambient-state check reads source text**: the three declarations with their comment, by file. A Roslyn
+9. **The ambient-state check reads source text**: the two declarations with their comment, by file. A Roslyn
    analyzer would see more and cost a project.
 10. **A test over the sources of the host and protocol packages** fails when one resolves `IHandler<,>` or takes
     `IHandlerSender`, so a new transport cannot pick the wrong registration unseen.

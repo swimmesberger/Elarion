@@ -150,6 +150,19 @@ protected override TestDatabaseResetOptions ResetOptions { get; } = new() {
 
 A kept table that references an emptied one fails the reset with the database's error, instead of losing its rows.
 
+### A host that runs as a module
+
+A module's own tests belong on a host that
+[runs as the module](/docs/capabilities/migrations#a-host-that-runs-as-a-module)
+(`UseModuleRoles(roles => roles.RunAs = "Billing")`): every connection of the host starts with the module's role, so
+a test fails with SQLSTATE `42501` on a statement that reads or writes another module's private relation, whatever
+the build could see. The fixture works there as on any host. The migration connects as the login and creates the
+roles on a new database, and `ResetAsync` empties the tables over the test database's own connection string, as the
+login, because the module's role may not empty another module's tables; `TenantStoreTestFixture` empties each tenant's
+store the same way. Code the test runs in a scope (`BeginScopeAsync`, `RunInScopeAsync`, `SeedAsync`) runs under the
+module's role: a test that arranges another module's data uses a second host or a connection of its own over
+`host.Database.ConnectionString`.
+
 ## A web host the test composes
 
 A host without an entry point, such as a [packaged module's reference host](/docs/concepts/modules#a-packaged-module-from-the-template),

@@ -1267,13 +1267,14 @@ set on every tenant store, and records each tenant's **position**, the highest v
 _Avoid_: migration target, tenant migrations (for the set), shard migrations
 
 **Module role**:
-The PostgreSQL role, `{prefix}_{schema}`, that a host enforcing module boundaries (`UseModuleRoles()`) gives
-each module with a schema: it owns the module's objects and may read only the other modules' read surfaces. The
-application's role, `{prefix}$app`, owns the application's stream and the framework's stores, and is the role of code
-in no module; `db migrate` creates and grants them all (ADR-0172).
+The PostgreSQL role, `{prefix}_{schema}`, that a host with `UseModuleRoles()` gives each module with a schema: it owns
+the module's objects, runs the module's migration stream, and may read only the other modules' read surfaces. The
+application's role, `{prefix}$app`, owns the application's stream and the framework's stores. `db migrate` creates and
+grants them all, and the login is a member of every role and inherits it, so a host of several modules serves as the
+login; only a host that runs as a module serves under one (ADR-0172, ADR-0248).
 _Avoid_: module user, module login, schema owner (the login owns the schema)
 
-**Host that runs as a module** (proposed):
+**Host that runs as a module**:
 A PostgreSQL host with module roles whose connections all carry one module's role from the moment they open
 (`UseModuleRoles(roles => roles.RunAs = "Name")`): a module's own test host, the reference host of a packaged module,
 or a process that serves one module. The database refuses it whatever lies outside that module's schema, the read
@@ -1282,18 +1283,12 @@ _Avoid_: module sandbox, single-module mode, enforcing host
 
 **Module boundary**:
 The line between one module's data and another's that a module may cross only through a read surface or a module
-contract: checked at build time in the SQL text the build can read (ADR-0171) and, on PostgreSQL with
-`UseModuleRoles()`, by the module roles (ADR-0172). It stops accidental coupling, not code that goes around the
-framework on purpose; such edges are warnings (`ELMOD028`, `ELMOD029`, the startup check of the login), not refusals
-(ADR-0181).
+contract: checked at build time in the SQL text the build can read (ADR-0171), with `ELMOD035` where the text completes
+a name at run time, and, on PostgreSQL with `UseModuleRoles()`, held by the module roles in the module's migrations and
+on a host that runs as a module (ADR-0172, ADR-0248). A host of several modules is not refused by the database between
+its modules; there the build is the boundary. It stops accidental coupling, not code that goes around the framework on
+purpose (ADR-0181).
 _Avoid_: module sandbox, module isolation, tenant boundary (a different line)
-
-**Module code**:
-The handler, stream handler, event consumer, job, node timer, actor, connection handler, migration step, hosted service,
-route a module maps itself, or contract implementation that runs now (`ModuleCode.Current`), whose module's role the SQL session takes on for its
-statements while the host enforces module boundaries; with none, the session takes on the application's role (ADR-0172,
-ADR-0181).
-_Avoid_: current module, module context, ambient module
 
 **Baseline script**:
 A script of the migration plan, `B{version}__{description}.sql`, that holds the schema as it is after the step of

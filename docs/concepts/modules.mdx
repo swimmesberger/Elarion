@@ -263,7 +263,9 @@ snake case, `time_tracking`:
 | `web` (with `--ui`) | the UI package: the marker `"elarion": { "module": "TimeTracking" }` in its `package.json`, the module's manifest on the contribution kit, gated by the module and bound to its generated vocabulary, its route factory `routes(parent, path?)` with a first page at `/time-tracking`, and its client, generated from `web/rpc-schema.json` before every build. Its entry exports the module's vocabulary (`Modules`, `Permissions`, `Flags`, `ModuleVocabulary`), so a UI package that depends on it can gate on it. An application finds it among its dependencies with the `elarionUiModules()` Vite plugin ([Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules)). The module's project names it with `ElarionUiPackage` and declares the static web assets SDK, so `dotnet pack` carries the built package in the module's NuGet package ([in the module's NuGet package](/docs/concepts/frontend-modules/packaged-ui-modules#in-the-modules-nuget-package)) |
 
 The test project is the module's **reference host**: it sets `<ElarionBootstrapper>true</ElarionBootstrapper>`,
-composes the module alone with `AddElarion` on a `WebApplicationBuilder`, and registers a stub of every required port.
+composes the module alone with `AddElarion` on a `WebApplicationBuilder`, runs as the module
+(`UseModuleRoles(roles => roles.RunAs = "TimeTracking")`, so the database refuses its tests whatever lies outside the
+module), and registers a stub of every required port.
 A module that declares [settings](/docs/concepts/settings#a-modules-settings) needs `AddElarionSettings` there too, as on
 every host.
 It is a [web test fixture](/docs/capabilities/testing#a-web-host-the-test-composes) (`Elarion.Testing.AspNetCore`):
@@ -588,10 +590,12 @@ whatever the path.
 The scan reads text, so **a name the code builds at run time** is not read: a table name interpolated or concatenated
 (`$"SELECT * FROM billing.{table}"`, `"… FROM " + table`), a format placeholder (`{0}`, `%I`), PL/pgSQL's `EXECUTE`. A
 name the text holds only part of, next to a computed value or before a dot that leads nowhere, is never reported as
-that part. Nor does the scan see DDL on another module's relation other than a trigger (`ALTER TABLE`, `CREATE INDEX
-… ON`), or a `.sql` file embedded under a custom `LogicalName`. On PostgreSQL, [module roles](#enforced-by-the-database)
-are the guard for those: a host that calls `UseModuleRoles()` makes the database refuse such a read of a
-private table with SQLSTATE `42501`. A C# string
+that part; the build warns `ELMOD035` at the text instead, once per text, so that such a name is a decision. Where the
+name is the module's own (a partition, a table per period), suppress it there:
+`#pragma warning disable ELMOD035` with the reason. Nor does the scan see DDL on another module's relation other than a
+trigger (`ALTER TABLE`, `CREATE INDEX … ON`), or a `.sql` file embedded under a custom `LogicalName`. On PostgreSQL,
+[module roles](#enforced-by-the-database) refuse those in a migration script, and a host that runs as the module
+refuses them while it serves, with SQLSTATE `42501`. A C# string
 counts as SQL only when it starts like SQL (`SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE`, `FROM`, `JOIN`, `CREATE`
 and the like, after whitespace, comments, parentheses and interpolated values), so prose such as
 `"Loaded from settings.json"` is no read, and neither is a fragment that starts with a column list; a `FROM` inside a
@@ -667,25 +671,31 @@ data when a module is removed and composed again is in
 
 ### Enforced by the database
 
-The build sees only the SQL text it can read. On PostgreSQL a host can make the database refuse the rest:
+The build sees only the SQL text it can read. On PostgreSQL the database holds a module to its schema where a role
+stands behind the connection:
 
 ```csharp
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(connectionString)
-    .UseModuleRoles());
+    .UseModuleRoles());                                   // a host of several modules
+//  .UseModuleRoles(roles => roles.RunAs = "Statistics")  // a host that runs as one module
 ```
 
 Every module with a schema then gets a database role that owns its objects and may read only the other modules' read
-surfaces. Every path on which the framework runs a module's code (a handler, stream handler, event consumer, job,
-actor, connection, code migration step, seed, hosted service, a route the module maps in its `MapEndpoints` hook,
-and a call through another module's contract) runs its statements
-under its module's role, and code in no module runs under the application's role, never as the login: it reads the read
-surfaces and the application's schema. A read of a private table fails with SQLSTATE `42501`.
+surfaces, and `db migrate` runs each module's migrations under it: a migration script that reads another module's
+private table fails with SQLSTATE `42501`.
+
+- **A host of several modules** serves as the login, which inherits every module's role, and sends no role statement.
+  The database refuses nothing between its modules: there the build is the boundary (`ELMOD020`, `ELMOD021`,
+  `ELMOD025` on the names it reads, `ELMOD035` where it cannot read one).
+- **A host that runs as one module** (`RunAs`) starts every connection with that module's role, so the database
+  refuses whatever lies outside the module, whatever built the statement's text and whatever the login may do. A
+  module's own tests run on such a host: the [module template](#a-packaged-module-from-the-template)'s reference host
+  runs as its module. It needs `db migrate` first, which connects as the login and creates the role.
 
 The boundary is there to stop accidental coupling between modules, not to sandbox code that goes around the framework
-on purpose. What goes around it is reported rather than blocked: a connection a module opens past the SQL session
-(`ELMOD028`), a `SECURITY DEFINER` routine in a module's migration script (`ELMOD029`), and, at startup, a login that is
-a superuser or has `BYPASSRLS`. See [Migrations › Module roles](/docs/capabilities/migrations#module-roles).
+on purpose: a `SECURITY DEFINER` routine in a module's migration script is reported (`ELMOD029`), and code that sends a
+role statement of its own leaves its role. See [Migrations › Module roles](/docs/capabilities/migrations#module-roles).
 
 ### In data engineering terms
 
@@ -826,7 +836,8 @@ The modules are not isolated from each other at run time: they share one process
 isolation to the build instead. A module reaches another only through its
 [contracts](/docs/concepts/cross-module-communication), the boundary analyzer reports any other reference (`ELMOD002`),
 the [start check](#the-start-check) refuses a composition whose dependencies are switched off, and on PostgreSQL the
-database can [refuse reads of another module's tables](#enforced-by-the-database).
+database [refuses another module's tables](#enforced-by-the-database) to a module's migrations and to a host that runs
+as one module.
 
 ### On the backend: OSGi, application servers and microservices
 
