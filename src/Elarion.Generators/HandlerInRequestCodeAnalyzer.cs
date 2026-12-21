@@ -25,7 +25,8 @@ namespace Elarion.Generators;
 /// <c>RequestDelegate</c> and whose public <c>Invoke</c> or <c>InvokeAsync</c> takes an <c>HttpContext</c> first) has one
 /// as a parameter of a constructor or of <c>Invoke</c>/<c>InvokeAsync</c>;</item>
 /// <item>any code resolves one from the request's services: a call of <c>GetService</c>, <c>GetRequiredService</c>,
-/// <c>GetServices</c>, <c>GetKeyedService</c> or <c>GetRequiredKeyedService</c>, generic or with a <c>typeof</c>, whose
+/// <c>GetServices</c>, <c>GetKeyedService</c>, <c>GetRequiredKeyedService</c> or <c>GetKeyedServices</c>, generic or with
+/// a <c>typeof</c>, whose
 /// receiver is the <c>HttpContext.RequestServices</c> property itself, which covers the delegate of a delegate route
 /// (<c>RequestDelegate</c>), an inline middleware (<c>app.Use</c>), a controller and a filter.</item>
 /// </list>

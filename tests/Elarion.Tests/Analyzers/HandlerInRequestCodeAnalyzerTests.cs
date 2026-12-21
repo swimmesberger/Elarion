@@ -130,6 +130,31 @@ public sealed class HandlerInRequestCodeAnalyzerTests {
                 }
             }
             """
+        }, {
+            "a delegate route resolving keyed handlers", "IHandler<Ping, Result<string>>",
+            """
+            public static class Routes {
+                public static void Map(IEndpointRouteBuilder app) {
+                    app.MapPost("/ping", async (HttpContext context) => {
+                        foreach (var handler in context.RequestServices.GetKeyedServices<IHandler<Ping, Result<string>>>("ping"))
+                            await handler.HandleAsync(new Ping(), context.RequestAborted);
+                    });
+                }
+            }
+            """
+        }, {
+            "an inline middleware resolving a keyed sender by type", "IHandlerSender",
+            """
+            public static class Pipeline {
+                public static void Use(IApplicationBuilder app) {
+                    app.Use(async (context, next) => {
+                        var sender = (IHandlerSender)context.RequestServices.GetRequiredKeyedService(typeof(IHandlerSender), "ping");
+                        await sender.SendAsync<Ping, string>(new Ping(), context.RequestAborted);
+                        await next(context);
+                    });
+                }
+            }
+            """
         }
     };
 
