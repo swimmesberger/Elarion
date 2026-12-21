@@ -11,12 +11,16 @@ namespace Elarion.Paging;
 /// <remarks>
 /// The builder is not thread-safe; populate it on a single thread (typically once at startup) and
 /// share the immutable <see cref="SortMap{T}"/> it produces. Each <see cref="Add{TKey}"/> (and the
-/// initial <c>CreateBuilder</c>) opens a new sort entry; subsequent <see cref="ThenBy{TKey}"/> calls
-/// append fixed-direction tiebreakers to the entry currently being built.
+/// initial <c>CreateBuilder</c>) opens a new sort entry, and each <see cref="AddFamily"/> a family of keys known only
+/// at run time; subsequent <see cref="ThenBy{TKey}"/> calls append fixed-direction tiebreakers to the entry or family
+/// currently being built.
 /// </remarks>
 /// <typeparam name="T">The entity type being sorted.</typeparam>
 public sealed class SortMapBuilder<T> {
     private readonly Dictionary<string, SortEntry<T>> _entries = new(StringComparer.OrdinalIgnoreCase);
+
+    // Declaration order of the families; re-adding a prefix replaces its declaration in place, as for a key.
+    private readonly List<(SortKeyFamily Family, SortFamilyEntry<T> Entry)> _families = new();
 
     private readonly string _defaultKey;
     private readonly List<Func<IOrderedQueryable<T>, IOrderedQueryable<T>>> _tiebreakers = new();
@@ -25,9 +29,9 @@ public sealed class SortMapBuilder<T> {
     // replaces its declaration in place.
     private readonly List<SortKey> _keys = new();
 
+    // The entry being built: a key (with its primary column) or, when _currentPrimary is null, a family.
     private string? _currentKey;
-    private Func<IQueryable<T>, bool, IOrderedQueryable<T>>? _currentPrimary;
-    private Func<IOrderedQueryable<T>, bool, IOrderedQueryable<T>>? _currentThenBy;
+    private SortKeySelector<T>? _currentPrimary;
     private bool _currentPrimaryDescending;
     private int _maxLevels = SortKeySet.DefaultMaxLevels;
 
@@ -54,10 +58,41 @@ public sealed class SortMapBuilder<T> {
         Flush();
         _currentKey = key;
         _currentPrimaryDescending = direction == SortDirection.Descending;
-        _currentPrimary = (source, descending) =>
-            descending ? source.OrderByDescending(selector) : source.OrderBy(selector);
-        _currentThenBy = (ordered, descending) =>
-            descending ? ordered.ThenByDescending(selector) : ordered.ThenBy(selector);
+        _currentPrimary = SortKeySelector<T>.By(selector);
+        return this;
+    }
+
+    /// <summary>
+    /// Opens a sort key family (ADR-0122): the keys <c>{prefix}{name}</c> whose names are known only at run time, such
+    /// as <c>field:built</c> for fields an administrator defines. The <see cref="ThenBy{TKey}"/> calls that follow are the
+    /// tiebreakers of the family's keys. The map refuses every key of the family until a request binds a resolver with
+    /// <see cref="SortMap{T}.WithFamily"/>, so a forgotten binding fails closed. Re-adding a prefix replaces its
+    /// declaration in place.
+    /// </summary>
+    /// <param name="prefix">
+    /// The prefix of the family's keys as clients send it (<c>field:</c>), matched case-insensitively. No declared key
+    /// may start with it, and no other family's prefix may start with it or it with theirs; <see cref="Build"/> checks.
+    /// </param>
+    /// <param name="direction">The direction a bare key of the family applies; a request's <c>+</c> or <c>-</c> overrides it.</param>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="prefix"/> is blank, contains a comma or white space, or starts with <c>+</c> or <c>-</c>.
+    /// </exception>
+    /// <example>
+    /// <code>
+    /// private static readonly SortMap&lt;Property&gt; Sort = SortMap&lt;Property&gt;
+    ///     .CreateBuilder("name", p =&gt; p.Name).ThenBy(p =&gt; p.Id)
+    ///     .AddFamily("field:")      // keys "field:&lt;name&gt;", ascending unless the request says otherwise
+    ///     .ThenBy(p =&gt; p.Id)        // the tiebreakers of the family's keys
+    ///     .Build();
+    /// </code>
+    /// </example>
+    public SortMapBuilder<T> AddFamily(string prefix, SortDirection direction = SortDirection.Ascending) {
+        SortKeyFamily.CheckPrefix(prefix, nameof(prefix));
+
+        Flush();
+        _currentKey = prefix;
+        _currentPrimary = null;
+        _currentPrimaryDescending = direction == SortDirection.Descending;
         return this;
     }
 
@@ -73,7 +108,7 @@ public sealed class SortMapBuilder<T> {
     }
 
     /// <summary>
-    /// Appends a fixed-direction tiebreaker column to the sort entry currently being built, producing a
+    /// Appends a fixed-direction tiebreaker column to the sort entry (or key family) currently being built, producing a
     /// stable composite order (for example a unique key after a non-unique sort column). Tiebreakers are
     /// not affected by a client's <c>-</c>/<c>+</c> prefix.
     /// </summary>
@@ -83,7 +118,7 @@ public sealed class SortMapBuilder<T> {
     public SortMapBuilder<T> ThenBy<TKey>(
         Expression<Func<T, TKey>> selector, SortDirection direction = SortDirection.Ascending) {
         ArgumentNullException.ThrowIfNull(selector);
-        if (_currentKey is null) throw new InvalidOperationException("ThenBy must follow CreateBuilder or Add.");
+        if (_currentKey is null) throw new InvalidOperationException("ThenBy must follow CreateBuilder, Add or AddFamily.");
 
         var descending = direction == SortDirection.Descending;
         _tiebreakers.Add(ordered =>
@@ -94,30 +129,51 @@ public sealed class SortMapBuilder<T> {
     /// <summary>
     /// Builds an immutable <see cref="SortMap{T}"/>. Further calls on this builder do not affect maps already built.
     /// </summary>
+    /// <exception cref="ArgumentException">
+    /// A declared key starts with a family's prefix, or one family's prefix starts with another's, compared
+    /// case-insensitively: a requested key would read two ways.
+    /// </exception>
     public SortMap<T> Build() {
         Flush();
         var keys = _keys.ToArray();
         var entries = new SortEntry<T>[keys.Length];
         for (var i = 0; i < keys.Length; i++) entries[i] = _entries[keys[i].Key];
 
-        return new SortMap<T>(entries, keys, _maxLevels);
+        var families = new SortKeyFamily[_families.Count];
+        var familyEntries = new SortFamilyEntry<T>[_families.Count];
+        for (var i = 0; i < families.Length; i++) (families[i], familyEntries[i]) = _families[i];
+
+        return new SortMap<T>(entries, keys, familyEntries, families, _maxLevels);
     }
 
     private void Flush() {
         if (_currentKey is null) return;
 
         var primaryDeclaredDescending = _currentPrimaryDescending;
-        _entries[_currentKey] = new SortEntry<T>(
-            _currentPrimary!, _currentThenBy!, primaryDeclaredDescending, _tiebreakers.ToArray());
+        var direction = primaryDeclaredDescending ? SortDirection.Descending : SortDirection.Ascending;
+        if (_currentPrimary is null) {
+            var family = (new SortKeyFamily(_currentKey, direction),
+                new SortFamilyEntry<T>(primaryDeclaredDescending, _tiebreakers.ToArray()));
+            var declaredFamily = _families.FindIndex(f =>
+                string.Equals(f.Family.Prefix, _currentKey, StringComparison.OrdinalIgnoreCase));
+            if (declaredFamily >= 0) _families[declaredFamily] = family;
+            else _families.Add(family);
 
-        var declared = new SortKey(_currentKey,
-            primaryDeclaredDescending ? SortDirection.Descending : SortDirection.Ascending,
+            _currentKey = null;
+            _tiebreakers.Clear();
+            return;
+        }
+
+        _entries[_currentKey] = new SortEntry<T>(_currentPrimary, primaryDeclaredDescending, _tiebreakers.ToArray());
+
+        var declared = new SortKey(_currentKey, direction,
             string.Equals(_currentKey, _defaultKey, StringComparison.OrdinalIgnoreCase));
         var existing = _keys.FindIndex(k => string.Equals(k.Key, _currentKey, StringComparison.OrdinalIgnoreCase));
         if (existing >= 0) _keys[existing] = declared;
         else _keys.Add(declared);
 
         _currentKey = null;
+        _currentPrimary = null;
         _tiebreakers.Clear();
     }
 }

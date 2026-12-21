@@ -936,7 +936,9 @@ _Avoid_: get-or-create, find-or-insert, insert-ignore
 **Copy-in**:
 The write of many rows of a SQL record as one PostgreSQL binary `COPY … FROM STDIN` statement, `CopyInAsync(rows)` on
 the SQL session, through a writer the generator emits under the Npgsql provider; on another database it is `InsertManyAsync`
-(ADR-0174). It has no conflict handling: one violation fails the whole copy.
+(ADR-0174). On a table whose row-level security applies to the login, where PostgreSQL refuses `COPY FROM`, it is staged:
+the same copy into a temporary table, then one `INSERT … SELECT` the policy checks. It has no conflict handling: one
+violation fails the whole copy.
 _Avoid_: bulk insert (the EF tier's `ExecuteInsertAsync`), bulk copy, import
 
 **Stale rows**:
@@ -980,8 +982,15 @@ _Avoid_: eager loading, include, preload, lazy loading, join fetch
 The fixed list of sort keys a list handler allows, each bound to what it orders by, with one default key and a cap
 on how many keys a sort may combine: `SortMap<T>` (typed selectors, EF tier) or `SqlSortMap<T>` (sortable columns,
 SQL tier), both a `SortKeySet` that parses and validates the request's sort the same way. The schema exports the keys
-of a handler's one static sort map (ADR-0100, ADR-0158).
+of a handler's one static sort map (ADR-0100, ADR-0158). A map may also declare sort key families.
 _Avoid_: sort whitelist, order map, sort config
+
+**Sort key family**:
+A prefix a sort map declares next to its keys, for keys known only at run time: a requested key that is no declared key
+and starts with the prefix belongs to the family, and the rest of it is its name (`field:built`). The handler binds a
+resolver per request (`WithFamily`) that answers what a name orders by, or nothing; an unbound family and an unknown
+name are refused like any unknown key. The schema exports a map's families as `sortKeyFamilies` (ADR-0122).
+_Avoid_: dynamic sort key, sort prefix, wildcard key
 
 **Sortable column**:
 A column of a SQL record that can order a page and carry a keyset cursor, written by the generator as

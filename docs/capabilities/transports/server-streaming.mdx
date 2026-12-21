@@ -48,20 +48,16 @@ public sealed class ExportRows(AppDbContext db)
 
     public sealed record Row(Guid Id, string Value);
 
-    public ValueTask<Result<IAsyncEnumerable<Row>>> HandleAsync(Query query, CancellationToken ct) {
-        if (query.ReportId == Guid.Empty) {
-            return ValueTask.FromResult<Result<IAsyncEnumerable<Row>>>(
-                AppError.Validation("A report id is required."));
-        }
+    public async ValueTask<Result<IAsyncEnumerable<Row>>> HandleAsync(Query query, CancellationToken ct) {
+        var report = await db.Reports.SingleOrDefaultAsync(r => r.Id == query.ReportId, ct);
+        if (report is null) return AppError.NotFound($"Report {query.ReportId} not found.");
 
-        return ValueTask.FromResult(Result<IAsyncEnumerable<Row>>.Success(ReadRows(query, ct)));
-    }
+        return Result.Success(Rows(ct));
 
-    private async IAsyncEnumerable<Row> ReadRows(
-        Query query,
-        [EnumeratorCancellation] CancellationToken ct) {
-        await foreach (var row in db.ExportRows(query.ReportId).WithCancellation(ct)) {
-            yield return new Row(row.Id, row.Value);
+        async IAsyncEnumerable<Row> Rows([EnumeratorCancellation] CancellationToken token = default) {
+            await foreach (var row in db.ExportRows(report.Id).WithCancellation(token)) {
+                yield return new Row(row.Id, row.Value);
+            }
         }
     }
 }
@@ -71,6 +67,15 @@ public sealed class ExportRows(AppDbContext db)
 the `IAsyncEnumerable<TItem>` remains lazy: completion, cancellation, and faults belong to its
 enumeration. The generator discovers the handler under its module and gives it a separate, module-gated
 stream pipeline.
+
+The two phases shape the code. `HandleAsync` is an ordinary `async` method: it awaits what the check needs and
+returns an `AppError` directly. The items come from a local iterator function, which stays lazy and reaches what
+the check loaded through its closure; its `[EnumeratorCancellation]` token joins the one the transport enumerates
+with. `Result.Success(Rows(ct))` infers `Result<IAsyncEnumerable<Row>>`. Returning `Rows(ct)` alone does not
+compile: C# applies no user-defined conversion from an interface type, so the implicit conversion that lets a unary
+handler return its response does not reach an `IAsyncEnumerable<T>`. An expression whose type is a class that
+implements the interface converts as usual; return it directly. A check that never awaits keeps `HandleAsync`
+synchronous: build the `Result` in a method of its own and return `ValueTask.FromResult(Start(query, ct))`.
 
 A caller reaches a stream handler only as a **stream operation**: without `[Operation]` it is code the application
 enumerates itself, has no permission, and is [refused](/docs/concepts/authorization#handlers-that-are-no-operation)

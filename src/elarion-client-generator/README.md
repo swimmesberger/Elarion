@@ -23,7 +23,7 @@ The generated files are:
 | File             | Purpose                                                                                                                                           |
 |------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
 | `rpc-types.ts`   | `RpcMethods` interface mapping method names to params/result types.                                                                               |
-| `rpc-schemas.ts` | `rpcParamsSchemas` and `rpcResultSchemas` Zod maps for runtime params/result validation, plus `rpcLimits` (with `rpcLimitsOf` for one member's), `rpcUploadLimits`, `rpcPresets`, `rpcSortKeys`, `rpcMaxSortLevels` and `rpcConstants` when the schema declares them. |
+| `rpc-schemas.ts` | `rpcParamsSchemas` and `rpcResultSchemas` Zod maps for runtime params/result validation, plus `rpcLimits` (with `rpcLimitsOf` for one member's), `rpcUploadLimits`, `rpcPresets`, `rpcSortKeys`, `rpcMaxSortLevels`, `rpcSortKeyFamilies` and `rpcConstants` when the schema declares them. |
 | `rpc-client.ts`  | Browser/Node.js fetch client with typed calls (one request per operation), headers, `AbortSignal`, typed errors from problem details, and Zod-backed params/result validation. |
 
 A schema with operations carried by their route alone (an `[HttpEndpoint]` operation off the operation wire: one with

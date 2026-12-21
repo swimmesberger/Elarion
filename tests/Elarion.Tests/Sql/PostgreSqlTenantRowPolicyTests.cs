@@ -106,6 +106,126 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
     }
 
     [Fact]
+    public async Task CopyIn_UnderTheForcedPolicy_WritesTheTenantsRows_AndRefusesARowOfAnother() {
+        var services = await MigratedAsync();
+        // The login the session connects with is held to the policy: the case PostgreSQL refuses COPY FROM for.
+        (await ScalarAsync(_appConnectionString!, "SELECT row_security_active('tenant_projects'::regclass)"))
+            .Should().Be(true);
+        var rows = Enumerable.Range(0, 3)
+            .Select(i => new TenantProject { Id = Guid.CreateVersion7(), Name = "copy" + i })
+            .ToArray();
+
+        await using (var scope = services.CreateAsyncScope()) {
+            scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(TenantA);
+            var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+            (await session.CopyInAsync(rows, Ct)).Should().Be(3);
+        }
+
+        (await CountAsync(services, TenantA)).Should().Be(3L);
+        (await CountAsync(services, TenantB)).Should().Be(0L);
+
+        await using (var scope = services.CreateAsyncScope()) {
+            scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(TenantA);
+            var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+            var foreign = new TenantProject {
+                Id = Guid.CreateVersion7(), Name = "foreign", TenantId = Guid.Parse(TenantB)
+            };
+            var copy = async () => await session.CopyInAsync([foreign], Ct);
+            await copy.Should().ThrowAsync<TenantScopeViolationException>();
+        }
+
+        (await CountAsync(services, null, system: true)).Should().Be(3L);
+    }
+
+    [Fact]
+    public async Task CopyIn_UnderTheForcedPolicy_JoinsTheSessionsTransaction_TwiceInOne_AndGoesWithItsRollback() {
+        var services = await MigratedAsync();
+        await using var scope = services.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        using (scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(TenantA)) {
+            await using (var transaction = await uow.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+                // The staging table is dropped after each copy: a second copy in the transaction stages again.
+                (await session.CopyInAsync(Projects("first", 2), Ct)).Should().Be(2);
+                (await session.CopyInAsync(Projects("second", 3), Ct)).Should().Be(3);
+                await transaction.CommitAsync(Ct);
+            }
+
+            await using (await uow.BeginAsync(UnitOfWorkOptions.Default, Ct))
+                (await session.CopyInAsync(Projects("rolled back", 4), Ct)).Should().Be(4);
+        }
+
+        (await CountAsync(services, TenantA)).Should().Be(5L);
+
+        static TenantProject[] Projects(string name, int count) {
+            return [.. Enumerable.Range(0, count).Select(i => new TenantProject { Id = Guid.CreateVersion7(), Name = name + i })];
+        }
+    }
+
+    [Fact]
+    public async Task CopyIn_OfARecordNotScoped_UnderTheApplicationsPolicy_AnswersTheRowsATriggerKept() {
+        var services = await MigratedAsync();
+        await CreateCopiesUnderAPolicyAsync();
+        WriteCopy[] rows = [Copy("kept 1"), Copy("skipped 1"), Copy("kept 2"), Copy("skipped 2")];
+
+        await using var scope = services.CreateAsyncScope();
+        var written = await scope.ServiceProvider.GetRequiredService<ISqlSession>().CopyInAsync(rows, Ct);
+
+        // As a direct COPY answers: the rows stored, not the rows sent; the trigger skipped two.
+        written.Should().Be(2);
+        (await ScalarAsync(_appConnectionString!, "SELECT count(*) FROM write_copies WHERE name LIKE 'kept%'"))
+            .Should().Be(2L);
+        // The column the copy leaves out gets the table's default through the move.
+        (await ScalarAsync(_appConnectionString!, "SELECT bool_and(source = 'db') FROM write_copies")).Should().Be(true);
+    }
+
+    [Fact]
+    public async Task CopyIn_OfARecordNotScoped_WithARowThePolicyRefuses_FailsAndStoresNothing_WithOrWithoutAUnitOfWork() {
+        var services = await MigratedAsync();
+        await CreateCopiesUnderAPolicyAsync();
+
+        await using (var scope = services.CreateAsyncScope()) {
+            var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+            var alone = () => session.CopyInAsync([Copy("allowed alone"), Copy("refused alone")], Ct);
+            (await alone.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(InsufficientPrivilege);
+            // The copy's own transaction rolled back, and the session goes on.
+            (await session.CopyInAsync([Copy("allowed after")], Ct)).Should().Be(1);
+        }
+
+        await using (var scope = services.CreateAsyncScope()) {
+            var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await using (await uow.BeginAsync(UnitOfWorkOptions.Default, Ct)) {
+                var inside = () => session.CopyInAsync([Copy("allowed inside"), Copy("refused inside")], Ct);
+                (await inside.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(InsufficientPrivilege);
+            }
+        }
+
+        (await ScalarAsync(_appConnectionString!, "SELECT string_agg(name, ',') FROM write_copies"))
+            .Should().Be("allowed after");
+    }
+
+    // A record without [SqlTenantScoped] on a table whose row-level security is the application's own: forced, with a
+    // policy that refuses a name, and a trigger that skips another.
+    private async Task CreateCopiesUnderAPolicyAsync() {
+        await ExecuteAsync(_ownerConnectionString!,
+            $"""
+             SET ROLE {_login};
+             CREATE TABLE write_copies (id uuid PRIMARY KEY, name text NOT NULL, source text NOT NULL DEFAULT 'db');
+             ALTER TABLE write_copies ENABLE ROW LEVEL SECURITY;
+             ALTER TABLE write_copies FORCE ROW LEVEL SECURITY;
+             CREATE POLICY copies_allowed ON write_copies USING (true) WITH CHECK (name NOT LIKE 'refused%');
+             CREATE FUNCTION skip_skipped() RETURNS trigger LANGUAGE plpgsql AS $$
+                 BEGIN IF NEW.name LIKE 'skipped%' THEN RETURN NULL; END IF; RETURN NEW; END $$;
+             CREATE TRIGGER copies_skip BEFORE INSERT ON write_copies FOR EACH ROW EXECUTE FUNCTION skip_skipped();
+             """);
+    }
+
+    private static WriteCopy Copy(string name) {
+        return new WriteCopy { Id = Guid.CreateVersion7(), Name = name };
+    }
+
+    [Fact]
     public async Task TheTenantSetting_FollowsTheScope_AcrossTransactionsAndARollback() {
         var services = await MigratedAsync();
         await InsertAsync(services, TenantA, "a");
@@ -188,6 +308,52 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
 
             (await context.Projects.CountAsync(Ct)).Should().Be(1);
         }
+    }
+
+    [Fact]
+    public async Task AnEfCoreCommandInAUnitOfWork_WritesAndReadsInTheTenant() {
+        var services = await MigratedAsync(static services =>
+            services.AddElarionDbContext<TenantRowsDbContext>(static (options, connection) => options.UseNpgsql(connection)));
+        await InsertAsync(services, TenantA, "a1");
+        await InsertAsync(services, TenantB, "b1");
+
+        await using (var scope = services.CreateAsyncScope()) {
+            scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(TenantA);
+            var context = scope.ServiceProvider.GetRequiredService<TenantRowsDbContext>();
+            await using var transaction =
+                await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, Ct);
+            context.Projects.Add(new EfTenantProject { Id = Guid.CreateVersion7(), TenantId = Guid.Parse(TenantA), Name = "a2" });
+            await context.SaveChangesAsync(Ct);
+            (await context.Projects.CountAsync(Ct)).Should().Be(2);
+            await transaction.CommitAsync(Ct);
+        }
+
+        (await CountAsync(services, TenantA)).Should().Be(2L);
+        (await CountAsync(services, TenantB)).Should().Be(1L);
+    }
+
+    // The session's own statement leaves the connection open with the first tenant set: an EF Core command after the
+    // scope changed runs in the second tenant, outside a transaction and inside one.
+    [Fact]
+    public async Task AnEfCoreCommand_AfterTheTenantScopeChanged_RunsInTheNewTenant() {
+        var services = await MigratedAsync(static services =>
+            services.AddElarionDbContext<TenantRowsDbContext>(static (options, connection) => options.UseNpgsql(connection)));
+        await InsertAsync(services, TenantA, "a1");
+        await InsertAsync(services, TenantA, "a2");
+        await InsertAsync(services, TenantB, "b1");
+
+        await using var scope = services.CreateAsyncScope();
+        var tenant = scope.ServiceProvider.GetRequiredService<ITenantContext>();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+        var context = scope.ServiceProvider.GetRequiredService<TenantRowsDbContext>();
+        using (tenant.Scope(TenantA)) (await UnscopedCountAsync(session)).Should().Be(2L);
+
+        using (tenant.Scope(TenantB)) (await context.Projects.CountAsync(Ct)).Should().Be(1);
+
+        await using var transaction =
+            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().BeginAsync(UnitOfWorkOptions.Default, Ct);
+        using (tenant.Scope(TenantA)) (await context.Projects.CountAsync(Ct)).Should().Be(2);
+        using (tenant.Scope(TenantB)) (await context.Projects.CountAsync(Ct)).Should().Be(1);
     }
 
     [Fact]
