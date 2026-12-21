@@ -38,12 +38,13 @@ starts from `main`.
   - `ReplaceAsync(id, successor, validUntil, maxReplaced)`: one atomic step. A null `validUntil` deletes the old one and those
     pointing at it (FR-012); otherwise these get `replaced_by_id` of the successor, and the old one its `replaced_at` and the
     earlier of its expiry and `validUntil` (FR-011, FR-014).
-  - `ListAsync(owner)`, `ListAllAsync(query)`, `FindAsync(id)`, `RemoveAsync(owner or null, id)`, which also deletes the rows
+  - `ListAsync(owner)`, `ListAllAsync(query)`, `FindAsync(owner, id)`, `RemoveAsync(owner or null, id)`, which also deletes the rows
     that point at `id` (FR-016), `FindByHashAsync`, which returns the service account with the record, and `TouchAsync`.
 - **Verifying.** A record whose kind is a service account is refused when its account is missing or disabled (FR-005): a store
   that forgets to return it refuses, never admits.
 - **In memory.** `InMemoryAppPasswordStore` implements both seams over one lock.
-- **Options.** `AppPasswordOptions.RotationOverlap`, zero to 365 days.
+- **Options.** `AppPasswordOptions.RotationOverlap`, zero to 365 days. `maxReplaced` is `MaxPerUser` too: an owner holds at
+  most as many replaced app passwords as current ones.
 
 ## The tables (`Elarion.AppPasswords.PostgreSql`)
 
@@ -55,7 +56,10 @@ starts from `main`.
     passes (FR-030). So does a row an adopting application copies in with the published column list.
 - The lookup by hash reads the account's row by key on the same session, for a service account's app password only.
 - The locks: the user's advisory lock keeps its key, so nodes of two versions exclude each other during an upgrade; a service
-  account gets a key of its own. `FOR KEY SHARE` on the account keeps it from being deleted while an app password is added.
+  account gets a key of its own. Adding, replacing and removing all take the owner's lock, then `FOR KEY SHARE` on the account,
+  then the app-password rows: the order of the cascading delete, so none of them can deadlock with it, and an account is not
+  deleted while an app password is added.
+- The package references `Npgsql` for `roles text[]`: the SQL tier maps an array for that provider only.
 
 ## The schemes (`Elarion.AppPasswords.AspNetCore`)
 
@@ -66,8 +70,8 @@ starts from `main`.
   and writes the challenge. Each keeps only how it reads a credential. The Basic decoder is shared.
 - **What a scheme accepts** is `AppPasswordCredentialContext.Accepts(scope)`, which replaces `RequiredKind`. The default
   verifier passes it to `VerifyAsync`, and the handler asks it again for whatever a replaced verifier returned (FR-021).
-- **The order of a sign-in.** Verify, the scope accepted, the user name (Basic only), the application scope's check, the
-  principal, the claims, `OnAuthenticated`.
+- **The order of a sign-in.** `BasicUserName` (Basic only, before any lookup), verify, the scope accepted,
+  `OnValidateUserName` (Basic only), the application scope's check, the principal, the claims, `OnAuthenticated`.
 - **The principal of a service account.** `Match.ServiceAccount` holds the account. The default builds the identity with
   `ClaimsCurrentUserOptions` from the container, or their defaults (FR-007).
 - **The ceiling.** `api`: one claim per name, as before. An application scope: one per permission the check named, or one

@@ -11,78 +11,150 @@ namespace Elarion.AppPasswords.PostgreSql;
 /// happens before any unit of work begins.
 /// </summary>
 /// <remarks>
-/// The per-user cap holds across nodes: the removal of the user's expired passwords, the count and the insert run in one
-/// transaction under a transaction-scoped advisory lock on the user, so two concurrent creations for one user cannot both
-/// pass the cap. The last-use write is
-/// conditional on the stored value being older than the throttle interval, so a node with a stale read writes nothing.
+/// Creating, replacing and removing run in one transaction under a transaction-scoped advisory lock on the owner
+/// (<see cref="LockOwnerAsync"/>), so across nodes two creations for one owner cannot both pass the cap, two rotations of
+/// one app password cannot both succeed (ADR-0256), and statements that write several rows of one owner cannot deadlock.
+/// The last-use write is conditional on the stored value being older than the throttle interval, so a node with a stale
+/// read writes nothing.
 /// </remarks>
 internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFactory) : IAppPasswordStore {
-    /// <summary>The text of the per-user advisory lock the cap is checked under.</summary>
-    internal static string UserLockKey(string userId) {
-        return "elarion.app_passwords:" + userId;
+    /// <summary>
+    /// The text of the advisory lock an owner's app passwords are written under. A person's is the one earlier versions
+    /// take, so nodes of two versions exclude each other during an upgrade.
+    /// </summary>
+    internal static string OwnerLockKey(AppPasswordOwner owner) {
+        return owner.Kind == AppPasswordPrincipalKind.ServiceAccount
+            ? "elarion.app_passwords.service_account:" + owner.Id
+            : "elarion.app_passwords:" + owner.Id;
     }
 
     /// <inheritdoc />
-    public async ValueTask<bool> TryAddAsync(AppPasswordRecord record, int maxPerUser,
+    public async ValueTask<AppPasswordStoreOutcome> AddAsync(AppPasswordRecord record, int maxPerOwner,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(record);
+        var owner = record.GetOwner();
+        await using var scope = scopeFactory.CreateAsyncScope();
+        await using var transaction = await Database(scope).BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (!await LockOwnerAsync(transaction, owner, cancellationToken).ConfigureAwait(false))
+            return AppPasswordStoreOutcome.NotFound; // disposing the transaction rolls it back, here and below
+
+        await RemoveExpiredAsync(transaction, owner, record.CreatedAt, cancellationToken).ConfigureAwait(false);
+        var held = await transaction.QueryValueAsync<long>(
+                $"SELECT count(*) FROM {AppPasswordRow.Table} {Of(owner)} AND replaced_at IS NULL", cancellationToken)
+            .ConfigureAwait(false);
+        if (held >= maxPerOwner) return AppPasswordStoreOutcome.LimitReached;
+
+        await transaction.InsertAsync(AppPasswordRow.From(record), cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return AppPasswordStoreOutcome.Stored;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<AppPasswordStoreOutcome> ReplaceAsync(Guid id, AppPasswordRecord successor,
+        DateTimeOffset? validUntil, int maxReplaced, CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(successor);
+        var owner = successor.GetOwner();
+        await using var scope = scopeFactory.CreateAsyncScope();
+        await using var transaction = await Database(scope).BeginTransactionAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (!await LockOwnerAsync(transaction, owner, cancellationToken).ConfigureAwait(false))
+            return AppPasswordStoreOutcome.NotFound;
+
+        // The owner's lock is held, so what is read here holds until the commit.
+        var replaced = await transaction.QueryFirstOrDefaultAsync<AppPasswordRow>(
+                $"{AppPasswordRow.Select} {Of(owner)} AND id = {id}", cancellationToken)
+            .ConfigureAwait(false);
+        if (replaced is null) return AppPasswordStoreOutcome.NotFound;
+        if (replaced.ReplacedAt is not null) return AppPasswordStoreOutcome.AlreadyReplaced;
+
+        await RemoveExpiredAsync(transaction, owner, successor.CreatedAt, cancellationToken).ConfigureAwait(false);
+        if (validUntil is { } until) {
+            var held = await transaction.QueryValueAsync<long>(
+                    $"SELECT count(*) FROM {AppPasswordRow.Table} {Of(owner)} AND replaced_at IS NOT NULL",
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (held >= maxReplaced) return AppPasswordStoreOutcome.LimitReached;
+
+            // least() ignores a null, so an app password without an expiry ends with the overlap.
+            await transaction.ExecuteAsync(
+                    $"""
+                     UPDATE {AppPasswordRow.Table}
+                     SET replaced_at = coalesce(replaced_at, {successor.CreatedAt}),
+                         replaced_by_id = {successor.Id},
+                         expires_at = CASE WHEN id = {id} THEN least(expires_at, {until}) ELSE expires_at END
+                     WHERE id = {id} OR replaced_by_id = {id}
+                     """,
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        else {
+            await RemoveWithReplacedAsync(transaction, id, cancellationToken).ConfigureAwait(false);
+        }
+
+        await transaction.InsertAsync(AppPasswordRow.From(successor), cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return AppPasswordStoreOutcome.Stored;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<AppPasswordInfo>> ListAsync(AppPasswordOwner owner,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(owner);
+        await using var scope = scopeFactory.CreateAsyncScope();
+        await using var session = await Database(scope).OpenSessionAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await session.QueryAsync<AppPasswordRow>(
+                $"{AppPasswordRow.Select} {Of(owner)} ORDER BY created_at, id", cancellationToken)
+            .ConfigureAwait(false);
+        return rows.Select(static row => row.ToInfo()).ToArray();
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<AppPasswordInfo>> ListAllAsync(AppPasswordQuery query,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(query);
+        var where = new SqlWhere();
+        if (query.PrincipalKind is { } kind)
+            where.And(kind == AppPasswordPrincipalKind.ServiceAccount
+                ? new SqlStatement($"service_account_id IS NOT NULL")
+                : new SqlStatement($"user_id IS NOT NULL"));
+        if (query.After is { } after) where.And($"id > {after}");
+
+        await using var scope = scopeFactory.CreateAsyncScope();
+        await using var session = await Database(scope).OpenSessionAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await session.QueryAsync<AppPasswordRow>(
+                $"{AppPasswordRow.Select} {where} ORDER BY id LIMIT {query.Limit}", cancellationToken)
+            .ConfigureAwait(false);
+        return rows.Select(static row => row.ToInfo()).ToArray();
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<AppPasswordInfo?> FindAsync(AppPasswordOwner owner, Guid id,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(owner);
+        await using var scope = scopeFactory.CreateAsyncScope();
+        await using var session = await Database(scope).OpenSessionAsync(cancellationToken).ConfigureAwait(false);
+        var row = await session.QueryFirstOrDefaultAsync<AppPasswordRow>(
+                $"{AppPasswordRow.Select} {Of(owner)} AND id = {id}", cancellationToken)
+            .ConfigureAwait(false);
+        return row?.ToInfo();
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<bool> RemoveAsync(AppPasswordOwner? owner, Guid id,
+        CancellationToken cancellationToken = default) {
         await using var scope = scopeFactory.CreateAsyncScope();
         await using var transaction = await Database(scope).BeginTransactionAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        var lockKey = UserLockKey(record.UserId);
-        await transaction.ExecuteAsync($"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))",
-                cancellationToken)
-            .ConfigureAwait(false);
+        // The owner never changes, so reading it before its lock is safe; another owner's app password is not found.
+        var row = await transaction.FindAsync(AppPasswordRow.ByKey(id), cancellationToken).ConfigureAwait(false);
+        if (row is null || (owner is not null && row.GetOwner() != owner)) return false;
+        if (!await LockOwnerAsync(transaction, row.GetOwner(), cancellationToken).ConfigureAwait(false)) return false;
 
-        // Expired passwords make room (spec 0081, FR-005): removed here, where the user creates the next one, so the
-        // table needs no job and keeps an expired password listed until then.
-        await transaction.ExecuteAsync(
-                $"DELETE FROM {AppPasswordRow.Table} WHERE user_id = {record.UserId} AND expires_at <= {record.CreatedAt}",
-                cancellationToken)
-            .ConfigureAwait(false);
-
-        var held = await transaction.QueryValueAsync<long>(
-                $"SELECT count(*) FROM {AppPasswordRow.Table} WHERE user_id = {record.UserId}", cancellationToken)
-            .ConfigureAwait(false);
-        if (held >= maxPerUser) return false; // disposing the transaction rolls it back
-
-        await transaction.InsertAsync(new AppPasswordRow {
-                Id = record.Id,
-                UserId = record.UserId,
-                Name = record.Name,
-                Scope = record.Scope.Value,
-                Hash = record.Hash,
-                CreatedAt = record.CreatedAt,
-                LastUsedAt = record.LastUsedAt,
-                ExpiresAt = record.ExpiresAt
-            }, cancellationToken)
-            .ConfigureAwait(false);
+        var removed = await RemoveWithReplacedAsync(transaction, id, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return true;
-    }
-
-    /// <inheritdoc />
-    public async ValueTask<IReadOnlyList<AppPasswordInfo>> ListAsync(string userId,
-        CancellationToken cancellationToken = default) {
-        ArgumentNullException.ThrowIfNull(userId);
-        await using var scope = scopeFactory.CreateAsyncScope();
-        await using var session = await Database(scope).OpenSessionAsync(cancellationToken).ConfigureAwait(false);
-        var rows = await session.QueryAsync<AppPasswordRow>(
-                $"{AppPasswordRow.Select} WHERE user_id = {userId} ORDER BY created_at, id", cancellationToken)
-            .ConfigureAwait(false);
-        return rows.Select(row => ToRecord(row, AppPasswordScope.Parse(row.Scope)).ToInfo()).ToArray();
-    }
-
-    /// <inheritdoc />
-    public async ValueTask<bool> RemoveAsync(string userId, Guid id, CancellationToken cancellationToken = default) {
-        ArgumentNullException.ThrowIfNull(userId);
-        await using var scope = scopeFactory.CreateAsyncScope();
-        await using var session = await Database(scope).OpenSessionAsync(cancellationToken).ConfigureAwait(false);
-        var deleted = await session.ExecuteAsync(
-                $"DELETE FROM {AppPasswordRow.Table} WHERE id = {id} AND user_id = {userId}", cancellationToken)
-            .ConfigureAwait(false);
-        return deleted > 0;
+        return removed > 0;
     }
 
     /// <inheritdoc />
@@ -95,7 +167,13 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
                 $"{AppPasswordRow.Select} WHERE hash = {hash}", cancellationToken)
             .ConfigureAwait(false);
         // A row whose scope this version cannot read never authenticates: fail closed rather than guess.
-        return row is not null && AppPasswordScope.TryParse(row.Scope, out var parsed) ? ToRecord(row, parsed) : null;
+        if (row is null || !AppPasswordScope.TryParse(row.Scope, out var parsed)) return null;
+
+        var record = row.ToRecord(parsed);
+        if (row.ServiceAccountId is not { } accountId) return record;
+        var account = await session.FindAsync(ServiceAccountRow.ByKey(accountId), cancellationToken)
+            .ConfigureAwait(false);
+        return record with { ServiceAccount = account?.ToAccount() };
     }
 
     /// <inheritdoc />
@@ -117,16 +195,42 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
         return scope.ServiceProvider.GetRequiredService<ISqlCatalogDatabase>();
     }
 
-    private static AppPasswordRecord ToRecord(AppPasswordRow row, AppPasswordScope scope) {
-        return new AppPasswordRecord {
-            Id = row.Id,
-            UserId = row.UserId,
-            Name = row.Name,
-            Scope = scope,
-            Hash = row.Hash,
-            CreatedAt = row.CreatedAt,
-            LastUsedAt = row.LastUsedAt,
-            ExpiresAt = row.ExpiresAt
-        };
+    // Takes the owner's advisory lock until the transaction ends. A service account's row is locked before any app password
+    // is, the order in which deleting the account locks them, and FOR KEY SHARE keeps it from being deleted meanwhile
+    // without blocking a change of its name or roles. False when the service account does not exist.
+    private static async ValueTask<bool> LockOwnerAsync(ISqlTransaction transaction, AppPasswordOwner owner,
+        CancellationToken cancellationToken) {
+        var lockKey = OwnerLockKey(owner);
+        await transaction.ExecuteAsync($"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))",
+                cancellationToken)
+            .ConfigureAwait(false);
+        if (owner.Kind != AppPasswordPrincipalKind.ServiceAccount) return true;
+        var accountId = Guid.Parse(owner.Id);
+        return await transaction.QueryValueOrDefaultAsync<bool>(
+                $"SELECT true FROM {ServiceAccountRow.Table} WHERE id = {accountId} FOR KEY SHARE", cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    // Expired passwords make room (spec 0081, FR-005): removed where the owner gets the next one, so the table needs no job
+    // and keeps an expired password listed until then.
+    private static async ValueTask RemoveExpiredAsync(ISqlTransaction transaction, AppPasswordOwner owner,
+        DateTimeOffset now, CancellationToken cancellationToken) {
+        await transaction.ExecuteAsync(
+                $"DELETE FROM {AppPasswordRow.Table} {Of(owner)} AND expires_at <= {now}", cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static async ValueTask<int> RemoveWithReplacedAsync(ISqlTransaction transaction, Guid id,
+        CancellationToken cancellationToken) {
+        return await transaction.ExecuteAsync(
+                $"DELETE FROM {AppPasswordRow.Table} WHERE id = {id} OR replaced_by_id = {id}", cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    // The WHERE clause that names the owner's rows; further predicates follow with AND.
+    private static SqlStatement Of(AppPasswordOwner owner) {
+        if (owner.Kind != AppPasswordPrincipalKind.ServiceAccount) return new SqlStatement($"WHERE user_id = {owner.Id}");
+        var accountId = Guid.Parse(owner.Id);
+        return new SqlStatement($"WHERE service_account_id = {accountId}");
     }
 }

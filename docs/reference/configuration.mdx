@@ -312,11 +312,14 @@ host starts.
 | Key | Default |
 | --- | --- |
 | `AppPasswords:SecretPrefix` | `elap_` (up to 32 ASCII letters, digits, `-`, `_`; affects new secrets only) |
-| `AppPasswords:MaxPerUser` | `10` |
+| `AppPasswords:MaxPerUser` | `10` (current ones per person or service account, and as many replaced ones) |
 | `AppPasswords:LastUseInterval` | `00:15:00` |
+| `AppPasswords:RotationOverlap` | `1.00:00:00` (zero to 365 days) |
 
-The schemes' options (`AppPasswordAuthenticationOptions`: `Realm`, `FeedTokenReader`, `ForwardWithoutCredentialTo`,
-`Events`) are set in code, not configuration, and so is an app password's expiry (`AppPasswordCreateOptions.ExpiresAt`).
+The schemes' options are set in code, not configuration: `Realm`, `ForwardWithoutCredentialTo` and `Events` on both,
+`FeedTokenReader` on `AppPasswordAuthenticationOptions`, and `AcceptBasic`, `BasicUserName`, `TokenHeaders`,
+`AcceptApiScope` and `AcceptScope` on `ApiTokenAuthenticationOptions`. So are an app password's expiry
+(`AppPasswordCreateOptions.ExpiresAt`) and the overlap of one rotation (`AppPasswordRotateOptions.Overlap`).
 See [App passwords](/docs/capabilities/app-passwords).
 
 ## Proxy identity

@@ -397,6 +397,16 @@ once), `ListAsync` and `RevokeAsync`, and `AddAuthentication().AddElarionAppPass
 `AddElarionIdentityAppPasswordPrincipals<TUser>()` or `o.Events.OnCreatePrincipal`. Name the scheme only on the DAV
 routes, never as the default. An app with its own credential table keeps it behind `o.Events.OnVerifyCredential`.
 
+Don't hand-roll API keys, a user for a machine or a second token table either. A script sends an API token
+(`AppPasswordScope.Api(permissions)`) on `AddElarionApiTokenAuthentication()`. A machine gets a service account:
+`IServiceAccounts.CreateAsync(new ServiceAccountDetails { Name, Roles })`, then
+`IAppPasswords.CreateAsync(AppPasswordOwner.ServiceAccount(id), …)`; grant permissions to its roles, stop it with
+`DisableAsync`, ask `user.IsServiceAccount()` in a handler. Replace a secret with `RotateAsync` (the old one works for
+24 h; `Overlap = TimeSpan.Zero` after a leak), never by revoking and creating. Tools that cannot send Bearer:
+`o.AcceptBasic = true` or `o.TokenHeaders.Add("X-Api-Key")`. A right that is no permission (a path pattern):
+`AppPasswordScope.Application(name, argument)` with `o.AcceptScope(name, check)`. A protocol's own `401` challenge:
+`o.Events.OnChallenge`. `ListAllAsync` and `RevokeAnyAsync` check no owner: administrators' handlers only.
+
 Don't hand-roll a CalDAV server, a change log or an ICS feed endpoint — `Elarion.CalDav` publishes calendars
 (ADR-0111): `AddElarionPostgreSqlWebDav(section)` (the store on the SQL session; its tables come from its own migration stream),
 `AddElarionCalDav(section)`, `app.MapElarionDav()`. Who sees which calendar is a query handler of an

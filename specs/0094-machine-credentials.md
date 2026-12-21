@@ -120,7 +120,7 @@ Service accounts:
 Rotation:
 
 - FR-010: `IAppPasswords.RotateAsync` MUST create a successor with the owner, the name and the scope of the app password it
-  replaces, and return the successor's secret once.
+  replaces, and return the successor's secret once. An expired one MAY be rotated while it is listed; nothing overlaps then.
 - FR-011: The replaced app password MUST keep verifying until the overlap ends, and never past its own expiry. The overlap
   is `AppPasswords:RotationOverlap`, 24 hours by default; a call MAY give another.
 - FR-012: An overlap of zero MUST end the replaced app password, and every one it replaced earlier, at once.

@@ -21,7 +21,8 @@ namespace Elarion.Tests.AspNetCore;
 /// <summary>
 /// API tokens against the operations of a compiled application (spec 0081, the P1 scenarios): a token runs the
 /// operations a permission in it admits, as its user, holding no more than both, and the browser keeps its own scheme
-/// on the same routes (FR-008). A module requires no role (ELAUTH015), so the role, claim and policy cases of FR-011
+/// on the same routes (FR-008). A service account's token and an application scope work the same way (spec 0094). A module
+/// requires no role (ELAUTH015), so the role, claim and policy cases of FR-011
 /// are covered by <c>PermissionCeilingTests</c>.
 /// </summary>
 public sealed class ApiTokenEndToEndTests {
@@ -36,6 +37,7 @@ public sealed class ApiTokenEndToEndTests {
         using Elarion.Abstractions.Authorization;
         using Elarion.Abstractions.Identity;
         using Elarion.Abstractions.Modules;
+        using Elarion.AppPasswords;
 
         namespace Sample.Ledger {
             [AppModule("Ledger")]
@@ -68,6 +70,15 @@ public sealed class ApiTokenEndToEndTests {
                 public sealed record Response(int Findings);
                 public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) =>
                     ValueTask.FromResult<Result<Response>>(new Response(0));
+            }
+
+            [RequirePermission("ledger", "book")]
+            [HttpEndpoint("ledger/signer")]
+            public sealed class GetSigner(ICurrentUser user) : IHandler<GetSigner.Query, Result<GetSigner.Response>> {
+                public sealed record Query : IQuery;
+                public sealed record Response(string Id, bool Machine);
+                public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) =>
+                    ValueTask.FromResult<Result<Response>>(new Response(user.UserId, user.IsServiceAccount()));
             }
 
             [RequireAuthenticated]
@@ -164,6 +175,39 @@ public sealed class ApiTokenEndToEndTests {
             .Should().Be(HttpStatusCode.Unauthorized);
     }
 
+    [Fact]
+    public async Task Spec0094_FR007_FR008_AServiceAccountsToken_RunsWhatItsRolesAndTheTokenBothGive_AsItself() {
+        await using var host = await StartAsync();
+        var (account, token) = await host.CreateServiceAccountTokenAsync("bookkeeper", "ledger.book", "ledger.audit");
+        var keeper = await host.CreateTokenAsync("keeper", "ledger.book");
+
+        var signer = await Json(await host.GetAsync("/api/ledger/signer", token));
+        var person = await Json(await host.GetAsync("/api/ledger/signer", keeper));
+
+        signer["id"]!.GetValue<string>().Should().Be(account.ToString());
+        signer["machine"]!.GetValue<bool>().Should().BeTrue();
+        person["id"]!.GetValue<string>().Should().Be("keeper");
+        person["machine"]!.GetValue<bool>().Should().BeFalse();
+        (await host.GetAsync("/api/ledger/entries", token)).StatusCode
+            .Should().Be(HttpStatusCode.Forbidden, "the role gives ledger.read, the token does not name it");
+        (await host.GetAsync("/api/ledger/audit", token)).StatusCode
+            .Should().Be(HttpStatusCode.Forbidden, "the token names ledger.audit, no role gives it");
+    }
+
+    [Fact]
+    public async Task Spec0094_FR028_AnApplicationScope_HoldsWhatItsCheckNames_AndNothingWithoutAName() {
+        await using var host = await StartAsync();
+        var reading = await host.CreateTokenAsync("keeper", AppPasswordScope.Application("registry", "ledger.read"));
+        var bare = await host.CreateTokenAsync("keeper", AppPasswordScope.Application("registry"));
+
+        (await host.GetAsync("/api/ledger/entries", reading)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await host.GetAsync("/api/ledger/balance", reading)).StatusCode
+            .Should().Be(HttpStatusCode.Forbidden, "the owner may, the check does not name it");
+        (await host.GetAsync("/api/ledger/entries", bare)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await host.GetAsync("/api/me", bare)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await host.GetAsync("/api/ping", bare)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     private static async Task<JsonNode> Json(HttpResponseMessage response) {
         return JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!;
     }
@@ -176,6 +220,7 @@ public sealed class ApiTokenEndToEndTests {
             builder.WebHost.UseTestServer();
             builder.Services.AddElarionAuthorization(grants => grants
                 .Grant("staff", "ledger:keep", "ledger:audit")
+                .Grant("bookkeeper", "ledger:keep")
                 .GrantAll("admin"));
             builder.Services.AddElarionAppPasswords().AddElarionInMemoryAppPasswordStore();
             builder.Services.AddSingleton(roles);
@@ -183,6 +228,10 @@ public sealed class ApiTokenEndToEndTests {
                 .AddScheme<AuthenticationSchemeOptions, BrowserHandler>(Browser, null)
                 .AddElarionApiTokenAuthentication(options => {
                     options.ForwardWithoutCredentialTo = Browser;
+                    options.AcceptScope("registry", static context => ValueTask.FromResult(
+                        context.Match.Scope.Argument is { } permission
+                            ? AppPasswordScopeResult.Accept(permission)
+                            : AppPasswordScopeResult.Accept()));
                     options.Events.OnCreatePrincipal = static context => ValueTask.FromResult<ClaimsPrincipal?>(
                         Principal(context.Match.UserId,
                             context.Services.GetRequiredService<ConcurrentDictionary<string, string[]>>(),
@@ -209,11 +258,26 @@ public sealed class ApiTokenEndToEndTests {
 
         public ConcurrentDictionary<string, string[]> Roles { get; } = roles;
 
-        public async Task<string> CreateTokenAsync(string userId, params string[] permissions) {
+        public Task<string> CreateTokenAsync(string userId, params string[] permissions) {
+            return CreateTokenAsync(userId, AppPasswordScope.Api(permissions));
+        }
+
+        public async Task<string> CreateTokenAsync(string userId, AppPasswordScope tokenScope) {
             await using var scope = app.Services.CreateAsyncScope();
             var issued = await scope.ServiceProvider.GetRequiredService<IAppPasswords>()
-                .CreateAsync(userId, "Script", AppPasswordScope.Api(permissions), Ct);
+                .CreateAsync(userId, "Script", tokenScope, Ct);
             return issued.Value.Secret;
+        }
+
+        public async Task<(Guid Account, string Token)> CreateServiceAccountTokenAsync(string role,
+            params string[] permissions) {
+            await using var scope = app.Services.CreateAsyncScope();
+            var account = await scope.ServiceProvider.GetRequiredService<IServiceAccounts>()
+                .CreateAsync(new ServiceAccountDetails { Name = "build-server", Roles = [role] }, Ct);
+            var issued = await scope.ServiceProvider.GetRequiredService<IAppPasswords>()
+                .CreateAsync(AppPasswordOwner.ServiceAccount(account.Value.Id), "CI", AppPasswordScope.Api(permissions),
+                    cancellationToken: Ct);
+            return (account.Value.Id, issued.Value.Secret);
         }
 
         public Task<HttpResponseMessage> GetAsync(string path, string? token = null, string? browserUser = null) {
