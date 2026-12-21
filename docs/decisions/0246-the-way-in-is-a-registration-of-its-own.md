@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0246: The way in is a registration of its own"
 description: "An operation is registered twice, as the handler the application runs and as the way in that checks who may call; a transport resolves the way in and the application resolves the handler, so nothing ambient says who is calling, and ApplicationCall, its guard and every place that begins or leaves it are removed."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-20T21:40:00Z }
-status: draft
+status: stable
 ---
 # ADR-0246: The way in is a registration of its own
 
-- Status: Proposed
+- Status: Accepted (2026-12-21)
 - Date: 2026-12-20
 - Related: [ADR-0245](0245-a-handler-is-code-an-operation-is-the-way-in.md) (what an operation is, and who is checked),
   [ADR-0247](0247-ambient-state-needs-a-reason-no-object-can-meet.md) (the rule this decision is the first use of),

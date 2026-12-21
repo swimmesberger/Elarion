@@ -251,7 +251,7 @@ _Avoid_: extension point (a module-owned place others contribute to), hook, plug
 A value that travels on the execution flow (an `AsyncLocal`, a `ThreadLocal`, a `[ThreadStatic]` field) and not on an
 object the code holds, so no constructor and no signature shows who depends on it. The packages avoid it: a fact
 reaches code as a parameter, a field, a scoped service or the registration it resolves, and a new ambient value needs
-a decision record (`AGENTS.md`). ADR-0247, proposed, lists the ones that exist.
+a decision record (`AGENTS.md`). ADR-0247 lists the ones that exist.
 _Avoid_: ambient context, call context, flow state
 
 **Provider**:

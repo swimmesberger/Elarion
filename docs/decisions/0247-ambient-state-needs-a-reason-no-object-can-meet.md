@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0247: Ambient state needs a reason no object can meet"
 description: "State reaches code as a parameter, a field, a scoped service or the registration it resolves; an AsyncLocal is allowed only for a question about the flow itself that no object can answer, that never decides what a caller may do and that fails closed when missing. Five of the seven in the packages go, two stay with their reason, a scope serves one flow at a time, and make check fails on one that is not listed."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-20T21:40:00Z }
-status: draft
+status: stable
 ---
 # ADR-0247: Ambient state needs a reason no object can meet
 
-- Status: Proposed
+- Status: Accepted (2026-12-21)
 - Date: 2026-12-20
 - Related: [ADR-0246](0246-the-way-in-is-a-registration-of-its-own.md) (the first and largest removal),
   [ADR-0172](0172-module-boundaries-are-enforced-by-a-role-per-module.md) and

@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0088: who calls is decided by what code resolves"
 description: "An operation is resolved as IOperation by a transport and as IHandler by the application, so nothing has to mark a call as the application's: ApplicationCall and its guard are removed, a handler without [Operation] has no way in at all, code that sends by itself chooses between IOperationSender and IHandlerSender, and four other values leave the execution flow."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-20T21:40:00Z }
-status: draft
+status: stable
 ---
 # Spec 0088: who calls is decided by what code resolves
 

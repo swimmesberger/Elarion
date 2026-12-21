@@ -3,7 +3,7 @@ type: Plan
 title: "Plan 0088: who calls is decided by what code resolves"
 description: "How spec 0088 is built: the generated registration builds the pipeline a second time as the way in, the transports resolve it, the handler's pipeline loses the check of who may call and its guard, ApplicationCall is deleted, four values become fields of scoped services, and the repository check keeps the list of ambient values closed."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-20T21:40:00Z }
-status: draft
+status: stable
 ---
 # Plan 0088: who calls is decided by what code resolves
 

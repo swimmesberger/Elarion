@@ -7,7 +7,8 @@ status: stable
 ---
 # ADR-0245: A handler is code; an operation is the way in
 
-- Status: Accepted (2026-12-20)
+- Status: Accepted (2026-12-20; amended by [ADR-0246](0246-the-way-in-is-a-registration-of-its-own.md): points 6, 7
+  and 13, how the framework knows whether a caller or the application is calling)
 - Date: 2026-12-20
 - Related: [ADR-0009](0009-authorization-building-blocks.md) (the authorization building blocks),
   [ADR-0161](0161-the-operation-wire.md) (the operation wire),
