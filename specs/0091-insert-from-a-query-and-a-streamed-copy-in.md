@@ -1,11 +1,11 @@
 ---
 type: Specification
-title: "Spec 0091: insert the rows of a query by column name, and copy in a stream of rows"
-description: "Every SQL record gets InsertFromAsync and InsertFromReturningAsync, a keyed one InsertMissingFromAsync and UpsertFromAsync: the rows of the caller's query are inserted in one statement, matched to the record's columns by name, with the conflict clause from the key and the tenant from the session; CopyInAsync takes an IAsyncEnumerable as well; the module write check sees both; an import through an import table is the acceptance scenario."
+title: "Spec 0091: insert the rows of a query by column name, copy in a stream of rows, and read a query in batches"
+description: "Every SQL record gets InsertFromAsync and InsertFromReturningAsync, a keyed one InsertMissingFromAsync and UpsertFromAsync: the rows of the caller's query are inserted in one statement, matched to the record's columns by name, with the conflict clause from the key and the tenant from the session; CopyInAsync takes an IAsyncEnumerable as well; the module write check sees both; QueryBatchesAsync reads a query in batches through a cursor in the caller's transaction, so the connection is free between batches; an import through an import table is the acceptance scenario."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-21T18:00:00Z }
 status: stable
 ---
-# Spec 0091: insert the rows of a query by column name, and copy in a stream of rows
+# Spec 0091: insert the rows of a query by column name, copy in a stream of rows, and read a query in batches
 
 ## Intent
 
@@ -20,7 +20,12 @@ the current tenant of a tenant-scoped record; the query stays the caller's SQL. 
 `IAsyncEnumerable<T>`, so an upload streams into the database without blocking on each row. Together they make an
 import restartable: chunks of an upload are copied into an import table and committed one by one, and one insert from a
 query publishes them into the real table in a short transaction at the end. The module write check (`ELMOD032`) sees
-both calls. [ADR-0250](../docs/decisions/0250-a-sql-record-inserts-the-rows-of-a-query-by-column-name.md) records why;
+both calls. A third read mode joins `QueryAsync` (buffered) and `QueryUnbufferedAsync` (streamed): `QueryBatchesAsync`
+reads a query in batches through a server-side cursor in the caller's transaction, as JDBC's fetch size does, and hands
+out each batch only once it has been read to its end, so the loop body can write on the same connection, in the same
+transaction, between two batches: read, transform in .NET, write.
+[ADR-0250](../docs/decisions/0250-a-sql-record-inserts-the-rows-of-a-query-by-column-name.md) and
+[ADR-0251](../docs/decisions/0251-a-query-is-read-in-batches-through-a-cursor-in-the-callers-transaction.md) record why;
 the research note [Streaming rows to and from PostgreSQL](https://github.com/swimmesberger/Elarion/blob/feat/bulk-upsert-read-back/docs/research/2026-12-21-streaming-rows-to-and-from-postgresql.md)
 (on the branch of pull request #325) is the input.
 
@@ -121,6 +126,48 @@ The records: `ImportLine`, the import table `import_lines`, keyed by `(import_id
 - Given SQLite, or a record generated without the Npgsql provider, when a stream is copied, then its rows are inserted
   as `InsertManyAsync` inserts them, and the stream is read while they are inserted.
 
+### A query is read in batches and written between them on one connection (P1)
+
+The records of the import story, and `StockMovement`, the table `stock_movements`, one row per change of a stock level,
+without a key.
+
+- Given 25,000 lines of an import in `import_lines`, when one transaction enumerates
+  `QueryBatchesAsync<ImportLine>($"SELECT … FROM {ImportLine.Table} WHERE import_id = {id} ORDER BY line", 10_000)`,
+  maps each batch in .NET to `StockMovement` rows and copies them with `CopyInAsync` before the next batch, then
+  publishes with `UpsertFromAsync<StockLevel>` and commits, then `stock_movements` holds 25,000 rows, `stock_levels` the
+  import's levels, and the enumeration yielded batches of 10,000, 10,000 and 5,000 rows.
+- Given the same enumeration, when the mapping of the second batch throws, then the exception reaches the caller, the
+  unit of work rolls back, and neither `stock_movements` nor `stock_levels` holds a row of the import.
+- Given a statement on the session inside the loop body (an insert from a query, `ExecuteAsync`, `QueryAsync`), when
+  it runs between two batches, then it succeeds on the same connection and in the same transaction.
+- Given rows the loop body inserts into the table the query reads, when the next batch is fetched, then it does not
+  contain them: the batches are read from the snapshot taken when the enumeration started.
+
+### Batches end, stop early and nest (P1)
+
+- Given a query that answers no row, when it is enumerated in batches, then no batch is yielded.
+- Given a query that answers 20,000 rows and a batch size of 10,000, when it is enumerated, then two batches are
+  yielded and no empty batch follows.
+- Given an enumeration left after its first batch (`break`, `Take`, an exception of the caller), when the session runs
+  its next statement in the same transaction, then it succeeds and the cursor is gone.
+- Given two enumerations open on one session at the same time, one inside the loop body of the other, when both are
+  read to their end, then each yields its own rows.
+- Given an interpolated value in the query, when it is enumerated, then the value is bound as a parameter and the rows
+  are those the value selects.
+- Given a batch size that is zero or negative, when the call is enumerated, then it throws
+  `ArgumentOutOfRangeException` before anything is sent.
+- Given a cancelled token, when an enumeration is fetching, then it throws `OperationCanceledException`.
+
+### A read in batches needs a transaction and PostgreSQL (P2)
+
+- Given a session without a transaction, neither its own nor an ambient `TransactionScope`, when `QueryBatchesAsync` is
+  enumerated, then it throws `InvalidOperationException` that says to run it in a unit of work or a transaction, and
+  nothing is sent.
+- Given a session on SQLite in a transaction, when it is enumerated, then it throws `NotSupportedException` that names
+  SQLite, and nothing is sent.
+- Given a session in tenant `t1` under `EnforceTenantRows()`, when a query over a tenant-scoped table is enumerated in
+  batches, then the forced policy restricts its rows to `t1`, as it does for `QueryAsync`.
+
 ### A write into another module's table is reported (P2)
 
 - Given `StockLevel` marked `[WrittenBy("Inventory")]`, when code of the module `Sales` calls
@@ -206,6 +253,38 @@ The records: `ImportLine`, the import table `import_lines`, keyed by `(import_id
   `IEnumerable<T>`.
 - **FR-028**: The module write check MUST NOT report the tables an insert from a query reads.
 
+### Reads in batches
+
+- **FR-029**: The SQL session MUST have `QueryBatchesAsync<T>(query, batchSize)`, taking the query as an interpolated
+  statement or a `SqlStatement`, which answers an `IAsyncEnumerable<IReadOnlyList<T>>` of the query's rows, in the
+  query's order, in batches of `batchSize` rows, the last one possibly smaller, each row read through the record's
+  generated mapper.
+- **FR-030**: `batchSize` MUST default to 10,000, and a value below 1 MUST be refused with
+  `ArgumentOutOfRangeException` before anything is sent.
+- **FR-031**: The enumeration MUST read the query through one server-side cursor: it is declared when the enumeration
+  starts, each batch is one fetch of `batchSize` rows from it, and it is closed when the enumeration ends, whether it
+  is read to its end or left early.
+- **FR-032**: Each batch MUST be read to its end, and the connection MUST be free for any other statement of the
+  session, before the batch is handed to the caller.
+- **FR-033**: Every batch of one enumeration MUST be read from one snapshot, taken when the enumeration starts: rows the
+  caller writes between two batches are not read.
+- **FR-034**: An enumeration MUST NOT yield an empty batch, so a query that answers no row yields no batch.
+- **FR-035**: The query's interpolated values MUST be bound as parameters, as in every interpolated statement of the
+  tier.
+- **FR-036**: Two enumerations open at the same time on one session MUST NOT interfere with each other.
+- **FR-037**: An enumeration on a session without a transaction, neither the session's nor an ambient
+  `TransactionScope`, MUST throw `InvalidOperationException` before anything is sent.
+- **FR-038**: An enumeration on a connection that is not PostgreSQL's MUST throw `NotSupportedException` that names the
+  database, before any statement is sent.
+- **FR-039**: An enumeration left early MUST leave the session's transaction usable for its next statement.
+- **FR-040**: An exception of the caller, of a fetch or of a cancellation MUST reach the caller unchanged, and MUST NOT
+  be replaced by a failure to close the cursor.
+- **FR-041**: The cancellation token MUST be passed to every statement of the enumeration.
+- **FR-042**: The tenant and row-level security MUST apply to a read in batches as they apply to `QueryAsync` of the
+  same query.
+- **FR-043**: A fixed-text query passed to `QueryBatchesAsync` MUST be checked at build time as the same query passed to
+  `QueryAsync` is.
+
 ## Success criteria
 
 - **SC-001**: An upload of one million rows streamed into one copy keeps the process's memory within the bound of an
@@ -217,6 +296,12 @@ The records: `ImportLine`, the import table `import_lines`, keyed by `(import_id
 - **SC-004**: A column added to a record and its table is written by every insert from a query of that record without
   a change to the calling code.
 - **SC-005**: Two columns of one type swapped in a query's output are stored in the columns they are named for.
+- **SC-006**: Reading one million rows in batches of 10,000 takes no more than 10 % longer than streaming them with
+  `QueryUnbufferedAsync`.
+- **SC-007**: A read in batches of one million rows holds no more than one batch of rows in the process at a time, when
+  the caller keeps none.
+- **SC-008**: The second acceptance scenario, read, transform and write in one transaction, is written without a cursor
+  statement, a transaction of its own or a row mapping in application code.
 
 ## Out of scope
 
@@ -235,6 +320,13 @@ The records: `ImportLine`, the import table `import_lines`, keyed by `(import_id
 - Cancelling the command of `QueryUnbufferedAsync` when an enumeration stops early, and the corrections to the
   streaming paragraph of the published page, which the research note also proposes.
 - `ArchiveWhereAsync` and `RestoreWhereAsync` in the module write check, which misses them today as well.
+- A cursor that outlives its transaction (`WITH HOLD`), a scrollable cursor, and a read in batches outside a
+  transaction.
+- A read in batches on SQLite, which has no server-side cursor.
+- A read in batches with an explicit mapper, of single values, or row by row: a caller who wants rows flattens the
+  batches (`SelectMany`).
+- A batch cut by time or by size in bytes rather than by a count of rows.
+- A read in batches on the EF Core tier.
 
 ## Decisions
 
@@ -242,6 +334,10 @@ The records: `ImportLine`, the import table `import_lines`, keyed by `(import_id
   from a query, its four calls, matching by name, the key as the only conflict target, the tenant, the stream overload
   of the copy and the write check. It amends [ADR-0137](../docs/decisions/0137-the-sql-tier-generates-the-statements-by-key.md)
   (decision 9) and [ADR-0174](../docs/decisions/0174-binary-copy-on-the-sql-session.md).
+- [ADR-0251](../docs/decisions/0251-a-query-is-read-in-batches-through-a-cursor-in-the-callers-transaction.md): the read
+  in batches through a cursor, its transaction, its default batch size, SQLite and the rejected `WITH HOLD`.
+- [ADR-0226](../docs/decisions/0226-postgresql-first-sqlite-second.md): SQLite goes without a feature it has no close
+  equivalent of, and says so by name.
 - [ADR-0190](../docs/decisions/0190-the-sql-tier-scopes-rows-per-tenant.md): how the tier writes rows per tenant.
 - [ADR-0107](../docs/decisions/0107-a-shared-entity-names-the-module-that-writes-it.md): the module write check.
 - [ADR-0155](../docs/decisions/0155-a-deleted-row-moves-to-an-archive-table.md): the precedent of a set-based statement

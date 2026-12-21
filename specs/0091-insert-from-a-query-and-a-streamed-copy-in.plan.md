@@ -1,17 +1,19 @@
 ---
 type: Plan
-title: "Plan for spec 0091: the insert from a query, the copy-in of a stream, and the write check"
-description: "How spec 0091 is built: generated texts that wrap the caller's query in the record's column list, two contracts that make the conflict calls exist only where the record allows them, one runtime class on the session, an IAsyncEnumerable path through the COPY writer and the staged copy, the write check reading the type argument, and where the tests and the benchmark sit."
+title: "Plan for spec 0091: the insert from a query, the copy-in of a stream, the write check, and the read in batches"
+description: "How spec 0091 is built: generated texts that wrap the caller's query in the record's column list, two contracts that make the conflict calls exist only where the record allows them, one runtime class on the session, an IAsyncEnumerable path through the COPY writer and the staged copy, the write check reading the type argument, a read in batches over DECLARE, FETCH and CLOSE on the session's connection, and where the tests and the benchmarks sit."
 generated: { by: claude-code/claude-opus-5-5, at: 2026-12-21T18:20:00Z }
 status: draft
 ---
-# Plan for spec 0091: the insert from a query, the copy-in of a stream, and the write check
+# Plan for spec 0091: the insert from a query, the copy-in of a stream, the write check, and the read in batches
 
 Builds [spec 0091](0091-insert-from-a-query-and-a-streamed-copy-in.md) as decided in
-[ADR-0250](../docs/decisions/0250-a-sql-record-inserts-the-rows-of-a-query-by-column-name.md). The branch
-`feat/sql-insert-from-query` starts from `main`. Three work packages over disjoint files: A (the insert from a query),
-B (the copy-in of a stream), C (the write check). A and B both add a public method to the SQL session's surface but in
-different files; C depends on neither, but its tests name the methods of A and B, so it lands last or with them.
+[ADR-0250](../docs/decisions/0250-a-sql-record-inserts-the-rows-of-a-query-by-column-name.md) and
+[ADR-0251](../docs/decisions/0251-a-query-is-read-in-batches-through-a-cursor-in-the-callers-transaction.md). The
+branch starts from `main`. Four work packages over disjoint files: A (the insert from a query), B (the copy-in of a
+stream), C (the write check), D (the read in batches). A, B and D each add public methods to the SQL session's surface
+but in different files; C depends on none of them, but its tests name the methods of A and B, so it lands after them.
+D's acceptance test uses A and B, so it lands last or with them.
 
 ## Package A: the insert from a query (FR-001 to FR-018)
 
@@ -85,6 +87,10 @@ SELECT src.sku, src.quantity, src.price_cents FROM (<the caller's query>) AS src
 - The count: `ExecuteNonQueryAsync`'s `int`, widened. `RETURNING`: read with `T.SqlMapper` as the insert with
   `InsertReturningCommandText` reads, into a list.
 - No command listener change: the statement is a `DbCommand`, so listeners and the statement log see it as one.
+- The build-time statement checks (`SqlRecordMapperGenerator.Statements.cs`, `ExecuteMethodNames`) find statements by
+  the name of the call. The four calls join that list, and the described text is the wrapped statement, prefix and
+  suffix composed by the generator as the paging calls compose theirs, so a fixed-text query that lacks a column the
+  record writes is reported at build time and `ELSQL068` sees a source over a tenant-scoped table.
 
 ### Tests (`tests/Elarion.Tests/Sql`)
 
@@ -183,9 +189,103 @@ pattern. `CHANGELOG.md`.
 `docs/reference/diagnostics.mdx`, `ELMOD032`: "runs an insert from a query into it"; `docs/concepts/solution-structure.mdx`
 "One module writes a shared entity": the limit still excludes SQL text run with `ExecuteAsync`.
 
+## Package D: the read in batches (FR-029 to FR-043)
+
+### The statements
+
+For one enumeration, on the session's connection, in its transaction:
+
+```sql
+DECLARE elarion_batches_17 NO SCROLL CURSOR FOR <the caller's query>   -- once, with the query's parameters
+FETCH 10000 FROM elarion_batches_17                                    -- once per batch, until fewer rows than asked
+CLOSE elarion_batches_17                                               -- when the enumeration ends, early or not
+```
+
+- **The cursor's name** is `elarion_batches_` and a number from a process-wide `Interlocked.Increment`, so two
+  enumerations on one connection never share a name (FR-036). It is generated, never the caller's, so it is spliced
+  into the text as an identifier, not bound.
+- **`FETCH n`** takes the count as a literal: `FETCH` accepts no parameter for it, and the count is an `int` the call
+  checked (FR-030).
+- **The parameters** of the query are bound on the `DECLARE` command, sent as every tier command is (positional on
+  PostgreSQL, `SqlCommandExecution`, ADR-0193). That Npgsql binds parameters inside `DECLARE … FOR` is unverified: the
+  first test (FR-035) checks it before anything else is built. Should PostgreSQL refuse them, the fallback is not to
+  inline values: the read goes back to ADR-0251 (a portal with a row limit through Npgsql's protocol is not exposed).
+- **The end** is a fetch that answers fewer rows than asked: it is yielded when it has any, and no further `FETCH` is
+  sent. A fetch of exactly `n` rows is followed by one more, which may answer none, and nothing is yielded for it
+  (FR-034).
+- **The snapshot** (FR-033) is PostgreSQL's: a cursor reads from the snapshot of its `DECLARE`, and "In PostgreSQL,
+  all cursors are insensitive" ([DECLARE](https://www.postgresql.org/docs/17/sql-declare.html)); the test writes into
+  the table being read and checks the next batch.
+
+### Runtime (`src/Elarion.Sql`)
+
+- `SqlSessionExtensions.QueryBatchesAsync<T>(this ISqlStatementSession, SqlStatement sql, int batchSize =
+  SqlBatches.DefaultSize, CancellationToken)` and the interpolated overload, `T : ISqlRecord<T>`, returning
+  `IAsyncEnumerable<IReadOnlyList<T>>`. An `async` iterator with `[EnumeratorCancellation]`, like
+  `QueryUnbufferedAsync`.
+- Order on the first `MoveNextAsync`: `EnsureBuilt`, `batchSize` (FR-030), the transaction
+  (`session.CurrentTransaction is null && Transaction.Current is null` → `InvalidOperationException`, FR-037, the same
+  test #327 uses for the cancel), the connection, the provider (`SqlProviderDetection.IsNpgsql`, else
+  `NotSupportedException` naming the provider and pointing at `QueryUnbufferedAsync` and keyset pages, as
+  `ThrowIfArrayParametersUnsupported` does, FR-038), then `DECLARE`.
+- Each batch: one `FETCH` command with `session.CurrentTransaction`, its reader read to the end into a new
+  `List<T>` with capacity `batchSize` through `T.SqlMapper`, the reader disposed, then `yield return` (FR-032). The
+  caller owns the list.
+- `finally`: `CLOSE`, with `CancellationToken.None`. A failure of the `CLOSE` is swallowed, never thrown from the
+  dispose (FR-040): a cursor without `WITH HOLD` ends with its transaction, so a failed close loses nothing, and the
+  common reason it fails is a transaction the caller's exception already aborted (`25P02`).
+- The tenant (FR-042): nothing of its own. The session sets `elarion.tenant` before its statements under
+  `EnforceTenantRows()`, so the policy applies to the `FETCH`es as to any read, and a hand-written query is not
+  rewritten, as with `QueryAsync`.
+- `SqlBatches.DefaultSize = 10_000`, public, so a caller can name it.
+
+### Generator
+
+- `QueryBatchesAsync` joins `ExecuteMethodNames` in `SqlRecordMapperGenerator.Statements.cs`, with the query itself as
+  the described text (FR-043), as `QueryUnbufferedAsync` has.
+- The module write check needs nothing: the name starts with `Query`, not a write prefix, and the writes of the loop
+  body are calls of their own.
+
+### Tests (`tests/Elarion.Tests/Sql`)
+
+- `PostgreSqlQueryBatchesTests.cs`, one test per scenario of the two batch stories and the PostgreSQL ones of the
+  third, first of all the parameter binding inside `DECLARE` (FR-035) and two nested enumerations (FR-036). The early
+  exit reads `pg_cursors` after the `break` to show the cursor is closed, and runs a statement after it (FR-039). The
+  snapshot test inserts into the table being read between two batches (FR-033).
+- `SqlQueryBatchesTests.cs`, database-free: the batch size and the transaction refusals before a connection is asked
+  for; `SqliteQueryBatchesTests.cs`: the refusal by name (FR-038).
+- `PostgreSqlTenantRowPolicyTests.cs`: a read in batches under the forced policy (FR-042).
+- `PostgreSqlImportTableTests.cs` (package A) gains the read, transform and write scenario.
+- Generator: a fixed-text query passed to `QueryBatchesAsync` is described and reported as one passed to `QueryAsync`
+  (FR-043).
+- The fixture's statement log lists a text run five times on one connection (`Repeated(atLeast: 5)`, ADR-0154): a read
+  of five batches or more repeats its `FETCH`. A test that asserts no repeats around a read in batches excludes the
+  cursor's statements; the log itself does not change.
+
+### Benchmark (SC-006, SC-007)
+
+A new `tests/Elarion.Benchmarks/SqlMapping/PostgreSqlSqlBatchesBenchmarks.cs` (no benchmark reads unbuffered yet):
+1,000,000 rows read with `QueryBatchesAsync` at 1,000 and 10,000 rows a batch, against `QueryUnbufferedAsync` as the
+baseline, in a transaction for both, with the allocated bytes. The research note's E-C measured raw Npgsql at 2.39 s (1,000) and 1.60 s (10,000)
+against 1.58 s for a stream.
+
+### Published pages
+
+- `docs/capabilities/sql-mapping.mdx`: the paragraph after "Insert many rows" that says the API does not wrap the
+  cursor is replaced by a section **Read in batches**: the call, the read, transform and write loop with the import
+  table, what it holds (a snapshot for the whole transaction, which holds back vacuum in every table of the database;
+  the session `idle in transaction` between fetches, so `idle_in_transaction_session_timeout` applies while the loop
+  body works; `cursor_tuple_fraction`, 0.1 by default, which makes the planner prefer a plan that starts fast; one round
+  trip per batch; the command timeout per `FETCH`, not for the read), and when to use it instead of
+  `QueryKeysetPageAsync` (one snapshot across the batches, a query without a unique sort key, a costly sorted or joined
+  query that should not run again per page) or `QueryUnbufferedAsync` (nothing else to do on the connection). A row in
+  the "Reads and writes" table.
+- `CHANGELOG.md`: an `Added` entry.
+- The `elarion` skill: one line beside the unbuffered read.
+
 ## Outside the packages
 
-- `GLOSSARY.md`: **Insert from a query**, added with the ADR.
+- `GLOSSARY.md`: **Insert from a query**, added with ADR-0250, and **Read in batches**, added with ADR-0251.
 - The `elarion` skill (`.agents/skills/elarion/`), which ships in the package (ADR-0242): one line under the SQL tier's
   writes pointing at the insert from a query and the import table pattern.
 - A sample is not required; the import table test is the worked example. If one is wanted, the `EdgeTelemetry`
@@ -193,6 +293,6 @@ pattern. `CHANGELOG.md`.
 
 ## Order and checks
 
-A, B and C in that order, each a commit with its tests and pages; B may go first. Before review: `make check`, the
-baseline build and tests of `AGENTS.md`, the two benchmarks above in Release, and the end-to-end web benchmark is not
-needed (no request-path change).
+A, B, C and D in that order, each a commit with its tests and pages; B and D's own tests may go first, D's acceptance
+test needs A and B. Before review: `make check`, the baseline build and tests of `AGENTS.md`, the three benchmarks above
+in Release, and the end-to-end web benchmark is not needed (no request-path change).
