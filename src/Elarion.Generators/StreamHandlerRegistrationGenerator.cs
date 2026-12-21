@@ -404,9 +404,9 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
         // The way in checks who may call; the stream handler's pipeline, which the application resolves, evaluates the
         // resource rules only, and has the stage only when there is one (ADR-0246). The step is recorded whichever
         // registration is resolved first, so StreamHandlerMetadata.Pipeline lists the stages of the way in.
-        var hasResourceRules = handler.Resources.Count > 0;
-        if (handler.HasAuthorization && (handler.IsOperation || hasResourceRules)) {
-            var inWayInOnly = handler.IsOperation && !hasResourceRules;
+        var placement = AuthorizationStages.Place(handler.HasAuthorization, handler.IsOperation, handler.Resources.Count > 0);
+        if (placement != AuthorizationStagePlacement.None) {
+            var inWayInOnly = placement == AuthorizationStagePlacement.WayInOnly;
             var indent = inWayInOnly ? "            " : "        ";
             if (inWayInOnly)
                 sb.AppendLine("        if (wayIn) {");
@@ -417,7 +417,9 @@ public sealed class StreamHandlerRegistrationGenerator : IIncrementalGenerator {
                     $"{indent}    new(typeof({resource.ResourceTypeFqn}), new global::Elarion.Abstractions.Authorization.ResourceOperation({HandlerRegistrationGenerator.FormatStringLiteral(resource.Operation)}), static request => request.{resource.IdPath}, {(resource.ResourceTypeName is null ? "null" : HandlerRegistrationGenerator.FormatStringLiteral(resource.ResourceTypeName))}{(resource.DenyAsNotFound ? $", {HandlerRegistrationGenerator.ResourceDenialNotFoundFqn}" : string.Empty)}),");
             // A stage in both registrations is told which it is in; one in the way in only checks who may call, the
             // default.
-            var close = !hasResourceRules ? $"{indent}}});" : handler.IsOperation ? $"{indent}}}, checksCaller: wayIn);" : $"{indent}}}, checksCaller: false);";
+            var close = AuthorizationStages.ChecksCaller(placement, handler.IsOperation) is { } checksCaller
+                ? $"{indent}}}, checksCaller: {checksCaller});"
+                : $"{indent}}});";
             if (handler.MemberPermissions.IsEmpty) {
                 sb.AppendLine(close);
             }

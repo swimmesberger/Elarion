@@ -351,9 +351,17 @@ public sealed partial class HandlerRegistrationGenerator {
             return;
 
         // The asynchronous builder: await-resolve each variant the handler depends on into the scoped cache (so the
-        // transparent unkeyed registration reads the right implementation), then build the same pipeline.
+        // transparent unkeyed registration reads the right implementation), then build the same pipeline. The way in of
+        // an operation has one of its own, which builds the chain with wayIn set.
+        AppendBuildPipelineAsyncMethod(sb, handler, ifaceFqn, "BuildPipelineAsync", "BuildPipeline(sp)");
+        if (wayIn)
+            AppendBuildPipelineAsyncMethod(sb, handler, ifaceFqn, "BuildWayInAsync", "BuildPipeline(sp, wayIn: true)");
+    }
+
+    private static void AppendBuildPipelineAsyncMethod(StringBuilder sb, HandlerInfo handler, string ifaceFqn, string name,
+        string build) {
         sb.AppendLine(
-            $"    private static async global::System.Threading.Tasks.ValueTask<{ifaceFqn}> BuildPipelineAsync(");
+            $"    private static async global::System.Threading.Tasks.ValueTask<{ifaceFqn}> {name}(");
         sb.AppendLine("        global::System.IServiceProvider sp,");
         sb.AppendLine("        global::System.Threading.CancellationToken ct)");
         sb.AppendLine("    {");
@@ -362,23 +370,7 @@ public sealed partial class HandlerRegistrationGenerator {
         foreach (var contractFqn in handler.VariantContractDeps.AsImmutableArray)
             sb.AppendLine($"        await __variantCache.WarmAsync<{contractFqn}>(sp, ct).ConfigureAwait(false);");
 
-        sb.AppendLine("        return BuildPipeline(sp);");
-        sb.AppendLine("    }");
-
-        if (!wayIn)
-            return;
-
-        sb.AppendLine(
-            $"    private static async global::System.Threading.Tasks.ValueTask<{ifaceFqn}> BuildWayInAsync(");
-        sb.AppendLine("        global::System.IServiceProvider sp,");
-        sb.AppendLine("        global::System.Threading.CancellationToken ct)");
-        sb.AppendLine("    {");
-        sb.AppendLine(
-            "        var __variantCache = sp.GetRequiredService<global::Elarion.Abstractions.Features.VariantResolutionCache>();");
-        foreach (var contractFqn in handler.VariantContractDeps.AsImmutableArray)
-            sb.AppendLine($"        await __variantCache.WarmAsync<{contractFqn}>(sp, ct).ConfigureAwait(false);");
-
-        sb.AppendLine("        return BuildPipeline(sp, wayIn: true);");
+        sb.AppendLine($"        return {build};");
         sb.AppendLine("    }");
     }
 
@@ -734,18 +726,16 @@ public sealed partial class HandlerRegistrationGenerator {
     }
 
     private static void AppendAuthorizationDecorator(StringBuilder sb, HandlerInfo handler, bool wayIn) {
-        if (!handler.HasAuthorization)
-            return;
-
         // The way in checks who may call; the handler's pipeline, which the application resolves, evaluates the resource
         // rules only, and has the stage only when there is one (ADR-0246). HandlerMetadata.Pipeline lists the stages of
         // the way in, so the step is recorded whichever registration is resolved first.
         var hasResourceRules = !handler.ResourceBindings.IsEmpty;
-        if (!wayIn && !hasResourceRules)
+        var placement = AuthorizationStages.Place(handler.HasAuthorization, wayIn, hasResourceRules);
+        if (placement == AuthorizationStagePlacement.None)
             return;
 
         var indent = "                ";
-        if (wayIn && !hasResourceRules) {
+        if (placement == AuthorizationStagePlacement.WayInOnly) {
             sb.AppendLine("                if (wayIn)");
             sb.AppendLine("                {");
             indent = "                    ";
@@ -772,13 +762,13 @@ public sealed partial class HandlerRegistrationGenerator {
         }
 
         // A stage in both registrations is told which it is in; one in the way in only checks who may call, the default.
-        if (hasResourceRules) {
+        if (AuthorizationStages.ChecksCaller(placement, wayIn) is { } checksCaller) {
             sb.AppendLine(",");
-            sb.Append($"{indent}    checksCaller: {(wayIn ? "wayIn" : "false")}");
+            sb.Append($"{indent}    checksCaller: {checksCaller}");
         }
 
         sb.AppendLine(");");
-        if (wayIn && !hasResourceRules)
+        if (placement == AuthorizationStagePlacement.WayInOnly)
             sb.AppendLine("                }");
 
         AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.AuthorizationDecorator<,>", false);
