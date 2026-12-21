@@ -24,7 +24,7 @@ namespace Elarion.Messaging.InMemory;
 /// </remarks>
 internal sealed class EventDispatchPump : BackgroundService {
     // The pump whose delivery flow the current code runs in, if any: set once in ExecuteAsync.
-    private static readonly AsyncLocal<EventDispatchPump?> OwnFlow = new();
+    private static readonly AsyncLocal<EventDispatchPump?> DeliveryFlow = new();
 
     private readonly EventSubscriptionRegistry _registry;
     private readonly IServiceScopeFactory _scopeFactory;
@@ -87,7 +87,7 @@ internal sealed class EventDispatchPump : BackgroundService {
     public void EnqueueSynchronously(EventEnvelope envelope) {
         if (!_options.Enabled || _channel.Writer.TryWrite(envelope)) return;
 
-        if (InOwnFlow) {
+        if (InDeliveryFlow) {
             _overflow.Enqueue(envelope);
             return;
         }
@@ -115,7 +115,7 @@ internal sealed class EventDispatchPump : BackgroundService {
     private async ValueTask HandOverAsync(EventEnvelope envelope, string when, CancellationToken ct) {
         if (!_options.Enabled || _channel.Writer.TryWrite(envelope)) return;
 
-        if (InOwnFlow) {
+        if (InDeliveryFlow) {
             _overflow.Enqueue(envelope);
             return;
         }
@@ -143,9 +143,9 @@ internal sealed class EventDispatchPump : BackgroundService {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
         if (!_options.Enabled) return;
 
-        // Marks this flow, and every consumer it awaits, as the pump's own: a hand-over from it never waits (an
-        // async method's change to an AsyncLocal does not reach its caller, so the host's flow is unaffected).
-        OwnFlow.Value = this;
+        // Marks this flow, and every consumer it awaits, as the pump's delivery flow: a hand-over from it never waits
+        // (an async method's change to an AsyncLocal does not reach its caller, so the host's flow is unaffected).
+        DeliveryFlow.Value = this;
         _reading = true;
         // Stopping releases every waiting hand-over at once, even while a consumer still runs.
         await using var stopping = stoppingToken.Register(static state => ((EventDispatchPump)state!).StopReading(), this)
@@ -167,7 +167,7 @@ internal sealed class EventDispatchPump : BackgroundService {
         await DrainAsync().ConfigureAwait(false);
     }
 
-    private bool InOwnFlow => ReferenceEquals(OwnFlow.Value, this);
+    private bool InDeliveryFlow => ReferenceEquals(DeliveryFlow.Value, this);
 
     private void StopReading() {
         _reading = false;
