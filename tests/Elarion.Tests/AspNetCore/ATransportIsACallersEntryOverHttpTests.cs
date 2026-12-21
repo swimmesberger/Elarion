@@ -106,6 +106,14 @@ public sealed class ATransportIsACallersEntryOverHttpTests {
                 }
             }
 
+            public sealed class RecordDelivery(ILogger<RecordDelivery> log) : IHandler<RecordDelivery.Command, Result<string>> {
+                public sealed record Command : ICommand;
+                public ValueTask<Result<string>> HandleAsync(Command request, CancellationToken ct) {
+                    log.LogInformation("ran");
+                    return ValueTask.FromResult<Result<string>>("recorded");
+                }
+            }
+
             [Operation("entry.pushKey", Transports = OperationTransports.None)]
             public sealed class PushKey(ILogger<PushKey> log)
                 : IHandler<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>> {
@@ -141,6 +149,18 @@ public sealed class ATransportIsACallersEntryOverHttpTests {
         app.MapGet("/api/tail-pages", (Microsoft.AspNetCore.Http.RequestDelegate)(context =>
             Elarion.AspNetCore.ElarionHttpResults.ToStreamResult<Sample.Entry.TailPages.Request, string>(
                 new Sample.Entry.TailPages.Request()).ExecuteAsync(context)));
+        app.MapGet("/by-hand/target", async (Elarion.Abstractions.IOperationSender sender, System.Threading.CancellationToken ct) =>
+            Elarion.AspNetCore.ElarionHttpResults.ToResult(
+                await sender.SendAsync<Sample.Entry.Target.Query, Sample.Entry.Target.Answer>(new Sample.Entry.Target.Query(), ct)));
+        #pragma warning disable ELAUTH021 // the webhook verifies its caller's signature itself and acts for the application
+        app.MapPost("/webhooks/delivery", async (Microsoft.AspNetCore.Http.HttpRequest request,
+            Elarion.Abstractions.IHandlerSender sender, System.Threading.CancellationToken ct) => {
+            if (request.Headers["X-Signature"] != "signed")
+                return Microsoft.AspNetCore.Http.Results.Unauthorized();
+            return Elarion.AspNetCore.ElarionHttpResults.ToResult(
+                await sender.SendAsync<Sample.Entry.RecordDelivery.Command, string>(new Sample.Entry.RecordDelivery.Command(), ct));
+        });
+        #pragma warning restore ELAUTH021
         """;
 
     private static readonly Lazy<Func<Action<WebApplicationBuilder>, WebApplication>> Host =
@@ -223,6 +243,43 @@ public sealed class ATransportIsACallersEntryOverHttpTests {
         host.Ran("TailPages").Should().Be(0, "TailPages is no operation");
     }
 
+    [Fact]
+    public async Task Spec0088_ARouteWrittenByHandSaysWhetherItsCallerIsChecked_ARouteThatSendsThroughTheOperationSender_IsForbiddenToACallerWithoutThePermission() {
+        await using var host = await StartAsync();
+
+        var refused = await host.SendAsync("GET", "/by-hand/target", "rita", RelayOnly);
+        var served = await host.SendAsync("GET", "/by-hand/target", "ed", MayCallAll);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, "the route sends through the way in, which checks its caller");
+        served.StatusCode.Should().Be(HttpStatusCode.OK);
+        JsonNode.Parse(await served.Content.ReadAsStringAsync(Ct))!["text"]!.GetValue<string>().Should().Be("target ran");
+        host.Ran("Target").Should().Be(1, "Target ran for the caller the way in admitted only");
+    }
+
+    // The webhook takes IHandlerSender and suppresses ELAUTH021 with its reason (HandlerInRequestCodeAnalyzerTests shows the
+    // suppression); it checks the signature its caller sends, and a request without one is refused before anything runs.
+    [Fact]
+    public async Task Spec0088_ARouteWrittenByHandSaysWhetherItsCallerIsChecked_AWebhookThatVerifiesItsCaller_SendsAHandlerThatIsNoOperation() {
+        await using var host = await StartAsync();
+
+        var unsigned = await host.SendAsync(Webhook(signature: null));
+        var signed = await host.SendAsync(Webhook(signature: "signed"));
+
+        unsigned.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        signed.StatusCode.Should().Be(HttpStatusCode.OK, await signed.Content.ReadAsStringAsync(Ct));
+        (await signed.Content.ReadAsStringAsync(Ct)).Should().Be("\"recorded\"");
+        host.Ran("RecordDelivery").Should().Be(1, "the handler that is no operation ran for the signed request");
+    }
+
+    private static HttpRequestMessage Webhook(string? signature) {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/webhooks/delivery") {
+            Content = new StringContent("{}", Encoding.UTF8, "application/json")
+        };
+        if (signature is not null)
+            request.Headers.Add("X-Signature", signature);
+        return request;
+    }
+
     private static async Task<TestApplication> StartAsync() {
         var logs = new OperationEntryHost.CapturedLogs();
         var app = Host.Value(builder => {
@@ -246,6 +303,10 @@ public sealed class ATransportIsACallersEntryOverHttpTests {
         /// <summary>How often the module's handler <paramref name="handler"/> ran.</summary>
         public int Ran(string handler) {
             return Logs.Entries.Count(entry => entry.Category == "Sample.Entry." + handler && entry.Message == "ran");
+        }
+
+        public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request) {
+            return _client.SendAsync(request, Ct);
         }
 
         public Task<HttpResponseMessage> SendAsync(string method, string path, string user, string permissions) {
