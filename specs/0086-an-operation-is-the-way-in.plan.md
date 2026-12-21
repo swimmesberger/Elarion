@@ -194,14 +194,16 @@ Each is one pull request and green on its own.
    FR-002, FR-033 to FR-037.
 2. **`OperationTransports.None` and "carried where it can be".** FR-005, FR-006, FR-008.
 3. **Doors and deliveries.** A transport leaves the application call it was started in; event delivery begins one,
-   while the consumer's pipeline still does as well. FR-019 for events, FR-024, FR-025.
+   while the consumer's pipeline still does as well. FR-019 for events, FR-024, FR-025; FR-045 came after slice 6
+   (choice 15).
 4. **A handler without `[Operation]` is no way in.** The predicate; `[Operation]` required beside `[HttpEndpoint]` and
    on a mapped stream handler; the guard on every other handler, the throwing guard, the consumer's pipeline without
    its own mark; a stream operation opens an application call; `ELAUTH019`; `[ApplicationOnly]`, `ELAUTH017` and
-   `ELAUTH018` deleted; `ELRPC002` an error; the smaller catalog; the test scope's send. FR-001, FR-003, FR-004,
-   FR-007, FR-009 to FR-018, FR-020, FR-028 to FR-030, FR-038. This is the slice that changes what runs.
+   `ELAUTH018` deleted; `ELRPC002` an error; `ELMCP003` for `[McpTool]` on an operation MCP cannot carry; the smaller
+   catalog; the test scope's send. FR-001, FR-003, FR-004, FR-007, FR-009 to FR-018, FR-020, FR-028 to FR-030, FR-038,
+   FR-047. This is the slice that changes what runs.
 5. **Who may call is checked at the entry only.** The decorator's two paths, the mark on the requirements,
-   `ELJOB005` narrowed, `[Job]` beside `[Operation]`. FR-021 to FR-023, FR-026, FR-027, FR-031, FR-032.
+   `ELJOB005` narrowed, `[Job]` beside `[Operation]`. FR-021 to FR-023, FR-026, FR-027, FR-031, FR-032, FR-046.
 6. **The changelog and the records.** The changelog section (FR-039); the pages that did not move with their slice:
    Authorization, Handlers, Jobs, Workflows, Testing, gRPC, Custom transports, HTTP endpoints, Server streaming, MCP,
    Agents, the attribute and diagnostic references; `GLOSSARY.md` (Operation, Operation permission, Application call;
@@ -228,7 +230,51 @@ Each is one pull request and green on its own.
   many was not counted; slice 4 starts with that count, and the test scope's send is written before it so the fixes
   are mechanical.
 
+### Tests by scenario
+
+The tests are named after the requirement they prove (`Spec0086_FR…`); this is the scenario each clause belongs to. A
+clause with no test is under "Not verified".
+
+| Scenario | Tests |
+|---|---|
+| A handler is code: no attribute, no permission | `PermissionCatalogGeneratorTests.Spec0086_FR011_…`, `AuthorizationGeneratorTests.Spec0086_FR001_FR011_FR014_…`, `JobGeneratorTests.Spec0086_FR001_FR011_FR014_…` (no permission, a job's handler); `AuthorizationGeneratorTests.Spec0086_FR020_…` (a consumer); `OperationApplicationCallTests.Spec0086_FR018_…`, `AfterCommitApplicationCallTests`, `ElarionTestFixtureScenarios.Spec0086_FR038_…` (an admitted operation and the application send it) |
+| An operation lets callers in | `PermissionCatalogGeneratorTests.Spec0086_FR010_FR012_…`, `ModuleBootstrapperTransportTests.Bootstrapper_InfersOperationName_FromModuleAndHandlerName`, `StreamHandlerRegistrationGeneratorTests.Spec0086_FR002_FR012_…`, `ATransportIsACallersEntryOverHttpTests.Spec0086_FR021_…` |
+| A caller cannot reach a handler that is no operation | `NoCallerReachesAHandlerThatIsNoOperationTests` (gRPC, connections, a custom transport, an endpoint of the host, a response that is no `Result`), `ATransportIsACallersEntryOverHttpTests.Spec0086_FR014_…` and `ApplicationCallGuardDecoratorTests` (a mapped stream, the warning, the throw), `EventConsumerRegistrationGeneratorTests.Spec0086_FR020_…` and `.Spec0086_AConsumerThatIsAnOperation_…`, `ElarionTestFixtureScenarios.Spec0086_FR038_…` |
+| What an operation says about its callers guards its entry, and only that | `TheApplicationSendsAnyHandlerTests` (a role at the entry, two operations sent in process, a consumer, a stream operation), `InProcessAuthorizationTests` (a policy, a global rule, the ceiling, no user), `AfterCommitApplicationCallTests`, `CalDavSourceTests`, `CardDavSourceTests` and `WebPushEndpointsTests` (`Spec0086_FR043_…`), `StreamedFileApplicationCallTests`, `BufferApplicationCallTests`, `ClientEventObserverApplicationCallTests`, `ClientConnectionRegistryTests.Spec0086_FR042_…`, `SessionHandlerTests.Spec0086_FR042_…`, `MigrationApplicationCallTests` |
+| A transport is always a caller's entry | `AgentToolCallerTests`, `TransportEntryTests`, `ATransportIsACallersEntryTests`, `ATransportIsACallersEntryOverHttpTests`, `CalDavSourceAuthorizationTests` and `CardDavSourceAuthorizationTests` (`Spec0086_FR024_…`), `ApplicationCallContractTests` |
+| A resource rule holds on every call | `TheApplicationSendsAnyHandlerTests.Spec0086_FR026_…` and `.Spec0086_FR027_…` (an event's delivery without a user), `InProcessAuthorizationTests.Spec0086_FR026_…`, `JobGeneratorTests.Spec0068_FR007_Spec0086_FR031_…` (`ELJOB005`), `AuthorizationGeneratorTests.Spec0086_FR040_…` (`ELAUTH020`) |
+| An operation is carried where it can be | `ElarionManifestGeneratorTests.Spec0086_FR008_…`, `ModuleBootstrapperTransportTests.Spec0086_FR006_…` and `.Spec0086_FR008_…`, `TheApplicationSendsAnyHandlerTests.Spec0086_FR021_AStreamOperation_…`, `TransportEntryTests.Spec0086_FR024_AStreamEnumerated…`, `AuthorizationGeneratorTests.Spec0086_FR009_FR010_…`, `PermissionCatalogGeneratorTests.Spec0086_FR010_FR012_…` |
+| One handler is an operation and a job | `JobGeneratorTests.Spec0086_FR031_FR032_…` and `.Spec0086_FR032_…`, `JobDescriptorEndToEndTests.Spec0086_FR032_…` (the caller checked, the worker's run not asked for `[RequireRole("Admin")]`) |
+| A statement about callers needs an operation | `AuthorizationGeneratorTests.Spec0086_FR029_…` and `.Spec0086_FR011_FR028_…`, `HandlerRegistrationGeneratorTests.GenerateRegistration_HandlerScopeWithoutOperation_RegistersThatLifetime`, `ElarionManifestGeneratorTests.Spec0086_FR004_…` (`ELRPC002`) |
+| An application upgrades from the changelog | `RemovedNamesTests` (the removed names), `PermissionCatalogGeneratorTests.Spec0086_FR011_…` (the `ElarionPermissions` member is gone) |
+
+The public surface outside the scenarios: `ApplicationCallContractTests` (FR-045),
+`InProcessAuthorizationTests.Spec0086_FR022_FR026_InProcess_…` and `PermissionCeilingTests` (FR-046),
+`ElarionManifestGeneratorTests.Spec0086_FR008_FR034_McpTool…` (FR-047), `AuthorizationDecoratorTests.Spec0086_FR044_…`.
+
 ## Not verified
+
+- Scenario clauses with no test: that a handler that is no operation is absent from the manifest, the grants file, the
+  exported schema and the TypeScript `Permissions` (only `ElarionPermissions` and the catalog are tested), and that a
+  job or a workflow step that sends it runs it (the job's and the workflow's end-to-end tests need PostgreSQL and are
+  not named after the scenario); that an operation's schema entry and client function are what they were, and that an
+  operation with `[HttpEndpoint]` is served by its route and the operation wire at once; that a job, a workflow step or
+  a node timer sends an operation that requires a role without asking for it (the in-process path is tested through
+  `ApplicationCall.Begin()` and an event's delivery, not through the job worker, a workflow or a node timer); that a
+  job sending a handler with `[RequireResource]` is answered `unauthorized` (tested through an event's delivery); that
+  the changelog entry names everything an upgrade needs (read in review), and that a grant snapshot test names the
+  permissions each role lost: the Billing grants file does not change in this stack, because the durable-work branch
+  had already left those handlers out with `[ApplicationOnly]`.
+- An agent inside a stream operation is tested only through `ApplicationCall.Begin()` around the turn
+  (`AgentToolCallerTests`), not through a stream operation that runs an agent.
+- The cache tags (resources) of a handler that is no operation (FR-013) have no test at run time; telemetry and the
+  audit action do (`TheApplicationSendsAnyHandlerTests.Spec0086_FR013_…`, `AuditPipelineGeneratorTests`).
+- FR-012 and FR-037 rest on the committed `rpc-schema.json` files and the Billing sample's `elarion-grants.json`
+  staying unchanged through the stack, with no unit test.
+- No test backed by PostgreSQL was run for this stack on a developer's machine: the jobs, workflows and durable objects
+  end-to-end tests, the PostgreSQL fixtures, and Billing's tests other than its grants. Continuous integration runs
+  them.
+- No benchmark was run for this stack (see also the cost of the guard, below).
 
 - Settled in slice 3: a method-form consumer ran inside no application call of its own; an operation it sent was
   refused for want of a user, unless the event was published inside an admitted operation. The host's commands
@@ -257,7 +303,7 @@ Each is one pull request and green on its own.
   so the resource rule was never evaluated, and `ClaimsAuthorizer` would have skipped it as well. No sample, fixture or
   packaged module uses the pair. It is now the build error `ELAUTH020` (choice 13, spec FR-040).
 - Open: the cost of the guard on a handler that is sent at a high rate. Choice 7 was reasoned (a read on the request
-  path), not measured; the benchmarks were not run for this stack.
+  path), not measured.
 - Settled after slice 6: after-commit work (`IAfterCommit`) runs in `AfterCommitDecorator`, outside the authorization
   decorator, so after the application call an admitted operation opened had ended: a handler that is no operation sent
   from it was refused, and an operation sent from it checked the request's caller. The work now runs as the code that

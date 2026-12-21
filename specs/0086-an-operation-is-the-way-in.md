@@ -12,7 +12,9 @@ status: stable
 The baseline is the published [Authorization](../docs/concepts/authorization.mdx) and
 [Handlers](../docs/concepts/handlers.mdx) pages. Today a caller reaches a handler through `[Handler]`, through
 `[HttpEndpoint]` alone, through the host's mapping of a stream handler, or by the handler's type, so every handler has
-a permission, and a handler that only the application sends has to say so with `[ApplicationOnly]` or be a job.
+a permission, and a handler that only the application sends has to say so with `[ApplicationOnly]` or be a job. (That
+marker, and its diagnostics `ELAUTH017` and `ELAUTH018`, exist only on the durable-work pull request this change is
+stacked on and that is released with it; no release shipped them.)
 
 With this change one declaration lets a caller in: `[Operation]`, the new name of `[Handler]`. It is required on a
 handler with a route and on a stream handler a caller reaches. A handler without it is code the application runs: it
@@ -134,8 +136,8 @@ An operation takes a list of ids from its caller and sends a handler with `[Requ
   **when** another handler sends it in process with that record's id, **then** it is refused as the attribute declares,
   with `forbidden` or as a record that does not exist.
 - **Given** the same handler and a caller who may touch the record, **when** it is sent in process, **then** it runs.
-- **Given** the same handler, **when** a job sends it, with no user in the scope, **then** the answer is
-  `unauthorized`, as before this change.
+- **Given** the same handler, **when** an event's delivery or a job sends it, with no user in the scope, **then** the
+  answer is `unauthorized`, as before this change.
 - **Given** a job's handler with `[RequireResource]`, **when** the application is built, **then** the build fails
   with `ELJOB005`.
 - **Given** an operation with `[AllowAnonymous]` and `[RequireResource]`, carried or inherited, **when** the application
@@ -182,11 +184,11 @@ A developer puts a route or a requirement on a handler without `[Operation]`.
 
 A developer, or a coding agent, upgrades an application that uses the old names.
 
-- **Given** an application that uses `[Handler]`, `HandlerTransports`, `[McpHandler]` or `[ApplicationOnly]`, **when**
-  it is built, **then** the build fails because the name does not exist, and no obsolete type stands in for it.
+- **Given** an application that uses `[Handler]`, `HandlerTransports` or `[McpHandler]`, **when** it is built,
+  **then** the build fails because the name does not exist, and no obsolete type stands in for it.
 - **Given** the changelog entry of the release, **when** the developer follows it, **then** it names every removed
-  and renamed attribute, type and diagnostic with what to write instead, and every change that does not fail the
-  build.
+  and renamed attribute, type and diagnostic of the last release with what to write instead, and every change that does
+  not fail the build, and it names nothing as removed that no release shipped.
 - **Given** a host with a grant snapshot test, **when** it upgrades, **then** the test names the permissions each role
   lost, and they are those of handlers no caller could reach.
 - **Given** a host that names such a permission through `ElarionPermissions`, **when** it is built, **then** the build
@@ -237,7 +239,7 @@ A developer, or a coding agent, upgrades an application that uses the old names.
   ways out, MUST set the denied outcome on the activity and MUST count in the denial counter.
 - **FR-016**: A handler that is no operation and whose response is not a `Result` MUST throw an exception that names
   the handler when it is reached outside an application call.
-- **FR-017**: A handler reached inside an application call MUST run, subject to FR-027.
+- **FR-017**: A handler reached inside an application call MUST run, subject to FR-026 and FR-027.
 - **FR-018**: An operation that admitted its caller, a stream operation included, MUST run as an application call.
 - **FR-019**: The framework MUST run a handler for the application inside an application call wherever it does so: the
   job worker, a schedule, a node timer, a workflow, a durable object, an actor's relay, an actor's activation, and the
@@ -269,6 +271,10 @@ A developer, or a coding agent, upgrades an application that uses the old names.
 - **FR-022**: When the application sends a handler in process, inside an application call, the pipeline MUST NOT
   evaluate what the handler says about its callers, a global rule or the permission ceiling.
 - **FR-023**: An `[AllowAnonymous]` operation MUST admit every caller.
+- **FR-046**: When the pipeline asks an `IAuthorizer` about a call the application makes in process, it MUST pass the
+  handler's resource rules alone and mark them with `AuthorizationRequirements.InProcess`; the default authorizer MUST
+  then run no global rule and no permission ceiling. Requirements without the mark are a caller's wherever they are
+  evaluated.
 - **FR-044**: An authorization decorator, of a handler or of a stream, that has nothing to decide for a caller (no
   operation permission, no declared requirement, no resource rule, and not anonymous) MUST answer `forbidden` without
   asking the authorizer and without running the handler or starting the stream. Inside an application call it MUST run
@@ -276,15 +282,22 @@ A developer, or a coding agent, upgrades an application that uses the old names.
 
 ### A transport is a caller's entry
 
-- **FR-024**: The dispatch of an operation by name, on the operation wire, MCP, a connection and for an agent, and the
-  framework's calls by type (`OperationInvoker`, the gRPC and connection invokers, a generated route,
-  `ElarionHttpResults`, the Web Push endpoints and the CalDAV and CardDAV sources) MUST evaluate FR-021 for every call,
-  also when they are started inside an application call.
+- **FR-024**: Every place that is a caller's entry MUST evaluate FR-021 for every call, also when it is started inside
+  an application call: the dispatch of an operation by name (the operation wire, MCP, a connection and an agent's tool
+  call), the operation gates (`OperationGates`), and the framework's calls by type: `OperationInvoker`,
+  `StreamOperationInvoker` at the start and at every step, the gRPC invokers, `ConnectionOperationInvoker`, a generated
+  route, `ElarionHttpResults.ToStreamResult`, the session endpoint (`MapElarionSession`), the Web Push endpoints and the
+  CalDAV and CardDAV sources.
 - **FR-043**: The host MUST refuse to start when the handler of a CalDAV or CardDAV source, or one of the handlers the
   Web Push endpoints dispatch to, is registered by the generated registration and is no operation; `MapElarionWebPush`
   MAY refuse it when it maps the endpoints instead. The message MUST name the handler, what serves it, and
   `[Operation(Transports = OperationTransports.None)]`. The check MUST NOT scan assemblies: it reads the handler type
   the generated `HandlerMetadata` names. A handler registered by hand is not checked.
+- **FR-045**: `ApplicationCall` MUST be a public contract of `Elarion.Abstractions` (namespace
+  `Elarion.Abstractions.Pipeline`), so code that references the contracts only can enter and leave an application call:
+  `Begin()` MUST mark the code it wraps as an application call and `Leave()` MUST clear the mark for the code it wraps,
+  each until its scope is disposed, which MUST restore the mark it found; `IsActive` MUST tell whether the code runs
+  inside one. A mark an asynchronous call begins or clears MUST NOT reach the code that started that call.
 - **FR-025**: An agent's tool call MUST be checked against the permissions of the turn's user while the operation that
   runs the agent is being served.
 
@@ -293,7 +306,8 @@ A developer, or a coding agent, upgrades an application that uses the old names.
 - **FR-026**: `[RequireResource]` MUST be evaluated on every call of a handler that declares it, operation or not,
   outside and inside an application call, against the user of the scope, with the answer it gives before this change.
 - **FR-027**: Inside an application call, `[RequireResource]` in a scope without an authenticated user MUST answer
-  `unauthorized`.
+  `unauthorized`. A host without a database meets it where an event's delivery sends such a handler, as the delivery
+  has no user; a job, a schedule, a node timer, a workflow and a durable object meet it the same way.
 - **FR-028**: A handler with `[RequireResource]` and without `[Operation]` MUST build.
 
 ### What the build refuses
@@ -302,7 +316,8 @@ A developer, or a coding agent, upgrades an application that uses the old names.
   inherits, `[HttpEndpoint]`, `[McpTool]`, `[RequirePermission]`, `[RequirePermissionFor]`, `[RequireRole]`,
   `[RequireClaim]`, `[RequirePolicy]`, `[RequireAuthenticated]` or `[AllowAnonymous]`. Its message MUST name the
   attribute and both ways out.
-- **FR-030**: The diagnostics `ELAUTH017` and `ELAUTH018` MUST NOT exist.
+- **FR-030**: The diagnostics `ELAUTH017` and `ELAUTH018` MUST NOT exist. They existed only on the durable-work pull
+  request this change is stacked on, and no release shipped them.
 - **FR-031**: The build MUST report `ELJOB005` for a job's handler with `[RequireResource]`, and MUST NOT report it for
   a job's handler that is an operation and declares who may call it.
 - **FR-032**: A handler with `[Job]` and `[Operation]` MUST build. What it says about its callers MUST apply to the
@@ -310,6 +325,8 @@ A developer, or a coding agent, upgrades an application that uses the old names.
 - **FR-040**: The build MUST report the error `ELAUTH020` for an operation or a stream operation that carries, or
   inherits, both `[AllowAnonymous]` and `[RequireResource]`, at the attribute the handler declares. Its message MUST
   name both attributes and both ways out: remove `[AllowAnonymous]`, or check the record in the handler.
+- **FR-047**: `[McpTool]` on an operation that MCP cannot carry, one that answers `ElarionStreamedFile` or a stream
+  operation, MUST be the warning `ELMCP003`, as on an operation whose `Transports` exclude MCP.
 
 ### Names
 
@@ -317,10 +334,15 @@ A developer, or a coding agent, upgrades an application that uses the old names.
   `ELSG011` to `ELSG013`. `[Operation]` MUST NOT have a `Scope`.
 - **FR-034**: `[McpTool]` MUST name the tool an operation becomes on MCP, as `[McpHandler]` does before this change.
 - **FR-035**: `HandlerAttribute`, `HandlerTransports`, `McpHandlerAttribute` and `ApplicationOnlyAttribute` MUST NOT
-  exist, and no type marked obsolete MUST stand in for them.
-- **FR-036**: The public types a transport uses MUST be named for the operation: `OperationDispatcher`,
-  `OperationRoute`, `IOperationGate`, `OperationGates`, `OperationInvoker`, `ConnectionOperationInvoker`,
-  `GrpcOperationInvoker` and `GrpcStreamOperationInvoker`.
+  exist, and no type marked obsolete MUST stand in for them. `ApplicationOnlyAttribute`, like FR-030's diagnostics,
+  never shipped in a release.
+- **FR-036**: The twelve public types a transport uses MUST be named for the operation: `OperationDispatcher` (was
+  `HandlerDispatcher`), `OperationRoute` (`HandlerRoute`), `OperationClientMetadata`
+  (`HandlerClientMetadata`), `IOperationGate` (`IHandlerGate`), `OperationGates` (`HandlerGates`), `OperationInvoker`
+  (`HandlerInvoker`), `StreamOperationInvoker` (`StreamHandlerInvoker`), `StreamOperationInvocation<TItem>`
+  (`StreamHandlerInvocation<TItem>`), `ConnectionOperationInvoker` (`ConnectionHandlerInvoker`),
+  `ConnectionOperationInvokerOptions` (`ConnectionHandlerInvokerOptions`), `GrpcOperationInvoker` (`GrpcHandlerInvoker`)
+  and `GrpcStreamOperationInvoker` (`GrpcStreamHandlerInvoker`).
 - **FR-037**: Nothing on a wire MUST change for an operation that exists before this change: its name, its URL, its
   entry in the exported schema, its MCP tool name and its generated client function.
 
@@ -328,8 +350,9 @@ A developer, or a coding agent, upgrades an application that uses the old names.
 
 - **FR-038**: The test scope of `Elarion.Testing.Sql` MUST offer a way to send a request as the application, so a
   test of a handler that is no operation opens no application call itself.
-- **FR-039**: The changelog entry of the release MUST name every removed and renamed attribute, type and diagnostic
-  with what to write instead, and every change of behaviour that does not fail the build.
+- **FR-039**: The changelog entry of the release MUST name every attribute, type and diagnostic of the last release
+  that it removes or renames, with what to write instead, and every change of behaviour that does not fail the build.
+  It MUST NOT name as removed what no release shipped (`[ApplicationOnly]`, `ELAUTH017`, `ELAUTH018`).
 
 ## Success criteria
 
