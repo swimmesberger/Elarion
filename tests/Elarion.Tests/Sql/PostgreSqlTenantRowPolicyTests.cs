@@ -160,6 +160,36 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
         }
     }
 
+    // Spec 0089, FR-020: the same with UseModuleRoles(), where the application's stream migrates under the application
+    // role, which owns the table, and the host serves as the login, which inherits it.
+    [Fact]
+    public async Task AnEfCoreQueryOutsideATransaction_SeesTheTenantsRows_WithModuleRoles() {
+        var services = await MigratedAsync(static services =>
+                services.AddElarionDbContext<TenantRowsDbContext>(static (options, connection) => options.UseNpgsql(connection)),
+            moduleRoles: true);
+        (await ScalarAsync(_ownerConnectionString!,
+                "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'tenant_projects'::regclass"))
+            .Should().Be(_login + "$app", "the application's stream migrated under the application role");
+        await InsertAsync(services, TenantA, "a1");
+        await InsertAsync(services, TenantA, "a2");
+        await InsertAsync(services, TenantB, "b1");
+
+        await using (var scope = services.CreateAsyncScope()) {
+            scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(TenantA);
+            var context = scope.ServiceProvider.GetRequiredService<TenantRowsDbContext>();
+
+            (await context.Projects.Select(static project => project.Name).ToListAsync(Ct))
+                .Should().BeEquivalentTo("a1", "a2");
+        }
+
+        await using (var scope = services.CreateAsyncScope()) {
+            scope.ServiceProvider.GetRequiredService<ITenantContext>().Scope(TenantB);
+            var context = scope.ServiceProvider.GetRequiredService<TenantRowsDbContext>();
+
+            (await context.Projects.CountAsync(Ct)).Should().Be(1);
+        }
+    }
+
     [Fact]
     public async Task Migrate_TakesThePolicyOffATableNoRecordScopes_AndLeavesTheOthersAlone() {
         var services = await MigratedAsync();
@@ -194,14 +224,20 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
         (await LoginCheckAsync(_appConnectionString!)).Should().BeEmpty();
     }
 
-    private async Task<ServiceProvider> MigratedAsync(Action<IServiceCollection>? configure = null) {
+    // With moduleRoles, the login may create roles and owns the database, so it may grant its schema to the roles it
+    // creates; the roles are named after it, which each test names its own.
+    private async Task<ServiceProvider> MigratedAsync(Action<IServiceCollection>? configure = null,
+        bool moduleRoles = false) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
         _ownerConnectionString = await fixture.CreateDatabaseAsync(Ct);
         await ExecuteAsync(_ownerConnectionString,
             $"""
-             CREATE ROLE {_login} LOGIN PASSWORD 'tenant' NOSUPERUSER NOBYPASSRLS;
+             CREATE ROLE {_login} LOGIN PASSWORD 'tenant' NOSUPERUSER NOBYPASSRLS{(moduleRoles ? " CREATEROLE" : "")};
              GRANT ALL ON SCHEMA public TO {_login};
              """);
+        if (moduleRoles)
+            await ExecuteAsync(_ownerConnectionString,
+                $"ALTER DATABASE \"{new NpgsqlConnectionStringBuilder(_ownerConnectionString).Database}\" OWNER TO {_login}");
         _appConnectionString = new NpgsqlConnectionStringBuilder(_ownerConnectionString) {
             Username = _login, Password = "tenant"
         }.ConnectionString;
@@ -210,6 +246,7 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
         services.AddLogging();
         services.AddElarionPostgreSql(_appConnectionString);
         services.AddPostgreSqlTenantRows();
+        if (moduleRoles) services.AddPostgreSqlModuleRoles(new PostgreSqlModuleRoleOptions());
         services.AddScoped<ITenantContext>(static _ => new TenantContext(new NoTenantResolver()));
         services.AddElarionMigrations(options => {
             options.ApplyOnStartup = false;

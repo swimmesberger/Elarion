@@ -7,7 +7,7 @@ using Xunit;
 namespace Elarion.Tests.Generators;
 
 /// <summary>
-/// Spec 0086, FR-030 and FR-035, and spec 0089, FR-022 and FR-023: the names these changes removed are gone, with nothing
+/// Spec 0086, FR-030 and FR-035, and spec 0089, FR-021 to FR-023: the names these changes removed are gone, with nothing
 /// standing in for them. The
 /// diagnostics are read from the descriptors the generators report with, the types from every Elarion package this test
 /// suite loads.
@@ -53,6 +53,20 @@ public sealed class RemovedNamesTests {
         types.Should().Contain(static type => type.FullName == "Elarion.Sql.ISqlSession", "the packages' types are found");
         types.Where(type => removed.Contains(type.Name, StringComparer.Ordinal))
             .Select(static type => type.FullName).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Spec0089_FR021_EnforceModuleBoundariesAndItsOptions_AreNoNameOfAnyElarionPackage() {
+        var types = ElarionPackageTypes();
+
+        types.Should().Contain(static type => type.FullName == "Elarion.Sql.PostgreSql.PostgreSqlModuleRoleOptions",
+            "the packages' types are found");
+        types.Where(static type => type.Name == "PostgreSqlModuleBoundaryOptions").Select(static type => type.FullName)
+            .Should().BeEmpty();
+        types.SelectMany(static type => type.GetMethods(
+                BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            .Where(static method => method.Name == "EnforceModuleBoundaries")
+            .Select(static method => method.DeclaringType!.FullName + "." + method.Name).Should().BeEmpty();
     }
 
     private static IEnumerable<DiagnosticDescriptor> Descriptors() {

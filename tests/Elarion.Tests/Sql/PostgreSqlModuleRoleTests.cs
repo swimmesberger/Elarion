@@ -195,6 +195,77 @@ public sealed class PostgreSqlModuleRoleTests(PostgreSqlMigrationsFixture fixtur
         }
     }
 
+    // Spec 0089, first user scenario: on a host of several modules with module roles, the work of each module reads and
+    // writes its own tables, outside a transaction and in one, and Shipping's reads Billing's read surface; every
+    // statement runs as the login, so no role was set (that none is sent is ModuleRoleSessionTests', that the count
+    // stays AHostWithModuleRoles_CostsNoMoreStatementsThanAHostWithoutThem's).
+    [Fact]
+    public async Task AHostOfSeveralModules_WithModuleRoles_ServesEachModulesWorkOnItsTablesAndTheSurfacesItReads() {
+        var services = await MigratedAsync();
+
+        foreach (var inTransaction in new[] { false, true }) {
+            var id = inTransaction ? 3 : 2;
+            await WorkAsync(services, inTransaction, async session => {
+                await ExecuteAsync(session, $"INSERT INTO billing.invoices (id, total) VALUES ({id}, {id * 10})");
+                (await session.QueryValueAsync<decimal>($"SELECT total FROM billing.invoices WHERE id = {id}", Ct))
+                    .Should().Be(id * 10m);
+            });
+            await WorkAsync(services, inTransaction, async session => {
+                (await session.QueryValueAsync<decimal>($"SELECT total FROM billing.invoice_totals WHERE id = {id}", Ct))
+                    .Should().Be(id * 10m);
+                await ExecuteAsync(session, $"INSERT INTO shipping.parcels (id, invoice) VALUES ({id}, {id})");
+                (await session.QueryValueAsync<long>($"SELECT count(*) FROM shipping.parcels WHERE id = {id}", Ct))
+                    .Should().Be(1L);
+            });
+        }
+
+        (await ScalarAsync(_connectionString!, "SELECT count(*) FROM billing.invoices")).Should().Be(3L);
+        (await ScalarAsync(_connectionString!, "SELECT count(*) FROM shipping.parcels")).Should().Be(2L);
+
+        static async Task WorkAsync(IServiceProvider services, bool inTransaction, Func<ISqlSession, Task> work) {
+            await using var scope = services.CreateAsyncScope();
+            var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
+            if (!inTransaction) {
+                await work(session);
+                (await session.QueryValueAsync<bool>($"SELECT current_user = session_user", Ct)).Should().BeTrue();
+                return;
+            }
+
+            await using var transaction = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+                .BeginAsync(UnitOfWorkOptions.Default, Ct);
+            await work(session);
+            (await session.QueryValueAsync<bool>($"SELECT current_user = session_user", Ct)).Should().BeTrue();
+            await transaction.CommitAsync(Ct);
+        }
+    }
+
+    // Spec 0089, FR-001: without UseModuleRoles, db migrate creates no role and grants nothing; what it creates is the
+    // login's. The login is the test's own, so a role named after it can only come from this migration.
+    [Fact]
+    public async Task Migrate_WithoutModuleRoles_CreatesNoRole() {
+        Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
+        var owner = await fixture.CreateDatabaseAsync(Ct);
+        var login = _prefix + "_login";
+        await ScalarAsync(owner, $"CREATE ROLE {login} LOGIN CREATEROLE PASSWORD 'boundary-test'");
+        await ScalarAsync(owner,
+            $"ALTER DATABASE \"{new NpgsqlConnectionStringBuilder(owner).Database}\" OWNER TO {login}");
+        _connectionString = new NpgsqlConnectionStringBuilder(owner) {
+            Username = login, Password = "boundary-test"
+        }.ConnectionString;
+        var services = Compose(_connectionString, moduleRoles: false);
+
+        await services.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        (await ScalarAsync(owner, $"SELECT count(*) FROM pg_roles WHERE starts_with(rolname, '{_prefix}')"))
+            .Should().Be(1L, "only the test's login has the test's prefix");
+        (await ScalarAsync(owner,
+                $"SELECT count(*) FROM pg_auth_members WHERE member = (SELECT oid FROM pg_roles WHERE rolname = '{login}')"))
+            .Should().Be(0L);
+        foreach (var relation in new[] { "billing.invoices", "shipping.parcels", "app_notes" })
+            (await ScalarAsync(owner, $"SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = '{relation}'::regclass"))
+                .Should().Be(login);
+    }
+
     // UseModuleRoles gives a role only to a module with a schema; one without says so once, at provisioning.
     [Fact]
     public async Task ModulesWithoutASchema_AreNamedAtProvisioning_AsLeftToTheApplicationRole() {
