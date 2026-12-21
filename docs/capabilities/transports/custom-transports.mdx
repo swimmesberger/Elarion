@@ -205,7 +205,11 @@ ships a concrete `MapElarionX(route)` extension.
 
 A mapped route is a caller's entry like every other: the handler runs with the pipeline its registration gives it, so
 one the generator registered checks who may call, and one that is
-[no operation](/docs/concepts/authorization#handlers-that-are-no-operation) answers `forbidden` on the route.
+[no operation](/docs/concepts/authorization#handlers-that-are-no-operation) answers `forbidden` on the route. A handler
+registered by hand, outside the generated registration, has no pipeline: neither that refusal nor the check of who may
+call, so an adapter that reaches it serves every caller. The other limits of the application call (work handed to an
+actor or an event, code that decides admission) are on the
+[Authorization](/docs/concepts/authorization#on-whose-behalf-the-application-acts) page.
 
 ## Packaging boundary
 

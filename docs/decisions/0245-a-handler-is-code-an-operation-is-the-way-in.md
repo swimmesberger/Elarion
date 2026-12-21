@@ -114,7 +114,9 @@ public sealed class WriteExportPage(ISqlSession db) : IHandler<…> { … }   //
 5. **Which record is the handler's, and holds on every call.** `[RequireResource]` is the list query's filter asked
    about one record, and that filter is in the handler's code, where every call passes it. It stays in the pipeline of
    any handler that declares it, operation or not, and is evaluated against the user of the scope on every call. A
-   scope without a user is refused, as the filter would match nothing.
+   scope without a user is refused, as the filter would match nothing. So `[AllowAnonymous]` beside `[RequireResource]`
+   is a build error (`ELAUTH020`, spec FR-040): an operation that admits everyone gets no authorization check, so the
+   rule would never be evaluated, and evaluating it would turn "everyone" into "signed-in owners".
 
 6. **A handler runs only inside an application call, and an operation opens one for the caller it admits.** A handler
    that is no operation and is reached outside one is refused with the answer a missing permission gives
@@ -157,14 +159,16 @@ public sealed class WriteExportPage(ISqlSession db) : IHandler<…> { … }   //
     | `[Handler(Scope = …)]` | `[HandlerScope(…)]`, on any handler |
     | `[McpHandler]` | `[McpTool]` |
     | `HandlerDispatcher`, `HandlerRoute` | `OperationDispatcher`, `OperationRoute` |
+    | `HandlerClientMetadata` | `OperationClientMetadata` |
     | `IHandlerGate`, `HandlerGates` | `IOperationGate`, `OperationGates` |
-    | `HandlerInvoker`, `ConnectionHandlerInvoker` | `OperationInvoker`, `ConnectionOperationInvoker` |
+    | `HandlerInvoker`, `StreamHandlerInvoker`, `StreamHandlerInvocation<TItem>` | `OperationInvoker`, `StreamOperationInvoker`, `StreamOperationInvocation<TItem>` |
+    | `ConnectionHandlerInvoker`, `ConnectionHandlerInvokerOptions` | `ConnectionOperationInvoker`, `ConnectionOperationInvokerOptions` |
     | `GrpcHandlerInvoker`, `GrpcStreamHandlerInvoker` | `GrpcOperationInvoker`, `GrpcStreamOperationInvoker` |
-    | `[ApplicationOnly]`, `ELAUTH017`, `ELAUTH018` | gone |
+    | `[ApplicationOnly]`, `ELAUTH017`, `ELAUTH018` (on the durable-work branch only, never released) | gone |
     | "application-only handler", "HTTP-only endpoint" | gone: a handler; an operation carried by its route |
 
-    `IHandler`, `IStreamHandler`, `IHandlerSender`, the handler pipeline, `[HandlerDecorator]`, `[HandlerTelemetry]`
-    and `HandlerMetadata` keep their names: they are about the code.
+    `IHandler`, `IStreamHandler`, `IHandlerSender`, the handler pipeline, `[HandlerDecorator]`, `[HandlerTelemetry]`,
+    `HandlerMetadata` and `StreamHandlerMetadata` keep their names: they are about the code.
 
 11. **Removed, not deprecated.** No old name stays as a type marked obsolete, no warning tells of a check that is gone,
     and no switch brings the old checks back. The changelog names each thing that went and what to write instead, and
@@ -218,6 +222,17 @@ It ships as one breaking change before 1.0.
 - Older articles, answers and language models will suggest `[Handler]`, and the compiler will say only that it does
   not exist. The changelog, the published pages and the `elarion` skill carry the new form.
 - The application call stays the one ambient fact the pipeline reads, and point 7 keeps a transport from inheriting it.
+- Three limits follow from the design and are kept:
+  - **Code that hands work to an actor or publishes an event leaves its caller behind.** The actor's turn and the
+    event's delivery run as the application (point 6), so what they send in process is not checked against the caller
+    whose operation started them. The operation that hands the work over is where that caller is checked.
+  - **Code that decides admission runs before the caller is admitted, outside an application call**: an
+    `IResourceAuthorizer`, an `IAuthorizationPolicy`, a global rule, and a decorator in the Outer slot, which runs for
+    every caller, a refused one included. A handler that is no operation, sent from there, is refused; an operation sent
+    from there checks the caller.
+  - **A handler registered by hand has no pipeline**, so it has neither the guard nor the check of who may call, and
+    the start check of the DAV sources and the Web Push endpoints (spec FR-043) cannot see it, since it reads the
+    generated `HandlerMetadata`. Whatever reaches such a handler reaches it unchecked.
 
 ## Rejected alternatives
 

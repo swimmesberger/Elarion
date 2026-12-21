@@ -2,6 +2,7 @@
 
 ## 2026-12-21
 
+* **Update**: [ADR-0245](decisions/0245-a-handler-is-code-an-operation-is-the-way-in.md) says what the stack ships: point 5 names `ELAUTH020`, point 10 lists all twelve renamed types, and its consequences name three limits kept by design (work handed to an actor or an event leaves its caller behind, code that decides admission runs outside an application call, a handler registered by hand has no pipeline); the [Authorization](concepts/authorization.mdx) and [Custom transports](capabilities/transports/custom-transports.mdx) pages say them too
 * **Update**: what `[RequireResource]` declares is called a resource rule throughout, the glossary's term, in [ADR-0245](decisions/0245-a-handler-is-code-an-operation-is-the-way-in.md), the [review of the durable-work pull request](durable-work-review-2026-12.md) and [spec 0086](../specs/0086-an-operation-is-the-way-in.md); the stack had written "record rule", and `GLOSSARY.md` now defines *resource rule*
 
 ## 2026-12-20

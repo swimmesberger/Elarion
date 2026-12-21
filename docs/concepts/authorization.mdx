@@ -192,11 +192,10 @@ process is not cut by it ([application calls](#on-whose-behalf-the-application-a
 Who may call is checked where a caller **enters** the application, and only there. Once a caller is admitted, the
 operation runs as an **application call**, a stream operation at every step, an `[AllowAnonymous]` one included: a
 handler it sends in process (through `IHandlerSender`, a module contract or an injected handler) runs, and an operation
-it sends is not asked who may call it. The application, not the caller, decided to make the nested call. The
-operation's [after-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit), and the content of a
-[streamed file](/docs/capabilities/transports/http-endpoints) it answers (the writer, and a deferred file's open), run as
-the application too, although they run after the operation has returned: work handed to the framework runs as the code
-that created it ran.
+it sends is not asked who may call it. The application, not the caller, decided to make the nested call. Work the
+operation hands the framework runs as the code that created it ran, although it runs after the operation has returned:
+its [after-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit), and the content of a
+[streamed file](/docs/capabilities/transports/http-endpoints) it answers (the writer, and a deferred file's open).
 
 | | A caller reaches it | The application sends it, inside an application call |
 |---|---|---|
@@ -208,24 +207,8 @@ So inside an application call the pipeline evaluates none of the operation permi
 [global rules](#global-rules--one-condition-across-every-handler) and the [permission ceiling](#permission-ceiling).
 A requirement on an inner handler therefore does not protect it from the callers of an outer operation: put the
 requirement on the operation the caller reaches, or check in the handler with `ICurrentUser` or
-[`IPermissionChecker`](#checking-a-permission-in-code).
-
-### A resource rule holds on every call
-
-`[RequireResource]` says which record, not who: it is the [list filter](/docs/concepts/resource-authorization) asked
-about one record, and that filter holds wherever the record is read. It is evaluated on **every** call of a handler
-that declares it, operation or not, inside an application call too, against the user of the scope, with the answer it
-gives a caller (`forbidden`, or `not_found` with `DenyAs = ResourceDenial.NotFound`). An operation that sends such a
-handler for each id its caller named is refused for a record the caller may not touch.
-
-Inside an application call, a scope **without an authenticated user** answers `unauthorized`, because the filter would
-match nothing for it. Event delivery, jobs, schedules, node timers, workflows and durable objects have no user, so a
-handler they run that declares `[RequireResource]` is refused; the build reports the job's case (`ELJOB005`). Check the
-record in the operation that starts the work, or in the handler.
-
-For the same reason an `[AllowAnonymous]` operation cannot declare `[RequireResource]`, carried or inherited: a
-resource rule needs a user, so it would turn an operation that admits everyone into one for signed-in owners. The build refuses
-the pair (`ELAUTH020`): remove `[AllowAnonymous]` so the operation requires a user, or check the record in the handler.
+[`IPermissionChecker`](#checking-a-permission-in-code). Only its [resource rules](#a-resource-rule-holds-on-every-call)
+hold.
 
 Some code serves no caller at all and runs as an application call from the start:
 
@@ -243,13 +226,21 @@ Some code serves no caller at all and runs as an application call from the start
   a client-event subscription observer, a connection observer, a session snapshot contributor (once the session endpoint
   admitted its caller), a seed, a code migration and required data ([migrations](/docs/capabilities/migrations)).
 
-Two kinds of code run before a caller is admitted, and therefore outside an application call: what decides admission
-(an `IResourceAuthorizer`, an `IAuthorizationPolicy`, a global rule, an upload policy), and a decorator in a slot
-outside authorization, which runs for every caller, a refused one included. A handler without `[Operation]` sent from
-there is refused, and an operation sent from there is checked against the caller.
+Three limits follow, by design:
 
-Start one yourself only at an entry point of your own that serves no caller, such as a hosted service that sends
-commands, never around code that serves a caller. A test sends as the application the same way, or with
+- **Work handed to an actor or an event leaves its caller behind.** The actor's turn and the event's delivery run as
+  the application, so what they send in process is not checked against the caller whose operation published the event
+  or called the actor. Check that caller in the operation, before it hands the work over.
+- **Code that decides admission runs outside an application call**, because it runs before the caller is admitted:
+  an `IResourceAuthorizer`, an `IAuthorizationPolicy`, a global rule and an upload policy, and a decorator in the
+  `Outer` [slot](/docs/concepts/decorator-pipelines), which runs for every caller, a refused one included. A handler
+  without `[Operation]` sent from there is refused, and an operation sent from there is checked against the caller.
+- **A handler registered by hand has no pipeline**, outside the generated registration: neither the guard of a handler
+  that is no operation nor the check of who may call, and the start check of the DAV sources and the Web Push
+  endpoints cannot see it. Whatever reaches it reaches it unchecked; register handlers through their module.
+
+Start an application call yourself only at an entry point of your own that serves no caller, such as a hosted service
+that sends commands, never around code that serves a caller. A test sends as the application the same way, or with
 [`SendAsApplicationAsync`](/docs/capabilities/testing):
 
 ```csharp
@@ -262,16 +253,34 @@ await sender.SendAsync(new PurgeExpired.Command(), ct);
 `ApplicationCall` is a contract of `Elarion.Abstractions` (namespace `Elarion.Abstractions.Pipeline`), so a package that
 references the contracts only begins and leaves it too.
 
+### A resource rule holds on every call
+
+`[RequireResource]` says which record, not who: it is the [list filter](/docs/concepts/resource-authorization) asked
+about one record, and that filter holds wherever the record is read. It is evaluated on **every** call of a handler
+that declares it, operation or not, inside an application call too, against the user of the scope, with the answer it
+gives a caller (`forbidden`, or `not_found` with `DenyAs = ResourceDenial.NotFound`). An operation that sends such a
+handler for each id its caller named is refused for a record the caller may not touch.
+
+Inside an application call, a scope **without an authenticated user** answers `unauthorized`, because the filter would
+match nothing for it. Event delivery, jobs, schedules, node timers, workflows and durable objects have no user, so a
+handler they run that declares `[RequireResource]` is refused; the build reports the job's case (`ELJOB005`). Check the
+record in the operation that starts the work, or in the handler.
+
+For the same reason an `[AllowAnonymous]` operation cannot declare `[RequireResource]`, carried or inherited: a
+resource rule needs a user, so it would turn an operation that admits everyone into one for signed-in owners. The
+build refuses the pair (`ELAUTH020`): remove `[AllowAnonymous]` so the operation requires a user, or check the record
+in the handler.
+
 ### A transport is always a caller's entry
 
 An application call covers what the application sends **in process**. A transport never runs inside one: the dispatch
 of an operation by name (the operation wire, MCP, a connection, an agent's tool call), the operation gates and the
 framework's calls by type (`OperationInvoker`, `StreamOperationInvoker`, the gRPC and connection invokers, a generated
-route, the web push endpoints, the CalDAV and CardDAV sources) leave the application call they were started in. The operation checks who may call, the operation permission
-and the [permission ceiling](#permission-ceiling) included, against the user of the call's scope, as
-for a request that arrived on the wire. Once the dispatched call returns, the code that made it runs as the application
-again; inside the dispatched operation, what it sends in process after it admitted its caller is the application's, as
-always.
+route, `ElarionHttpResults.ToStreamResult`, the session endpoint, the Web Push endpoints, the CalDAV and CardDAV
+sources) leave the application call they were started in. The operation checks who may call, the operation permission
+and the [permission ceiling](#permission-ceiling) included, against the user of the call's scope, as for a request that
+arrived on the wire. Once the dispatched call returns, the code that made it runs as the application again; inside the
+dispatched operation, what it sends in process after it admitted its caller is the application's, as always.
 
 An agent's tool call is the case this is for: it is dispatched while the operation that runs the agent is being served,
 and it is checked against the permissions of the turn's user. A stream leaves the application call at its start and at
