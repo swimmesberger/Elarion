@@ -1,5 +1,4 @@
 using AwesomeAssertions;
-using Elarion.BulkOperations.PostgreSql;
 using Elarion.EntityFrameworkCore.BulkOperations;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
@@ -8,21 +7,17 @@ namespace Elarion.Tests.BulkOperations;
 
 /// <summary>
 /// Docker-free tests over model metadata only: which columns the COPY plan selects, and that
-/// unsupported mapping shapes / a missing provider fail loud with actionable messages.
+/// unsupported mapping shapes fail loud with actionable messages before the database is touched.
 /// </summary>
-public sealed class PostgreSqlBulkInsertPlanTests {
-    private static BulkInsertDbContext CreateOfflineContext(bool withBulkOperations = true) {
-        var builder = new DbContextOptionsBuilder<BulkInsertDbContext>()
-            .UseNpgsql("Host=localhost;Database=never-connected;Username=u;Password=p");
-        if (withBulkOperations) builder.UseElarionPostgreSqlBulkOperations();
-
-        return new BulkInsertDbContext(builder.Options);
+public sealed class BulkCopyPlanTests {
+    private static BulkInsertDbContext CreateOfflineContext() {
+        return BulkOperationsFixture.CreateOfflineContext();
     }
 
     [Fact]
     public void Plan_SkipsIdentityAndStoreDefaultColumns() {
         using var context = CreateOfflineContext();
-        var plan = PostgreSqlBulkInsertPlan<BulkAuditEvent>.Create(context);
+        var plan = BulkCopyPlan<BulkAuditEvent>.Create(context);
 
         plan.CopyCommand.Should().Be("""COPY bulk_audit_events ("Message") FROM STDIN (FORMAT BINARY)""");
     }
@@ -30,7 +25,7 @@ public sealed class PostgreSqlBulkInsertPlanTests {
     [Fact]
     public void Plan_IncludesClientGeneratedKeyAndAllValueColumns() {
         using var context = CreateOfflineContext();
-        var plan = PostgreSqlBulkInsertPlan<BulkOrder>.Create(context);
+        var plan = BulkCopyPlan<BulkOrder>.Create(context);
 
         // The conventional Guid key is client-generated (no store default), so the caller's value is written.
         plan.CopyCommand.Should().Contain("\"Id\"");
@@ -42,8 +37,8 @@ public sealed class PostgreSqlBulkInsertPlanTests {
     [Fact]
     public void Plan_ForTphType_CarriesDiscriminatorAndExactTypeGuard() {
         using var context = CreateOfflineContext();
-        var dogPlan = PostgreSqlBulkInsertPlan<BulkDog>.Create(context);
-        var basePlan = PostgreSqlBulkInsertPlan<BulkAnimal>.Create(context);
+        var dogPlan = BulkCopyPlan<BulkDog>.Create(context);
+        var basePlan = BulkCopyPlan<BulkAnimal>.Create(context);
 
         dogPlan.CopyCommand.Should().Contain("kind");
         dogPlan.RequiresExactRuntimeType.Should().BeFalse("BulkDog has no derived types");
@@ -51,19 +46,9 @@ public sealed class PostgreSqlBulkInsertPlanTests {
     }
 
     [Fact]
-    public async Task ExecuteInsert_WithoutProvider_ThrowsActionableError() {
-        await using var context = CreateOfflineContext(false);
-        var act = async () =>
-            await context.Orders.ExecuteInsertAsync([new BulkOrder { Id = Guid.CreateVersion7(), Name = "x" }]);
-
-        await act.Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("*UseElarionPostgreSqlBulkOperations*");
-    }
-
-    [Fact]
     public void Resolver_UnmodeledType_Throws() {
         using var context = CreateOfflineContext();
-        var act = () => BulkInsertTargetResolver.Resolve(context.Model, typeof(PostgreSqlBulkInsertPlanTests));
+        var act = () => BulkInsertTargetResolver.Resolve(context.Model, typeof(BulkCopyPlanTests));
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*not part of the EF Core model*");
     }
@@ -87,7 +72,7 @@ public sealed class PostgreSqlBulkInsertPlanTests {
     [Fact]
     public void Plan_FlattensComplexPropertiesIntoColumns() {
         using var context = CreateOfflineContext();
-        var plan = PostgreSqlBulkInsertPlan<BulkShipment>.Create(context);
+        var plan = BulkCopyPlan<BulkShipment>.Create(context);
 
         // Id + Reference + Address.{Street, Note} + Address.Geo.{Latitude, Longitude}
         plan.ColumnWriters.Should().HaveCount(6);
@@ -103,32 +88,6 @@ public sealed class PostgreSqlBulkInsertPlanTests {
     }
 
     [Fact]
-    public async Task ExecuteInsert_UpsertConflictTargetWithoutUniqueConstraint_Throws() {
-        await using var context = CreateOfflineContext();
-        var act = async () => await context.Counters.ExecuteInsertAsync(
-            [new BulkCounter { Id = Guid.CreateVersion7(), Key = "k", Count = 1 }],
-            new BulkInsertOptions {
-                OnConflict = BulkInsertConflictBehavior.Update,
-                ConflictProperties = [nameof(BulkCounter.Count)]
-            });
-
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*unique*");
-    }
-
-    [Fact]
-    public async Task ExecuteInsert_UpsertUnknownConflictProperty_Throws() {
-        await using var context = CreateOfflineContext();
-        var act = async () => await context.Counters.ExecuteInsertAsync(
-            [new BulkCounter { Id = Guid.CreateVersion7(), Key = "k", Count = 1 }],
-            new BulkInsertOptions {
-                OnConflict = BulkInsertConflictBehavior.DoNothing,
-                ConflictProperties = ["Nope"]
-            });
-
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*not a property*");
-    }
-
-    [Fact]
     public void Resolver_TptChild_Throws() {
         using var context = new UnsupportedShapesDbContext();
         var act = () => BulkInsertTargetResolver.Resolve(context.Model, typeof(TptChild));
@@ -136,9 +95,20 @@ public sealed class PostgreSqlBulkInsertPlanTests {
         act.Should().Throw<NotSupportedException>().WithMessage("*more than one table*");
     }
 
+    [Fact]
+    public async Task Spec0090_FR031_ARefusedShape_FailsBeforeAStatementIsSent() {
+        // The context's host is never reached, so a refusal that came after a statement would be a connection error.
+        await using var context = new UnsupportedShapesDbContext();
+
+        var act = async () => await context.Set<ShadowRow>().ExecuteInsertAsync(
+            [new ShadowRow { Id = Guid.CreateVersion7() }], TestContext.Current.CancellationToken);
+
+        await act.Should().ThrowAsync<NotSupportedException>().WithMessage("*shadow property*");
+    }
+
     private sealed class UnsupportedShapesDbContext() : DbContext(
         new DbContextOptionsBuilder<UnsupportedShapesDbContext>()
-            .UseNpgsql("Host=localhost;Database=never-connected;Username=u;Password=p")
+            .UseNpgsql("Host=localhost;Port=1;Database=never-connected;Username=u;Password=p;Timeout=1")
             .Options) {
         protected override void OnModelCreating(ModelBuilder modelBuilder) {
             modelBuilder.Entity<ShadowRow>(builder => {

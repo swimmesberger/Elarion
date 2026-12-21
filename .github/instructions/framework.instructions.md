@@ -168,8 +168,10 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   abstraction. The generator owns discovered `DbSet`s and entity configuration application.
 - `Guid` entity keys are client-assigned and use the repository's v7 GUID convention. Preserve the model's
   `ValueGeneratedNever` behavior; explicit configuration or a store-generated default wins where designed.
-- Bulk inserts, SQL mapping, migrations, settings, blobs, and auditing each have deliberate transaction and
-  provider seams. Preserve ambient-transaction behavior and connection ownership; do not add a second
+- SQL mapping, migrations, settings, blobs, and auditing each have deliberate transaction and
+  provider seams. The EF Core bulk verbs (`Elarion.EntityFrameworkCore.BulkOperations`, ADR-0249) have no provider
+  seam and reference no other Elarion package: they run on the context's connection and transaction, on PostgreSQL
+  only, and their API names no database. Preserve ambient-transaction behavior and connection ownership; do not add a second
   connection/data source merely for convenience.
 - A concurrency failure (stale row, serialization failure, deadlock, lock not available) is classified and answered by
   the framework, never by each application (ADR-0138): the database's code before the exception's type, translators
@@ -185,7 +187,7 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   generator writes is a record's key, with its version when it has one (the key statements, ADR-0137), a set of
   keys or of a declared `[SqlForeignKey]`'s values (rows and children by keys, ADR-0157), and an archive's own
   `archived_at` in its purge (ADR-0155); any other predicate, a join or a set-based statement stays hand-written. No
-  navigation properties or lazy loading: children are a second statement and a grouping. The set-based moves into an archive table take the caller's predicate as written. Use real bulk COPY for
+  navigation properties or lazy loading: children are a second statement and a grouping. The set-based moves into an archive table take the caller's predicate as written, and the insert from a query (ADR-0250) the caller's query, between the record's column lists. Use real bulk COPY for
   bulk throughput rather than growing convenience batch APIs into a second bulk subsystem.
 - The SQL tier runs each statement in its provider's fastest form (ADR-0193), measured, never assumed. Its texts stay
   named (`@name`) where they are written; tier code executes a command it built through `SqlCommandExecution`

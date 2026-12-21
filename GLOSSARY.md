@@ -762,6 +762,45 @@ the same copy into a temporary table, then one `INSERT … SELECT` the policy ch
 violation fails the whole copy.
 _Avoid_: bulk insert (the EF tier's `ExecuteInsertAsync`), bulk copy, import
 
+**Bulk insert**:
+The write of many entities of one `DbSet` in one call that tracks none of them: `ExecuteInsertAsync(entities)` from
+`Elarion.EntityFrameworkCore.BulkOperations`. A violated constraint fails the whole call. The SQL tier's counterpart
+is the copy-in (ADR-0249).
+_Avoid_: bulk copy, batch insert, import, bulk save
+
+**Bulk upsert**:
+The bulk insert that updates or leaves the stored rows its match key finds, and inserts the others:
+`ExecuteUpsertAsync(entities, u => …)`, whose builder says the match key, the columns that change
+(`SetProperties`, `SetAllExcept`, `SetProperty`), a condition (`Where`), or `DoNothing`. It keeps the primary key of
+a stored row (ADR-0249).
+_Avoid_: merge, insert-or-update, bulk merge, synchronize
+
+**Match key**:
+The properties by which a bulk upsert decides that an incoming row is a stored one: the primary key, or the key or
+unique index of the model that `Match` names (ADR-0249).
+_Avoid_: conflict target, conflict properties, upsert key, merge key
+
+**Read-back**:
+The assignment of what the database stored to the instances a bulk verb was given: the primary key of each row and
+the values the database generated for it, matched by key or by an ordinal the statement carries, never by position:
+`ExecuteInsertReadBackAsync`, `ExecuteUpsertReadBackAsync` (ADR-0249).
+_Avoid_: set output identity, write-back, output mapping, returning
+
+**Read in batches**:
+`QueryBatchesAsync<T>` on the SQL session: the rows of a query in batches of a count of rows, read through a
+server-side cursor in the caller's transaction, each batch read to its end before it is handed out, so the loop body
+can write on the same connection between two batches; PostgreSQL only (ADR-0251). The third read mode, beside
+`QueryAsync` (buffered) and `QueryUnbufferedAsync` (streamed).
+_Avoid_: fetch size, chunked query, paging (keyset pages are another read), server-side cursor (the mechanism)
+
+**Insert from a query**:
+The statement family of a SQL record that inserts the rows of the caller's query into the record's table in one
+statement, each column taken from the query's output column of the same name: `InsertFromAsync<T>`,
+`InsertFromReturningAsync<T>`, and, where the key statements allow them, `InsertMissingFromAsync<T>` (a key the table
+holds is skipped) and `UpsertFromAsync<T>`. The tier writes the column lists, the conflict clause from the key and the
+current tenant; the query stays the caller's SQL (ADR-0250).
+_Avoid_: INSERT … SELECT helper, insert-select, copy from query, bulk move, merge
+
 **Stale rows**:
 The rows of a versioned write of many rows that another writer changed or deleted since they were read:
 `UpdateManyAsync(rows)` then writes none and answers `concurrency.conflict` whose data, `StaleRowsData`, names their
