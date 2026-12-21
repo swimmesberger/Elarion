@@ -74,7 +74,8 @@ public sealed class JobsOptions {
         ShutdownGrace = ReadSpan(section, nameof(ShutdownGrace), ShutdownGrace);
         foreach (var queue in section.GetSection(nameof(Queues)).GetChildren()) {
             var limits = Queues.TryGetValue(queue.Key, out var existing) ? existing : new JobQueueOptions();
-            limits.PerNode = ReadOptionalInt(queue, nameof(JobQueueOptions.PerNode)) ?? limits.PerNode;
+            // Zero keeps the node out of the queue; no other count has a meaning for it.
+            limits.PerNode = ReadOptionalInt(queue, nameof(JobQueueOptions.PerNode), minimum: 0) ?? limits.PerNode;
             limits.AcrossNodes = ReadOptionalInt(queue, nameof(JobQueueOptions.AcrossNodes)) ?? limits.AcrossNodes;
             limits.Priority = ReadPriority(queue) ?? limits.Priority;
             Queues[queue.Key] = limits;
@@ -94,13 +95,16 @@ public sealed class JobsOptions {
         return ReadOptionalInt(section, key) ?? fallback;
     }
 
-    private static int? ReadOptionalInt(IConfiguration section, string key) {
+    private static int? ReadOptionalInt(IConfiguration section, string key, int minimum = 1) {
         var value = section[key];
         if (string.IsNullOrWhiteSpace(value)) return null;
 
-        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0
+        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            && parsed >= minimum
             ? parsed
-            : throw new InvalidOperationException($"The configuration value '{key}' of '{SectionName}' must be a positive integer.");
+            : throw new InvalidOperationException(
+                $"The configuration value '{(section as IConfigurationSection)?.Path ?? SectionName}:{key}' must be "
+                + (minimum == 0 ? "zero or a positive integer." : "a positive integer."));
     }
 
     // Spec 0084, FR-009: any whole number, a negative one puts a queue below those that set none.
@@ -136,7 +140,10 @@ public sealed class JobsOptions {
 /// </code>
 /// </example>
 public sealed class JobQueueOptions {
-    /// <summary>How many of the queue's jobs one node runs at once; <see langword="null"/> for no limit of its own.</summary>
+    /// <summary>
+    /// How many of the queue's jobs one node runs at once; <see langword="null"/> for no limit of its own, <c>0</c> to keep
+    /// the node out of the queue.
+    /// </summary>
     public int? PerNode { get; set; }
 
     /// <summary>How many of the queue's jobs run at once across all nodes; <see langword="null"/> for no limit.</summary>
