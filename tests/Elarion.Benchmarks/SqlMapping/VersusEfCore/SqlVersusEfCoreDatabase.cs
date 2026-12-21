@@ -1,7 +1,6 @@
 using System.Data.Common;
 using BenchmarkDotNet.Columns;
 using BenchmarkDotNet.Configs;
-using Elarion.BulkOperations.PostgreSql;
 using Elarion.Sql;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -52,7 +51,6 @@ internal sealed class SqlVersusEfCoreDatabase : IDisposable {
 
         var options = new DbContextOptionsBuilder<SqlVersusEfCoreContext>()
             .UseNpgsql(DataSource)
-            .UseElarionPostgreSqlBulkOperations()
             .Options;
         Ef = new PooledDbContextFactory<SqlVersusEfCoreContext>(options);
     }

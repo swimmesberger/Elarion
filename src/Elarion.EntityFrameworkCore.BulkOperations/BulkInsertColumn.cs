@@ -2,8 +2,8 @@ using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace Elarion.EntityFrameworkCore.BulkOperations;
 
-/// <summary>One insertable column of a <see cref="BulkInsertTarget"/>.</summary>
-public sealed class BulkInsertColumn {
+/// <summary>One written column of a <see cref="BulkInsertTarget"/>.</summary>
+internal sealed class BulkInsertColumn {
     /// <summary>The store column name (undelimited).</summary>
     public required string ColumnName { get; init; }
 

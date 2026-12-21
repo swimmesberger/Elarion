@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- Micro-benchmarks for framework hot paths (the Elarion.Actors call path — gating the ADR-0042
-       optimization roadmap — outbox publishing/consumer lookup, the PostgreSQL bulk insert vs. comparable
-       libraries, gating ADR-0051, and
+       optimization roadmap — outbox publishing/consumer lookup, the PostgreSQL bulk insert, upsert and
+       read-back vs. comparable libraries and the baseline, gating ADR-0249, and
        the SQL row mapping vs. hand-written ADO.NET / Dapper / EF Core, gating ADR-0058, and the spreadsheet
        record writer and reader, SC-005 of spec 0003).
        Run instructions are in Program.cs. -->
@@ -54,7 +54,7 @@
     <ProjectReference Include="../../src/Elarion.Connections.Tcp/Elarion.Connections.Tcp.csproj"/>
     <ProjectReference Include="../../src/Elarion.Connections.Simulation/Elarion.Connections.Simulation.csproj"/>
     <ProjectReference Include="../../src/Elarion.Messaging.Outbox/Elarion.Messaging.Outbox.csproj"/>
-    <ProjectReference Include="../../src/Elarion.BulkOperations.PostgreSql/Elarion.BulkOperations.PostgreSql.csproj"/>
+    <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.BulkOperations/Elarion.EntityFrameworkCore.BulkOperations.csproj"/>
     <ProjectReference Include="../../src/Elarion.Sql/Elarion.Sql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Spreadsheets/Elarion.Spreadsheets.csproj"/>
     <ProjectReference Include="../../src/Elarion.CardDav/Elarion.CardDav.csproj"/>

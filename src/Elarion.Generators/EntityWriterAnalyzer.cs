@@ -71,7 +71,8 @@ public sealed class EntityWriterAnalyzer : DiagnosticAnalyzer {
         "RemoveRange");
 
     private static readonly ImmutableHashSet<string> SetMethods = ImmutableHashSet.Create(StringComparer.Ordinal,
-        "ExecuteUpdate", "ExecuteUpdateAsync", "ExecuteDelete", "ExecuteDeleteAsync", "ExecuteInsertAsync");
+        "ExecuteUpdate", "ExecuteUpdateAsync", "ExecuteDelete", "ExecuteDeleteAsync", "ExecuteInsertAsync",
+        "ExecuteUpsertAsync", "ExecuteInsertReadBackAsync", "ExecuteUpsertReadBackAsync");
 
     private static readonly ImmutableHashSet<string> CollectionMethods = ImmutableHashSet.Create(StringComparer.Ordinal,
         "Add", "AddRange", "Insert", "InsertRange", "Remove", "RemoveAt", "RemoveAll", "RemoveRange", "RemoveWhere",

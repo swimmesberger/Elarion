@@ -168,8 +168,10 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   abstraction. The generator owns discovered `DbSet`s and entity configuration application.
 - `Guid` entity keys are client-assigned and use the repository's v7 GUID convention. Preserve the model's
   `ValueGeneratedNever` behavior; explicit configuration or a store-generated default wins where designed.
-- Bulk inserts, SQL mapping, migrations, settings, blobs, and auditing each have deliberate transaction and
-  provider seams. Preserve ambient-transaction behavior and connection ownership; do not add a second
+- SQL mapping, migrations, settings, blobs, and auditing each have deliberate transaction and
+  provider seams. The EF Core bulk verbs (`Elarion.EntityFrameworkCore.BulkOperations`, ADR-0249) have no provider
+  seam and reference no other Elarion package: they run on the context's connection and transaction, on PostgreSQL
+  only, and their API names no database. Preserve ambient-transaction behavior and connection ownership; do not add a second
   connection/data source merely for convenience.
 - A concurrency failure (stale row, serialization failure, deadlock, lock not available) is classified and answered by
   the framework, never by each application (ADR-0138): the database's code before the exception's type, translators
