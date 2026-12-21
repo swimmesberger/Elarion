@@ -12,7 +12,7 @@ namespace Elarion.Tests.Generators;
 /// </summary>
 public sealed class AuditPipelineGeneratorTests {
     [Fact]
-    public void AuditableHandler_EmitsBothAuditDecorators_SoftGatedOnTheTrail() {
+    public void Spec0086_FR013_AnAuditableHandlerThatIsNoOperation_EmitsBothAuditDecorators_WithItsNameAsTheAction() {
         var generated = Generate(CreateSource(
             "",
             "[Elarion.Abstractions.Auditing.Auditable]",

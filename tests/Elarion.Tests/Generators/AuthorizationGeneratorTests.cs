@@ -115,7 +115,7 @@ public sealed class AuthorizationGeneratorTests {
     }
 
     [Fact]
-    public void Spec0086_FR006_AnOperationOnNoTransport_IsReachedByItsType_WithItsPermission() {
+    public void Spec0086_FR009_FR010_AnOperationOnNoTransport_IsReachedByItsType_WithItsPermission() {
         // gRPC, a host endpoint and OperationInvoker resolve the handler by its type: the registration and the
         // operation's permission do not depend on Transports.
         const string source = Preamble +
@@ -395,7 +395,7 @@ public sealed class AuthorizationGeneratorTests {
     }
 
     [Fact]
-    public void Spec0086_FR013_ARequirementOnAnEventConsumer_IsReported() {
+    public void Spec0086_FR029_ARequirementOnAnEventConsumer_IsReported() {
         // A requirement says who may call an operation; an event consumer is no operation, so the delivery, which has no
         // caller, would have refused every event.
         const string source =
@@ -429,7 +429,7 @@ public sealed class AuthorizationGeneratorTests {
     }
 
     [Fact]
-    public void Spec0086_FR001_FR014_AHandlerWithoutOperation_TakesNoPermission_AndIsRefusedOutsideAnApplicationCall() {
+    public void Spec0086_FR001_FR011_FR014_AHandlerWithoutOperation_TakesNoPermission_AndIsRefusedOutsideAnApplicationCall() {
         const string source = Preamble +
                               """
 
@@ -458,7 +458,7 @@ public sealed class AuthorizationGeneratorTests {
     }
 
     [Fact]
-    public void Spec0086_FR012_ARequireResourceOnAHandlerWithoutOperation_Builds_WithoutAPermission_InsideTheGuard() {
+    public void Spec0086_FR011_FR028_ARequireResourceOnAHandlerWithoutOperation_Builds_WithoutAPermission_InsideTheGuard() {
         const string source = Preamble +
                               """
 
@@ -504,7 +504,7 @@ public sealed class AuthorizationGeneratorTests {
 
     [Theory]
     [MemberData(nameof(CallerStatements))]
-    public void Spec0086_FR009_FR010_AStatementAboutCallers_OnAHandlerWithoutOperation_IsReported(
+    public void Spec0086_FR029_AStatementAboutCallers_OnAHandlerWithoutOperation_IsReported(
         string attribute, string name) {
         var diagnostic = CallerStatementDiagnostic($$"""
                                                     {{attribute}}
@@ -520,7 +520,7 @@ public sealed class AuthorizationGeneratorTests {
 
     [Theory]
     [MemberData(nameof(CallerStatements))]
-    public void Spec0086_FR009_FR010_AStatementAboutCallers_InheritedByAHandlerWithoutOperation_IsReported(
+    public void Spec0086_FR029_AStatementAboutCallers_InheritedByAHandlerWithoutOperation_IsReported(
         string attribute, string name) {
         var diagnostic = CallerStatementDiagnostic($$"""
                                                     {{attribute}}
@@ -539,7 +539,7 @@ public sealed class AuthorizationGeneratorTests {
 
     [Theory]
     [MemberData(nameof(CallerStatements))]
-    public void Spec0086_FR009_AStatementAboutCallers_OnAnOperation_IsNotReported(string attribute, string name) {
+    public void Spec0086_FR029_AStatementAboutCallers_OnAnOperation_IsNotReported(string attribute, string name) {
         var source = CallerStatementSource($$"""
                                             [Operation]
                                             {{attribute}}
@@ -555,7 +555,7 @@ public sealed class AuthorizationGeneratorTests {
     }
 
     [Fact]
-    public void Spec0086_FR009_FR014_AStreamHandlerWithoutOperation_IsGuarded_AndAStatementAboutItsCallersIsReported() {
+    public void Spec0086_FR014_FR029_AStreamHandlerWithoutOperation_IsGuarded_AndAStatementAboutItsCallersIsReported() {
         const string bare = Preamble +
                             """
 

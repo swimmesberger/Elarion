@@ -85,7 +85,7 @@ public sealed class TransportEntryTests {
     }
 
     [Fact]
-    public async Task Spec0086_FR024_ADispatchByName_OutsideAnApplicationCall_BehavesAsBefore() {
+    public async Task Spec0086_FR021_ADispatchByName_OutsideAnApplicationCall_RefusesACallerWithoutThePermission_AndServesOneWithIt() {
         await using var provider = Services();
         var dispatcher = Dispatcher();
         await using var refusedScope = provider.CreateDispatchScope(Context("without the permission"));
@@ -127,7 +127,7 @@ public sealed class TransportEntryTests {
     }
 
     [Fact]
-    public async Task Spec0086_FR024_TheOperationInvoker_OutsideAnApplicationCall_BehavesAsBefore() {
+    public async Task Spec0086_FR021_TheOperationInvoker_OutsideAnApplicationCall_RefusesACallerWithoutThePermission_AndServesOneWithIt() {
         await using var provider = Services();
 
         var refused = await OperationInvoker.InvokeAsync<Probe, bool>(

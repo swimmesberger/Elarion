@@ -62,7 +62,7 @@ public sealed class InProcessAuthorizationTests {
 
     [Theory]
     [MemberData(nameof(CallerRequirements))]
-    public async Task Spec0086_FR021_ACallerWhoLacksIt_IsRefused_AsBeforeThisChange(
+    public async Task Spec0086_FR021_ACallerWhoLacksARequirement_IsForbidden(
         Type handlerType, string? operationPermission) {
         var decorator = Decorate(handlerType, new FakeCurrentUser { IsAuthenticated = true, Claims = [("age", "12")] },
             operationPermission);

@@ -523,7 +523,7 @@ public sealed class ElarionManifestGeneratorTests {
     }
 
     [Fact]
-    public void Spec0086_FR011_AnOperationThatDoesNotAnswerAResult_IsElrpc002_AnError() {
+    public void Spec0086_FR004_AnOperationThatDoesNotAnswerAResult_IsElrpc002_AnError() {
         const string source =
             """
             using System.Threading;
@@ -549,9 +549,9 @@ public sealed class ElarionManifestGeneratorTests {
                           && diagnostic.GetMessage().Contains("remove [Operation]"));
     }
 
-    // Spec 0086, FR-030: [McpTool] customizes what MCP carries; an operation MCP cannot carry is told so.
+    // Spec 0086, FR-008 and FR-034: [McpTool] customizes what MCP carries; an operation MCP cannot carry is told so.
     [Fact]
-    public void Spec0086_FR030_McpToolOnAStreamedFileOperation_IsElmcp003() {
+    public void Spec0086_FR008_FR034_McpToolOnAStreamedFileOperation_IsElmcp003() {
         var source = StreamedFileOperation("").Replace(
             "[Operation(\"documents.download\")", "[McpTool(ToolName = \"download\")]\n[Operation(\"documents.download\")",
             StringComparison.Ordinal);
@@ -563,7 +563,7 @@ public sealed class ElarionManifestGeneratorTests {
     }
 
     [Fact]
-    public void Spec0086_FR030_McpToolOnAStreamOperation_IsElmcp003() {
+    public void Spec0086_FR008_FR034_McpToolOnAStreamOperation_IsElmcp003() {
         const string source =
             """
             using System.Collections.Generic;

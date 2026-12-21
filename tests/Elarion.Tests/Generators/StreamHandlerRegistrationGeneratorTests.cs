@@ -319,7 +319,7 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
     }
 
     [Fact]
-    public void Spec0086_AStreamOperation_TakesItsExplicitNameForItsPermission() {
+    public void Spec0086_FR002_FR012_AStreamOperation_TakesItsExplicitNameForItsPermission() {
         // FR-008, FR-012: [Operation("…")] on a stream handler names its permission; without a name it is inferred.
         const string source = """
                               using System.Collections.Generic; using System.Threading; using System.Threading.Tasks;

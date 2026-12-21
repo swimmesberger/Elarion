@@ -354,7 +354,7 @@ public sealed class JobGeneratorTests {
     }
 
     [Fact]
-    public void Spec0086_FR001_FR014_AJobsHandler_IsNoOperation_WithoutAPermission_AndRefusedOutsideAnApplicationCall() {
+    public void Spec0086_FR001_FR011_FR014_AJobsHandler_IsNoOperation_WithoutAPermission_AndRefusedOutsideAnApplicationCall() {
         var handler = Generated(Run(Handler("[Job(\"stacks.deploy\")]")));
 
         handler.Should().Contain("new global::Elarion.Pipeline.ApplicationCallGuardDecorator<global::Sample.App.Deploy, ")
@@ -369,7 +369,7 @@ public sealed class JobGeneratorTests {
     [InlineData("[Job(\"x\"), RequirePermission(\"stacks\", \"deploy\")]", "[RequirePermission]")]
     [InlineData("[Job(\"x\"), RequireRole(\"admin\")]", "[RequireRole]")]
     [InlineData("[Job(\"x\"), RequireAuthenticated]", "[RequireAuthenticated]")]
-    public void Spec0086_FR009_FR031_AJobThatIsNoOperation_WithAStatementAboutCallers_IsReported(string attributes, string named) {
+    public void Spec0086_FR029_AJobThatIsNoOperation_WithAStatementAboutCallers_IsReported(string attributes, string named) {
         var result = Run(Handler(attributes), expectErrors: true);
 
         var diagnostic = result.Diagnostics.Should().ContainSingle().Which;

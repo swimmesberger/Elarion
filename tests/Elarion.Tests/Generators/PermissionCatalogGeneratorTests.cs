@@ -281,7 +281,7 @@ public sealed class PermissionCatalogGeneratorTests {
     }
 
     [Fact]
-    public void Spec0086_FR001_FR002_AHandlerWithoutOperation_HasNoPermission_InTheCatalog() {
+    public void Spec0086_FR011_AHandlerWithoutOperation_HasNoPermission_InTheCatalog() {
         // A handler without [Operation], a stream handler without one and a [Job]'s handler run only when the application
         // sends them, so no caller is ever checked against a permission of theirs, and an administrator is shown none.
         var result = Generate(OperationSource);
@@ -293,7 +293,7 @@ public sealed class PermissionCatalogGeneratorTests {
     }
 
     [Fact]
-    public void Spec0086_AnOperationCarriedByNoTransportThatRoutesByName_KeepsItsPermission() {
+    public void Spec0086_FR010_FR012_AnOperationCarriedByNoTransportThatRoutesByName_KeepsItsPermission() {
         // FR-006, FR-008: Transports chooses how an operation is carried, never whether it is one. An operation on no
         // named transport, one that answers a streamed file and a stream operation keep their permissions.
         const string source = Preamble +
