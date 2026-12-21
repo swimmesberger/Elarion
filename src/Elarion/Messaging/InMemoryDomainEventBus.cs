@@ -18,12 +18,13 @@ internal sealed class InMemoryDomainEventBus(
     /// <summary>
     /// Maximum nested inline domain-event publishes in one publish chain. Because Plane A dispatches
     /// consumers inline on the caller's stack, a consumer that (transitively) re-publishes an event
-    /// recurses; without a bound a publish cycle overflows the stack (an unhandleable crash). The depth
-    /// is tracked per async flow so it fences genuine re-entrancy, not concurrent unrelated publishes.
+    /// recurses; without a bound a publish cycle overflows the stack (an unhandleable crash).
     /// </summary>
     private const int MaxPublishDepth = 32;
 
-    private static readonly AsyncLocal<int> PublishDepth = new();
+    // How deep the publishes of this scope are nested (ADR-0247): a field of the scoped bus, since its consumers run in
+    // the scope that published. A scope serves one flow at a time, so the depth is that flow's.
+    private int _publishDepth;
 
     public async ValueTask PublishAsync<TEvent>(TEvent @event, CancellationToken ct = default)
         where TEvent : IDomainEvent {
@@ -35,7 +36,7 @@ internal sealed class InMemoryDomainEventBus(
         var subscribers = registry.GetDomainSubscribers(typeof(TEvent));
         if (subscribers.Length == 0) return;
 
-        var depth = PublishDepth.Value + 1;
+        var depth = _publishDepth + 1;
         if (depth > MaxPublishDepth)
             throw new InvalidOperationException(
                 $"Domain event publish exceeded the maximum inline re-entrancy depth of {MaxPublishDepth} " +
@@ -43,7 +44,7 @@ internal sealed class InMemoryDomainEventBus(
                 "that (transitively) triggers itself; break the publish cycle or move the follow-up to an " +
                 "integration event (Plane B), which is delivered after commit rather than inline.");
 
-        PublishDepth.Value = depth;
+        _publishDepth = depth;
         try {
             // The publish span parents each inline consumer's own handler span (same scope, same trace).
             // Interpolate the name only when a listener is attached — publishing continues regardless.
@@ -86,7 +87,7 @@ internal sealed class InMemoryDomainEventBus(
             }
         }
         finally {
-            PublishDepth.Value = depth - 1;
+            _publishDepth = depth - 1;
         }
     }
 }

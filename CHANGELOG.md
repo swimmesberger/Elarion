@@ -1507,6 +1507,11 @@ minor releases may include breaking changes.
   and does not wait for can no longer enqueue once the outermost handler returned, `Enqueue` throws, where the work used
   to join a queue that had already run and was lost; two handlers that run at once in one scope share its queue, so code
   that sends two handlers at once gives each its own scope.
+- **The depth of nested domain-event publishes is counted per scope** (`Elarion`, spec 0088 FR-025, ADR-0247): a field
+  of the scoped bus, whose consumers run in the scope that published. A publish nested more than 32 deep in one scope
+  still throws. What changes: a publish from a task a consumer started and does not wait for counts from the top once
+  the publish returned, where it counted on from the consumer's depth; a cycle that creates a new scope at every step is
+  no longer counted.
 - **Module roles no longer switch the role per statement** (`Elarion.Abstractions`, `Elarion`, `Elarion.AspNetCore`,
   `Elarion.Generators`, `Elarion.Connections`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Sql.Tenancy`,
   `Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0248, spec 0089) **[BREAKING]** for code written against the unreleased

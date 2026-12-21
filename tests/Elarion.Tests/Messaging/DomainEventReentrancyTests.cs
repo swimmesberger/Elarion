@@ -34,7 +34,7 @@ public sealed class DomainEventReentrancyTests {
     public async Task PublishAsync_BoundedNesting_UnderLimit_Succeeds() {
         using var cts = new CancellationTokenSource(WaitTimeout);
         var recorder = new Counter();
-        await using var provider = BuildProvider(BoundedSubscriber(typeof(SelfEvent), recorder, 5));
+        await using var provider = BuildProvider(BoundedSubscriber<SelfEvent>(recorder, 5));
 
         using var scope = provider.CreateScope();
         var bus = scope.ServiceProvider.GetRequiredService<IDomainEventBus>();
@@ -45,10 +45,83 @@ public sealed class DomainEventReentrancyTests {
         recorder.Value.Should().Be(5);
     }
 
-    private static ServiceProvider BuildProvider(EventSubscriptionDescriptor descriptor) {
+    [Theory]
+    [InlineData(32, false)]
+    [InlineData(33, true)]
+    public async Task Spec0088_FR025_APublishNestedMoreThan32DeepInOneScope_Throws(int depth, bool throws) {
+        using var cts = new CancellationTokenSource(WaitTimeout);
+        var recorder = new Counter();
+        await using var provider = BuildProvider(BoundedSubscriber<SelfEvent>(recorder, depth));
+        await using var scope = provider.CreateAsyncScope();
+        var bus = scope.ServiceProvider.GetRequiredService<IDomainEventBus>();
+
+        var act = async () => await bus.PublishAsync(new SelfEvent(), cts.Token);
+
+        if (throws)
+            await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*re-entrancy depth of 32*");
+        else
+            await act.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task Spec0088_FR025_AfterAPublishThatThrew_TheNextPublishOfTheScopeStartsAtTheTop() {
+        using var cts = new CancellationTokenSource(WaitTimeout);
+        var recorder = new Counter();
+        await using var provider = BuildProvider(
+            RepublishingSubscriber(typeof(SelfEvent)), BoundedSubscriber<OtherEvent>(recorder, 32));
+        await using var scope = provider.CreateAsyncScope();
+        var bus = scope.ServiceProvider.GetRequiredService<IDomainEventBus>();
+        var cycle = async () => await bus.PublishAsync(new SelfEvent(), cts.Token);
+        await cycle.Should().ThrowAsync<InvalidOperationException>();
+
+        await bus.PublishAsync(new OtherEvent(), cts.Token);
+
+        recorder.Value.Should().Be(32);
+    }
+
+    [Fact]
+    public async Task Spec0088_FR025_APublishFromATaskTheDeepestConsumerStarted_RunsOnceThePublishReturned() {
+        // On the execution flow the task inherited the depth of the consumer that started it, and its publish counted on
+        // from there. The depth is the scope's now, and it is back at the top once the publish returned.
+        using var cts = new CancellationTokenSource(WaitTimeout);
+        var recorder = new Counter();
+        var other = new Counter();
+        var release = new TaskCompletionSource();
+        Task? started = null;
+        var deepest = new EventSubscriptionDescriptor {
+            EventType = typeof(SelfEvent),
+            Plane = EventPlane.Domain,
+            ServiceType = typeof(SelfEvent),
+            Order = 0,
+            InvokeAsync = async (sp, evt, _, ct) => {
+                var bus = sp.GetRequiredService<IDomainEventBus>();
+                if (recorder.Increment() < 32) {
+                    await bus.PublishAsync((SelfEvent)evt, ct).ConfigureAwait(false);
+                    return;
+                }
+
+                started = Task.Run(async () => {
+                    await release.Task.ConfigureAwait(false);
+                    await bus.PublishAsync(new OtherEvent(), cts.Token).ConfigureAwait(false);
+                }, cts.Token);
+            }
+        };
+        await using var provider = BuildProvider(deepest, BoundedSubscriber<OtherEvent>(other, 1));
+        await using var scope = provider.CreateAsyncScope();
+
+        await scope.ServiceProvider.GetRequiredService<IDomainEventBus>().PublishAsync(new SelfEvent(), cts.Token);
+        release.SetResult();
+        await started!;
+
+        recorder.Value.Should().Be(32);
+        other.Value.Should().Be(1);
+    }
+
+    private static ServiceProvider BuildProvider(params EventSubscriptionDescriptor[] descriptors) {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton(descriptor);
+        foreach (var descriptor in descriptors)
+            services.AddSingleton(descriptor);
         services.AddElarionDomainEventBus();
         services.AddElarionInMemoryIntegrationEventBus();
         return services.BuildServiceProvider();
@@ -67,22 +140,25 @@ public sealed class DomainEventReentrancyTests {
         };
     }
 
-    private static EventSubscriptionDescriptor BoundedSubscriber(Type eventType, Counter counter, int maxDepth) {
+    private static EventSubscriptionDescriptor BoundedSubscriber<TEvent>(Counter counter, int maxDepth)
+        where TEvent : IDomainEvent {
         return new EventSubscriptionDescriptor {
-            EventType = eventType,
+            EventType = typeof(TEvent),
             Plane = EventPlane.Domain,
-            ServiceType = typeof(SelfEvent),
+            ServiceType = typeof(TEvent),
             Order = 0,
             InvokeAsync = async (sp, evt, _, ct) => {
                 if (counter.Increment() >= maxDepth) return;
 
                 var bus = sp.GetRequiredService<IDomainEventBus>();
-                await bus.PublishAsync((SelfEvent)evt, ct).ConfigureAwait(false);
+                await bus.PublishAsync((TEvent)evt, ct).ConfigureAwait(false);
             }
         };
     }
 
     private sealed record SelfEvent : IDomainEvent;
+
+    private sealed record OtherEvent : IDomainEvent;
 
     private sealed class Counter {
         private int _value;
