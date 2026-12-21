@@ -1073,17 +1073,17 @@ _Avoid_: API key, personal access token (PAT), service token, bearer password
 **Service account**:
 A principal that is not a person, stored by Elarion for a machine that calls the application: a name, the roles it holds
 and whether it is disabled. It signs in only with an app password it owns, never as a user of the application
-(ADR-0256, proposed).
+(ADR-0256).
 _Avoid_: technical user, bot user, machine user, robot account, client (for the principal)
 
 **Rotation**:
 Replacing an app password by a successor with the same owner, name and scope, while the replaced one keeps working for the
-**overlap**. Revoking is the other act: it ends an app password at once, without a successor (ADR-0256, proposed).
+**overlap**. Revoking is the other act: it ends an app password at once, without a successor (ADR-0256).
 _Avoid_: renewal, regeneration, rollover; grace period (for the overlap)
 
 **Application scope**:
 An app password scope the application defines (`registry:pull=acme/web`), accepted by a scheme only when the host names
-it with a check, whose answer also says which permissions its caller may use (ADR-0256, proposed).
+it with a check, whose answer also says which permissions its caller may use (ADR-0256).
 _Avoid_: custom scope, other scope, OAuth scope
 
 **Feed token**:

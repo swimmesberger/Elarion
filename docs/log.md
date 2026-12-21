@@ -2,6 +2,7 @@
 
 ## 2026-12-21
 
+* **Update**: accepted [ADR-0256](decisions/0256-a-service-account-owns-app-passwords-and-a-rotation-overlaps.md) and approved [spec 0094](../specs/0094-machine-credentials.md); [ADR-0237](decisions/0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md) and the [glossary](../GLOSSARY.md) entries no longer say proposed
 * **Creation**: [Large files in PostgreSQL rows](research/2026-12-21-large-files-in-postgresql-rows.md), a research note on how PostgreSQL handles large values and which other systems store content in pieces, written after [ADR-0254](decisions/0254-postgresql-blob-content-is-stored-in-rows-of-a-fixed-size.md) to check its design
 * **Update**: accepted [ADR-0254](decisions/0254-postgresql-blob-content-is-stored-in-rows-of-a-fixed-size.md) and approved [spec 0095](../specs/0095-large-blobs-in-postgresql.md); range reads in the blob contract stay a proposal that gets an ADR of its own
 * **Creation**: [spec 0095](../specs/0095-large-blobs-in-postgresql.md), a draft, says what the PostgreSQL blob store must do with large blobs, and its plan names the test of each requirement; [ADR-0254](decisions/0254-postgresql-blob-content-is-stored-in-rows-of-a-fixed-size.md) follows the review of the first implementation: a failed write takes back only itself, a replaced blob keeps its content until the new one is whole, a download closed early cancels its statement, an old blob is read in pieces, and the content column is renamed so that a node of the release before fails instead of serving part of a blob
