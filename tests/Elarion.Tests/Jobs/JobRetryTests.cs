@@ -10,9 +10,9 @@ using Xunit;
 namespace Elarion.Tests.Jobs;
 
 /// <summary>
-/// Failing (spec 0068, FR-028 to FR-032): what is retried and what fails, the policy without and with a name, a retry
-/// the handler asks for, a job that waits for its retry without holding anything, and a retry that a newer job makes
-/// pointless.
+/// Failing (spec 0068, FR-028, FR-029, FR-031 and FR-032): what is retried and what fails, the policy without and with a
+/// name, a job that waits for its retry without holding anything, and a retry that a newer job makes pointless. A retry
+/// the handler asks for is a postponement (<see cref="JobPostponementTests"/>).
 /// </summary>
 public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase(fixture) {
     [Theory]
@@ -141,21 +141,6 @@ public abstract class JobRetryTests(IJobStoreFixture fixture) : JobStoreTestBase
 
         (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message
             .Should().Contain("nobody-declares-this").And.Contain("test.unknown-policy");
-    }
-
-    [Fact]
-    public async Task Spec0068_FR030_RetryAfter_UsesUpAnAttempt_AndSetsTheNextDueTime() {
-        var host = await RunningHostAsync();
-        var tag = Tag();
-        Script.On(tag, _ => Task.FromResult(Result.Failure(JobError.RetryAfter(TimeSpan.FromMinutes(5)))));
-        var before = DateTimeOffset.UtcNow;
-
-        var job = await host.EnqueueAsync(new PlainJob(tag));
-
-        var waiting = await host.WaitForAsync(job.Id, static info => info.State == JobState.Waiting && info.Attempts == 1);
-        waiting.DueAt.Should().BeOnOrAfter(before.AddMinutes(5)).And.BeBefore(DateTimeOffset.UtcNow.AddMinutes(5).AddSeconds(5));
-        (await FailuresAsync(host, job.Id)).Should().Be(1);
-        waiting.LastError!.Code.Should().Be("job.retry_after");
     }
 
     [Fact]

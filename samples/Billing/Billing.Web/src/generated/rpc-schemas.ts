@@ -290,6 +290,13 @@ export const rpcResultSchemas = {
         code: z.string(),
         data: z.unknown().optional(),
       }).nullish().optional(),
+      postponement: z.object({
+        waits: z.boolean(),
+        count: z.number().int(),
+        total: z.string().regex(new RegExp("^-?(\\d+\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$")),
+        limit: z.string().regex(new RegExp("^-?(\\d+\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$")).nullish().optional(),
+        reason: z.string().nullish().optional(),
+      }).nullish().optional(),
       progress: z.object({
         percent: z.number().int().nullish().optional(),
         text: z.string().nullish().optional(),
@@ -319,6 +326,13 @@ export const rpcResultSchemas = {
         code: z.string(),
         data: z.unknown().optional(),
       }).nullish().optional(),
+      postponement: z.object({
+        waits: z.boolean(),
+        count: z.number().int(),
+        total: z.string().regex(new RegExp("^-?(\\d+\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$")),
+        limit: z.string().regex(new RegExp("^-?(\\d+\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$")).nullish().optional(),
+        reason: z.string().nullish().optional(),
+      }).nullish().optional(),
       progress: z.object({
         percent: z.number().int().nullish().optional(),
         text: z.string().nullish().optional(),
@@ -343,6 +357,8 @@ export const rpcResultSchemas = {
       weight: z.number().int(),
       pausedAt: z.string().nullish().optional(),
       pauseNote: z.string().nullish().optional(),
+      heldUntil: z.string().nullish().optional(),
+      holdReason: z.string().nullish().optional(),
     })),
   }),
   "jobs.queues.pause": z.object({
@@ -356,6 +372,8 @@ export const rpcResultSchemas = {
     weight: z.number().int(),
     pausedAt: z.string().nullish().optional(),
     pauseNote: z.string().nullish().optional(),
+    heldUntil: z.string().nullish().optional(),
+    holdReason: z.string().nullish().optional(),
   }),
   "jobs.queues.resume": z.object({
     name: z.string(),
@@ -368,6 +386,8 @@ export const rpcResultSchemas = {
     weight: z.number().int(),
     pausedAt: z.string().nullish().optional(),
     pauseNote: z.string().nullish().optional(),
+    heldUntil: z.string().nullish().optional(),
+    holdReason: z.string().nullish().optional(),
   }),
   "jobs.retry": z.object({
     outcome: z.enum(["Waiting", "NotRetryable", "NewerWaits", "NotFound"]),
@@ -706,6 +726,7 @@ export const rpcEventPayloadSchemas = {
       reportedAt: z.string(),
     }).nullish().optional(),
     endedAt: z.string().nullish().optional(),
+    postponed: z.boolean().nullish().optional(),
     readAgain: z.boolean(),
   }),
   "workflows.changed": z.object({

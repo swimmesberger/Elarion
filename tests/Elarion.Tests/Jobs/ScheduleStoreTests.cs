@@ -243,6 +243,31 @@ public abstract class ScheduleStoreTests(IJobStoreFixture fixture) : JobStoreTes
     }
 
     [Fact]
+    public async Task Spec0092_FR003_ATimeThatComesDueWhileTheRunIsPostponed_IsCoveredByIt_AlsoWhenItFailedBefore() {
+        var host = await ScheduledHostAsync(Every("1m"),
+            shape: static d => d with { RetryPolicy = JobStoreRegistration.SlowRetry });
+        Script.On(ScheduledJob.Scheduled, static call => Task.FromResult(call.Attempt switch {
+            1 => Result.Failure(AppError.Internal("Down.", "test.down")),
+            2 => Result.Failure(JobError.RetryAfter(TimeSpan.FromMinutes(30), "Busy.")),
+            _ => Result.Success()
+        }));
+        await StepAsync(host);
+        await DrainAsync(host);
+        _clock.Advance(TimeSpan.FromSeconds(10));
+        await DrainAsync(host);
+        var postponed = (await JobsAsync(host)).Should().ContainSingle().Which;
+        postponed.Postponement!.Waits.Should().BeTrue();
+
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        await StepAsync(host);
+
+        var job = (await JobsAsync(host)).Should().ContainSingle("a new run would be refused as well").Which;
+        job.State.Should().Be(JobState.Waiting);
+        job.DueAt.Should().Be(postponed.DueAt);
+        job.PlannedFor.Should().Be(Now - TimeSpan.FromSeconds(10), "the schedule's time was ten seconds ago");
+    }
+
+    [Fact]
     public async Task Spec0069_FR017_TheSchedulesAreListed_WithDefinitionNextTimeLastTimeLastJobAndPause() {
         var host = await ScheduledHostAsync(Cron("0 3 * * *", "Europe/Vienna"));
         var schedules = Schedules(host);

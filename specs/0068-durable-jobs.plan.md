@@ -20,7 +20,7 @@ How [spec 0068](0068-durable-jobs.md) is built, on the decision of
 - `IMergeableJob<TSelf>` with `static abstract TSelf Merge(TSelf waiting, TSelf next)`.
 - `IJobContext`: `IsJob`, `JobId`, `Attempt`. Core registers a scoped one that answers "no job" (FR-023), so a handler
   that injects it works without the package.
-- `JobError.RetryAfter(TimeSpan, string?)` is an `ErrorKind.Internal` error whose `Data` carries the delay. A direct
+- `JobError.RetryAfter(TimeSpan, string?)`, which [spec 0092](0092-a-job-postponed-by-a-busy-service.md) extends, is an `ErrorKind.Internal` error whose `Data` carries the delay. A direct
   caller sees an internal error; no new `ErrorKind`, which every transport would have to map.
 - `JobDescriptor`: name, aliases, command type, queue, policy, rules, and generated delegates for the key, the merge,
   the JSON round trip and the dispatch. No reflection on any path.

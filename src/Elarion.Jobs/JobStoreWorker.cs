@@ -240,10 +240,14 @@ internal sealed class JobStoreWorker(
         }
     }
 
+    // The queue of the row a statement of this class names j.
+    private static readonly SqlStatement QueueColumn = SqlStatement.Verbatim("j.queue");
+
     /// <summary>
     /// The read of an idle poll (ADR-0221): one statement outside a write transaction that says whether a claim has
     /// anything to do. It answers yes for a due waiting job of a known name, in a queue that has room on this node and is
-    /// not paused (spec 0082), whose key does not run; for a worker row whose lease expired or that is suspected, this worker's own included; for a
+    /// neither paused (spec 0082) nor held (spec 0092), whose key does not run; for a worker row whose lease expired or
+    /// that is suspected, this worker's own included; for a
     /// running job of a known name whose worker row is gone; for a running job of this worker that none of its runs owns.
     /// It is a hint only: the claim decides again under its lock, and nothing of exclusion, limits or takeover rests on
     /// it.
@@ -269,7 +273,7 @@ internal sealed class JobStoreWorker(
                        SELECT 1 FROM {Tables.Jobs} j
                        WHERE j.state = {JobStates.Waiting} AND j.queue IN {queues} AND j.due_on_utc <= {now}
                          AND j.name IN {known} AND {queuesWithRoom.Count > 0}
-                         AND NOT EXISTS (SELECT 1 FROM {Tables.QueuePauses} p WHERE p.queue = j.queue)
+                         {Tables.QueueIsOpen(QueueColumn, now)}
                          AND (j.job_key IS NULL OR NOT EXISTS (
                              SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
                        LIMIT 1) due)
@@ -474,7 +478,7 @@ internal sealed class JobStoreWorker(
                 $"""
                  UPDATE {Tables.Jobs}
                  SET state = {JobStates.Running}, worker_id = {workerId}, attempt = attempt + 1, started_on_utc = {now},
-                     cancel_requested = {false}
+                     cancel_requested = {false}, postponed = {false}
                  WHERE id IN {ids} AND state = {JobStates.Waiting}
                  RETURNING {JobStatements.Columns}
                  """,
@@ -497,9 +501,10 @@ internal sealed class JobStoreWorker(
             if (room <= 0) return DueJobs.None;
         }
 
-        // More candidates than room, since jobs of one key take one place between them. A paused queue (spec 0082)
-        // answers none: the pause is read in this statement, by the primary key of a table that is empty on almost every
-        // host, so it costs the claim no round trip, and it is exact, since a pause takes the claim's lock to commit.
+        // More candidates than room, since jobs of one key take one place between them. A paused queue (spec 0082) and a
+        // held one (spec 0092) answer none: both are read in this statement, by the primary keys of tables that are empty
+        // on almost every host, so they cost the claim no round trip, and they are exact, since a pause and a hold take
+        // the claim's lock to commit.
         var limit = Math.Min(room * 4, 400);
         // The jobs of the keys this claim took from other queues run only once it writes its starts. Without this the
         // candidates could all be of such a key, and a place would stay empty although a later job of the queue may start.
@@ -509,7 +514,7 @@ internal sealed class JobStoreWorker(
                  SELECT j.id, j.job_key FROM {Tables.Jobs} j
                  WHERE j.state = {JobStates.Waiting} AND j.queue = {queue} AND j.due_on_utc <= {now}
                    AND j.name IN {known}
-                   AND NOT EXISTS (SELECT 1 FROM {Tables.QueuePauses} p WHERE p.queue = {queue})
+                   {Tables.QueueIsOpen(new SqlStatement($"{queue}"), now)}
                    AND (j.job_key IS NULL OR {notTaken}NOT EXISTS (
                        SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
                  ORDER BY j.due_on_utc, j.id
@@ -708,7 +713,8 @@ internal sealed class JobStoreWorker(
 
     /// <summary>
     /// The names of waiting jobs this application does not know that are overdue (FR-020). A job in a paused queue is not
-    /// overdue work (spec 0082, FR-015): it waits because an operator paused its queue.
+    /// overdue work (spec 0082, FR-015): it waits because an operator paused its queue. Nor is one in a held queue (spec
+    /// 0092, FR-021), whose service said that it is busy.
     /// </summary>
     public async Task<List<string>> UnknownOverdueAsync(IReadOnlyCollection<string> known, DateTimeOffset now,
         JobTimings timings, CancellationToken ct) {
@@ -719,7 +725,7 @@ internal sealed class JobStoreWorker(
                 $"""
                  SELECT DISTINCT j.name FROM {Tables.Jobs} j
                  WHERE j.state = {JobStates.Waiting} AND j.due_on_utc < {overdue} AND j.name NOT IN {known}
-                   AND NOT EXISTS (SELECT 1 FROM {Tables.QueuePauses} p WHERE p.queue = j.queue)
+                   {Tables.QueueIsOpen(QueueColumn, now)}
                  ORDER BY j.name
                  LIMIT 20
                  """,
@@ -728,8 +734,9 @@ internal sealed class JobStoreWorker(
     }
 
     /// <summary>
-    /// The queue and name of the waiting job of a known name that the claim would start next, in a queue that is not
-    /// paused, and whose key does not run, read outside a write transaction; <see langword="null"/> when none is due. The
+    /// The queue and name of the waiting job of a known name that the claim would start next, in a queue that is neither
+    /// paused nor held, and whose key does not run, read outside a write transaction; <see langword="null"/> when none is
+    /// due. The
     /// test support's drain claims it next, so it runs the jobs as the claim orders them (spec 0084): the queue of the
     /// highest <paramref name="priority"/> that has a due job first, and inside it, and between queues of one priority,
     /// the job due first. Where the claim lets queues of one priority take turns, the drain takes the earlier due time,
@@ -751,7 +758,7 @@ internal sealed class JobStoreWorker(
                             ROW_NUMBER() OVER (PARTITION BY j.queue ORDER BY j.due_on_utc, j.id) AS place
                      FROM {Tables.Jobs} j
                      WHERE j.state = {JobStates.Waiting} AND j.due_on_utc <= {now} AND j.name IN {known}
-                       AND NOT EXISTS (SELECT 1 FROM {Tables.QueuePauses} p WHERE p.queue = j.queue)
+                       {Tables.QueueIsOpen(QueueColumn, now)}
                        AND (j.job_key IS NULL OR NOT EXISTS (
                            SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
                  ) d
@@ -804,7 +811,8 @@ internal sealed class JobStoreWorker(
 
     /// <summary>
     /// Deletes ended jobs past their retention (FR-044), in batches. The succeeded runs of a schedule follow a rule of
-    /// their own: the last <see cref="ScheduleRunsKept"/> of each schedule stay, and older ones go, however young.
+    /// their own: the last <see cref="ScheduleRunsKept"/> of each schedule stay, and older ones go, however young. The
+    /// holds of queues whose time passed go too (spec 0092).
     /// </summary>
     public async Task<int> PurgeAsync(DateTimeOffset now, TimeSpan succeeded, TimeSpan failed, CancellationToken ct) {
         const int batch = 1_000;
@@ -844,6 +852,8 @@ internal sealed class JobStoreWorker(
                  """,
                 ct)
             .ConfigureAwait(false);
+        // Spec 0092: a hold ends by its time, so its row is only left over.
+        await session.ExecuteAsync($"DELETE FROM {Tables.QueueHolds} WHERE held_until < {now}", ct).ConfigureAwait(false);
         return purged;
     }
 }

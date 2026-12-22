@@ -25,7 +25,7 @@ on [spec 0084](0084-queue-choice-and-order.md) and is one pull request on the br
    holds exactly `weight` of them. With all three busy from a fresh start, a simulation of 1,200 starts found no queue
    more than 1.4 starts from its share (FR-006, FR-008).
 2. **A queue that cannot start a job when its turn comes is passed over and banks nothing** (FR-010). It has no due job,
-   it is paused, its limits are reached, or a postponed job holds it (spec 0092, a draft beside this one, if it lands).
+   it is paused, its limits are reached, or a postponed job holds it (spec 0092).
    Its pass is moved to the virtual time plus its stride, or to the next pass of a queue of its priority that had work,
    whichever is later, and the next queue gets the place. The second part was added while building: with the first alone
    a heavy queue without work is read before every start of a light one, three reads per claim where the rotation made

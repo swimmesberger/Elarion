@@ -468,6 +468,26 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
     }
 
     [Fact]
+    public async Task Spec0092_FR013_ATierThatABusyServiceHolds_LeavesItsShareToTheOthers_AndCatchesNothingUpAfterwards() {
+        var host = await TierHostAsync(configure: Weighted(places: 1));
+        var busy = Tag();
+        Script.On(busy, static _ => Task.FromResult(
+            Result.Failure(JobError.RetryAfter(TimeSpan.FromHours(1), "Busy.", holdQueue: true))));
+        await host.EnqueueAsync(new TierJob(busy), new JobOptions { Queue = Premium });
+        await host.Worker.PollOnceAsync(Ct);
+        await Wait.UntilAsync(() => Script.Calls.Count == 1 && host.Worker.RunningCount == 0, describe: Diagnostics);
+        var tiers = await GatedTiersAsync(host, 40);
+
+        for (var poll = 1; poll <= 24; poll++) await NextStartAsync(host, 1 + poll);
+        await StartedAsync(tiers, 6, 18, 0);
+
+        await using (var scope = host.CreateScope()) await scope.Get<JobQueues>().ResumeAsync(Premium, Ct);
+        for (var poll = 25; poll <= 36; poll++) await NextStartAsync(host, 1 + poll);
+
+        await StartedAsync(tiers, 7, 21, 8);
+    }
+
+    [Fact]
     public async Task Spec0093_FR013_AQueueOfAHigherPriority_GoesBeforeAHeavyOneBelow() {
         var host = await TierHostAsync(configure: services => {
             Weighted(places: 12)(services);

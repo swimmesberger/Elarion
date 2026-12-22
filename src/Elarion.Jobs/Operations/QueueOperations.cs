@@ -11,7 +11,7 @@ public sealed record ListQueues : IQuery;
 
 /// <summary>The queues of the store, by name.</summary>
 public sealed record QueueList {
-    /// <summary>Each queue with its waiting and running jobs, its oldest overdue job, its limits, its priority, its weight and its pause.</summary>
+    /// <summary>Each queue with its waiting and running jobs, its oldest overdue job, its limits, its priority, its weight, its pause and its hold.</summary>
     public required IReadOnlyList<QueueInfo> Queues { get; init; }
 }
 
@@ -63,15 +63,25 @@ public sealed record QueueInfo {
 
     /// <summary>Why the queue is paused, as the operator wrote it; <see langword="null"/> for none.</summary>
     public string? PauseNote { get; init; }
+
+    /// <summary>
+    /// Until when a job holds the queue because the service it calls is busy (<see cref="JobError.RetryAfter"/>, spec
+    /// 0092): no node starts a job of the queue before. <see langword="null"/> when the queue is not held.
+    /// </summary>
+    public DateTimeOffset? HeldUntil { get; init; }
+
+    /// <summary>Why the queue is held, as the job said it; <see langword="null"/> when the queue is not held.</summary>
+    public string? HoldReason { get; init; }
 }
 
 /// <summary>
 /// Lists the queues of the store the caller works on: every queue a job of the application names, a stored job waits or
-/// runs in, or a pause names, by name, each with its waiting and running jobs, the due time of its oldest overdue job, its
-/// limits, its priority, its weight and its pause. In a tenant the counts are that tenant's jobs; a pause is the store's.
+/// runs in, or a pause or a hold names, by name, each with its waiting and running jobs, the due time of its oldest
+/// overdue job, its limits, its priority, its weight, its pause and its hold. In a tenant the counts are that tenant's
+/// jobs; a pause and a hold are the store's.
 /// </summary>
 [Handler(JobsModule.ListQueues, Transports = JobsModule.Transports)]
-[Description("Lists the job queues with their waiting and running jobs, the due time of the oldest overdue job, their limits, their priority, their weight and their pause.")]
+[Description("Lists the job queues with their waiting and running jobs, the due time of the oldest overdue job, their limits, their priority, their weight, their pause and until when a job holds them.")]
 internal sealed class ListQueuesHandler(JobQueues queues) : IHandler<ListQueues, Result<QueueList>> {
     /// <inheritdoc />
     public async ValueTask<Result<QueueList>> HandleAsync(ListQueues query, CancellationToken ct) {
@@ -130,7 +140,7 @@ internal sealed class PauseQueueHandler(JobQueues queues, IAuditScope audit) : I
     }
 }
 
-/// <summary>Resumes a paused queue.</summary>
+/// <summary>Resumes a paused or held queue.</summary>
 public sealed record ResumeQueue : ICommand {
     /// <summary>The queue's name.</summary>
     [Description("The name of the queue.")]
@@ -138,14 +148,15 @@ public sealed record ResumeQueue : ICommand {
 }
 
 /// <summary>
-/// Lets every node start the jobs of a paused queue again: its due jobs start at once, on this node and, where nodes wake
-/// each other, on the others. A queue that is not paused stays as it is. Answers the queue as it is now; the same rules of
-/// tenants as <c>jobs.queues.pause</c>.
+/// Lets every node start the jobs of a paused queue again, or of one that a job holds because its service is busy (spec
+/// 0092): its due jobs start at once, on this node and, where nodes wake each other, on the others. A postponed job of the
+/// queue still waits for its own time. A queue that is neither paused nor held stays as it is. Answers the queue as it is
+/// now; the same rules of tenants as <c>jobs.queues.pause</c>.
 /// </summary>
 [Handler(JobsModule.ResumeQueue, Transports = JobsModule.Transports)]
 [NoTransaction]
 [Auditable(RequiresTrail = false)]
-[Description("Resumes a paused job queue on every node; its due jobs start at once.")]
+[Description("Resumes a paused or held job queue on every node; its due jobs start at once.")]
 [ProducesError(JobsErrors.InvalidRequest, ErrorKind.Validation)]
 [ProducesError(JobsErrors.ApplicationWide, ErrorKind.Forbidden)]
 internal sealed class ResumeQueueHandler(JobQueues queues, IAuditScope audit) : IHandler<ResumeQueue, Result<QueueInfo>> {

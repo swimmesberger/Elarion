@@ -131,7 +131,7 @@ length of a network call. The worker logs a warning when a transactional job hol
 |---|---|
 | An exception, `ErrorKind.Internal`, or the framework's own `concurrency.*` conflict | retried: 10 attempts, 10 seconds doubling to an hour, with jitter. A `[ResiliencePolicy]` replaces that |
 | Any other failed `Result` | **failed at once**. "The invoice is already paid" does not change by trying again |
-| The handler answers `JobError.RetryAfter(…)` | retried at that time |
+| The handler answers `JobError.RetryAfter(…)` | postponed until then, no attempt used up, for a day in all by default ([ADR-0252](decisions/0252-a-postponed-job-uses-up-no-attempt-and-may-hold-its-queue.md)) |
 | The host shuts down, or the worker died | `OnInterrupted` decides: `Retry` (the default; no attempt is used up, and a job whose worker died three times ends) or `Fail` |
 
 `OnInterrupted = Fail` ends in a state of its own, *interrupted*, and is for work that must not start again unasked: an

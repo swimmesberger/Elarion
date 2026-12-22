@@ -12,6 +12,7 @@ import {useQueryClient, type QueryClient} from "@tanstack/react-query"
 import type {ClientEventSource} from "@swimmesberger/elarion-ui-headless"
 import {useCanCall, useShell} from "@swimmesberger/elarion-ui-headless/react"
 import {useJobsClient, type JobsMethods} from "./client.js"
+import {isPostponed} from "./format.js"
 import type {RpcEventPayload} from "./generated/events-client.js"
 import {rpcEventPayloadSchemas} from "./generated/rpc-schemas.js"
 
@@ -99,10 +100,12 @@ function readChange(payload: unknown): JobChanged | undefined {
 }
 
 // Takes a change into the shown job when it changes only what the event carries in full: its progress, under the same
-// state and attempts. Anything else (a new state, a new attempt, an error) is read again. Answers whether it patched.
+// state and attempts. Anything else (a new state, a new attempt, an error, a postponement that began or was reset) is
+// read again. Answers whether it patched.
 function patch(queryClient: QueryClient, key: readonly unknown[], change: JobChanged): boolean {
   const shown = queryClient.getQueryData<Details>(key)
   if (shown === undefined || shown.job.state !== change.state || shown.job.attempts !== change.attempts) return false
+  if (isPostponed(shown.job) !== (change.postponed ?? false)) return false
   queryClient.setQueryData<Details>(key, {
     ...shown,
     job: {...shown.job, progress: change.progress ?? null, endedAt: change.endedAt ?? null},

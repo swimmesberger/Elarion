@@ -676,7 +676,10 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   on `IAfterCommit` and never write a queue table or a background service for it. `[JobKey("stack",
   nameof(Command.StackId))]` runs one job per key at a time; `WhenWaiting.Keep`/`Replace`/`Merge` leave one waiting
   job per key. A transactional job's database work takes effect once; a `[NoTransaction]` job runs at least once, so
-  pass `IJobContext.JobId` to the other system as the idempotency key. A job has no user: no `[RequirePermission]`, no
+  pass `IJobContext.JobId` to the other system as the idempotency key. When that system answers "busy, come back
+  later", answer `JobError.RetryAfter(delay, reason)`: the job waits and uses up no attempt, for
+  `[Job(MaxPostponed = "3d")]` in all (one day by default). With `holdQueue: true` its whole queue waits, so give the
+  jobs that call the system a queue of their own. A job has no user: no `[RequirePermission]`, no
   `[Idempotent]` on its handler (`ELJOB005`). One piece of work with one handler → job; a fact several modules react
   to → integration event. In tests: `host.Jobs.EnqueuedAsync<TCommand>()` and
   `host.Jobs.RunDueAsync()`, with `Elarion:Jobs:RunWorker` off.

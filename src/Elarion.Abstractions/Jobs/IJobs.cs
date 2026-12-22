@@ -339,9 +339,16 @@ public sealed record JobInfo {
 
     /// <summary>
     /// The error of the last attempt that failed: the error its handler answered, or an internal error that names the
-    /// exception it threw. <see langword="null"/> while no attempt failed.
+    /// exception it threw. <see langword="null"/> while no attempt failed. A postponement
+    /// (<see cref="JobError.RetryAfter"/>) is no failure and does not change it; <see cref="Postponement"/> tells of it.
     /// </summary>
     public AppError? LastError { get; init; }
+
+    /// <summary>
+    /// How the job's handler postponed it (<see cref="JobError.RetryAfter"/>); <see langword="null"/> while it did not
+    /// since the job was enqueued, retried by an operator, or given a new command.
+    /// </summary>
+    public JobPostponement? Postponement { get; init; }
 
     /// <summary>
     /// The latest progress the job reported (<see cref="IJobContext.ReportAsync"/>), in this attempt or an earlier one;
@@ -355,6 +362,30 @@ public sealed record JobInfo {
     /// <see langword="null"/> for every other job.
     /// </summary>
     public Guid? ParentId { get; init; }
+}
+
+/// <summary>How a job was postponed because its handler answered <see cref="JobError.RetryAfter"/> (spec 0092).</summary>
+public sealed record JobPostponement {
+    /// <summary>
+    /// Whether the job waits now because of its last postponement; <see langword="false"/> once it started again, whatever
+    /// became of it since.
+    /// </summary>
+    public required bool Waits { get; init; }
+
+    /// <summary>How often the job was postponed.</summary>
+    public required int Count { get; init; }
+
+    /// <summary>How long the job was postponed in all: the sum of the delays its handler asked for.</summary>
+    public required TimeSpan Total { get; init; }
+
+    /// <summary>
+    /// How long the job may be postponed in all (<see cref="JobAttribute.MaxPostponed"/>), as the build of the answering node
+    /// declares it; <see langword="null"/> for a job that build does not know.
+    /// </summary>
+    public TimeSpan? Limit { get; init; }
+
+    /// <summary>What the job waited for, as its handler said it last.</summary>
+    public string? Reason { get; init; }
 }
 
 /// <summary>How far a job is, as it reported it last (<see cref="IJobContext.ReportAsync"/>).</summary>

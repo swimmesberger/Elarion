@@ -87,7 +87,7 @@ internal sealed class QueueShares {
         }
 
         /// <summary>
-        /// The queue could not take the place, because it has no due job, is paused or reached a limit. It is out for the
+        /// The queue could not take the place, because it has no due job, is paused or held, or reached a limit. It is out for the
         /// rest of the claim, and saves nothing up for later (see <see cref="Outcome"/>).
         /// </summary>
         public void PassOver(string queue) {

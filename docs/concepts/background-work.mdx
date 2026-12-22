@@ -304,6 +304,31 @@ repeated with it.
 **Avoids:** a second charge after a crash, and a job that repeats its database work because it shares a job with the
 call.
 
+### A service that says it is busy
+
+A provider answers "too many requests, come back in ten minutes", or is overloaded for hours. That is no failure of the
+job, and ten attempts would be used up long before the provider recovers. Answer `JobError.RetryAfter` with the time the
+provider named: the job is [postponed](/docs/capabilities/jobs#when-another-system-is-busy) and keeps its attempts.
+
+```csharp
+if (response.StatusCode == HttpStatusCode.TooManyRequests)
+    return JobError.RetryAfter(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(10),
+        "The provider is busy.", holdQueue: true);
+```
+
+Three things make work wait for another system:
+
+| Do | When | The wrong choice when |
+| --- | --- | --- |
+| Postpone the job: `RetryAfter(delay)` | The refusal is about this job: this document, this customer's account. | Every other job of the queue is refused too. Each asks once and is told the same. |
+| Hold the queue: `RetryAfter(delay, reason, holdQueue: true)` | The refusal is about the application, and the provider names a time. | Jobs of the queue that do not call the provider stand still. Give the calls a queue of their own. |
+| [Pause the queue](/docs/capabilities/operating-jobs#pausing-a-queue) | A person knows more than the provider says: an announced maintenance, a contract that ran out. | Somebody has to resume it every time. A provider that names a time needs no person. |
+
+Everything else that goes wrong, such as a timeout or an error 500, stays a failure and follows the retry policy.
+
+**Avoids:** a batch that ends as failed because its provider was busy for an afternoon, a thousand jobs that each ask a
+provider that has just refused, and a `Task.Delay` in the handler, which occupies a place of the queue while it waits.
+
 ### A status that moves on
 
 An order is ordered, then paid, then fulfilled. Pages list orders by this status, so it is a column, and each move

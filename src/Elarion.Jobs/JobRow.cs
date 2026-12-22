@@ -105,8 +105,26 @@ internal sealed partial record JobRow {
     /// </summary>
     public Guid? ParentId { get; init; }
 
-    /// <summary>The row as <see cref="IJobs.GetAsync"/> answers it.</summary>
-    public JobInfo ToInfo() {
+    /// <summary>
+    /// Whether the job waits because its handler postponed it last (spec 0092); set with that end and cleared by the claim,
+    /// so it says nothing of a job that does not wait.
+    /// </summary>
+    public bool Postponed { get; init; }
+
+    /// <summary>How often the job was postponed since it was enqueued, retried by an operator or given a new command.</summary>
+    public int PostponedCount { get; init; }
+
+    /// <summary>How long it was postponed in all, in milliseconds, compared with the job's <c>MaxPostponed</c>.</summary>
+    public long PostponedMs { get; init; }
+
+    /// <summary>What the handler said when it postponed the job last.</summary>
+    public string? PostponedReason { get; init; }
+
+    /// <summary>
+    /// The row as <see cref="IJobs.GetAsync"/> answers it; the limit of its postponement is the one the job of
+    /// <paramref name="catalog"/> declares.
+    /// </summary>
+    public JobInfo ToInfo(JobCatalog catalog) {
         return new JobInfo {
             Id = Id,
             Name = Name,
@@ -120,6 +138,15 @@ internal sealed partial record JobRow {
             EndedAt = EndedOnUtc,
             PlannedFor = PlannedFor,
             LastError = JobErrorText.Read(Error),
+            Postponement = PostponedCount == 0
+                ? null
+                : new JobPostponement {
+                    Waits = Postponed && State == JobStates.Waiting,
+                    Count = PostponedCount,
+                    Total = TimeSpan.FromMilliseconds(PostponedMs),
+                    Limit = catalog.TryGetByName(Name, out var descriptor) ? descriptor.MaxPostponed : null,
+                    Reason = PostponedReason
+                },
             Progress = ProgressOnUtc is { } reportedAt
                 ? new JobProgress { Percent = ProgressPercent, Text = ProgressText, ReportedAt = reportedAt }
                 : null,

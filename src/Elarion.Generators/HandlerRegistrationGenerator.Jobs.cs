@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -8,7 +9,7 @@ namespace Elarion.Generators;
 // [Job] and [JobKey] (ADR-0221, spec 0068): a command handler that declares [Job] gets a JobDescriptor in its module's
 // registration, with generated code that keys, merges, stores and runs its command, and, when it runs in a transaction,
 // the completion stage directly inside the transaction stage. The declarations the store could not honour are build
-// errors (ELJOB001 to ELJOB003, ELJOB005 to ELJOB007); ELJOB004 is the enqueue analyzer's. [Schedule] is read beside
+// errors (ELJOB001 to ELJOB003, ELJOB005 to ELJOB007, ELJOB015); ELJOB004 is the enqueue analyzer's. [Schedule] is read beside
 // [Job] (HandlerRegistrationGenerator.Schedules.cs, ELJOB008 to ELJOB010), and [AcrossTenants] (spec 0070, ELTEN002):
 // the job of the whole application, which the descriptor marks with the neutral flag OwnStore.
 public sealed partial class HandlerRegistrationGenerator {
@@ -31,6 +32,7 @@ public sealed partial class HandlerRegistrationGenerator {
         string Queue,
         EquatableArray<string> OtherQueues,
         string? Retry,
+        long? MaxPostponedTicks,
         int WhenWaitingValue,
         int OnInterruptedValue,
         string? KeyExpression,
@@ -93,6 +95,15 @@ public sealed partial class HandlerRegistrationGenerator {
         DiagnosticSeverity.Error,
         true);
 
+    private static readonly DiagnosticDescriptor JobMaxPostponedDescriptor = new(
+        "ELJOB015",
+        "MaxPostponed cannot be used",
+        "Handler '{0}' declares [Job(MaxPostponed = \"{1}\")], which {2}; write a time above zero such as \"36h\" or "
+        + "\"3d\" (a number with ms, s, m, h or d)",
+        "Elarion.Generators",
+        DiagnosticSeverity.Error,
+        true);
+
     private static readonly DiagnosticDescriptor AcrossTenantsDescriptor = new(
         "ELTEN002",
         "[AcrossTenants] cannot be used",
@@ -103,8 +114,8 @@ public sealed partial class HandlerRegistrationGenerator {
 
     /// <summary>
     /// Reads <c>[Job]</c> and <c>[JobKey]</c> of a handler. Returns <see langword="null"/> when the handler is no job, or
-    /// when a declaration is unusable (<c>ELJOB001</c>, <c>ELJOB003</c>, <c>ELJOB005</c> to <c>ELJOB007</c>), so no
-    /// descriptor of a job the store could not honour is registered.
+    /// when a declaration is unusable (<c>ELJOB001</c>, <c>ELJOB003</c>, <c>ELJOB005</c> to <c>ELJOB007</c>,
+    /// <c>ELJOB015</c>), so no descriptor of a job the store could not honour is registered.
     /// </summary>
     private static JobInfo? ParseJob(
         ClassDeclarationSyntax classDecl,
@@ -161,6 +172,7 @@ public sealed partial class HandlerRegistrationGenerator {
         var queue = "default";
         var otherQueues = new List<string>();
         string? retry = null;
+        long? maxPostponed = null;
         var whenWaiting = 0;
         var onInterrupted = 0;
         foreach (var named in job.NamedArguments)
@@ -198,6 +210,20 @@ public sealed partial class HandlerRegistrationGenerator {
                     break;
                 case "Retry" when named.Value.Value is string policy && policy.Trim().Length > 0:
                     retry = policy;
+                    break;
+                // Spec 0092, FR-007, FR-008: a duration the build reads, so every node of a build knows the same limit.
+                case "MaxPostponed" when named.Value.Value is string text:
+                    var limit = ParseDuration(text);
+                    if (limit > TimeSpan.Zero) {
+                        maxPostponed = limit.Value.Ticks;
+                    }
+                    else {
+                        diagnostics.Add(DiagnosticInfo.Create(
+                            JobMaxPostponedDescriptor, location, handlerFqn, text,
+                            limit is null ? "is no duration" : "is not more than zero"));
+                        valid = false;
+                    }
+
                     break;
                 case "WhenWaiting" when named.Value.Value is int value:
                     whenWaiting = value;
@@ -262,7 +288,7 @@ public sealed partial class HandlerRegistrationGenerator {
         // The default queue is declared already; named again among the others it is no further queue.
         otherQueues.Remove(queue);
         return new JobInfo(
-            name!, aliases.ToImmutableArray(), queue, otherQueues.ToImmutableArray(), retry, whenWaiting, onInterrupted, keyExpression, keyScope,
+            name!, aliases.ToImmutableArray(), queue, otherQueues.ToImmutableArray(), retry, maxPostponed, whenWaiting, onInterrupted, keyExpression, keyScope,
             keyValueType, merges,
             hasTransaction, acrossTenants is not null, scheduled, LocationInfo.From(location));
     }
@@ -552,6 +578,9 @@ public sealed partial class HandlerRegistrationGenerator {
             sb.AppendLine($"        OtherQueues = {FormatStringArray(job.OtherQueues.AsImmutableArray)},");
         if (job.Retry is not null)
             sb.AppendLine($"        RetryPolicy = {FormatStringLiteral(job.Retry)},");
+        if (job.MaxPostponedTicks is { } maxPostponed)
+            sb.AppendLine(
+                $"        MaxPostponed = global::System.TimeSpan.FromTicks({maxPostponed.ToString(CultureInfo.InvariantCulture)}L),");
         sb.AppendLine($"        WhenWaiting = ({jobs}.WhenWaiting){job.WhenWaitingValue},");
         sb.AppendLine($"        OnInterrupted = ({jobs}.OnInterrupted){job.OnInterruptedValue},");
         sb.AppendLine($"        RunsInTransaction = {(job.RunsInTransaction ? "true" : "false")},");

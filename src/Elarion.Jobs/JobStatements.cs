@@ -206,7 +206,7 @@ internal static class JobStatements {
                      UPDATE {tables.Jobs}
                      SET state = {JobStates.Waiting}, due_on_utc = {next.DueAt!.Value}, failures = {next.Failures},
                          losses = {next.Losses}, error = {error}, worker_id = NULL, cancel_requested = {false},
-                         name = {waitsAs}{reported}
+                         name = {waitsAs}{PostponedSet(next.Postponed)}{reported}
                      WHERE id = {job.Id} AND worker_id = {workerId} AND attempt = {job.Attempt}
                        AND state = {JobStates.Running}
                      """,
@@ -247,6 +247,56 @@ internal static class JobStatements {
     /// </summary>
     public static SqlStatement AnswerSet(string? answer) {
         return answer is null ? SqlStatement.Empty : new SqlStatement($", answer = {answer}");
+    }
+
+    /// <summary>
+    /// The columns of a postponement (spec 0092), as more of a <c>SET</c>; nothing without one, so any other end keeps what
+    /// the job was postponed before.
+    /// </summary>
+    public static SqlStatement PostponedSet(JobPostponed? postponed) {
+        return postponed is { } p
+            ? new SqlStatement(
+                $", postponed = {true}, postponed_count = {p.Count}, postponed_ms = {(long)p.Total.TotalMilliseconds}, postponed_reason = {p.Reason}")
+            : SqlStatement.Empty;
+    }
+
+    /// <summary>
+    /// What gives a job a fresh number of attempts gives it a fresh postponed time too (spec 0092, FR-011): a retry by an
+    /// operator, and a new command under <c>Replace</c> or <c>Merge</c>.
+    /// </summary>
+    public static readonly SqlStatement ClearPostponement = SqlStatement.Verbatim(ClearPostponementText);
+
+    /// <summary>The text of <see cref="ClearPostponement"/>, for a longer constant one.</summary>
+    public const string ClearPostponementText =
+        "postponed = false, postponed_count = 0, postponed_ms = 0, postponed_reason = NULL";
+
+    /// <summary>
+    /// Holds <paramref name="queue"/> until <paramref name="hold"/> ends (spec 0092, FR-013), in the open transaction that
+    /// ends the attempt; a queue that is held longer already stays as it is (FR-015).
+    /// </summary>
+    public static async Task HoldQueueAsync(ISqlStatementSession session, JobTables tables, string queue, JobQueueHold hold,
+        CancellationToken ct) {
+        await session.ExecuteAsync(
+                $"""
+                 INSERT INTO {tables.QueueHolds} (queue, held_until, reason) VALUES ({queue}, {hold.Until}, {hold.Reason})
+                 ON CONFLICT (queue) DO UPDATE SET held_until = excluded.held_until, reason = excluded.reason
+                 WHERE excluded.held_until > {tables.QueueHolds}.held_until
+                 """,
+                ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Waits for the claim's lock on PostgreSQL and keeps it until the transaction ends, so what the transaction writes
+    /// commits between two claims; nothing on SQLite, whose one write lock the claim holds as well. After it the
+    /// transaction must not wait for one of the application's, since every claim would wait with it. Rows of jobs the
+    /// transaction has written already are no deadlock: a claim skips a locked row or waits a few milliseconds for it.
+    /// </summary>
+    public static async Task TakeClaimLockAsync(ISqlStatementSession session, StoreProvider provider, JobTables tables,
+        CancellationToken ct) {
+        if (provider == StoreProvider.PostgreSql)
+            await session.ExecuteAsync($"SELECT pg_advisory_xact_lock(hashtextextended({tables.ClaimLock}, 0))", ct)
+                .ConfigureAwait(false);
     }
 
     /// <summary>The columns of a progress report, as more of a <c>SET</c>; nothing without one.</summary>

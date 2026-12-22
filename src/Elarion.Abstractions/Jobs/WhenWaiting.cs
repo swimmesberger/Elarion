@@ -18,7 +18,8 @@ public enum WhenWaiting {
 
     /// <summary>
     /// The waiting job stays with its command and gets the earlier of the two due times; the enqueue answers its id.
-    /// For work whose result does not depend on the request: a rebuild of a search index that is already due.
+    /// A job that waits because its handler answered <see cref="JobError.RetryAfter"/> keeps its due
+    /// time. For work whose result does not depend on the request: a rebuild of a search index that is already due.
     /// </summary>
     Keep,
 

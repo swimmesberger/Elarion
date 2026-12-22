@@ -247,6 +247,42 @@ public sealed class JobGeneratorTests {
     }
 
     [Theory]
+    [InlineData("36h", 36 * TimeSpan.TicksPerHour)]
+    [InlineData("3d", 3 * TimeSpan.TicksPerDay)]
+    [InlineData("1.12:00:00", 36 * TimeSpan.TicksPerHour)]
+    public void Spec0092_FR007_MaxPostponed_IsCarriedIntoTheDescriptor(string value, long ticks) {
+        var result = Run(Handler($"[Job(\"stacks.deploy\", MaxPostponed = \"{value}\")]"));
+
+        result.Diagnostics.Should().BeEmpty();
+        Generated(result).Should().Contain($"MaxPostponed = global::System.TimeSpan.FromTicks({ticks}L),");
+    }
+
+    [Theory]
+    [InlineData("[Job(\"stacks.deploy\")]")]
+    [InlineData("[Job(\"stacks.deploy\", MaxPostponed = null)]")]
+    public void Spec0092_FR007_WithoutMaxPostponed_TheDescriptorKeepsItsDay(string attribute) {
+        var result = Run(Handler(attribute));
+
+        result.Diagnostics.Should().BeEmpty();
+        Generated(result).Should().NotContain("MaxPostponed");
+    }
+
+    [Theory]
+    [InlineData("", "is no duration")]
+    [InlineData("three days", "is no duration")]
+    [InlineData("${Jobs:Limit}", "is no duration")]
+    [InlineData("0s", "is not more than zero")]
+    [InlineData("-5m", "is not more than zero")]
+    public void Spec0092_FR008_AMaxPostponedThatCannotBeUsed_IsReported_SayingWhy(string value, string reason) {
+        var result = Run(Handler($"[Job(\"stacks.deploy\", MaxPostponed = \"{value}\")]"), expectErrors: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELJOB015");
+        diagnostic.GetMessage().Should().Contain(reason);
+        Generated(result).Should().NotContain("__JobDescriptor");
+    }
+
+    [Theory]
     [InlineData("[Job(\"\")]")]
     [InlineData("[Job(\"  \")]")]
     [InlineData("[Job(\"stacks..deploy\")]")]

@@ -122,7 +122,7 @@ internal sealed class SqlJobs(
     public async ValueTask<JobInfo?> GetAsync(Guid id, CancellationToken ct = default) {
         await using var store = OpenForCaller();
         var row = await FindAsync(store, id, TenantLabel.Read(services), ct).ConfigureAwait(false);
-        return row?.ToInfo();
+        return row?.ToInfo(catalog);
     }
 
     /// <inheritdoc />
@@ -191,7 +191,8 @@ internal sealed class SqlJobs(
                 $"""
                  UPDATE {store.Tables.Jobs}
                  SET state = {JobStates.Waiting}, due_on_utc = {now}, failures = 0, losses = 0, error = NULL,
-                     ended_on_utc = NULL, cancel_requested = {false}, worker_id = NULL, name = {waitsAs}
+                     ended_on_utc = NULL, cancel_requested = {false}, worker_id = NULL, name = {waitsAs},
+                     {JobStatements.ClearPostponement}
                  WHERE id = {id} AND state = {row.State}
                  """,
                 token).ConfigureAwait(false), ct)
@@ -202,7 +203,9 @@ internal sealed class SqlJobs(
 
         // Due now, as a new job: the same wake-up.
         EnqueuedAfterCommit(store, row.Queue, now);
-        ChangedAfterCommit(store, JobChange.Of(row, store.Key) with { Name = waitsAs, State = JobStates.Waiting, EndedAt = null });
+        ChangedAfterCommit(store, JobChange.Of(row, store.Key) with {
+            Name = waitsAs, State = JobStates.Waiting, EndedAt = null, Postponed = false
+        });
         return JobRetryOutcome.Waiting;
     }
 
@@ -284,7 +287,7 @@ internal sealed class SqlJobs(
                  """,
                 ct)
             .ConfigureAwait(false);
-        return row?.ToInfo();
+        return row?.ToInfo(catalog);
     }
 
     // FR-007: one statement in the common case; a second read only when nothing waited, to tell a job that runs from none.
@@ -567,13 +570,17 @@ internal sealed class SqlJobs(
         };
     }
 
-    // The update of a job that waits, by the rule Keep: an upsert names the table of the row that stands in the way.
+    // The update of a job that waits, by the rule Keep: an upsert names the table of the row that stands in the way. A
+    // postponed job keeps its time (spec 0092, FR-003): its service is busy until then, and its postponed time counts the
+    // whole delay.
     private static readonly SqlStatement KeepDefault = SqlStatement.Verbatim(
-        "due_on_utc = CASE WHEN excluded.due_on_utc < elarion_jobs.due_on_utc THEN excluded.due_on_utc "
+        "due_on_utc = CASE WHEN NOT elarion_jobs.postponed "
+        + "AND excluded.due_on_utc < elarion_jobs.due_on_utc THEN excluded.due_on_utc "
         + "ELSE elarion_jobs.due_on_utc END");
 
     private static readonly SqlStatement KeepOwn = SqlStatement.Verbatim(
-        "due_on_utc = CASE WHEN excluded.due_on_utc < elarion_catalog_jobs.due_on_utc THEN excluded.due_on_utc "
+        "due_on_utc = CASE WHEN NOT elarion_catalog_jobs.postponed "
+        + "AND excluded.due_on_utc < elarion_catalog_jobs.due_on_utc THEN excluded.due_on_utc "
         + "ELSE elarion_catalog_jobs.due_on_utc END");
 
     // A new command clears what the job that waited saved and reported for the old one (spec 0082), and takes the queue
@@ -582,7 +589,8 @@ internal sealed class SqlJobs(
         "command = excluded.command, due_on_utc = excluded.due_on_utc, queue = excluded.queue, failures = 0, losses = 0, "
         + "error = NULL, "
         + "trace_parent = excluded.trace_parent, enqueued_by = excluded.enqueued_by, saved_state = NULL, "
-        + "progress_percent = NULL, progress_text = NULL, progress_on_utc = NULL");
+        + "progress_percent = NULL, progress_text = NULL, progress_on_utc = NULL, "
+        + JobStatements.ClearPostponementText);
 
     // FR-014 across a rename: keeps or replaces a job that waits under one of the former names, and answers its id; null
     // when none waits. One statement: the row lock decides between enqueues of nodes that know the new name, which all
@@ -595,12 +603,15 @@ internal sealed class SqlJobs(
         var keyText = row.JobKey ?? "";
         var update = rule == WhenWaiting.Keep
             ? new SqlStatement(
-                $"due_on_utc = CASE WHEN {row.DueOnUtc} < due_on_utc THEN {row.DueOnUtc} ELSE due_on_utc END")
+                $"""
+                 due_on_utc = CASE WHEN NOT postponed AND {row.DueOnUtc} < due_on_utc THEN {row.DueOnUtc}
+                     ELSE due_on_utc END
+                 """)
             : new SqlStatement(
                 $"""
                  command = {row.Command}, due_on_utc = {row.DueOnUtc}, queue = {row.Queue}, failures = 0, losses = 0,
                  error = NULL, trace_parent = {row.TraceParent}, enqueued_by = {row.EnqueuedBy},
-                 {JobStatements.ClearProgressAndState}
+                 {JobStatements.ClearProgressAndState}, {JobStatements.ClearPostponement}
                  """);
         return await on.QueryValueOrDefaultAsync<Guid?>(
                 $"""
@@ -648,7 +659,7 @@ internal sealed class SqlJobs(
                          UPDATE {tables.Jobs}
                          SET command = {text}, due_on_utc = {row.DueOnUtc}, queue = {row.Queue}, failures = 0,
                              losses = 0, error = NULL, trace_parent = {row.TraceParent}, enqueued_by = {row.EnqueuedBy},
-                             {JobStatements.ClearProgressAndState}
+                             {JobStatements.ClearProgressAndState}, {JobStatements.ClearPostponement}
                          WHERE id = {waiting.Id} AND state = {JobStates.Waiting}
                          """,
                         ct)
