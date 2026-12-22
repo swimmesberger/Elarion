@@ -39,7 +39,8 @@ public static class JobTelemetry {
     /// <summary>
     /// The tag of an outcome. On <see cref="Ended"/> one of <c>succeeded</c>, <c>failed</c>, <c>cancelled</c>,
     /// <c>superseded</c> and <c>interrupted</c>; on <see cref="AttemptDuration"/> and the attempt's span also
-    /// <c>retry</c> (the attempt failed and the job waits for its next one), <c>requeued</c> (the run was cut off and the
+    /// <c>retry</c> (the attempt failed and the job waits for its next one), <c>postponed</c> (the handler answered
+    /// <c>JobError.RetryAfter</c>, and the job waits without using up an attempt), <c>requeued</c> (the run was cut off and the
     /// job waits again without using up an attempt) and <c>taken_over</c> (another worker took the job over, and the
     /// attempt changed nothing).
     /// </summary>
@@ -88,6 +89,16 @@ public static class JobTelemetry {
             "{attempt}",
             "Job attempts that failed and whose job waits for a retry");
 
+    /// <summary>
+    /// Counts the attempts that postponed their job because its handler answered <c>JobError.RetryAfter</c> (spec 0092), by
+    /// job name and queue; none of them is a failed attempt that <see cref="Retried"/> counts.
+    /// </summary>
+    public static readonly Counter<long> PostponedAttempts =
+        MeterInstance.CreateCounter<long>(
+            "elarion.jobs.postponed",
+            "{attempt}",
+            "Job attempts that postponed their job");
+
     /// <summary>Records the delay from a job's due time to the start of its attempt, in seconds.</summary>
     public static readonly Histogram<double> StartDelay =
         MeterInstance.CreateHistogram<double>(
@@ -122,6 +133,7 @@ public static class JobTelemetry {
     internal const string Superseded = "superseded";
     internal const string Interrupted = "interrupted";
     internal const string Retry = "retry";
+    internal const string Postponed = "postponed";
     internal const string Requeued = "requeued";
     internal const string TakenOver = "taken_over";
 
@@ -188,6 +200,11 @@ public static class JobTelemetry {
 
         if (failedAttempt && state == JobStates.Waiting && Retried.Enabled)
             Retried.Add(1, new TagList { { NameTag, name }, { QueueTag, queue } });
+    }
+
+    /// <summary>Records an attempt that postponed its job, once that committed.</summary>
+    internal static void RecordPostponed(string name, string queue) {
+        if (PostponedAttempts.Enabled) PostponedAttempts.Add(1, new TagList { { NameTag, name }, { QueueTag, queue } });
     }
 
     /// <summary>Records an attempt's duration under its outcome.</summary>

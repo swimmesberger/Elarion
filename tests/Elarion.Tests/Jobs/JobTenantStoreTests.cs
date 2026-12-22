@@ -65,6 +65,46 @@ public sealed class JobTenantStoreTests(SqliteMigrationsFixture fixture) : IClas
         }
     }
 
+    [Fact]
+    public async Task Spec0092_FR031_AJobOfTheApplicationsOwnStore_IsPostponed_KeptAndHoldsItsQueueThere() {
+        var script = new JobScript { Default = static _ => Task.FromResult(Result.Success()) };
+        await using var host = TenantHost.Create(services => {
+            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddLogging();
+            JobStoreRegistration.Add(services, StoreHost.Sql, script);
+            TestJobs.AddAcross(services);
+        });
+        await host.MigrateAsync(Ct);
+        await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
+        script.On("busy", static _ => Task.FromResult(
+            Result.Failure(JobError.RetryAfter(TimeSpan.FromHours(1), "Busy.", holdQueue: true))));
+        var worker = host.Services.GetRequiredService<JobWorker>();
+        await worker.StartAsync(Ct);
+        try {
+            await using var scope = host.Services.CreateAsyncScope();
+            var jobs = scope.ServiceProvider.GetRequiredService<IJobs>();
+            var postponed = await jobs.EnqueueAsync(new AcrossKeepJob("busy", "one"), Ct);
+            await Wait.UntilAsync(async () => (await jobs.GetAsync(postponed.Id, Ct))!.Postponement is not null);
+
+            var kept = await jobs.EnqueueAsync(new AcrossKeepJob("now", "one"), Ct);
+            var beside = await jobs.EnqueueAsync(new AcrossJob("beside"), Ct);
+            // In the same queue of a tenant's store, which the hold of the application's does not reach.
+            var ofTenant = await EnqueueAsync(host, "acme", "wile");
+            await Wait.UntilAsync(async () => await StateAsync(host, "acme", ofTenant) == JobState.Succeeded);
+            var polls = worker.Polls;
+            await Wait.UntilAsync(() => worker.Polls >= polls + 5);
+
+            kept.Outcome.Should().Be(EnqueueOutcome.Kept);
+            var waiting = (await jobs.GetAsync(postponed.Id, Ct))!;
+            waiting.Postponement!.Count.Should().Be(1);
+            waiting.DueAt.Should().BeAfter(DateTimeOffset.UtcNow + TimeSpan.FromMinutes(30));
+            (await jobs.GetAsync(beside.Id, Ct))!.State.Should().Be(JobState.Waiting);
+        }
+        finally {
+            await worker.StopAsync(CancellationToken.None);
+        }
+    }
+
     private static async Task<Guid> EnqueueAsync(TenantHost host, string tenant, string tag) {
         await using var scope = host.Enter(tenant);
         return (await scope.ServiceProvider.GetRequiredService<IJobs>().EnqueueAsync(new NoTransactionJob(tag), Ct)).Id;

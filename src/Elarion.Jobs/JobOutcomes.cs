@@ -12,6 +12,9 @@ internal enum RunEnd {
     /// <summary>The handler answered an error or threw.</summary>
     Failed,
 
+    /// <summary>The handler answered <see cref="JobError.RetryAfter"/>: the job is postponed, no failure (spec 0092).</summary>
+    Postponed,
+
     /// <summary>Someone asked the job to stop, and the handler stopped without success.</summary>
     Cancelled,
 
@@ -42,8 +45,26 @@ internal sealed record JobNext {
     /// </summary>
     public string? Answer { get; init; }
 
+    /// <summary>
+    /// How the job is postponed after this run (spec 0092), for a job that waits because its handler answered
+    /// <see cref="JobError.RetryAfter"/>; <see langword="null"/> for any other end, which leaves what the row has.
+    /// </summary>
+    public JobPostponed? Postponed { get; init; }
+
+    /// <summary>
+    /// The hold the same answer puts on the job's queue, written with the end, also when the job ends as failed because it
+    /// was postponed too long; <see langword="null"/> for none.
+    /// </summary>
+    public JobQueueHold? QueueHold { get; init; }
+
     public bool Waits => State == JobStates.Waiting;
 }
+
+/// <summary>How often a job was postponed and for how long in all, and why it is now (spec 0092).</summary>
+internal sealed record JobPostponed(int Count, TimeSpan Total, string Reason);
+
+/// <summary>Until when the queue of a job is held, and why (spec 0092).</summary>
+internal sealed record JobQueueHold(DateTimeOffset Until, string Reason);
 
 /// <summary>
 /// The attempts and delays a job's failures are retried with (FR-029): ten attempts, ten seconds doubling to an hour
@@ -170,12 +191,54 @@ internal static class JobOutcomes {
                 if (!IsRetryable(failure) || failed >= policy.Attempts)
                     return new JobNext { State = JobStates.Failed, Failures = failed, Losses = losses, Error = failure };
 
-                var delay = JobError.TryGetRetryAfter(failure, out var asked) ? asked : policy.DelayAfter(failed, random);
                 return new JobNext {
-                    State = JobStates.Waiting, DueAt = now + delay, Failures = failed, Losses = losses, Error = failure
+                    State = JobStates.Waiting, DueAt = now + policy.DelayAfter(failed, random), Failures = failed,
+                    Losses = losses, Error = failure
                 };
             default:
+                // A postponed run has more to count: Postpone.
                 throw new ArgumentOutOfRangeException(nameof(end), end, null);
         }
+    }
+
+    /// <summary>
+    /// What the row of <paramref name="job"/> becomes when its handler answered <see cref="JobError.RetryAfter"/> (spec
+    /// 0092): it waits for the delay with the failures and losses it had, until the delays would add up to more than
+    /// <paramref name="limit"/>; then it ends as failed at once, with an error that names the limit and the handler's reason.
+    /// A hold of the queue applies in both cases, for no longer than the limit.
+    /// </summary>
+    /// <param name="job">The job that ran.</param>
+    /// <param name="error">The handler's error, one <see cref="JobError.TryGetRetryAfter"/> reads.</param>
+    /// <param name="limit">The job's <c>MaxPostponed</c>.</param>
+    /// <param name="now">The application's clock.</param>
+    public static JobNext Postpone(JobRow job, AppError error, TimeSpan limit, DateTimeOffset now) {
+        if (error.Data is not JobRetryAfterData asked)
+            throw new ArgumentException("The error asks for no delay.", nameof(error));
+
+        // A second at least, so a service that says "now" is not asked in a loop; the sum counts what is waited.
+        var delay = asked.Delay < MinPostponement ? MinPostponement : asked.Delay;
+        var hold = asked.HoldQueue ? new JobQueueHold(After(now, delay < limit ? delay : limit), error.Message) : null;
+        var before = TimeSpan.FromMilliseconds(job.PostponedMs);
+        // Compared by subtraction: the sum of two long delays could overflow.
+        if (delay > limit - before)
+            return new JobNext {
+                State = JobStates.Failed, Failures = job.Failures, Losses = job.Losses, QueueHold = hold,
+                Error = AppError.Internal(
+                    $"The job was postponed for {before} in all and asked for {delay} more, over its limit of {limit} "
+                    + $"(MaxPostponed): {error.Message}", JobError.PostponedTooLongCode)
+            };
+
+        return new JobNext {
+            State = JobStates.Waiting, DueAt = After(now, delay), Failures = job.Failures, Losses = job.Losses,
+            Postponed = new JobPostponed(job.PostponedCount + 1, before + delay, error.Message), QueueHold = hold
+        };
+    }
+
+    /// <summary>The shortest time a postponed job waits.</summary>
+    public static readonly TimeSpan MinPostponement = TimeSpan.FromSeconds(1);
+
+    // A limit of centuries is allowed and pointless; the time stays one both databases can keep.
+    private static DateTimeOffset After(DateTimeOffset now, TimeSpan delay) {
+        return delay < JobStatements.NotDue - now ? now + delay : JobStatements.NotDue;
     }
 }

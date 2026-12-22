@@ -32,6 +32,33 @@ describe("a job's detail", () => {
     expect(screen.getByRole("region", {name: "Saved state"}).querySelector("pre")!.textContent).toBe('{\n  "page": 4\n}')
   })
 
+  it("shows a postponed job as postponed, with its postponed time beside its limit and its reason", async () => {
+    const answer = details({
+      state: "Waiting", endedAt: null, lastError: null,
+      postponement: {waits: true, count: 30, total: "02:30:00", limit: "1.00:00:00", reason: "The mail service is busy."},
+    })
+    const server = fakeServer({"jobs.get": () => answer})
+    renderPage(<JobPage jobId={answer.job.id}/>, {fetch: server.fetch})
+
+    expect(await screen.findByText("Postponed", {selector: "[data-state]"})).toBeTruthy()
+    expect(screen.queryByText("Waiting")).toBeNull()
+    expect(screen.getByText("2 hrs 30 mins of at most 1 day, 30 times")).toBeTruthy()
+    expect(screen.getByText("The mail service is busy.")).toBeTruthy()
+    expect(screen.getByText("No error.")).toBeTruthy()
+  })
+
+  it("shows a job that runs again as running, and leaves out a limit the node does not know", async () => {
+    const answer = details({
+      state: "Running", endedAt: null,
+      postponement: {waits: false, count: 2, total: "00:00:20", limit: null, reason: null},
+    })
+    const server = fakeServer({"jobs.get": () => answer})
+    renderPage(<JobPage jobId={answer.job.id}/>, {fetch: server.fetch})
+
+    expect(await screen.findByText("Running")).toBeTruthy()
+    expect(screen.getByText("20 secs in all, 2 times")).toBeTruthy()
+  })
+
   it("shows the outcome of a retry in words", async () => {
     const answer = details()
     const server = fakeServer({"jobs.get": () => answer, "jobs.retry": () => ({outcome: "NewerWaits"})})

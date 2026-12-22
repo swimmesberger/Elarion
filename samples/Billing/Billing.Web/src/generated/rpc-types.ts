@@ -321,6 +321,13 @@ export interface RpcMethods {
         code: string
         data?: unknown
       } | null | undefined
+      postponement?: {
+        waits: boolean
+        count: number
+        total: string
+        limit?: string | null | undefined
+        reason?: string | null | undefined
+      } | null | undefined
       progress?: {
         percent?: number | null | undefined
         text?: string | null | undefined
@@ -372,6 +379,13 @@ export interface RpcMethods {
         code: string
         data?: unknown
       } | null | undefined
+      postponement?: {
+        waits: boolean
+        count: number
+        total: string
+        limit?: string | null | undefined
+        reason?: string | null | undefined
+      } | null | undefined
       progress?: {
         percent?: number | null | undefined
         text?: string | null | undefined
@@ -403,6 +417,8 @@ export interface RpcMethods {
       priority: number
       pausedAt?: string | null | undefined
       pauseNote?: string | null | undefined
+      heldUntil?: string | null | undefined
+      holdReason?: string | null | undefined
     })[]
   }
     errors: {
@@ -425,6 +441,8 @@ export interface RpcMethods {
     priority: number
     pausedAt?: string | null | undefined
     pauseNote?: string | null | undefined
+    heldUntil?: string | null | undefined
+    holdReason?: string | null | undefined
   }
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }
@@ -447,6 +465,8 @@ export interface RpcMethods {
     priority: number
     pausedAt?: string | null | undefined
     pauseNote?: string | null | undefined
+    heldUntil?: string | null | undefined
+    holdReason?: string | null | undefined
   }
     errors: {
       "forbidden": { kind: "forbidden"; data: undefined }

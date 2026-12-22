@@ -415,6 +415,47 @@ public sealed class JobsModuleTenantStoreTests(SqliteMigrationsFixture fixture) 
     }
 
     [Fact]
+    public async Task Spec0092_FR020_UnderAStorePerTenant_AHoldHoldsTheQueueOfItsOwnStoreOnly_AndTheTenantEndsIt() {
+        var script = new JobScript { Default = static _ => Task.FromResult(Result.Success()) };
+        script.On("busy", static call => Task.FromResult(call.Attempt == 1
+            ? Result.Failure(JobError.RetryAfter(TimeSpan.FromHours(1), "busy", holdQueue: true))
+            : Result.Success()));
+        await using var host = TenantHost.Create(services => {
+            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddLogging();
+            JobStoreRegistration.Add(services, StoreHost.Sql, script);
+            JobOperationsTests.ComposeModule(services, new RecordingAuditTrail());
+        });
+        await host.MigrateAsync(Ct);
+        await host.Stores.ProvisionAsync("acme", cancellationToken: Ct);
+        await host.Stores.ProvisionAsync("globex", cancellationToken: Ct);
+        var worker = host.Services.GetRequiredService<JobWorker>();
+        await worker.StartAsync(Ct);
+        try {
+            await using (var scope = host.Enter("acme"))
+                await scope.ServiceProvider.GetRequiredService<IJobs>().EnqueueAsync(new NoTransactionJob("busy"), Ct);
+            QueueInfo? held = null;
+            await Wait.UntilAsync(async () => (held = (await CallAsync<ListQueues, QueueList>(host, "acme", new ListQueues()))
+                .Value.Queues.SingleOrDefault(static queue => queue.HeldUntil != null)) is not null);
+
+            var acme = await EnqueueAsync(host, "acme");
+            var globex = await EnqueueAsync(host, "globex");
+            await Wait.UntilAsync(async () => await StateAsync(host, "globex", globex) == JobState.Succeeded);
+            var polls = worker.Polls;
+            await Wait.UntilAsync(() => worker.Polls >= polls + 5);
+
+            held!.Name.Should().Be("default");
+            (await StateAsync(host, "acme", acme)).Should().Be(JobState.Waiting);
+            var resumed = await CallAsync<ResumeQueue, QueueInfo>(host, "acme", new ResumeQueue { Name = "default" });
+            resumed.Value.HeldUntil.Should().BeNull("a tenant's operator ends the hold of its own store");
+            await Wait.UntilAsync(async () => await StateAsync(host, "acme", acme) == JobState.Succeeded);
+        }
+        finally {
+            await worker.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public async Task Spec0082_FR037_UnderAStorePerTenant_ATenantPausesTheScheduleOfItsOwnStore_AndNoOtherTenantsSchedule() {
         await using var host = TenantHost.Create(services => {
             services.AddElarionSqliteTenantStores(_catalog, _directory);

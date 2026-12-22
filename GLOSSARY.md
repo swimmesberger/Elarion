@@ -633,6 +633,18 @@ A waiting job whose due time has passed. The worker's warning names an overdue j
 a paused queue.
 _Avoid_: late job, stuck job
 
+**Postponed job**:
+A waiting job whose handler answered `JobError.RetryAfter(delay)`: nothing failed, so it waits for the delay and uses up
+none of its attempts. The delays add up to its postponed time, and a postponement past the bound `[Job(MaxPostponed)]`
+(a day by default) ends the job as failed (ADR-0252).
+_Avoid_: snoozed job, busy wait (which spins), rescheduled job, deferred job
+
+**Queue hold**:
+A time until which no node starts a job of one queue in one store, set by a job that postpones itself with
+`holdQueue: true`, so that the queue's other jobs do not call a busy service meanwhile. It ends by itself, or when an
+operator resumes the queue; a pause, by contrast, holds until it is resumed (ADR-0252).
+_Avoid_: rate limit, backoff, throttle, pause (which is an operator's and has no end of its own)
+
 **Job key**:
 A scope and a value of the command, declared with `[JobKey]`: no two running jobs share one, on any node. It promises no
 order (ADR-0221).

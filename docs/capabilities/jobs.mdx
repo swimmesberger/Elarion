@@ -86,6 +86,7 @@ The name is a stored contract, because the store keeps it with every job. To ren
 | `Retry` | none | The name of a [`[ResiliencePolicy]`](/docs/capabilities/resilience) whose attempts, delays and timeout the retries follow. See [Failures and retries](#failures-and-retries). |
 | `WhenWaiting` | `Add` | What an enqueue does when a job of the same name and key already waits. See [One waiting job](#one-waiting-job). |
 | `OnInterrupted` | `Retry` | What happens to a run that a dead process or a shutdown cut off. See [Crashes and shutdown](#crashes-and-shutdown). |
+| `MaxPostponed` | `"1d"` | How long the job may wait in all for services that answer "busy". See [When another system is busy](#when-another-system-is-busy). |
 
 A job runs as an application call without a user. A requirement declared on the handler (`[RequirePermission]` and
 the others) would refuse every run, and `[Idempotent]` has no caller whose key it could read; both are a build error
@@ -328,7 +329,7 @@ rule holds for the tenant and the job's name.
 | `WhenWaiting` | What the enqueue does | For |
 | --- | --- | --- |
 | `Add` (default) | Adds a job. | Work of which each request counts: a mail per invoice. |
-| `Keep` | The waiting job keeps its command and gets the earlier of the two due times. | Work whose result does not depend on the request: a rebuild that is already due. |
+| `Keep` | The waiting job keeps its command and gets the earlier of the two due times; a [postponed](#when-another-system-is-busy) one keeps its own. | Work whose result does not depend on the request: a rebuild that is already due. |
 | `Replace` | The waiting job takes the newer command and due time, and a fresh number of attempts. | Work where only the last request counts: the latest configuration of a device. |
 | `Merge` | The waiting job takes the merged command, the newer due time and a fresh number of attempts. | Work that collects: the changed ids of one sync. |
 
@@ -411,7 +412,8 @@ the other nodes run the jobs. This is how a few nodes take a heavy kind of work,
 requests.
 
 An operator can [pause a queue](/docs/capabilities/operating-jobs#pausing-a-queue): no node starts a job of it until it
-is resumed, while enqueues are still accepted.
+is resumed, while enqueues are still accepted. A job whose service is busy can
+[hold its queue](#when-another-system-is-busy) for the time the service named.
 
 A node that should only enqueue sets `Elarion:Jobs:RunWorker` to `false`. It still enqueues, follows, cancels and
 retries jobs.
@@ -540,7 +542,7 @@ read it, so do not put anything secret into a queue's name or a tenant's id.
 | --- | --- |
 | The handler threw, answered an internal error, or answered a `concurrency.*` conflict | The job waits for its next attempt. After the last attempt it ends as `Failed`. |
 | The handler answered any other failed result (validation, not found, a declared error) | The job ends as `Failed` at once: trying again cannot change the answer. |
-| The handler answered `JobError.RetryAfter(delay)` | The attempt counts as failed, and the job waits for exactly that delay. |
+| The handler answered `JobError.RetryAfter(delay)` | The job is postponed: it waits for that delay, and the attempt does not count as failed. See [When another system is busy](#when-another-system-is-busy). |
 
 Without a policy a job gets ten attempts, with delays that start at ten seconds, double up to one hour and are
 randomized. `Retry` applies the attempts, delays and timeout of a named resilience policy instead:
@@ -554,18 +556,81 @@ public static partial class InvoiceEmailPolicy;
 public sealed class SendInvoiceEmail(/* … */) : IHandler<SendInvoiceEmail.Command> { /* … */ }
 ```
 
-Use `JobError.RetryAfter` when the handler knows better than the policy, for example when another system said for how
-long it is busy:
-
-```csharp
-if (response.StatusCode == HttpStatusCode.TooManyRequests)
-    return JobError.RetryAfter(response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(5), "The mail service is busy.");
-```
-
 A job that waits for its retry occupies no worker, no place in its queue's limit and not its key.
 
 When a job would wait again while a newer one waits under `Keep`, `Replace` or `Merge`, the older job ends as
 `Superseded`; under `Merge` its command is first merged into the newer one.
+
+## When another system is busy
+
+A service that answers "busy, come back in ten minutes" has not failed, and neither has the job. The handler passes the
+answer on with `JobError.RetryAfter`, and the job is **postponed**: it waits for that time and uses up none of its
+attempts.
+
+A thousand documents wait for a text recognition service that serves two callers at once and refuses everybody for
+hours when it is overloaded:
+
+```csharp
+[Job("documents.recognize", Queue = "ocr", MaxPostponed = "3d"), NoTransaction]
+public sealed class RecognizeDocument(IOcrClient ocr, /* … */) : IHandler<RecognizeDocument.Command> {
+    public sealed record Command(Guid DocumentId);
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        using var response = await ocr.RecognizeAsync(command.DocumentId, ct);
+        if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
+            return JobError.RetryAfter(
+                response.Headers.RetryAfter?.Delta ?? TimeSpan.FromMinutes(10),
+                "The text recognition service is busy.",
+                holdQueue: true);
+
+        // … store the text
+        return Result.Success();
+    }
+}
+```
+
+```json
+{ "Elarion": { "Jobs": { "Queues": { "ocr": { "PerNode": 1, "AcrossNodes": 2 } } } } }
+```
+
+- **A queue of its own** for the jobs that call the service, with a limit across nodes no higher than what the service
+  allows one caller. The other queues go on.
+- **`holdQueue: true`** stops every node from starting another job of the queue until the delay has passed, because the
+  service would refuse the next job too. Without it, only this job waits, and each of the other 999 asks the service
+  itself.
+- **`MaxPostponed`** is how long a job may wait in all, one day by default: a number with `ms`, `s`, `m`, `h` or `d`, or
+  a `TimeSpan` text. A job that would wait longer ends as `Failed` at once with the code `job.postponed_too_long`, and
+  its message names the limit and the handler's reason. A value the build cannot read is an error
+  ([`ELJOB015`](/docs/reference/diagnostics#eljob--durable-jobs)).
+
+**What a postponement leaves alone.** The job keeps the failures it had, so a real error afterwards is counted as it
+always is. `JobInfo.LastError` stays the last failure, or empty; `JobInfo.Postponement` says how often and how long the
+job was postponed, its limit, and the reason. `Attempts` counts every start, a postponed one too. A crash keeps the
+postponed time. `RetryAsync`, and a new command under `Replace` or `Merge`, start it afresh.
+
+**How long a delay is.** A delay below one second waits one second, so a service that answers "0 seconds" is not called
+in a loop. The delays are added up, not the time the job then waits for a free place.
+
+**What a hold does.**
+
+- It lasts for the delay, at most for the job's `MaxPostponed`. When two jobs hold the queue, the later end counts.
+- A running job of the queue goes on, and an enqueue is accepted. The other jobs keep their due times and are not
+  postponed themselves.
+- It ends by itself, within a polling interval. An operator ends it earlier with
+  [`jobs.queues.resume`](/docs/capabilities/operating-jobs#a-queue-held-by-a-busy-service).
+- It also applies when the same answer ends the job because its `MaxPostponed` is used up: the service is still busy.
+
+<Callout type="warn">
+  A hold is the store's. Where the tenants share one store, a job of one tenant holds the queue for the jobs of every
+  tenant. Leave `holdQueue` out when the service refused one tenant's account and not the application. Under a
+  [store per tenant](/docs/capabilities/tenant-stores) a hold reaches that tenant's store only.
+</Callout>
+
+A [workflow](/docs/capabilities/workflows) step that runs as a job is postponed like any job. A workflow method that
+answers `RetryAfter` itself ends its run as failed, as with every other error.
+
+The guide [Work that runs later](/docs/concepts/background-work#a-service-that-says-it-is-busy) says when to postpone,
+when to hold the queue and when to pause it.
 
 ## Crashes and shutdown
 
@@ -680,7 +745,8 @@ JobRetryOutcome retried = await jobs.RetryAsync(id, ct);
 ```
 
 - **`GetAsync`** answers the job as the store holds it, on every node: its state, attempts, due time, start, end,
-  last error and [latest progress](#long-jobs-progress-and-saved-state). A job is `Waiting`, `Running`, `Succeeded`, `Failed`, `Interrupted`, `Cancelled` or `Superseded`.
+  last error, [postponement](#when-another-system-is-busy) and
+  [latest progress](#long-jobs-progress-and-saved-state). A job is `Waiting`, `Running`, `Succeeded`, `Failed`, `Interrupted`, `Cancelled` or `Superseded`.
 - **`CancelAsync`** answers `Cancelled` for a waiting job, which then never runs, and `StopRequested` for a running
   one: its cancellation token is cancelled on the node that runs it, and the job ends as cancelled when its handler
   stops for it. A job that had ended answers `AlreadyEnded`.
@@ -712,8 +778,9 @@ enqueued the job.
 | `elarion.jobs.started` | Counter | Attempts that started. |
 | `elarion.jobs.ended` | Counter | Jobs that ended, with the outcome `succeeded`, `failed`, `cancelled`, `superseded` or `interrupted`. |
 | `elarion.jobs.retried` | Counter | Attempts that failed and whose job waits for a retry. |
+| `elarion.jobs.postponed` | Counter | Attempts whose handler [postponed](#when-another-system-is-busy) the job. They are not counted as retried. |
 | `elarion.jobs.start_delay` | Histogram, seconds | The delay between a job's due time and the start of its attempt. |
-| `elarion.jobs.attempt.duration` | Histogram, seconds | The duration of an attempt. |
+| `elarion.jobs.attempt.duration` | Histogram, seconds | The duration of an attempt, with its outcome; `postponed` is one, and its span has no error status. |
 | `elarion.jobs.waiting` | Gauge | The jobs that wait, as the database counts them. |
 
 The tags are the job's name (`elarion.job.name`), its queue (`elarion.job.queue`) and an outcome
@@ -746,8 +813,9 @@ public async Task PlacingAnOrder_SendsTheConfirmation() {
 - `EnqueuedAsync<TCommand>()` lists the committed jobs of a command, oldest first, whatever their state.
 - `RunDueAsync()` runs the due jobs until none is due, in the order the claim takes them (the queue of the highest
   priority first, then the due time), through the worker's own claim, pipeline and end, and returns
-  every attempt. A handler's failure does not throw: it is an attempt with an `Error`. Due is by the host's
-  `TimeProvider`, so a test that moves that clock makes a delayed job or a retry due.
+  every attempt. A handler's failure does not throw: it is an attempt with an `Error`, and `Postponed` tells a
+  postponed one from a failure. Due is by the host's `TimeProvider`, so a test that moves that clock makes a delayed
+  job, a retry or a postponed job due and ends the hold of a queue.
 - A job enqueued in a test scope is in the scope's transaction, which no worker sees. List it with `scope.Jobs`; to
   run it, let the test commit.
 

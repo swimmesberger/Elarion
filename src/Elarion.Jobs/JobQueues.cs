@@ -22,6 +22,11 @@ namespace Elarion.Jobs;
 /// what it had already found. On SQLite the claim holds the write lock, which the pause's write waits for alike.
 /// </para>
 /// <para>
+/// A hold (spec 0092) is what a job puts on its own queue with <see cref="JobError.RetryAfter"/>: a row of
+/// <see cref="JobTables.QueueHolds"/>, written with the end of the job's attempt under the same lock and read by the claim
+/// in the same statement. It ends by its time, or by a resume, which ends a pause and a hold alike.
+/// </para>
+/// <para>
 /// A pause is per store, as a schedule's pause is: under a store per tenant a tenant's store and the tenant catalog each
 /// have their own; in a store that several tenants share, a queue holds the jobs of every tenant, so only a caller in no
 /// tenant or in the system scope pauses or resumes it (<see cref="CrossesTenants"/>).
@@ -48,7 +53,7 @@ internal sealed class JobQueues(
 
     /// <summary>
     /// Every queue a job of the build kept in the caller's store declares, a waiting or running job of the store is in, or a
-    /// pause of the store names, by name; with <paramref name="only"/> that queue alone, known or not.
+    /// pause or a hold of the store names, by name; with <paramref name="only"/> that queue alone, known or not.
     /// </summary>
     public async Task<IReadOnlyList<QueueInfo>> ListAsync(string? only, CancellationToken ct) {
         await using var store = JobStores.OpenForCaller(services, session, database);
@@ -69,7 +74,9 @@ internal sealed class JobQueues(
                 AcrossNodes = limit?.AcrossNodes,
                 Priority = limit?.Priority ?? 0,
                 PausedAt = queue.Pause?.PausedOnUtc,
-                PauseNote = queue.Pause?.PauseNote
+                PauseNote = queue.Pause?.PauseNote,
+                HeldUntil = queue.Hold?.HeldUntil,
+                HoldReason = queue.Hold?.Reason
             });
         }
 
@@ -77,9 +84,9 @@ internal sealed class JobQueues(
     }
 
     /// <summary>
-    /// The queues of <paramref name="store"/> by name, each with its counts and its pause: every queue a job of the build
-    /// kept in that kind of store declares (spec 0084, FR-008), a counted job is in, or a pause names; with <paramref name="only"/> that queue
-    /// alone. The list of the queue operations and <c>jobs status</c> read them alike (spec 0082, FR-013, FR-017).
+    /// The queues of <paramref name="store"/> by name, each with its counts, its pause and its hold: every queue a job of
+    /// the build kept in that kind of store declares (spec 0084, FR-008), a counted job is in, or a pause or a hold names;
+    /// with <paramref name="only"/> that queue alone. The list of the queue operations and <c>jobs status</c> read them alike (spec 0082, FR-013, FR-017).
     /// </summary>
     /// <param name="store">The store.</param>
     /// <param name="catalog">The jobs of the build.</param>
@@ -93,7 +100,7 @@ internal sealed class JobQueues(
     /// </param>
     /// <param name="now">The time a waiting job is overdue by.</param>
     /// <param name="ct">Cancels the reads.</param>
-    /// <remarks>Two statements: the counts by queue, grouped in the database, and the pauses.</remarks>
+    /// <remarks>Three statements: the counts by queue, grouped in the database, the pauses and the holds.</remarks>
     internal static async Task<IReadOnlyList<QueueState>> ReadAsync(JobStoreCall store, JobCatalog catalog,
         IServiceProvider services, string? tenant, string? only, bool ended, DateTimeOffset now, CancellationToken ct) {
         var one = only is null ? SqlStatement.Empty : new SqlStatement($" AND queue = {only}");
@@ -115,6 +122,11 @@ internal sealed class JobQueues(
                 $"SELECT queue, paused_on_utc, pause_note FROM {store.Tables.QueuePauses} WHERE 1 = 1{one}", ct)
             .ConfigureAwait(false);
 
+        // Spec 0092: only the holds that have not ended; the row of one that has waits for the purge.
+        var holds = await store.Session.QueryAsync<QueueHold>(
+                $"SELECT queue, held_until, reason FROM {store.Tables.QueueHolds} WHERE held_until > {now}{one}", ct)
+            .ConfigureAwait(false);
+
         var names = new SortedSet<string>(StringComparer.Ordinal);
         if (only is not null) {
             names.Add(only);
@@ -127,15 +139,18 @@ internal sealed class JobQueues(
                     names.UnionWith(DeclaredQueues.Of(job));
             foreach (var count in counts) names.Add(count.Queue);
             foreach (var pause in pauses) names.Add(pause.Queue);
+            foreach (var hold in holds) names.Add(hold.Queue);
         }
 
         var byQueue = counts.ToDictionary(static count => count.Queue, StringComparer.Ordinal);
         var pausedBy = pauses.ToDictionary(static pause => pause.Queue, StringComparer.Ordinal);
+        var heldBy = holds.ToDictionary(static hold => hold.Queue, StringComparer.Ordinal);
         var queues = new List<QueueState>(names.Count);
         foreach (var name in names) {
             var count = byQueue.GetValueOrDefault(name)
                         ?? new QueueCount { Queue = name, Waiting = 0, Running = 0, Failed = 0, Interrupted = 0 };
-            queues.Add(new QueueState(name, count, pausedBy.GetValueOrDefault(name)));
+            queues.Add(new QueueState(name, count, pausedBy.GetValueOrDefault(name),
+                heldBy.GetValueOrDefault(name)));
         }
 
         return queues;
@@ -161,9 +176,7 @@ internal sealed class JobQueues(
 
         async Task WriteAsync(ISqlStatementSession on) {
             // Between two claims: a claim that runs now has read the pauses already, and the next one reads this one.
-            if (provider == StoreProvider.PostgreSql)
-                await on.ExecuteAsync($"SELECT pg_advisory_xact_lock(hashtextextended({store.Tables.ClaimLock}, 0))", ct)
-                    .ConfigureAwait(false);
+            await JobStatements.TakeClaimLockAsync(on, provider, store.Tables, ct).ConfigureAwait(false);
 
             await on.ExecuteAsync(
                     $"""
@@ -177,24 +190,40 @@ internal sealed class JobQueues(
     }
 
     /// <summary>
-    /// Resumes <paramref name="queue"/> in the caller's store, and wakes the workers of this node and, where hints are on,
-    /// of the other nodes for it, so its due jobs start without waiting for a poll. A queue that is not paused stays as it
-    /// is and wakes nobody.
+    /// Resumes <paramref name="queue"/> in the caller's store, ending its pause and its hold (spec 0092), and wakes the
+    /// workers of this node and, where hints are on, of the other nodes for it, so its due jobs start without waiting for a
+    /// poll. A queue that is neither paused nor held stays as it is and wakes nobody.
     /// </summary>
     public async Task ResumeAsync(string queue, CancellationToken ct) {
         await using var store = JobStores.OpenForCaller(services, session, database);
-        var deleted = await store.Session.ExecuteAsync(
-                $"DELETE FROM {store.Tables.QueuePauses} WHERE queue = {queue}", ct)
-            .ConfigureAwait(false);
-        // Outside a transaction the delete committed when it returned; the module's operations open none.
+        int deleted;
+        if (store.Session.CurrentTransaction is not null) {
+            deleted = await DeleteAsync(store.Session).ConfigureAwait(false);
+        }
+        else {
+            // Together, so no reader finds the queue half resumed.
+            await using var transaction = await store.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+            deleted = await DeleteAsync(transaction).ConfigureAwait(false);
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+        }
+
+        // Outside a caller's transaction the deletes committed; the module's operations open none.
         if (deleted > 0) hints.Resumed(store.Key, queue);
+
+        async Task<int> DeleteAsync(ISqlStatementSession on) {
+            return await on.ExecuteAsync($"DELETE FROM {store.Tables.QueuePauses} WHERE queue = {queue}", ct)
+                       .ConfigureAwait(false)
+                   + await on.ExecuteAsync($"DELETE FROM {store.Tables.QueueHolds} WHERE queue = {queue}", ct)
+                       .ConfigureAwait(false);
+        }
     }
 }
 
 /// <summary>
-/// One queue as <see cref="JobQueues.ReadAsync"/> reads it: its counts, and its pause when it is paused.
+/// One queue as <see cref="JobQueues.ReadAsync"/> reads it: its counts, its pause when it is paused, and its hold while it
+/// is held.
 /// </summary>
-internal sealed record QueueState(string Name, QueueCount Count, QueuePause? Pause);
+internal sealed record QueueState(string Name, QueueCount Count, QueuePause? Pause, QueueHold? Hold);
 
 /// <summary>
 /// The waiting, running, failed and interrupted jobs of one queue, and the due time of its oldest overdue one; the failed
@@ -224,6 +253,17 @@ internal sealed partial record QueuePause {
     public required DateTimeOffset PausedOnUtc { get; init; }
 
     public string? PauseNote { get; init; }
+}
+
+/// <summary>A row of <c>elarion_job_queue_holds</c> (spec 0092): a queue a job holds, until when, and what the job said.</summary>
+[SqlRecord("elarion_job_queue_holds")]
+internal sealed partial record QueueHold {
+    [SqlKey]
+    public required string Queue { get; init; }
+
+    public required DateTimeOffset HeldUntil { get; init; }
+
+    public string? Reason { get; init; }
 }
 
 /// <summary>

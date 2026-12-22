@@ -613,13 +613,14 @@ internal sealed class JobWorker : BackgroundService {
         }
     }
 
-    private static async Task<JobAttemptReport> ReportAsync(JobRunState run, CancellationToken ct) {
+    private async Task<JobAttemptReport> ReportAsync(JobRunState run, CancellationToken ct) {
         await using var scope = run.Store.Scopes.CreateAsyncScope();
         var row = await run.Store.Tables
             .FindAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), run.Job.Id, ct)
             .ConfigureAwait(false);
         return new JobAttemptReport {
-            Job = (row ?? run.Job).ToInfo(), Command = run.Command, Attempt = run.Job.Attempt, Error = run.Error
+            Job = (row ?? run.Job).ToInfo(_catalog), Command = run.Command, Attempt = run.Job.Attempt, Error = run.Error,
+            Postponed = run.Postponed
         };
     }
 
@@ -991,8 +992,14 @@ internal sealed class JobWorker : BackgroundService {
 
         JobTelemetry.EndAttempt(activity, outcome, outcome == JobTelemetry.TakenOver
             ? "Another worker took the job over while the attempt ran; the attempt changed nothing."
-            : run.Error?.Message);
+            : IsPostponement(outcome, run.Error) ? null : run.Error?.Message);
         JobTelemetry.RecordAttempt(run.Descriptor.Name, run.Job.Queue, outcome, Stopwatch.GetElapsedTime(started));
+    }
+
+    // Spec 0092, FR-029: an attempt that asked to run later did not fail, also when a newer job then took the job's place.
+    private static bool IsPostponement(string outcome, AppError? error) {
+        return outcome is JobTelemetry.Postponed or JobTelemetry.Superseded && error is not null
+                                                                            && JobError.TryGetRetryAfter(error, out _);
     }
 
     // Runs the attempt and writes its end: the attempt's outcome, or null when no end committed.
@@ -1109,8 +1116,11 @@ internal sealed class JobWorker : BackgroundService {
             ? RunEnd.Cancelled
             : reason switch {
                 StopReason.CancelRequested => RunEnd.Cancelled,
-                StopReason.ShutDown => RunEnd.ShutDown,
                 StopReason.LeaseLost => RunEnd.Lost,
+                // Spec 0092: the handler answered, so its answer counts also when a shutdown or a timeout came meanwhile. A
+                // workflow run that answers an error ends by its own rule (spec 0083, FR-024).
+                _ when !failsForGood && error is not null && JobError.TryGetRetryAfter(error, out _) => RunEnd.Postponed,
+                StopReason.ShutDown => RunEnd.ShutDown,
                 _ => RunEnd.Failed
             };
         var failure = error
@@ -1121,6 +1131,13 @@ internal sealed class JobWorker : BackgroundService {
         if (end == RunEnd.Failed && thrown is not null)
             _logger.LogWarning(thrown, "The job {JobId} ({JobName}) failed in attempt {Attempt}.", job.Id, job.Name,
                 job.Attempt);
+
+        if (end == RunEnd.Postponed) {
+            var postponed = JobOutcomes.Postpone(job, failure, descriptor.MaxPostponed, _time.GetUtcNow());
+            // Past its limit the job failed, and says so instead of what the handler answered.
+            if (postponed.Error is { } tooLong) run.Error = tooLong;
+            return await WriteEndAsync(run, postponed, failedAttempt: false).ConfigureAwait(false);
+        }
 
         var next = JobOutcomes.Next(end, failure, job.Failures, job.Losses, policy, descriptor.OnInterrupted,
             _time.GetUtcNow(), Random.Shared.NextDouble);
@@ -1153,6 +1170,16 @@ internal sealed class JobWorker : BackgroundService {
                 var written = await JobRules.EndAsync(tx, run.Store.Provider, run.Store.Tables, run.Job, run.WorkerId, end,
                         run.Descriptor, _json.Options, now, CancellationToken.None, run.Progress)
                     .ConfigureAwait(false);
+                if (written is not null && next.QueueHold is { } hold) {
+                    // Spec 0092, FR-013: between two claims, as a pause, so no claim that began before starts a job of the
+                    // queue after this commits. Only once the end is written: that write may wait for an application's
+                    // open transaction, and with the lock every node's claims would wait with it (spec 0068, FR-033).
+                    await JobStatements.TakeClaimLockAsync(tx, run.Store.Provider, run.Store.Tables, CancellationToken.None)
+                        .ConfigureAwait(false);
+                    await JobStatements.HoldQueueAsync(tx, run.Store.Tables, run.Job.Queue, hold, CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+
                 if (_crashed) return null;
 
                 await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
@@ -1162,11 +1189,13 @@ internal sealed class JobWorker : BackgroundService {
                     return JobTelemetry.TakenOver;
                 }
 
+                run.Postponed = next.Postponed is not null && written == JobStates.Waiting;
                 JobTelemetry.RecordWritten(run.Descriptor.Name, run.Job.Queue, written, failedAttempt, _endCount);
+                if (run.Postponed) JobTelemetry.RecordPostponed(run.Descriptor.Name, run.Job.Queue);
                 // Spec 0082, FR-028: ended, or waiting again after a failed attempt, once it committed.
                 run.Store.Changes?.Changed(JobChange.Ended(run.Job, written, run.Store.Key, now, run.Descriptor.Name,
-                    run.LatestProgress));
-                return JobTelemetry.AttemptOutcome(written, failedAttempt);
+                    run.LatestProgress, run.Postponed));
+                return run.Postponed ? JobTelemetry.Postponed : JobTelemetry.AttemptOutcome(written, failedAttempt);
             }
             catch (Exception ex) when (ex is not DbException) {
                 _logger.LogError(ex, "The end of the job {JobId} ({JobName}) could not be written; the next claim moves "
@@ -1258,6 +1287,9 @@ internal sealed class JobRunState(JobRow job, JobStoreWorker store, JobDescripto
 
     /// <summary>The error the attempt ended with; <see langword="null"/> when its handler succeeded.</summary>
     public AppError? Error { get; set; }
+
+    /// <summary>Whether the attempt postponed its job and that end committed (spec 0092).</summary>
+    public bool Postponed { get; set; }
 
     /// <summary>The progress report the throttle held back when the handler returned, which the end writes (spec 0082).</summary>
     public JobProgressValue? Progress { get; set; }

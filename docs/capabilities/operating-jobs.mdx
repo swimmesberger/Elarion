@@ -27,9 +27,9 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
 | `jobs.cancel` | Cancels a waiting job, or asks a running one to stop. | |
 | `jobs.retryMany` | Retries every job that matches a filter. | |
 | `jobs.cancelMany` | Cancels every job that matches a filter. | |
-| `jobs.queues.list` | Lists the queues with their waiting and running jobs, their limits and their pause. | yes |
+| `jobs.queues.list` | Lists the queues with their waiting and running jobs, their limits, their pause and their hold. | yes |
 | `jobs.queues.pause` | Stops every node from starting a job of a queue, with a note. | |
-| `jobs.queues.resume` | Lets the jobs of a paused queue start again. | |
+| `jobs.queues.resume` | Lets the jobs of a paused or held queue start again. | |
 | `jobs.schedules.list` | Lists the schedules with their next time, last job and pause. | yes |
 | `jobs.schedules.pause` | Stops new runs of a schedule on every node, with a note. | |
 | `jobs.schedules.resume` | Lets a paused schedule run again. | |
@@ -70,9 +70,13 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
 | `endedFrom`, `endedBefore` | The jobs that ended from a time on and before a time. |
 
 - **The answer** holds each job as [`JobInfo`](/docs/capabilities/jobs#following-cancelling-and-retrying) describes
-  it: id, name, key, queue, state, attempts, times, last error and latest
+  it: id, name, key, queue, state, attempts, times, last error, postponement and latest
   [progress](/docs/capabilities/jobs#long-jobs-progress-and-saved-state). States, outcomes and error kinds are written by
   their names, such as `"state": "Failed"`.
+- **A job that waits for a busy service** is `Waiting` and has `"postponement": { "waits": true, … }`: how often it was
+  [postponed](/docs/capabilities/jobs#when-another-system-is-busy) (`count`), for how long in all (`total`, such as
+  `"02:30:00"`), its limit (`limit`, empty when the answering node does not know the job) and the service's reason. It
+  has not failed, so `lastError` does not name it. `waits` is false once the job runs again; the counts stay.
 - **Paging** is by cursor, as in every [keyset page](/docs/capabilities/pagination): `size` is 20 by default and at
   most 100, and `after` takes the `endCursor` of the page before. The first page of a large table is as fast as that
   of a small one.
@@ -128,8 +132,22 @@ the operator pauses the queue those jobs wait in and resumes it afterwards:
 - **A name no job names is accepted,** so a queue can be paused before the deployment whose jobs name it.
 - **A paused queue is not a fault:** the worker's warning about overdue jobs leaves its jobs out.
 
+### A queue held by a busy service
+
+A job whose service answered "busy, come back in ten minutes" can
+[hold its queue](/docs/capabilities/jobs#when-another-system-is-busy) for that time. No node starts a job of the queue
+meanwhile, as in a pause, but nobody has to act: the hold ends by itself.
+
+- **`heldUntil` and `holdReason`** in `jobs.queues.list` say until when and why.
+- **`jobs.queues.resume` ends a hold early,** when the operator knows that the service is back. It ends a pause of the
+  queue in the same call. The job that held the queue still waits for its own time.
+- **Pause and hold are separate.** A held queue can be paused as well, and the end of the hold does not end the pause.
+- **A held queue is not a fault** either: the worker's warning about overdue jobs leaves its jobs out.
+
+### The list of queues
+
 `jobs.queues.list` answers every queue that a job of the application names, that a stored job waits or runs in, or
-that is paused:
+that is paused or held:
 
 | Field | Meaning |
 | --- | --- |
@@ -139,6 +157,7 @@ that is paused:
 | `perNode`, `acrossNodes` | The [limits](/docs/capabilities/jobs#queues-and-limits) as the answering node is configured; empty for none. |
 | `priority` | The queue's [priority](/docs/capabilities/jobs#a-priority-among-queues) as the answering node is configured; `0` for none. |
 | `pausedAt`, `pauseNote` | Since when the queue is paused and why; empty when it is not paused. |
+| `heldUntil`, `holdReason` | Until when a busy service holds the queue and why; empty when it is not held. |
 
 A queue's limits stay configuration. No operation changes them.
 
@@ -175,9 +194,10 @@ dotnet run -- jobs status
 ```
 
 ```text
-queue    waiting  running  failed  interrupted  oldest overdue        paused
-default        8        1       4            0  2026-12-19 09:30:00Z  -
-reports        2        0       0            0  -                     since 2026-12-19 09:36:20Z (provider maintenance)
+queue    waiting  running  failed  interrupted  oldest overdue        paused                                             held
+default        8        1       4            0  2026-12-19 09:30:00Z  -                                                  -
+ocr          212        0       0            0  2026-12-19 09:31:00Z  -                                                  until 2026-12-19 09:50:00Z (The service is busy.)
+reports        2        0       0            0  -                     since 2026-12-19 09:36:20Z (provider maintenance)  -
 
 schedule          next                  paused
 invoices.nightly  2026-12-20 02:00:00Z  -
@@ -214,6 +234,7 @@ a job subscribes to it and reads again, or applies the change, without a reload.
   id, name, queue, state, attempts,      // the job as it is now
   progress: {percent, text, reportedAt}, // the latest stored progress, or null
   endedAt,                               // once it ended
+  postponed,                             // whether it waits for a busy service
   readAgain: false
 }
 ```
@@ -262,9 +283,9 @@ export const labels = createLabels({
 
 | Route | Shows | Needs |
 | --- | --- | --- |
-| `/jobs` | The jobs with the filter of `jobs.list`, newest first, with state, attempts, last error and progress | `jobs.list` |
-| `/jobs/$jobId` | One job with its stored command and saved state; retry and cancel | `jobs.get` |
-| `/jobs/queues` | Each queue with its waiting and running jobs, oldest overdue job, limits, priority and pause | `jobs.queues.list` |
+| `/jobs` | The jobs with the filter of `jobs.list`, newest first, with state, attempts, last error and progress; a postponed job says so, with the reason | `jobs.list` |
+| `/jobs/$jobId` | One job with its stored command, its saved state and its postponed time beside its limit; retry and cancel | `jobs.get` |
+| `/jobs/queues` | Each queue with its waiting and running jobs, oldest overdue job, limits, priority, pause and hold; pause and resume | `jobs.queues.list` |
 | `/jobs/schedules` | Each schedule with its next time and pause; pause, resume and run now | `jobs.schedules.list` |
 
 - **A control is offered only to a user who holds the permission of its operation.** A user with the `Read` set sees

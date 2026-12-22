@@ -8,7 +8,7 @@ import {ManyAtOnce} from "./ManyAtOnce.js"
 import {useJobsClient, type JobFilter, type JobRow} from "./client.js"
 import {emptyFilterForm, jobStates, toJobFilter, type JobFilterForm} from "./filter.js"
 import {useFollowJobList} from "./follow.js"
-import {progressText, shorten, timeText} from "./format.js"
+import {isPostponed, progressText, shorten, timeText} from "./format.js"
 import {Modules} from "./generated/vocabulary.js"
 import {Sections} from "./sections.js"
 import {StateBadge} from "./StateBadge.js"
@@ -32,7 +32,19 @@ export function JobsPage() {
     c.text("name", {label: "jobs.column.name"}),
     c.custom("key", {label: "jobs.column.key", className: "text-muted-foreground", cell: (job) => job.key ?? labels.t("jobs.none")}),
     c.text("queue", {label: "jobs.column.queue"}),
-    c.custom("state", {label: "jobs.column.state", cell: (job) => <StateBadge state={job.state}/>}),
+    c.custom("state", {
+      label: "jobs.column.state",
+      className: "max-w-xs",
+      cell: (job) => {
+        const reason = isPostponed(job) ? job.postponement?.reason : undefined
+        return (
+          <span className="flex flex-col items-start gap-1">
+            <StateBadge job={job}/>
+            {reason !== null && reason !== undefined && <span className="text-xs text-muted-foreground" title={reason}>{shorten(reason)}</span>}
+          </span>
+        )
+      },
+    }),
     c.number("attempts", {label: "jobs.column.attempts", align: "right", className: "tabular-nums"}),
     c.dateTime("enqueuedAt", {label: "jobs.column.enqueuedAt"}),
     c.custom("endedAt", {label: "jobs.column.endedAt", cell: (job) => timeText(labels, job.endedAt)}),

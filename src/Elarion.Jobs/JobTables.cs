@@ -23,6 +23,7 @@ internal sealed class JobTables {
         SqlStatement.Verbatim("elarion_job_schedules"),
         SqlStatement.Verbatim("elarion_job_once"),
         SqlStatement.Verbatim("elarion_job_queue_pauses"),
+        SqlStatement.Verbatim("elarion_job_queue_holds"),
         JobStatements.ClaimLockText,
         isDefault: true);
 
@@ -33,13 +34,15 @@ internal sealed class JobTables {
         SqlStatement.Verbatim("elarion_catalog_job_schedules"),
         SqlStatement.Verbatim("elarion_catalog_job_once"),
         SqlStatement.Verbatim("elarion_catalog_job_queue_pauses"),
+        SqlStatement.Verbatim("elarion_catalog_job_queue_holds"),
         AdvisoryLockKey.FrameworkText("elarion.jobs.claim", "own"),
         isDefault: false);
 
     private JobTables(SqlStatement jobs, SqlStatement workers, SqlStatement schedules, SqlStatement once,
-        SqlStatement queuePauses, string claimLock, bool isDefault) {
+        SqlStatement queuePauses, SqlStatement queueHolds, string claimLock, bool isDefault) {
         Jobs = jobs;
         QueuePauses = queuePauses;
+        QueueHolds = queueHolds;
         ClaimLock = claimLock;
         Workers = workers;
         Schedules = schedules;
@@ -61,6 +64,25 @@ internal sealed class JobTables {
 
     /// <summary>The paused queues (spec 0082): a row per queue no claim takes a job of until it is resumed.</summary>
     public SqlStatement QueuePauses { get; }
+
+    /// <summary>
+    /// The held queues (spec 0092): a row per queue no claim takes a job of until its time passed, because a job answered
+    /// that the service its queue calls is busy.
+    /// </summary>
+    public SqlStatement QueueHolds { get; }
+
+    /// <summary>
+    /// That a claim may start jobs of <paramref name="queue"/> at <paramref name="now"/>, as more of a <c>WHERE</c>: the
+    /// queue is neither paused nor held, by the primary keys of two tables that are empty on almost every host. Every
+    /// statement that looks for due jobs takes it from here.
+    /// </summary>
+    public SqlStatement QueueIsOpen(SqlStatement queue, DateTimeOffset now) {
+        return new SqlStatement(
+            $"""
+              AND NOT EXISTS (SELECT 1 FROM {QueuePauses} p WHERE p.queue = {queue})
+              AND NOT EXISTS (SELECT 1 FROM {QueueHolds} h WHERE h.queue = {queue} AND h.held_until > {now})
+             """);
+    }
 
     /// <summary>
     /// The text of the claim's advisory lock on PostgreSQL: the application's own store has a lock of its own, so its

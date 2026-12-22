@@ -148,10 +148,11 @@ await jobs.EnqueueAsync(new DeployStack.Command { StackId = id }, ct);
 - **FR-029**: Without a policy a job MUST get ten attempts, with delays that start at ten seconds, double up to one
   hour and are randomized; `[Job(Retry = …)]` MUST apply the named resilience policy's attempts, delays and timeout
   instead.
-- **FR-030**: A handler MUST be able to answer `JobError.RetryAfter(delay)`, which uses up an attempt and sets the
-  next due time.
+- **FR-030**: A handler MUST be able to answer `JobError.RetryAfter(delay)`, which sets the next due time.
+  Whether it uses up an attempt, how long a job may wait this way and what it does to the queue is specified in
+  [spec 0092](0092-a-job-postponed-by-a-busy-service.md), which replaces the first version of this requirement.
 - **FR-031**: A job that waits for its retry MUST NOT occupy a worker, its queue's limit or its key.
-- **FR-032**: A job that would wait again, for a retry or after an interruption, while a newer one waits under `Keep`,
+- **FR-032**: A job that would wait again, for a retry, a postponement or after an interruption, while a newer one waits under `Keep`,
   `Replace` or `Merge` MUST end as superseded, and under `Merge` its command MUST first be merged into the newer one.
 - **FR-033**: A job whose process died MUST be taken over by any other process that knows it, or by the same
   application after its restart, within two minutes. A job whose process lives but could not record how the run ended,

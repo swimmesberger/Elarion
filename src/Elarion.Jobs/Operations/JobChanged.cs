@@ -16,8 +16,9 @@ namespace Elarion.Jobs.Operations;
 /// store.
 /// </para>
 /// <para>
-/// <b>What it carries.</b> The job's id, name, queue, state, attempts, progress and end time; never its key, its last error,
-/// its stored command or its saved state, which the application writes and which may hold personal data (FR-029, FR-043).
+/// <b>What it carries.</b> The job's id, name, queue, state, attempts, progress, end time and whether it is postponed;
+/// never its key, its last error, its stored command or its saved state, which the application writes and which may hold
+/// personal data (FR-029, FR-043).
 /// </para>
 /// <para>
 /// <b>Read again.</b> Each node keeps the last change of each job for a quarter of a second and sends one event per job.
@@ -50,6 +51,13 @@ public sealed record JobChanged : IClientEvent {
 
     /// <summary>When it ended, or <see langword="null"/> while it waits or runs.</summary>
     public DateTimeOffset? EndedAt { get; init; }
+
+    /// <summary>
+    /// Whether the job waits because its handler postponed it (<see cref="JobError.RetryAfter"/>, spec 0092), rather than
+    /// for its first attempt or a retry after a failure; <see langword="null"/> on an event that tells to read again. The
+    /// reason is in what <c>jobs.get</c> answers.
+    /// </summary>
+    public bool? Postponed { get; init; }
 
     /// <summary>
     /// Whether more jobs changed than one event each would tell (FR-044): the event names no job, and a subscriber reads

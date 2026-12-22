@@ -167,6 +167,27 @@ public abstract class JobTestSupportScenarios {
     }
 
     [Fact]
+    public async Task Spec0092_FR030_APostponedAttempt_IsReportedAsPostponed_AndIsDueOnceTheClockMoved() {
+        await using var host = await StartAsync(new JobsHost(this));
+        var tag = Tag();
+        _script.On(tag, static call => Task.FromResult(call.Attempt == 1
+            ? Result.Failure(JobError.RetryAfter(TimeSpan.FromMinutes(5), "Busy."))
+            : Result.Success()));
+        await EnqueueAsync(host, new PlainJob(tag));
+
+        var postponed = (await host.Jobs.RunDueAsync(Ct)).Should().ContainSingle().Which;
+        (await host.Jobs.RunDueAsync(Ct)).Should().BeEmpty();
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        var second = (await host.Jobs.RunDueAsync(Ct)).Should().ContainSingle().Which;
+
+        postponed.Postponed.Should().BeTrue();
+        postponed.Succeeded.Should().BeFalse();
+        postponed.Job.State.Should().Be(JobState.Waiting);
+        second.Postponed.Should().BeFalse();
+        second.Succeeded.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task Spec0068_FR049_AJobThatKeepsEnqueueingItself_StopsTheRun_WithAnExceptionThatNamesIt() {
         await using var host = await StartAsync(new JobsHost(this));
         var tag = Tag();

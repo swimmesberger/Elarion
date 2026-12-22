@@ -38,7 +38,8 @@ internal sealed class JobCommands : IElarionCommand {
         """
         Elarion job commands (dotnet run -- jobs <command>):
           jobs status [--json]           per queue the waiting, running, failed and interrupted jobs, the oldest
-                                         overdue job and the pause; the schedules with their next time and pause;
+                                         overdue job, the pause and until when a job holds the queue; the schedules
+                                         with their next time and pause;
                                          every stored job name and schedule this build does not know, with its jobs
                                          by state; exit 1 when a job of such a name waits or runs, or a store cannot
                                          be read; --json writes the same as one JSON document
@@ -247,11 +248,12 @@ internal static class JobStatusText {
 
         if (store.Queues.Count > 0)
             await TableAsync(output,
-                ["queue", "waiting", "running", "failed", "interrupted", "oldest overdue", "paused"],
+                ["queue", "waiting", "running", "failed", "interrupted", "oldest overdue", "paused", "held"],
                 [1, 2, 3, 4],
                 store.Queues.Select(static queue => new[] {
                     queue.Name, Count(queue.Waiting), Count(queue.Running), Count(queue.Failed), Count(queue.Interrupted),
-                    Time(queue.OldestOverdueAt), Pause(queue.PausedAt, queue.PauseNote)
+                    Time(queue.OldestOverdueAt), Pause(queue.PausedAt, queue.PauseNote),
+                    Hold(queue.HeldUntil, queue.HoldReason)
                 })).ConfigureAwait(false);
 
         if (store.Queues.Sum(static queue => queue.Waiting + queue.Running) == 0
@@ -331,6 +333,12 @@ internal static class JobStatusText {
         if (pausedAt is null) return None;
 
         return note is null ? $"since {Time(pausedAt)}" : $"since {Time(pausedAt)} ({note})";
+    }
+
+    private static string Hold(DateTimeOffset? heldUntil, string? reason) {
+        if (heldUntil is null) return None;
+
+        return reason is null ? $"until {Time(heldUntil)}" : $"until {Time(heldUntil)} ({reason})";
     }
 
     // Columns two spaces apart, each as wide as its widest cell; the numbers right-aligned, the rest left-aligned.

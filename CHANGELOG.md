@@ -203,6 +203,17 @@ minor releases may include breaking changes.
   member names** (`"state": "Failed"`), also in an application's own answers that carry them; a number is still read.
   See
   [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs).
+- **A job postponed by a busy service** (`Elarion.Jobs`, `Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
+  `Elarion.Testing.Sql`, ADR-0252, spec 0092). `JobError.RetryAfter(delay, message)` makes the job wait without using up
+  one of its attempts. `[Job(MaxPostponed = "3d")]` limits how long a job may wait this way in all, one day by default;
+  past it the job ends as failed with `job.postponed_too_long` (new diagnostic `ELJOB015` for a value that cannot be
+  used). With `holdQueue: true` no node starts a job of the queue until the delay has passed; the hold ends by itself,
+  and `jobs.queues.resume` ends it earlier. `JobInfo.Postponement`, `heldUntil` and `holdReason` in `jobs.queues.list`,
+  `postponed` in `jobs.changed`, the operator page and `jobs status` show both; `elarion.jobs.postponed` counts such
+  attempts, which `elarion.jobs.retried` leaves out; `TestJobRun.Postponed` tells one from a failure. Migration 8 of
+  `Elarion.Jobs` and 6 of `Elarion.Jobs.Catalog`: run the migrations before the nodes of the new version start. Until
+  the last node of an earlier build is replaced, that node ignores a hold and counts `RetryAfter` as a failure. See
+  [When another system is busy](https://elarion.wimmesberger.dev/docs/capabilities/jobs#when-another-system-is-busy).
 - **Following a job: the client event `jobs.changed`** (`Elarion.Jobs`, `Elarion.Schema`,
   `@swimmesberger/elarion-client-generator`, spec 0082). Every change of a job's state and every stored progress
   sends a per-tenant client event after the change commits, with the job's id, name, queue, state, attempts, progress
