@@ -114,7 +114,7 @@ application, through `IHandlerSender`, as the job worker or an event's delivery 
 may call, as for any handler the application sends; only a `[RequireResource]` is checked, against the scope's user:
 
 ```csharp
-var page = await scope.SendAsApplicationAsync<WriteExportPage.Command, Unit>(new WriteExportPage.Command(exportId, 1));
+var page = await scope.SendAsApplicationAsync(new WriteExportPage.Command(exportId, 1));
 ```
 
 ## Tests whose code commits

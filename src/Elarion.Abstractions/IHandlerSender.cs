@@ -1,3 +1,6 @@
+using System.Runtime.CompilerServices;
+using Elarion.Abstractions.Results;
+
 namespace Elarion.Abstractions;
 
 /// <summary>
@@ -55,5 +58,25 @@ public interface IHandlerSender {
         IRequest<TRequest, TResponse> request, CancellationToken ct = default)
         where TRequest : notnull, IRequest<TRequest, TResponse> {
         return SendAsync<TRequest, TResponse>((TRequest)request, ct);
+    }
+
+    /// <summary>
+    /// The send of a command that answers nothing: a plain <see cref="ICommand"/>, handled by an <see cref="IHandler{T}"/>
+    /// that answers <see cref="Result"/>. <c>await sender.SendAsync(new ArchiveClient.Command(id), ct)</c> needs no type
+    /// arguments and no response type on the command. It is sent as
+    /// <see cref="SendAsync{TRequest, TResponse}(TRequest, CancellationToken)"/> of <see cref="Unit"/> is.
+    /// </summary>
+    /// <remarks>
+    /// A command that declares its response (<c>ICommand&lt;TSelf, TResponse&gt;</c>) takes the overload of that marker,
+    /// which answers its value: this one has the lower priority. A plain <see cref="ICommand"/> whose handler answers a value
+    /// does not say so, and sent this way it finds no handler: the build warns with <c>ELREQ004</c> where it sees that
+    /// handler. Declare the response on the command, or name both type arguments.
+    /// </remarks>
+    /// <typeparam name="TCommand">The command type (inferred).</typeparam>
+    /// <exception cref="InvalidOperationException">No handler of the command that answers nothing is registered.</exception>
+    [OverloadResolutionPriority(-1)]
+    ValueTask<Result> SendAsync<TCommand>(TCommand command, CancellationToken ct = default)
+        where TCommand : notnull, ICommand {
+        return PlainCommand.Answer(SendAsync<TCommand, Unit>(command, ct));
     }
 }

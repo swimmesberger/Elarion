@@ -89,3 +89,25 @@ bound form is strictly more ergonomic and the migration is mechanical).
   overload ambiguous at the call site; the explicit-generic overloads remain available.
 - Adapters now hold one small invoker object per connection instead of calling statics; tests and docs
   updated accordingly.
+
+## Amendment (2026-12-22): a plain command is sent without its response
+
+A command that answers nothing had to name `Unit` at the call or on the command, although a workflow step took it
+plain. `IHandlerSender`, `IOperationSender` and the test scope now have the overload `IWorkflowRun.StepAsync` has:
+`SendAsync<TCommand>(TCommand) where TCommand : ICommand`, which answers a `Result`. It has the overload resolution
+priority -1, because without it C# prefers it for a request that declares its response too, and the value is lost
+without an error.
+
+The price is a mistake that used to fail the build. A plain `ICommand` says nothing about its answer, and most commands
+of the packages and samples are plain while their handlers answer a value. Sent alone, such a command compiles and
+finds no handler. `ELREQ004` reports it where the build sees the handler, for steps as well, and the exception says it
+where the build does not. It is a warning, as `ELREQ002` is.
+
+Rejected:
+
+- **`ICommand` extends `ICommand<TSelf, Unit>`**: C# has no self type, and it would touch every handler.
+- **A method of its own (`SendCommandAsync`)**: it would split the word that sends and steps share.
+- **The same overload on `OperationInvoker`, `ConnectionOperationInvoker` and the gRPC invoker**: they are called by
+  adapters that decode a request of a known response. It can be added when one needs it.
+- **Requiring the self-typed marker of every command whose handler answers a value**: the markers stay optional, since a
+  request that only a generated transport reaches gains nothing from them.

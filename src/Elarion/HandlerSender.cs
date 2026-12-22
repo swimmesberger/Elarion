@@ -13,6 +13,14 @@ internal sealed class HandlerSender(IServiceProvider serviceProvider) : IHandler
     public ValueTask<Result<TResponse>> SendAsync<TRequest, TResponse>(TRequest request, CancellationToken ct = default)
         where TRequest : notnull {
         ArgumentNullException.ThrowIfNull(request);
-        return serviceProvider.GetRequiredService<IHandler<TRequest, Result<TResponse>>>().HandleAsync(request, ct);
+        var handler = serviceProvider.GetService<IHandler<TRequest, Result<TResponse>>>()
+                      ?? throw NoHandler(typeof(TRequest), typeof(TResponse));
+        return handler.HandleAsync(request, ct);
+    }
+
+    private static InvalidOperationException NoHandler(Type requestType, Type responseType) {
+        return new InvalidOperationException(
+            $"No handler of {requestType.FullName} that answers Result<{responseType.Name}> is registered."
+            + PlainCommandHint.For(requestType, responseType));
     }
 }

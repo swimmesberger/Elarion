@@ -176,6 +176,7 @@
  ELREQ001   | Elarion.Abstractions.Requests      | Error    | Self-typed request marker must name the implementing type
  ELREQ002   | Elarion.Abstractions.Requests      | Warning  | Handler response does not match the request's self-typed marker
  ELREQ003   | Elarion.Abstractions.Requests      | Warning  | Stream handler item does not match the request's self-typed marker
+ ELREQ004   | Elarion.Abstractions.Requests      | Warning  | A command whose handler answers a value is sent as one that answers nothing
  ELID001    | Elarion.Identifiers                | Warning  | Prefer Guid.CreateVersion7() over Guid.NewGuid()
  ELSDEF001  | Elarion.Abstractions.Settings      | Error    | Invalid setting definitions container
  ELSDEF002  | Elarion.Abstractions.Settings      | Error    | Invalid setting declaration

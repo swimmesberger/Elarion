@@ -14,17 +14,17 @@ internal sealed class OperationSender(IServiceProvider serviceProvider) : IOpera
         where TRequest : notnull {
         ArgumentNullException.ThrowIfNull(request);
         var operation = serviceProvider.GetService<IOperation<TRequest, Result<TResponse>>>()
-                        ?? throw NoWayIn(typeof(TRequest));
+                        ?? throw NoWayIn(typeof(TRequest), typeof(TResponse));
         return operation.HandleAsync(request, ct);
     }
 
     // A send to a handler that is no operation is a programming error, not an answer a caller should see (spec 0088,
     // FR-012): the request names both ways out.
-    private static InvalidOperationException NoWayIn(Type requestType) {
+    private static InvalidOperationException NoWayIn(Type requestType, Type responseType) {
         return new InvalidOperationException(
             $"{requestType.FullName} has no way in: its handler carries no [Operation], so no caller reaches it. Add "
             + "[Operation] to the handler to let callers reach it (with Transports = OperationTransports.None to keep it "
             + "off the transports that route by name), or send the request with IHandlerSender, as the application, "
-            + "where who may call is not asked.");
+            + "where who may call is not asked." + PlainCommandHint.For(requestType, responseType));
     }
 }

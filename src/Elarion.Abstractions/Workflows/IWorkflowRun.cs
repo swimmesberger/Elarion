@@ -120,7 +120,7 @@ public interface IWorkflowRun {
     /// <exception cref="InvalidOperationException">Another step of the run has not ended: steps run one after the other.</exception>
     [OverloadResolutionPriority(-1)]
     ValueTask<Result> StepAsync<TCommand>(string name, TCommand command) where TCommand : notnull, ICommand {
-        return Plain(StepAsync<TCommand, Unit>(name, command));
+        return PlainCommand.Answer(StepAsync<TCommand, Unit>(name, command));
     }
 
     /// <summary>
@@ -220,7 +220,7 @@ public interface IWorkflowRun {
         where TCommand : notnull, ICommand
         where TUndo : notnull, IRequest<TUndo, TUndoResponse> {
         ArgumentNullException.ThrowIfNull(undo);
-        return Plain(StepAsync<TCommand, Unit, TUndo, TUndoResponse>(name, command, answer => (TUndo)undo(answer)));
+        return PlainCommand.Answer(StepAsync<TCommand, Unit, TUndo, TUndoResponse>(name, command, answer => (TUndo)undo(answer)));
     }
 
     /// <summary>
@@ -240,7 +240,7 @@ public interface IWorkflowRun {
     ValueTask<Result> StepAsync<TCommand, TUndo>(string name, TCommand command, Func<Unit, TUndo> undo)
         where TCommand : notnull, ICommand
         where TUndo : notnull, ICommand {
-        return Plain(StepAsync<TCommand, Unit, TUndo, Unit>(name, command, undo));
+        return PlainCommand.Answer(StepAsync<TCommand, Unit, TUndo, Unit>(name, command, undo));
     }
 
     /// <summary>
@@ -300,17 +300,4 @@ public interface IWorkflowRun {
     /// <param name="until">When the run goes on.</param>
     /// <exception cref="InvalidOperationException">Another step of the run has not ended: steps run one after the other.</exception>
     ValueTask DelayUntilAsync(DateTimeOffset until);
-
-    // The answer of a step of Unit as the Result its handler answered: completed at once on a replay, so no state machine.
-    private static ValueTask<Result> Plain(ValueTask<Result<Unit>> step) {
-        return step.IsCompletedSuccessfully ? new ValueTask<Result>(Of(step.Result)) : Awaited(step);
-
-        static async ValueTask<Result> Awaited(ValueTask<Result<Unit>> step) {
-            return Of(await step.ConfigureAwait(false));
-        }
-
-        static Result Of(Result<Unit> result) {
-            return result.IsSuccess ? Result.Success() : Result.Failure(result.Error);
-        }
-    }
 }

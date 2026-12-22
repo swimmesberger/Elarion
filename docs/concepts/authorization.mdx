@@ -237,6 +237,8 @@ app.MapPost("/orders/{id:guid}/approve", async (Guid id, IOperationSender sender
     ElarionHttpResults.ToResult(await sender.SendAsync(new ApproveOrder.Command(id), ct)));
 ```
 
+`ToResult` answers `200` with the value, and `204` for a command that answers nothing.
+
 Request code that takes `IHandlerSender`, `IHandler<,>` or `IStreamHandler<,>` serves its caller unchecked, so the build
 warns with [`ELAUTH021`](/docs/reference/diagnostics) at a route handler, a controller, a middleware and the delegate of
 a delegate route. A route that checks its caller itself, such as a webhook that verifies a signature, suppresses the

@@ -53,6 +53,17 @@ minor releases may include breaking changes.
   takes an `ICommand` and answers a `Result`, so a step's command no longer needs `ICommand<TCommand, Unit>`; undo works
   in every combination of plain and typed steps. It is recorded as the step of `Unit`, so a run recorded by either form
   replays under the other.
+- **A plain command is sent without `Unit`** (`Elarion.Abstractions`, `Elarion`, `Elarion.Testing.Sql`,
+  `Elarion.AspNetCore`, `Elarion.Generators`): `sender.SendAsync(new ArchiveClient.Command(id), ct)` takes an `ICommand`
+  whose handler answers nothing and answers a `Result`, in place of `SendAsync<ArchiveClient.Command, Unit>(…)`: on
+  `IHandlerSender`, `IOperationSender`, and `ElarionTestScope.SendAsync` and `SendAsApplicationAsync`. A request that
+  declares its response keeps the overload that answers its value, and every existing call compiles as before.
+  `ElarionHttpResults.ToResult(Result)` answers `204` for it. `IHandlerSender` now names the request and the response it
+  looked for when no handler is registered; the exception is an `InvalidOperationException` as before.
+- **`ELREQ004`, a command whose handler answers a value is sent as one that answers nothing** (`Elarion.Generators`): a
+  warning where a plain `ICommand` is sent alone, or is a workflow step or its undo, while the handler the build sees
+  answers a value: the send finds no handler and throws at run time. What to write instead: declare the response
+  (`ICommand<Command, Response>`), or name both type arguments. It fails a build under `TreatWarningsAsErrors`.
 - **`AddElarionPostgreSqlClientEvents()` without a connection string** (`Elarion.ClientEvents.PostgreSql`): the
   fan-out across nodes on the host's own `NpgsqlDataSource`.
 - **Durable objects: the runtime** (`Elarion.DurableObjects`, new; `Elarion.Abstractions`): a class marked
