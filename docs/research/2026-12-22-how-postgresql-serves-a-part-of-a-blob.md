@@ -81,15 +81,71 @@ Blue is read, grey is not. Chunk 3 lies on the page that is read, but nothing co
    not above it. The content is not in that row. The row has about 100 bytes, and 18 of them are a **TOAST pointer**: the
    length of the value and the number it has in the TOAST table ([below](#what-the-toast-pointer-holds)). PostgreSQL
    moves a value out of the row when the row would pass about 2 kB.
-3. **The chunks.** The TOAST table is an ordinary table that PostgreSQL keeps for the large values of another one. It has
-   three columns, `chunk_id`, `chunk_seq` and `chunk_data`, and an index on the first two. A chunk holds 1,996 bytes, a
-   size chosen so that four of them fill a page.
+3. **The chunks.** The value lies in the [TOAST table](#what-the-toast-table-is), cut into chunks of 1,996 bytes. The size
+   is chosen so that four of them fill a page. An index finds a chunk by the number of its value and its position in it.
 4. **The slice.** `substring(content FROM 1025 FOR 4096)` does not load the value. For a value stored without
    compression, PostgreSQL divides the first and the last position by 1,996 and scans the index for just those chunks
    ([`heap_fetch_toast_slice`](https://github.com/postgres/postgres/blob/7f00ee890f5d87c1d3c2b96891b863a8fa06c2a6/src/backend/access/heap/heaptoast.c#L639-L804)).
    It copies the wanted bytes of each into the result, and only the result goes to the client.
 
 So a range costs a few index pages, one page for the row, and one page per 7,984 bytes of content.
+
+## What the TOAST table is
+
+A PostgreSQL page has 8 kB, and a row must fit on one page. TOAST ("The Oversized-Attribute Storage Technique") is how a
+value can be larger than that anyway: PostgreSQL moves it to a second table and leaves a pointer
+([manual](https://www.postgresql.org/docs/18/storage-toast.html)). Nobody creates this table or writes to it. It comes
+with every table that has a column whose values can get large, and one TOAST table serves all such columns.
+
+**When a value moves.** When a row would pass about 2 kB, PostgreSQL makes it smaller, by compressing its large values,
+by moving them out, or both. The storage setting of the column says what is allowed. `EXTENDED`, the default for `bytea`,
+allows both. `EXTERNAL`, the setting of `blob_contents.content`, only moves. A last piece of a file that fits below the
+limit stays in its row and never sees the TOAST table.
+
+**What it holds.** One row per chunk:
+
+| Column | Holds |
+|---|---|
+| `chunk_id` | the number of the value, the same in all its chunks; the pointer names it |
+| `chunk_seq` | the position of the chunk in its value: 0, 1, 2 and so on |
+| `chunk_data` | the bytes, 1,996 in every chunk but the last |
+
+A unique index on `(chunk_id, chunk_seq)` finds one chunk as well as a run of them. The table knows no blob, no file name
+and no offset in the file. It only knows "chunk 2 of value 20767".
+
+**How it behaves.** Like any other table. Its chunks are written in the transaction that writes the row, they are in the
+log and on the replicas, and its pages go through `shared_buffers`. Reading a page keeps the page in memory, not the
+chunk and not the value that was put together from it. Deleting a content row marks its chunks as dead, and vacuum frees
+their space later: a deleted blob of 64 MiB left 33,624 dead chunks (*measured*).
+
+### Our pieces and PostgreSQL's chunks
+
+A file is cut twice, by two programs that know nothing of each other:
+
+```mermaid
+flowchart LR
+    file["example.pdf<br/>3 MiB"]
+    file -->|"the blob store cuts"| rows["3 content rows<br/>1 MiB each"]
+    rows -->|"PostgreSQL cuts"| chunks["3 x 526 = 1,578 chunks<br/>up to 1,996 bytes each"]
+    chunks -->|"four to a page"| pages["about 395 pages<br/>8 kB each"]
+```
+
+| | Content row | TOAST chunk |
+|---|---|---|
+| Cut by | the blob store, while it saves | PostgreSQL, inside the `INSERT` of the row |
+| Size | up to 1 MiB, the option `ContentRowSize` | up to 1,996 bytes, fixed when the server is built |
+| Found by | `(blob_id, byte_offset)`: a place in the file | `(chunk_id, chunk_seq)`: a place in one value |
+| Exists because | a value is limited to 1 GB, and the server holds all of it in memory to write it | a row must fit on a page |
+| One `INSERT` writes | 1 | 526 for a full row |
+| Seen in the store's SQL | yes | no: `substring` hides them |
+
+A place in the file is translated twice. Byte 1,500,000 of the file is in the content row at offset 1,048,576, at place
+451,424 of its value. That is chunk 226 of the value (451,424 / 1,996), and 328 bytes into it.
+
+**Why not only one of the two?** Without our rows, a file would be one value: at most 1 GB, loaded whole to write it, and
+written again for every append. Without TOAST, we would store pieces of 2 to 8 kB in the rows ourselves. That is the TOAST
+table built by hand: 130,000 rows or more per GiB for the store to write and send, a blob id in each index entry, and an
+`UPDATE` that hands an upload to its blob would write all the content again, because the content would be in the row.
 
 ## What the TOAST pointer holds
 

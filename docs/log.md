@@ -2,7 +2,7 @@
 
 ## 2026-12-22
 
-* **Update**: [How PostgreSQL stores a blob and serves a part of it](research/2026-12-22-how-postgresql-serves-a-part-of-a-blob.md) now shows what the TOAST pointer in a content row holds, and why asking for a value's size reads no content
+* **Update**: [How PostgreSQL stores a blob and serves a part of it](research/2026-12-22-how-postgresql-serves-a-part-of-a-blob.md) now explains the TOAST table (what it holds, when a value moves there, how its chunks relate to the content rows, with a second diagram) and the TOAST pointer in a content row, and why asking for a value's size reads no content
 * **Creation**: [How PostgreSQL stores a blob and serves a part of it](research/2026-12-22-how-postgresql-serves-a-part-of-a-blob.md), a research note that follows one range read down to the TOAST pages, with a diagram, page counts and ideas for later; the proposed [ADR-0257](decisions/0257-a-blob-is-read-by-range-and-a-streamed-file-opens-the-part-it-answers.md) and the draft [spec 0096](../specs/0096-range-reads-and-partial-downloads.md) now say that a store sends only the part, after a 4 KiB read turned out to fetch a whole row
 
 ## 2026-12-21
