@@ -121,7 +121,7 @@ public static class JobsLoadRunner {
 
     private static async Task<Measurement> RunJobsAsync(
         string connectionString, Scenario scenario, int count, int paced, int rate, TimeSpan timeout) {
-        await ExecuteAsync(connectionString, "TRUNCATE elarion_jobs, elarion_job_workers");
+        await ExecuteAsync(connectionString, "TRUNCATE elarion_jobs, elarion_job_workers CASCADE");
         var recorder = new LoadRecorder(count + paced);
         var problems = new ProblemLog();
         await using var enqueuer = JobNode(connectionString, scenario, recorder, problems, runWorker: false);
