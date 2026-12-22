@@ -50,13 +50,16 @@ internal static class ServiceLifetimeKnowledge {
         "global::Elarion.Abstractions.Auditing.IAuditTrail",
         "global::Elarion.Abstractions.Auditing.IAuditScope",
         "global::Elarion.Abstractions.Diagnostics.IHandlerContextEnricher",
-        "global::Elarion.Abstractions.IHandlerSender"
+        "global::Elarion.Abstractions.IHandlerSender",
+        "global::Elarion.Abstractions.IOperationSender"
     ];
 
     // Scoped per-dispatch open generics (validators, typed handlers resolved mid-chain).
     private static readonly string[] ScopedPrefixes = [
         "global::Elarion.Abstractions.IHandler<",
         "global::Elarion.Abstractions.IStreamHandler<",
+        "global::Elarion.Abstractions.IOperation<",
+        "global::Elarion.Abstractions.IStreamOperation<",
         "global::Microsoft.Extensions.Options.IOptionsSnapshot<"
     ];
 

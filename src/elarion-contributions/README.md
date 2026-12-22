@@ -227,7 +227,7 @@ export class ExtensionSlotDirective<TItem> {
   with the module name (`"invoicing.create-invoice"`). Refreshing the snapshot means building a new
   registry — which is exactly what the stores below automate, leaving this function pure.
 - **UX projection, never security.** A hidden contribution is not a secured operation — the backend
-  handler's own gates are the enforcement on every call.
+  operation's own gates are the enforcement on every call.
 - **`canCall(method, capabilities)`** gates an action by an RPC method's exported requirements (an entry of the
   generated `rpcMethodInfo`): `anonymous` always passes; otherwise a signed-out caller (from `capabilities.user` or
   the `authenticated` option) is refused, then every permission and role must be held. It names the first unmet

@@ -73,7 +73,7 @@ checks cross assembly boundaries: declare a flag in the assembly that gates on i
 Annotate the handler class. The attribute mirrors the familiar ASP.NET MVC `[FeatureGate]`:
 
 ```csharp
-[Handler("billing.export")]
+[Operation("billing.export")]
 [FeatureGate("new-export")]
 public sealed class ExportInvoices(AppDbContext db)
     : IHandler<ExportInvoices.Command, Result<ExportInvoices.Response>> { /* ... */ }
@@ -164,6 +164,7 @@ public sealed class LinearForecast : IForecastAlgorithm { /* ... */ }
 [FeatureVariant("ForecastAlgorithm", Variant = "neural")]
 public sealed class NeuralForecast : IForecastAlgorithm { /* ... */ }
 
+[Operation]
 public sealed class RunForecast(IForecastAlgorithm algorithm)                 // no variant awareness
     : IHandler<RunForecast.Command, Result<Forecast>> {
     public ValueTask<Result<Forecast>> HandleAsync(Command c, CancellationToken ct)
@@ -236,6 +237,7 @@ public sealed class SmtpEmailSender : IEmailSender { /* ... */ }
 [ConfigurationVariant("Email:Backend", Value = "office365")]
 public sealed class Office365EmailSender : IEmailSender { /* ... */ }
 
+[Operation]
 public sealed class SendInvoice(IEmailSender sender)         // still no variant awareness
     : IHandler<SendInvoice.Command, Result<Unit>> { /* ... */ }
 ```
@@ -377,7 +379,7 @@ catalog, and an application handler validates against "what the platform offers"
 DTO, authorization, and audit, with zero per-switch code:
 
 ```csharp
-[Handler("admin.platform.setSwitch")]
+[Operation("admin.platform.setSwitch")]
 [RequirePermission("settings", Verbs.Update)]
 public sealed class SetPlatformSwitch(IVariantCatalog catalog, ISettingsManager settings)
     : IHandler<SetPlatformSwitchCommand> {

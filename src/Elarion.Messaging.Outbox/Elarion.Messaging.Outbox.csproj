@@ -28,6 +28,8 @@
     <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
     <!-- The worker runs its work in every store (ADR-0164). -->
     <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
+    <!-- The label of a row that runs later: the ambient tenant read when written, entered when run (ADR-0224). -->
+    <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
   </ItemGroup>
 
   <ItemGroup>

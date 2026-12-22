@@ -15,7 +15,7 @@ namespace Elarion.Abstractions.Modules;
 /// <para>
 /// The host refuses to start when configuration switches off a module it does not name here, and when an enabled
 /// module depends on a disabled one. A disabled module's migration steps still run and its tables stay; only its
-/// operations, endpoints, scheduled jobs, event consumers and the rest of its registrations are off. A name no
+/// operations, endpoints, jobs, node timers, event consumers and the rest of its registrations are off. A name no
 /// composed module carries is reported (<c>ELMOD014</c>).
 /// </para>
 /// </remarks>

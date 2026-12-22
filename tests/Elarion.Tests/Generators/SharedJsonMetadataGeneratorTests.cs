@@ -79,12 +79,12 @@ public sealed partial class SharedJsonMetadataGeneratorTests {
             public sealed record Document(
                 FormattedText Title, List<FormattedText> Lines, RunStyle? Style, Block Lead, Stamp Stamp, int Count);
 
-            [Handler("docs.write")]
+            [Operation("docs.write")]
             public sealed class WriteDocument : IHandler<Document, Result<Document>> {
                 public ValueTask<Result<Document>> HandleAsync(Document request, CancellationToken ct) => default;
             }
 
-            [Handler("docs.title")]
+            [Operation("docs.title")]
             public sealed class GetTitle : IHandler<GetTitle.Query, Result<FormattedText>> {
                 public sealed record Query(int Id) : IQuery;
 
@@ -176,7 +176,7 @@ public sealed partial class SharedJsonMetadataGeneratorTests {
                 [Elarion.Abstractions.Modules.AppModule("Echo")]
                 public static class EchoModule;
 
-                [Handler("echo.text")]
+                [Operation("echo.text")]
                 public sealed class EchoText : IHandler<FormattedText, Result<FormattedText>> {
                     public ValueTask<Result<FormattedText>> HandleAsync(FormattedText request, CancellationToken ct) => default;
                 }
@@ -211,7 +211,7 @@ public sealed partial class SharedJsonMetadataGeneratorTests {
 
                   public sealed record Note(FormattedText Body, Block? Lead);
 
-                  [Handler("notes.write")]
+                  [Operation("notes.write")]
                   public sealed class WriteNote : IHandler<Note, Result<Note>> {
                       public ValueTask<Result<Note>> HandleAsync(Note request, CancellationToken ct) => default;
                   }
@@ -294,7 +294,7 @@ public sealed partial class SharedJsonMetadataGeneratorTests {
 
                 public sealed record Note(System.Guid Id, App.Text.FormattedText Body);
 
-                [Handler("notes.write")]
+                [Operation("notes.write")]
                 public sealed class WriteNote : IHandler<Note, Result<Note>> {
                     public ValueTask<Result<Note>> HandleAsync(Note request, CancellationToken ct) => default;
                 }
@@ -306,7 +306,7 @@ public sealed partial class SharedJsonMetadataGeneratorTests {
 
                 public sealed record Comment(App.Text.FormattedText Text, App.Text.RunStyle Emphasis);
 
-                [Handler("comments.write")]
+                [Operation("comments.write")]
                 public sealed class WriteComment : IHandler<Comment, Result<App.Text.FormattedText>> {
                     public ValueTask<Result<App.Text.FormattedText>> HandleAsync(Comment request, CancellationToken ct) => default;
                 }
@@ -433,7 +433,7 @@ public sealed partial class SharedJsonMetadataGeneratorTests {
 
                 public sealed record Page(Marked Title, Plain Size);
 
-                [Handler("docs.page")]
+                [Operation("docs.page")]
                 public sealed class GetPage : IHandler<Page, Result<Page>> {
                     public ValueTask<Result<Page>> HandleAsync(Page request, CancellationToken ct) => default;
                 }
@@ -479,7 +479,7 @@ public sealed partial class SharedJsonMetadataGeneratorTests {
 
                   public sealed record Note{{i}}(System.Guid Id, Shared.Formatting.FormattedText Body);
 
-                  [Elarion.Abstractions.Handler("m{{i}}.save")]
+                  [Elarion.Abstractions.Operation("m{{i}}.save")]
                   public sealed class Save{{i}}
                       : Elarion.Abstractions.IHandler<Note{{i}}, Elarion.Abstractions.Result<Shared.Formatting.FormattedText>> {
                       public System.Threading.Tasks.ValueTask<Elarion.Abstractions.Result<Shared.Formatting.FormattedText>> HandleAsync(

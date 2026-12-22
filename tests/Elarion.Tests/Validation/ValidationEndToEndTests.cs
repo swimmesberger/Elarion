@@ -50,6 +50,7 @@ public sealed class ValidationEndToEndTests {
                 public required string Email { get; init; }
             }
 
+            [Operation]
             [AllowAnonymous]
             public sealed class CreateClientHandler : IHandler<CreateClientCommand, Result<Unit>> {
                 public ValueTask<Result<Unit>> HandleAsync(CreateClientCommand request, CancellationToken ct) =>
@@ -77,6 +78,7 @@ public sealed class ValidationEndToEndTests {
                 [Range(1, 99)] public int Count { get; init; } = 1;
             }
 
+            [Operation]
             [AllowAnonymous]
             public sealed class ImportHandoversHandler : IHandler<ImportHandoversCommand, Result<Unit>> {
                 public ValueTask<Result<Unit>> HandleAsync(ImportHandoversCommand request, CancellationToken ct) =>
@@ -90,6 +92,7 @@ public sealed class ValidationEndToEndTests {
                 [AllowedValues(null, 1, 2)] public int? Level { get; init; }
             }
 
+            [Operation]
             [AllowAnonymous]
             public sealed class StatsHandler : IHandler<StatsQuery, Result<Unit>> {
                 public ValueTask<Result<Unit>> HandleAsync(StatsQuery request, CancellationToken ct) =>
@@ -114,12 +117,14 @@ public sealed class ValidationEndToEndTests {
                 public decimal Amount { get; init; }
             }
 
+            [Operation]
             [AllowAnonymous]
             public sealed class MeasureHandler : IHandler<MeasureCommand, Result<Unit>> {
                 public ValueTask<Result<Unit>> HandleAsync(MeasureCommand request, CancellationToken ct) =>
                     ValueTask.FromResult(Result<Unit>.Success(default));
             }
 
+            [Operation]
             [AllowAnonymous]
             public sealed class ExportClientsHandler : IStreamHandler<ExportClientsRequest, string> {
                 public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(ExportClientsRequest request, CancellationToken ct) =>

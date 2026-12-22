@@ -11,7 +11,8 @@ truth — the client *reflects* it, it never re-evaluates flags or re-hosts prov
 
 <Callout type="warn">
 This is a **read-only UX projection, not an enforcement boundary.** A hidden button is not a secured operation — the
-real gate is the handler's `[RequirePermission]`/`[FeatureGate]`, enforced server-side on every call. Use the snapshot
+real gate is the operation's permission (or the requirement it declares) and its `[FeatureGate]`, enforced server-side
+on every call a caller makes. Use the snapshot
 to adapt the UI; never to authorize.
 </Callout>
 
@@ -65,6 +66,11 @@ The composition does it for every host:
   operation onto the one handler dispatcher it builds, so the operation wire and MCP serve it.
 - `app.MapElarion()` maps `GET /session`, a concrete, framework-authored endpoint (AOT/trim-safe; see ADR-0031),
   anonymous even when the host requires authorization on the group.
+
+The session admits every caller on every transport, as an `[AllowAnonymous]` operation does: no
+[global rule](/docs/concepts/authorization#global-rules--one-condition-across-every-handler) and no
+[permission ceiling](/docs/concepts/authorization#permission-ceiling) refuses it. It answers each caller its own
+snapshot, an anonymous caller its anonymous one, so a frontend can always learn what it may show.
 
 ```csharp
 builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
@@ -157,7 +163,10 @@ push topic would call the same `refresh()` when it lands.
 The snapshot's fixed shape — user, modules, flags, variants — is framework-owned. Application bootstrap data that
 a frontend would otherwise fetch with a second round trip (the current tenant, branding, a server clock, an
 onboarding state) rides along as a **named section**. Implement `IClientSnapshotContributor`, declare its payload
-in a source-generated context, and register both together:
+in a source-generated context, and register both together. A contributor runs as the
+[application](/docs/concepts/authorization#on-whose-behalf-the-application-acts) once the session endpoint admitted its
+caller: a handler without `[Operation]` that it sends runs, so decide what the caller may see from the current user in
+the contributor itself.
 
 ```csharp
 public sealed record TenantSection {

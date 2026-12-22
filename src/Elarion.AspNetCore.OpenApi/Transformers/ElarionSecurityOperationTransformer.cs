@@ -16,7 +16,7 @@ namespace Elarion.AspNetCore.OpenApi.Transformers;
 /// Gives each operation the security requirement that decides it (ADR-0238) and lists the schemes it names under
 /// <c>components.securitySchemes</c>. A route that allows anonymous callers is open. A route whose endpoint carries
 /// authorization metadata, or falls under the host's fallback policy, or whose handler requires a caller (its
-/// <see cref="HandlerClientMetadata"/>), requires one of its schemes: the authentication schemes its effective policy
+/// <see cref="OperationClientMetadata"/>), requires one of its schemes: the authentication schemes its effective policy
 /// names, or the default authenticate scheme. Any other route has no requirement.
 /// </summary>
 /// <remarks>
@@ -45,7 +45,7 @@ internal sealed class ElarionSecurityOperationTransformer(ILogger<ElarionSecurit
 
         var services = context.ApplicationServices;
         var policy = await EffectivePolicyAsync(metadata, services).ConfigureAwait(false);
-        var handler = metadata.OfType<HandlerClientMetadata>().LastOrDefault();
+        var handler = metadata.OfType<OperationClientMetadata>().LastOrDefault();
         if (policy is null) {
             if (handler is { AllowAnonymous: true })
                 operation.Security = Open();

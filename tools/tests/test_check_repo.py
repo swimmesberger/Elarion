@@ -45,6 +45,38 @@ Something useful.
 
 Nothing.
 """
+PUMP = """namespace Elarion.Messaging.InMemory;
+
+internal sealed class EventDispatchPump {
+    // Ambient state (ADR-0247): whether a publish comes from the flow that reads the channel, which must not wait for
+    // room in it.
+    private static readonly AsyncLocal<EventDispatchPump?> DeliveryFlow = new();
+}
+"""
+REGISTRY = """namespace Elarion.Connections;
+
+internal sealed class ClientConnectionRegistry {
+    // Ambient state (ADR-0247): whether a promotion comes from the connection's own callback, which would wait for
+    // itself.
+    private static readonly AsyncLocal<NotificationScope?> CurrentNotification = new();
+}
+"""
+# Prose and generated text that name ambient state, which is not ambient state.
+PROSE = """namespace Elarion.MultiTenancy;
+
+/// <summary>State lives on the scoped instance rather than in an <c>AsyncLocal</c>.</summary>
+internal sealed class TenantContext {
+    // Not a ThreadLocal<T> and not a [ThreadStatic] field: a scoped service.
+    /* An AsyncLocal<string> was tried. */
+    private const string Emitted = "private static readonly AsyncLocal<int> Depth = new();";
+    private const string Verbatim = @"[ThreadStatic] ""static"" ThreadLocal<int> x;";
+    private const string Raw = \"\"\"
+        private static readonly global::System.Threading.AsyncLocal<int> Depth = new();
+        \"\"\";
+    private const char Quote = '"';
+    private readonly string _name = "AsyncLocal<";
+}
+"""
 FIXTURE = {
     "AGENTS.md": "# Example\n",
     "CLAUDE.md": "@AGENTS.md\n",
@@ -70,6 +102,9 @@ FIXTURE = {
                          '"node_modules/vite/node_modules/tslib": {"version": "2.8.1"}}}\n',
     "src/lib/package.json": '{"name": "lib", "peerDependencies": {"react": ">=19"}, "devDependencies": {"react": "^19.3.1"}}\n',
     "samples/app/package.json": '{"name": "app", "dependencies": {"lib": "file:../../src/lib", "react": "^19.3.1", "vite": "^8.3.1"}}\n',
+    "src/Elarion.Messaging.InMemory/EventDispatchPump.cs": PUMP,
+    "src/Elarion.Connections/ClientConnectionRegistry.cs": REGISTRY,
+    "src/Elarion/MultiTenancy/TenantContext.cs": PROSE,
 }
 
 
@@ -255,6 +290,58 @@ class RepositoryCheck(unittest.TestCase):
     def test_a_workspace_without_a_root_lockfile_is_reported(self):
         (self.root / "package-lock.json").unlink()
         self.assertFinding("package-lock.json", "missing")
+
+    def test_an_async_local_under_src_that_adr_0247_does_not_keep_is_reported(self):
+        self.write("src/Elarion/Messaging/Bus.cs",
+                   "internal sealed class Bus {\n    private static readonly AsyncLocal<int> Depth = new();\n}\n")
+        self.assertFinding("src/Elarion/Messaging/Bus.cs", "line 2", "ambient state", "ADR-0247")
+
+    def test_a_thread_local_under_src_that_adr_0247_does_not_keep_is_reported(self):
+        self.write("src/Elarion/Cache.cs", "class Cache {\n    readonly System.Threading.ThreadLocal<int> _slot = new();\n}\n")
+        self.assertFinding("src/Elarion/Cache.cs", "line 2", "ADR-0247")
+
+    def test_a_thread_static_field_under_src_that_adr_0247_does_not_keep_is_reported(self):
+        self.write("src/Elarion/Pool.cs", "class Pool {\n    [ThreadStatic]\n    private static int _count;\n}\n")
+        self.assertFinding("src/Elarion/Pool.cs", "line 2", "ADR-0247")
+        self.write("src/Elarion/Pool.cs", "class Pool {\n    [System.ThreadStaticAttribute] private static int _count;\n}\n")
+        self.assertFinding("src/Elarion/Pool.cs", "line 2", "ADR-0247")
+
+    def test_a_second_value_in_a_file_adr_0247_keeps_is_reported(self):
+        self.edit("src/Elarion.Connections/ClientConnectionRegistry.cs", "}\n",
+                  "    // Ambient state (ADR-0247): another reason.\n    private static readonly AsyncLocal<int> Other = new();\n}\n")
+        self.assertFinding("src/Elarion.Connections/ClientConnectionRegistry.cs", "line 8", "ADR-0247 does not keep")
+
+    def test_a_kept_value_without_its_comment_is_reported(self):
+        self.edit("src/Elarion.Messaging.InMemory/EventDispatchPump.cs",
+                  "    // Ambient state (ADR-0247): whether a publish comes from the flow that reads the channel, which must not wait for\n"
+                  "    // room in it.\n", "")
+        self.assertFinding("src/Elarion.Messaging.InMemory/EventDispatchPump.cs", "DeliveryFlow",
+                           "// Ambient state (ADR-0247):")
+
+    def test_a_kept_value_whose_comment_starts_otherwise_is_reported(self):
+        self.edit("src/Elarion.Connections/ClientConnectionRegistry.cs", "// Ambient state (ADR-0247): whether",
+                  "// Whether, ambient state (ADR-0247):")
+        self.assertFinding("src/Elarion.Connections/ClientConnectionRegistry.cs", "CurrentNotification",
+                           "// Ambient state (ADR-0247):")
+
+    def test_a_kept_value_whose_comment_names_no_reason_is_reported(self):
+        self.write("src/Elarion.Messaging.InMemory/EventDispatchPump.cs",
+                   "class EventDispatchPump {\n    // Ambient state (ADR-0247):\n"
+                   "    private static readonly AsyncLocal<EventDispatchPump?> DeliveryFlow = new();\n}\n")
+        self.assertFinding("src/Elarion.Messaging.InMemory/EventDispatchPump.cs", "line 3", "names its reason")
+
+    def test_a_kept_value_with_a_blank_line_between_it_and_its_comment_is_reported(self):
+        self.edit("src/Elarion.Connections/ClientConnectionRegistry.cs", "    // itself.\n", "    // itself.\n\n")
+        self.assertFinding("src/Elarion.Connections/ClientConnectionRegistry.cs", "CurrentNotification", "directly preceded")
+
+    def test_ambient_state_named_in_a_comment_or_a_string_passes(self):
+        self.assertIn("AsyncLocal", (self.root / "src/Elarion/MultiTenancy/TenantContext.cs").read_text(encoding="utf-8"))
+        self.assertEqual(check(self.root), [])
+
+    def test_ambient_state_outside_src_or_in_build_output_is_not_reported(self):
+        self.write("tests/Elarion.Tests/FlowTests.cs", "class FlowTests {\n    static AsyncLocal<int> Value = new();\n}\n")
+        self.write("src/Elarion/obj/Release/Generated.cs", "class G {\n    static AsyncLocal<int> Value = new();\n}\n")
+        self.assertEqual(check(self.root), [])
 
     def test_the_check_reports_every_finding_of_a_run(self):
         self.write("CLAUDE.md", "content\n")

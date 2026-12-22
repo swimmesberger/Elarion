@@ -61,6 +61,7 @@ public sealed class VisibilityGeneratorTests {
 
                                              public sealed record PreviewImport : ICommand;
 
+                                             [Operation]
                                              [RequirePermission("banking", "write")]
                                              public sealed class PreviewImportHandler : IHandler<PreviewImport, Result<Preview>> {
                                                  public static Preview Last = null!;
@@ -127,6 +128,7 @@ public sealed class VisibilityGeneratorTests {
                                              public sealed record Account(string Name, [property: VisibleWith(ElarionPermissions.Banking.Read)] decimal? Opening);
                                              public sealed record ShowAccount : IQuery;
 
+                                             [Operation]
                                              [RequirePermission("accounts", "read")]
                                              [DeclarePermission("banking", "read")]
                                              public sealed class ShowAccountHandler : IHandler<ShowAccount, Result<Account>> {
@@ -173,6 +175,7 @@ public sealed class VisibilityGeneratorTests {
                                                [property: VisibleWith("banking", "write", AnyOf = ["audit.read"])] string? Iban);
                                            public sealed record ShowAccount : IQuery;
 
+                                           [Operation]
                                            [RequirePermission("accounts", "read")]
                                            [DeclarePermission("settings", "read")]
                                            [DeclarePermission("banking", "read")]
@@ -342,7 +345,8 @@ public sealed class VisibilityGeneratorTests {
             + "                    failureTranslators: sp.GetServices<global::Elarion.Abstractions.Pipeline.IUnitOfWorkFailureTranslator>(),\n"
             + "                    concurrencyFailureClassifiers: sp.GetServices<global::Elarion.Abstractions.Pipeline.IConcurrencyFailureClassifier>(),\n"
             + "                    handler: __handlerMetadata,\n"
-            + "                    loggerFactory: sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
+            + "                    loggerFactory: sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>(),\n"
+            + "                    afterCommit: __afterCommitWork);");
         Compile(source);
     }
 
@@ -376,6 +380,7 @@ public sealed class VisibilityGeneratorTests {
 
                                                  public sealed record ShowContact : IQuery;
 
+                                                 [Operation]
                                                  [RequireAuthenticated]
                                                  public sealed class ShowContactHandler : IHandler<ShowContact, Result<Contact>> {
                                                      public ValueTask<Result<Contact>> HandleAsync(ShowContact request, CancellationToken ct) =>

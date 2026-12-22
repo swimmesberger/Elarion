@@ -80,8 +80,8 @@ public sealed class IdempotentAttribute : Attribute {
     /// </remarks>
     /// <example>
     /// <code>
-    /// [Handler("invoices.finalise"), Idempotent(Operation = "invoices.finalise", Scope = IdempotencyScope.Global)]
-    /// [Handler("invoices.approve"),  Idempotent(Operation = "invoices.finalise", Scope = IdempotencyScope.Global)]
+    /// [Operation("invoices.finalise"), Idempotent(Operation = "invoices.finalise", Scope = IdempotencyScope.Global)]
+    /// [Operation("invoices.approve"),  Idempotent(Operation = "invoices.finalise", Scope = IdempotencyScope.Global)]
     /// </code>
     /// </example>
     public string? Operation { get; init; }

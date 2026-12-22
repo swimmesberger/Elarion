@@ -185,10 +185,12 @@ application cannot reference that application's entities, and the module's table
   name it (`ELMOD022`).
 - **On PostgreSQL the database can hold the boundary**
   ([ADR-0172](decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md), built):
-  `EnforceModuleBoundaries()` gives each module a role that owns its schema's objects and may read only the other
-  modules' surfaces; `db migrate` provisions them, every path that runs a module's code runs under its module's role,
-  and code in no module under the application's. The module
-  template's reference host turns it on, so a packaged module's install test runs inside its boundary.
+  `UseModuleRoles()` gives each module a role that owns its schema's objects and may read only the other
+  modules' surfaces; `db migrate` provisions them and runs each module's migrations under its role. A host of several
+  modules serves as the login, which inherits every role, so there the build is the boundary; a host that runs as one
+  module (`RunAs`) is refused whatever lies outside it
+  ([ADR-0248](decisions/0248-a-module-role-belongs-to-a-connection-not-to-the-code-that-runs.md)). The module
+  template's reference host runs as its module, so a packaged module's install test runs inside its boundary.
 - A module that points at records of kinds it does not know (time booked on a project, a ticket, a building)
   stores the kind and the ID. Inside one context that pair is the last resort; between contexts it is the only
   option ([polymorphic references](concepts/polymorphic-references.mdx)). The owner's delete reaches the module
@@ -515,7 +517,7 @@ know what each is composed of. Built ([ADR-0163](decisions/0163-module-tooling.m
 **composition document** with `dotnet run -- composition`, or `./MyApp composition` once published
 (`elarion-composition.json`: modules with their assemblies and versions, dependencies, switches, schemas, required
 ports and their implementations, extension points and their contributions, operations on the wire, permissions, flags,
-scheduled jobs). The bootstrapper describes what the build knows and the command reads the host's registrations,
+jobs, schedules and node timers). The bootstrapper describes what the build knows and the command reads the host's registrations,
 without a database; the document is an output of the build, not committed. The deployment tool reads it to create
 schemas and database roles, to check configuration before a rollout, and to show which application runs which version
 of a module. Settings are not in its first format.
@@ -599,7 +601,7 @@ Each is revisable, and each becomes an ADR when its step in section 13 begins.
 | A template that creates a packaged module | shipped: `Elarion.Templates`, `dotnet new elarion-module`, with the install test (through the handlers and over HTTP), the missing-port test and the requirements test ([ADR-0163](decisions/0163-module-tooling.md), [spec 0055](../specs/0055-module-web-host.md)) |
 | A build warning for a reference to another module's implementation | shipped: `ELMOD018` ([ADR-0163](decisions/0163-module-tooling.md)) |
 | Reading across modules: read surfaces, derived read dependencies, optional sources, the drift check over another module's surface | shipped: `[ReadSurface]`, `[OptionalSource]`, `[ExternalSchema]`, `ELMOD020`–`ELMOD027`, `ELSQL043`–`ELSQL045` ([ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md), [spec 0039](../specs/0039-module-read-surfaces.md)) |
-| Module boundaries held by the database | shipped on PostgreSQL, opt-in: `EnforceModuleBoundaries()`, a role per module ([ADR-0172](decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md)) |
+| Module boundaries held by the database | shipped on PostgreSQL, opt-in: `UseModuleRoles()`, a role per module for the migrations, and `RunAs` for a host that runs as one module ([ADR-0172](decisions/0172-module-boundaries-are-enforced-by-a-role-per-module.md), [ADR-0248](decisions/0248-a-module-role-belongs-to-a-connection-not-to-the-code-that-runs.md)) |
 | Composition changes between deployments | shipped: orphaned streams reported, `db drop-stream`, a downgrade refused ([ADR-0171](decisions/0171-modules-read-each-other-through-read-surfaces.md)) |
 | A full-stack packaged module composed by an application | shipped as a sample: the Billing sample composes `suite/time-tracking`, a backend package with a required port and an integration event, and a UI package with its own client, route factory, labels and sheet ([spec 0046](../specs/0046-billing-template-sample.md)). An event the composing application does not consume is published to no one ([ADR-0195](decisions/0195-an-integration-event-without-a-consumer-is-published-to-no-one.md)) |
 | Names and groups of the people a module stores by id | shipped: `IPeopleDirectory`, a shared port every module that injects it requires, with a directory over the Identity tables and an in-memory one for tests ([ADR-0204](decisions/0204-modules-ask-the-people-directory-for-names-and-groups.md), [spec 0053](../specs/0053-people-directory.md)) |

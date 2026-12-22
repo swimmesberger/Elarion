@@ -297,17 +297,17 @@ public sealed partial class SecurityOpenApiTests {
         builder.Services.ConfigureElarionJson(static o => o.TypeInfoResolvers.Add(SecurityJsonContext.Default));
         builder.Services.AddProblemDetails();
         builder.Services.AddAuthorization();
-        builder.Services.AddSingleton(new HandlerDispatcher()
+        builder.Services.AddSingleton(new OperationDispatcher()
             .MapDelegate<ReadInvoices, Invoice>("invoices.read",
                 static (_, _, _) => ValueTask.FromResult(Result<Invoice>.Success(new Invoice("1"))),
-                HandlerTransports.Rpc, errors: [],
-                client: new HandlerClientMetadata { RequiresAuthentication = true, Permissions = ["invoices.read"] })
+                OperationTransports.Rpc, errors: [],
+                client: new OperationClientMetadata { RequiresAuthentication = true, Permissions = ["invoices.read"] })
             .MapDelegate<ReadInvoices, Invoice>("status.read",
                 static (_, _, _) => ValueTask.FromResult(Result<Invoice>.Success(new Invoice("ok"))),
-                HandlerTransports.Rpc, errors: [], client: new HandlerClientMetadata { AllowAnonymous = true })
+                OperationTransports.Rpc, errors: [], client: new OperationClientMetadata { AllowAnonymous = true })
             .MapDelegate<ReadInvoices, Invoice>("things.plain",
                 static (_, _, _) => ValueTask.FromResult(Result<Invoice>.Success(new Invoice("plain"))),
-                HandlerTransports.Rpc, errors: [])
+                OperationTransports.Rpc, errors: [])
             .Freeze());
         builder.Services.AddElarionOperations();
         configure(builder);

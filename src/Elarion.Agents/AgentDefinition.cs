@@ -15,7 +15,7 @@ public sealed record AgentDefinition {
     public string Instructions { get; init; } = "";
 
     /// <summary>
-    /// The operations the agent may call, among those whose transports include <c>HandlerTransports.Agent</c> (ADR-0207,
+    /// The operations the agent may call, among those whose transports include <c>OperationTransports.Agent</c> (ADR-0207,
     /// ADR-0234); an empty selection gives it none, and one that names what the composition does not declare fails the
     /// start.
     /// </summary>

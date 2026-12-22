@@ -81,7 +81,7 @@ public sealed partial class HandlerRegistrationGenerator {
         // The effective [HandlerTelemetry] resolution (handler over module over assembly, default Full): false
         // means the observability decorator is not generated at all for this handler (ADR-0066).
         bool EmitObservability,
-        // [Handler(Scope = …)] as the ServiceScope enum value (Scoped = 0, Singleton = 1, Transient = 2) —
+        // [HandlerScope(…)] as the ServiceScope enum value (Scoped = 0, Singleton = 1, Transient = 2) —
         // the registration lifetime the emit uses. Singleton is compile-time verified (ELSG011-013).
         int ScopeValue,
         EquatableArray<DiagnosticInfo> Diagnostics,
@@ -97,10 +97,6 @@ public sealed partial class HandlerRegistrationGenerator {
         // The member-scoped permissions ([RequirePermissionFor], ADR-0121), emitted as bindings the authorization
         // decorator resolves per call; their AnyOf expressions already name this compilation's catalog.
         EquatableArray<MemberPermissionDiscovery.Requirement> MemberPermissions = default,
-        // The handler admits every caller it is reached by without an authorization decorator — an event consumer or
-        // an [AllowAnonymous] handler — so it marks its call as an application call (ADR-0141): the handlers it calls
-        // in process skip their implicit requirement, as they do inside an authorized operation.
-        bool RunsAsApplicationCall = false,
         // The command's unit of work is the transaction stage's (ADR-0146): a command, or an integration-event consumer
         // that opted out of the inbox, unless [NoTransaction] or the idempotency stage owns it.
         bool HasTransaction = false,
@@ -118,7 +114,14 @@ public sealed partial class HandlerRegistrationGenerator {
         ErrorUnionInfo? ErrorUnion = null,
         // The handler reads a module the application may not compose ([OptionalSource], ADR-0171): the optional-source
         // gate turns it off while one of them is not composed. The decorator reads the names off the handler type.
-        bool HasOptionalSources = false
+        bool HasOptionalSources = false,
+        // The handler's [Job] (ADR-0221): a descriptor in its module's registration and, when it runs in a transaction,
+        // the completion stage; null for every other handler.
+        JobInfo? Job = null,
+        // The handler carries [Operation] (ADR-0245): a caller may reach it, so it is registered a second time as its way
+        // in, IOperation<TReq, TResp>, whose authorization stage checks who may call (ADR-0246). A handler that is no
+        // operation has no way in. An event consumer is never an operation (ELAUTH022).
+        bool IsOperation = false
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.
@@ -129,11 +132,13 @@ public sealed partial class HandlerRegistrationGenerator {
     );
 
     // Audit attachment (ADR-0045): Action is the compile-resolved wire name ("{module}.{operation}" — an
-    // explicit [Handler("…")] name verbatim, else inferred exactly like the RPC map so audit records and the
+    // explicit [Operation("…")] name verbatim, else inferred exactly like the RPC map so audit records and the
     // schema agree); Module is the owning module's name (null when unscoped).
+    // RequiresTrail is false for [Auditable(RequiresTrail = false)]: its capability use is recorded as optional.
     internal sealed record AuditInfo(
         string Action,
-        string? Module
+        string? Module,
+        bool RequiresTrail = true
     );
 
     // Owner is the Consumer-scope owner discriminator (the consuming handler's identity) baked into the generated
@@ -425,7 +430,7 @@ public sealed partial class HandlerRegistrationGenerator {
     private static readonly DiagnosticDescriptor SingletonHandlerScopedDependencyDescriptor = new(
         "ELSG011",
         "Singleton handler dependency must be singleton",
-        "Handler '{0}' declares [Handler(Scope = ServiceScope.Singleton)], but constructor dependency '{1}' is "
+        "Handler '{0}' declares [HandlerScope(ServiceScope.Singleton)], but constructor dependency '{1}' is "
         + "registered {2}. A singleton handler is constructed once from the root provider, so a per-dispatch "
         + "dependency would be captured for the application lifetime; make the dependency singleton or keep "
         + "the handler scoped.",
@@ -436,7 +441,7 @@ public sealed partial class HandlerRegistrationGenerator {
     private static readonly DiagnosticDescriptor SingletonHandlerUnverifiableDependencyDescriptor = new(
         "ELSG012",
         "Singleton handler dependency lifetime cannot be verified",
-        "Handler '{0}' declares [Handler(Scope = ServiceScope.Singleton)], but constructor dependency '{1}' "
+        "Handler '{0}' declares [HandlerScope(ServiceScope.Singleton)], but constructor dependency '{1}' "
         + "cannot be verified as singleton at compile time. Annotate its implementation with "
         + "[Service(Scope = ServiceScope.Singleton)] in this assembly, or keep the handler scoped — a "
         + "captive scoped dependency must be impossible to ship, not a runtime surprise.",
@@ -447,7 +452,7 @@ public sealed partial class HandlerRegistrationGenerator {
     private static readonly DiagnosticDescriptor SingletonHandlerScopedPipelineDescriptor = new(
         "ELSG013",
         "Singleton handler cannot use a scope-dependent pipeline feature",
-        "Handler '{0}' declares [Handler(Scope = ServiceScope.Singleton)] but its pipeline attaches {1}, "
+        "Handler '{0}' declares [HandlerScope(ServiceScope.Singleton)] but its pipeline attaches {1}, "
         + "which resolves per-dispatch services when the chain is built; remove the feature or keep the "
         + "handler scoped",
         "Elarion.Generators",

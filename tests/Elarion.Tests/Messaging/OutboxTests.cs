@@ -746,9 +746,10 @@ public sealed class OutboxServiceCollectionExtensionsTests {
         stream.Name.Should().Be("Elarion.Outbox");
         stream.Schema.Should().BeNull();
         stream.HistoryTableName.Should().Be("elarion_outbox_schema_history");
-        // The table, then the tenant of a message (ADR-0190).
+        // The table, then the tenant of a message (ADR-0190), then the index the claim reads in queue order.
         provider.GetServices<ICodeMigration>().Select(static step => (step.GetType(), step.Version)).Should().Equal(
-            (typeof(OutboxTableMigration), "1"), (typeof(OutboxTenantMigration), "2"));
+            (typeof(OutboxTableMigration), "1"), (typeof(OutboxTenantMigration), "2"),
+            (typeof(OutboxDueIndexMigration), "3"));
         stream.Scopes.Should().ContainSingle()
             .Which.Should().Be(new MigrationStreamScope(typeof(OutboxTableMigration).Assembly, typeof(OutboxTableMigration).Namespace));
     }

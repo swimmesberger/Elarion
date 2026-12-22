@@ -4,7 +4,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Pipeline;
 using Elarion.Sql;
 using Elarion.Sql.PostgreSql;
-using Elarion.Testing;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
@@ -42,8 +42,8 @@ public sealed class PostgreSqlExclusiveCommandTests(PostgreSqlKeyStatementsFixtu
         var probe = new Probe(together: Callers);
         await using var host = BuildHost(probe);
 
-        var results = await ConcurrentCalls.SendAsync<Count.Command, int>(
-            host, caller => new Count.Command(names[caller]), Callers, cancellationToken: Ct);
+        var results = await ConcurrentSends.OfTheApplicationAsync<Count.Command, int>(
+            host, caller => new Count.Command(names[caller]), Callers, Ct);
 
         results.Should().AllSatisfy(result => result.Value.Should().Be(1));
         probe.MostInside.Should().Be(Callers, "commands on different keys do not wait for each other");
@@ -70,9 +70,9 @@ public sealed class PostgreSqlExclusiveCommandTests(PostgreSqlKeyStatementsFixtu
 
         // Half the commands name the counters one way round, half the other: taken in the order of the members, two of
         // them would each hold one and wait for the other, and PostgreSQL would end one as a deadlock.
-        var results = await ConcurrentCalls.SendAsync<CountBoth.Command, int>(host, caller => caller % 2 == 0
+        var results = await ConcurrentSends.OfTheApplicationAsync<CountBoth.Command, int>(host, caller => caller % 2 == 0
             ? new CountBoth.Command(first, second)
-            : new CountBoth.Command(second, first), Callers, cancellationToken: Ct);
+            : new CountBoth.Command(second, first), Callers, Ct);
 
         results.Should().AllSatisfy(result => result.IsSuccess.Should().BeTrue());
         (await LoadCounterAsync(first)).Should().Be(Callers);

@@ -1,6 +1,7 @@
 using System.Threading.Channels;
-using Elarion.Abstractions.Modules;
+using Elarion.Abstractions.Dispatch;
 using Elarion.Actors.Diagnostics;
+using Elarion.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -141,7 +142,13 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
     internal Task LifecycleCompletion => _lifecycleCompleted.Task;
 
     internal void EnsureStarted() {
-        if (Interlocked.Exchange(ref _started, 1) == 0) _loop = Task.Run(RunAsync);
+        // The loop lives as long as the activation and serves every later caller, so it must not keep the execution
+        // context of the code that happened to reach the actor first: that code's activity, culture, the tenant a
+        // schedule's job runs in, a durable object's call in progress or a value the application keeps in an AsyncLocal
+        // would reach every later turn (spec 0086, FR-042). What a turn needs of its caller travels with the work item:
+        // the caller's ActivityContext.
+        if (Interlocked.Exchange(ref _started, 1) == 0)
+            _loop = OwnFlow.Start(this, static cell => Task.Run(cell.RunAsync));
     }
 
     // Atomically increments the pending count unless the cell is closed. The closed check and the
@@ -246,11 +253,6 @@ internal sealed class ActorCell<TActor> : IActorActivation where TActor : class 
             }
 
         var scope = _scopeFactory.CreateAsyncScope();
-        // The whole activation runs as the code of the actor's module (ADR-0172): its activation, every turn and its
-        // deactivation, so the SQL session of its scope takes on the module's database role when the host enforces
-        // module boundaries. The loop started on the first caller's execution context; without this its turns would
-        // run as that caller's module.
-        using var code = ModuleCode.EnterIfTracked(scope.ServiceProvider, typeof(TActor));
         TActor instance;
         ActorStateTracker? states;
         try {

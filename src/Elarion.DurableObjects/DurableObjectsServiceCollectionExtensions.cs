@@ -1,0 +1,56 @@
+using Elarion.Abstractions.DurableObjects;
+using Elarion.Abstractions.Jobs;
+using Elarion.DurableObjects;
+using Elarion.DurableObjects.Migrations;
+using Elarion.Jobs;
+using Elarion.Sql.Stores;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+// A registration extension lives in the namespace of the type it extends (ADR-0189).
+// ReSharper disable once CheckNamespace
+namespace Microsoft.Extensions.DependencyInjection;
+
+/// <summary>Registers the durable object runtime on the SQL session (spec 0074, ADR-0231).</summary>
+public static class DurableObjectsServiceCollectionExtensions {
+    /// <summary>
+    /// Registers <see cref="IDurableObjects"/> on the scope's SQL session, the jobs of the objects' alarms, and the
+    /// migration stream that creates <c>elarion_durable_objects</c>. A host on PostgreSQL that references
+    /// <c>Elarion.DurableObjects</c> gets this from the composition entry.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configuration">The host's configuration, passed on to the job store when this registers it.</param>
+    /// <returns>The same service collection for chaining.</returns>
+    /// <remarks>
+    /// The objects are the <see cref="DurableObjectDescriptor"/> singletons the build registers with each module. An alarm
+    /// is a job (spec 0074, FR-026): the job store is registered here when the host has not registered it itself. The
+    /// store keeps its table on PostgreSQL only (FR-028); its migration refuses another database by name.
+    /// </remarks>
+    public static IServiceCollection AddElarionDurableObjects(this IServiceCollection services,
+        IConfiguration? configuration = null) {
+        ArgumentNullException.ThrowIfNull(services);
+        // An alarm is a job: a host that registered the store itself, with its own options, keeps them.
+        if (services.All(static descriptor => descriptor.ServiceType != typeof(IJobs)))
+            services.AddElarionJobs(configuration);
+
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton(static sp => new DurableObjectCatalog(sp.GetServices<DurableObjectDescriptor>()));
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobDescriptorSource, DurableObjectCatalog>(
+            static sp => sp.GetRequiredService<DurableObjectCatalog>()));
+        services.TryAddSingleton<DurableObjectGate>();
+        services.TryAddScoped<DurableObjectRuntime>();
+        services.TryAddScoped<IDurableObjects>(static sp => sp.GetRequiredService<DurableObjectRuntime>());
+        services.TryAddScoped<IDurableObjectCalls>(static sp => sp.GetRequiredService<DurableObjectRuntime>());
+
+        StoreDatabase.AddStream(services, DurableObjectsMigrations.Stream);
+        if (services.All(static d => d.ServiceType != typeof(DurableObjectsMigrationMarker))) {
+            services.AddSingleton<DurableObjectsMigrationMarker>();
+            services.AddCodeMigration<DurableObjectsTableMigration>();
+        }
+
+        return services;
+    }
+
+    // Registers the migration step once, however often AddElarionDurableObjects is called.
+    private sealed class DurableObjectsMigrationMarker;
+}

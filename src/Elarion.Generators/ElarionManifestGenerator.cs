@@ -106,7 +106,7 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
 
         var rpcMethods = context.SyntaxProvider
             .ForAttributeWithMetadataName(
-                RpcMethodEmission.HandlerAttributeMetadataName,
+                RpcMethodEmission.OperationAttributeMetadataName,
                 static (node, _) => node is ClassDeclarationSyntax,
                 static (ctx, ct) => CreateRpcMethod(ctx, ct))
             .Where(static item => item.Model is not null || !item.Diagnostics.IsEmpty)
@@ -128,7 +128,7 @@ public sealed class ElarionManifestGenerator : IIncrementalGenerator {
                     source.Left.Left.Right.Right, source.Left.Right, source.Right, ct))
             .WithTrackingName("ManifestRpcErrorScopes");
 
-        // The client contracts of the HTTP-only endpoints (ADR-0219) are completed by the same stages.
+        // The client contracts of the endpoints off the operation wire (ADR-0219) are completed by the same stages.
         var scopedHttpEndpoints = httpEndpoints
             .Combine(ModuleProviders.CollectModules(context))
             .Combine(HandlerDecoratorDiscovery.Collect(context)

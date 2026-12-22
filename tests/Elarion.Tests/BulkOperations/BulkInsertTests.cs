@@ -41,8 +41,8 @@ public sealed class BulkInsertTests(BulkOperationsFixture fixture) : IClassFixtu
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
         var orders = Enumerable.Range(0, 25).Select(NewOrder).OrderBy(o => o.Id).ToList();
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var written = await context.Orders.ExecuteInsertAsync(orders, Ct);
 
         written.Should().Be(orders.Count);
@@ -63,8 +63,8 @@ public sealed class BulkInsertTests(BulkOperationsFixture fixture) : IClassFixtu
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
         var rows = Enumerable.Range(0, 25).Select(NewValueRow).ToList();
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var written = await context.ValueRows.ExecuteInsertAsync(rows, Ct);
 
         written.Should().Be(rows.Count);
@@ -151,8 +151,8 @@ public sealed class BulkInsertTests(BulkOperationsFixture fixture) : IClassFixtu
 
         var run = $"m-{mechanism}-{Guid.CreateVersion7():N}-";
         var events = Enumerable.Range(0, 5).Select(i => new BulkAuditEvent { Message = $"{run}{i}" }).ToList();
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         await context.AuditEvents.ExecuteInsertAsync(events, Ct);
 
         await using var verify = fixture.CreateContext();
@@ -212,7 +212,6 @@ public sealed class BulkInsertTests(BulkOperationsFixture fixture) : IClassFixtu
     public async Task ExecuteInsert_WritesTphDiscriminators(string mechanism) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        using var forced = BulkMechanisms.Force(mechanism);
         var dogs = new List<BulkDog> {
             new() { Id = Guid.CreateVersion7(), Name = "rex", FavoriteToy = "ball" },
             new() { Id = Guid.CreateVersion7(), Name = "bello", FavoriteToy = null }
@@ -220,6 +219,7 @@ public sealed class BulkInsertTests(BulkOperationsFixture fixture) : IClassFixtu
         var cats = new List<BulkCat> { new() { Id = Guid.CreateVersion7(), Name = "mio", Indoor = true } };
 
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         await context.Set<BulkDog>().ExecuteInsertAsync(dogs, Ct);
         await context.Set<BulkCat>().ExecuteInsertAsync(cats, Ct);
 
@@ -252,7 +252,6 @@ public sealed class BulkInsertTests(BulkOperationsFixture fixture) : IClassFixtu
     public async Task ExecuteInsert_RoundTripsComplexProperties(string mechanism) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        using var forced = BulkMechanisms.Force(mechanism);
         var shipments = Enumerable.Range(0, 20).Select(i => new BulkShipment {
             Id = Guid.CreateVersion7(),
             Reference = $"ship-{i}",
@@ -264,6 +263,7 @@ public sealed class BulkInsertTests(BulkOperationsFixture fixture) : IClassFixtu
         }).ToList();
 
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var written = await context.Shipments.ExecuteInsertAsync(shipments, Ct);
 
         written.Should().Be(shipments.Count);
@@ -286,7 +286,7 @@ public sealed class BulkInsertTests(BulkOperationsFixture fixture) : IClassFixtu
         await using var context = fixture.CreateContext();
         await context.Counters.ExecuteInsertAsync([new BulkCounter { Id = Guid.CreateVersion7(), Key = key, Count = 1 }], Ct);
 
-        using var forced = BulkMechanisms.Force(mechanism);
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var fresh = new BulkCounter { Id = Guid.CreateVersion7(), Key = $"fresh-{Guid.CreateVersion7():N}", Count = 2 };
         var act = async () => await context.Counters.ExecuteInsertAsync(
             [fresh, new BulkCounter { Id = Guid.CreateVersion7(), Key = key, Count = 3 }], Ct);

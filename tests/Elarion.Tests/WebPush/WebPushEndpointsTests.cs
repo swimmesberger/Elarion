@@ -5,8 +5,10 @@ using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Identity;
+using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Results;
 using Elarion.Tests.Authorization;
+using Elarion.Tests.Infrastructure;
 using Elarion.WebPush;
 using Elarion.WebPush.AspNetCore;
 using Microsoft.AspNetCore.Builder;
@@ -145,6 +147,51 @@ public sealed class WebPushEndpointsTests {
             .WithMessage("*PushSubscriptionRequest*WebPushUnsubscribeRequest*WebPushPublicKeyRequest*");
     }
 
+    // Spec 0086, FR-043: a browser is a caller, so the handlers the endpoints dispatch to must be ways in. The keyed
+    // HandlerMetadata is what the generated registration of a handler adds.
+    [Fact]
+    public async Task Spec0086_FR043_MapElarionWebPush_WithAHandlerThatIsNoOperation_FailsNamingItAndTheWayIn() {
+        await using var app = BuildWithHandlers(typeof(SubscribeHandler), subscribeHasAWayIn: false);
+
+        var act = () => app.MapElarionWebPush();
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*SubscribeHandler*subscribe endpoint*[Operation(Transports = OperationTransports.None)]*");
+    }
+
+    [Fact]
+    public async Task Spec0086_FR043_MapElarionWebPush_WithHandlersThatAreOperations_Maps() {
+        await using var app = BuildWithHandlers(typeof(SubscribeOperation), subscribeHasAWayIn: true);
+
+        var act = () => app.MapElarionWebPush();
+
+        act.Should().NotThrow();
+    }
+
+    // The metadata names the handler; the way in is what the generator registers for an operation only.
+    private static WebApplication BuildWithHandlers(Type subscribeHandler, bool subscribeHasAWayIn) {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.Services.AddElarionWebPush(options => options.Subject = "mailto:ops@example.com");
+        builder.Services.AddSingleton(new PipelineProbe());
+        builder.Services.AddScoped<IHandler<PushSubscriptionRequest, Result<Unit>>, SubscribeHandler>();
+        if (subscribeHasAWayIn) builder.Services.AddWayIn<PushSubscriptionRequest, Result<Unit>>();
+        builder.Services.AddScoped<IHandler<WebPushUnsubscribeRequest, Result<Unit>>, UnsubscribeHandler>();
+        builder.Services.AddWayIn<WebPushUnsubscribeRequest, Result<Unit>>();
+        builder.Services.AddScoped<IHandler<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>>, PublicKeyHandler>();
+        builder.Services.AddWayIn<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>>();
+        builder.Services.AddKeyedSingleton<HandlerMetadata>(typeof(PushSubscriptionRequest),
+            new HandlerMetadata(subscribeHandler, typeof(PushSubscriptionRequest), typeof(Result<Unit>)));
+        return builder.Build();
+    }
+
+    [Operation(Transports = OperationTransports.None)]
+    private sealed class SubscribeOperation : IHandler<PushSubscriptionRequest, Result<Unit>> {
+        public ValueTask<Result<Unit>> HandleAsync(PushSubscriptionRequest request, CancellationToken ct) {
+            throw new NotSupportedException();
+        }
+    }
+
     private static StringContent Json(string json) {
         return new StringContent(json, Encoding.UTF8, "application/json");
     }
@@ -156,13 +203,16 @@ public sealed class WebPushEndpointsTests {
         builder.Logging.ClearProviders();
         builder.Services.AddScoped(_ => user ?? new FakeCurrentUser { UserId = "alice", IsAuthenticated = true });
         builder.Services.AddElarionWebPush(options => options.Subject = "mailto:ops@example.com");
-        // What the application declares: three [Handler]s delegating to the service. The probe stands in for the
+        // What the application declares: three [Operation]s delegating to the service. The probe stands in for the
         // decorators the generator wraps around them (authorization, audit, rate limiting).
         builder.Services.AddSingleton(pipeline);
         builder.Services.AddScoped<IHandler<PushSubscriptionRequest, Result<Unit>>, SubscribeHandler>();
+        builder.Services.AddWayIn<PushSubscriptionRequest, Result<Unit>>();
         builder.Services.AddScoped<IHandler<WebPushUnsubscribeRequest, Result<Unit>>, UnsubscribeHandler>();
+        builder.Services.AddWayIn<WebPushUnsubscribeRequest, Result<Unit>>();
         builder.Services.AddScoped<IHandler<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>>, PublicKeyHandler>();
-        builder.Services.AddKeyedSingleton<IHandlerGate>(typeof(PushSubscriptionRequest), new ProbeGate(pipeline));
+        builder.Services.AddWayIn<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>>();
+        builder.Services.AddKeyedSingleton<IOperationGate>(typeof(PushSubscriptionRequest), new ProbeGate(pipeline));
 
         var app = builder.Build();
         app.MapElarionWebPush();
@@ -194,7 +244,7 @@ public sealed class WebPushEndpointsTests {
         public AppError? Gate { get; init; }
     }
 
-    private sealed class ProbeGate(PipelineProbe probe) : IHandlerGate {
+    private sealed class ProbeGate(PipelineProbe probe) : IOperationGate {
         public ValueTask<AppError?> EvaluateAsync(IServiceProvider scope, CancellationToken ct) {
             return ValueTask.FromResult(probe.Gate);
         }

@@ -6,13 +6,14 @@
          <ElarionGeneration>false</ElarionGeneration>      the assembly references Elarion for its types only
          <ElarionBootstrapper>true</ElarionBootstrapper>   a test project or a tool that composes a host of its own
          <ElarionBootstrapper>false</ElarionBootstrapper>  an executable that is no Elarion host -->
-  <!-- The module boundary's warnings on code that may go around it on purpose (ADR-0181) stay warnings under
-       TreatWarningsAsErrors: a connection past the SQL session (ELMOD028) and a SECURITY DEFINER routine in a module's
-       migration script (ELMOD029). The deliberate case is suppressed where it is written, with its reason. So does a
-       name without a schema that several schemas hold (ELMOD030, ADR-0182): the snapshot cannot tell which one the
-       connection reads, so the build asks for the schema without failing. -->
+  <!-- The module boundary's warning on code that may go around it on purpose (ADR-0181) stays a warning under
+       TreatWarningsAsErrors: a SECURITY DEFINER routine in a module's migration script (ELMOD029). The deliberate case
+       is suppressed where it is written, with its reason. So does a name without a schema that several schemas hold
+       (ELMOD030, ADR-0182): the snapshot cannot tell which one the connection reads, so the build asks for the schema
+       without failing. And so does a relation name a module's SQL text completes at run time (ELMOD035, ADR-0248): it
+       may well be one of the module's own tables, a partition or a table per period. -->
   <PropertyGroup>
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);ELMOD028;ELMOD029;ELMOD030</WarningsNotAsErrors>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);ELMOD029;ELMOD030;ELMOD035</WarningsNotAsErrors>
   </PropertyGroup>
 
   <!-- A switch expression that misses a case is an error (ADR-0210): a handler that gains a declared error must be seen
@@ -36,8 +37,12 @@
        package's version. A host's build copies them into its web application and does not serve them
        (Elarion.AspNetCore's build file). In a host, which is no library, ElarionUiPackage items name the UI packages of
        its application modules, whose schemas the schema export writes; nothing is packed there. -->
+  <!-- The stamp of what the build took from dist/, which the pack check reads. Below obj/<configuration>/, not the target
+       framework's folder: the pack runs in the outer build of a project that names TargetFrameworks, which has none.
+       BaseIntermediateOutputPath, not IntermediateOutputPath: a project that imports this file in its own body
+       (Elarion.Jobs, inside the repository) evaluates it before the SDK sets the latter. -->
   <PropertyGroup>
-    <_ElarionUiPackageStamp>$(IntermediateOutputPath)elarion-ui-package.files</_ElarionUiPackageStamp>
+    <_ElarionUiPackageStamp>$(BaseIntermediateOutputPath)$(Configuration)$([System.IO.Path]::DirectorySeparatorChar)elarion-ui-package.files</_ElarionUiPackageStamp>
   </PropertyGroup>
 
   <!-- Writes a UI package's package.json in its published shape. An inline task compiles against .NET Standard, which has

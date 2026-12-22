@@ -1,9 +1,14 @@
+using System.Text.Json.Serialization;
+
 namespace Elarion.Abstractions;
 
 /// <summary>
 /// Categorizes the kind of application error.
-/// The transport layer is responsible for mapping these to protocol-specific codes.
+/// The transport layer is responsible for mapping these to protocol-specific codes. Written to JSON by its member name,
+/// as the framework's own context writes it, so an error carried inside a module's answer agrees with the error a
+/// transport answers.
 /// </summary>
+[JsonConverter(typeof(JsonStringEnumConverter<ErrorKind>))]
 public enum ErrorKind {
     /// <summary>Invalid input or constraint violation.</summary>
     Validation,

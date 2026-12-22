@@ -23,7 +23,7 @@ namespace Elarion.Pipeline;
 /// When the database aborted the transaction (a serialization failure or a deadlock), nothing of it was committed, and
 /// this scope owned the transaction, the handler runs again from its first read, up to the declared number of runs,
 /// after a short random delay; the after-commit work and the tracked changes of the failed run are discarded first
-/// (ADR-0147). A scope that joined an open transaction leaves such a failure to the owner of that transaction, which
+/// (ADR-0147); the after-commit work is the scope's queue, which the generator passes. A scope that joined an open transaction leaves such a failure to the owner of that transaction, which
 /// runs the whole of it again.
 /// </para>
 /// <para>
@@ -45,7 +45,8 @@ public sealed class TransactionDecorator<TRequest, TResponse>(
     HandlerMetadata? handler = null,
     ILoggerFactory? loggerFactory = null,
     TransactionDeclaration declaration = default,
-    TransactionOptions? options = null
+    TransactionOptions? options = null,
+    AfterCommitWork? afterCommit = null
 ) : IHandler<TRequest, TResponse> {
     private readonly TransactionOptions _options = options ?? TransactionOptions.Default;
 
@@ -73,7 +74,7 @@ public sealed class TransactionDecorator<TRequest, TResponse>(
     /// </remarks>
     public async ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
         for (var run = 1;; run++) {
-            var afterCommitMark = AfterCommitWork.Mark();
+            var afterCommitMark = afterCommit?.Mark() ?? 0;
             var ownsTransaction = false;
             ConcurrencyFailureKind aborted;
             UnitOfWorkFailureAnswer<TResponse> answer;
@@ -102,7 +103,8 @@ public sealed class TransactionDecorator<TRequest, TResponse>(
                 return answer.Failure;
             }
 
-            await UnitOfWorkRuns.PrepareAsync(unitOfWork, Handler, aborted, run, afterCommitMark, _options, ct)
+            await UnitOfWorkRuns.PrepareAsync(
+                    unitOfWork, Handler, aborted, run, afterCommit, afterCommitMark, _options, ct)
                 .ConfigureAwait(false);
         }
     }

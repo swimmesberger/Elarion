@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>IConfiguration adapter for Elarion settings: surfaces global settings as an IConfiguration provider with IChangeToken reload (so IOptionsMonitor and the scheduler's variable substitution pick up runtime changes), over any ISettingsStore backend.</Description>
+    <Description>IConfiguration adapter for Elarion settings: surfaces global settings as an IConfiguration provider with IChangeToken reload (so IOptionsMonitor and the placeholders of schedules and node timers pick up runtime changes), over any ISettingsStore backend.</Description>
   </PropertyGroup>
 
   <ItemGroup>

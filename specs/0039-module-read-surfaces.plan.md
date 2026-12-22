@@ -76,6 +76,10 @@ forwarders.
 
 ## Roles (FR-025 to FR-030, FR-032, FR-033)
 
+[Spec 0089](0089-module-roles-without-a-role-switch.md) removed the role switch and everything this section, the
+contract forwarders and the edges below build for it (FR-027, FR-028, FR-032, FR-033, FR-036 to FR-038); what stays is
+the roles, their grants and the streams that migrate under them, and `ELMOD029`. The section records how it was built.
+
 - `Elarion.Abstractions`: `ModuleCode` (an `AsyncLocal<Type?>`, `Enter`, `EnterIfTracked`) and `ModuleCodeTracking`.
   It sits in Abstractions because `Elarion.Sql` reads it and may not reference core (ADR-0034); the cost is a runtime
   type in the contracts package.

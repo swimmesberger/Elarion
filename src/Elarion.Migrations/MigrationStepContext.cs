@@ -26,9 +26,9 @@ public sealed class MigrationStepContext {
     /// A fresh scope per step, disposed afterwards: resolve a <c>DbContext</c>, an <c>ISqlSession</c> or any
     /// scoped service here. Services resolved from it use their <em>own</em> connections, outside
     /// <see cref="Transaction"/> — their writes are not rolled back when the step fails, so a conversion that
-    /// goes through them must be idempotent. The step runs as its stream's module code (<c>ModuleCode</c>), so under
-    /// enforced module boundaries (ADR-0172) a session resolved here runs as the stream's role and the objects it creates
-    /// are owned by it. A runner constructed without a service provider exposes an empty one.
+    /// goes through them must be idempotent. Such a connection runs as the login, not as the stream's role; under module
+    /// roles (ADR-0248) the objects it creates in the module's schema are handed to the stream's role when the stream
+    /// completes. A runner constructed without a service provider exposes an empty one.
     /// </summary>
     public IServiceProvider Services { get; }
 

@@ -62,7 +62,8 @@ public sealed class PreviewDecorator<TRequest, TResponse, TOutcome>(
     IEnumerable<IUnitOfWorkFailureTranslator>? failureTranslators = null,
     IEnumerable<IConcurrencyFailureClassifier>? concurrencyFailureClassifiers = null,
     HandlerMetadata? handler = null,
-    ILoggerFactory? loggerFactory = null
+    ILoggerFactory? loggerFactory = null,
+    AfterCommitWork? afterCommit = null
 ) : IHandler<TRequest, TResponse>
     where TRequest : IPreviewableRequest
     where TResponse : IValueResult<TResponse, TOutcome>
@@ -101,7 +102,7 @@ public sealed class PreviewDecorator<TRequest, TResponse, TOutcome>(
         // handler's nested scope is answered there by the transaction decorator, when the pipeline holds one, except an
         // aborted transaction, which the nested scope leaves to this one. A preview is not run again (ADR-0147): the
         // caller previews again.
-        var afterCommitMark = AfterCommitWork.Mark();
+        var afterCommitMark = afterCommit?.Mark() ?? 0;
         var ownsTransaction = false;
         UnitOfWorkFailureAnswer<TResponse> answer;
         try {
@@ -114,7 +115,7 @@ public sealed class PreviewDecorator<TRequest, TResponse, TOutcome>(
                                        ex, Handler, _failureTranslators, _classifiers, ownsTransaction, out answer)) { }
 
         RecordOutcome("failed");
-        AfterCommitWork.DiscardTo(afterCommitMark);
+        afterCommit?.DiscardTo(afterCommitMark);
         UnitOfWorkFailureAnswers.Report(answer, loggerFactory);
         return answer.Failure;
     }
@@ -130,7 +131,7 @@ public sealed class PreviewDecorator<TRequest, TResponse, TOutcome>(
         var response = await RunInNestedScopeAsync(owner, request, ct).ConfigureAwait(false);
         if (!response.IsSuccess) {
             RecordOutcome("failed");
-            AfterCommitWork.DiscardTo(afterCommitMark);
+            afterCommit?.DiscardTo(afterCommitMark);
             await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             return response;
         }
@@ -140,7 +141,7 @@ public sealed class PreviewDecorator<TRequest, TResponse, TOutcome>(
 
         if (preview) {
             RecordOutcome("previewed");
-            AfterCommitWork.DiscardTo(afterCommitMark);
+            afterCommit?.DiscardTo(afterCommitMark);
             await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             return TResponse.Success(stamped);
         }
@@ -152,7 +153,7 @@ public sealed class PreviewDecorator<TRequest, TResponse, TOutcome>(
         }
 
         RecordOutcome("changed");
-        AfterCommitWork.DiscardTo(afterCommitMark);
+        afterCommit?.DiscardTo(afterCommitMark);
         await scope.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
         return TResponse.Failure(AppError.Conflict(
             "The outcome changed since the preview; nothing was committed. Review the new outcome and confirm again.",

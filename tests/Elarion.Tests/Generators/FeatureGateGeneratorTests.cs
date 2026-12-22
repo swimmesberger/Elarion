@@ -65,6 +65,7 @@ public sealed class FeatureGateGeneratorTests {
                                   public sealed record DoThingCommand(int Id) : ICommand;
                                   public sealed record DoThingResponse(string Name);
 
+                                  [Operation]
                                   [RequirePermission("billing", "write")]
                                   [FeatureGate("new-billing")]
                                   public sealed class GuardedGatedHandler : IHandler<DoThingCommand, Result<DoThingResponse>> {

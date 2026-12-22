@@ -20,7 +20,7 @@ A module the host names in `[assembly: SwitchableModules]` is enabled by default
 
 | Key | Default | Effect |
 | --- | --- | --- |
-| `Modules:{Name}:Enabled` | `true` | Disables a module the host names in `[assembly: SwitchableModules]`: its services, its parts' registrations, handlers, endpoints, JSON metadata, and scheduled jobs; its migrations still run. `false` for any other module refuses start, and so does disabling a module an enabled module depends on. |
+| `Modules:{Name}:Enabled` | `true` | Disables a module the host names in `[assembly: SwitchableModules]`: its services, its parts' registrations, handlers, endpoints, JSON metadata, jobs with their schedules, and node timers; its migrations still run. `false` for any other module refuses start, and so does disabling a module an enabled module depends on. |
 
 See [Modules](/docs/concepts/modules).
 
@@ -56,41 +56,58 @@ Generation needs no assembly attribute: it runs in every assembly that reference
 A repository that references the generator as a project, not through the package, imports
 `src/Elarion/buildTransitive/Elarion.targets` itself. See [Source generation](/docs/concepts/source-generation).
 
-## Scheduler
+## Durable jobs
 
-Read by the scheduler, which `builder.AddElarion(…)` registers when a composed module has a scheduled job:
+Read by the job store and its worker (`Elarion.Jobs`), which `builder.AddElarion(…)` registers for a host with a SQL
+database. The worker reads the section again at every claim, so a changed limit applies without a restart;
+`RunWorker` is read once, when the host starts.
 
 ```json
 {
-  "Scheduler": {
-    "Enabled": true,
-    "MaxConcurrentExecutions": 8,
-    "MaxRetainedCompletedJobs": 1024,
-    "MaxMisfireCatchUpRuns": 32
+  "Elarion": {
+    "Jobs": {
+      "MaxConcurrentJobs": 4,
+      "Queues": {
+        "deploy": { "PerNode": 1, "AcrossNodes": 2 }
+      }
+    }
   }
 }
 ```
 
-| Key | Default | Effect |
+| Key | Default | Meaning |
 | --- | --- | --- |
-| `Scheduler:Enabled` | `true` | Master switch for the in-memory scheduler. When `false`, descriptor-declared jobs are not enqueued and the runtime `IJobScheduler` enqueue/schedule APIs throw `InvalidOperationException` (a disabled instance never drains its queue). |
-| `Scheduler:MaxConcurrentExecutions` | `Environment.ProcessorCount` (at least 1) | Global cap on concurrent job executions. |
-| `Scheduler:MaxRetainedCompletedJobs` | `1024` | How many terminal job states are kept in memory. |
-| `Scheduler:MaxMisfireCatchUpRuns` | `32` | Upper bound on catch-up runs for the `CatchUp` misfire policy. |
+| `Elarion:Jobs:RunWorker` | `true` | Whether this node runs jobs. A node with `false` still enqueues, follows, cancels and retries them. |
+| `Elarion:Jobs:MaxConcurrentJobs` | `10` | How many jobs this node runs at once, across its queues. |
+| `Elarion:Jobs:PollingInterval` | `00:00:01` | How long the worker waits between claims when nothing woke it. A job enqueued on this node wakes it after the commit; one enqueued on another node waits up to this long, unless that node woke this one (`WakeOtherNodes`). |
+| `Elarion:Jobs:WakeOtherNodes` | `true` | PostgreSQL only. Whether a node that commits a due job it cannot start itself tells the other nodes with a `NOTIFY`, and whether a node that runs jobs listens for it on one connection. With `false` jobs are found by polling. See [Waking other nodes](/docs/capabilities/jobs#waking-other-nodes). |
+| `Elarion:Jobs:SucceededRetention` | `7.00:00:00` | How long a job that succeeded, was cancelled or was superseded is kept. |
+| `Elarion:Jobs:FailedRetention` | `90.00:00:00` | How long a job that failed or was interrupted is kept. |
+| `Elarion:Jobs:ShutdownGrace` | `00:00:10` | How long a shutdown waits for the running jobs before it cancels their tokens. |
+| `Elarion:Jobs:Queues:{name}:PerNode` | none | How many jobs of the queue one node runs at once. `0` keeps the node out of the queue. |
+| `Elarion:Jobs:Queues:{name}:AcrossNodes` | none | How many jobs of the queue run at once across all nodes. |
+| `Elarion:Jobs:Queues:{name}:Priority` | `0` | The queue's [priority](/docs/capabilities/jobs#a-priority-among-queues), a whole number that may be negative: a node offers its free places to the highest first. Read at every claim. |
+| `Elarion:Jobs:Queues:{name}:Weight` | `1` | The queue's [weight](/docs/capabilities/jobs#a-weight-among-the-queues-of-one-priority), a whole number from 1 to 1000: the queues of one priority share the jobs a node starts in proportion to their weights. Read at every claim. |
 
-See [Scheduling](/docs/capabilities/scheduling).
+Time spans are written as `TimeSpan` text and must be positive; counts are positive integers, and `PerNode` may also be
+`0`. A value that cannot be read stops the host and names the key. The options can also be
+[set in code](/docs/capabilities/jobs#limits-in-code); the configuration section is read on top of them.
 
-## Scheduled job placeholders
+See [Durable jobs](/docs/capabilities/jobs).
 
-`[ScheduledJob]` string properties (`FixedRate`, `FixedDelay`, `Cron`, `Enabled`, …) support
-Spring-style configuration placeholders, re-resolved per occurrence:
+## Schedule and node timer placeholders
+
+The values of `[Schedule]` (`Cron`, `TimeZone`, `Every`, `Enabled`) and of `[NodeTimer]` (the interval,
+`InitialDelay`, `Enabled`) take configuration placeholders. A changed value applies without a restart, and the host
+refuses to start with a value that cannot be used:
 
 | Placeholder | Behavior |
 | --- | --- |
-| `${Jobs:Interval}` | Resolve the key; throw during resolution if missing. |
-| `${Jobs:Interval:-15m}` | Resolve the key; fall back to `15m` if missing or blank. |
+| `${Reports:Every}` | Resolve the key. A missing key stands for a value that is not declared: `Enabled` is then on, and a schedule left with neither `Cron` nor `Every` refuses the host at start. |
+| `${Reports:Every:-15m}` | Resolve the key; fall back to `15m` if missing or blank. |
 
-See [Schedules](/docs/capabilities/scheduling/schedules).
+There is no configuration section for schedules: they run on the nodes that run jobs (`Elarion:Jobs:RunWorker`).
+See [Schedules and node timers](/docs/capabilities/schedules-and-timers).
 
 ## Feature flags
 
@@ -390,30 +407,35 @@ builder.AddElarion(elarion => elarion
 See [Authorization](/docs/concepts/authorization) and
 [Resource authorization](/docs/concepts/resource-authorization#hidden-not-forbidden).
 
-## Module boundaries (options, not config)
+## Module roles (options, not config)
 
-`EnforceModuleBoundaries(o => …)` after `UsePostgreSql(…)` or `UsePostgreSqlTenantStores(…)` gives every module with a
-schema a PostgreSQL role of its own, which may read another module's schema only through its read surface
-(`[ReadSurface]`); `db migrate` creates and grants the roles, and every path that runs a module's code (a handler,
-stream handler, scheduled job, event consumer, actor, connection, code migration step, seed, and a call through another
-module's contract) runs its statements under its module's role. A host that names SQLite throws: SQLite has no roles,
+`UseModuleRoles(roles => …)` after `UsePostgreSql(…)` or `UsePostgreSqlTenantStores(…)` gives every module with a
+schema a PostgreSQL role of its own, which owns the module's objects and may read another module's schema only through
+its read surface (`[ReadSurface]`); `db migrate` creates and grants the roles and runs each module's migrations under
+its role. While the host serves it sends no role statement: a host of several modules runs as the login, which inherits
+every role, and the database refuses nothing between its modules. A host that names SQLite throws: SQLite has no roles,
 and the build-time module checks are the guard there.
 
 ```csharp
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(connectionString)
-    .EnforceModuleBoundaries());
+    .UseModuleRoles());                                   // or roles => roles.RunAs = "Statistics"
 ```
 
 | Option | Default |
 | --- | --- |
 | `RolePrefix` | the login (`Username`) of the connection string — what the role names start with: `{prefix}_{schema}` for a module, `{prefix}$app` for the application. A name longer than 63 bytes keeps its start and ends in `_` and eight hex digits of a hash of the whole name. Set it when the connection string names no login, or when the login that migrates is not the login that serves |
+| `RunAs` | `null`, the host runs as the login. A module's name, as `[AppModule("Name")]` declares it: every connection of the application's database and of each tenant's store starts with that module's role (the start-up option `-c role=…`, after the `Options` the application set), so the database refuses a statement on another module's private relation with SQLSTATE `42501`, whatever the login may do. `db migrate` and `db drop-stream` connect as the login, without it |
 
-The login that migrates needs `CREATEROLE` (or is a superuser); without it `db migrate` stops and says so. The login may
-take on every role and inherits only the application's (PostgreSQL 16, the minimum, ADR-0177). Code in no module does
-not run as the login: its statements take on the application's role, one role statement per transaction like a
-module's, so it reads the read surfaces and the application's schema and never a module's private table, even when the
-login is a superuser.
+The host refuses to start, with one sentence, when `RunAs` names a module it does not compose or one that declares no
+schema (the sentence names the module), and when the application handed `AddElarionPostgreSql` a data source it built
+itself (the sentence says that the role is set on a data source the framework builds: pass the connection string and
+configure the builder through `configure`).
+
+The login that migrates needs `CREATEROLE` (or is a superuser); without it `db migrate` stops and says so. The login is a
+member of every role, inherits it and may take it on (PostgreSQL 16, the minimum, ADR-0177); `db migrate` runs before
+a new version serves, and before a host that runs as a module serves, because it creates the role. See
+[Migrations › Module roles](/docs/capabilities/migrations#module-roles).
 
 ## Idempotency purge (options, not config)
 

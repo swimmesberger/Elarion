@@ -58,14 +58,14 @@ module. A common per-module layout:
 MyApp.Application/Modules/Clients/
 ├─ ClientsModule.cs            # [AppModule("Clients")] + optional ConfigureServices
 ├─ Handlers/
-│  ├─ GetClient.cs             # [Handler] IHandler<Query, Result<Response>>
-│  └─ CreateClient.cs          # handler; its Command carries the DataAnnotations constraints
+│  ├─ GetClient.cs             # [Operation] IHandler<Query, Result<Response>>
+│  └─ CreateClient.cs          # [Operation] handler; its Command carries the DataAnnotations constraints
 └─ Services/
    └─ ClientNumberGenerator.cs # [Service] implementation
 ```
 
 For each `[AppModule]`, the generators emit a `{Module}ElarionModuleServices.ConfigureDefaultServices(IServiceCollection)`
-method that auto-wires the module's handlers, services, validation metadata, scheduled jobs, and event
+method that auto-wires the module's handlers, services, validation metadata, node timers, and event
 consumers. The host bootstrapper calls it for every enabled module — you do not hand-write any
 `Add{Module}…()` calls. The optional `ConfigureServices` method on the module is reserved for
 non-generated registrations. See [Modules](/docs/concepts/modules) for the full model.
@@ -126,7 +126,9 @@ concrete infrastructure classes, or deployment-specific packages.
 3. Add services under the namespace and annotate them with `[Service]`.
 4. Add handlers implementing `IHandler<TRequest, Result<TResponse>>`, with DataAnnotations
    constraints on their request DTOs where the input has a shape to enforce.
-5. Mark handlers for a transport, e.g. `[Handler("billing.someAction")]` or `[HttpEndpoint("billing")]`.
+5. Make each handler a caller may reach an operation with `[Operation("billing.someAction")]`, and add
+   `[HttpEndpoint("billing")]` beside it for a REST route. A handler without `[Operation]` is no way in: the application
+   runs it, from a job, the delivery of an event, or another handler that sends it through `IHandlerSender`.
 6. Build. The generators emit the module's `ConfigureDefaultServices`, which the host bootstrapper
    calls automatically, and the JSON metadata of its contract types — there is no registration list to
    maintain. A contract shape they cannot describe fails the build with `ELRPC016`, whose code fix

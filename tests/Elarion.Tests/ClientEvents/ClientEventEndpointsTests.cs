@@ -5,6 +5,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.ClientEvents;
 using Elarion.Abstractions.Identity;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
 using Elarion.Authorization;
 using Elarion.ClientEvents;
@@ -271,6 +272,36 @@ public sealed partial class ClientEventEndpointsTests {
         frame.Should().ContainSingle(line => line.StartsWith("data: ") && line.Contains(globalId.ToString()));
     }
 
+    [Fact]
+    public async Task Spec0085_FR005_PerTenantStream_TakesTheTenantOfTheRequest_NotOneTheClientNames() {
+        // The tenant comes from the request scope's tenant context; a "tenant" the client adds to its
+        // subscription is not a field of the request and changes nothing.
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await StartAsync(
+            ct,
+            configureTopics: events => events.AddTopic<InvoiceChanged>("test.invoiceChanged", t => t.PerTenant()),
+            configureServices: services => services.AddScoped<ITenantContext>(_ => new FixedTenant("tenant-a")));
+
+        using var response = await host.Client.GetAsync(
+            SubscriptionsUrl("""[{"topic":"test.invoiceChanged","tenant":"tenant-b"}]"""),
+            HttpCompletionOption.ResponseHeadersRead, ct);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
+        var connected = await ReadFrameAsync(reader, ct);
+        connected.Should().Contain("event: elarion.connected");
+
+        await host.Publisher.PublishAsync(
+            new InvoiceChanged { InvoiceId = Guid.CreateVersion7() }, ClientEventScope.Tenant("tenant-b"), ct);
+        var forA = Guid.CreateVersion7();
+        await host.Publisher.PublishAsync(
+            new InvoiceChanged { InvoiceId = forA }, ClientEventScope.Tenant("tenant-a"), ct);
+
+        // The next frame is tenant A's event: tenant B's was never written to this stream.
+        var frame = await ReadFrameAsync(reader, ct);
+        frame.Should().ContainSingle(line => line.StartsWith("data: ") && line.Contains(forA.ToString()));
+    }
+
     private static async Task<List<string>> ReadFrameAsync(StreamReader reader, CancellationToken ct) {
         var lines = new List<string>();
         while (await reader.ReadLineAsync(ct) is { } line) {
@@ -337,6 +368,20 @@ public sealed partial class ClientEventEndpointsTests {
 
         public bool IsInRole(string role) {
             return false;
+        }
+    }
+
+    private sealed class FixedTenant(string tenantId) : ITenantContext {
+        public string? TenantId { get; } = tenantId;
+
+        public bool IsSystemScope => false;
+
+        public IDisposable SystemScope() {
+            throw new NotSupportedException();
+        }
+
+        public IDisposable Scope(string tenantId) {
+            throw new NotSupportedException();
         }
     }
 

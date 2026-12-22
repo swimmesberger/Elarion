@@ -1,7 +1,9 @@
 using System.Data.Common;
 using AwesomeAssertions;
+using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Migrations;
+using Elarion.Pipeline;
 using Elarion.Sql;
 using Elarion.Testing.Sql;
 using Elarion.Tests.Migrations;
@@ -14,7 +16,8 @@ namespace Elarion.Tests.Testing;
 /// The SQL test fixture (ADR-0154, spec 0027) on every provider: the database is leased and migrated, a test scope
 /// rolls back what its handlers committed, a reset empties the tables and writes the required data again, a test scope
 /// after a committing test starts from a reset, the pool hands a database back clean, a host on another database is
-/// refused, and the statement log reports a statement run many times on one session.
+/// refused, the statement log reports a statement run many times on one session, and a test scope sends a caller's call
+/// through the way in and a handler that is no operation as the application.
 /// </summary>
 public abstract class ElarionTestFixtureScenarios {
     protected static CancellationToken TestToken => TestContext.Current.CancellationToken;
@@ -60,6 +63,36 @@ public abstract class ElarionTestFixtureScenarios {
         }
 
         (await CountAsync(host, "SELECT count(*) FROM orders")).Should().Be(0);
+    }
+
+    // Spec 0088, FR-023: the test scope sends a caller's call through the way in and the application's send through the
+    // handler. CountOrders has both registrations, and its way in answers what its handler does not, so the answer says
+    // which one was sent.
+    [Fact]
+    public async Task Spec0088_FR023_ATestScope_SendsThroughTheWayIn_AndAsTheApplicationThroughTheHandler() {
+        await using var host = await StartAsync();
+        await using var scope = await host.BeginScopeAsync(cancellationToken: TestToken);
+
+        var asACaller = await scope.SendAsync<CountOrders, long>(new CountOrders(), TestToken);
+        var asTheApplication = await scope.SendAsApplicationAsync<CountOrders, long>(new CountOrders(), TestToken);
+
+        asACaller.Value.Should().Be(WayInAnswer, "SendAsync sends through the way in");
+        asTheApplication.Value.Should().Be(0, "SendAsApplicationAsync sends through the handler");
+    }
+
+    // Spec 0086, FR-038, as spec 0088 keeps it: a handler that is no operation has no way in, so the test scope cannot
+    // send it as a caller; it sends it as the application, as the job worker or an event's delivery would.
+    [Fact]
+    public async Task Spec0088_FR023_ATestScope_SendsAHandlerThatIsNoOperation_OnlyAsTheApplication() {
+        await using var host = await StartAsync();
+        await using var scope = await host.BeginScopeAsync(cancellationToken: TestToken);
+
+        var asACaller = async () => await scope.SendAsync<CountNotes, long>(new CountNotes(), TestToken);
+        var asTheApplication = await scope.SendAsApplicationAsync<CountNotes, long>(new CountNotes(), TestToken);
+
+        (await asACaller.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
+            .Contain(nameof(CountNotes)).And.Contain("[Operation]").And.Contain("SendAsApplicationAsync");
+        asTheApplication.Value.Should().Be(0);
     }
 
     [Fact]
@@ -141,9 +174,18 @@ public abstract class ElarionTestFixtureScenarios {
         var pool = "pool-" + Guid.CreateVersion7().ToString("N");
         var wrong = new Host(this, pool, redirect: false);
 
-        var act = async () => await wrong.InitializeAsync();
+        InvalidOperationException? refused = null;
+        try {
+            await wrong.InitializeAsync();
+        }
+        catch (InvalidOperationException exception) {
+            refused = exception;
+        }
 
-        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("not to the test database");
+        // Without a database server the fixture starts no host and refuses nothing: there is nothing to test.
+        Assert.SkipWhen(wrong.UnavailableReason is not null, wrong.UnavailableReason ?? "");
+        refused.Should().NotBeNull("a host that is connected to another database is refused");
+        refused!.Message.Should().Contain("not to the test database");
         wrong.Stopped.Should().BeTrue("a failed start stops the host");
         await using var next = await StartAsync(pool);
         next.Database.Name.Should().NotBe(wrong.LeasedName, "a database a failed start may have half-migrated is dropped");
@@ -218,6 +260,14 @@ public abstract class ElarionTestFixtureScenarios {
             });
             services.AddRequiredData<OrderStatuses>();
             services.AddSeedData<DemoOrders>();
+            // An operation, registered as its handler and as its way in, and a handler that is no operation, which has
+            // no way in.
+            services.AddElarionHandlerSender();
+            services.AddScoped<IHandler<CountOrders, Result<long>>>(static provider =>
+                new CountOrdersHandler(provider.GetRequiredService<ISqlSession>()));
+            services.AddScoped<IOperation<CountOrders, Result<long>>, CountOrdersWayIn>();
+            services.AddScoped<IHandler<CountNotes, Result<long>>>(static provider =>
+                new CountNotesHandler(provider.GetRequiredService<ISqlSession>()));
             if (redirect) database.Redirect(services);
             _provider = services.BuildServiceProvider();
             return ValueTask.FromResult<IServiceProvider>(_provider);
@@ -226,6 +276,30 @@ public abstract class ElarionTestFixtureScenarios {
         protected override async ValueTask StopHostAsync() {
             Stopped = true;
             if (_provider is not null) await _provider.DisposeAsync();
+        }
+    }
+
+    private const long WayInAnswer = -1;
+
+    private sealed record CountOrders : IQuery;
+
+    private sealed class CountOrdersHandler(ISqlSession session) : IHandler<CountOrders, Result<long>> {
+        public async ValueTask<Result<long>> HandleAsync(CountOrders request, CancellationToken ct) {
+            return await session.QueryValueAsync<long>($"SELECT count(*) FROM orders", ct);
+        }
+    }
+
+    private sealed class CountOrdersWayIn : IOperation<CountOrders, Result<long>> {
+        public ValueTask<Result<long>> HandleAsync(CountOrders request, CancellationToken ct) {
+            return ValueTask.FromResult<Result<long>>(WayInAnswer);
+        }
+    }
+
+    private sealed record CountNotes : IQuery;
+
+    private sealed class CountNotesHandler(ISqlSession session) : IHandler<CountNotes, Result<long>> {
+        public async ValueTask<Result<long>> HandleAsync(CountNotes request, CancellationToken ct) {
+            return await session.QueryValueAsync<long>($"SELECT count(*) FROM orders", ct);
         }
     }
 

@@ -12,7 +12,7 @@ namespace Elarion.Tests.Generators;
 /// </summary>
 public sealed class AuditPipelineGeneratorTests {
     [Fact]
-    public void AuditableHandler_EmitsBothAuditDecorators_SoftGatedOnTheTrail() {
+    public void Spec0086_FR013_AnAuditableHandlerThatIsNoOperation_EmitsBothAuditDecorators_WithItsNameAsTheAction() {
         var generated = Generate(CreateSource(
             "",
             "[Elarion.Abstractions.Auditing.Auditable]",
@@ -38,7 +38,7 @@ public sealed class AuditPipelineGeneratorTests {
         var generated = Generate(CreateSource(
             "",
             """
-            [Elarion.Abstractions.Handler("custom.name")]
+            [Elarion.Abstractions.Operation("custom.name")]
             [Elarion.Abstractions.Auditing.Auditable]
             """,
             ": Elarion.Abstractions.ICommand"));
@@ -178,6 +178,22 @@ public sealed class AuditPipelineGeneratorTests {
             "static () => __pipeline ?? global::System.Array.Empty<global::Elarion.Abstractions.Pipeline.PipelineStep>());");
     }
 
+    [Theory]
+    [InlineData("[Elarion.Abstractions.Auditing.Auditable(RequiresTrail = false)]", true)]
+    [InlineData("[Elarion.Abstractions.Auditing.Auditable]", false)]
+    public void AnAuditableHandlerThatRequiresNoTrail_IsAnOptionalUse_StillAudited(string auditable, bool optional) {
+        // Spec 0082, FR-006: a package's operations are audited on a host with a trail, and a host without one starts.
+        var source = CreateSource("", auditable, ": Elarion.Abstractions.ICommand");
+
+        var handler = Generate(source);
+        var module = Generate(source, "SalesHandlerExtensions.g.cs");
+
+        handler.Should().Contain("global::Elarion.Pipeline.AuditDecorator<");
+        const string use =
+            "Capability = global::Elarion.Abstractions.Hosting.ElarionCapability.Auditing, Module = \"Sales\", Handler = \"CreateOrder\"";
+        module.Should().Contain(optional ? use + ", IsOptional = true });" : use + " });");
+    }
+
     [Fact]
     public void IrrelevantEdit_ReusesHandlerOutputs() {
         GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
@@ -189,7 +205,7 @@ public sealed class AuditPipelineGeneratorTests {
             "Handlers");
     }
 
-    private static string Generate(string source) {
+    private static string Generate(string source, string file = "Sample_Modules_Sales_Handlers_CreateOrder.g.cs") {
         var syntaxTree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Preview));
         var compilation = CSharpCompilation.Create(
             "AuditPipelineGeneratorTests",
@@ -205,7 +221,7 @@ public sealed class AuditPipelineGeneratorTests {
             .Should().BeEmpty();
 
         return result.GeneratedTrees
-            .Single(tree => Path.GetFileName(tree.FilePath) == "Sample_Modules_Sales_Handlers_CreateOrder.g.cs")
+            .Single(tree => Path.GetFileName(tree.FilePath) == file)
             .GetText()
             .ToString();
     }
@@ -232,9 +248,9 @@ public sealed class AuditPipelineGeneratorTests {
                      public readonly record struct Result<T>(T Value);
 
                      [System.AttributeUsage(System.AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
-                     public sealed class HandlerAttribute : System.Attribute {
-                         public HandlerAttribute() { }
-                         public HandlerAttribute(string name) { }
+                     public sealed class OperationAttribute : System.Attribute {
+                         public OperationAttribute() { }
+                         public OperationAttribute(string name) { }
                      }
                  }
 
@@ -243,6 +259,7 @@ public sealed class AuditPipelineGeneratorTests {
                      public sealed class AuditableAttribute : System.Attribute {
                          public bool Enabled { get; init; } = true;
                          public string? Resource { get; init; }
+                         public bool RequiresTrail { get; init; } = true;
                      }
 
                      [System.AttributeUsage(System.AttributeTargets.Assembly | System.AttributeTargets.Class, Inherited = false, AllowMultiple = false)]

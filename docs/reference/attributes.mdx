@@ -94,7 +94,7 @@ See [Cross-module communication › Required ports and extension points](/docs/c
 ### `[ReadSurface]`
 
 - **Package:** `Elarion.Abstractions` (Modules) · **Applies to:** class (the `[AppModule]` class), assembly (the module's contract assembly)
-- **Triggers:** publishes relations of the module's schema, usually views, as its read surface: other modules may read and join them, and every other relation of the schema is private. A module that reads one depends on its owner (a read dependency, derived from its SQL); its stream runs after the owner's. A read of a private relation is `ELMOD020` (or `ELMOD025` in the host), a write of any relation of another module `ELMOD021`, an invalid entry `ELMOD023`. On a PostgreSQL host with `EnforceModuleBoundaries()` the database grants `SELECT` on exactly these relations. May be repeated.
+- **Triggers:** publishes relations of the module's schema, usually views, as its read surface: other modules may read and join them, and every other relation of the schema is private. A module that reads one depends on its owner (a read dependency, derived from its SQL); its stream runs after the owner's. A read of a private relation is `ELMOD020` (or `ELMOD025` in the host), a write of any relation of another module `ELMOD021`, an invalid entry `ELMOD023`. On a PostgreSQL host with `UseModuleRoles()` the database grants `SELECT` on exactly these relations. May be repeated.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -186,22 +186,43 @@ See [Decorator pipelines](/docs/concepts/decorator-pipelines).
 
 ## Transports
 
-### `[Handler]`
+### `[Operation]`
 
-- **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** marks a handler as a named operation on the transport-neutral request/reply bus (the handler must implement `IHandler<TRequest, TResponse>`). The operation name is declared once and shared by every dispatcher transport; `Transports` selects the operation wire, MCP, connections, or any combination. Each is a thin adapter over the one bus, so a handler is "define once, choose surfaces via the `Transports` flag". REST is a separate opt-in via `[HttpEndpoint]`.
+- **Package:** `Elarion.Abstractions` · **Applies to:** class (single, not inherited)
+- **Triggers:** makes a handler an operation, the only way in: the generator registers its way in,
+  `IOperation<TRequest, TResponse>` (`IStreamOperation<TRequest, TItem>`), beside the handler, and a transport resolves
+  it. A handler without it has no permission and no way in: the application sends it through `IHandlerSender`
+  ([handlers that are no operation](/docs/concepts/authorization#handlers-that-are-no-operation)). On an event consumer
+  it is the error `ELAUTH022`.
+  It marks a handler as a named operation on the transport-neutral request/reply bus (the handler implements `IHandler<TRequest, TResponse>`, or `IStreamHandler<TRequest, TItem>` for a stream operation the host maps). The operation name is declared once and shared by every transport that routes by name; `Transports` says which of them may carry it: the operation wire, MCP, connections, agents, any combination, or none. Each is a thin adapter over the one bus, so a handler is "define once, choose surfaces via the `Transports` flag". A route is a separate opt-in via `[HttpEndpoint]`, and gRPC, a connection adapter, a custom transport and an endpoint of the host reach an operation by its type, whatever its `Transports`.
 
-The operation name is **optional**: `[Handler]` alone is valid. When omitted, the name is inferred by convention as `{module}.{operation}`, where `operation` is the handler type name minus a `Handler`/`Command`/`Query`/`Request` suffix, camelCased (e.g. module `Clients` + `CreateClient` → `clients.createClient`). Supply an explicit name for stable public/wire contracts: on the operation wire the name is the URL (`POST /rpc/clients.create`). Two modules that declare one name are the build error [`ELMOD019`](/docs/reference/diagnostics#elmod--module-boundaries).
+The operation name is **optional**: `[Operation]` alone is valid. When omitted, the name is inferred by convention as `{module}.{operation}`, where `operation` is the handler type name minus a `Handler`/`Command`/`Query`/`Request` suffix, camelCased (e.g. module `Clients` + `CreateClient` → `clients.createClient`). Supply an explicit name for stable public/wire contracts: on the operation wire the name is the URL (`POST /rpc/clients.create`). Two modules that declare one name are the build error [`ELMOD019`](/docs/reference/diagnostics#elmod--module-boundaries).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | `string?` (ctor) → `Name` | optional | The operation name, e.g. `"clients.create"`. When omitted, inferred by convention as `{module}.{operation}`. |
-| `Transports` | `HandlerTransports` (init, `[Flags]`) | `All` (`Rpc \| Mcp \| Connection \| Agent`) | Which dispatcher transports may expose the handler. MCP and agents serve an operation only when the host's or the agent's tool selection chooses it ([Choosing the tools](/docs/capabilities/transports/mcp#choosing-the-tools)). |
-| `Scope` | `ServiceScope` (init) | `Scoped` | The handler's registration lifetime — the same vocabulary and semantics as `[Service(Scope = …)]`. `Singleton` removes scope participation from dispatch (the low-allocation choice, ADR-0066) and is compile-time verified: every constructor dependency must be provably singleton (`ELSG011`/`ELSG012`) and the pipeline must not attach scope-dependent features (`ELSG013`). |
+| `Transports` | `OperationTransports` (init, `[Flags]`) | `All` (`Rpc \| Mcp \| Connection \| Agent`) | Which transports that route by name may carry the operation. MCP and agents serve an operation only when the host's or the agent's tool selection chooses it ([Choosing the tools](/docs/capabilities/transports/mcp#choosing-the-tools)). |
 
-**`HandlerTransports`:** `Rpc` (= 1, the [operation wire](/docs/capabilities/transports/operations); a query is served under `QUERY` as well as `POST`), `Mcp` (= 2), `Connection` (= 4, bidirectional connection dispatch), `All` (= `Rpc \| Mcp \| Connection`).
+**`OperationTransports`:** `None` (= 0, no transport that routes by name: the operation keeps its name, permission and audit action and is reached by its type, or by its route when it has `[HttpEndpoint]`), `Rpc` (= 1, the [operation wire](/docs/capabilities/transports/operations); a query is served under `QUERY` as well as `POST`), `Mcp` (= 2), `Connection` (= 4, bidirectional connection dispatch), `Agent` (= 8, [agents](/docs/capabilities/agents)), `All` (= `Rpc \| Mcp \| Connection \| Agent`).
+
+**A transport carries what it can.** An operation that answers `ElarionStreamedFile`, and a stream operation, are carried by none of these transports, whatever the default says: the first by its route, the second by the host's mapping. They need no `Transports`; `OperationTransports.None` on them is allowed, and any other flag is the build error [`ELRPC005`](/docs/reference/diagnostics#elrpc--operation-generation).
+
+An operation answers a `Result` (`IHandler<TRequest, Result<TResponse>>`, the `IHandler<T>` sugar, or a stream handler),
+so it can refuse a caller; any other response is the build error [`ELRPC002`](/docs/reference/diagnostics#elrpc--operation-generation).
+The attribute is read on the class that declares it: a derived handler that should be an operation carries its own.
 
 See [Operation wire](/docs/capabilities/transports/operations) and [MCP](/docs/capabilities/transports/mcp).
+
+### `[HandlerScope]`
+
+- **Package:** `Elarion.Abstractions` · **Applies to:** class
+- **Triggers:** sets a handler's registration lifetime, on any `IHandler<TRequest, TResponse>`, whether or not it is an `[Operation]`. A handler without it is `Scoped` (one instance per dispatch scope). `Singleton` removes scope participation from dispatch (the low-allocation choice, ADR-0066) and is compile-time verified: every constructor dependency must be provably singleton (`ELSG011`/`ELSG012`) and the pipeline must not attach scope-dependent features (`ELSG013`).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `scope` | `ServiceScope` (ctor) → `Scope` | required | The handler's lifetime — the same vocabulary and semantics as `[Service(Scope = …)]`. |
+
+See [Handlers — lifetime and telemetry](/docs/concepts/handlers#lifetime-and-telemetry).
 
 ### `[HandlerTelemetry]`
 
@@ -227,7 +248,7 @@ See [Telemetry](/docs/capabilities/telemetry) and [Connections — the low-alloc
 ### `[ClientTag]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class (repeatable, inherited)
-- **Triggers:** a client hint for a `[Handler]` operation, exported under the method's `tags` in `rpc-schema.json` and in the generated client's `rpcMethodInfo` — e.g. `[ClientTag("timeout", "180s")]` for a slow operation, or a marker the UI honours. Never enforcement: the pipeline does not read it. One value per key; a derived handler's tag overrides its base's, and a key repeated on one class keeps its last declaration. See [TypeScript client › Method requirements](/docs/capabilities/transports/typescript-client#method-requirements-and-ui-gating).
+- **Triggers:** a client hint for an `[Operation]` operation, exported under the method's `tags` in `rpc-schema.json` and in the generated client's `rpcMethodInfo` — e.g. `[ClientTag("timeout", "180s")]` for a slow operation, or a marker the UI honours. Never enforcement: the pipeline does not read it. One value per key; a derived handler's tag overrides its base's, and a key repeated on one class keeps its last declaration. See [TypeScript client › Method requirements](/docs/capabilities/transports/typescript-client#method-requirements-and-ui-gating).
 
 | Parameter | Type | Meaning |
 | --- | --- | --- |
@@ -252,14 +273,14 @@ See [Telemetry](/docs/capabilities/telemetry) and [Connections — the low-alloc
 ### `[RequestPreset]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** field
-- **Triggers:** a named request preset: a `static readonly` field of a `[Handler]` class holding a value of its request type — a list's quick filter. The schema export writes it under the method's `presets` (the required members and every member that differs from the request's defaults, in the wire form) and the generated client exposes it as `rpcPresets['{method}'].{name}`, typed as the method's params. The server counts with the same field, so a chip opens exactly what it counted. The handler must be on the operation wire; anything else is `ELRPC006`–`ELRPC008`. See [TypeScript client › Limits, presets, sort keys and constants](/docs/capabilities/transports/typescript-client#limits-presets-sort-keys-and-constants).
+- **Triggers:** a named request preset: a `static readonly` field of an `[Operation]` class holding a value of its request type — a list's quick filter. The schema export writes it under the method's `presets` (the required members and every member that differs from the request's defaults, in the wire form) and the generated client exposes it as `rpcPresets['{method}'].{name}`, typed as the method's params. The server counts with the same field, so a chip opens exactly what it counted. The handler must be on the operation wire; anything else is `ELRPC006`–`ELRPC008`. See [TypeScript client › Limits, presets, sort keys and constants](/docs/capabilities/transports/typescript-client#limits-presets-sort-keys-and-constants).
 
 | Parameter | Type | Meaning |
 | --- | --- | --- |
 | `name` | `string` | The preset's name, as the client reads it. Unique per handler. |
 
 ```csharp
-[Handler]
+[Operation]
 public sealed class ListInvoices(AppDbContext db) : IHandler<ListInvoices.Query, Result<Page<InvoiceRow>>> {
     [RequestPreset("toTransfer")]
     public static readonly Query ToTransfer = new() { ToTransfer = true };
@@ -303,10 +324,10 @@ No parameters.
 | `ContentTypes` | `string[]?` | `null` | The accepted media types, compared case-insensitively with parameters ignored; empty for any (`upload.content_type`, `UploadContentTypeData`). |
 | `FileExtensions` | `string[]?` | `null` | The accepted file-name extensions with their leading dot (`".xlsx"`), compared case-insensitively against the end of the stored file name; empty for any (`upload.file_extension`, `UploadFileExtensionData`). For formats whose declared type varies between systems. |
 
-### `[McpHandler]`
+### `[McpTool]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** optional MCP tool-name customization for a handler already on the MCP surface (its `[Handler]` `Transports` includes `Mcp`). Purely additive — carries no enable/disable flag. Tool/parameter descriptions come from `System.ComponentModel.DescriptionAttribute`, not this attribute.
+- **Triggers:** optional MCP tool-name customization for an operation MCP carries (its `[Operation]` `Transports` includes `Mcp`). On an operation MCP does not carry it is the warning `ELMCP003`; on a handler without `[Operation]` the error `ELAUTH019`. Purely additive — carries no enable/disable flag. Tool/parameter descriptions come from `System.ComponentModel.DescriptionAttribute`, not this attribute.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -345,7 +366,7 @@ See [HTTP APIs](/docs/capabilities/transports/http-endpoints#http-apis).
 ### `[HttpEndpoint]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** marks a handler as an HTTP/REST endpoint; `AppModuleDiscoveryGenerator` emits the matching `MapGet`/`MapPost`/… registration as an AOT-safe `RequestDelegate` with generator-owned binding (ADR-0071). The handler must implement `IHandler<TRequest, Result<TResponse>>`. With no explicit verb the verb is inferred from the request's CQRS marker (`ICommand` → POST, `IQuery` → GET); a request with neither marker requires an explicit verb (else `ELHTTP004`). Carries no ASP.NET Core dependency; a handler may carry both this and `[Handler]`.
+- **Triggers:** marks a handler as an HTTP/REST endpoint; `AppModuleDiscoveryGenerator` emits the matching `MapGet`/`MapPost`/… registration as an AOT-safe `RequestDelegate` with generator-owned binding (ADR-0071). The handler must implement `IHandler<TRequest, Result<TResponse>>`. With no explicit verb the verb is inferred from the request's CQRS marker (`ICommand` → POST, `IQuery` → GET); a request with neither marker requires an explicit verb (else `ELHTTP004`). Carries no ASP.NET Core dependency. The handler needs `[Operation]` beside it, else `ELAUTH019`: `[Operation(Transports = OperationTransports.None)]` keeps it off the operation wire, any other `Transports` puts it there too.
 
 The attribute has two constructors:
 
@@ -364,14 +385,14 @@ Read-only properties:
 
 **`HttpVerb`:** `Get`, `Post`, `Put`, `Patch`, `Delete`.
 
-A handler with this attribute and no `[Handler]` is in the exported schema's `endpoints` block, so the generated
-TypeScript client covers it
-([HTTP endpoints that are not operations](/docs/capabilities/transports/typescript-client#http-endpoints-that-are-not-operations)).
+An operation carried by its route alone (on no transport that routes by name) is in the exported schema's `endpoints`
+block, so the generated TypeScript client covers it
+([HTTP endpoints off the operation wire](/docs/capabilities/transports/typescript-client#http-endpoints-off-the-operation-wire)).
 
 A handler responding with `Result<ElarionFile>` (the in-memory small-file payload — content bytes +
 content type + file name, in `Elarion.Abstractions`) is mapped as a **file download** instead of JSON; the
-same handler may also carry `[Handler]`, where the payload rides the canonical base64 envelope on
-the operation wire and MCP (and the generated TypeScript client maps it to a native `File`). Large files use the
+payload rides the canonical base64 envelope on the operation wire and MCP where the operation's `Transports` include
+them (and the generated TypeScript client maps it to a native `File`). Large files use the
 staged-blob tier instead (ADR-0039). See
 [Files](/docs/capabilities/transports/http-endpoints#files-downloads-and-uploads) and
 [File payloads](/docs/capabilities/transports/operations#file-payloads).
@@ -389,34 +410,120 @@ See [HTTP endpoints](/docs/capabilities/transports/http-endpoints).
 
 See [Modules](/docs/concepts/modules#declaring-the-hooks-outside-the-module-moduleendpoints) and [ADR-0040](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0040-host-declared-module-endpoints.md).
 
-## Scheduling
+## Durable jobs
 
-### `[ScheduledJob]`
+[Work that runs later](/docs/concepts/background-work) says when to use a job, a schedule, a node timer, after-commit
+work or an integration event.
 
-- **Package:** `Elarion.Abstractions` · **Applies to:** method | class
-- **Triggers:** marks a method as a compile-time scheduled job or a class as a runtime-schedulable job type. Methods must declare exactly one of `FixedRate`, `FixedDelay`, or `Cron`; runtime-schedulable classes may declare at most one. String values accept `${Config:Key}` and `${Config:Key:-default}` placeholders re-resolved per occurrence.
+### `[Job]`
+
+- **Package:** `Elarion.Abstractions` (Jobs) · **Applies to:** class (single, not inherited)
+- **Triggers:** makes the command of this handler a durable job: `IJobs.EnqueueAsync` stores the command in the
+  caller's unit of work, and a worker of any node runs it later through the handler's whole pipeline, as the
+  application, so who may call is not asked. Without `[Operation]` the handler is no operation
+  ([no way in](/docs/concepts/authorization#handlers-that-are-no-operation)), and a route, a requirement of who may
+  call or `[AllowAnonymous]` on it is `ELAUTH019`. Beside `[Operation]` it is an operation as well: its callers are
+  checked as at any operation, and the worker's run is not
+  ([a job that is also an operation](/docs/capabilities/jobs#a-job-that-is-also-an-operation)). Running the job needs
+  the package `Elarion.Jobs` and a SQL database in the host.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `name` | `string` (ctor) → `Name` | required | Stable unique job name used in logs, telemetry, and runtime scheduling. |
-| `FixedRate` | `string?` (init) | `null` | Grid-aligned interval between due times regardless of run duration. Accepts `TimeSpan` text or suffixes (`50ms`, `30s`, `15m`, `6h`, `1d`). |
-| `FixedDelay` | `string?` (init) | `null` | Delay between completion of one run and start of the next (polling-loop style). Same duration format; misfire policy does not apply. |
-| `Cron` | `string?` (init) | `null` | Cron expression with 5 (minute-level) or 6 (second-level) fields, evaluated in `TimeZone`. `"-"` disables the schedule. |
-| `TimeZone` | `string?` (init) | `null` (UTC) | Time-zone id used to evaluate `Cron`; passed to `TimeZoneInfo.FindSystemTimeZoneById` after placeholder resolution (prefer IANA ids). |
-| `InitialDelay` | `string?` (init) | `null` | Optional delay before the first execution (same format as `FixedRate`). Not valid with `Cron`. |
-| `RunOnStart` | `bool` (init) | `true` | Whether interval jobs run once immediately at host start. Not valid with `Cron`. |
-| `Group` | `string?` (init) | `null` | Optional key serializing jobs that must not run concurrently; jobs sharing a non-empty group share a serialization gate. |
-| `Overlap` | `ScheduledJobOverlap` (init) | `Skip` | How occurrences behave when another is already active. |
-| `MisfirePolicy` | `ScheduledJobMisfirePolicy` (init) | `FireOnce` | How fixed-rate/cron schedules handle missed in-process occurrences. |
-| `MaxConcurrentRuns` | `int` (init) | `0` | Max concurrently executing occurrences when `Overlap = AllowConcurrent`. `0` means no job-local cap (global scheduler limit still applies); negative is rejected by the generator. |
-| `Enabled` | `string?` (init) | `null` (always enabled) | `"true"`, `"false"`, or a placeholder, evaluated per occurrence. An unconfigured placeholder without inline default means enabled; an unparseable value means disabled. |
-| `Placement` | `JobPlacement` (init) | `Cluster` | Multi-node execution: `Cluster` = exactly one node per occurrence when a cross-instance coordinator is registered; `EveryNode` = every node runs every occurrence (for jobs maintaining process-local in-memory state). Identical on a single node. |
+| `name` | `string` (ctor) → `Name` | required | The job's stable name, which the store keeps with every job: segments of letters, digits, `_` and `-`, each starting with a letter, separated by dots; at most 128 characters. |
+| `Aliases` | `string[]` (init) | none | The names the job had before. A job stored under one of them runs with this handler. |
+| `Queue` | `string` (init) | `"default"` | The queue the job waits in; its limits, its priority and its weight are configuration (`Elarion:Jobs:Queues`). |
+| `OtherQueues` | `string[]` (init) | none | Further queues a job of this handler may wait in; an enqueue names one in `JobOptions.Queue`. A name that is not a valid queue name reports `ELJOB001`. |
+| `Retry` | `string?` (init) | `null` | The name of a `[ResiliencePolicy]` whose attempts, delays and timeout the retries follow. Without one: ten attempts, ten seconds apart at first, doubling up to an hour, randomized. |
+| `WhenWaiting` | `WhenWaiting` (init) | `Add` | What an enqueue does when a job of the same tenant, name and key already waits. |
+| `OnInterrupted` | `OnInterrupted` (init) | `Retry` | What happens to a run that a dead process or a shutdown cut off. |
+| `MaxPostponed` | `string?` (init) | `"1d"` | How long `JobError.RetryAfter` may [postpone](/docs/capabilities/jobs#when-another-system-is-busy) the job in all: a number with `ms`, `s`, `m`, `h` or `d`, or a `TimeSpan` text. A value that cannot be used reports `ELJOB015`. |
 
-**`ScheduledJobOverlap`:** `Skip`, `Queue`, `AllowConcurrent`.
+**`WhenWaiting`:** `Add`, `Keep`, `Replace`, `Merge` (the command implements `IMergeableJob<TSelf>`).
 
-**`ScheduledJobMisfirePolicy`:** `FireOnce` (one overdue, skip intermediate), `Skip`, `CatchUp`.
+**`OnInterrupted`:** `Retry` (the job waits again, and ends as interrupted after its process died three times), `Fail`
+(the job ends as interrupted and runs again only through `IJobs.RetryAsync`).
 
-See [Scheduling](/docs/capabilities/scheduling), [Schedules](/docs/capabilities/scheduling/schedules), and [Overlap and misfire](/docs/capabilities/scheduling/overlap-and-misfire).
+- Not together with `[Idempotent]` or `[RequireResource]` (`ELJOB005`): a job's run has no caller and no user.
+  Diagnostics: `ELJOB001` to `ELJOB007`.
+
+See [Durable jobs](/docs/capabilities/jobs).
+
+### `[JobKey]`
+
+- **Package:** `Elarion.Abstractions` (Jobs) · **Applies to:** class (single, not inherited)
+- **Triggers:** names what a job works on: `[JobKey(scope, member)]`. No two running jobs share a key, on any node and
+  across every job that names the same scope; a job whose key is taken waits until the running one ended. The key also
+  takes part in `WhenWaiting`, which compares it per tenant.
+  - **scope** (`string`): what is worked on; not empty, without `:`, not starting with `elarion.`.
+  - **member** (`string?`): the command's member whose value is the key, written with `nameof`; none for one constant
+    key. A `string`, `Guid`, integral type or enum, not nullable.
+- Only on a `[Job]` handler; anything else is `ELJOB006`.
+
+See [One job per key](/docs/capabilities/jobs#one-job-per-key).
+
+### `[Schedule]`
+
+- **Package:** `Elarion.Abstractions` (Jobs) · **Applies to:** class (single, not inherited)
+- **Triggers:** starts the job of this handler by the clock, once for the whole application, however many nodes run.
+  When a time comes, the job's command is enqueued, created without a value. A run survives a crash as every job does,
+  and the times missed while no node ran lead to one run. For work that every process repeats for itself, use
+  [`[NodeTimer]`](#nodetimer).
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `Cron` | `string?` (init) | `null` | A cron expression of five or six fields. Either `Cron` or `Every`. |
+| `TimeZone` | `string?` (init) | UTC | The time zone the cron expression is read in, such as `"Europe/Vienna"`. Only with `Cron`. |
+| `Every` | `string?` (init) | `null` | An interval of at least ten seconds, such as `"15m"`, counted from the time the schedule last enqueued the job. |
+| `Enabled` | `string?` (init) | `"true"` | Whether the schedule enqueues. A time that passes while it is off is not caught up. |
+
+- Every value takes a configuration placeholder, such as `"${Reports:Cron}"`. A changed value applies without a
+  restart, and the host refuses to start with a value the build would have rejected.
+- A job with a schedule and without a `[JobKey]` gets its own name as key, so no two of its runs overlap.
+- A local time that a clock change skips runs at the end of the gap, unless the expression runs every hour; one that
+  the clock repeats runs once.
+- Only on a `[Job]` handler (`ELJOB008`) whose command can be created without a value (`ELJOB010`); a value that cannot
+  be used is `ELJOB009`.
+
+### `[AcrossTenants]`
+
+- **Package:** `Elarion.Abstractions` (MultiTenancy) · **Applies to:** class (single, not inherited)
+- **Triggers:** makes the job of this handler work of the whole application: it runs once and in no tenant, whatever
+  tenant enqueued it. Under a store per tenant the job and its schedule are kept in the tenant catalog, and the
+  handler's SQL session is the catalog; a tenant's data is reached through `ITenantLoop`. No parameters.
+- Only beside `[Job]`, on a handler that declares `[NoTransaction]`; anything else is `ELTEN002`.
+- Under a store per tenant an enqueue of such a job inside a tenant's open unit of work throws.
+- See [Jobs across tenants](/docs/capabilities/jobs#jobs-across-tenants).
+
+## Scheduling
+
+A node timer runs in every process; work of the application is a [`[Schedule]`](#schedule).
+[Work that runs later](/docs/concepts/background-work) compares them.
+
+### `[NodeTimer]`
+
+- **Package:** `Elarion.Abstractions` (Scheduling) · **Applies to:** method (single, not inherited)
+- **Triggers:** repeats this method in memory on every node: with three nodes it runs three times. It runs when the
+  host starts, or after `InitialDelay`, and again when the interval has passed since the end of the run before. Nothing
+  is stored, a run that a crash cuts off is lost, and the host needs no database. For work the application must do
+  once, use `[Job]` with [`[Schedule]`](#schedule).
+- The method returns `Task` or `ValueTask`, takes nothing or a `CancellationToken`, and is not generic. Its class is in
+  a module; the module registers it as a scoped service, and a static method needs no instance.
+
+| Parameter | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `interval` | `string` (ctor) → `Interval` | required | The time between the end of a run and the next one: a time span (`"00:05:00"`) or a number with `ms`, `s`, `m`, `h` or `d` (`"5m"`). No cron expression and no time zone. |
+| `InitialDelay` | `string?` (init) | none | How long after the start the first run waits. |
+| `Enabled` | `string?` (init) | `"true"` | Whether the timer runs. A timer switched on again runs as soon as its interval has passed since its last run. |
+
+- Every value takes a configuration placeholder, such as `"${Prices:Refresh:-5m}"`. A changed value ends the current
+  wait, and the host refuses to start with a value that cannot be used.
+- A run has a scope of its own and is the application's code: what it sends through `IHandlerSender` runs. A run that
+  throws is logged, and the next run comes after the interval.
+- Each run is a span and a failed run is counted, under the source and meter `Elarion.NodeTimers`.
+- Diagnostic: `ELJOB011`.
+
+See [Schedules and node timers](/docs/capabilities/schedules-and-timers) and
+[Work that runs later](/docs/concepts/background-work).
 
 ## Events
 
@@ -426,6 +533,7 @@ See [Scheduling](/docs/capabilities/scheduling), [Schedules](/docs/capabilities/
 - **Triggers:** marks an event consumer, discovered by the event-consumer generator and registered as an `EventSubscriptionDescriptor`.
   - **Handler form (preferred):** on a class implementing `IHandler<TEvent>` (sugar over `IHandler<TEvent, Result<Unit>>`) whose request type *is* the event; runs through the full decorator pipeline. Always a fan-out subscriber — the event bus is pub/sub-only. A non-`Unit` `Result<T>` return is rejected (`ELEVT005`).
   - **Method form:** on a method of a `[Service]` class (no pipeline); plane taken from the message type marker (`IDomainEvent`/`IIntegrationEvent`). Always a fan-out subscriber, returning `void`/`Task`/`ValueTask` or the non-generic `Result`/`Task<Result>`/`ValueTask<Result>` (a failed `Result` → `EventConsumerFailedException`). A `Result<T>` with a value is request/reply and is rejected.
+  - **No operation:** a consumer of either form is the application's code, and what it sends through `IHandlerSender` runs. A consumer takes no permission and has no way in: a handler-form consumer declares nothing about its callers (`ELAUTH019`), and `[Operation]` on it is the error `ELAUTH022`, because many consumers share one event type ([handlers that are no operation](/docs/concepts/authorization#handlers-that-are-no-operation)). Work a caller should run too is an operation with a request of its own, which the consumer sends.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -504,11 +612,11 @@ See [Caching](/docs/capabilities/caching).
 ### `[ResiliencePolicy]`
 
 - **Package:** `Elarion.Abstractions` · **Applies to:** class
-- **Triggers:** marks a static partial type as a source-generated resilience policy (a named execution behavior applied to handlers and scheduled jobs). Retry options create additional attempts after a handled exception; `Timeout` limits each individual attempt (not a total deadline across retries).
+- **Triggers:** marks a static partial type as a source-generated resilience policy (a named execution behavior applied to handlers, and to durable jobs as their retry policy). Retry options create additional attempts after a handled exception; `Timeout` limits each individual attempt (not a total deadline across retries).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `name` | `string` (ctor) → `Name` | required | Stable policy name used by `[Resilient]` and `ScheduledJobOptions.ResiliencePolicy`. |
+| `name` | `string` (ctor) → `Name` | required | Stable policy name used by `[Resilient]` and by `[Job(Retry = …)]`. |
 | `MaxRetryAttempts` | `int` (init) | `3` | Maximum retry attempts after the original attempt (`0` = no retries; `3` = up to four total). Supplying this or another retry property enables retry generation. |
 | `Delay` | `string` (init) | `"2s"` | Base delay before a retry, e.g. `200ms`, `2s`, `5m`, or `TimeSpan` text. May be changed by `Backoff`, capped by `MaxDelay`, randomized by `UseJitter`. |
 | `Backoff` | `ResilienceBackoffType` (init) | `Constant` | How retry delays grow between attempts. |
@@ -520,8 +628,8 @@ See [Caching](/docs/capabilities/caching).
 
 ### `[Resilient]`
 
-- **Package:** `Elarion.Abstractions` · **Applies to:** class | method
-- **Triggers:** applies a named resilience policy to a generated handler or scheduled-job invocation. On handlers and compile-time jobs the policy executes inline around the current invocation; runtime scheduled jobs can alternatively use `ScheduledJobOptions` for scheduler-deferred retry.
+- **Package:** `Elarion.Abstractions` · **Applies to:** class
+- **Triggers:** applies a named resilience policy to a generated handler invocation. The policy executes inline around the current invocation. A durable job names its policy with `[Job(Retry = …)]` instead, and its retries are later runs of the stored job.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -529,7 +637,7 @@ See [Caching](/docs/capabilities/caching).
 
 <Callout type="warn">
   **Runtime:** the resilience runner was extracted out of Elarion core ([ADR-0017](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0017-dependency-light-core.md)). `[Resilient]`
-  handlers and scheduler-deferred retries now **require** the `Elarion.Resilience` package: referencing it is enough,
+  handlers **require** the `Elarion.Resilience` package: referencing it is enough,
   because `builder.AddElarion(…)` registers the Microsoft/Polly-backed `IResiliencePipelineRunner` and the generated
   policies when a composed handler is `[Resilient]`. Without it the host refuses to start.
 </Callout>
@@ -729,6 +837,7 @@ See [Coordination](/docs/capabilities/coordination#a-command-that-names-what-exc
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `Enabled` | `bool` (init) | `true` | Set `false` to opt a handler out under `[ElarionAuditDefaults]`. |
+| `RequiresTrail` | `bool` (init) | `true` | Set `false` for a handler that is audited where the host keeps a trail and runs unrecorded where it keeps none; no host is refused at start for it. For the operations of a module that a package ships. |
 | `Resource` | `string?` (init) | the operation's resource | Fallback resource **type** only (the record's `ResourceType`) — used when the handler does not call `IAuditScope.SetResource`. Without it the type is the operation's resource, the prefix of its name up to the last dot (`invoices.create` → `invoices`). It never sets the resource *id*: `IAuditScope.SetResourceId(id)` adds the id under this type, `SetResource(type, id)` supplies both and its type wins. |
 
 See [Audit trail](/docs/concepts/auditing).
@@ -820,12 +929,12 @@ No parameters.
 
 ## Authorization
 
-Handler requirements are class attributes the handler-registration generator reads to auto-attach the `AuthorizationDecorator` (the outermost functional gate, just inside the observability decorator's handler span). Different attribute *kinds* AND together; multiple of one kind AND; OR lives inside a single `[RequireClaim]`. All are transport-neutral (identical on the operation wire, MCP, and HTTP) and evaluate against `ICurrentUser` — an unauthenticated caller yields `AppError.Unauthorized` (401), authenticated-but-denied yields `AppError.Forbidden` (403). The gated handler's response must be able to represent failure (`Result<T>`/`Result`) or `ELAUTH001` is reported.
+Operation requirements are class attributes the handler-registration generator reads to auto-attach the `AuthorizationDecorator` (the outermost functional gate, just inside the observability decorator's handler span). Different attribute *kinds* AND together; multiple of one kind AND; OR lives inside a single `[RequireClaim]`. All are transport-neutral (identical on the operation wire, MCP, and HTTP) and evaluate against `ICurrentUser` — an unauthenticated caller yields `AppError.Unauthorized` (401), authenticated-but-denied yields `AppError.Forbidden` (403). The gated handler's response must be able to represent failure (`Result<T>`/`Result`) or `ELAUTH001` is reported. On a handler without `[Operation]` every one of them but `[RequireResource]` is `ELAUTH019`, carried or inherited. Every one but `[RequireResource]` says who may call, and is evaluated when a caller reaches the operation, in the operation's way in, never when the application sends the handler in process ([on whose behalf the application acts](/docs/concepts/authorization#on-whose-behalf-the-application-acts)); `[RequireResource]` holds on every call.
 
 ### `[RequirePermission]`
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (`AllowMultiple`, inherited)
-- **Triggers:** requires the principal to hold a permission to perform a verb on a resource — the Kubernetes-RBAC `(resource, verb)` shape — in place of the operation's own permission (its name) that a handler which declares no requirement takes. The check asks `IPermissionChecker`: a host grant or a claim of `PermissionClaimType` with the value `{resource}.{verb}`. Surfaced into the generated permission catalog (see [Assembly opt-ins](#assembly-opt-ins)).
+- **Triggers:** requires the principal to hold a permission to perform a verb on a resource — the Kubernetes-RBAC `(resource, verb)` shape — in place of the operation's own permission (its name) that an operation which declares no requirement takes. The check asks `IPermissionChecker`: a host grant or a claim of `PermissionClaimType` with the value `{resource}.{verb}`. Surfaced into the generated permission catalog (see [Assembly opt-ins](#assembly-opt-ins)).
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -926,12 +1035,12 @@ Handler requirements are class attributes the handler-registration generator rea
 ### `[AllowAnonymous]`
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (single, inherited)
-- **Triggers:** marks a handler as public; authorization is skipped entirely, the operation's own permission included, and wins over any `Require*` attribute. Its in-process calls run as application calls. Marker only — no parameters.
+- **Triggers:** marks an operation as public; authorization is skipped entirely, the operation's own permission included, and wins over any `Require*` attribute that says who may call. Beside `[RequireResource]`, carried or inherited, it is the error `ELAUTH020`: a resource rule needs a user. What the operation sends in process is the application's. Marker only — no parameters.
 
 ### `[RequireAuthenticated]`
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (single, inherited)
-- **Triggers:** requires an authenticated caller and nothing else, in place of the operation's own permission that a handler which declares no requirement takes (ADR-0141). Marker only — no parameters.
+- **Triggers:** requires an authenticated caller and nothing else, in place of the operation's own permission that an operation which declares no requirement takes (ADR-0141). Marker only — no parameters.
 
 ### `[AuthorizationPolicy]`
 
@@ -946,6 +1055,11 @@ Handler requirements are class attributes the handler-registration generator rea
 
 - **Package:** `Elarion.Abstractions` (Authorization) · **Applies to:** class (`AllowMultiple`, inherited)
 - **Triggers:** the per-resource point check (the BOLA-class "may I touch *this* one?" gate). The decorator reads the resource id from the request by a **compile-checked path** (no reflection) and calls the `IResourceAuthorizer` seam. A resource type with a registered filter check (`AddElarionResourceFilterCheck`) is checked through its `IQueryAuthorizer<T>` — the same rule as the list filter, for the declared `Operation`; every other type is authorized from the grants table, and the check **fails closed** when no backend is registered. An unresolvable `Id` path is `ELAUTH002`.
+- **Every call:** on an operation and on a handler that is no operation alike, through the way in and through the
+  handler; when the application sends the handler it is the only requirement evaluated, against the user of the scope; a scope without an authenticated user answers
+  `unauthorized` ([a resource rule holds on every call](/docs/concepts/authorization#a-resource-rule-holds-on-every-call)).
+  On a `[Job]`'s handler it is `ELJOB005`, because a job's run has no user; on an `[AllowAnonymous]` operation it is
+  `ELAUTH020`, because that operation admits callers without a user.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -1113,7 +1227,7 @@ table (`ELSQL032`–`ELSQL034`), and a [`[SqlForeignKey]`](#sqlforeignkey) colum
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `archiveTable` | `string?` (ctor) | `null` | The archive table, or `null` for the record's table with `_archive` appended to its last part (`sales.orders` → `sales.orders_archive`). |
-| `RetentionDays` | `int` (init) | `0` | Days an archived row is kept; when set, `{Type}Archived.Retention` and `{Type}Archived.PurgeExpiredAsync(session, now)` are generated for a scheduled job to call. `0` keeps archived rows until deleted by hand. |
+| `RetentionDays` | `int` (init) | `0` | Days an archived row is kept; when set, `{Type}Archived.Retention` and `{Type}Archived.PurgeExpiredAsync(session, now)` are generated for a job with a schedule to call. `0` keeps archived rows until deleted by hand. |
 
 ### `[SqlGenerated]`
 
@@ -1267,7 +1381,7 @@ The build properties `ElarionGeneration` and `ElarionBootstrapper` change the ru
 [Configuration › Build properties](/docs/reference/configuration#build-properties).
 
 What used to need a trigger is generated in every assembly that references Elarion: the per-module handler, service,
-scheduled-job, event-consumer, actor, authorization-policy and client-event registrations, the resilience policies,
+node-timer, event-consumer, actor, authorization-policy and client-event registrations, the resilience policies,
 and these registries:
 
 - **The permission catalog.** The `PermissionCatalogGenerator` harvests every `[RequirePermission]`/`[RequireRole]`/`[DeclarePermission]` (on a class or record) in the assembly into a runtime `IPermissionCatalog` (a K8s-style resource + verb catalog, with `Verbs`, in `Elarion.Abstractions.Authorization`), so admin UIs, role editors, and audits read straight from the handler attributes with no second source of truth to drift. Diagnostics `ELPERM001` (handler with requirements outside any `[AppModule]`) / `ELPERM002` (two permissions colliding on the same typed accessor). See [Authorization](/docs/concepts/authorization).
@@ -1279,7 +1393,7 @@ and these registries:
 ### `[ClientEvent]`
 
 - **Package:** `Elarion.Abstractions` (ClientEvents) · **Applies to:** class (single, not inherited)
-- **Triggers:** overrides the topic name the generator infers for an `IClientEvent` contract — the **full** name, like an explicit `[Handler("module.action")]`. Use it to keep a wire name stable across a type rename.
+- **Triggers:** overrides the topic name the generator infers for an `IClientEvent` contract — the **full** name, like an explicit `[Operation("module.action")]`. Use it to keep a wire name stable across a type rename.
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -1296,6 +1410,18 @@ public sealed record QuoteChanged : IClientEvent { /* … */ }
 ```
 
 See [Client events](/docs/capabilities/events/client-events).
+
+### `[PerTenant]`
+
+- **Package:** `Elarion.Abstractions` (ClientEvents) · **Applies to:** class (single, not inherited)
+- **Triggers:** cuts this `IClientEvent` contract's topic per tenant: a subscriber observes `ClientEventScope.Tenant(id)` for the tenant of the request that opens its stream, or `ClientEventScope.NoTenant` outside every tenant and in a host without multi-tenancy, never `Global`. A publish to `Global` on such a topic throws, as does `Tenant`/`NoTenant` on a topic without it. Cannot be combined with `[AllowAnyResource]` (`ELCEV004`). The options form is `PerTenant()`.
+
+```csharp
+[PerTenant, RequirePermission("invoices", Verbs.Read)]
+public sealed record InvoiceChanged : IClientEvent { /* … */ }
+```
+
+See [Client events](/docs/capabilities/events/client-events#per-tenant-topics).
 
 ### `[SubscriptionObserver<TObserver>]`
 

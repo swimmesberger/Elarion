@@ -156,7 +156,7 @@ internal static class Program {
 
     // Generate resolved the dispatcher already; it is a singleton, so this is the same instance.
     private static int CountOperations(IServiceProvider services, string? module) {
-        return services.GetRequiredService<HandlerDispatcher>().RoutesFor(Elarion.Abstractions.HandlerTransports.Rpc)
+        return services.GetRequiredService<OperationDispatcher>().RoutesFor(Elarion.Abstractions.OperationTransports.Rpc)
             .Count(route => module is null || route.Client?.Module == module);
     }
 

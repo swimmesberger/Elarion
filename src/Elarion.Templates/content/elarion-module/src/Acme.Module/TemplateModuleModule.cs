@@ -42,7 +42,7 @@ internal sealed partial record ItemRow {
 /// Adds an item for an owner the host's directory knows (the module's required port), if every rule other modules
 /// contribute (the module's extension point) lets it.
 /// </summary>
-[Handler("templateModule.addItem")]
+[Operation("templateModule.addItem")]
 [HttpEndpoint("template-module/items")]
 internal sealed class AddItem(ISqlSession db, IOwnerDirectory owners, IEnumerable<IItemRule> rules)
     : IHandler<AddItemCommand, Result<Item, OwnerUnknown>> {
@@ -62,7 +62,7 @@ internal sealed class AddItem(ISqlSession db, IOwnerDirectory owners, IEnumerabl
 }
 
 /// <summary>Lists the items of an owner, oldest first.</summary>
-[Handler("templateModule.listItems")]
+[Operation("templateModule.listItems")]
 [HttpEndpoint("template-module/items/{owner}")]
 internal sealed class ListItems(ISqlSession db) : IHandler<ListItemsQuery, Result<ItemList>> {
     public async ValueTask<Result<ItemList>> HandleAsync(ListItemsQuery query, CancellationToken ct) {

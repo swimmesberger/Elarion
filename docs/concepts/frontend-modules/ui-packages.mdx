@@ -99,6 +99,7 @@ export function ShellRoot({ router, caps, children }) {
     confirm,
     labels: createLabels({ locale: "de-AT", timeZone: "Europe/Vienna", messages }),
     transport: { rpcUrl: "/rpc" },
+    events,                                               // createElarionEvents({ url: "/events" }) from src/lib/rpc.ts
   }), [router, caps, confirm])
   return <ShellProvider value={shell}>{children}{dialog}</ShellProvider>
 }
@@ -117,8 +118,8 @@ there; `createRouterNavigation(router)` reads them from the router
 | `notify` | A notification: `success`, `error`, `info` or `warning`, a title and a description. |
 | `confirm` | A question; resolves `true` when the person confirms. |
 | `labels` | `t(key, params)`, the locale, the time zone, `formatNumber`, `formatDate`, `formatDateTime`, `formatMoney`. |
-| `transport` | The RPC URL, the events URL, headers and `fetch`, for a module's own generated client. |
-| `events` | Optional client events; a list queries again on the topics it names. |
+| `transport` | The RPC URL, headers and `fetch`, for a module's own generated client. |
+| `events` | Optional [client events](/docs/capabilities/events/client-events): the application's `createElarionEvents(…)`, as it is or its `$client`. One stream serves the modules' subscriptions and the application's own; a list queries again on the topics it names, and a module page such as the Jobs page follows its changes. Without it, pages read again after their own changes. |
 | `ErrorBoundary` | The boundary a module wraps its page in. |
 
 ### The shell's extension points

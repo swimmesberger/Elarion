@@ -8,7 +8,7 @@ import {createShell, ShellProvider} from "@swimmesberger/elarion-ui-headless/rea
 import {createRouterNavigation} from "@swimmesberger/elarion-ui-headless/tanstack-router"
 import {useConfirmDialog} from "@swimmesberger/elarion-ui"
 import type {SessionCapabilities} from "@/generated/session-client"
-import {rpcUrl} from "@/lib/rpc"
+import {events, rpcUrl} from "@/lib/rpc"
 import {labels} from "@/platform/labels"
 
 export function ShellRoot({router, caps, children}: {
@@ -27,6 +27,7 @@ export function ShellRoot({router, caps, children}: {
         confirm,
         labels,
         transport: {rpcUrl},
+        events,
       }),
     [router, caps, confirm]
   )

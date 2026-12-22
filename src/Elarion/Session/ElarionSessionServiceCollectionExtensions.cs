@@ -4,6 +4,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Serialization;
+using Elarion.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -37,6 +38,13 @@ public static class ElarionSessionServiceCollectionExtensions {
 
         services.TryAddSingleton(manifest);
         services.TryAddScoped<IHandler<SessionRequest, Result<SessionResponse>>, SessionHandler>();
+        // The way in the session's routes resolve (ADR-0246). It admits every caller, as the way in of an [AllowAnonymous]
+        // operation does (spec 0088, FR-009), so no stage stands before the handler: no global rule, no permission
+        // ceiling. The handler answers each caller its own snapshot, an anonymous caller and one a global rule would
+        // refuse included, and a frontend must be able to read it to learn what it may show.
+        services.TryAddScoped<IOperation<SessionRequest, Result<SessionResponse>>>(static sp =>
+            new Operation<SessionRequest, Result<SessionResponse>>(
+                sp.GetRequiredService<IHandler<SessionRequest, Result<SessionResponse>>>()));
 
         // The session's wire types are framework-owned, so this capability contributes its own source-generated JSON
         // context — the host never wires serialization for a framework feature (ADR-0023). Registered via
@@ -91,9 +99,9 @@ public static class ElarionSessionServiceCollectionExtensions {
     /// <paramref name="transports"/> (JSON-RPC and MCP by default). The composition entry maps it onto the dispatcher it
     /// builds (ADR-0031, ADR-0152).
     /// </summary>
-    public static HandlerDispatcher MapElarionSession(
-        this HandlerDispatcher dispatcher,
-        HandlerTransports transports = HandlerTransports.All) {
+    public static OperationDispatcher MapElarionSession(
+        this OperationDispatcher dispatcher,
+        OperationTransports transports = OperationTransports.All) {
         ArgumentNullException.ThrowIfNull(dispatcher);
         return dispatcher.Map<SessionRequest, SessionResponse>(OperationName, transports);
     }

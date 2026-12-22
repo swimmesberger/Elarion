@@ -60,19 +60,28 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   consistently from registration, validation, HTTP, the operation wire, and MCP when disabled. A host still declares a
   core module even if it has no feature modules.
 - In-process request/reply is always typed: inject `IHandler<TRequest, Result<TResponse>>`, use
-  `IHandlerSender`, `HandlerInvoker`, or a typed generated module API. The named `HandlerDispatcher` is a
-  transport seam for dynamic wire names, not a normal application mediator. Event buses are pub/sub only and
-  never implement request/reply.
-- HTTP handlers resolve the typed handler directly and translate `Result` through framework HTTP helpers.
+  `IHandlerSender` or a typed generated module API. `OperationInvoker` and the named `OperationDispatcher` are
+  transport seams (by type, and by wire name), not an application mediator: they serve a caller. Event buses are
+  pub/sub only and never implement request/reply.
+- Who calls is decided by what code resolves (ADR-0246, spec 0088): a transport, and every framework path that serves a
+  caller (a dispatcher, the operation gates, an invoker, `IOperationSender`, a DAV source, the Web Push endpoints),
+  resolves the operation's way in (`IOperation<,>`, `IStreamOperation<,>`), which checks who may call; code that
+  resolves the handler (`IHandler<,>`, `IStreamHandler<,>`, `IHandlerSender`) is the application, and its pipeline
+  checks only resource rules. No mark travels on the execution flow. A framework path that serves a caller never
+  resolves the handler. A timer or a loop the framework starts for itself is started with the execution context's flow
+  suppressed (`OwnFlow`). A scope serves one flow at a time; code that sends two handlers at once gives each its own
+  scope.
+- HTTP routes resolve the typed way in directly (`IOperation<,>`, or `IOperationSender` in a route written by hand) and
+  translate `Result` through framework HTTP helpers.
   Keep endpoint conventions in the host; do not infer host authorization policy from handler attributes.
 - Small, in-memory files use `ElarionFile`; large exports/uploads use the staged-blob tier, where a handler takes an
   upload as an `UploadedFile` and reads, keeps or discards it only through `IUploadedFiles` (owner, pending state
-  and container checked, fail closed), never by handing its id to `IBlobStore` (ADR-0105); an HTTP-only
-  `[HttpEndpoint]` (no `[Handler]`) may stream a file with `ElarionStreamedFile` (ADR-0098), never a host-mapped
+  and container checked, fail closed), never by handing its id to `IBlobStore` (ADR-0105); an operation
+  carried by its `[HttpEndpoint]` may stream a file with `ElarionStreamedFile` (ADR-0098), never a host-mapped
   route that loses the handler's authorization and feature gate. Every framework file response carries
   `X-Content-Type-Options: nosniff`. Consult the file and blob capability docs before changing envelope,
   ownership, lifecycle, or resumable-upload behavior.
-- The schema/client chain is `[Handler]` → `rpc-schema.json` → generated TypeScript. Do not hand-write a
+- The schema/client chain is `[Operation]` → `rpc-schema.json` → generated TypeScript. Do not hand-write a
   parallel fetch client for the operation wire or a second transport registry.
 
 ### Serialization and AOT
@@ -123,9 +132,9 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 - Durable integration delivery needs an outbox. Handler-form integration consumers are inbox-deduped when a
   durable idempotency store is registered; opting out declares redelivery safe. Method-form consumers and
   external side effects still need explicit idempotency reasoning around the message id.
-- All generated event consumers, scheduled jobs, and other discovered module content remain module-scoped and
-  feature-gated. Do not bypass generated catalog/registration paths to make a consumer run in a disabled
-  module.
+- All generated event consumers, jobs with their schedules, node timers, and other discovered module content
+  remain module-scoped and feature-gated. Do not bypass generated catalog/registration paths to make a consumer
+  run in a disabled module.
 - Synchronous cross-module calls use a published `[ModuleContract]`; implementations remain internal. Solve
   a boundary violation with a genuine contract, a platform capability port outside modules, or a shared-kernel
   type outside modules—never another module's internal handler/service type. `ELMOD002` is location-based;

@@ -24,6 +24,12 @@ whole family is **loss-tolerant by contract**: a crash, a full queue, or a faile
 recent in-flight data. Data that must not be lost belongs in a handler transaction and
 [the outbox](/docs/capabilities/events/backends), never in these primitives.
 
+The flush of a `WriteBehindBuffer`, the publish of a `KeyedConflater` and the write of a `StagedBatchFlusher` are the
+application's own code, run for every producer's items, so they run as the
+[application](/docs/concepts/authorization#on-whose-behalf-the-application-acts), whoever created the helper or added
+to it: a handler without `[Operation]` that the delegate sends runs, and an operation it sends is not asked who may
+call. The helpers' timers and loops do not take on the execution context of the code that created them.
+
 ## `WriteBehindBuffer<T>` — batch samples to the database
 
 ```csharp
@@ -184,7 +190,7 @@ never inspects the batch:
 An [actor](/docs/concepts/actors) is the natural owner of the hot state: updates and the sweep are
 both turns on one mailbox, so the sweep sees a consistent view with no locking, the `IsIdle` gate is
 race-free (only the mailbox submits), and the sweep trigger is a facade call from whatever tick the
-application already has — the simulation loop, a [scheduled job](/docs/capabilities/scheduling), or a
+application already has — the simulation loop, a [scheduled job](/docs/capabilities/schedules-and-timers), or a
 hosted service:
 
 ```csharp

@@ -47,6 +47,7 @@ public sealed class MemberPermissionGeneratorTests {
 
                                       public sealed record Owner(RecordKind Kind, Guid Id);
 
+                                      [Operation]
                                       [RequirePermissionFor(nameof(ListFields.Query.Kind), Verbs.Read, AnyOf = [ElarionPermissions.Settings.Read])]
                                       [DeclarePermission("settings", "read")]
                                       public sealed class ListFields : IHandler<ListFields.Query, Result<string>> {
@@ -55,6 +56,7 @@ public sealed class MemberPermissionGeneratorTests {
                                               ValueTask.FromResult(Result<string>.Success("ran"));
                                       }
 
+                                      [Operation]
                                       [RequirePermissionFor(nameof(ListNotes.Query.Owner) + "." + nameof(Owner.Kind), Verbs.Read)]
                                       [RequirePermission("notes", "read")]
                                       public sealed class ListNotes : IHandler<ListNotes.Query, Result<string>> {
@@ -63,6 +65,7 @@ public sealed class MemberPermissionGeneratorTests {
                                               ValueTask.FromResult(Result<string>.Success("ran"));
                                       }
 
+                                      [Operation]
                                       [RequirePermissionFor(nameof(TouchRecord.Command.Kind), Verbs.Write, AnyOf = ["settings.write"])]
                                       public sealed class TouchRecord : IHandler<TouchRecord.Command, Result<string>> {
                                           public sealed record Command(RecordKind? Kind) : ICommand;
@@ -83,7 +86,7 @@ public sealed class MemberPermissionGeneratorTests {
 
                                           private static async Task<string> Run<TRequest>(IServiceProvider services, TRequest request) {
                                               using var scope = services.CreateScope();
-                                              var handler = scope.ServiceProvider.GetRequiredService<IHandler<TRequest, Result<string>>>();
+                                              var handler = scope.ServiceProvider.GetRequiredService<IOperation<TRequest, Result<string>>>();
                                               var result = await handler.HandleAsync(request, CancellationToken.None);
                                               return result.IsSuccess ? result.Value : result.Error.Kind.ToString();
                                           }
@@ -213,6 +216,7 @@ public sealed class MemberPermissionGeneratorTests {
                                       [PermissionResource("properties")] Property
                                   }
 
+                                  [Operation]
                                   [RequirePermissionFor(nameof(WatchRecords.Query.Kind), Verbs.Read)]
                                   public sealed class WatchRecords : IStreamHandler<WatchRecords.Query, int> {
                                       public sealed record Query(RecordKind Kind);
@@ -261,7 +265,7 @@ public sealed class MemberPermissionGeneratorTests {
                 [PermissionResource("tenants")] Tenant
             }
 
-            [Handler("customFields.list")]
+            [Operation("customFields.list")]
             [RequirePermissionFor(nameof(ListFields.Query.Kind), Verbs.Read, AnyOf = [ElarionPermissions.Settings.Read, "settings.write"])]
             [DeclarePermission("settings", "read")]
             public sealed class ListFields : IHandler<ListFields.Query, Result<ListFields.Response>> {
@@ -274,7 +278,7 @@ public sealed class MemberPermissionGeneratorTests {
         """;
 
     private const string ClientMetadata =
-        "client: new global::Elarion.Abstractions.Dispatch.HandlerClientMetadata { Module = \"App\", RequiresAuthentication = true, "
+        "client: new global::Elarion.Abstractions.Dispatch.OperationClientMetadata { Module = \"App\", RequiresAuthentication = true, "
         + "MemberPermissions = new global::Elarion.Abstractions.Dispatch.ClientMemberPermission[] { "
         + "new global::Elarion.Abstractions.Dispatch.ClientMemberPermission { Member = \"Kind\", "
         + "Permissions = new global::System.Collections.Generic.Dictionary<string, string> { [\"Property\"] = \"properties.read\", [\"Tenant\"] = \"tenants.read\" }, "

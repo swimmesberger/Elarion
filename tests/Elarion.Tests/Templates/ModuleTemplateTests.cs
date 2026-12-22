@@ -59,7 +59,7 @@ public sealed class ModuleTemplateTests : IDisposable {
         implementation.Should().Contain("[AppModule(\"TimeTracking\", Schema = \"time_tracking\", Database = ElarionDatabaseKind.PostgreSql)]")
             .And.Contain("public static partial class TimeTrackingModule;")
             .And.Contain("[SqlRecord(\"time_tracking.items\")]")
-            .And.Contain("[Handler(\"timeTracking.addItem\")]")
+            .And.Contain("[Operation(\"timeTracking.addItem\")]")
             .And.Contain("[HttpEndpoint(\"time-tracking/items\")]");
         Read(module, "src/Contoso.TimeTracking/Contoso.TimeTracking.csproj")
             .Should().Contain("<EmbeddedResource Include=\"Migrations/**/*.sql\" />")
@@ -81,7 +81,9 @@ public sealed class ModuleTemplateTests : IDisposable {
             .And.NotContain("Microsoft.Extensions.Hosting");
         Read(module, "tests/Contoso.TimeTracking.Tests/ReferenceHost.cs")
             .Should().Contain(": ElarionWebTestFixture(PostgreSqlTestServer.Default)")
-            .And.Contain("WebApplication.CreateEmptyBuilder(").And.Contain("builder.WebHost.UseTestServer();");
+            .And.Contain("WebApplication.CreateEmptyBuilder(").And.Contain("builder.WebHost.UseTestServer();")
+            .And.Contain(".UseModuleRoles(roles => roles.RunAs = \"TimeTracking\")",
+                "the module's tests run under its own role, which the template names after the module (spec 0089, FR-025)");
         Read(module, "tests/Contoso.TimeTracking.Tests/InstallTests.cs")
             .Should().Contain("host.CreateClient(ReferenceHost.Admin)")
             .And.Contain("PostAsJsonAsync(\"/time-tracking/items\"")

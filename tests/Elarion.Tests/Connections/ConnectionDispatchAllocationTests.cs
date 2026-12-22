@@ -11,37 +11,29 @@ namespace Elarion.Tests.Connections;
 
 /// <summary>
 /// The deterministic allocation gate for the low-alloc dispatch profile (ADR-0066): after warmup, a
-/// per-connection-scope dispatch of a singleton, telemetry-free handler must allocate nothing per message.
+/// per-connection-scope dispatch of a singleton, telemetry-free operation, through the way in the generator registers for
+/// it, must allocate nothing per message.
 /// BenchmarkDotNet stays the manual measurement tool; this runs in CI so a regression (a new per-message
 /// allocation on the hot path) fails the normal test suite instead of surfacing months later in a profile.
 /// </summary>
 public sealed class ConnectionDispatchAllocationTests {
-    private sealed record Echo(int Value) : IQuery<Echo, int>;
-
-    private sealed class EchoHandler : IHandler<Echo, Result<int>> {
-        public ValueTask<Result<int>> HandleAsync(Echo request, CancellationToken ct) {
-            Result<int> result = request.Value + 1;
-            return new ValueTask<Result<int>>(result);
-        }
-    }
-
     [Fact]
     public async Task LowAllocProfileDispatch_AllocatesNothingPerMessageAfterWarmup() {
-        // The generator's emission for [Handler(Scope = Singleton)] + [HandlerTelemetry(None)]: singleton
-        // concrete, singleton chain, no observability decorator — plus the framework scope initializers a
-        // production connection carries.
-        using var provider = new ServiceCollection()
-            .AddSingleton<EchoHandler>()
-            .AddSingleton<IHandler<Echo, Result<int>>>(static sp => sp.GetRequiredService<EchoHandler>())
+        // The registrations the generator writes for [HandlerScope(Singleton)] + [HandlerTelemetry(None)] (a singleton
+        // chain without the observability decorator, and the way in the connection resolves), plus the framework scope
+        // initializers a production connection carries.
+        var services = new ServiceCollection()
+            .AddLogging()
             .AddElarionClaimsCurrentUser()
-            .AddElarionIdempotency()
-            .BuildServiceProvider();
+            .AddElarionIdempotency();
+        LowAllocationTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
+        using var provider = services.BuildServiceProvider();
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "gate-user")], "test"));
-        await using var invoker = new ConnectionHandlerInvoker(
+        await using var invoker = new ConnectionOperationInvoker(
             provider,
             new SimulatedClientConnection("gate-user", principal: principal),
-            new ConnectionHandlerInvokerOptions { ScopeMode = ConnectionDispatchScopeMode.PerConnection });
-        var request = new Echo(7);
+            new ConnectionOperationInvokerOptions { ScopeMode = ConnectionDispatchScopeMode.PerConnection });
+        var request = new LowAllocationEcho.Query(7);
 
         for (var i = 0; i < 1_000; i++)
             (await invoker.InvokeAsync(request, TestContext.Current.CancellationToken))

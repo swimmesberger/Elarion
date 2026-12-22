@@ -90,7 +90,7 @@ internal static class PermissionDiscovery {
                 continue;
             }
 
-            if (!OperationDefaults.TakesImplicitRequirement(type, request, canRefuse))
+            if (!OperationDefaults.TakesImplicitRequirement(type, canRefuse))
                 continue;
 
             var ns = Namespace(type);

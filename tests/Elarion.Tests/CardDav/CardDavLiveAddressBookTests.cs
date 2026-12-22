@@ -4,6 +4,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Identity;
 using Elarion.CardDav;
 using Elarion.Contacts;
+using Elarion.Tests.Infrastructure;
 using Elarion.Tests.WebDav;
 using Elarion.WebDav;
 using Microsoft.Extensions.DependencyInjection;
@@ -69,6 +70,7 @@ public sealed class CardDavLiveAddressBookTests {
         var harness = CardDavTestHarness.Create(services => {
             services.AddSingleton<LiveContactDirectory>();
             services.AddScoped<IHandler<PeopleAddressBooks, Result<CardDavSourceListing>>, ListPeopleAddressBooks>();
+            services.AddWayIn<PeopleAddressBooks, Result<CardDavSourceListing>>();
             services.AddElarionCardDavLiveSource<PeopleAddressBooks, VisiblePeople>();
         });
         var directory = harness.Services.GetRequiredService<LiveContactDirectory>();
@@ -232,6 +234,7 @@ public sealed class CardDavLiveAddressBookTests {
     public async Task ALiveContactWithAnInvalidName_FailsAsTheApplicationsMistake() {
         await using var harness = CardDavTestHarness.Create(services => {
             services.AddScoped<IHandler<PeopleAddressBooks, Result<CardDavSourceListing>>, ListPeopleAddressBooks>();
+            services.AddWayIn<PeopleAddressBooks, Result<CardDavSourceListing>>();
             services.AddElarionCardDavLiveSource<PeopleAddressBooks, BrokenPeople>();
         });
 
@@ -248,6 +251,7 @@ public sealed class CardDavLiveAddressBookTests {
         services.AddScoped<TestUserAccessor>();
         services.AddScoped<ICurrentUser>(provider => provider.GetRequiredService<TestUserAccessor>().User);
         services.AddScoped<IHandler<PeopleAddressBooks, Result<CardDavSourceListing>>, ListPeopleAddressBooks>();
+        services.AddWayIn<PeopleAddressBooks, Result<CardDavSourceListing>>();
         services.AddElarionCardDavLiveSource<PeopleAddressBooks, VisiblePeople>();
 
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
@@ -274,6 +278,7 @@ public sealed class CardDavLiveAddressBookTests {
         services.AddSingleton<CardDavTestDirectory>();
         services.AddScoped<ICurrentUser>(_ => new TestDavUser("alice"));
         services.AddScoped<IHandler<CustomerAddressBooks, Result<CardDavSourceListing>>, ListCustomerAddressBooks>();
+        services.AddWayIn<CustomerAddressBooks, Result<CardDavSourceListing>>();
         services.AddElarionCardDavSource<CustomerAddressBooks>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
         await using var scope = provider.CreateAsyncScope();
@@ -289,6 +294,7 @@ public sealed class CardDavLiveAddressBookTests {
     public async Task ALiveSourceMayGiveItsOwnPropertyList_WrittenInItsOrderAndSpelling() {
         await using var harness = CardDavTestHarness.Create(services => {
             services.AddScoped<IHandler<PeopleAddressBooks, Result<CardDavSourceListing>>, ListPeopleAddressBooks>();
+            services.AddWayIn<PeopleAddressBooks, Result<CardDavSourceListing>>();
             services.AddElarionCardDavLiveSource<PeopleAddressBooks, OwnCards>();
         });
 
@@ -306,6 +312,7 @@ public sealed class CardDavLiveAddressBookTests {
     public async Task ALivePropertyListWithoutAUid_FailsAsTheApplicationsMistake() {
         await using var harness = CardDavTestHarness.Create(services => {
             services.AddScoped<IHandler<PeopleAddressBooks, Result<CardDavSourceListing>>, ListPeopleAddressBooks>();
+            services.AddWayIn<PeopleAddressBooks, Result<CardDavSourceListing>>();
             services.AddElarionCardDavLiveSource<PeopleAddressBooks, OwnCards>();
         });
 

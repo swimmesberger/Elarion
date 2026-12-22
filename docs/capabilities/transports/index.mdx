@@ -1,12 +1,14 @@
 ---
 title: Transports
-description: Map a handler over HTTP, the operation wire, MCP, or explicit unary/server-streaming gRPC service methods while keeping application logic transport-neutral.
+description: Map an operation over HTTP, the operation wire, MCP, or explicit unary/server-streaming gRPC service methods while keeping application logic transport-neutral.
 ---
 
 A handler is transport-neutral: it accepts an application request with no knowledge of how it was called.
 A unary handler returns `Result<T>`; an explicit server-stream handler returns a lazy response sequence. A
-**transport** is what puts that handler on the network. HTTP endpoints, the operation wire, and MCP are peer surfaces
-selected from one unary handler definition. gRPC is an additional typed adapter: its generated service override
+**transport** is what puts an **operation**, a handler that carries `[Operation]`, on the network. A handler without it
+is [no operation](/docs/concepts/authorization#handlers-that-are-no-operation): no transport reaches it, and it runs only
+when the application sends it. HTTP endpoints, the operation wire, and MCP are peer surfaces selected from one
+operation's declaration. gRPC is an additional typed adapter: its generated service override
 deliberately owns protobuf mapping while `Elarion.Grpc` preserves the same dispatch pipeline;
 `Elarion.Grpc.AspNetCore` supplies the conventional grpc-dotnet host composition.
 
@@ -21,13 +23,13 @@ deliberately owns protobuf mapping while `Elarion.Grpc` preserves the same dispa
     An OpenAPI document for the operations and the `[HttpEndpoint]` routes.
   </Card>
   <Card title="Operation wire" href="/docs/capabilities/transports/operations">
-    Each `[Handler]` operation at its own URL, with a build-time schema and a typed TypeScript client.
+    Each `[Operation]` operation at its own URL, with a build-time schema and a typed TypeScript client.
   </Card>
   <Card title="gRPC" href="/docs/capabilities/transports/grpc">
     Explicit unary and request-driven server-streaming protobuf mappings over the standard ASP.NET Core grpc-dotnet host.
   </Card>
   <Card title="MCP" href="/docs/capabilities/transports/mcp">
-    The same `[Handler]` operations exposed to AI agents as Model Context Protocol tools.
+    The same `[Operation]` operations exposed to AI agents as Model Context Protocol tools.
   </Card>
 </Cards>
 
@@ -36,23 +38,27 @@ deliberately owns protobuf mapping while `Elarion.Grpc` preserves the same dispa
 Unary transports invoke `IHandler<TRequest, Result<TResponse>>`; the request and response types may be
 nested inside the handler or declared top-level — the nesting carries no meaning. The transport unwraps the
 success value from `Result<T>` and maps an `AppError` to its own failure representation centrally, so the
-handler never encodes protocol concerns. HTTP/SSE and gRPC can also explicitly invoke
-`IStreamHandler<TRequest, TItem>` for a [cold request-driven response](/docs/capabilities/transports/server-streaming).
+handler never encodes protocol concerns. HTTP/SSE and gRPC can also explicitly invoke a stream operation, an
+`IStreamHandler<TRequest, TItem>` with `[Operation]`, for a
+[cold request-driven response](/docs/capabilities/transports/server-streaming).
 gRPC adds explicit generated protobuf-to-application mapping in the service override; see
 [gRPC](/docs/capabilities/transports/grpc).
 
-The operation wire and MCP share a single identity, the operation name. A handler opts into them with one
-`[Handler("module.action")]` attribute (the operation name is optional — `[Handler]` alone is valid and the name is
-inferred by convention), and the `Transports` flag (`HandlerTransports.Rpc`, `HandlerTransports.Mcp`,
-`HandlerTransports.Connection`, or `HandlerTransports.All`, the default) selects which name-routed
-surfaces expose it. HTTP endpoints are a separate opt-in via
-`[HttpEndpoint]` because they need route, verb, and parameter binding that do not fit a flags enum.
+The operation wire and MCP share a single identity, the operation name. A handler becomes an operation with one
+`[Operation("module.action")]` attribute (the operation name is optional — `[Operation]` alone is valid and the name is
+inferred by convention), and the `Transports` flag (`OperationTransports.Rpc`, `OperationTransports.Mcp`,
+`OperationTransports.Connection`, `OperationTransports.Agent`, a combination, `OperationTransports.All`, the default,
+or `OperationTransports.None`) selects which name-routed surfaces may carry it. HTTP endpoints are a separate opt-in
+via `[HttpEndpoint]` beside `[Operation]` because they need route, verb, and parameter binding that do not fit a flags enum. gRPC, a
+connection adapter, a custom transport and an endpoint of the host reach an operation by its type, so an operation
+only they should reach sets `Transports = OperationTransports.None`. A transport carries what it can: an operation
+that answers `ElarionStreamedFile`, and a stream operation, are on no name-routed surface and need no flag to say so.
 
 Under the hood, the operation wire and MCP are not two parallel stacks. There is one transport-neutral
-**named request/reply bus** — `HandlerDispatcher` — that maps an operation name to a handler and invokes
+**named request/reply bus** — `OperationDispatcher` — that maps an operation name to a handler and invokes
 it through the full decorator pipeline. The operation wire and MCP are thin **adapters** over that one bus: each
 serves only the operations flagged for its surface. The generator builds one registry; both adapters
-resolve it. So a handler is *define once, choose surfaces via the `Transports` flag*.
+resolve it. So an operation is *defined once, its surfaces chosen by the `Transports` flag*.
 
 The bus is a **transport seam**, not an in-process call path: it exists because the operation wire and MCP address an
 operation by its *name*. An `[HttpEndpoint]` route doesn't use it — it resolves its handler
@@ -76,7 +82,7 @@ typed paths in [Calling a handler from code](/docs/concepts/handlers#calling-a-h
   </Card>
 </Cards>
 
-They are not exclusive. A handler can be a REST endpoint, an operation on the wire, and an MCP tool at once.
+They are not exclusive. An operation can be a REST endpoint, an operation on the wire, and an MCP tool at once.
 
 ## Wiring
 

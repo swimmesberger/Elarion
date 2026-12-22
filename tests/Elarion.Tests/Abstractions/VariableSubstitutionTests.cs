@@ -149,6 +149,20 @@ public sealed class VariableSubstitutionTests {
         VariableSubstitution.Resolve("${Jobs:Missing:-15s}", source).Should().Be("15s");
     }
 
+    // A changed value takes effect without a restart in schedules and node timers because the source reports a reload.
+    [Fact]
+    public void ConfigurationVariableSource_Watch_FiresOnConfigurationReload() {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection()
+            .Build();
+        var source = new ConfigurationVariableSource(configuration);
+        var token = source.Watch();
+
+        configuration.Reload(); // a provider reload fires the configuration reload token
+
+        token.HasChanged.Should().BeTrue();
+    }
+
     private sealed class DictionaryVariableSource(Dictionary<string, string?> values) : IVariableSource {
         public bool TryGetValue(string key, out string? value) {
             return values.TryGetValue(key, out value);

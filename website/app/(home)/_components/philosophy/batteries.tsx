@@ -24,7 +24,7 @@ const batteries: {
   {
     seam: 'IResiliencePipelineRunner',
     name: 'Polly, when asked',
-    body: '[Resilient] handlers and deferred scheduler retries run named retry/timeout pipelines. Polly enters your build the day a handler asks — not before.',
+    body: '[Resilient] handlers run named retry/timeout pipelines. Polly enters your build the day a handler asks — not before.',
     packages: 'Elarion.Resilience',
     icon: 'shield',
   },

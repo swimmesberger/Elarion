@@ -23,7 +23,7 @@ makes its decision inside the transaction:
 using Elarion.Abstractions;
 using Elarion.Abstractions.Previews;
 
-[Handler("banking.imports.commit")]
+[Operation("banking.imports.commit")]
 public sealed class ImportStatement(BankingDbContext db)
     : IHandler<ImportStatement.Command, Result<ImportStatement.Outcome>> {
 

@@ -13,7 +13,7 @@ public sealed class ToolSelectionTests {
             new DeclaredOperation { Name = "invoices.list", Module = "Billing" },
             new DeclaredOperation { Name = "invoices.purge", Module = "Billing" },
             new DeclaredOperation {
-                Name = "invoices.export", Module = "Billing", Transports = HandlerTransports.Rpc
+                Name = "invoices.export", Module = "Billing", Transports = OperationTransports.Rpc
             },
             new DeclaredOperation { Name = "notes.list", Module = "Notes", Tags = ["assistant"] }
         ]
@@ -47,7 +47,7 @@ public sealed class ToolSelectionTests {
             Excluded = ["invoices.purge", "invoices.export"]
         };
 
-        selection.Check(Declared, HandlerTransports.Mcp, "The MCP tool selection").Should().BeNull();
+        selection.Check(Declared, OperationTransports.Mcp, "The MCP tool selection").Should().BeNull();
     }
 
     [Theory]
@@ -63,14 +63,14 @@ public sealed class ToolSelectionTests {
             _ => new ToolSelection { Modules = ["Billing"], Excluded = ["invoices.purg"] }
         };
 
-        selection.Check(Declared, HandlerTransports.Mcp, "The MCP tool selection").Should().Be(message);
+        selection.Check(Declared, OperationTransports.Mcp, "The MCP tool selection").Should().Be(message);
     }
 
     [Fact]
     public void Spec0077_FR009_AnOperationChosenByNameThatWithholdsTheSurface_IsReported() {
         var selection = new ToolSelection { Operations = ["invoices.export"] };
 
-        selection.Check(Declared, HandlerTransports.Mcp, "The MCP tool selection").Should()
+        selection.Check(Declared, OperationTransports.Mcp, "The MCP tool selection").Should()
             .Be("The MCP tool selection chooses the operation 'invoices.export', whose transports exclude Mcp.");
     }
 

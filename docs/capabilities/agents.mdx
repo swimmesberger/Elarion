@@ -68,20 +68,24 @@ start, as does one that chooses by name an operation whose transports leave agen
 configuration still counts as declared. Each operation is a tool named after it (`invoices.get` becomes `invoices_get`), described by its summary
 and the JSON schema of its request.
 
-`HandlerTransports.Agent` is a transport like the others and part of `All`. A handler no agent may ever call opts
+`OperationTransports.Agent` is a transport like the others and part of `All`. An operation no agent may ever call opts
 out, as it opts out of MCP:
 
 ```csharp
-[Handler("invoices.purge", Transports = HandlerTransports.All & ~HandlerTransports.Agent)]
+[Operation("invoices.purge", Transports = OperationTransports.All & ~OperationTransports.Agent)]
 ```
 
 An assembly built before agents existed offers agents nothing. The MCP server leaves out an operation only agents
-may call (`Transports = HandlerTransports.Agent`), whatever its selection says.
+may call (`Transports = OperationTransports.Agent`), whatever its selection says.
 
 The tool calls of one turn run as the user who sent it: two users sharing one runtime each get their own calls'
 rights. A call that waited for the user, an approved command or a decided operation, runs with the principal of the
 request that answered it, so a role the user lost in the meantime no longer counts. An operation's error reaches the model as JSON with an `error` member (its code, message and field errors),
 so the model can explain it or correct its call.
+
+A tool call is a caller's call, though the turn runs while the operation that runs the agent is being served: the
+operation it calls checks the user's permissions and permission ceiling as any transport does, never the rights of the
+code that runs the turn ([a transport is always a caller's entry](/docs/concepts/authorization#a-transport-is-always-a-callers-entry)).
 
 ## Approvals
 

@@ -1,6 +1,5 @@
 using System.Text;
 using AwesomeAssertions;
-using Elarion.Abstractions.Modules;
 using Elarion.Migrations;
 using Elarion.Sql.PostgreSql;
 using Xunit;
@@ -8,9 +7,8 @@ using Xunit;
 namespace Elarion.Tests.SqlMapping;
 
 /// <summary>
-/// The database roles of a host that enforces its module boundaries (ADR-0172): their names, the grants derived from the
-/// migration plan as modules are added, disabled, removed and change their read surface, and the role the SQL session
-/// takes on for a type of module code.
+/// The database roles of a host with module roles (ADR-0172, ADR-0248): their names, the grants derived from the
+/// migration plan as modules are added, disabled, removed and change their read surface.
 /// </summary>
 public sealed class ModuleRolePlanTests {
     [Fact]
@@ -59,12 +57,13 @@ public sealed class ModuleRolePlanTests {
     }
 
     [Fact]
-    public void TheLoginInheritsOnlyTheApplicationRole_AndMaySetEveryRole() {
-        var plan = Derive(Stream("billing", "billing"));
+    public void TheLogin_InheritsEveryRole() {
+        var plan = Derive(Stream("billing", "billing"), Stream("shipping", "shipping"));
 
         plan.MembershipStatements().Should().Equal(
             "GRANT \"shop$app\" TO \"app_login\" WITH INHERIT TRUE, SET TRUE",
-            "GRANT \"shop_billing\" TO \"app_login\" WITH INHERIT FALSE, SET TRUE");
+            "GRANT \"shop_billing\" TO \"app_login\" WITH INHERIT TRUE, SET TRUE",
+            "GRANT \"shop_shipping\" TO \"app_login\" WITH INHERIT TRUE, SET TRUE");
     }
 
     [Fact]
@@ -152,41 +151,6 @@ public sealed class ModuleRolePlanTests {
 
         plan.Modules.Should().BeEmpty();
         plan.SharedStatements(historyExists: true).Should().BeEmpty();
-    }
-
-    [Fact]
-    public void TheSessionRole_IsTheRoleOfTheModuleWhoseStreamScopesTheType_TheLongestNamespaceWinning() {
-        var assembly = typeof(ModuleRolePlanTests).Assembly;
-        var roles = new PostgreSqlModuleRoles("shop", [
-            new MigrationStream { Name = "tests", Schema = "tests", Scopes = [new MigrationStreamScope(assembly, "Elarion.Tests")] },
-            new MigrationStream {
-                Name = "sql", Schema = "sql", Scopes = [new MigrationStreamScope(assembly, "Elarion.Tests.SqlMapping")]
-            },
-            new MigrationStream { Name = "app", Scopes = [new MigrationStreamScope(typeof(string).Assembly)] }
-        ]);
-
-        roles.RoleOf(typeof(ModuleRolePlanTests)).Should().Be("\"shop_sql\"");
-        roles.RoleOf(typeof(Elarion.Tests.Migrations.PostgreSqlMigrationsFixture)).Should().Be("\"shop_tests\"");
-        // A stream without a schema has no role of its own: its code runs as the application's role.
-        roles.RoleOf(typeof(string)).Should().BeNull();
-        using (ModuleCode.Enter(typeof(string)))
-            roles.CurrentRole().Should().Be("\"shop$app\"");
-    }
-
-    [Fact]
-    public void TheSessionRole_FollowsTheModuleCodeThatRunsNow() {
-        var roles = new PostgreSqlModuleRoles("shop", [
-            new MigrationStream {
-                Name = "sql", Schema = "sql",
-                Scopes = [new MigrationStreamScope(typeof(ModuleRolePlanTests).Assembly, "Elarion.Tests.SqlMapping")]
-            }
-        ]);
-
-        // Code in no module fails closed: it runs as the application's role, never as the login.
-        roles.CurrentRole().Should().Be("\"shop$app\"");
-        using (ModuleCode.Enter(typeof(ModuleRolePlanTests)))
-            roles.CurrentRole().Should().Be("\"shop_sql\"");
-        roles.CurrentRole().Should().Be("\"shop$app\"");
     }
 
     private static MigrationSessionStream Stream(string name, string schema, params string[] surface) {

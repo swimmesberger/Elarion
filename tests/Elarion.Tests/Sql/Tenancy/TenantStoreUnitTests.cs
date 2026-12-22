@@ -16,7 +16,8 @@ public sealed class TenantStoreUnitTests {
     [Fact]
     public void EachFrameworkStoreSaysWhereItLives() {
         // The catalog: what belongs to a login or to the node, not to a tenant.
-        Elarion.Scheduling.PostgreSql.Migrations.SchedulerClaimsMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
+        // The jobs of the whole application, those across tenants (spec 0070, FR-009).
+        Elarion.Jobs.Migrations.Catalog.JobsCatalogMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
         Elarion.Coordination.PostgreSql.Migrations.RoleLeaseMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
         Elarion.AppPasswords.PostgreSql.Migrations.AppPasswordMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);
         Elarion.Devices.PostgreSql.Migrations.DeviceIdentityMigrations.Stream.Store.Should().Be(MigrationStore.Catalog);

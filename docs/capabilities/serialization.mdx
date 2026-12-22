@@ -101,7 +101,9 @@ serializes for a module (a handler's or stream handler's request and response, a
 `[SqlJson]` property) that the generator does not describe and no context of the module lists or reaches, before the
 first call or the schema export fails on it. The message says why the generator refused it. A type a
 [shared context](#shared-kernel-types) covers counts as covered. It checks the types the module declares, in its own assembly or its contract assembly; a framework or shared-kernel type is another context's
-to list, and a handler with `Transports = 0` is dispatched in process only.
+to list. Neither an operation that no transport routing by name carries (`Transports = OperationTransports.None`, an
+answer of `ElarionStreamedFile`, a stream operation) nor a handler that is no operation is checked, except a job's
+command, which is stored as JSON.
 
 The error comes with a code fix. It adds the missing line to the module's context, with a `TypeInfoPropertyName`
 made of the containing types' names for a nested type (`CreateInvoice.Command` gets `CreateInvoiceCommand`), and

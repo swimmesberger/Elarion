@@ -79,8 +79,8 @@ public sealed partial class PolymorphicMemberSchemaTests {
             else o.TypeInfoResolvers.Add(PolymorphicJsonContext.Default);
         });
         var options = services.BuildServiceProvider().GetRequiredService<IElarionJsonSerialization>().Options;
-        var dispatcher = new HandlerDispatcher()
-            .MapDelegate<SaveFieldValues, int>("fields.save", static (_, _, _) => default, HandlerTransports.Rpc)
+        var dispatcher = new OperationDispatcher()
+            .MapDelegate<SaveFieldValues, int>("fields.save", static (_, _, _) => default, OperationTransports.Rpc)
             .Freeze();
         return JsonNode.Parse(OperationSchemaExporter.Generate(dispatcher, options))!;
     }

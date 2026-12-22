@@ -7,7 +7,7 @@ using Elarion.Abstractions.Modules;
 namespace Elarion.Schema;
 
 /// <summary>
-/// Optional inputs for <see cref="OperationSchemaExporter.Generate(Elarion.Abstractions.Dispatch.HandlerDispatcher, System.Text.Json.JsonSerializerOptions?, OperationSchemaExportOptions?)"/> beyond the operations — the
+/// Optional inputs for <see cref="OperationSchemaExporter.Generate(Elarion.Abstractions.Dispatch.OperationDispatcher, System.Text.Json.JsonSerializerOptions?, OperationSchemaExportOptions?)"/> beyond the operations — the
 /// application's <b>capability vocabulary</b> (module names, the client-exposed feature flags each declares, and the
 /// permission/role catalog), exported as the schema's <c>capabilities</c> block so client generators can emit
 /// typed constants instead of stringly-typed lookups. See <c>ADR-0032</c>.
@@ -54,7 +54,8 @@ public sealed record OperationSchemaExportOptions {
     public IReadOnlyDictionary<Type, Type>? HandlerTypes { get; init; }
 
     /// <summary>
-    /// The <c>[HttpEndpoint]</c> handlers that are not operations (ADR-0219), read off the routes the host mapped with
+    /// The <c>[HttpEndpoint]</c> operations the operation wire does not carry, carried by their route alone (ADR-0219,
+    /// ADR-0245), read off the routes the host mapped with
     /// <c>HttpEndpointContracts.Read</c> of <c>Elarion.AspNetCore</c>: this package does not reference ASP.NET. They are
     /// written as the schema's <c>endpoints</c> block, from which the TypeScript generator emits <c>http-client.ts</c>.
     /// Absent or empty, the block is omitted.

@@ -59,6 +59,10 @@
     <ProjectReference Include="../../src/Elarion.Connections.Tcp/Elarion.Connections.Tcp.csproj"/>
     <ProjectReference Include="../../src/Elarion.Connections.Simulation/Elarion.Connections.Simulation.csproj"/>
     <ProjectReference Include="../../src/Elarion.Messaging.Outbox/Elarion.Messaging.Outbox.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Jobs/Elarion.Jobs.csproj"/>
+    <ProjectReference Include="../../src/Elarion.DurableObjects/Elarion.DurableObjects.csproj"/>
+    <!-- The test objects of the durable objects, whose interfaces, handles and descriptors the generator writes. -->
+    <ProjectReference Include="../Elarion.Tests.Fixtures/Elarion.Tests.Fixtures.csproj"/>
     <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.BulkOperations/Elarion.EntityFrameworkCore.BulkOperations.csproj"/>
     <ProjectReference Include="../../src/Elarion.Blobs.PostgreSql/Elarion.Blobs.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Sql.PostgreSql/Elarion.Sql.PostgreSql.csproj"/>

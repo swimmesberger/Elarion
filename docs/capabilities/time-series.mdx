@@ -67,7 +67,7 @@ are not sure was received. A [bulk upsert](/docs/capabilities/bulk-operations) w
 ingestion both fast and naturally idempotent: a replayed batch matches the primary key and inserts nothing:
 
 ```csharp
-[Handler("telemetry.ingest")]
+[Operation("telemetry.ingest")]
 public sealed class IngestSamples(AppDbContext db, IIntegrationEventBus events)
     : IHandler<IngestSamples.Command> {
 
@@ -138,20 +138,21 @@ public sealed partial class SamplesNewestFirst;
 
 Because a hypertable is chunked by time, expiring old data is a metadata operation
 (`drop_chunks`), not a million-row `DELETE`. Own the policy as a normal
-[scheduled job](/docs/capabilities/scheduling) — the retention window lives in your configuration and
-[runtime settings](/docs/concepts/settings), the run shows up in your job telemetry and inspector, and
-on a cluster the [per-occurrence claims](/docs/capabilities/scheduling/multi-node) make exactly one
-node run it:
+[scheduled job](/docs/capabilities/schedules-and-timers) — the retention window lives in your configuration and
+[runtime settings](/docs/concepts/settings), the run shows up in your job telemetry and in `IJobs`, and
+the schedule enqueues it once, however many nodes run:
 
 ```csharp
-public sealed class TelemetryRetentionJob(AppDbContext db, TimeProvider timeProvider) {
-    [ScheduledJob(
-        "telemetry.retention",
-        Cron = "0 0 4 * * *")]
-    public async ValueTask RunAsync(CancellationToken ct) {
+[Job("telemetry.retention")]
+[Schedule(Cron = "0 4 * * *")]
+public sealed class TelemetryRetention(AppDbContext db, TimeProvider timeProvider) : IHandler<TelemetryRetention.Command> {
+    public sealed record Command : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
         var cutoff = timeProvider.GetUtcNow().AddDays(-90);
         await db.Database.ExecuteSqlAsync(
             $"SELECT drop_chunks('device_samples', older_than => {cutoff})", ct);
+        return Result.Success();
     }
 }
 ```

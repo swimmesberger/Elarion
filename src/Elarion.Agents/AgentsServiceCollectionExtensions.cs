@@ -32,9 +32,9 @@ public static class AgentsServiceCollectionExtensions {
         services.AddElarionJson();
         services.TryAddSingleton(options);
         services.TryAddSingleton(TimeProvider.System);
-        services.TryAddSingleton(sp => new AgentToolCatalog(sp.GetRequiredService<HandlerDispatcher>(),
+        services.TryAddSingleton(sp => new AgentToolCatalog(sp.GetRequiredService<OperationDispatcher>(),
             sp.GetRequiredService<IElarionJsonSerialization>(), sp.GetService<IRpcMcpMetadataSource>()));
-        services.TryAddSingleton(sp => new AgentToolInvoker(sp.GetRequiredService<HandlerDispatcher>(), sp,
+        services.TryAddSingleton(sp => new AgentToolInvoker(sp.GetRequiredService<OperationDispatcher>(), sp,
             sp.GetRequiredService<IElarionJsonSerialization>()));
         services.TryAddSingleton<AgentInterruptBroker>();
         services.TryAddSingleton<IAgentApprovalPolicy, DefaultAgentApprovalPolicy>();

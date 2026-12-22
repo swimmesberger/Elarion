@@ -12,13 +12,6 @@
  ELSG001    | Elarion.Generators                 | Error    | Hosted service scope must be singleton
  ELSG002    | Elarion.Generators                 | Error    | Invalid explicit service contract
  ELSG003    | Elarion.Generators                 | Error    | Generic services are not supported
- ELSG004    | Elarion.Generators                 | Error    | Invalid scheduled job method signature
- ELSG005    | Elarion.Generators                 | Error    | Generic scheduled job type is not supported
- ELSG006    | Elarion.Generators                 | Error    | Invalid runtime scheduled job type
- ELSG007    | Elarion.Generators                 | Error    | Duplicate scheduled job name
- ELSG008    | Elarion.Generators                 | Error    | Invalid schedule specification
- ELSG009    | Elarion.Generators                 | Error    | Invalid scheduled job concurrency
- ELSG010    | Elarion.Generators                 | Warning  | Scheduled job is not in any module
  ELSG011    | Elarion.Generators                 | Error    | Singleton handler dependency must be singleton
  ELSG012    | Elarion.Generators                 | Error    | Singleton handler dependency lifetime cannot be verified
  ELSG013    | Elarion.Generators                 | Error    | Singleton handler cannot use a scope-dependent pipeline feature
@@ -29,7 +22,6 @@
  ELSG018    | Elarion.Generators                 | Warning  | Contract-set implementation also registers the contract through [Service]
  ELSG019    | Elarion.Generators                 | Error    | Invalid contract-set method
  ELSG020    | Elarion.Generators                 | Warning  | Injected [Service] class is not registered as itself
- ELSG021    | Elarion.Generators                 | Warning  | Module contract call does not switch module code
  ELACT001   | Elarion.Generators                 | Error    | Invalid [Actor] type
  ELACT002   | Elarion.Generators                 | Error    | Invalid actor method
  ELACT003   | Elarion.Generators                 | Warning  | Actor is not in any module
@@ -46,7 +38,7 @@
  ELEVT003   | Elarion.Generators                 | Warning  | Event consumer is not in any module
  ELEVT005   | Elarion.Generators                 | Error    | Invalid handler-form event consumer
  ELEVT006   | Elarion.Generators                 | Error    | Event consumers have the same durable identity
- ELMCP003   | Elarion.Mcp                        | Warning  | MCP customization is ignored when the handler excludes MCP
+ ELMCP003   | Elarion.Mcp                        | Warning  | MCP customization is ignored when MCP does not carry the operation
  ELHTTP001  | Elarion.Http                       | Warning  | HTTP endpoint handler has no resolvable request/response shape
  ELHTTP002  | Elarion.Http                       | Warning  | Duplicate HTTP endpoint route
  ELHTTP003  | Elarion.Http                       | Warning  | HTTP endpoint handler is not in any module
@@ -85,22 +77,22 @@
  ELMOD025   | Elarion.Modules                    | Error    | A referenced module reads a private relation of another module
  ELMOD026   | Elarion.Modules                    | Error    | Invalid [OptionalSource]
  ELMOD027   | Elarion.Modules                    | Error    | A module names a relation in a schema no module of the application owns
- ELMOD028   | Elarion.Modules                    | Warning  | A module opens a database connection past the SQL session
  ELMOD029   | Elarion.Modules                    | Warning  | A module's migration script declares SECURITY DEFINER
  ELMOD030   | Elarion.Modules                    | Warning  | A module names a relation without a schema that several schemas hold
  ELMOD031   | Elarion.Modules                    | Error    | A module's database parts are invalid
  ELMOD032   | Elarion.Modules                    | Warning  | A module writes an entity another module owns the writes of
  ELMOD033   | Elarion.Modules                    | Warning  | Code under no module writes an entity a module owns the writes of
  ELMOD034   | Elarion.Modules                    | Warning  | [WrittenBy] names no writer
+ ELMOD035   | Elarion.Modules                    | Warning  | A module completes a relation name at run time
  ELAPI001   | Elarion.Modules                    | Error    | Module API interface must be partial
  ELAPI002   | Elarion.Modules                    | Error    | Module API interface must be top-level
  ELAPI003   | Elarion.Modules                    | Warning  | Module API interface is not in any module
  ELAPI004   | Elarion.Modules                    | Error    | Duplicate module API method
  ELRPC001   | Elarion.Operations                 | Warning  | RPC method handler is not in any module
- ELRPC002   | Elarion.Operations                 | Warning  | RPC handler has no resolvable request/response shape
+ ELRPC002   | Elarion.Operations                 | Error    | An operation does not answer a Result
  ELRPC003   | Elarion.Operations                 | Warning  | Duplicate operation name across the handler bus
  ELRPC004   | Elarion.Operations                 | Error    | Response member is omitted from the wire contract
- ELRPC005   | Elarion.Operations                 | Error    | A streamed file cannot be carried by a [Handler] transport
+ ELRPC005   | Elarion.Operations                 | Error    | A transport that routes by name cannot carry this operation
  ELRPC006   | Elarion.Operations                 | Error    | Invalid request preset
  ELRPC007   | Elarion.Operations                 | Error    | Duplicate request preset name
  ELRPC008   | Elarion.Operations                 | Error    | Request preset of a handler that is not on the operation wire
@@ -137,6 +129,10 @@
  ELAUTH014  | Elarion.Abstractions.Authorization | Warning  | Permission is in none of its module's permission sets
  ELAUTH015  | Elarion.Abstractions.Authorization | Warning  | Handler in a module requires a role
  ELAUTH016  | Elarion.Abstractions.Authorization | Error    | Permission name contains a colon
+ ELAUTH019  | Elarion.Abstractions.Authorization | Error    | A statement about callers needs an operation
+ ELAUTH020  | Elarion.Abstractions.Authorization | Error    | A resource rule contradicts an operation that admits everyone
+ ELAUTH021  | Elarion.Abstractions.Authorization | Warning  | Code that serves a request takes the handler, not the way in
+ ELAUTH022  | Elarion.Abstractions.Authorization | Error    | An event consumer cannot be an operation
  ELPOL001   | Elarion.Abstractions.Authorization | Error    | [AuthorizationPolicy] must be on an IAuthorizationPolicy
  ELPOL002   | Elarion.Abstractions.Authorization | Warning  | Authorization policy is not in any module
  ELPERM001  | Elarion.Abstractions.Authorization | Warning  | Authorization requirement is not in any module
@@ -176,6 +172,7 @@
  ELCEV001   | Elarion.Abstractions.ClientEvents  | Warning  | Client event is not in any module
  ELCEV002   | Elarion.Abstractions.ClientEvents  | Error    | Duplicate client-event topic name
  ELCEV003   | Elarion.Abstractions.ClientEvents  | Warning  | Client events are not registered without Elarion.ClientEvents
+ ELCEV004   | Elarion.Abstractions.ClientEvents  | Error    | A per-tenant client event cannot allow any resource
  ELREQ001   | Elarion.Abstractions.Requests      | Error    | Self-typed request marker must name the implementing type
  ELREQ002   | Elarion.Abstractions.Requests      | Warning  | Handler response does not match the request's self-typed marker
  ELREQ003   | Elarion.Abstractions.Requests      | Warning  | Stream handler item does not match the request's self-typed marker
@@ -209,3 +206,39 @@
  ELTX007    | Elarion.Generators                 | Error    | [Exclusive] key member cannot be a key
  ELTX008    | Elarion.Generators                 | Warning  | [Exclusive] scope names a member of the request
  ELTX009    | Elarion.Generators                 | Warning  | A lock in a handler without a unit of work of its own
+ ELJOB001   | Elarion.Generators                 | Error    | Job name cannot be used
+ ELJOB002   | Elarion.Generators                 | Error    | Two jobs share a name
+ ELJOB003   | Elarion.Generators                 | Error    | [Job] is not on the handler of a command
+ ELJOB004   | Elarion.Generators                 | Error    | The enqueued command's handler is no job
+ ELJOB005   | Elarion.Generators                 | Error    | A job has no caller
+ ELJOB006   | Elarion.Generators                 | Error    | [JobKey] cannot be used
+ ELJOB007   | Elarion.Generators                 | Error    | WhenWaiting.Merge on a command that cannot merge
+ ELJOB008   | Elarion.Generators                 | Error    | [Schedule] is not on a job's handler
+ ELJOB009   | Elarion.Generators                 | Error    | Schedule cannot be used
+ ELJOB010   | Elarion.Generators                 | Error    | A schedule's command cannot be created
+ ELJOB011   | Elarion.Generators                 | Error    | [NodeTimer] cannot be used
+ ELJOB012   | Elarion.Generators                 | Error    | A key does not name one waiting job
+ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a queue its job does not declare
+ ELJOB014   | Elarion.Generators                 | Error    | A job's saved state has a type the build cannot know
+ ELJOB015   | Elarion.Generators                 | Error    | MaxPostponed cannot be used
+ ELTEN002   | Elarion.Generators                 | Error    | [AcrossTenants] cannot be used
+ ELTEN003   | Elarion.Generators                 | Warning  | A job loops over the tenants
+ ELWF001    | Elarion.Generators                 | Error    | Invalid workflow
+ ELWF002    | Elarion.Generators                 | Error    | Two workflows share a name
+ ELWF003    | Elarion.Generators                 | Error    | A workflow takes no constructor parameters
+ ELWF004    | Elarion.Generators                 | Error    | A signal is a static readonly field of its workflow
+ ELWF005    | Elarion.Generators                 | Error    | A signal's name cannot be used
+ ELWF006    | Elarion.Generators                 | Error    | Two signals of a workflow share a name
+ ELWF007    | Elarion.Generators                 | Error    | A workflow method reads a value a replay would not get again
+ ELWF008    | Elarion.Generators                 | Error    | A workflow method awaits something that is not its run
+ ELWF009    | Elarion.Generators                 | Error    | Two steps of a workflow share a name
+ ELWF010    | Elarion.Generators                 | Error    | A step with a constant name inside a loop
+ ELWF011    | Elarion.Generators                 | Error    | A step's name cannot be used
+ ELWF012    | Elarion.Generators                 | Error    | A step, wait or delay inside using, try … finally or lock
+ ELWF013    | Elarion.Generators                 | Error    | A step's request has no handler
+ ELWF014    | Elarion.Generators                 | Error    | A scheduled workflow's input cannot be created
+ ELDUR001   | Elarion.Generators                 | Error    | [DurableObject] cannot be used
+ ELDUR002   | Elarion.Generators                 | Error    | A durable object's method cannot be called through its interface
+ ELDUR003   | Elarion.Generators                 | Warning  | A durable object keeps nothing in its fields
+ ELDUR004   | Elarion.Generators                 | Error    | A [ReadsOnly] method of a durable object changes it
+ ELDUR005   | Elarion.Generators                 | Error    | A durable object sets an alarm without IDurableAlarm

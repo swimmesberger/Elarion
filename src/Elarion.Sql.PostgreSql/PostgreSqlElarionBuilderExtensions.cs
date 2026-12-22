@@ -58,7 +58,7 @@ public static class PostgreSqlElarionBuilderExtensions {
     /// the same server, <c>{catalog}_{tenantId}</c>. The scope's SQL session is its tenant's store and the unit of work
     /// commits there; <c>ISqlCatalogSession</c> is the catalog. Every referenced package whose store belongs to a tenant
     /// (the outbox, idempotency, the audit trail, actor snapshots) registers it on the tenant's store; the stores that
-    /// belong to no tenant (scheduler claims, role leases, app passwords, device identity) open the catalog. The handler
+    /// belong to no tenant (role leases, app passwords, device identity) open the catalog. The handler
     /// cache keeps no second level in the catalog. The host also calls <c>AddElarionMigrations</c>: the plan makes and
     /// migrates every tenant's store. Nothing opens a connection before the first request.
     /// </summary>
@@ -97,24 +97,26 @@ public static class PostgreSqlElarionBuilderExtensions {
     }
 
     /// <summary>
-    /// Enforces the host's module boundaries in the database (ADR-0172): every module with a schema gets a database role
-    /// of its own that owns its schema's objects and may only use the other modules' schemas and read their read surfaces
+    /// Gives each module a database role (ADR-0172, ADR-0248): every module with a schema gets a database role of its own
+    /// that owns its schema's objects and may only use the other modules' schemas and read their read surfaces
     /// (<c>[ReadSurface]</c>), and the application gets a role for its own stream and the framework's stores. <c>db
-    /// migrate</c> creates the roles and grants them on every run, and runs each module's migrations under its role; every
-    /// path that runs a module's code (a handler, stream handler, scheduled job, event consumer, actor, connection, code
-    /// migration step, seed, contract call) runs its statements under the role of its module, switched per transaction on
-    /// the one connection (<c>SET LOCAL ROLE</c>), so a module that reads another module's private table is refused by the
-    /// database (SQLSTATE 42501), at run time, whatever the build saw. Code in no module runs under the application's role,
-    /// never as the login. Call it after <c>UsePostgreSql</c> or <c>UsePostgreSqlTenantStores</c>.
+    /// migrate</c> creates the roles and grants them on every run, runs each module's migrations under its role, and hands
+    /// the role what the login created in the module's schema, so a migration script that reads another module's private
+    /// table is refused by the database (SQLSTATE 42501). While the host serves it sends no role statement: its
+    /// connections run as the login, which inherits every module's role. Call it after <c>UsePostgreSql</c> or
+    /// <c>UsePostgreSqlTenantStores</c>.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The login that migrates needs <c>CREATEROLE</c> (or is a superuser); a migrate without it stops with a message
-    /// that says so. The login may take on every role and inherits only the application's. A statement of code in no
-    /// module takes on the application's role explicitly, at the cost of one role statement per transaction like a
-    /// module's, so it reads the read surfaces and the application's schema and no module's private table even when the
-    /// login is a superuser. A connection opened past the session takes on no role, so the host warns at startup
-    /// (<c>ModuleBoundaryLoginSkipsRoles</c>) when its login is a superuser or has <c>BYPASSRLS</c> (ADR-0181).
+    /// that says so. The login is a member of every role, inherits it and may take it on; <c>db migrate</c> makes a
+    /// membership that did not inherit inherit, so run it before a new version serves.
+    /// </para>
+    /// <para>
+    /// A host of several modules is not refused by the database while it serves. A host that runs as one module
+    /// (<see cref="PostgreSqlModuleRoleOptions.RunAs"/>) is: its connections start with the module's role, so a statement
+    /// on another module's private relation fails with SQLSTATE 42501. Such a host needs <c>db migrate</c> first, which
+    /// connects as the login and creates the role.
     /// </para>
     /// <para>
     /// SQLite has no roles: the build-time checks (<c>ELMOD020</c>, <c>ELMOD021</c>, <c>ELMOD025</c>) are the guard there, and
@@ -122,30 +124,33 @@ public static class PostgreSqlElarionBuilderExtensions {
     /// </para>
     /// </remarks>
     /// <param name="elarion">The composition, which names PostgreSQL.</param>
-    /// <param name="configure">Optional settings: the prefix of the role names.</param>
+    /// <param name="configure">Optional settings: the prefix of the role names, the module the host runs as.</param>
     /// <returns>The composition, for chaining.</returns>
     /// <exception cref="InvalidOperationException">The host names no PostgreSQL database.</exception>
     /// <example>
     /// <code>
     /// builder.AddElarion(elarion =&gt; elarion
     ///     .UsePostgreSql(builder.Configuration.GetConnectionString("app"))
-    ///     .EnforceModuleBoundaries());
+    ///     .UseModuleRoles());
     /// </code>
     /// </example>
-    public static IElarionBuilder EnforceModuleBoundaries(
+    public static IElarionBuilder UseModuleRoles(
         this IElarionBuilder elarion,
-        Action<PostgreSqlModuleBoundaryOptions>? configure = null) {
+        Action<PostgreSqlModuleRoleOptions>? configure = null) {
         ArgumentNullException.ThrowIfNull(elarion);
         if (elarion.Database?.Kind != ElarionDatabaseKind.PostgreSql)
             throw new InvalidOperationException(
-                "EnforceModuleBoundaries gives each module a PostgreSQL role, and the host names " +
+                "UseModuleRoles gives each module a PostgreSQL role, and the host names " +
                 (elarion.Database is { } database ? $"a {database.Kind} database" : "no database yet") +
                 ". Call it after UsePostgreSql or UsePostgreSqlTenantStores. SQLite has no roles: there the build-time " +
                 "module checks (ELMOD020, ELMOD021, ELMOD025) are the guard.");
 
-        var options = elarion.Options<PostgreSqlModuleBoundaryOptions>();
+        var options = elarion.Options<PostgreSqlModuleRoleOptions>();
         configure?.Invoke(options);
-        elarion.Services.AddPostgreSqlModuleBoundaries(options);
+        elarion.Services.AddPostgreSqlModuleRoles(options);
+        // A host that runs as a module stops at start when the module has no role, or the data source is the
+        // application's own (spec 0089, FR-015, FR-016).
+        elarion.CheckAtStart(RunAsModuleRole.Gap);
         return elarion;
     }
 

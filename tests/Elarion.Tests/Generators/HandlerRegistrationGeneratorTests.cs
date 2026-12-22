@@ -1,4 +1,6 @@
+using System.Globalization;
 using AwesomeAssertions;
+using Elarion.Abstractions;
 using Elarion.Generators;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -102,7 +104,8 @@ public sealed class HandlerRegistrationGeneratorTests {
         var generated = GenerateHandlerRegistrationSource(source);
 
         // Conditional on IAfterCommit being registered, and outside every unit-of-work owner (ADR-0123).
-        generated.Should().Contain("sp.GetService<global::Elarion.Pipeline.AfterCommitWork>() is { } __afterCommit");
+        generated.Should().Contain("var __afterCommitWork = sp.GetService<global::Elarion.Pipeline.AfterCommitWork>();")
+            .And.Contain("if (__afterCommitWork is { } __afterCommit)");
         generated.Should().Contain(
             "PipelineStep(typeof(global::Elarion.Pipeline.AfterCommitDecorator<,>), true)");
         generated.IndexOf("UnitOfWorkDecorator", StringComparison.Ordinal)
@@ -112,20 +115,15 @@ public sealed class HandlerRegistrationGeneratorTests {
     }
 
     [Fact]
-    public void GenerateRegistration_Default_RunsTheHandlerAsItsModuleCode_AroundEveryStage_WhenTheHostTracksIt() {
+    public void GenerateRegistration_Default_HasNoModuleCodeStage() {
         var source = CreateSource(DefaultDecorators, "", "");
 
         var generated = GenerateHandlerRegistrationSource(source);
 
-        // Conditional on the host enforcing module boundaries (ADR-0172), and around the unit of work, so the transaction
-        // a handler begins takes on its module's role; inside observability.
-        generated.Should().Contain(
-            "if (sp.GetService<global::Elarion.Abstractions.Modules.ModuleCodeTracking>() is not null)");
-        generated.Should().Contain("PipelineStep(typeof(global::Elarion.Pipeline.ModuleCodeDecorator<,>), true)");
-        generated.IndexOf("AfterCommitDecorator<", StringComparison.Ordinal)
-            .Should().BeLessThan(generated.IndexOf("ModuleCodeDecorator<", StringComparison.Ordinal));
-        generated.IndexOf("ModuleCodeDecorator<", StringComparison.Ordinal)
-            .Should().BeLessThan(generated.IndexOf("new global::Elarion.Pipeline.ObservabilityDecorator<", StringComparison.Ordinal));
+        // Spec 0089, FR-022: the after-commit stage sits directly inside observability, with nothing entered between.
+        generated.Should().NotContain("ModuleCode");
+        generated.IndexOf("AfterCommitDecorator<", StringComparison.Ordinal).Should().BePositive().And
+            .BeLessThan(generated.IndexOf("new global::Elarion.Pipeline.ObservabilityDecorator<", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -218,7 +216,7 @@ public sealed class HandlerRegistrationGeneratorTests {
     public void GenerateRegistration_SingletonScope_RegistersSingletonWithEnrichmentFreeObservability() {
         var result = RunSingletonSource(
             """
-                [Handler(Scope = ServiceScope.Singleton)]
+                [Operation, HandlerScope(ServiceScope.Singleton)]
                 [Elarion.Abstractions.Authorization.AllowAnonymous]
                 public sealed class Ping(TimeProvider clock) : IHandler<PingCommand, Result<PingResponse>> {
                     public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
@@ -234,7 +232,7 @@ public sealed class HandlerRegistrationGeneratorTests {
         generated.Should().Contain("Array.Empty<global::Elarion.Abstractions.Diagnostics.IHandlerContextEnricher>()");
         generated.Should().NotContain("GetServices<global::Elarion.Abstractions.Diagnostics.IHandlerContextEnricher>");
         // A root-built chain cannot hold the scoped after-commit queue.
-        generated.Should().NotContain("AfterCommitDecorator");
+        generated.Should().NotContain("AfterCommitDecorator").And.NotContain("AfterCommitWork");
     }
 
     [Fact]
@@ -246,7 +244,7 @@ public sealed class HandlerRegistrationGeneratorTests {
                 [Service(typeof(IPricingService))]
                 public sealed class PricingService : IPricingService { }
 
-                [Handler(Scope = ServiceScope.Singleton)]
+                [Operation, HandlerScope(ServiceScope.Singleton)]
                 [Elarion.Abstractions.Authorization.AllowAnonymous]
                 public sealed class Ping(IPricingService pricing) : IHandler<PingCommand, Result<PingResponse>> {
                     public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
@@ -263,7 +261,7 @@ public sealed class HandlerRegistrationGeneratorTests {
             """
                 public interface IMysteryService { }
 
-                [Handler(Scope = ServiceScope.Singleton)]
+                [Operation, HandlerScope(ServiceScope.Singleton)]
                 [Elarion.Abstractions.Authorization.AllowAnonymous]
                 public sealed class Ping(IMysteryService mystery) : IHandler<PingCommand, Result<PingResponse>> {
                     public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
@@ -278,7 +276,7 @@ public sealed class HandlerRegistrationGeneratorTests {
     public void GenerateRegistration_SingletonScope_ScopedPipelineFeature_ReportsElsg013() {
         var result = RunSingletonSource(
             """
-                [Handler(Scope = ServiceScope.Singleton)]
+                [Operation, HandlerScope(ServiceScope.Singleton)]
                 [Elarion.Abstractions.Authorization.AllowAnonymous]
                 [Elarion.Abstractions.Caching.Cacheable("sample:ping")]
                 public sealed class Ping : IHandler<PingCommand, Result<PingResponse>> {
@@ -299,7 +297,7 @@ public sealed class HandlerRegistrationGeneratorTests {
                 [Service(typeof(IPricingService), Scope = ServiceScope.Singleton)]
                 public sealed class PricingService : IPricingService { }
 
-                [Handler(Scope = ServiceScope.Singleton)]
+                [Operation, HandlerScope(ServiceScope.Singleton)]
                 [Elarion.Abstractions.Authorization.AllowAnonymous]
                 public sealed class Ping(IPricingService pricing, TimeProvider clock)
                     : IHandler<PingCommand, Result<PingResponse>> {
@@ -310,6 +308,103 @@ public sealed class HandlerRegistrationGeneratorTests {
 
         result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         GetGeneratedSource(result, "Sample_App_Ping.g.cs").Should().Contain("ServiceLifetime.Singleton");
+    }
+
+    [Fact]
+    public void GenerateRegistration_HandlerScopeWithoutOperation_RegistersThatLifetime() {
+        var result = RunSingletonSource(
+            """
+                [HandlerScope(ServiceScope.Singleton)]
+                public sealed class Ping(TimeProvider clock) : IHandler<PingCommand, Result<PingResponse>> {
+                    public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
+                        ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse(clock.GetUtcNow().ToString())));
+                }
+            """);
+
+        result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        var generated = GetGeneratedSource(result, "Sample_App_Ping.g.cs");
+        generated.Should().Contain("ServiceLifetime.Singleton");
+    }
+
+    [Fact]
+    public void GenerateRegistration_NoHandlerScope_RegistersScoped() {
+        var result = RunSingletonSource(
+            """
+                public sealed class Ping(TimeProvider clock) : IHandler<PingCommand, Result<PingResponse>> {
+                    public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
+                        ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse(clock.GetUtcNow().ToString())));
+                }
+            """);
+
+        result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        var generated = GetGeneratedSource(result, "Sample_App_Ping.g.cs");
+        generated.Should().Contain("ServiceLifetime.Scoped");
+        generated.Should().NotContain("ServiceLifetime.Singleton");
+    }
+
+    [Theory]
+    [InlineData("""
+                public interface IPricingService { }
+
+                [Service(typeof(IPricingService))]
+                public sealed class PricingService : IPricingService { }
+
+                [HandlerScope(ServiceScope.Singleton)]
+                public sealed class Ping(IPricingService pricing) : IHandler<PingCommand, Result<PingResponse>> {
+                    public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
+                        ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("x")));
+                }
+                """, "ELSG011")]
+    [InlineData("""
+                public interface IMysteryService { }
+
+                [HandlerScope(ServiceScope.Singleton)]
+                public sealed class Ping(IMysteryService mystery) : IHandler<PingCommand, Result<PingResponse>> {
+                    public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
+                        ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("x")));
+                }
+                """, "ELSG012")]
+    [InlineData("""
+                [HandlerScope(ServiceScope.Singleton)]
+                [Elarion.Abstractions.Caching.Cacheable("sample:ping")]
+                public sealed class Ping : IHandler<PingCommand, Result<PingResponse>> {
+                    public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
+                        ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("x")));
+                }
+                """, "ELSG013")]
+    public void GenerateRegistration_HandlerScopeWithoutOperation_IsChecked(string handlerAndServices, string id) {
+        var result = RunSingletonSource(handlerAndServices);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle(d => d.Id == id).Subject;
+        diagnostic.Severity.Should().Be(DiagnosticSeverity.Error);
+        diagnostic.GetMessage(CultureInfo.InvariantCulture).Should().Contain("[HandlerScope(ServiceScope.Singleton)]");
+    }
+
+    [Fact]
+    public void OperationAttribute_HasNoScope() {
+        var syntaxTree = CSharpSyntaxTree.ParseText(
+            SingletonHandlerSourcePrologue
+            + """
+                  [Operation(Scope = ServiceScope.Singleton)]
+                  [Elarion.Abstractions.Authorization.AllowAnonymous]
+                  public sealed class Ping : IHandler<PingCommand, Result<PingResponse>> {
+                      public ValueTask<Result<PingResponse>> HandleAsync(PingCommand request, CancellationToken ct) =>
+                          ValueTask.FromResult(Result<PingResponse>.Success(new PingResponse("x")));
+                  }
+              }
+              """,
+            new CSharpParseOptions(LanguageVersion.Preview),
+            cancellationToken: TestContext.Current.CancellationToken);
+        var compilation = CSharpCompilation.Create(
+            "OperationWithoutScope",
+            [syntaxTree],
+            CreateMetadataReferences(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        typeof(OperationAttribute).GetProperty("Scope").Should().BeNull();
+        compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+            .Should().ContainSingle(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("Scope"));
     }
 
     [Fact]

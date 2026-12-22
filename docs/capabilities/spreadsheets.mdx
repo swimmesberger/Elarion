@@ -186,7 +186,7 @@ the label is spelled. The member must be static, public or internal, and of a ty
 type. HTTP serves it as a download, and the JSON surfaces carry it as their base64 envelope:
 
 ```csharp
-[Handler("contacts.export")]
+[Operation("contacts.export")]
 [HttpEndpoint("contacts/export")]
 public sealed class ExportContacts(CrmDbContext db) : IHandler<ExportContacts.Query, Result<ElarionFile>> {
     public sealed record Query : IQuery;
@@ -211,13 +211,13 @@ on a task; it also takes worksheet options, and a [run-time worksheet](#columns-
 
 ### A large file, streamed
 
-An `ElarionFile` is held in memory. For an export that can be large, an HTTP-only handler returns a
-[streamed file](/docs/capabilities/transports/http-endpoints#streamed-files-http-only-endpoints): the workbook is
+An `ElarionFile` is held in memory. For an export that can be large, an operation carried by its route returns a
+[streamed file](/docs/capabilities/transports/http-endpoints#streamed-files-endpoints-off-the-operation-wire): the workbook is
 written to the response body while the records come. The writer holds only the first 200 records, which it measures
 for the column widths, so the server's memory does not grow with the number of rows.
 
 ```csharp
-[HttpEndpoint("devices/{deviceId}/readings.xlsx")]
+[Operation, HttpEndpoint("devices/{deviceId}/readings.xlsx")]
 public sealed class ExportReadings(ISqlSession db) : IHandler<ExportReadings.Query, Result<ElarionStreamedFile>> {
     public sealed record Query(string DeviceId) : IQuery;
 
@@ -381,7 +381,7 @@ one arrives as an [`UploadedFile`](/docs/capabilities/blob-uploads#passing-an-up
 opens through `IUploadedFiles`.
 
 ```csharp
-[Handler("contacts.import")]
+[Operation("contacts.import")]
 [HttpEndpoint("contacts/import")]
 public sealed class ImportContacts(SpreadsheetReader reader, CrmDbContext db)
     : IHandler<ImportContacts.Command, Result<ImportContacts.Response>> {

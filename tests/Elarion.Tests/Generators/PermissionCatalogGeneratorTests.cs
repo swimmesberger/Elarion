@@ -111,6 +111,7 @@ public sealed class PermissionCatalogGeneratorTests {
                               }
 
                               namespace Sample.Outside {
+                                  [Operation]
                                   [RequirePermission("orphan", "read")]
                                   public sealed class OrphanHandler { }
                               }
@@ -216,6 +217,7 @@ public sealed class PermissionCatalogGeneratorTests {
                                                public sealed record PingQuery : IQuery;
                                                public sealed record ArchiveCommand : ICommand;
 
+                                               [Operation]
                                                public sealed class ListInvoices : IHandler<ListInvoicesQuery, Result<int>> {
                                                    public ValueTask<Result<int>> HandleAsync(ListInvoicesQuery request, CancellationToken ct) => default;
                                                }
@@ -224,27 +226,49 @@ public sealed class PermissionCatalogGeneratorTests {
                                                public sealed partial record CreditRefused;
 
                                                // A result with declared errors (ADR-0170) can refuse a call like Result<T>.
-                                               [Handler("invoices.create")]
+                                               [Operation("invoices.create")]
                                                public sealed class CreateInvoice : IHandler<CreateInvoiceCommand, Result<int, CreditRefused>> {
                                                    public ValueTask<Result<int, CreditRefused>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) => default;
                                                }
 
+                                               [Operation]
                                                [AllowAnonymous]
                                                public sealed class Ping : IHandler<PingQuery, Result<int>> {
                                                    public ValueTask<Result<int>> HandleAsync(PingQuery request, CancellationToken ct) => default;
                                                }
 
+                                               [Operation]
                                                [RequirePermission("archive", "run")]
                                                public sealed class Archive : IHandler<ArchiveCommand, Result<int>> {
                                                    public ValueTask<Result<int>> HandleAsync(ArchiveCommand request, CancellationToken ct) => default;
+                                               }
+
+                                               // No operations: no caller outside the application runs them, so they
+                                               // have no permission and are in no catalog (ADR-0245).
+                                               public sealed record WritePageCommand : ICommand;
+                                               public sealed record SendMailCommand : ICommand;
+                                               public sealed record TailPagesQuery : IQuery;
+
+                                               public sealed class WritePage : IHandler<WritePageCommand, Result<int>> {
+                                                   public ValueTask<Result<int>> HandleAsync(WritePageCommand request, CancellationToken ct) => default;
+                                               }
+
+                                               public sealed class TailPages : IStreamHandler<TailPagesQuery, int> {
+                                                   public ValueTask<Result<System.Collections.Generic.IAsyncEnumerable<int>>> HandleAsync(
+                                                       TailPagesQuery request, CancellationToken ct) => default;
+                                               }
+
+                                               [Elarion.Abstractions.Jobs.Job("invoicing.sendMail")]
+                                               public sealed class SendMail : IHandler<SendMailCommand, Result<int>> {
+                                                   public ValueTask<Result<int>> HandleAsync(SendMailCommand request, CancellationToken ct) => default;
                                                }
                                            }
                                            """;
 
     [Fact]
     public void TheOperationsOwnPermissionsJoinTheCatalog() {
-        // ADR-0141: a handler that declares no requirement requires the permission named like its operation, so the
-        // catalog lists it; an anonymous one requires none.
+        // ADR-0141: an operation that declares no requirement requires the permission named like it, so the catalog
+        // lists it; an anonymous one requires none.
         var result = Generate(OperationSource);
         var permissions = GetGenerated(result, "ElarionPermissions.g.cs");
 
@@ -254,6 +278,63 @@ public sealed class PermissionCatalogGeneratorTests {
         permissions.Should().Contain("public const string ListInvoices = \"invoicing.listInvoices\";");
         permissions.Should().NotContain("ping");
         RunForDiagnostics(OperationSource).Should().NotContain(d => d.Id == "ELPERM001");
+    }
+
+    [Fact]
+    public void Spec0086_FR011_AHandlerWithoutOperation_HasNoPermission_InTheCatalog() {
+        // A handler without [Operation], a stream handler without one and a [Job]'s handler run only when the application
+        // sends them, so no caller is ever checked against a permission of theirs, and an administrator is shown none.
+        var result = Generate(OperationSource);
+
+        GetGenerated(result, "ElarionPermissions.g.cs").Should().NotContain("writePage").And.NotContain("sendMail")
+            .And.NotContain("tailPages");
+        GetGenerated(result, "InvoicingPermissionCatalogExtensions.g.cs").Should().NotContain("writePage")
+            .And.NotContain("sendMail").And.NotContain("tailPages");
+    }
+
+    [Fact]
+    public void Spec0086_FR010_FR012_AnOperationCarriedByNoTransportThatRoutesByName_KeepsItsPermission() {
+        // FR-006, FR-008: Transports chooses how an operation is carried, never whether it is one. An operation on no
+        // named transport, one that answers a streamed file and a stream operation keep their permissions.
+        const string source = Preamble +
+                              """
+
+                              namespace Sample.App {
+                                  using System.Collections.Generic;
+                                  using System.Threading;
+                                  using System.Threading.Tasks;
+
+                                  [AppModule("Quotes")]
+                                  public static partial class QuotesModule { }
+
+                                  public sealed record GetQuoteQuery : IQuery;
+                                  public sealed record ExportQuotesQuery : IQuery;
+                                  public sealed record TailQuotesQuery : IQuery;
+
+                                  [Operation("quotes.get", Transports = OperationTransports.None)]
+                                  public sealed class GetQuote : IHandler<GetQuoteQuery, Result<int>> {
+                                      public ValueTask<Result<int>> HandleAsync(GetQuoteQuery request, CancellationToken ct) => default;
+                                  }
+
+                                  [Operation("quotes.export"), HttpEndpoint("quotes/export")]
+                                  public sealed class ExportQuotes : IHandler<ExportQuotesQuery, Result<ElarionStreamedFile>> {
+                                      public ValueTask<Result<ElarionStreamedFile>> HandleAsync(ExportQuotesQuery request, CancellationToken ct) => default;
+                                  }
+
+                                  [Operation("quotes.tail")]
+                                  public sealed class TailQuotes : IStreamHandler<TailQuotesQuery, int> {
+                                      public ValueTask<Result<IAsyncEnumerable<int>>> HandleAsync(TailQuotesQuery request, CancellationToken ct) => default;
+                                  }
+                              }
+                              """;
+
+        var result = Generate(source);
+
+        GetGenerated(result, "ElarionPermissions.g.cs").Should().Contain(
+            "public static global::System.Collections.Generic.IReadOnlyList<string> All { get; } = new string[] { \"quotes.export\", \"quotes.get\", \"quotes.tail\" };");
+        GetGenerated(result, "QuotesPermissionCatalogExtensions.g.cs").Should()
+            .Contain("Permission = \"quotes.get\"").And.Contain("Permission = \"quotes.export\"")
+            .And.Contain("Permission = \"quotes.tail\"");
     }
 
     [Fact]
@@ -346,8 +427,13 @@ public sealed class PermissionCatalogGeneratorTests {
     private static IReadOnlyList<MetadataReference> CreateMetadataReferences() {
         var trustedPlatformAssemblies = (string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES");
         trustedPlatformAssemblies.Should().NotBeNull();
+        // Elarion.Jobs ships the module Jobs (spec 0082), and Elarion.Workflows a part of it (spec 0083), whose permissions
+        // and sets a compilation that references them aggregates, and so do the test suite's own fixture modules; the
+        // tests' modules are the only ones of their compilation.
         return trustedPlatformAssemblies!
             .Split(Path.PathSeparator)
+            .Where(static path =>
+                Path.GetFileName(path) is not ("Elarion.Jobs.dll" or "Elarion.Workflows.dll" or "Elarion.Tests.Fixtures.dll"))
             .Select(path => SharedMetadataReferences.FromFile(path))
             .ToArray();
     }

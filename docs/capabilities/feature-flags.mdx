@@ -85,7 +85,7 @@ Once a backend is wired, annotate the handler. The `FeatureGateDecorator` the ge
 flag **just inside the authorization gate**, before caching, validation, and the handler body:
 
 ```csharp
-[Handler("billing.export")]
+[Operation("billing.export")]
 [FeatureGate("new-export")]
 public sealed class ExportInvoices(AppDbContext db)
     : IHandler<ExportInvoices.Command, Result<ExportInvoices.Response>> { /* ... */ }

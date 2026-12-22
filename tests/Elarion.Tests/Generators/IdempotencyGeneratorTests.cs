@@ -70,6 +70,7 @@ public sealed class IdempotencyGeneratorTests {
                                   public sealed record PayCommand(int Id) : ICommand;
                                   public sealed record PayResponse(string Receipt);
 
+                                  [Operation]
                                   [RequirePermission("billing", "write")]
                                   [Idempotent]
                                   public sealed class GuardedPayHandler : IHandler<PayCommand, Result<PayResponse>> {

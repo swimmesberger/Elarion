@@ -38,7 +38,7 @@ namespace Elarion.Abstractions.Authorization;
 ///     [PermissionResource("tenants")] Tenant
 /// }
 ///
-/// [Handler]
+/// [Operation]
 /// [RequirePermissionFor(nameof(Query.Kind), Verbs.Read, AnyOf = [ElarionPermissions.Settings.Read])]
 /// public sealed class ListCustomFields : IHandler&lt;ListCustomFields.Query, Result&lt;IReadOnlyList&lt;CustomField&gt;&gt;&gt; {
 ///     public sealed record Query(RecordKind Kind);

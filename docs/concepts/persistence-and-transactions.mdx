@@ -45,7 +45,7 @@ An EF-free host registers only the database; nothing else changes for it.
 Wrap framework writes in your own unit of work and they are part of it:
 
 ```csharp
-[Handler("billing.archive"), NoTransaction]
+[Operation("billing.archive"), NoTransaction]
 public sealed class ArchiveInvoice(
     BillingDbContext db,
     IUnitOfWork unitOfWork,
@@ -81,7 +81,7 @@ handler body writes as if the boundary were free. Nothing is declared: the stage
 authorization and validation.
 
 ```csharp
-[Handler("billing.archive")]
+[Operation("billing.archive")]
 public sealed class ArchiveInvoice(
     BillingDbContext db,
     ISettingsManager settings,
@@ -293,7 +293,7 @@ hold a pooled connection and an open transaction for the whole call. Mark it `[N
 the transaction stage stays off:
 
 ```csharp
-[Handler("settings.smtp.test"), NoTransaction]
+[Operation("settings.smtp.test"), NoTransaction]
 public sealed class TestSmtp(ISmtpClient smtp) : IHandler<TestSmtp.Command, Result<Unit>> { … }
 ```
 
@@ -308,10 +308,12 @@ framework trusts. A test that scans the query handlers for `SaveChanges`, or a c
 
 Some work must run only once the command's writes are durable — rendering a document that shows the number the commit
 allocated, calling an external system that must not see an id that may still roll back. Enqueue it on `IAfterCommit`
-from the handler, or from any scoped service the handler calls, and stay in the default pipeline:
+from the handler, or from any scoped service the handler calls, and stay in the default pipeline. After-commit work is
+lost when the process stops; [Work that runs later](/docs/concepts/background-work) says when it is the right choice
+and when the work is a durable job or an event:
 
 ```csharp
-[Handler("invoices.finalise")]
+[Operation("invoices.finalise")]
 public sealed class FinaliseInvoice(AppDbContext db, InvoiceNumbers numbers, IAfterCommit afterCommit,
     InvoiceDocuments documents) : IHandler<FinaliseInvoice.Command, Result<InvoiceDocument>> {
     public async ValueTask<Result<InvoiceDocument>> HandleAsync(Command command, CancellationToken ct) {
@@ -349,14 +351,22 @@ work when the **outermost** handler of the scope returns a successful `Result`:
   outside any transaction. Call `ChangeTracker.Clear()` first when the work reads data afresh or writes, or dispatch a
   handler from the work: it is the outermost handler of its own run, with its own transaction and its own after-commit
   work.
-- **`Enqueue` outside a running handler throws**, and so does enqueueing from inside after-commit work.
-- Two messages dispatched concurrently on one reused connection scope keep separate queues, and a handler dispatched
-  into another scope has its own.
+- **`Enqueue` outside a running handler throws**, and so does enqueueing from inside after-commit work, or from a task
+  or a timer the handler started once the handler returned.
+- The queue belongs to the scope, and a scope serves one flow at a time: a handler dispatched into another scope has its
+  own queue, and two handlers that run at once in one scope share one, so code that sends two handlers at once gives
+  each its own scope.
 
 When the work writes, give it a transaction by sending a handler instead of opening one by hand. The request's
 transaction has committed, so the handler you send is the outermost one of its run: the default pipeline opens a new
 transaction on the same `DbContext`, commits it on success, and rolls back only its own writes on failure. The request's
 current user and tenant stay in place, because it runs in the same scope.
+
+The work is the application's code, wherever it was enqueued
+([on whose behalf the application acts](/docs/concepts/authorization#on-whose-behalf-the-application-acts)): a handler
+it sends through `IHandlerSender` runs, an operation among them is not asked who may call it, and a handler that is no
+operation runs too. A dispatch through a transport from the work, by name or through `OperationInvoker`, is a caller's
+and is checked against the user of the scope.
 
 ```csharp
 afterCommit.Enqueue(async stopping => {
@@ -364,7 +374,7 @@ afterCommit.Enqueue(async stopping => {
     await sender.SendAsync(new RenderInvoiceDocuments.Command(invoice.Id), stopping);
 });
 
-// No transport attribute: an in-process handler, reachable only through IHandlerSender.
+// No [Operation]: a handler that is no operation, which only the application sends.
 public sealed class RenderInvoiceDocuments(AppDbContext db, InvoiceDocuments documents)
     : IHandler<RenderInvoiceDocuments.Command, Result<Unit>> {
     public sealed record Command(Guid InvoiceId) : ICommand;
@@ -375,8 +385,10 @@ public sealed class RenderInvoiceDocuments(AppDbContext db, InvoiceDocuments doc
 <Callout type="warn">
   After-commit work is **best-effort and in-process**. It runs once, on the node that handled the request, and is lost
   if the process stops between the commit and the work. Anything that must happen — a mail that must go out, a document
-  that must exist — is written in the transaction as durable work: an [integration event through the
-  outbox](/docs/capabilities/events/backends) or a [leased-work](/docs/capabilities/scheduling) item. The two combine:
+  that must exist — is written in the transaction as durable work: a [durable job](/docs/capabilities/jobs), an
+  [integration event through the outbox](/docs/capabilities/events/backends) or a
+  [leased-work](/docs/capabilities/coordination#leased-work-rows) item;
+  [Work that runs later](/docs/concepts/background-work) says which. The two combine:
   write the durable record in the transaction and enqueue an after-commit attempt that does it at once; the durable
   worker finds it done, or does it after a crash.
 </Callout>
@@ -387,15 +399,16 @@ decorator attaches to every scoped handler once it is registered. Singleton hand
 
 ### One transaction per item
 
-A [scheduled job](/docs/capabilities/scheduling) has no pipeline transaction, and a job that walks a list of rows
-usually wants each row to stand alone: one that fails must not undo or stop the others. `RunEachInTransactionAsync`
-(`Elarion.EntityFrameworkCore.UnitOfWork`) is that loop. On a context registered with `UseDbContext`, each
+A job that walks a list of rows usually wants each row to stand alone: one that fails must not undo or stop the
+others. The first choice is [a job per row](/docs/concepts/background-work#a-row-at-a-time), where each row also has
+its own retries. Where one job keeps the loop, it declares `[NoTransaction]`, so that it has no pipeline transaction,
+and `RunEachInTransactionAsync` (`Elarion.EntityFrameworkCore.UnitOfWork`) is that loop. On a context registered with `UseDbContext`, each
 item's transaction is a unit of work on the session, so the item's statements on the session and on every other
 context commit with it:
 
 ```csharp
-[ScheduledJob("tasks.dueNotices", FixedRate = "1h")]
-public async ValueTask RunAsync(CancellationToken ct) {
+// in a handler with [Job("tasks.dueNotices")], [NoTransaction] and [Schedule(Every = "1h")]
+public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
     var due = await db.Tasks.Where(t => t.DueOn <= today && t.NotifiedOn == null).Select(t => t.Id).ToListAsync(ct);
 
     var result = await db.RunEachInTransactionAsync(due, async (id, ct) => {
@@ -408,6 +421,7 @@ public async ValueTask RunAsync(CancellationToken ct) {
     }, logger, ct);
 
     logger.LogInformation("Due notices: {Committed} sent, {Failed} failed", result.Committed, result.Failed);
+    return Result.Success();
 }
 ```
 
@@ -431,7 +445,7 @@ seconds for a lock, and runs up to three times when the database aborts it. `[Tr
 one command:
 
 ```csharp
-[Handler("settlements.close")]
+[Operation("settlements.close")]
 [Transaction(IsolationLevel.Serializable, LockTimeout = "2s", Retries = 5)]
 public sealed class CloseSettlement(AppDbContext db) : IHandler<CloseSettlement.Command, Result<Unit>> { … }
 ```
@@ -471,7 +485,7 @@ before it inserts is wrong when two run at once, at `READ COMMITTED` and at `REP
 names what excludes it, and commands that name the same scope and carry the same key values run one after another:
 
 ```csharp
-[Handler("settlements.close")]
+[Operation("settlements.close")]
 [Transaction(LockTimeout = "2s")]
 [Exclusive("settlement", nameof(Command.SettlementId))]
 public sealed class CloseSettlement(ISqlSession sql) : IHandler<CloseSettlement.Command, Result<Unit>> { … }
@@ -615,7 +629,9 @@ results.Where(result => !result.IsSuccess)
 ```
 
 - **Every copy is its own request.** Each runs in its own seeded dispatch scope (pass a `DispatchScopeContext` for
-  the caller's identity) through the handler's full pipeline, its transaction included. A factory overload,
+  the caller's identity) through the operation's way in, `IOperation<TRequest, TResponse>`, as a caller's request
+  would, its transaction included. A handler without `[Operation]` has no way in and `SendAsync` throws for it: race
+  the application's own sends with `RunAsync` and `IHandlerSender`. A factory overload,
   `SendAsync<TRequest, TResponse>(services, index => request, count)`, gives each copy a request of its own.
 - **The copies are released together.** Each first prepares its scope and handler, then waits until every copy has
   prepared, so none finishes before the last one starts. That makes the overlap as likely as a test can; it cannot

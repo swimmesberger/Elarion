@@ -13,11 +13,11 @@ using ModelContextProtocol.Server;
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
-/// Extension methods that expose Elarion <c>[Handler]</c> operations as an MCP server.
+/// Extension methods that expose Elarion <c>[Operation]</c> operations as an MCP server.
 /// </summary>
 /// <remarks>
-/// MCP is an adapter over the shared <see cref="HandlerDispatcher"/> (the named bus): its
-/// <see cref="McpDispatcher"/> serves only the operations whose <c>[Handler(Transports = ...)]</c> includes
+/// MCP is an adapter over the shared <see cref="OperationDispatcher"/> (the named bus): its
+/// <see cref="McpDispatcher"/> serves only the operations whose <c>[Operation(Transports = ...)]</c> includes
 /// <c>Mcp</c>, and of those only the ones the host's tool selection chooses (ADR-0234). This lets a handler be MCP-only
 /// (dispatchable here but absent from the operation wire and its schema) or on the operation wire only, while a "both"
 /// handler is reachable from either surface — all from one registry.
@@ -28,7 +28,7 @@ public static class ElarionMcpServiceExtensions {
     /// <summary>
     /// Registers an MCP server (Streamable HTTP) whose tools are the MCP-exposed operations in the generated
     /// <paramref name="metadata"/> table, backed by an <see cref="McpDispatcher"/> over the host's
-    /// <see cref="HandlerDispatcher"/>. A host gets it from <c>builder.AddElarion()</c> when a composed module has an
+    /// <see cref="OperationDispatcher"/>. A host gets it from <c>builder.AddElarion()</c> when a composed module has an
     /// MCP operation, configured with <c>UseMcp</c>; call it directly only in a host composed by hand.
     /// </summary>
     /// <param name="services">The service collection.</param>
@@ -64,7 +64,7 @@ public static class ElarionMcpServiceExtensions {
         services.AddElarionJson();
         services.AddSingleton(options);
         services.AddSingleton(sp => new McpDispatcher(
-            sp.GetRequiredService<HandlerDispatcher>(),
+            sp.GetRequiredService<OperationDispatcher>(),
             sp.GetRequiredService<IElarionJsonSerialization>().Options));
 
         var builder = services
@@ -85,7 +85,7 @@ public static class ElarionMcpServiceExtensions {
             if (!toolNamesSeen.TryAdd(toolName, method.MethodName))
                 throw new InvalidOperationException(
                     $"MCP tool name '{toolName}' is produced by both '{toolNamesSeen[toolName]}' and '{method.MethodName}'. " +
-                    $"Disambiguate via [McpHandler(ToolName = ...)] or {nameof(ElarionMcpOptions)}.{nameof(ElarionMcpOptions.ToolNameTransform)}.");
+                    $"Disambiguate via [McpTool(ToolName = ...)] or {nameof(ElarionMcpOptions)}.{nameof(ElarionMcpOptions.ToolNameTransform)}.");
 
             var capturedMethod = method;
             var capturedName = toolName;
@@ -104,7 +104,7 @@ public static class ElarionMcpServiceExtensions {
 
     // The generated table describes agent tools too (ADR-0207); the server lists only the entries that may be on MCP.
     internal static IEnumerable<RpcMcpMethodMetadata> McpMethods(IRpcMcpMetadataSource metadata) {
-        return metadata.All.Where(static method => method.Transports.HasFlag(HandlerTransports.Mcp));
+        return metadata.All.Where(static method => method.Transports.HasFlag(OperationTransports.Mcp));
     }
 
     // Of those, the server serves the ones the host's tool selection chooses (ADR-0234).
@@ -150,7 +150,7 @@ public static class ElarionMcpServiceExtensions {
             if (!toolNamesSeen.TryAdd(toolName, method.MethodName))
                 throw new InvalidOperationException(
                     $"MCP tool name '{toolName}' is produced by both '{toolNamesSeen[toolName]}' and '{method.MethodName}'. " +
-                    $"Disambiguate via [McpHandler(ToolName = ...)] or {nameof(ElarionMcpOptions)}.{nameof(ElarionMcpOptions.ToolNameTransform)}.");
+                    $"Disambiguate via [McpTool(ToolName = ...)] or {nameof(ElarionMcpOptions)}.{nameof(ElarionMcpOptions.ToolNameTransform)}.");
 
             tools.Add(BuildTool(method, toolName, serializerOptions, options));
         }

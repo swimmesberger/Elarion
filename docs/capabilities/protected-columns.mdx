@@ -22,7 +22,7 @@ public sealed class Upstream {
     public ProtectedValue? ApiKey { get; set; }
 }
 
-[Handler]
+[Operation]
 internal sealed class SetUpstreamKey(GatewayDbContext db, IColumnProtector protector)
     : ICommandHandler<SetUpstreamKeyCommand> {
     public async ValueTask<Result<Unit>> HandleAsync(SetUpstreamKeyCommand command, CancellationToken ct) {

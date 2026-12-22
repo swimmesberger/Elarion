@@ -78,10 +78,10 @@ public sealed class ElarionMcpTests {
         var metadata = new RpcMcpMetadataSource([
             new RpcMcpMethodMetadata {
                 MethodName = "clients.create", RequestType = typeof(CreateClientCommand),
-                Transports = HandlerTransports.Mcp | HandlerTransports.Agent
+                Transports = OperationTransports.Mcp | OperationTransports.Agent
             },
             new RpcMcpMethodMetadata {
-                MethodName = "clients.explain", RequestType = typeof(PurgeCommand), Transports = HandlerTransports.Agent
+                MethodName = "clients.explain", RequestType = typeof(PurgeCommand), Transports = OperationTransports.Agent
             }
         ]);
 
@@ -153,7 +153,7 @@ public sealed class ElarionMcpTests {
     [Fact]
     public void AddElarionJsonRpcDispatcher_RegistersFrozenUsableDispatcher() {
         var services = new ServiceCollection();
-        services.AddSingleton(new HandlerDispatcher().Map<CreateClientCommand, CreateClientResponse>("clients.create").Freeze());
+        services.AddSingleton(new OperationDispatcher().Map<CreateClientCommand, CreateClientResponse>("clients.create").Freeze());
         services.AddElarionJsonRpcDispatcher();
 
         using var provider = services.BuildServiceProvider();
@@ -167,7 +167,7 @@ public sealed class ElarionMcpTests {
     public void AddElarionMcp_IsSelfContained_WithoutTheOperationWire() {
         var services = new ServiceCollection();
 
-        services.AddSingleton(new HandlerDispatcher().Map<CreateClientCommand, CreateClientResponse>("clients.create").Freeze());
+        services.AddSingleton(new OperationDispatcher().Map<CreateClientCommand, CreateClientResponse>("clients.create").Freeze());
         var builder = services.AddElarionMcp(BuildMetadata(), o => o.Operations("clients.create").ServerName = "MyApp");
 
         builder.Should().NotBeNull();
@@ -176,7 +176,7 @@ public sealed class ElarionMcpTests {
         // the unkeyed JsonRpcDispatcher.
         provider.GetRequiredService<ElarionMcpOptions>().ServerName.Should().Be("MyApp");
         provider.GetRequiredService<McpDispatcher>().Inner
-            .RoutesFor(HandlerTransports.Mcp).Select(r => r.Name).Should().Contain("clients.create");
+            .RoutesFor(OperationTransports.Mcp).Select(r => r.Name).Should().Contain("clients.create");
         provider.GetService<JsonRpcDispatcher>().Should().BeNull();
     }
 

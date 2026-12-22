@@ -24,6 +24,14 @@ public sealed partial class HandlerRegistrationGenerator : IIncrementalGenerator
         }
     }
 
+    private static void ReportJobSites(
+        IncrementalGeneratorInitializationContext context, IncrementalValuesProvider<EquatableArray<DiagnosticInfo>> sites) {
+        context.RegisterSourceOutput(sites, static (spc, diagnostics) => {
+            foreach (var diagnostic in diagnostics)
+                spc.ReportDiagnostic(diagnostic.ToDiagnostic());
+        });
+    }
+
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context) {
         // Discovery is split into two stages (ADR-0006). Stage one identifies handler CANDIDATES per node —
@@ -120,6 +128,38 @@ public sealed partial class HandlerRegistrationGenerator : IIncrementalGenerator
             foreach (var handler in handlers)
                 EmitHandlerRegistration(spc, handler);
         });
+
+        context.RegisterSourceOutput(
+            handlerProvider.WithTrackingName("JobNameCheck"),
+            static (spc, handlers) => ReportDuplicateJobNames(spc, handlers));
+
+        // [Job] and [JobKey] on a class that is no handler (ELJOB003, ELJOB006); on a handler the discovery reads them.
+        ReportJobSites(context, context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                JobAttributeMetadataName,
+                static (node, _) => node is TypeDeclarationSyntax,
+                static (ctx, _) => CheckJobSite(ctx, false))
+            .WithTrackingName("JobSites"));
+        ReportJobSites(context, context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                JobKeyAttributeMetadataName,
+                static (node, _) => node is TypeDeclarationSyntax,
+                static (ctx, _) => CheckJobSite(ctx, true))
+            .WithTrackingName("JobKeySites"));
+        // [Schedule] on a class that is no handler (ELJOB008); on a handler the discovery reads it.
+        ReportJobSites(context, context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                ScheduleAttributeMetadataName,
+                static (node, _) => node is TypeDeclarationSyntax,
+                static (ctx, _) => CheckScheduleSite(ctx))
+            .WithTrackingName("ScheduleSites"));
+        // [AcrossTenants] on a class that is no handler (ELTEN002); on a handler the discovery reads it.
+        ReportJobSites(context, context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                AcrossTenantsAttributeMetadataName,
+                static (node, _) => node is TypeDeclarationSyntax,
+                static (ctx, _) => CheckAcrossTenantsSite(ctx))
+            .WithTrackingName("AcrossTenantsSites"));
 
         context.RegisterSourceOutput(
             handlerProvider.WithTrackingName("IdempotentOperationCheck"),

@@ -53,10 +53,12 @@ internal static class JsonMetadataEmitter {
     /// (<c>[assembly: SharedJsonMetadata]</c>), the closure of its shared roots goes into one
     /// <see cref="SharedClassName"/> class. For each module, the closure of each root
     /// <see cref="JsonMetadataPlanner.Describe"/> accepts, without the types a shared context covers; a module with no
-    /// type of its own to describe gets no class.
+    /// type of its own to describe gets no class. The state types of the jobs' saved state (<paramref name="jobStates"/>,
+    /// spec 0082) are roots of the module the call is written in.
     /// </summary>
     public static Plan Build(
-        Compilation compilation, EquatableArray<ModuleScanner.Module> modules, string rootNamespace) {
+        Compilation compilation, EquatableArray<ModuleScanner.Module> modules, string rootNamespace,
+        EquatableArray<JobStateDiscovery.Use> jobStates = default) {
         if (JsonMetadataPlanner.Create(compilation) is not { } planner)
             return Plan.Empty;
 
@@ -71,15 +73,17 @@ internal static class JsonMetadataEmitter {
             if (ModuleScanner.FindBest(JsonContextDiscovery.NamespaceOf(type), moduleList) is not { } module)
                 continue;
 
-            foreach (var root in planner.RootsOf(type)) {
-                if (!closures.TryGetValue(module.Name, out var closure)) {
-                    closure = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-                    closures[module.Name] = closure;
-                    contexts[module.Name] = new SortedSet<string>(StringComparer.Ordinal);
-                }
+            foreach (var root in planner.RootsOf(type))
+                Describe(module.Name, root.Type);
+        }
 
-                planner.Describe(root.Type, closure, contexts[module.Name]);
-            }
+        // Spec 0082: a job's saved state, found at its SaveAsync<T> and LoadAsync<T> calls.
+        foreach (var use in jobStates) {
+            if (ModuleScanner.FindBest(use.Namespace, moduleList) is not { } module
+                || JobStateDiscovery.Resolve(use, compilation) is not { } state)
+                continue;
+
+            Describe(module.Name, state);
         }
 
         var outputs = new List<Output>();
@@ -100,6 +104,16 @@ internal static class JsonMetadataEmitter {
         }
 
         return new Plan(outputs.ToEquatableArray(), shared);
+
+        void Describe(string moduleName, ITypeSymbol root) {
+            if (!closures.TryGetValue(moduleName, out var closure)) {
+                closure = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+                closures[moduleName] = closure;
+                contexts[moduleName] = new SortedSet<string>(StringComparer.Ordinal);
+            }
+
+            planner.Describe(root, closure, contexts[moduleName]);
+        }
     }
 
     /// <summary>The fully qualified name of the shared metadata class of an assembly with this root namespace.</summary>

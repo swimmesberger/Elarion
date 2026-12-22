@@ -38,7 +38,7 @@ A handler reads the uploaded file's stream. Reading never throws because of what
 item, so the handler can show a preview and commit what the person confirms.
 
 ```csharp
-[Handler]
+[Operation]
 public sealed class PreviewImport(CalendarReader reader) : IHandler<PreviewImport.Command, Result<ImportPreview>> {
     public sealed record Command([property: UploadLimits(FileExtensions = [".ics"])] UploadedFile File);
 

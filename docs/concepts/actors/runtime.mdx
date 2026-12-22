@@ -48,6 +48,13 @@ Turns still never execute concurrently, but state can change across an `await`. 
 `ConfigureAwait(false)` in actor code that touches actor state; `ELACT006` flags it. Prefer events or
 short, acyclic actor calls over relying on reentrancy to hide call cycles.
 
+Interleaved turns run in the activation's one DI scope, and a scope serves one flow at a time. They therefore share
+what that scope keeps for the flow it serves: the unit of work, the [after-commit work](/docs/concepts/persistence-and-transactions#work-after-the-commit),
+the depth of nested domain-event publishes, and the chain of running [durable object](/docs/capabilities/durable-objects)
+calls. A second turn that calls a durable object the first turn is still inside is refused at once, as a call back to
+a running object is, instead of waiting for it. A turn that needs work of its own (a transaction, after-commit work, a
+durable object call) creates a scope for it with `IServiceScopeFactory` and sends its handlers there.
+
 ## Mailbox, cancellation, and lifecycle
 
 Mailboxes are unbounded by default. A positive `MailboxCapacity` bounds work per activation:
@@ -86,8 +93,10 @@ Actors register through generated `Add{Module}Actors` hooks inside their module'
 `ELACT003` and are not registered.
 
 Actors are module-internal implementation machinery. They have no handler decorator pipeline, so the
-transport-facing handler remains the validation, authorization, feature-gate, transaction, and audit
-boundary. Share a facade across modules only through a `[ModuleContract]`.
+operation a caller reaches remains the validation, authorization, feature-gate, transaction, and audit
+boundary. A turn is the application's code, whoever activated the actor: a handler it sends through `IHandlerSender`
+is not asked who may call it ([on whose behalf the application acts](/docs/concepts/authorization#on-whose-behalf-the-application-acts)).
+Share a facade across modules only through a `[ModuleContract]`.
 
 ## Worker pools without routers
 
@@ -104,4 +113,5 @@ var worker = actors.Get<IImportWorker>(
 ```
 
 Prefer partition affinity to round-robin. If ordering or per-worker state does not matter, use a handler
-or service with `Task.WhenAll`/`Parallel.ForEachAsync`; stateless parallelism does not need an actor.
+or service with `Task.WhenAll`/`Parallel.ForEachAsync`, giving each concurrent send a scope of its own (a scope serves
+one flow at a time); stateless parallelism does not need an actor.

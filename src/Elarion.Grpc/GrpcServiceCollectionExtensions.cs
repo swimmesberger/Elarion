@@ -45,8 +45,8 @@ public static class GrpcServiceCollectionExtensions {
 
     private static void AddTransportServices(IServiceCollection services) {
         services.TryAddSingleton<IAppErrorTranslator<RpcException>, GrpcAppErrorTranslator>();
-        services.TryAddTransient<GrpcHandlerInvoker>();
-        services.TryAddTransient<GrpcStreamHandlerInvoker>();
+        services.TryAddTransient<GrpcOperationInvoker>();
+        services.TryAddTransient<GrpcStreamOperationInvoker>();
     }
 
     private sealed class DelegateGrpcPrincipalFactory(

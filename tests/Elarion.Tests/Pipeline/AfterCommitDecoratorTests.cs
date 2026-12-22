@@ -240,7 +240,7 @@ public sealed class AfterCommitDecoratorTests {
         var unitOfWork = new LoggingUnitOfWork(log) { SupportsRollback = true };
         var handler = new AfterCommitDecorator<PreviewImportCommand, Result<PreviewImportOutcome>>(
             new PreviewDecorator<PreviewImportCommand, Result<PreviewImportOutcome>, PreviewImportOutcome>(
-                new PreviewEnqueueingHandler(work, log), unitOfWork, PreviewTestJson.Create()),
+                new PreviewEnqueueingHandler(work, log), unitOfWork, PreviewTestJson.Create(), afterCommit: work),
             work,
             new HandlerMetadata(typeof(PreviewEnqueueingHandler), typeof(PreviewImportCommand),
                 typeof(Result<PreviewImportOutcome>)));
@@ -295,33 +295,107 @@ public sealed class AfterCommitDecoratorTests {
     }
 
     [Fact]
-    public async Task ConcurrentMessagesOnOneScope_KeepSeparateQueues() {
-        // A reused connection scope may dispatch two messages at once: neither runs or discards the other's work.
+    public async Task Spec0088_FR024_AHandlerSendsASecondHandlerThatFails_ItsWorkDoesNotRun_AndTheRestRunsAfterTheCommit() {
         var log = new List<string>();
         var work = new AfterCommitWork();
-        var gate = new TaskCompletionSource();
-        var slowFailing = Wrap(work, new DelegateHandler(work, async (w, _) => {
+        var unitOfWork = new LoggingUnitOfWork(log);
+        var failing = Pipeline(work, unitOfWork, new EnqueueingHandler(work, log, "failing") {
+            Name = "failing-handler", Throw = true
+        });
+        var outer = Pipeline(work, unitOfWork, new DelegateHandler(work, async (w, ct) => {
             w.Enqueue(_ => {
-                lock (log) log.Add("work:failing");
+                log.Add("work:outer");
                 return ValueTask.CompletedTask;
             });
-            await gate.Task;
-            return Result<string>.Failure(AppError.BusinessRule("no"));
-        }));
-        var fast = Wrap(work, new DelegateHandler(work, (w, _) => {
+            try {
+                await failing.HandleAsync(new Command(), ct);
+            }
+            catch (InvalidOperationException) {
+                log.Add("outer-handler goes on");
+            }
+
             w.Enqueue(_ => {
-                lock (log) log.Add("work:fast");
+                log.Add("work:outer-after");
                 return ValueTask.CompletedTask;
             });
             return Result<string>.Success("ok");
         }));
 
-        var failing = Task.Run(async () => await slowFailing.HandleAsync(new Command(), Ct), Ct);
-        await Task.Run(async () => await fast.HandleAsync(new Command(), Ct), Ct);
-        gate.SetResult();
-        await failing;
+        var result = await outer.HandleAsync(new Command(), Ct);
 
-        log.Should().Equal("work:fast");
+        result.IsSuccess.Should().BeTrue();
+        log.Should().Equal("failing-handler", "dispose", "outer-handler goes on", "commit", "work:outer",
+            "work:outer-after");
+    }
+
+    [Fact]
+    public async Task Spec0088_FR024_WorkEnqueuedByATaskTheHandlerWaitsFor_JoinsTheHandlersQueue() {
+        var log = new List<string>();
+        var work = new AfterCommitWork();
+        var handler = Pipeline(work, new LoggingUnitOfWork(log), new DelegateHandler(work, async (w, _) => {
+            await Task.Run(() => w.Enqueue(_ => {
+                log.Add("work:from-task");
+                return ValueTask.CompletedTask;
+            }), Ct);
+            return Result<string>.Success("ok");
+        }));
+
+        await handler.HandleAsync(new Command(), Ct);
+
+        log.Should().Equal("commit", "work:from-task");
+    }
+
+    [Fact]
+    public async Task Spec0088_FR024_ATaskTheHandlerStartedAndDidNotWaitFor_CannotEnqueueOnceTheHandlerReturned() {
+        // On the execution flow the task inherited the handler's queue and added to it after the work had run, where
+        // nothing ran it. The queue is the scope's now, and it is closed once the outermost handler returned.
+        var log = new List<string>();
+        var work = new AfterCommitWork();
+        var release = new TaskCompletionSource();
+        Task? started = null;
+        var handler = Pipeline(work, new LoggingUnitOfWork(log), new DelegateHandler(work, (w, _) => {
+            started = Task.Run(async () => {
+                await release.Task;
+                w.Enqueue(_ => {
+                    log.Add("work:late");
+                    return ValueTask.CompletedTask;
+                });
+            }, Ct);
+            return Result<string>.Success("ok");
+        }));
+
+        await handler.HandleAsync(new Command(), Ct);
+        release.SetResult();
+        var late = async () => await started!;
+
+        await late.Should().ThrowAsync<InvalidOperationException>().WithMessage("*while a handler of this scope runs*");
+        log.Should().Equal("commit");
+    }
+
+    [Fact]
+    public async Task Spec0088_FR024_ATimerTheHandlerCreated_FiresAfterTheHandlerReturned_AndCannotEnqueue() {
+        var work = new AfterCommitWork();
+        var fired = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ITimer? timer = null;
+        var handler = Wrap(work, new DelegateHandler(work, (w, _) => {
+            timer = TimeProvider.System.CreateTimer(_ => {
+                try {
+                    w.Enqueue(_ => ValueTask.CompletedTask);
+                    fired.TrySetResult(null);
+                }
+                catch (Exception ex) {
+                    fired.TrySetResult(ex);
+                }
+            }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            return Result<string>.Success("ok");
+        }));
+
+        await handler.HandleAsync(new Command(), Ct);
+        await using (timer!) {
+            timer!.Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan);
+
+            (await fired.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct)).Should().BeOfType<InvalidOperationException>();
+        }
     }
 
     [Fact]

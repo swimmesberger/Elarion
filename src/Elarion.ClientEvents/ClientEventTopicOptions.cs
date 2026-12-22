@@ -40,6 +40,18 @@ public sealed class ClientEventTopicOptions {
     }
 
     /// <summary>
+    /// Cuts the topic per tenant: a subscriber receives what was published for the tenant its stream was opened
+    /// in (<see cref="ClientEventScope.Tenant"/>), or for no tenant (<see cref="ClientEventScope.NoTenant"/>) when
+    /// it is in none, and the publisher refuses <see cref="ClientEventScope.Global"/>. Cannot be combined with
+    /// <see cref="AllowAnyResource"/>: the pair is refused when the topic is registered. Declarative form:
+    /// <c>[PerTenant]</c> on the contract.
+    /// </summary>
+    public ClientEventTopicOptions PerTenant() {
+        IsPerTenant = true;
+        return this;
+    }
+
+    /// <summary>
     /// Declares the topic's <see cref="IClientEventSubscriptionObserver"/>: called with a per-subscriber sink
     /// when a client subscribes (producer-controlled initial value) and on debounced first/last interest
     /// transitions (lazy compute). Resolved from a fresh DI scope per callback. Declarative form:
@@ -66,6 +78,8 @@ public sealed class ClientEventTopicOptions {
     }
 
     internal bool AllowsAnyResource { get; private set; }
+
+    internal bool IsPerTenant { get; private set; }
 
     [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
     internal Type? ObserverType { get; private set; }

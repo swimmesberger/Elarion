@@ -22,7 +22,7 @@ public sealed class ElarionManifestGeneratorTests {
             public static class ManifestModule { }
 
             [HttpEndpoint("manifest")]
-            [Handler("manifest.get")]
+            [Operation("manifest.get")]
             public sealed class GetManifest : IHandler<GetManifest.Query, Result<GetManifest.Response>> {
                 public sealed record Query : IQuery { public required System.Guid Id { get; init; } }
                 public sealed record Response(string Name);
@@ -44,8 +44,9 @@ public sealed class ElarionManifestGeneratorTests {
 
     [Fact]
     public void Manifest_PublishesTheOperationsOwnPermission_WithItsKind() {
-        // ADR-0141: the implicit permission of a handler that declares none reaches consuming assemblies' catalogs,
-        // marked q(uery) or c(ommand) so their Queries/Commands groups include it; an anonymous handler publishes none.
+        // ADR-0141: the implicit permission of an operation that declares none reaches consuming assemblies' catalogs,
+        // marked q(uery) or c(ommand) so their Queries/Commands groups include it; an anonymous operation publishes none,
+        // and so does a handler without [Operation] (ADR-0245).
         const string source =
             """
             using System.Threading;
@@ -62,16 +63,23 @@ public sealed class ElarionManifestGeneratorTests {
             public sealed record ListInvoicesQuery : IQuery;
             public sealed record CreateInvoiceCommand : ICommand;
             public sealed record PingQuery : IQuery;
+            public sealed record WritePageCommand : ICommand;
 
+            public sealed class WritePage : IHandler<WritePageCommand, Result<int>> {
+                public ValueTask<Result<int>> HandleAsync(WritePageCommand request, CancellationToken ct) => default;
+            }
+
+            [Operation]
             public sealed class ListInvoices : IHandler<ListInvoicesQuery, Result<int>> {
                 public ValueTask<Result<int>> HandleAsync(ListInvoicesQuery request, CancellationToken ct) => default;
             }
 
-            [Handler("invoices.create")]
+            [Operation("invoices.create")]
             public sealed class CreateInvoice : IHandler<CreateInvoiceCommand, Result<int>> {
                 public ValueTask<Result<int>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) => default;
             }
 
+            [Operation]
             [AllowAnonymous]
             public sealed class Ping : IHandler<PingQuery, Result<int>> {
                 public ValueTask<Result<int>> HandleAsync(PingQuery request, CancellationToken ct) => default;
@@ -83,11 +91,12 @@ public sealed class ElarionManifestGeneratorTests {
         generated.Should().Contain("\"Elarion.Manifest.Permission.v1\", \"15:Sample.Manifest8:invoices6:create1:c\"");
         generated.Should()
             .Contain("\"Elarion.Manifest.Permission.v1\", \"15:Sample.Manifest9:invoicing12:listInvoices1:q\"");
-        generated.Should().NotContain(":ping");
+        generated.Split("\"Elarion.Manifest.Permission.v1\"").Length.Should().Be(3, "only the two operations take a permission");
+        generated.Should().NotContain("writePage");
     }
 
     [Fact]
-    public void Manifest_WarnsWhenMcpHandlerIsAppliedToJsonRpcOnlyHandler() {
+    public void Manifest_WarnsWhenMcpToolIsAppliedToJsonRpcOnlyHandler() {
         const string source =
             """
             using System.Threading;
@@ -96,8 +105,8 @@ public sealed class ElarionManifestGeneratorTests {
 
             namespace Sample.Manifest;
 
-            [Handler("manifest.get", Transports = HandlerTransports.Rpc)]
-            [McpHandler(ToolName = "manifest_get")]
+            [Operation("manifest.get", Transports = OperationTransports.Rpc)]
+            [McpTool(ToolName = "manifest_get")]
             public sealed class GetManifest : IHandler<GetManifest.Query, Result<GetManifest.Response>> {
                 public sealed record Query;
                 public sealed record Response;
@@ -144,7 +153,7 @@ public sealed class ElarionManifestGeneratorTests {
             public sealed record GetThingQuery(int Id) : IQuery;
             public sealed record GetThingResponse(string Name);
 
-            [Handler("things.get")]
+            [Operation("things.get")]
             [HttpEndpoint("things/{id}")]
             public sealed class GetThing : IHandler<GetThingQuery, Result<GetThingResponse>> {
                 public ValueTask<Result<GetThingResponse>> HandleAsync(GetThingQuery request, CancellationToken ct) =>
@@ -174,6 +183,7 @@ public sealed class ElarionManifestGeneratorTests {
             public sealed record PlainRequest(int Id);
             public sealed record PlainResponse(string Name);
 
+            [Operation]
             [HttpEndpoint("plain")]
             public sealed class Plain : IHandler<PlainRequest, Result<PlainResponse>> {
                 public ValueTask<Result<PlainResponse>> HandleAsync(PlainRequest request, CancellationToken ct) =>
@@ -200,6 +210,7 @@ public sealed class ElarionManifestGeneratorTests {
             public sealed record PlainRequest(int Id);
             public sealed record PlainResponse(string Name);
 
+            [Operation]
             [HttpEndpoint(HttpVerb.Put, "plain")]
             public sealed class Plain : IHandler<PlainRequest, Result<PlainResponse>> {
                 public ValueTask<Result<PlainResponse>> HandleAsync(PlainRequest request, CancellationToken ct) =>
@@ -224,6 +235,7 @@ public sealed class ElarionManifestGeneratorTests {
 
             namespace Sample.Manifest;
 
+            [Operation]
             [HttpEndpoint("hooked/{id}")]
             public sealed class GetHooked : IHandler<GetHooked.Query, Result<GetHooked.Response>> {
                 public sealed record Query : IQuery { public required int Id { get; init; } }
@@ -257,6 +269,7 @@ public sealed class ElarionManifestGeneratorTests {
 
             namespace Sample.Manifest;
 
+            [Operation]
             [HttpEndpoint("hooked/{id}")]
             public sealed class GetHooked : IHandler<GetHooked.Query, Result<GetHooked.Response>> {
                 public sealed record Query : IQuery { public required int Id { get; init; } }
@@ -363,7 +376,7 @@ public sealed class ElarionManifestGeneratorTests {
 
             public sealed record ExportQuery(string Liste) : IQuery;
 
-            [Handler("exports.get")]
+            [Operation("exports.get")]
             [HttpEndpoint("exports/{liste}")]
             public sealed class GetExport : IHandler<ExportQuery, Result<ElarionFile>> {
                 public ValueTask<Result<ElarionFile>> HandleAsync(ExportQuery request, CancellationToken ct) =>
@@ -510,7 +523,7 @@ public sealed class ElarionManifestGeneratorTests {
     }
 
     [Fact]
-    public void Manifest_RpcMethod_NonResultResponse_WarnsMissingShape() {
+    public void Spec0086_FR004_AnOperationThatDoesNotAnswerAResult_IsElrpc002_AnError() {
         const string source =
             """
             using System.Threading;
@@ -521,7 +534,7 @@ public sealed class ElarionManifestGeneratorTests {
 
             public sealed record AskQuery(int Id) : IQuery;
 
-            [Handler("ask.now")]
+            [Operation("ask.now")]
             public sealed class Ask : IHandler<AskQuery, AskQuery> {
                 public ValueTask<AskQuery> HandleAsync(AskQuery request, CancellationToken ct) =>
                     ValueTask.FromResult(request);
@@ -530,36 +543,133 @@ public sealed class ElarionManifestGeneratorTests {
 
         RunGenerator(source, out var diagnostics);
 
-        diagnostics.Should().Contain(diagnostic =>
-            diagnostic.Id == "ELRPC002" && diagnostic.Severity == DiagnosticSeverity.Warning);
+        diagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == "ELRPC002").Which.Should().Match<Diagnostic>(
+            diagnostic => diagnostic.Severity == DiagnosticSeverity.Error
+                          && diagnostic.GetMessage().Contains("answer a Result")
+                          && diagnostic.GetMessage().Contains("remove [Operation]"));
+    }
+
+    // Spec 0086, FR-008 and FR-034: [McpTool] customizes what MCP carries; an operation MCP cannot carry is told so.
+    [Fact]
+    public void Spec0086_FR008_FR034_McpToolOnAStreamedFileOperation_IsElmcp003() {
+        var source = StreamedFileOperation("").Replace(
+            "[Operation(\"documents.download\")", "[McpTool(ToolName = \"download\")]\n[Operation(\"documents.download\")",
+            StringComparison.Ordinal);
+
+        RunGenerator(source, out var diagnostics);
+
+        diagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == "ELMCP003").Which.GetMessage().Should()
+            .Contain("documents.download").And.Contain("remove [McpTool]");
     }
 
     [Fact]
-    public void Manifest_RpcMethod_StreamedFileResponse_IsAnErrorAndRegistersNothing() {
+    public void Spec0086_FR008_FR034_McpToolOnAStreamOperation_IsElmcp003() {
         const string source =
             """
-            using System.IO;
+            using System.Collections.Generic;
             using System.Threading;
             using System.Threading.Tasks;
             using Elarion.Abstractions;
 
             namespace Sample.Manifest;
 
-            public sealed record DownloadQuery(int Id) : IQuery;
+            public sealed record TailQuery(int Id) : IQuery;
 
-            [Handler("documents.download")]
-            public sealed class Download : IHandler<DownloadQuery, Result<ElarionStreamedFile>> {
-                public ValueTask<Result<ElarionStreamedFile>> HandleAsync(DownloadQuery request, CancellationToken ct) =>
-                    ValueTask.FromResult<Result<ElarionStreamedFile>>(
-                        ElarionStreamedFile.FromStream(new MemoryStream(), "application/pdf"));
+            [Operation("history.tail"), McpTool(ToolName = "tail")]
+            public sealed class Tail : IStreamHandler<TailQuery, int> {
+                public ValueTask<Result<IAsyncEnumerable<int>>> HandleAsync(TailQuery request, CancellationToken ct) =>
+                    throw new System.NotSupportedException();
             }
             """;
 
+        RunGenerator(source, out var diagnostics);
+
+        diagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == "ELMCP003").Which.GetMessage().Should()
+            .Contain("history.tail").And.Contain("remove [McpTool]");
+    }
+
+    // Spec 0086, FR-008: a transport carries what it can. An operation that answers a streamed file, and a stream
+    // operation, are carried by no transport that routes by name, and need no Transports to say so.
+    [Theory]
+    [InlineData("")]
+    [InlineData(", Transports = OperationTransports.None")]
+    public void Spec0086_FR008_AStreamedFileOperation_BuildsWithoutTransports_AndIsOnNoNamedTransport(string transports) {
+        var generated = RunGenerator(StreamedFileOperation(transports), out var diagnostics);
+
+        diagnostics.Should().NotContain(diagnostic =>
+            diagnostic.Severity == DiagnosticSeverity.Error || diagnostic.Id == "ELRPC002");
+        generated.Should().NotContain("Elarion.Manifest.RpcMethod");
+        generated.Should().Contain("Elarion.Manifest.HttpEndpoint").And.Contain("documents.download");
+    }
+
+    [Theory]
+    [InlineData(", Transports = OperationTransports.Rpc")]
+    [InlineData(", Transports = OperationTransports.Mcp | OperationTransports.Connection")]
+    [InlineData(", Transports = OperationTransports.Agent")]
+    [InlineData(", Transports = OperationTransports.All")]
+    public void Spec0086_FR008_AStreamedFileOperation_NamingANamedTransport_IsElrpc005(string transports) {
+        var generated = RunGenerator(StreamedFileOperation(transports), out var diagnostics);
+
+        diagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == "ELRPC005").Which.Should().Match<Diagnostic>(
+            diagnostic => diagnostic.Severity == DiagnosticSeverity.Error
+                          && diagnostic.GetMessage().Contains("responds with ElarionStreamedFile")
+                          && diagnostic.GetMessage().Contains("OperationTransports.None"));
+        generated.Should().NotContain("Elarion.Manifest.RpcMethod");
+    }
+
+    [Theory]
+    [InlineData("", null)]
+    [InlineData(", Transports = OperationTransports.None", null)]
+    [InlineData(", Transports = OperationTransports.Rpc", "ELRPC005")]
+    [InlineData(", Transports = OperationTransports.Connection | OperationTransports.Agent", "ELRPC005")]
+    public void Spec0086_FR008_AStreamOperation_IsOnNoNamedTransport(string transports, string? expected) {
+        var source =
+            $$"""
+              using System.Collections.Generic;
+              using System.Threading;
+              using System.Threading.Tasks;
+              using Elarion.Abstractions;
+
+              namespace Sample.Manifest;
+
+              public sealed record TailQuery(int Id) : IQuery;
+
+              [Operation("history.tail"{{transports}})]
+              public sealed class Tail : IStreamHandler<TailQuery, int> {
+                  public ValueTask<Result<IAsyncEnumerable<int>>> HandleAsync(TailQuery request, CancellationToken ct) =>
+                      throw new System.NotSupportedException();
+              }
+              """;
+
         var generated = RunGenerator(source, out var diagnostics);
 
-        diagnostics.Should().Contain(diagnostic =>
-            diagnostic.Id == "ELRPC005" && diagnostic.Severity == DiagnosticSeverity.Error);
-        generated.Should().NotContain("documents.download");
+        diagnostics.Should().NotContain(diagnostic => diagnostic.Id == "ELRPC002", "a stream operation has its own shape");
+        if (expected is null)
+            diagnostics.Should().NotContain(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        else
+            diagnostics.Should().ContainSingle(diagnostic => diagnostic.Id == expected).Which.GetMessage().Should()
+                .Contain("is a stream handler");
+        generated.Should().NotContain("Elarion.Manifest.RpcMethod");
+    }
+
+    private static string StreamedFileOperation(string transports) {
+        return $$"""
+                 using System.IO;
+                 using System.Threading;
+                 using System.Threading.Tasks;
+                 using Elarion.Abstractions;
+
+                 namespace Sample.Manifest;
+
+                 public sealed record DownloadQuery(int Id) : IQuery;
+
+                 [Operation("documents.download"{{transports}}), HttpEndpoint("documents/{id:int}")]
+                 public sealed class Download : IHandler<DownloadQuery, Result<ElarionStreamedFile>> {
+                     public ValueTask<Result<ElarionStreamedFile>> HandleAsync(DownloadQuery request, CancellationToken ct) =>
+                         ValueTask.FromResult<Result<ElarionStreamedFile>>(
+                             ElarionStreamedFile.FromStream(new MemoryStream(), "application/pdf"));
+                 }
+                 """;
     }
 
     [Fact]
@@ -648,14 +758,14 @@ public sealed class ElarionManifestGeneratorTests {
 
             public sealed record R(string V);
 
-            [Handler("misc.get"), Writes("misc")]
+            [Operation("misc.get"), Writes("misc")]
             public sealed class GetMisc : IHandler<GetMisc.Query, Result<R>> {
                 public sealed record Query : IQuery;
                 public ValueTask<Result<R>> HandleAsync(Query request, CancellationToken ct) =>
                     ValueTask.FromResult<Result<R>>(new R("a"));
             }
 
-            [Handler("misc.save"), Reads("misc")]
+            [Operation("misc.save"), Reads("misc")]
             public sealed class SaveMisc : IHandler<SaveMisc.Command, Result<R>> {
                 public sealed record Command : ICommand;
                 public ValueTask<Result<R>> HandleAsync(Command request, CancellationToken ct) =>

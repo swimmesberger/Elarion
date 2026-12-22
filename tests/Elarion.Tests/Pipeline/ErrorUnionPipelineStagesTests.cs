@@ -74,7 +74,7 @@ public sealed class ErrorUnionPipelineStagesTests {
 
                   [RequirePermission("things", "read")]
                   {{attribute}}
-                  [Handler("things.do")]
+                  [Operation("things.do")]
                   public sealed class DoHandler : IHandler<Do, Result<Thing, ThingNotFound>> {
                       public ValueTask<Result<Thing, ThingNotFound>> HandleAsync(Do request, CancellationToken ct) =>
                           ValueTask.FromResult(R.IUnionMembers.Create(new ThingNotFound(request.Id)));

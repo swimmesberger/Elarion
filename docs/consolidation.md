@@ -80,7 +80,7 @@ that session, and nothing else is promised.**
 
 The EF Core adapter is then a closed list:
 
-1. a context on the session's connection and transaction, under the module's role;
+1. a context on the session's connection and transaction;
 2. EF Core migrations as steps of the one plan;
 3. the generated `DbSet`s and entity configuration;
 4. Identity's model;
@@ -153,7 +153,8 @@ helping here:
 - It finds the owner by the **schema** in the name. A shared table has none of its own.
 - It does not resolve an interpolated name. `INSERT INTO {BookedTime.Table}` reaches the scan as a hole. In the
   surveyed application 359 lines name the table that way and 64 write it as text. This weakens `ELMOD021` for modules
-  with a schema too; there the PostgreSQL role still refuses the write.
+  with a schema too; there the PostgreSQL role refuses the write in a migration script and on a host that runs as the
+  module, and the build warns `ELMOD035` where the text completes a name (ADR-0248).
 
 ### 2.3 Why "a schema for every module" is not the target
 
@@ -189,7 +190,7 @@ writer. The scan looks names up in that map besides the schemas, and resolves `{
 at build time, since the hole is a member of a type the compiler knows. `ELMOD032` then covers text, declared queries
 and deletes by key. The map needs no schema and no snapshot. Resolving the hole also closes the gap in `ELMOD021`.
 
-**Step B: PostgreSQL holds it.** With `EnforceModuleBoundaries()`, `db migrate` today grants every module role
+**Step B: PostgreSQL holds it.** With `UseModuleRoles()`, `db migrate` today grants every module role
 `INSERT, UPDATE, DELETE` on every table of the application's schema. With the map it can grant them to the writing
 module alone and `SELECT, REFERENCES` to the rest. Framework stores stay writable by all, because every module's
 transaction writes them.

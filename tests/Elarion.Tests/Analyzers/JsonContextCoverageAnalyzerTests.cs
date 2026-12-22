@@ -9,7 +9,7 @@ using Xunit;
 namespace Elarion.Tests.Analyzers;
 
 /// <summary>
-/// Covers ELRPC016 (<see cref="JsonContextCoverageAnalyzer"/>, ADR-0149): a module's <c>[Handler]</c> whose request or
+/// Covers ELRPC016 (<see cref="JsonContextCoverageAnalyzer"/>, ADR-0149): a module's <c>[Operation]</c> whose request or
 /// response type no JSON context of the module lists or reaches is a build error.
 /// </summary>
 public sealed class JsonContextCoverageAnalyzerTests {
@@ -34,7 +34,7 @@ public sealed class JsonContextCoverageAnalyzerTests {
 
     private const string GetClient =
         """
-            [Handler("clients.get")]
+            [Operation("clients.get")]
             public sealed class GetClient : IHandler<GetClient.Query, Result<GetClient.Response>> {
                 // A shape Elarion's generator does not describe, so the types are a context's to list.
                 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Query(int Id) : IQuery;
@@ -182,7 +182,7 @@ public sealed class JsonContextCoverageAnalyzerTests {
                 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Item(int Id);
                 public sealed record Ping : IQuery;
 
-                [Handler("clients.items")]
+                [Operation("clients.items")]
                 public sealed class Items : IHandler<Ping, Result<List<Item>>> {
                     public ValueTask<Result<List<Item>>> HandleAsync(Ping request, CancellationToken ct) => default;
                 }
@@ -211,17 +211,17 @@ public sealed class JsonContextCoverageAnalyzerTests {
                 public sealed record Ping : ICommand;
                 public sealed record Local(int Id) : IQuery;
 
-                [Handler("ping")]
+                [Operation("ping")]
                 public sealed class PingHandler : IHandler<Ping, Result<Unit>> {
                     public ValueTask<Result<Unit>> HandleAsync(Ping request, CancellationToken ct) => default;
                 }
 
-                [Handler("ids")]
+                [Operation("ids")]
                 public sealed class IdsHandler : IHandler<Ping, Result<IReadOnlyList<int>>> {
                     public ValueTask<Result<IReadOnlyList<int>>> HandleAsync(Ping request, CancellationToken ct) => default;
                 }
 
-                [Handler("local", Transports = 0)]
+                [Operation("local", Transports = OperationTransports.None)]
                 public sealed class InProcessOnly : IHandler<Local, Result<Unit>> {
                     public ValueTask<Result<Unit>> HandleAsync(Local request, CancellationToken ct) => default;
                 }
@@ -238,7 +238,7 @@ public sealed class JsonContextCoverageAnalyzerTests {
                 public sealed record Status(int Code) : IQuery;
 
                 // A handler under no module is the host's: its host contributes the context it needs.
-                [Handler("status")]
+                [Operation("status")]
                 public sealed class GetStatus : IHandler<Status, Result<Status>> {
                     public ValueTask<Result<Status>> HandleAsync(Status request, CancellationToken ct) => default;
                 }
@@ -258,7 +258,7 @@ public sealed class JsonContextCoverageAnalyzerTests {
                 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Export(string Csv);
                 public sealed record ExportQuery(int Id) : IQuery;
 
-                [Handler("clients.export")]
+                [Operation("clients.export")]
                 public sealed class ExportClients : IHandler<ExportQuery, Result<Export>> {
                     public ValueTask<Result<Export>> HandleAsync(ExportQuery request, CancellationToken ct) => default;
                 }
@@ -304,7 +304,7 @@ public sealed class JsonContextCoverageAnalyzerTests {
                 [AppModule("Clients")]
                 public static class ClientsModule;
 
-                [Handler("clients.invoice")]
+                [Operation("clients.invoice")]
                 public sealed class GetInvoice : IHandler<Clients.Contract.ClientRef, Result<Billing.Contract.Invoice>> {
                     public ValueTask<Result<Billing.Contract.Invoice>> HandleAsync(
                         Clients.Contract.ClientRef request, CancellationToken ct) => default;
@@ -329,7 +329,7 @@ public sealed class JsonContextCoverageAnalyzerTests {
 
                 public enum Tier { Free, Paid }
 
-                [Handler("clients.get")]
+                [Operation("clients.get")]
                 public sealed class GetClient : IHandler<GetClient.Query, Result<GetClient.Response>> {
                     public sealed record Query : IQuery { public required int Id { get; init; } }
                     public sealed record Response(int Id, string? Name, Tier Tier, IReadOnlyList<Line> Lines,
@@ -371,7 +371,7 @@ public sealed class JsonContextCoverageAnalyzerTests {
                         System.Text.Json.JsonSerializerOptions options) { }
                 }
 
-                [Handler("clients.tiers")]
+                [Operation("clients.tiers")]
                 public sealed class CountTiers : IHandler<CountTiers.Query, Result<CountTiers.Response>> {
                     public sealed record Query(int Year) : IQuery;
                     public sealed record Response(
@@ -379,7 +379,7 @@ public sealed class JsonContextCoverageAnalyzerTests {
                     public ValueTask<Result<Response>> HandleAsync(Query request, CancellationToken ct) => default;
                 }
 
-                [Handler("clients.sizes")]
+                [Operation("clients.sizes")]
                 public sealed class CountSizes : IHandler<CountSizes.Query, Result<CountSizes.Response>> {
                     public sealed record Query(int Year) : IQuery;
                     public sealed record Response(Dictionary<Size, int> Sizes);
@@ -420,6 +420,74 @@ public sealed class JsonContextCoverageAnalyzerTests {
         reported.Should().Contain(d =>
             d.GetMessage().Contains("'StandingActor' has the actor state type 'Standing'")
             && d.GetMessage().Contains("[JsonExtensionData]"));
+    }
+
+    [Fact]
+    public async Task Spec0068_FR001_AJobsCommand_IsChecked_AsItIsStored_EvenOnNoTransport() {
+        // A job's command is stored as JSON (ADR-0221): a shape the generator does not describe needs a context, though
+        // the handler is on no transport; its response is not stored, so it is not checked.
+        var diagnostics = await AnalyzeAsync(Usings +
+            """
+            namespace Sample {
+                [AppModule("Sample")]
+                public static class SampleModule;
+
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Deploy(int Id) : ICommand;
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Outcome(int Id);
+
+                [Elarion.Abstractions.Jobs.Job("stacks.deploy")]
+                public sealed class DeployHandler : IHandler<Deploy, Result<Outcome>> {
+                    public ValueTask<Result<Outcome>> HandleAsync(Deploy request, CancellationToken ct) => default;
+                }
+
+                public sealed record Other(int Id);
+
+                [JsonSerializable(typeof(Other))]
+                public sealed partial class SampleJsonContext : JsonSerializerContext;
+            }
+            """);
+
+        diagnostics.Where(d => d.Id == "ELRPC016").Should().ContainSingle()
+            .Which.GetMessage().Should().Contain("request type 'Deploy'");
+    }
+
+    [Fact]
+    public async Task Spec0082_AJobsSavedState_IsChecked_AtTheCall_WhereTheGeneratorCannotDescribeIt() {
+        // A job's state is stored as JSON at SaveAsync<T> (spec 0082): the generator describes the state of the module's
+        // calls, so a describable type needs no context, and one it cannot describe is reported at the call that names it.
+        var diagnostics = await AnalyzeAsync(Usings +
+            """
+            namespace Sample {
+                [AppModule("Exports")]
+                public static class ExportsModule;
+
+                public sealed record Cursor(int Page);
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Strict(int Page);
+                [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record Listed(int Page);
+
+                public sealed record Export(int Id) : ICommand;
+
+                [Elarion.Abstractions.Jobs.Job("exports.run")]
+                public sealed class ExportHandler(Elarion.Abstractions.Jobs.IJobContext job) : IHandler<Export> {
+                    public async ValueTask<Result> HandleAsync(Export request, CancellationToken ct) {
+                        await job.SaveAsync(new Cursor(1), ct);
+                        await job.LoadAsync<Strict>(ct);
+                        await job.SaveAsync(new Listed(1), ct);
+                        return Result.Success();
+                    }
+                }
+
+                [JsonSerializable(typeof(Listed))]
+                public sealed partial class ExportsJsonContext : JsonSerializerContext;
+            }
+            """);
+
+        var reported = diagnostics.Where(d => d.Id == "ELRPC016").Should().ContainSingle().Subject;
+        reported.GetMessage().Should().Contain("'ExportHandler' has the job state type 'Strict'")
+            .And.Contain("[JsonUnmappedMemberHandling]");
+        reported.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(reported.Location.SourceSpan)
+            .Should().Be("job.LoadAsync<Strict>(ct)");
+        reported.Properties[JsonContextCoverageAnalyzer.ContextProperty].Should().Be("Sample.ExportsJsonContext");
     }
 
     private static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(

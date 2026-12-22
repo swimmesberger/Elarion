@@ -36,10 +36,9 @@ internal sealed partial record TimeEntryRow {
 
 /// <summary>The timesheet, kept in the module's own table.</summary>
 /// <remarks>
-/// Payroll calls it through the contract, and it reaches the database itself instead of forwarding to a handler. It does
-/// nothing about the module boundary: the contract call switches to TimeTracking's module code (ADR-0172), so on a host
-/// that enforces module boundaries its statements run under TimeTracking's role, which may read <c>time_entries</c>, and
-/// not under the role of the calling module, which may not.
+/// Payroll calls it through the contract, and it reaches the database itself instead of forwarding to a handler. The
+/// contract resolves to this class itself: it reads <c>time_entries</c>, a table of its own module, whichever module
+/// calls it.
 /// </remarks>
 [Service(typeof(ITimesheet))]
 internal sealed partial class Timesheet(ISqlSession db) : ITimesheet {
@@ -64,7 +63,7 @@ internal sealed partial class Timesheet(ISqlSession db) : ITimesheet {
 /// Records a block of work by a worker the host's directory knows (the module's required port), if every rule other
 /// modules contribute (the module's extension point) lets it.
 /// </summary>
-[Handler("timeTracking.record")]
+[Operation("timeTracking.record")]
 [HttpEndpoint("time-entries")]
 internal sealed class RecordTime(ITimesheet timesheet, IWorkerDirectory workers, IEnumerable<ITimeEntryRule> rules)
     : IHandler<RecordTimeCommand, Result<TimeEntry, WorkerUnknown, EntryRefused>> {

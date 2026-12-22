@@ -266,9 +266,11 @@ HTTP forwarding or a global delivery gate. The worker rechecks the live lease im
 dispatch; if ownership changed after the batch claim, it releases that group without incrementing its
 attempt count or applying backoff so the new holder can claim it immediately.
 
-The envelope table has a **partial claim index** over `(target_role, occurred_on_utc, id)` where
-`processed_on_utc IS NULL`. The worker's "oldest eligible delivery first" scan therefore stays on one table;
-completed rows awaiting retention purge are absent from the index.
+The envelope table has a **partial index for the claim** over `(occurred_on_utc, id)` where
+`processed_on_utc IS NULL`. The claim orders by these two columns, so the worker reads the oldest eligible groups
+from the index and stops: a claim costs the same with a hundred groups waiting as with a hundred thousand. Groups it
+may not take (a role this process does not hold, a lease another worker holds, all attempts used) are passed over
+on the way. Completed rows awaiting retention purge are absent from the index.
 
 Retention purge starts from the processed-envelope index and deletes eligible groups in bounded batches.
 

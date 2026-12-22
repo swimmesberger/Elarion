@@ -9,6 +9,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Idempotency;
 using Elarion.Identity;
 using Elarion.Pipeline;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Xunit;
@@ -21,7 +22,7 @@ namespace Elarion.Tests.Connections;
 /// enrichment, idempotency key) must not.
 /// </summary>
 public sealed class ConnectionScopedDispatchTests {
-    private static readonly ConnectionHandlerInvokerOptions PerConnection =
+    private static readonly ConnectionOperationInvokerOptions PerConnection =
         new() { ScopeMode = ConnectionDispatchScopeMode.PerConnection };
 
     private sealed record Request(string Value) : IQuery<Request, Response>;
@@ -36,7 +37,7 @@ public sealed class ConnectionScopedDispatchTests {
     [Fact]
     public async Task PerConnectionMode_ReusesOneScopeAcrossMessages() {
         using var provider = CreateProvider();
-        await using var invoker = new ConnectionHandlerInvoker(provider, Sink("user-1"), PerConnection);
+        await using var invoker = new ConnectionOperationInvoker(provider, Sink("user-1"), PerConnection);
 
         var first = await invoker.InvokeAsync(new Request("a"), TestContext.Current.CancellationToken);
         var second = await invoker.InvokeAsync(new Request("b"), TestContext.Current.CancellationToken);
@@ -47,7 +48,7 @@ public sealed class ConnectionScopedDispatchTests {
     [Fact]
     public async Task PerMessageMode_StillCreatesAFreshScopePerMessage() {
         using var provider = CreateProvider();
-        await using var invoker = new ConnectionHandlerInvoker(provider, Sink("user-1"));
+        await using var invoker = new ConnectionOperationInvoker(provider, Sink("user-1"));
 
         var first = await invoker.InvokeAsync(new Request("a"), TestContext.Current.CancellationToken);
         var second = await invoker.InvokeAsync(new Request("b"), TestContext.Current.CancellationToken);
@@ -59,7 +60,7 @@ public sealed class ConnectionScopedDispatchTests {
     public async Task PerConnectionMode_ObservesIdentityPromotionOnTheNextMessage() {
         using var provider = CreateProvider();
         var sink = new MutableSink(Connection("c1", Principal("user-1", "guest")));
-        await using var invoker = new ConnectionHandlerInvoker(provider, sink, PerConnection);
+        await using var invoker = new ConnectionOperationInvoker(provider, sink, PerConnection);
 
         var beforePromotion = await invoker.InvokeAsync(new Request("a"), TestContext.Current.CancellationToken);
         sink.Current = Connection("c1", Principal("user-1", "admin"), revision: 1);
@@ -74,7 +75,7 @@ public sealed class ConnectionScopedDispatchTests {
     [Fact]
     public async Task PerConnectionMode_EnrichmentEntriesDoNotLeakIntoTheNextMessage() {
         using var provider = CreateProvider();
-        await using var invoker = new ConnectionHandlerInvoker(provider, Sink("user-1"), PerConnection);
+        await using var invoker = new ConnectionOperationInvoker(provider, Sink("user-1"), PerConnection);
 
         var enriched = await invoker.InvokeAsync(
             new Request("a"),
@@ -89,7 +90,7 @@ public sealed class ConnectionScopedDispatchTests {
     [Fact]
     public async Task PerConnectionMode_IdempotencyKeyDoesNotLeakIntoTheNextMessage() {
         using var provider = CreateProvider();
-        await using var invoker = new ConnectionHandlerInvoker(provider, Sink("user-1"), PerConnection);
+        await using var invoker = new ConnectionOperationInvoker(provider, Sink("user-1"), PerConnection);
 
         var keyed = await invoker.InvokeAsync(
             new Request("a"),
@@ -104,7 +105,7 @@ public sealed class ConnectionScopedDispatchTests {
     [Fact]
     public async Task DisposeAsync_DisposesTheConnectionScopeAndRejectsFurtherDispatch() {
         using var provider = CreateProvider();
-        var invoker = new ConnectionHandlerInvoker(provider, Sink("user-1"), PerConnection);
+        var invoker = new ConnectionOperationInvoker(provider, Sink("user-1"), PerConnection);
 
         var result = await invoker.InvokeAsync(new Request("a"), TestContext.Current.CancellationToken);
         var probe = result.Value!.Probe;
@@ -131,7 +132,7 @@ public sealed class ConnectionScopedDispatchTests {
                     typeof(ProbeHandler), typeof(Request), typeof(Result<Response>),
                     static () => [new PipelineStep(typeof(TransactionDecorator<,>), Conditional: false)])));
         });
-        await using var invoker = new ConnectionHandlerInvoker(provider, Sink("user-1"), PerConnection);
+        await using var invoker = new ConnectionOperationInvoker(provider, Sink("user-1"), PerConnection);
 
         await invoker.InvokeAsync(new Request("a"), TestContext.Current.CancellationToken);
         await invoker.InvokeAsync(new Request("b"), TestContext.Current.CancellationToken);
@@ -150,7 +151,7 @@ public sealed class ConnectionScopedDispatchTests {
                     typeof(ProbeHandler), typeof(Request), typeof(Result<Response>),
                     static () => [new PipelineStep(typeof(TransactionDecorator<,>), Conditional: false)])));
         });
-        await using var invoker = new ConnectionHandlerInvoker(provider, Sink("user-1"));
+        await using var invoker = new ConnectionOperationInvoker(provider, Sink("user-1"));
 
         await invoker.InvokeAsync(new Request("a"), TestContext.Current.CancellationToken);
 
@@ -164,8 +165,9 @@ public sealed class ConnectionScopedDispatchTests {
             services.AddScoped<IStreamHandler<StreamRequest, int>>(sp => {
                 streamProbe = sp.GetRequiredService<ScopedProbe>();
                 return new CountingStreamHandler();
-            }));
-        await using var invoker = new ConnectionHandlerInvoker(provider, Sink("user-1"), PerConnection);
+            })
+            .AddStreamWayIn<StreamRequest, int>());
+        await using var invoker = new ConnectionOperationInvoker(provider, Sink("user-1"), PerConnection);
 
         var unary = await invoker.InvokeAsync(new Request("a"), TestContext.Current.CancellationToken);
         var start = await invoker.InvokeStreamAsync<StreamRequest, int>(
@@ -186,15 +188,15 @@ public sealed class ConnectionScopedDispatchTests {
 
     [Fact]
     public async Task PerConnectionMode_NamedDispatchReusesTheConnectionScope() {
-        var dispatcher = new HandlerDispatcher()
+        var dispatcher = new OperationDispatcher()
             .MapDelegate<Request, ScopedProbe>(
                 "probe.get",
                 (_, services, _) => ValueTask.FromResult<Result<ScopedProbe>>(
                     services.GetRequiredService<ScopedProbe>()),
-                HandlerTransports.Connection)
+                OperationTransports.Connection)
             .Freeze();
         using var provider = CreateProvider();
-        await using var invoker = new ConnectionHandlerInvoker(provider, Sink("user-1"), PerConnection);
+        await using var invoker = new ConnectionOperationInvoker(provider, Sink("user-1"), PerConnection);
 
         var first = await invoker.InvokeNamedAsync(
             dispatcher, "probe.get", new Request("a"), TestContext.Current.CancellationToken);
@@ -210,6 +212,7 @@ public sealed class ConnectionScopedDispatchTests {
             .AddScoped<MessageValues>()
             .AddSingleton<IDispatchScopeInitializer, MessageValuesInitializer>()
             .AddScoped<IHandler<Request, Result<Response>>, ProbeHandler>()
+            .AddWayIn<Request, Result<Response>>()
             .AddElarionClaimsCurrentUser(o => o.RoleClaimType = "role")
             .AddElarionIdempotency();
         configure?.Invoke(services);

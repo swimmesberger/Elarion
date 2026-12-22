@@ -27,7 +27,8 @@ internal static class SharedMetadataReferences {
 
     /// <summary>
     /// The paths of <paramref name="trusted"/> without the framework packages that ship a module (the Agents module,
-    /// ADR-0207): referencing one composes its module, so a test that asserts which modules a host composes leaves
+    /// ADR-0207) or a part of one (the operations on workflow runs, a part of the Jobs module that Elarion.Workflows
+    /// carries): referencing one composes its module, so a test that asserts which modules a host composes leaves
     /// them out.
     /// </summary>
     public static IEnumerable<string> WithoutPackagedModules(IEnumerable<string> trusted) =>
@@ -47,7 +48,7 @@ internal static class SharedMetadataReferences {
             blob.ReadUInt16();
             // AssemblyMetadataAttribute(string key, string value): the first fixed argument is the key.
             try {
-                if (blob.ReadSerializedString() == "Elarion.Manifest.Module.v3")
+                if (blob.ReadSerializedString() is "Elarion.Manifest.Module.v3" or "Elarion.Manifest.ModulePart.v1")
                     return true;
             }
             catch (BadImageFormatException) {

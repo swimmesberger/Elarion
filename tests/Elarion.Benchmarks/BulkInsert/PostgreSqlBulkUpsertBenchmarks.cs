@@ -62,13 +62,13 @@ public class PostgreSqlBulkUpsertBenchmarks {
 
     [Benchmark]
     public async Task<long> ElarionArrays() {
-        using var forced = BulkWriteExecutor.ForceMechanism(BulkWriteMechanism.Arrays);
+        using var forced = BulkWriteExecutor.ForceMechanism(_context, BulkWriteMechanism.Arrays);
         return await _context.Rows.ExecuteUpsertAsync(_rows);
     }
 
     [Benchmark]
     public async Task<long> ElarionStaged() {
-        using var forced = BulkWriteExecutor.ForceMechanism(BulkWriteMechanism.Staged);
+        using var forced = BulkWriteExecutor.ForceMechanism(_context, BulkWriteMechanism.Staged);
         return await _context.Rows.ExecuteUpsertAsync(_rows);
     }
 

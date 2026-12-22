@@ -9,6 +9,307 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **The way in to an operation: `IOperation<TRequest, TResponse>`, `IStreamOperation<TRequest, TItem>` and
+  `IOperationSender`** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, spec 0088, ADR-0246): the generated
+  registration of a handler with `[Operation]` registers it twice, with one lifetime: as `IHandler<,>`
+  (`IStreamHandler<,>`), which the application resolves, and as `IOperation<,>` (`IStreamOperation<,>`), the way in a
+  transport resolves. The way in is the same pipeline, stage for stage and in the same order, built a second time; its
+  authorization stage checks who may call on every call, wherever it is called from, so a call it refuses is traced,
+  audited and seen by the Outer slot as before. A handler without `[Operation]`, and a handler registered by hand, has
+  no way in. `IOperationSender` has the signatures of `IHandlerSender` and sends through the way in, in the scope it is
+  resolved from, so the scope's user is checked as the caller: the sender for a route or a middleware written by hand.
+  `AddElarion` registers it; `AddElarionOperationSender()` registers it in a host composed by hand.
+  `AuthorizationDecorator` and `StreamAuthorizationDecorator` take `checksCaller`, `true` unless the generator builds
+  the handler's pipeline of a handler with a resource rule, so a decorator built by hand checks who may call.
+- **`ELAUTH021`, request code that takes the handler in place of the way in** (`Elarion.Generators`, spec 0088 FR-021,
+  FR-022): a warning where a route handler delegate (`MapGet`, `MapPost` and the other `Map*`), a controller, a
+  middleware, or any code resolving from `HttpContext.RequestServices` (a delegate route, an inline middleware) takes
+  `IHandlerSender`, `IHandler<,>` or `IStreamHandler<,>`: the handler checks nobody, so the request reaches it
+  unchecked. What to write instead: `IOperationSender`, `IOperation<,>` or `IStreamOperation<,>`. A provider stored
+  from the request services first, and a service the request code calls, are not followed; a handler, a job, an event
+  consumer, an actor, a hosted service and a seed are not request code. Where the code acts for the application,
+  suppress it with a reason. It fails a build under `TreatWarningsAsErrors`.
+- **`ELAUTH022`, an event consumer that carries `[Operation]`** (`Elarion.Generators`, spec 0088 FR-035): an error at
+  the attribute. No transport reaches an event consumer, since many consumers share one event type, so it has no way
+  in. What to write instead: remove `[Operation]`; to let callers run the same work, write an operation with a request
+  of its own and send it from the consumer through `IHandlerSender`.
+- **`ELMOD035`, a relation name completed at run time** (`Elarion.Generators`, spec 0089 FR-017 to FR-019,
+  ADR-0248): a warning where a module's SQL text, in code or in a migration script, holds only a part of a relation's
+  name: beside an interpolated or a concatenated value (`$"… FROM billing.{table}"`, `"… FROM " + table`), a format
+  placeholder (`{0}`, `%I`), or before a dot that leads nowhere. The build cannot read such a name, so it checks no
+  read of it against the module boundary; a host that runs as the module is refused it by the database. Reported once
+  per text, at its first such name; not for a value where a value stands (`WHERE id = {id}`) and not in code of no
+  module. The generated `Table` of a `[SqlRecord]` in a module's text (`{Invoice.Table}`) is the table the record
+  names, checked as if it were written out there: another module's private table through its record is `ELMOD020`, a
+  write of it `ELMOD021`, its read surface is allowed; the `Table` of another module's record that names no table
+  (`[SqlRecord]` alone) is `ELMOD035`. A concatenation in parentheses inside another is read once, as part of its text.
+  It stays a warning under `TreatWarningsAsErrors`. Where the
+  name is the module's own (a partition, a table per period), suppress it where it stands: in code with
+  `#pragma warning disable ELMOD035` and a reason; a migration script has no pragma, so its warning is switched off for
+  the project (`<NoWarn>$(NoWarn);ELMOD035</NoWarn>`).
+- **`IJobContext.Id`** (`Elarion.Abstractions`): the job's id without a null check, the same in every attempt; read
+  outside a job it throws with a message that says so. `JobId` stays for a handler that also runs outside a job.
+- **A plain command as a workflow step** (`Elarion.Abstractions`, `Elarion.Generators`): `run.StepAsync(name, command)`
+  takes an `ICommand` and answers a `Result`, so a step's command no longer needs `ICommand<TCommand, Unit>`; undo works
+  in every combination of plain and typed steps. It is recorded as the step of `Unit`, so a run recorded by either form
+  replays under the other.
+- **`AddElarionPostgreSqlClientEvents()` without a connection string** (`Elarion.ClientEvents.PostgreSql`): the
+  fan-out across nodes on the host's own `NpgsqlDataSource`.
+- **Durable objects: the runtime** (`Elarion.DurableObjects`, new; `Elarion.Abstractions`): a class marked
+  `[DurableObject("name")]` keeps a small state per key, and its calls run one at a time across nodes, each in the
+  caller's transaction or one of its own, saving the state when the method succeeds and undoing everything when it
+  fails. `IDurableObjects.Get<TInterface>(key)` answers a handle; `IDurableObjectContext<TKey, TState>` offers the key,
+  the state, `Clear()` and one alarm (`SetAlarm`, `ClearAlarm`, `AlarmAt`) that calls `IDurableAlarm.OnAlarmAsync`
+  through a job. PostgreSQL only: a host on SQLite with a durable object refuses to start. Traced and timed under
+  `DurableObjectTelemetry` (source and meter `Elarion.DurableObjects`). `Elarion.Generators` writes each object's
+  interface (`I{Class}`) and handle and registers it with its module; the build refuses an unusable object or method
+  (`ELDUR001`, `ELDUR002`, `ELDUR004`, `ELDUR005`) and warns on a field that can change (`ELDUR003`). A host whose
+  modules declare durable objects but that does not reference `Elarion.DurableObjects`, or does not run on
+  PostgreSQL, refuses to start and names the object. The host references the package, not a module's assembly,
+  because it brings the Jobs module. The EdgeTelemetry sample detects a silent device with one. See
+  [Durable objects](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects).
+- **Workflows: a process of several commands as one method** (`Elarion.Workflows`, `Elarion.Abstractions`,
+  `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0241, spec 0083, first part). `[Workflow("stacks.safeDeploy")]` on
+  a class that implements `IWorkflow<TInput>` declares a workflow; its `RunAsync` sends handlers as named steps with
+  `run.StepAsync(name, request)`, and each step's answer is recorded once, so a run goes on after a crash from what it
+  has done. `IWorkflows.StartAsync<TWorkflow, TInput>(input, key)` starts a run in the caller's unit of work, and a
+  second start with the same key answers the open run. A run is a durable job, with its retries, tenant and
+  retention; a transactional step commits its record with its writes. `host.Jobs.RunDueAsync()` advances runs in a
+  test and fails it when the method no longer replays its record. A step whose handler is a `[Job]` runs as that
+  job, with its queue, key and retries, and the run goes on when it ends; the job store gains the columns `parent_id`
+  and `answer` and a trigger that makes the run due in the statement that ends the step's job (migration 7 of
+  `Elarion.Jobs`, 5 of `Elarion.Jobs.Catalog`). A run waits for a signal with a required timeout
+  (`public static readonly Signal<Approval> Approved = new("approval")`, `run.WaitAsync(Approved, timeout)`,
+  `IWorkflows.SignalAsync(signal, key, value)`) or for a time (`DelayAsync`, `DelayUntilAsync`), holding nothing in
+  memory; a signal sent before the wait is kept. A step takes an `undo` that makes a command from its answer; a run
+  that returns an error runs the undos last step first, each once, and says when one failed for good
+  (`WorkflowRunInfo.UndoIncomplete`). `IWorkflows.CancelAsync(run or key, undo)` ends a waiting run at once, asks a
+  running one to stop, and answers what it did. A run whose steps no longer fit the code becomes stalled
+  (`WorkflowRunState.Stalled`, with its reason) instead of failing, and goes on by itself when a node of a build that
+  fits starts; `workflows check` lists, before a deploy, the open runs that would stall and exits with 1. The build
+  refuses a workflow method that reads the clock, makes a new `Guid` or awaits something other than its run, repeats
+  a step's name or sends a constant one in a loop, waits inside `using`, `try … finally` or `lock`, or sends a request
+  of its own project that has no handler: build errors `ELWF001` to `ELWF013`. With the Jobs module composed, the
+  operations `workflows.runs.list`, `get`, `cancel`, `retryFrom`, `acceptChange` and `signal` operate runs, each with
+  its own permission in the module's permission sets; the client event `workflows.changed` tells a page about a
+  run's steps. `JobInfo.ParentId` names the run a step's job belongs to. `[Schedule]` on a workflow whose input
+  needs no value starts a run by the rules of a job's schedule, keyed `{workflow}.schedule` (`ELWF014` refuses one
+  whose input needs a value). Advances and steps are spans under the trace that started the run, and runs, advances
+  and steps are counted (`WorkflowTelemetry`, source and meter `Elarion.Workflows`). See
+  [Workflows](https://elarion.wimmesberger.dev/docs/capabilities/workflows).
+- **Client events per tenant** (`Elarion.Abstractions`, `Elarion.ClientEvents`, `Elarion.ClientEvents.PostgreSql`,
+  `Elarion.Generators`, ADR-0240, spec 0085). `[PerTenant]` on an `IClientEvent` contract (or `PerTenant()` on the
+  topic options) cuts its topic per tenant: a subscriber receives what was published for its tenant
+  (`ClientEventScope.Tenant(id)`), or for no tenant (`ClientEventScope.NoTenant`) when it is in none, and the server
+  takes the tenant from the request that opens the stream. A publish to `Global` on such a topic throws, as does
+  `Tenant` or `NoTenant` on any other topic. `[PerTenant]` with `[AllowAnyResource]` is the build error `ELCEV004`.
+  Topics without the attribute behave as before. Across nodes, a node of an older build drops an event of the two
+  new scopes with a warning until it is updated. See
+  [Client events](https://elarion.wimmesberger.dev/docs/capabilities/events/client-events#per-tenant-topics).
+- **Durable jobs: a command handler that runs later and does not get lost** (`Elarion.Jobs`, `Elarion.Abstractions`,
+  `Elarion`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0221, spec 0068). `[Job("invoices.sendEmail")]` on the
+  handler of a command makes the command enqueueable. `IJobs.EnqueueAsync` stores it in the application's own
+  PostgreSQL or SQLite database, in the caller's transaction, so the job exists exactly when the caller's data does; a
+  worker in every process runs it through the handler's whole pipeline, in the tenant and under the trace that
+  enqueued it. A host with a SQL database that references `Elarion.Jobs` gets the store and the worker from
+  `builder.AddElarion(…)`; the tables are the migration stream `Elarion.Jobs`.
+  - **Once or at least once:** a job that runs in the command transaction is marked done in that transaction, so its
+    database work takes effect exactly once; a `[NoTransaction]` job runs at least once, with the same
+    `IJobContext.JobId` in every attempt.
+  - **Keys and waiting jobs:** `[JobKey(scope, member)]` runs one job per key at a time, on any node.
+    `WhenWaiting.Keep`, `Replace` and `Merge` (with `IMergeableJob<TSelf>`) leave one waiting job per tenant, name and
+    key.
+  - **Failures:** ten attempts with growing delays, or the attempts, delays and timeout of the resilience policy that
+    `[Job(Retry = …)]` names; `JobError.RetryAfter(delay)` lets the handler set the next attempt. A job of a dead
+    process is taken over within two minutes; `OnInterrupted.Fail` ends such a job as interrupted instead.
+  - **Following:** `IJobs.GetAsync`, `CancelAsync` and `RetryAsync`. Called in a tenant, they find only that tenant's
+    jobs.
+  - **Operating:** queues with a limit per node and across nodes (`Elarion:Jobs:Queues`), retention of ended jobs, a
+    span per attempt and the metrics `elarion.jobs.*` of the source and meter `Elarion.Jobs`.
+  - **Testing:** `host.Jobs.EnqueuedAsync<TCommand>()` and `host.Jobs.RunDueAsync()` list the enqueued jobs and run
+    the due ones on the test, with the test's clock.
+
+  New diagnostics: `ELJOB001` to `ELJOB007`. See
+  [Durable jobs](https://elarion.wimmesberger.dev/docs/capabilities/jobs).
+- **Schedules: a job that starts by the clock, once for the whole application** (`Elarion.Jobs`,
+  `Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, `Elarion.Testing.Sql`, ADR-0221, spec 0069).
+  `[Schedule(Cron = "0 0 8 * * *", TimeZone = "Europe/Vienna")]` or `[Schedule(Every = "15m")]` beside `[Job]` enqueues
+  the job's command when its time comes. What runs is a job, with its retries, its key and its place in `IJobs`. The
+  schedules are rows of the migration stream `Elarion.Jobs` (version 2: `elarion_job_schedules`, and `planned_for` and
+  `schedule_name` on `elarion_jobs`).
+  - **Once, and not lost:** a time enqueues the job once, however many nodes run. Times missed while no node ran lead
+    to one run. A schedule seen for the first time starts at its next cron time, or at once with `Every`.
+  - **No pile-up:** a job with a schedule and without a `[JobKey]` gets its own name as key, so no two of its runs overlap. A
+    run that still waits covers the times that come due meanwhile; one that waits for a retry ends as failed
+    (`job.overtaken`) when the next time comes, and a new run takes its place.
+  - **How late:** `IJobContext.PlannedFor` is the time the run was planned for, and for a run that covers several
+    times the latest of them.
+  - **Operating:** `ISchedules` lists the schedules and pauses one with a note, resumes it and runs it now. A pause
+    holds on every node and across deployments; nothing is caught up after a resume.
+  - **Renaming:** a job that is renamed and lists its former name in `Aliases` keeps its schedule's pause, note and
+    last time, also while nodes with both names run.
+  - **Configuration:** `Cron`, `TimeZone`, `Every` and `Enabled` take a placeholder (`"${Reports:Cron}"`). A changed
+    value applies without a restart, and the host refuses to start with a value the build would have rejected.
+  - **Tenants:** under a store per tenant a schedule runs once in each tenant's store, inside the tenant, and
+    `ITenantLoop` refuses to run inside such a job.
+  - **Testing:** `host.Jobs.AdvanceAsync(TimeSpan)` moves the host's `FakeTimeProvider`, starts the schedules that
+    came due and runs the due jobs. `RunDueAsync` leaves schedules alone. `Elarion.Testing.Sql` therefore brings
+    `Microsoft.Extensions.TimeProvider.Testing`.
+  - **Retention:** the last twenty succeeded runs of a schedule are kept, whatever the retention of other jobs.
+
+  New diagnostics: `ELJOB008` (`[Schedule]` without `[Job]`), `ELJOB009` (a schedule that cannot be used) and
+  `ELJOB010` (a command that cannot be created without a value). They replace `[ScheduledJob]` (see Removed). See
+  [Schedules and node timers](https://elarion.wimmesberger.dev/docs/capabilities/schedules-and-timers).
+- **Node timers: a method that every process repeats for itself** (`Elarion.Abstractions`, `Elarion`,
+  `Elarion.Generators`, spec 0069). `[NodeTimer("5m")]` on a method of a module's service runs it in memory on every
+  node: at the start, or after `InitialDelay`, and again when the interval has passed since the end of the run before.
+  Nothing is stored and a run that a crash cuts off is lost, so it suits what one process keeps for itself, such as a
+  cache it refreshes. Work the application must do once is a `[Job]` with `[Schedule]`.
+  - **A run:** it has a scope of its own and runs as its module's code; what it sends through `IHandlerSender` runs. A run that throws is
+    logged, and the next one comes after the interval. The host needs no database.
+  - **Configuration:** the interval, `InitialDelay` and `Enabled` take a placeholder. A changed value ends the current
+    wait, and the host refuses to start with a value that cannot be used.
+  - **Telemetry:** a span per run and the counter `elarion.node_timers.failed`, under the source and meter
+    `Elarion.NodeTimers` (`NodeTimerTelemetry`).
+  - **The build:** `ELJOB011` rejects a method the timer cannot call, a value it cannot read and a timer in no
+    module, and points to `[Schedule]` when the interval is a cron expression.
+
+  It replaces `[ScheduledJob(Placement = JobPlacement.EveryNode)]` (see Removed).
+- **Jobs: enqueue once, and find or cancel the waiting job of a key** (`Elarion.Jobs`, `Elarion.Abstractions`,
+  `Elarion.Generators`, ADR-0225, spec 0073).
+  - **Once:** `JobOptions.OnceKey` adds at most one job for the same job, tenant and key, also when several nodes
+    enqueue at the same moment. A repeat answers the first job's id with `EnqueueOutcome.AlreadyEnqueued` and changes
+    nothing. A rollback frees the key. The key is kept with its job and ends with the job's retention. The keys are the
+    table `elarion_job_once`, version 3 of the migration stream `Elarion.Jobs`.
+  - **The waiting job of a key:** `IJobs.FindWaitingAsync<TCommand>(key)` reads it without a lock, and
+    `IJobs.CancelWaitingAsync<TCommand>(key)` cancels it when the caller's unit of work commits and answers
+    `Cancelled`, `Running` or `NotFound`. Nobody has to store a job's id to move or drop a deadline. Both need a job
+    with `Keep`, `Replace` or `Merge` and a `[JobKey]` on a member; the build says so with `ELJOB012`.
+  - `JobDescriptor` gained `KeyScope` and `KeyValueType`.
+
+  An enqueue without a once-key sends the statements it sent before. See
+  [Enqueueing once](https://elarion.wimmesberger.dev/docs/capabilities/jobs#enqueueing-once) and
+  [The waiting job of a key](https://elarion.wimmesberger.dev/docs/capabilities/jobs#the-waiting-job-of-a-key).
+- **Jobs: a node that cannot start a job wakes the others** (`Elarion.Jobs`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`,
+  ADR-0225, spec 0073). On PostgreSQL a node that commits a due job and runs no jobs, not that queue, or has no free
+  place sends a `NOTIFY` after the commit, and a node with room starts the job without waiting for its polling
+  interval. A host on PostgreSQL has it without registering anything; `Elarion:Jobs:WakeOtherNodes` set to `false`
+  turns it off. A node that runs jobs holds one more connection of the host's pool, to listen. A lost hint costs a
+  polling interval and no job. SQLite keeps polling. The seam is `ISqlHints` in `Elarion.Sql`. See
+  [Waking other nodes](https://elarion.wimmesberger.dev/docs/capabilities/jobs#waking-other-nodes).
+- **Jobs across tenants: work of the whole application runs once, in no tenant** (`Elarion.Abstractions`,
+  `Elarion.Jobs`, `Elarion.Sql.Tenancy`, `Elarion.Generators`, ADR-0224, spec 0070). `[AcrossTenants]` beside `[Job]`
+  on a `[NoTransaction]` handler makes the job run once and in no tenant, whatever tenant enqueued it; anything else
+  is the build error `ELTEN002`. On a host with one database the job is stored without a tenant. Under a store per
+  tenant the job and its schedule are kept in the tenant catalog (migration stream `Elarion.Jobs.Catalog`, applied by
+  the migration plan), so it runs once for the application and does not depend on the state of any tenant, and
+  `ITenantLoop` works inside it. There, an enqueue of such a job inside a tenant's open unit of work throws, and
+  `IJobs` and `ISchedules` answer in a tenant for that tenant's jobs and in no tenant for the jobs across tenants.
+  See [Jobs across tenants](https://elarion.wimmesberger.dev/docs/capabilities/jobs#jobs-across-tenants).
+- **Jobs across tenants: hand a command out to every tenant, once** (`Elarion.Sql.Tenancy`, `Elarion.Generators`,
+  ADR-0224, spec 0070). `ITenantJobs.EnqueueInEachAsync(command)` in a job across tenants enqueues the command as an
+  ordinary job in every active tenant, each with its own transaction and retries. A hand-out that runs again, in a
+  later attempt, after a crash or after `RetryAsync`, gives a tenant no second job while its store keeps the first. A
+  tenant that fails does not stop the others; the call then throws a `TenantJobsException` that names it, and the next
+  attempt completes it. The call throws outside a job across tenants, and a command with a member declared as
+  `IEnumerable<T>`, `ICollection<T>` or `IReadOnlyCollection<T>` is refused: declare a list or a set. The build warns
+  when a `[Job]` class loops over the tenants with `ITenantLoop` (`ELTEN003`). See
+  [Handing work out to every tenant](https://elarion.wimmesberger.dev/docs/capabilities/jobs#handing-work-out-to-every-tenant).
+- **The Jobs module: list, retry and cancel jobs and operate queues and schedules without writing a handler** (`Elarion.Jobs`,
+  `Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, ADR-0239, spec 0082). A host that references `Elarion.Jobs`
+  composes the module `Jobs`, whose operations a page, a script and an agent call alike: `jobs.list` (a filter of
+  name, queue, state, key and time ranges; newest first; a page by cursor), `jobs.get` (with the stored command),
+  `jobs.retry`, `jobs.cancel`, `jobs.retryMany` and `jobs.cancelMany` (the list's filter, up to 1,000 jobs a call,
+  counts by outcome, an empty filter refused), `jobs.queues.list`, `.pause` and `.resume`, and `jobs.schedules.list`,
+  `.pause`, `.resume` and `.runNow`. **A paused queue** starts no job on any node until it is resumed, across restarts
+  and deployments, while running jobs go on and enqueues are accepted; the pause is read inside the claim's own
+  statement, so a claim sends no further round trip. In a store that tenants share, a caller in a tenant cannot pause
+  or resume a queue or a schedule, or run a schedule now, since both are the application's there
+  (`jobs.application_wide`). Pausing a paused queue or schedule replaces the
+  note and keeps the time of the first pause. Each
+  operation requires the permission of its name, which nobody holds until the host grants it;
+  `ElarionPermissionSets.Jobs.Read` and `.Operate` bundle them. **A role that holds every permission (`GrantAll`)
+  holds these too.** The operations see what `IJobs` sees for the caller's tenant, are offered on the operation wire
+  and over connections, become MCP tools when the host's tool selection names the module, and are recorded in the
+  audit trail of a host that has one. A host that does not
+  want them names `Jobs` in `[assembly: SwitchableModules]` and switches it off; a host that composes the module and
+  names no SQL database is refused at start with a sentence that says so. The job stream gets versions 4 and 5 and the
+  catalog stream versions 2 and 3, an index of the jobs by state and the table of paused queues; run the migrations. **`JobState`, `EnqueueOutcome`,
+  `JobCancelOutcome`, `JobRetryOutcome`, `CancelWaitingOutcome` and `ErrorKind` are now written to JSON by their
+  member names** (`"state": "Failed"`), also in an application's own answers that carry them; a number is still read.
+  See
+  [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs).
+- **A job postponed by a busy service** (`Elarion.Jobs`, `Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
+  `Elarion.Testing.Sql`, ADR-0252, spec 0092). `JobError.RetryAfter(delay, message)` makes the job wait without using up
+  one of its attempts. `[Job(MaxPostponed = "3d")]` limits how long a job may wait this way in all, one day by default;
+  past it the job ends as failed with `job.postponed_too_long` (new diagnostic `ELJOB015` for a value that cannot be
+  used). With `holdQueue: true` no node starts a job of the queue until the delay has passed; the hold ends by itself,
+  and `jobs.queues.resume` ends it earlier. `JobInfo.Postponement`, `heldUntil` and `holdReason` in `jobs.queues.list`,
+  `postponed` in `jobs.changed`, the operator page and `jobs status` show both; `elarion.jobs.postponed` counts such
+  attempts, which `elarion.jobs.retried` leaves out; `TestJobRun.Postponed` tells one from a failure. Migration 8 of
+  `Elarion.Jobs` and 6 of `Elarion.Jobs.Catalog`: run the migrations before the nodes of the new version start. Until
+  the last node of an earlier build is replaced, that node ignores a hold and counts `RetryAfter` as a failure. See
+  [When another system is busy](https://elarion.wimmesberger.dev/docs/capabilities/jobs#when-another-system-is-busy).
+- **Following a job: the client event `jobs.changed`** (`Elarion.Jobs`, `Elarion.Schema`,
+  `@swimmesberger/elarion-client-generator`, spec 0082). Every change of a job's state and every stored progress
+  sends a per-tenant client event after the change commits, with the job's id, name, queue, state, attempts, progress
+  and end time and never its key, last error, command or saved state. Each node merges the changes of a quarter of a
+  second and sends one `{readAgain: true}` in place of more than 50 jobs; the job never waits for it. The operator
+  page follows it. `Elarion.Jobs` now references `Elarion.ClientEvents`. A module's exported schema holds only the
+  client-event topics that module owns: the generated registration names it with the new
+  `ClientEventsBuilder.ForModule`, and the manifest entry carries it as `Module`; and the TypeScript client generator's events client compiles under
+  `exactOptionalPropertyTypes`. See
+  [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs#following-a-job).
+- **A page for operating jobs ships in `Elarion.Jobs`** (`Elarion.Jobs`, `Elarion`, spec 0082). The package carries
+  the Jobs module's UI package, `@swimmesberger/elarion-jobs`, as static web assets: the jobs with the filter of
+  `jobs.list`, a job with its stored command and saved state, changes to many jobs after a confirmation that shows
+  their number, queues and schedules. A host mounts it with `...jobs(rootRoute)` and its labels, and grants it with
+  the module's permission sets; a control is offered only to a user who holds the permission of its operation.
+  `jobs.retryMany` and `jobs.cancelMany` take `countOnly`, which changes nothing and answers `matched`; **their
+  answers gain the required member `matched`**. A project that imports Elarion's build targets in its own body now
+  gets the stamp of its UI package below `obj/<configuration>/`. See
+  [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs#the-page).
+- **One job type for several tiers: the queue chosen at enqueue, and a priority among queues**
+  (`Elarion.Abstractions`, `Elarion.Jobs`, `Elarion.Sql.Tenancy`, `Elarion.Generators`, spec 0084).
+  `[Job(…, OtherQueues = ["ocr-premium"])]` declares further queues a job may wait in, and
+  `JobOptions.Queue` names one at the enqueue (`TenantJobsOptions.Queue` for a hand-out to every tenant). A queue the
+  job does not declare is refused before anything is stored, and by the build where it is a constant (`ELJOB013`).
+  `Elarion:Jobs:Queues:{name}:Priority` orders the queues of a node: the highest is offered the free places first, a
+  queue below gets what is left, and a `PerNode` limit on the higher queue keeps a share for the others. A queue below
+  can wait for as long as the one above has due work. Without a priority the queues take turns (see the weights below),
+  and a claim sends no further statement. `jobs.queues.list` answers each queue's priority. No migration. See
+  [A priority among queues](https://elarion.wimmesberger.dev/docs/capabilities/jobs#a-priority-among-queues).
+- **A weight among the queues of one priority** (`Elarion.Jobs`, ADR-0253, spec 0093).
+  `Elarion:Jobs:Queues:{name}:Weight`, or `JobQueueOptions.Weight` in code, is a whole number from 1 to 1000, 1 by
+  default. While several queues of one priority have due work, a node starts their jobs in proportion to their weights:
+  with 1, 3 and 8, of every 12 starts. A queue that is alone uses every place, none starves, and a queue without work
+  saves nothing up. A weight shares starts, not running time. Queues without a weight now take turns by start, no
+  longer by poll, so an empty queue's turns no longer all go to the queue after it, and the free places of one claim are
+  split among the queues. A claim writes all its starts in one statement and reads each queue at most once.
+  `jobs.queues.list` and the queues page answer each queue's weight. No migration. See
+  [A weight among the queues of one priority](https://elarion.wimmesberger.dev/docs/capabilities/jobs#a-weight-among-the-queues-of-one-priority).
+- **Long jobs report their progress and go on where they stopped** (`Elarion.Abstractions`, `Elarion.Jobs`,
+  spec 0082). `IJobContext.ReportAsync(percent, text)` stores how far a running job is; every node answers it in
+  `JobInfo.Progress`, and so do `jobs.get` and `jobs.list`. It writes at most once in two seconds however often it is
+  called, outside the job's transaction, so the progress stays when an attempt fails. `SaveAsync(state)` keeps one
+  value of at most 64 KB for the job, and `LoadAsync<T>()` answers it after a failure, after a takeover when the
+  process died, and after an operator's retry; saved inside a step's transaction, the cursor commits with the step's
+  work. `jobs.get` answers the saved state beside the stored command. A new command under `WhenWaiting.Replace` or
+  `Merge` clears state and progress. Outside a job the three calls do nothing. The job store's migration stream goes
+  to version 6 (the catalog's to 4): four nullable columns on the job table. See
+  [Long jobs](https://elarion.wimmesberger.dev/docs/capabilities/jobs#long-jobs-progress-and-saved-state).
+- **`jobs status`: a deployment asks the job store what waits before it rolls out** (`Elarion.Jobs`,
+  `Elarion.Abstractions`, spec 0082). `dotnet run -- jobs status` lists every queue with its waiting, running, failed
+  and interrupted jobs, its oldest overdue job and its pause, the schedules with their next time, and every stored
+  job name the build does not know. It exits with 1 when a job of such a name waits or runs, because no worker of the
+  build would start it, and so stops a pipeline that removed or renamed a job without an alias. It reads only and
+  starts no worker, covers every store under a store per tenant, and writes one JSON document with `--json`.
+  `ElarionCommandContext` gets `Error`, standard error under the entry, for a command's diagnostics. See the
+  [command reference](https://elarion.wimmesberger.dev/docs/reference/commands#jobs-status).
+- **`[Auditable(RequiresTrail = false)]`: audited where the host keeps a trail** (`Elarion.Abstractions`, `Elarion`,
+  `Elarion.Generators`, ADR-0239). A handler with it is recorded in a host with an audit trail and runs unrecorded in
+  a host without one, which is not refused at start for it (`ElarionCapabilityUse.IsOptional`). It is for the
+  operations of a module that a package ships; an application's own `[Auditable]` handlers still require a trail.
 - **A part of a blob is read without the rest, and file downloads can be resumed** (`Elarion.Abstractions`,
   `Elarion.Blobs`, `Elarion.Blobs.PostgreSql`, `Elarion.Blobs.Azure`, `Elarion.AspNetCore`,
   `Elarion.Blobs.AspNetCore`, ADR-0257, spec 0096).
@@ -172,14 +473,15 @@ minor releases may include breaking changes.
   server's or the multipart form's default when the declared limit is higher. No ASP.NET reference is needed, so it
   replaces a `[ModuleEndpoints]` hook that added `RequestSizeLimitAttribute`. The schema and the generated client carry
   `maxRequestBytes`; `ELHTTP010` and `ELHTTP011` report a declaration that limits nothing.
-- **A typed client for HTTP endpoints that are not operations** (`Elarion.Abstractions`, `Elarion.AspNetCore`,
+- **A typed client for operations carried by their route alone** (`Elarion.Abstractions`, `Elarion.AspNetCore`,
   `Elarion.Schema`, `Elarion.AspNetCore.SchemaGeneration`, `@swimmesberger/elarion-client-generator`, ADR-0219, spec
-  0065). The exported schema lists `[HttpEndpoint]` handlers without `[Handler]` in an `endpoints` block, with their
-  request, limits, declared errors, requirements and the route the application maps, and the generator writes
-  `http-client.ts`: `createHttpApi().banking.exportStatements({ ids, format })` answers a `File`. They stay uncallable
-  over the operation wire, MCP and connections. Regenerate the schema and the client to get the file; a schema without
+  0065). The exported schema lists the `[HttpEndpoint]` operations the operation wire does not carry
+  (`[Operation(Transports = OperationTransports.None)]`, or one that answers a file) in an `endpoints` block, with
+  their request, limits, declared errors, requirements and the route the application maps, and the generator writes
+  `http-client.ts`: `createHttpApi().banking.exportStatements({ ids, format })` answers a `File`. The operation wire,
+  MCP and connections do not carry them. Regenerate the schema and the client to get the file; a schema without
   such endpoints does not change. An export in code passes `HttpEndpoints = HttpEndpointContracts.Read(app)`. Two such
-  handlers with one client name are reported as `ELHTTP009`.
+  operations with one client name are reported as `ELHTTP009`.
 - **`ELAUTH011`: a rule that cannot be inverted is reported at build time** (`Elarion.Abstractions`, spec 0061). A rule
   passed to `WhereAuthorizedFor` or `WhereAuthorizedForAll` that contains `QueryAuthorizers.From`,
   `QueryAuthorizers.When` or an authorizer type without `IPrincipalQueryAuthorizer<T>` is a warning on the call,
@@ -303,8 +605,8 @@ minor releases may include breaking changes.
 - **Agents** (`Elarion.Abstractions`, `Elarion`, `Elarion.JsonRpc`, `Elarion.AspNetCore.Mcp`, new `Elarion.Agents`,
   ADR-0207, spec 0058). An application can offer the signed-in user an agent: a model behind a model endpoint that
   calls the application's own operations as that user, through the same pipeline as every other transport, so
-  authorization, validation, tenancy, idempotency and audit apply unchanged. `HandlerTransports.Agent` is a new
-  transport, included in `All`; a handler opts out with `Transports = HandlerTransports.All & ~HandlerTransports.Agent`,
+  authorization, validation, tenancy, idempotency and audit apply unchanged. `OperationTransports.Agent` is a new
+  transport, included in `All`; an operation opts out with `Transports = OperationTransports.All & ~OperationTransports.Agent`,
   as it opts out of MCP, and an assembly built before this release offers agents nothing. `UseAgents` defines each
   agent: its instructions, the operations it may call (chosen by module, tag or name, minus exclusions; an agent that
   chooses none gets none), the tools of remote MCP servers, skill folders and a model. A query runs without asking, a
@@ -549,7 +851,7 @@ minor releases may include breaking changes.
   `CreatedAt` reads `created_at`. A property that matches several columns alike is the new error `ELSQL065`; name its
   column with `[SqlColumn]`. See
   [Records from the schema](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#records-from-the-schema).
-- **`EnforceModuleBoundaries()` names the modules it leaves to the application role** (`Elarion.Sql.PostgreSql`). A
+- **`UseModuleRoles()` names the modules it leaves to the application role** (`Elarion.Sql.PostgreSql`). A
   module that declares no schema gets no role, and a host whose modules all own no schema got only the application's
   role, with nothing in the log but `Handed N object(s) of schema public to the database role {prefix}$app`. `db migrate`
   now logs once, at `Information`, how many modules own no schema and which, and that their tables stay with the
@@ -573,30 +875,6 @@ minor releases may include breaking changes.
   outside comments and string literals; it stays a warning under `TreatWarningsAsErrors` and is suppressed the normal way
   when the door is intended. See
   [Diagnostics](https://elarion.wimmesberger.dev/docs/reference/diagnostics#elmod--module-boundaries).
-- **A login that skips the module roles is warned at startup** (`Elarion.Sql.PostgreSql`, ADR-0181). A host that
-  enforces module boundaries now reads its login's `rolsuper` and `rolbypassrls` when it starts, beside the start, and
-  logs the warning `ModuleBoundaryLoginSkipsRoles` (event id 1) when either is set: the framework's paths take on the
-  module roles whatever the login is, but a connection opened past the SQL session has the login's rights, every module's
-  tables for a superuser. It warns in every environment, Production included, and never stops the start; a check that
-  cannot connect logs at debug level. Connect with a `NOSUPERUSER NOBYPASSRLS` login that has `CREATEROLE`. See
-  [Module roles](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-roles).
-- **A connection a module opens past the SQL session is a build warning** (`Elarion`, ADR-0181). Module code that called
-  `OpenConnection`, `OpenConnectionAsync`, `CreateConnection`, `CreateCommand` or `CreateBatch` on a `DbDataSource`,
-  constructed an `NpgsqlConnection`, or built an EF Core context with `new` or from an `IDbContextFactory<T>` ran outside
-  the request's unit of work and, on a host that enforces module boundaries, under no module role, without a word. It is
-  now `ELMOD028` (warning), which stays a warning under `TreatWarningsAsErrors`; an injected context registered with
-  `AddElarionDbContext`, code in no module, generated code and an `IDesignTimeDbContextFactory<T>` are not reported. A
-  connection meant to go around the session is suppressed where it is opened. See
-  [Diagnostics](https://elarion.wimmesberger.dev/docs/reference/diagnostics#elmod--module-boundaries).
-- **A module's hosted services run as its module code** (`Elarion`, ADR-0181). On a host that enforces module
-  boundaries, a module's `[Service]` that is an `IHostedService` or a `BackgroundService` ran as no module's code, so its
-  loop ran under the application's role and could not read its own module's tables without `ModuleCode.Enter` by hand.
-  The generated registration now hands the host the service through the new `ModuleHostedService.For`, which wraps it
-  while the host tracks module code: `StartAsync`, `StopAsync` and the `IHostedLifecycleService` calls enter the
-  service's module, and the loop and what it starts (an awaited continuation, a `Task.Run`, a timer) carry it. A
-  `BackgroundService` stays one to the host, which still stops on a failing loop. A kernel hosted service, a host that
-  does not enforce module boundaries, and a module switched off are unchanged. See
-  [Hosted services](https://elarion.wimmesberger.dev/docs/concepts/services#hosted-services).
 - **JSON metadata of types many modules share is generated once** (`Elarion`, `Elarion.Abstractions`, ADR-0180). Every
   module that reached a shared-kernel type described it again in its `{ModuleClass}ElarionJsonMetadata`, though only
   one copy is used. An assembly marked `[assembly: SharedJsonMetadata]` now gets one
@@ -628,7 +906,7 @@ minor releases may include breaking changes.
   another module's, `ELMOD030` (warning) asks for the schema. `COPY name FROM` is a write and `COPY name TO` a read,
   `CREATE`, `DROP` and `ALTER TRIGGER … ON name` a write, and a function body written as a string literal is scanned
   like a dollar-quoted one. A name the code completes at run time (`$"… FROM billing.{table}"`, `"… FROM billing." +
-  table`, `{0}`, `%I`) is no longer read as the part the text holds; module roles refuse such a read at run time.
+  table`, `{0}`, `%I`) is no longer read as the part the text holds; `ELMOD035` warns about it (see above).
   See [Reading across modules](https://elarion.wimmesberger.dev/docs/concepts/modules#reading-across-modules).
 - **A view column's nullability follows subqueries and unions** (`Elarion.Sql.PostgreSql`, ADR-0183). `db snapshot`
   follows a view's plan below its root: a subquery in `FROM`, or a grouped view another view joins, by the column names
@@ -683,41 +961,43 @@ minor releases may include breaking changes.
   [Unique constraints as declared errors](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#unique-constraints-as-declared-errors).
 - **`InsertOrGetAsync(row)`** (`Elarion.Sql`, ADR-0173). A keyed record whose key is not generated inserts the row
   unless one with its key exists, and answers `SqlInsertOrGet<T>(Row, Inserted)` with the row as stored.
-- **Module boundaries enforced by PostgreSQL** (`Elarion.Abstractions`, `Elarion`, `Elarion.Sql`,
-  `Elarion.Sql.PostgreSql`, `Elarion.Migrations`, `Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0172).
-  `UsePostgreSql(…).EnforceModuleBoundaries()` (or after `UsePostgreSqlTenantStores`) gives every module with a schema
-  a `NOLOGIN` role, `{login}_{schema}`, that owns its schema's objects and may only use the other modules' schemas and
+- **Module roles in PostgreSQL** (`Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Migrations`,
+  `Elarion.EntityFrameworkCore.UnitOfWork`, `Elarion.Testing.Sql`, ADR-0172, ADR-0248, spec 0089).
+  `UsePostgreSql(…).UseModuleRoles()` (or after `UsePostgreSqlTenantStores`) gives every module with a schema a
+  `NOLOGIN` role, `{login}_{schema}`, that owns its schema's objects and may only use the other modules' schemas and
   read their read surfaces, and the application a role, `{login}$app`, for its own stream and the framework's stores;
-  `PostgreSqlModuleBoundaryOptions.RolePrefix` replaces the login in the names. `db migrate` creates the roles, grants
-  the login membership (on PostgreSQL 16 and later `WITH INHERIT FALSE, SET TRUE`, inheriting only the application's),
-  hands each module's objects to its role, runs each stream under its role, and grants each read surface and revokes
-  the rest on every run; a login without `CREATEROLE` stops it with a message that says so. `db drop-stream` drops the
-  module's role with its schema, after each role that granted it a right on a table takes the right back (a role with
-  rights on the application's tables could not be dropped otherwise). Every handler, stream handler (its startup and
-  each step, through the new `StreamModuleCodeDecorator`), scheduled job and event consumer runs as its module's code
-  (`ModuleCode`, entered by the new `ModuleCodeDecorator` the generated pipeline attaches while the host tracks module
-  code), and so do an actor's activation, turns and deactivation (as the actor's module, no longer the first caller's),
-  a connection (as its handler's module) and each connection observer (as its own), a code migration step (as its
-  stream's module, so a session it resolves creates objects its stream's role owns) and a seed. The SQL session
-  switches the role per transaction (`SET LOCAL ROLE`), back after a nested unit of work of another module, and outside
-  a transaction with `SET ROLE`, reset before the connection goes back to the pool; an EF Core context in the session
-  switches before each command, and the one-shot sessions and transactions of the framework's database handles
-  (`ISqlDatabase`, `ISqlCatalogDatabase`, a tenant store's) switch too. Code in no module fails closed: it runs under
-  the application's role, set explicitly at one role statement per transaction, never as the login, so even a
-  superuser login reads only the read surfaces and the application's schema. A module that reads another module's
-  private table is refused by the database (SQLSTATE 42501). Calling it on a SQLite host throws. The module template's reference host
-  turns it on. See [Module roles](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-roles). New API: `ModuleCode`, `ModuleCodeTracking`, `ISqlSessionRoles`, the `ISqlSessionEnlistment` members
-  `PrepareStatement[Async]` and `ReleaseConnection`, the `IMigrationSession` hooks `BeginPlanAsync`,
-  `EnterStreamAsync`, `CompleteStreamAsync` and `EndPlanAsync` with `MigrationSessionPlan`, and an optional
-  `PostgreSqlModuleBoundaryOptions` on the `PostgreSqlMigrationDatabase` constructors.
-- **A call through a module contract runs as the callee's module** (`Elarion`, ADR-0172). A module's `[Service]`
-  registered under a module contract (a type of a module contract assembly, or an interface marked `[ModuleContract]`,
-  `[ExtensionPoint]` or `[RequiredPort]`) gets a generated forwarder that enters the implementation's module code around
-  every call and leaves it on return; a `Task` or `ValueTask` keeps it across its awaits, an `IAsyncEnumerable<T>`
-  (through the new `ModuleCodeAsyncEnumerable<T>`) across each step. It is put in front of the implementation only while
-  the host tracks module code, so a host without `EnforceModuleBoundaries()` resolves the implementation as before; the
-  implementation is now also registered as itself. A contract implementation that reaches the database itself no longer
-  calls `ModuleCode.Enter`. A contract the forwarder cannot implement is reported as `ELSG021` (warning).
+  `PostgreSqlModuleRoleOptions.RolePrefix` replaces the login in the names. `db migrate` creates the roles, grants the
+  login membership in each `WITH INHERIT TRUE, SET TRUE` (PostgreSQL 16 and later), hands each module's objects to its
+  role, runs each stream under its role, so a migration script that reads another module's private table is refused
+  (SQLSTATE 42501), then hands the role what the login created in the module's schema while the stream ran (a code step
+  on a connection of its own), and grants each read surface and revokes the rest, on every run; a login without
+  `CREATEROLE` stops it with a message that says so. `db drop-stream` drops the module's role with its schema, after
+  each role that granted it a right on a table takes the right back. While it serves, a host of several modules sends
+  no role statement and costs the database what a host without module roles costs: it runs as the login, which
+  inherits every role, so the database refuses nothing between its modules, and the build's checks on the SQL text are
+  the boundary there. A host that runs as one module is refused the rest:
+  `UseModuleRoles(roles => roles.RunAs = "Statistics")` names a module as `[AppModule]` declares it, and every
+  connection of the application's database and of each tenant's store starts with that module's role (the start-up
+  option `-c role=…`, after the `Options` the application set), and keeps it after it went back to the pool. The
+  database then refuses a statement on another module's private relation with SQLSTATE `42501`, whatever the login may
+  do, a superuser included; the module's own tables, the read surfaces and the framework's stores stay open to it. It
+  is for a module's own test host, the reference host of a packaged module, or a process that serves one module.
+  `db migrate` and `db drop-stream` connect as the login, on a connection of their own, so they work on a database
+  that has no roles yet; run `db migrate` before such a host serves. The services of a database command do not serve,
+  so they do not run as the module: `db migrate`, `db seed`, `db reset` and the others connect as the login throughout,
+  a code step, required data and a seed that resolve a session of their own included. Where the host's own services
+  migrate (a migration at start, the test fixture, a store per tenant migrated while the host serves), such a step
+  runs under the module's role; one that uses its step's context runs as the login. The host refuses to start when `RunAs` names no composed module, or one without a schema, and when the
+  application handed `AddElarionPostgreSql` a data source of its own: the role is set on a data source the framework
+  builds. `ElarionTestDatabase.ResetAsync`, and with it `ElarionTestFixture`, empties the tables over the test
+  database's own connection string, and `TenantStoreTestFixture` each tenant's store over the store's own, so a fixture
+  over such a host migrates and resets. Calling `UseModuleRoles()` on a SQLite host throws. The module template's
+  reference host, and the Billing sample's packaged module's, run as their module. See
+  [Module roles](https://elarion.wimmesberger.dev/docs/capabilities/migrations#module-roles). New API:
+  `PostgreSqlModuleRoleOptions` (`RolePrefix`, `RunAs`), the `ISqlSessionEnlistment` members `PrepareStatement[Async]`
+  and `ReleaseConnection`, the `IMigrationSession` hooks `BeginPlanAsync`, `EnterStreamAsync`, `CompleteStreamAsync`
+  and `EndPlanAsync` with `MigrationSessionPlan`, and an optional `PostgreSqlModuleRoleOptions` on the
+  `PostgreSqlMigrationDatabase` constructors.
 - **Read surfaces and derived read dependencies** (`Elarion.Abstractions`, `Elarion`, `Elarion.Migrations`,
   ADR-0171). A module publishes the relations of its schema other modules may read with `[ReadSurface("schema.name", …)]`
   on its `[AppModule]` class or `[assembly: ReadSurface]` in its contract assembly; every other relation of its schema
@@ -753,7 +1033,8 @@ minor releases may include breaking changes.
   its own, reports in SQL over TimeTracking's read surface `time_tracking.booked_hours` (a required source, with a view
   of its own over it) and joins Payroll's `payroll.hourly_rates` in an `[OptionalSource("Payroll")]` handler, without
   referencing Payroll. Payroll gains the `payroll` schema with a rates table and `payroll.setRate`; the host turns on
-  `EnforceModuleBoundaries()`, and the module projects check their statements against the host's schema snapshot. See
+  `UseModuleRoles()`, a test of Statistics runs on a host that runs as Statistics and is refused TimeTracking's private
+  table, and the module projects check their statements against the host's schema snapshot. See
   `samples/TimeTracking/README.md`.
 - **Orphaned migration streams are reported, and `db drop-stream` drops one** (`Elarion.Migrations`,
   `Elarion.Sql.PostgreSql`, `Elarion.Sql.Sqlite`, `Elarion.Sql.Tenancy`). A history table that no stream of the plan
@@ -1173,11 +1454,6 @@ minor releases may include breaking changes.
   [Granting permissions](https://elarion.wimmesberger.dev/docs/concepts/authorization#granting-permissions).
 - **`[RequireAuthenticated]`** (`Elarion.Abstractions`): any signed-in caller, in place of the operation's own
   permission.
-- **`ApplicationCall`** (`Elarion`): marks code that runs on behalf of the application. An admitted handler, an event
-  consumer, an `[AllowAnonymous]` handler, an actor event relay and a scheduled job run as one, and a handler called
-  in process from it is checked against its declared requirements only. `ApplicationCall.Begin()` starts one at an
-  application's own entry point that serves no caller. See
-  [On whose behalf the application acts](https://elarion.wimmesberger.dev/docs/concepts/authorization#on-whose-behalf-the-application-acts).
 - **`Queries` and `Commands` permission groups**: `ElarionPermissions.Queries`/`.Commands`, the same two on each
   resource's accessor class (`ElarionPermissions.Invoices.Commands`), on `IPermissionCatalog` and on
   `PermissionCatalogModule`. The manifest carries each permission's kind to the catalogs of other assemblies.
@@ -1224,11 +1500,9 @@ minor releases may include breaking changes.
   (`Elarion.Abstractions`, `Elarion.Sql`), with default implementations: the seams a repeated run needs. A scope says
   whether it began the transaction or joined one; only the owner runs a transaction again. `ResetAsync` discards what
   a failed run left in the scope; the EF Core participant clears the change tracker of its context.
-- **`Elarion.Idempotency.PostgreSql` and `Elarion.Scheduling.PostgreSql`** (ADR-0145, spec 0018): the durable
-  idempotency store with the event inbox (`AddElarionPostgreSqlIdempotency()`) and the scheduling claims
-  (`AddElarionPostgreSqlSchedulerClaims()`), written once against the SQL session, so they work in an EF Core host and
-  in an EF-free NativeAOT host alike. See [Idempotency](https://elarion.wimmesberger.dev/docs/concepts/idempotency) and
-  [Multi-node scheduling](https://elarion.wimmesberger.dev/docs/capabilities/scheduling/multi-node).
+- **`Elarion.Idempotency.PostgreSql`** (ADR-0145, spec 0018): the durable idempotency store with the event inbox
+  (`AddElarionPostgreSqlIdempotency()`), written once against the SQL session, so it works in an EF Core host and in an
+  EF-free NativeAOT host alike. See [Idempotency](https://elarion.wimmesberger.dev/docs/concepts/idempotency).
 - **The framework's stores bring migration streams of their own** (ADR-0145): `Elarion.Outbox`
   (`elarion_outbox_schema_history`), `Elarion.Idempotency` (`elarion_idempotency_schema_history`) and
   `Elarion.Scheduling` (`elarion_scheduler_schema_history`), registered by the store's registration call and applied
@@ -1301,6 +1575,252 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **Who calls is decided by what code resolves** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
+  `Elarion.AspNetCore`, `Elarion.WebPush.AspNetCore`, `Elarion.WebDav`, `Elarion.Testing`, `Elarion.Testing.Sql`,
+  `Elarion.Jobs`, `Elarion.Workflows`, `Elarion.DurableObjects`, `Elarion.Sql.Tenancy`, spec 0088, ADR-0246, ADR-0247)
+  **[BREAKING]** for code written against the unreleased application call of spec 0086. A transport resolves an
+  operation's way in (`IOperation<,>`, `IStreamOperation<,>`, see Added), which checks who may call; the application
+  resolves the handler (`IHandler<,>`, `IStreamHandler<,>`, `IHandlerSender`), whose pipeline evaluates only resource
+  rules (`[RequireResource]`). Nothing marks a call any more. The dispatch by name (the operation wire, MCP, a
+  connection, an agent's tool call), the operation gates, `OperationInvoker`, `StreamOperationInvoker`,
+  `ConnectionOperationInvoker`, the gRPC invokers, the generated HTTP routes, `ElarionHttpResults.ToStreamResult`, the
+  session endpoint, the Web Push endpoints and the CalDAV and CardDAV sources resolve the way in, wherever they are
+  called from; the delivery of an event, an actor's turn and relay, a job's run and the framework's own runs (timers,
+  buffers, observers, contributors, seeds, migrations, a streamed file's writer) send the handler and mark nothing.
+  `OperationRoute.ServiceType` names the way in a route resolves, and `HandlerMetadata.Pipeline` lists the stages of
+  the way in. Four values that travelled on the execution flow are fields of scoped services (ADR-0247); a scope serves
+  one flow at a time, so code that sends two handlers at once gives each its own scope. See
+  [On whose behalf the application acts](https://elarion.wimmesberger.dev/docs/concepts/authorization#on-whose-behalf-the-application-acts).
+
+  **What fails the build, and what to write instead:**
+
+  | Before | Now |
+  | --- | --- |
+  | `using var call = ApplicationCall.Begin();` | delete it; nothing replaces it. Code that serves no caller sends through `IHandlerSender` |
+  | `using var caller = ApplicationCall.Leave();` around a call a custom transport makes | delete it, and resolve `IOperation<,>` (`IStreamOperation<,>`) or send through `IOperationSender` in place of `IHandler<,>` |
+  | `ApplicationCall.IsActive` (`Elarion.Abstractions.Pipeline`) | nothing: what the code resolves says who is calling |
+  | `ApplicationCallDecorator`, `StreamApplicationCallDecorator`, `ApplicationCallGuardDecorator`, `ApplicationCallThrowingGuardDecorator`, `StreamApplicationCallGuardDecorator` (`Elarion.Pipeline`) | nothing; the generator emits none. An `AuthorizationDecorator` or `StreamAuthorizationDecorator` composed by hand takes `checksCaller` |
+  | `[Operation]` on an event consumer | the error `ELAUTH022`: remove it; to let callers run the same work, write an operation with a request of its own and send it from the consumer through `IHandlerSender` |
+  | A route, a controller or a middleware that takes `IHandlerSender`, `IHandler<,>` or `IStreamHandler<,>` | the warning `ELAUTH021`, an error under `TreatWarningsAsErrors`: take `IOperationSender`, `IOperation<,>` or `IStreamOperation<,>`; where the route checks its caller itself, suppress it with a reason |
+
+  **What does not fail the build, and what to do:**
+
+  - **A send through `IHandlerSender` outside an operation is the application's.** A handler without `[Operation]`
+    runs wherever the application sends it (a hosted service, a seed, after-commit work, a middleware), with nothing
+    to begin, and an operation sent that way is not asked who may call it, only its resource rules. A route written by
+    hand that sends through `IHandlerSender` is therefore no longer checked: send through `IOperationSender`, which has
+    the signatures of `IHandlerSender` and checks the scope's user as the caller.
+  - **What looks for a way in refuses a handler without `[Operation]` before it runs**, where a guard answered
+    `forbidden` at run time. `IOperationSender.SendAsync` and `ElarionTestScope.SendAsync` throw an
+    `InvalidOperationException` that names the request type, `[Operation]` and `IHandlerSender` (in a test, send it
+    with `SendAsApplicationAsync`); `ConcurrentCalls.SendAsync` (`Elarion.Testing`) sends through the way in and throws
+    the same way (race the application's own sends with `ConcurrentCalls.RunAsync` and `IHandlerSender`); a host whose
+    route by name (`OperationDispatcher.Map`) leads to such a handler refuses to start, naming the route; gRPC by type,
+    a typed connection call and a custom transport throw, naming the way in they looked for. A handler registered by
+    hand has no way in either, and gets none: write a handler that a transport, a DAV source or the Web Push endpoints
+    should reach as an `[Operation]` (for one you do not own, an operation with a request of its own that sends it
+    through `IHandlerSender`). `Operation<TRequest, TResponse>` is the adapter the generated code puts behind the
+    pipeline it builds, which holds the check of who may call; it adds no check of its own, so a handler wrapped in it
+    by hand lets every caller in.
+  - **`ITenantLoop` is a scoped service** for a singleton that takes it. The loop reads from the scope it is resolved
+    from whether a schedule's job runs there in a tenant's store, and refuses there as before (spec 0069 FR-023). A
+    handler, a job and a scope a hosted service creates take it as before. What to write instead: a singleton that took
+    `ITenantLoop` takes `IServiceScopeFactory`, creates a scope, and resolves the loop there. A scope that code inside a
+    schedule's job creates for itself is not that job's run, and its loop is not refused.
+  - **A durable object that reaches itself through another scope answers `concurrency.locked` after the lock
+    timeout.** The chain of running calls belongs to the scope and ends with the call. A call back to the same object in
+    the scope of the call is refused at once, with the message that names both objects, as before. A call back through
+    a scope of its own waits for the object as any caller does and answers `concurrency.locked` once the lock timeout
+    ends (5 seconds by default), as a call back through an actor already did, where it was refused at once; work a
+    method started and does not wait for is served as any caller when it later calls the object through a scope of its
+    own, where it was refused for as long as it ran. What to do: an object that has to act again sets its alarm or
+    enqueues a job.
+  - **After-commit work enqueued too late throws.** The queue the outermost handler of a scope opens belongs to the
+    scoped `AfterCommitWork`. For a scope that serves one flow nothing changes: the work runs after the outermost handler
+    succeeded, a nested handler that failed has its work discarded, and a handler the work sends runs as the outermost
+    of its own run. A task or a timer that a handler started and does not wait for can no longer enqueue once the
+    outermost handler returned: `Enqueue` throws, where the work used to join a queue that had already run and was
+    lost. `TransactionDecorator`, `IdempotencyDecorator` and `PreviewDecorator` take `afterCommit` (optional, last); a
+    decorator composed by hand passes the scope's `AfterCommitWork`, or keeps the work of a run it rolled back.
+  - **Nested domain-event publishes are counted per scope.** A publish nested more than 32 deep in one scope still
+    throws. A publish from a task a consumer started and does not wait for counts from the top once the publish
+    returned, where it counted on from the consumer's depth, and a cycle that creates a new scope at every step is not
+    bounded by the limit.
+- **Module roles no longer switch the role per statement** (`Elarion.Abstractions`, `Elarion`, `Elarion.AspNetCore`,
+  `Elarion.Generators`, `Elarion.Connections`, `Elarion.Sql`, `Elarion.Sql.PostgreSql`, `Elarion.Sql.Tenancy`,
+  `Elarion.EntityFrameworkCore.UnitOfWork`, ADR-0248, spec 0089) **[BREAKING]** for code written against the unreleased
+  module boundaries of ADR-0172. The SQL session, the one-shot sessions and transactions and an EF Core context no
+  longer switch the connection's role to the module whose code runs (`SET LOCAL ROLE`, `SET ROLE`, `RESET ROLE`), and
+  nothing records which module's code runs: a module contract resolves to the implementation its module registered, a
+  module's hosted `[Service]` is registered as itself, so a `BackgroundService` stays one to the host, and the routes a
+  module maps in `MapEndpoints` map as they are. The roles, their names, the prefix, the grants and the streams that
+  migrate under them stay (see Added). A database migrated by the earlier form keeps its roles; its module roles had
+  `INHERIT FALSE`, and the next `db migrate` makes the login inherit them, so run it before the new version serves.
+
+  | Removed | Instead |
+  | --- | --- |
+  | `EnforceModuleBoundaries()`, `EnforceModuleBoundaries(o => o.RolePrefix = "shop")` | `UseModuleRoles()`, `UseModuleRoles(roles => roles.RolePrefix = "shop")`; `roles.RunAs = "Name"` for a host the database is to refuse |
+  | `PostgreSqlModuleBoundaryOptions` | `PostgreSqlModuleRoleOptions`, with `RolePrefix` unchanged |
+  | `ModuleCode`, `ModuleCode.Enter(type)`, `ModuleCode.EnterIfTracked(services, type)`, `ModuleCode.Current`, `ModuleCodeTracking` (`Elarion.Abstractions`) | delete the call; nothing replaces it. A test that read `ModuleCode.Current` asserts what the code does |
+  | `ISqlSessionRoles` (`Elarion.Sql`) | nothing: a connection keeps the role it opened with |
+  | `ModuleCodeDecorator<TRequest, TResponse>`, `StreamModuleCodeDecorator<TRequest, TItem>`, `ModuleCodeAsyncEnumerable<T>` (`Elarion`), the stages the generated pipelines added | nothing |
+  | `ModuleHostedService` (`Elarion`) | the service itself |
+  | `NodeTimerDescriptor.DeclaringType` (`Elarion.Abstractions`), which a run entered the module's code by | delete it where a test builds a descriptor; the generated registration no longer sets it |
+  | `ModuleContractServiceDescriptor` (`Elarion`) and the generated contract forwarder | a plain `ServiceDescriptor` of the contract and its implementation |
+  | `ModuleCodeMetadata` (`Elarion.AspNetCore`) | nothing |
+  | the log message `ModuleBoundaryLoginSkipsRoles` (`Elarion.Sql.PostgreSql`, event id 1) | nothing; `TenantRowsLoginSkipsPolicies` still warns under `EnforceTenantRows()` |
+  | `ELMOD028`, a module that opens a connection past the SQL session | nothing; remove it from `#pragma` lines, `NoWarn` and `.editorconfig` |
+  | `ELSG021`, a module contract its forwarder could not implement | nothing; remove its suppressions |
+- **A handler is code; an operation is the way in** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
+  `Elarion.Grpc`, `Elarion.AspNetCore`, `Elarion.Actors`, `Elarion.WebDav`, `Elarion.WebPush.AspNetCore`,
+  `Elarion.Testing.Sql`, ADR-0245, spec 0086) **[BREAKING]**. `[Operation]`, the new name of `[Handler]`, is the one
+  declaration that lets a caller reach a handler: on the operation wire, MCP, connections and agents, under a route with
+  `[HttpEndpoint]`, through the host's mapping of a stream, and by type through gRPC, a custom transport or an endpoint
+  of the host. Only an operation has a permission. A handler without it (a job's, an event consumer, a step a job sends)
+  is code the application runs: it needs no attribute, has no permission and has no way in, and the application sends
+  it through `IHandlerSender`. Who may call is checked where a caller enters, never when the application sends a
+  handler in process; `[RequireResource]`
+  holds on every call. A transport is always a caller's entry. Nothing on a wire changes for what was an operation:
+  operation names (inferred ones included), URLs, permissions, MCP tool names, the exported schema and the generated
+  client stay, and a handler that had only `[HttpEndpoint]`, or a stream handler, keeps its name and permission when it
+  gets `[Operation]`. The old names are removed, with no obsolete type standing in for them. `IHandler`,
+  `IStreamHandler`, `IHandlerSender`, the handler pipeline, `[HandlerDecorator]`, `[HandlerTelemetry]`,
+  `HandlerMetadata` and `StreamHandlerMetadata` keep their names: they are about the code. See
+  [On whose behalf the application acts](https://elarion.wimmesberger.dev/docs/concepts/authorization#on-whose-behalf-the-application-acts)
+  and [Handlers that are no operation](https://elarion.wimmesberger.dev/docs/concepts/authorization#handlers-that-are-no-operation).
+
+  **What fails the build, and what to write instead:**
+
+  | Before | Now |
+  | --- | --- |
+  | `[Handler]`, `HandlerAttribute` | `[Operation]`, `OperationAttribute`: the same optional name, inference and `Transports`; read on the class that declares it (`Inherited = false`) |
+  | `HandlerTransports` | `OperationTransports`, with the same members and values, and `None` (= 0) for an operation that no transport routing by name carries |
+  | `[Handler(Scope = ServiceScope.Singleton)]` | `[Operation, HandlerScope(ServiceScope.Singleton)]`; `[HandlerScope(…)]` alone on a handler that is no operation, under the same checks `ELSG011` to `ELSG013` |
+  | `[McpHandler]`, `McpHandlerAttribute` | `[McpTool]`, `McpToolAttribute` |
+  | `HandlerDispatcher`, `HandlerRoute` | `OperationDispatcher`, `OperationRoute` |
+  | `HandlerClientMetadata` | `OperationClientMetadata` |
+  | `IHandlerGate`, `HandlerGates` | `IOperationGate`, `OperationGates` |
+  | `HandlerInvoker`, `StreamHandlerInvoker`, `StreamHandlerInvocation<TItem>` | `OperationInvoker`, `StreamOperationInvoker`, `StreamOperationInvocation<TItem>` |
+  | `ConnectionHandlerInvoker`, `ConnectionHandlerInvokerOptions` | `ConnectionOperationInvoker`, `ConnectionOperationInvokerOptions` |
+  | `GrpcHandlerInvoker`, `GrpcStreamHandlerInvoker` | `GrpcOperationInvoker`, `GrpcStreamOperationInvoker` |
+  | `[HttpEndpoint]` on a handler without `[Handler]` | `[Operation]` beside it, else `ELAUTH019`. `[Operation(Transports = OperationTransports.None)]` keeps it off the transports that route by name; any other `Transports` puts the operation on the operation wire too |
+  | `[RequirePermission]`, `[RequirePermissionFor]`, `[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]`, `[RequireAuthenticated]`, `[AllowAnonymous]`, `[HttpEndpoint]` or `[McpTool]` on a handler without `[Operation]`, carried or inherited: an event consumer, a job's handler, a base class | the error `ELAUTH019`: add `[Operation]` to let callers reach the handler, or remove the attribute. A job that callers may start gets an operation that enqueues it, or `[Operation]` beside `[Job]`. `[RequireResource]` needs neither |
+  | `[Operation]` on a handler whose response is not a `Result` (the warning `ELRPC002`) | the error `ELRPC002`: answer a `Result` |
+  | `[AllowAnonymous]` beside `[RequireResource]` | the error `ELAUTH020` (see Fixed) |
+  | A member of `ElarionPermissions`, an entry of a `[PermissionSet]` or of the TypeScript `Permissions` that names the permission of a handler without `[Operation]` | gone: the handler has no permission (`ELAUTH012` for a set). Delete the reference, or add `[Operation]` if callers should reach the handler; the permission comes back with its name |
+
+  `Transports` says which transports that route by name may carry an operation. An operation that answers
+  `ElarionStreamedFile`, and a stream operation, are not carried by them and need no `Transports` to say so; `ELRPC005`
+  ("A transport that routes by name cannot carry this operation") is reported only for a `Transports` argument that
+  names one. Such an operation, and one with `OperationTransports.None`, is listed in the exported schema's `endpoints`
+  block when it has a route, and is in no name-routed surface; `[McpTool]` on one is the warning `ELMCP003`, as on an
+  operation whose `Transports` exclude MCP. `[Job]` beside `[Operation]` builds: a caller is checked as at any
+  operation, the worker's run is not, and `ELJOB005` reports only `[RequireResource]` and `[Idempotent]` on a job's
+  handler. `AuthorizationRequirements.InProcess` and `ElarionTestScope.SendAsApplicationAsync` are new, and the way in
+  (`IOperation<,>`, `IOperationSender`, see Added) is a contract of `Elarion.Abstractions`, so a package or a custom
+  transport that references the contracts only calls an operation as the framework's transports do.
+
+  **What does not fail the build, and what to do.** These change what runs; check each against the application.
+
+  - **A handler without `[Operation]` has no way in.** Reached from gRPC by type, a custom transport or a typed
+    connection call, it throws, naming the way in that was looked for; a route by name to it stops the host at start;
+    `IOperationSender` and a test that sends it with `SendAsync` throw an `InvalidOperationException` that names the
+    request, `[Operation]` and `IHandlerSender`. A stream handler the host maps without `[Operation]` throws before its
+    stream starts. Sent by the application through `IHandlerSender`, from any code, it runs. An endpoint of the host
+    that injects the handler or sends it with `IHandlerSender` serves its caller unchecked, and the build warns
+    (`ELAUTH021`). What to do: put `[Operation]` on what a caller reaches (`Transports = OperationTransports.None`
+    keeps it off the transports that route by name), which gives it the permission it had, so grants keep working;
+    in a route written by hand, send through `IOperationSender`; in a test, send with `scope.SendAsApplicationAsync`,
+    or enqueue the job and run it with `host.Jobs.RunDueAsync()`.
+  - **A CalDAV or CardDAV source handler and a Web Push handler need `[Operation]`.** The DAV sources and the
+    `MapElarionWebPush()` endpoints serve a caller over HTTP, as a transport does. A source handler without
+    `[Operation(Transports = OperationTransports.None)]` builds, and the host refuses to start, naming the handler, its
+    source and the attribute; a Web Push handler without `[Operation]` makes `MapElarionWebPush()` throw the same way.
+    One that declares `[RequirePermission]` without `[Operation]` fails the build with `ELAUTH019`. A handler registered
+    by hand, outside the generated registration, has no way in and is refused the same way. What to do: add the
+    attribute.
+  - **A handler without `[Operation]` has no permission.** Its permission leaves the catalog, the manifest, the grants
+    file, the exported schema and the TypeScript `Permissions`. A grant that names it as text (`Grant(role, "…")`, a
+    permission claim an identity provider issues, the scope of an API token) grants nothing and is not reported; a grant
+    snapshot test names what each role lost. What to do: delete those grants, or add `[Operation]` where a caller should
+    reach the handler.
+  - **A requirement an operation declares no longer protects it on an in-process call.** A handler sent through
+    `IHandlerSender`, a module contract or an injected handler (what an admitted operation, a job, a schedule, an event
+    consumer, a workflow step, a node timer, a durable object, an actor or any other application code sends in process)
+    evaluates none of the operation permission, `[RequirePermission]`, `[RequirePermissionFor]`, `[RequireRole]`,
+    `[RequireClaim]`, `[RequirePolicy]` and `[RequireAuthenticated]`, nor the global rules (`IGlobalAuthorizationRule`,
+    which now run once for a call that enters) or the permission ceiling. Only `[RequireResource]` is, against the user
+    of the scope, answering `unauthorized` in a scope without one. An `IAuthorizer` of the host's own is given those
+    resource rules alone, marked `AuthorizationRequirements.InProcess`, and is not asked for a handler without one. A
+    caller who enters through the way in is checked as before. This fails open, and no analyzer sees it in process.
+    What to do: put a requirement meant to stop the callers of an outer operation on that operation, or check in the
+    handler with `ICurrentUser` or `IPermissionChecker` (which the ceiling still cuts); make a policy that decides by
+    the record a `[RequireResource]` rule or a check in the handler; move a global rule that must also hold for work
+    the application starts by itself into that handler or the code that starts the work.
+  - **A stream operation checks its caller once, at its start.** A transport starts it through its way in; what its
+    handler sends in process, at its start and at every step, was checked against its caller and is not any more, by
+    the rule above. What to do: as above.
+  - **A dispatch through a transport is checked as a caller's, wherever it is made.** The dispatch by name
+    (`OperationDispatcher`: the operation wire, JSON-RPC, MCP, a connection, an agent's tool call), the operation gates,
+    `OperationInvoker`, `StreamOperationInvoker`, the gRPC and connection invokers, the generated HTTP routes,
+    `ElarionHttpResults.ToStreamResult`, the session endpoint, the Web Push endpoints and the CalDAV and CardDAV sources
+    resolve the operation's way in, so application code that dispatches through them is checked against the user of
+    the scope, and refused in a job or a consumer, which has none. What to do: send the handler with `IHandlerSender`;
+    a custom transport resolves `IOperation<,>` or sends through `IOperationSender`.
+  - **What an event consumer and an actor send is the application's.** What a `[ConsumeEvent]` method sends in process
+    through `IHandlerSender` was refused for want of a user, unless the event was published inside an admitted
+    operation; it now runs, as a handler-form consumer's sends do. What an actor's turn sends in process is not checked
+    against whoever activated the actor. What to do: nothing, unless code relied on that check; then check in the
+    handler.
+  - **After-commit work is the application's.** A handler that work enqueued on `IAfterCommit` sends through
+    `IHandlerSender` runs, one that is no operation included, and an operation it sends that way is not checked against
+    the request's caller any more, by the rule above. A dispatch by name or `OperationInvoker` from the work is still a
+    caller's. What to do: nothing, unless the work relied on the caller's check; then check in the handler it sends.
+  - **A streamed file's content is the application's.** The writer of `ElarionStreamedFile.FromWriter` and the open of
+    `ElarionStreamedFile.Deferred` run after the handler returned; a handler without `[Operation]` that they send
+    through `IHandlerSender` runs, and an operation sent that way is not checked against the caller. The writers of
+    `SpreadsheetWorkbook`, `CalendarWriter` and `ContactWriter` that answer a streamed file are writers of the same
+    kind. What to do: nothing, unless the writer relied on the caller's check; then check in the handler it sends.
+  - **Application code the framework runs by itself is the application's.** What the flush of a `WriteBehindBuffer`,
+    the publish of a `KeyedConflater`, the write of a `StagedBatchFlusher`, an `IClientEventSubscriptionObserver`, an
+    `IClientConnectionObserver`, an `IClientSnapshotContributor`, an `ISeedData`, an `ICodeMigration` and an
+    `IRequiredData` send through `IHandlerSender` runs, whoever created the buffer, subscribed, connected or started the
+    run, so a seed that sends a handler without `[Operation]`, as its documentation says, runs. The timers and loops
+    these helpers start no longer take on their creator's execution context. What to do: nothing, unless such code
+    relied on a caller's check; then check in the handler it sends. An `IResourceAuthorizer`, an
+    `IAuthorizationPolicy`, a global rule and a decorator in the `Outer` slot still run before the caller is admitted;
+    what they send through `IHandlerSender` is the application's too.
+  - **`Transports = 0` means no transport.** `(HandlerTransports)0` was mapped on the operation wire, while the JSON
+    check took it for in-process only; `OperationTransports.None` is on none of the transports that route by name, and
+    is reached by its route and by type only. What to do: name the transports the operation is meant for.
+- **The events client reads its stream with `fetch`** (`@swimmesberger/elarion-client-generator`, `Elarion.AspNetCore`,
+  ADR-0244) **[BREAKING]**, so it can send a bearer token: `createElarionEvents({ url, headers, credentials, fetch })`; `headers`
+  as a function is read on every connect. It reconnects after a stream that ends, fails or is refused, with a backoff,
+  and sends `Last-Event-ID`; the wire is unchanged. The server ends a stream when the sign-in that opened it expires (at
+  least a minute after it opened), and the client reconnects with its current credential. What users must do: replace
+  the option `eventSource` with `headers`, `credentials` or `fetch`.
+- **Session renewal covers the event stream through `session.fetch`** (`@swimmesberger/elarion-pwa`) **[BREAKING]**:
+  `session.eventSource`, the options `createEventSource` and `probeIntervalMs`, `SessionEventSource` and
+  `DEFAULT_SESSION_PROBE_INTERVAL_MS` are removed. What users must do: pass `fetch: session.fetch` to
+  `createElarionEvents`.
+- **The shell takes its client events one way** (`@swimmesberger/elarion-ui-headless`) **[BREAKING]**: `createShell({
+  events })` accepts the result of `createElarionEvents(…)` as it is or its `$client` (`ClientEvents`,
+  `clientEventSource`), and so does `useList`'s `events`; `ShellTransport.eventsUrl`, which nothing read, is removed.
+  What users must do: delete `eventsUrl` from the transport and pass the events client as `events`.
+- **`Elarion.ClientEvents.PostgreSql` registers itself** on a host that names PostgreSQL, on the host's own data
+  source (the catalog's under a store per tenant); a host that registered a broadcaster of its own keeps it. Calling
+  `AddElarionPostgreSqlClientEvents` again now replaces the options and the broadcaster: the last call wins.
+- **The build describes a job's saved state** (`Elarion.Generators`): the type of every `IJobContext.SaveAsync<T>` and
+  `LoadAsync<T>` in a module joins the module's JSON metadata, so no `JsonSerializerContext` is written for it. A `T`
+  that is a type parameter is `ELJOB014`; a shape the generator leaves to a context is `ELRPC016` at the call.
+- **`host.Jobs.RunDueAsync()` runs due jobs in the order the claim takes them** (`Elarion`, `Elarion.Testing.Sql`):
+  the queue of the highest priority first, then the due time, so a test of priority needs no real worker.
+- **A cron time that a clock change skips now runs at the end of the gap** (`Elarion.Abstractions`, spec 0069
+  FR-011). `CronExpression.GetNextOccurrence` used to drop a local time that does not exist on the night the clock goes
+  forward, so a schedule of `Cron = "0 30 2 * * *"` in `Europe/Vienna` did not run that day. It now runs at
+  the first valid instant after the gap, 03:00 in that example; several skipped times lead to one run. An expression
+  whose hour field names every hour still skips such times, since the hours after the gap have times of their own. A
+  local time that the clock repeats occurs once, as before. `[Schedule]` reads it.
 - **BREAKING: `IBlobStore.OpenReadAsync` takes the part to open** (`Elarion.Blobs`, ADR-0257, spec 0096). Code that calls
   `OpenReadAsync(blobRef, ct)` compiles unchanged: it is now an extension method that opens the whole blob. A store of
   your own, or a test double, implements `OpenReadAsync(BlobRef, BlobReadOptions, CancellationToken)`: settle the part
@@ -1396,7 +1916,7 @@ minor releases may include breaking changes.
   of a packaged module added tools without a line changing in the host. The MCP server now lists and runs only the
   operations the host chooses with the tool selection agents have: `UseMcp(mcp => mcp.Module("Billing").Tag("assistant")
   .Operations("clients.search").Except("invoices.purge"))`. An operation not chosen is neither listed nor callable.
-  `HandlerTransports.Mcp` keeps its value and says only that an operation may be a tool; the default of `Transports`
+  `OperationTransports.Mcp` keeps its value and says only that an operation may be a tool; the default of `Transports`
   stays `All`. A host that serves MCP without a selection fails its start with a message that names `UseMcp`, and so
   does a selection, of MCP or of an agent, that names a module, client tag or operation the composition does not
   declare (a module switched off by configuration counts as declared) or chooses by name an operation whose transports
@@ -1636,13 +2156,8 @@ minor releases may include breaking changes.
   (`ELMOD024`). See
   [Reading across modules](https://elarion.wimmesberger.dev/docs/concepts/modules#reading-across-modules).
 - **BREAKING (binary): `PostgreSqlMigrationDatabase`'s constructors take a trailing optional
-  `PostgreSqlModuleBoundaryOptions? boundaries`** (`Elarion.Sql.PostgreSql`, ADR-0172). Source that calls them compiles
+  `PostgreSqlModuleRoleOptions? moduleRoles`** (`Elarion.Sql.PostgreSql`, ADR-0172). Source that calls them compiles
   unchanged; an assembly compiled against the previous signature must be rebuilt.
-- **A module's `[Service]` registered under a module contract is resolved through a factory** (`Elarion`, ADR-0172).
-  The registration (`ModuleContractServiceDescriptor`) puts the generated contract forwarder in front of the
-  implementation while the host tracks module code and keeps the implementation's type, so the composition document
-  and the start check still name it. Code that reads `ServiceDescriptor.ImplementationType` of such a contract sees
-  `null`.
 - **A database ahead of the migration plan is refused** (`Elarion.Migrations`). A stream whose history records a
   version above every version its plan knows (its versioned steps and baseline scripts) was migrated by a newer
   release; `ValidateAsync` now reports it and `MigrateAsync` refuses it before any step runs, naming the stream, the
@@ -1699,7 +2214,8 @@ minor releases may include breaking changes.
   ADR-0161), inert: no server, no hosted service but the web host's own. Code between `Build()` and `Run()` now runs
   under the export; move work that needs a database or another service into a hosted service.
 - **BREAKING: `HandlerTransports.JsonRpc` and `ElarionCapability.JsonRpc` are `Rpc`** (ADR-0161), with no alias. A
-  `[Handler(Transports = …)]` or a capability check that named them uses the new name.
+  `Transports` argument or a capability check that named them uses `OperationTransports.Rpc` and
+  `ElarionCapability.Rpc`.
 - **`ELRPC003` no longer reports two modules declaring one operation**: that is `ELMOD019` (ADR-0162).
 - **`SqlColumns` is a reserved member name on a `[SqlRecord]`** (`ELSQL011`, ADR-0159): the generator writes the
   record's column tokens there. Rename a member of that name; a mapped column keeps its SQL name with
@@ -1944,18 +2460,18 @@ minor releases may include breaking changes.
   `DeleteHistoryRowAsync`, `MarkHistoryRowAppliedAsync`) and gains `GetHistory(MigrationHistoryLocation)`,
   which returns an `IMigrationHistory`; a provider outside the framework moves its history code there. The
   `MigrationRunner` constructor takes the registered streams as an optional last parameter.
-- **BREAKING: every handler requires its operation's permission by default** (ADR-0141, spec 0014). A handler that
-  declares no requirement now requires an authenticated caller holding the permission named like its operation
-  (`[Handler("invoices.create")]` requires `invoices.create`; a bare `[Handler]` its inferred
+- **BREAKING: every operation requires its own permission by default** (ADR-0141, spec 0014). An operation that
+  declares no requirement now requires an authenticated caller holding the permission named like it
+  (`[Operation("invoices.create")]` requires `invoices.create`; a bare `[Operation]` its inferred
   `{module}.{operation}`). A declared `[RequirePermission]`, `[RequirePermissionFor]`, `[RequireRole]`,
   `[RequireClaim]`, `[RequirePolicy]` or `[RequireAuthenticated]` replaces it; `[RequireResource]` adds to it;
-  `[AllowAnonymous]`, event consumers and handlers that do not answer a `Result` take none. The permission joins the
+  `[AllowAnonymous]` takes none, and a handler without `[Operation]` has no permission. The permission joins the
   catalog, the schema's `requires` and the generated client, and every such operation declares the `unauthorized`
-  and `forbidden` errors. A singleton handler that takes it is `ELSG013`.
+  and `forbidden` errors. A singleton operation that takes it is `ELSG013`.
   **Migration:** add a grant line to every host, usually
   `AddElarionAuthorization(grants => grants.GrantAll("admin"))` or `grants.GrantAllToAuthenticated()` (or
   `GrantFromClaims()` when the identity provider issues the operation names as permission claims); mark public
-  operations (sign-in, health, public reads) `[AllowAnonymous]`; make a singleton handler `[AllowAnonymous]` or
+  operations (sign-in, health, public reads) `[AllowAnonymous]`; make a singleton operation `[AllowAnonymous]` or
   scoped; replace `[assembly: ElarionAuthorizationDefaults]` by nothing, or by `[RequireAuthenticated]` on the
   handlers that need only a signed-in caller. Role grants and seeded claims that list `{resource}.read` and
   `{resource}.write` switch to the operation names, or to the catalog's `Queries`/`Commands` groups.
@@ -2027,6 +2543,64 @@ minor releases may include breaking changes.
   [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
 
 ### Removed
+- **BREAKING: `[ScheduledJob]` and the in-memory scheduler** (`Elarion.Abstractions`, `Elarion`,
+  `Elarion.Scheduling.PostgreSql`, spec 0069 FR-032 to FR-036, ADR-0221). Recurring work is now one of two things, and
+  [Work that runs later](docs/concepts/background-work.mdx) says which: work the application does once, whatever the
+  number of nodes, is a command handler with `[Job]` and `[Schedule]`, a durable job that survives a crash; work each
+  process does for itself is a method with `[NodeTimer]`. Removed: `IJobScheduler`, `IJobSchedulerInspector`,
+  `IScheduledJobContext`, `IScheduledOccurrenceCoordinator`, `JobPlacement`, `ScheduledJobOverlap`,
+  `ScheduledJobMisfirePolicy`, `ScheduledJobDescriptor`, `ScheduledJobReference`, `ScheduledJobSchedule`,
+  `ScheduledJobRunStatus`, `ScheduledJobScheduleKind`, `ResolvedSchedule`, `SchedulerOptions` with the configuration
+  section `Scheduler`, `SchedulerSnapshot`, `SchedulerTelemetry` (source and meter `Elarion.Scheduling`),
+  `AddElarionScheduler`, the generated job references and the module hook `AddScheduledJobs`,
+  `ElarionCapability.Scheduling` (its value 7 is not reused, and the other members keep theirs),
+  `AdvisoryLockKey.Scopes.SchedulerJob`, the diagnostics `ELSG004` and `ELSG007` to `ELSG010`, and the package
+  `Elarion.Scheduling.PostgreSql` with `AddElarionPostgreSqlSchedulerClaims()` and the migration stream
+  `Elarion.Scheduling`. `ScheduledJobAttribute` is removed with them: a use no longer compiles, and the table below
+  says what to write instead. `[Resilient]` applies to classes only, since nothing reads it on a method
+  any more.
+
+  | Before | Now |
+  | --- | --- |
+  | `[ScheduledJob]` on a method, run by one node per cluster | a command handler with `[Job]` and `[Schedule]` |
+  | `Placement = EveryNode` | `[NodeTimer]` on the method |
+  | `Cron`, `TimeZone` | `[Schedule(Cron = …, TimeZone = …)]`; `Cron = "-"` becomes `Enabled = "false"` |
+  | `FixedRate`, `FixedDelay` | `[Schedule(Every = …)]`, at least ten seconds, or the timer's interval |
+  | `Group = "mailbox"` | `[JobKey("mailbox")]` on both jobs |
+  | `Overlap`, `MisfirePolicy`, `MaxConcurrentRuns` | gone, the rules are fixed: one run at a time, at most one waiting, and the times missed during a downtime lead to one run |
+  | `[Resilient]` on the method | `[Job(Retry = …)]`: each retry is a later run |
+  | `IScheduledJobContext` | `IJobContext`; the planned time is `PlannedFor` |
+  | `IJobSchedulerInspector.GetSnapshot`, `CancelRunAsync`, the job references | `ISchedules` (`ListAsync`, `PauseAsync`, `ResumeAsync`, `RunNowAsync`) and `IJobs` for the runs |
+  | `Scheduler:Enabled = false` on a node | `Elarion:Jobs:RunWorker = false`; a node timer has its own `Enabled` |
+  | `Scheduler:MaxConcurrentExecutions` | `Elarion:Jobs:MaxConcurrentJobs`, or a queue's limit |
+  | polling a table for work every few seconds | a `[Job]` enqueued by whoever writes the row |
+  | `InitialDelay` alone, once after the start | a hosted service |
+  | a loop with one transaction per row (`RunEachInTransactionAsync`) | a job per row with `[JobKey]` and `WhenWaiting.Keep`, or `[NoTransaction]` on the job that keeps the loop |
+  | a loop across tenants (`ITenantLoop`) under a store per tenant | nothing: the schedule runs once in each tenant. Work of the whole application is `[AcrossTenants]` with `ITenantJobs.EnqueueInEachAsync` |
+
+  A job a schedule starts is a command handler, so it runs in the command's transaction unless it declares `[NoTransaction]`,
+  and its command has no required member. A schedule needs the job store, which a host with a SQL database and
+  `Elarion.Jobs` has; a host without a database keeps node timers only. To upgrade: remove the package reference and
+  the call `AddElarionPostgreSqlSchedulerClaims()`, and remove `SchedulerTelemetry` from the OpenTelemetry
+  registration (add `JobTelemetry` and `NodeTimerTelemetry`). The table `elarion_scheduler_claims` and its history
+  table `elarion_scheduler_schema_history` are no longer read or written, and no migration drops them; drop them when
+  the last node runs the new version. In `elarion-composition.json`, still format 1, `jobs` now lists every durable
+  job, where it listed the scheduled methods, and the new `schedules` and `nodeTimers` list the jobs a schedule starts
+  and the node timers. The pages under `capabilities/scheduling` became
+  [Schedules and node timers](docs/capabilities/schedules-and-timers.mdx).
+- **BREAKING: one-off jobs of the in-memory scheduler** (`Elarion.Abstractions`, `Elarion`, spec 0068 FR-050,
+  ADR-0221): `IJobScheduler.EnqueueAsync`, `ScheduleAsync` and `CancelJobAsync`, `IScheduledJob<TPayload>`,
+  `ScheduledJobOptions`, `ScheduledJobResilienceMode` (deferred retry), `ScheduledJobRunHandle`, `ScheduledJobState`,
+  `ScheduledJobLifecycleStatus`, `IJobSchedulerInspector.GetJob`, `IScheduledJobContext.IsRuntimeScheduled`, the
+  setting `Scheduler:MaxRetainedCompletedJobs` and the diagnostics `ELSG005` and `ELSG006`. Such a job lived in memory
+  and was lost with the process. It becomes a [durable job](docs/capabilities/jobs.mdx) in two steps: the payload
+  becomes a command (`public sealed record Command(Guid InvoiceId) : ICommand`), and the job class becomes its handler
+  with `[Job("name")]`, where `ExecuteAsync(payload, context, ct)` turns into `HandleAsync(command, ct)` and answers a
+  `Result`. The caller replaces `scheduler.EnqueueAsync<TJob, TPayload>(payload, options, ct)` with
+  `jobs.EnqueueAsync(command, ct)`, inside its handler and without `IAfterCommit`, since the job commits with the
+  caller's writes. A resilience policy that was passed in `ScheduledJobOptions` goes to `[Job(Retry = …)]`, a delay to
+  `JobOptions.Delay` or `DueAt`, and `GetJob` and `CancelJobAsync` to `IJobs.GetAsync` and `CancelAsync`. The rest of
+  the in-memory scheduler goes with `[ScheduledJob]` (the entry above).
 - **BREAKING: `Elarion.BulkOperations.PostgreSql`, `UseElarionPostgreSqlBulkOperations()`, `BulkInsertOptions`,
   `BulkInsertConflictBehavior` and `IBulkInsertProvider`** (`Elarion.EntityFrameworkCore.BulkOperations`, ADR-0249):
   the bulk verbs need no provider and no registration; see the bulk verbs entry under Changed for the replacements.
@@ -2053,6 +2627,44 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **`[RequireResource]` on an `[AllowAnonymous]` operation is a build error** (`Elarion.Generators`, spec 0086
+  FR-040) **[BREAKING]**. An anonymous operation gets no authorization check, so its resource rule was never evaluated,
+  and nothing said so. A resource rule needs a user, so the pair is now `ELAUTH020`, carried or inherited, on a handler
+  and on a stream handler. What users must do: remove `[AllowAnonymous]` so the operation requires a user, or check the
+  record in the handler and remove `[RequireResource]`. See
+  [A resource rule holds on every call](https://elarion.wimmesberger.dev/docs/concepts/authorization#a-resource-rule-holds-on-every-call).
+- **An authorization decorator with nothing to decide refuses the caller** (`Elarion`, spec 0086). An
+  `AuthorizationDecorator` or `StreamAuthorizationDecorator` built with no operation permission, on a handler that
+  declares no requirement and with no resource rule, admitted every caller and ran the handler as the application. The
+  generator never builds one, but both types are public, and one built by hand on a handler without attributes was a way
+  in for everyone. It now answers `forbidden` before the handler or the stream starts, without asking the authorizer,
+  and counts the denial. Built for the handler's pipeline (`checksCaller: false`), it asks only the resource rules.
+  What to do: pass the operation permission, or the requirement the handler is meant to have.
+- **An actor's turns no longer run on the execution context of the code that reached it first** (`Elarion.Actors`,
+  spec 0086 FR-042). An activation's loop started on the execution context of the first call, and kept it until the
+  actor passivated: every later turn, whoever sent it, saw that caller's `Activity.Current`, culture, logging scopes and
+  any value the application keeps in an `AsyncLocal`. Without a listener on the `Elarion.Actors` source, what the
+  application traced inside a turn hung under the first caller's trace. Framework state leaked the same way: an actor
+  first reached inside a call of a durable object was refused every later call to that object, and one first reached
+  inside a schedule's job that runs in a tenant's store refused `ITenantLoop` in every later turn. The loop now starts
+  on an empty execution context; its turns still run as the actor's module and as the application's code, and the
+  `actor.process` span still parents under the caller's `actor.call` span. What to do: nothing, unless a turn relied
+  on the first caller's context; pass what it needs as an argument of the call.
+- **A TCP connection frames a queued send without another sender's execution context** (`Elarion.Connections.Tcp`,
+  spec 0086 FR-042). When sends contend, the frames queued behind the current writer are framed and written by a
+  drainer task, which started on the execution context of the sender that handed it the queue. A custom
+  `TcpMessageFramer` therefore framed every queued message with that sender's `Activity.Current`, logging scopes and
+  `AsyncLocal` values. The drainer now starts on an empty execution context. What to do: nothing, unless a custom framer
+  reads a value from the sender's flow: under contention it saw another sender's, and now it sees none there.
+- **The outbox no longer sorts its whole backlog for every claim** (`Elarion.Messaging.Outbox`). The claim takes the
+  oldest pending groups in the order of `occurred_on_utc, id`, but the only index for pending rows started with
+  `target_role`, so PostgreSQL read every pending row and sorted them for each batch of 100: 0.1 ms with 100 rows
+  pending, 2 ms with 10,000, 81 ms with 100,000 and 164 ms with 800,000, measured on PostgreSQL 18. With a small backlog
+  nothing showed; after an outage of the consumers every claim paid for the whole backlog. Version 3 of the migration
+  stream `Elarion.Outbox` adds `ix_elarion_outbox_messages_due` on `(occurred_on_utc, id)` for pending rows and drops
+  `ix_elarion_outbox_messages_claim`, which nothing else used. A claim is now an index scan that stops after its batch,
+  0.1 ms with 100,000 rows pending. The step runs with the next migration. It builds the index over the pending rows only, and publishing waits while it
+  does: a moment with a normal backlog, longer when the step meets a large one.
 - **A streamed file from a seekable stream answers ranges, and starts where the stream stands** (`Elarion.AspNetCore`).
   A `Range` request got the whole file. It now gets the part when the file states an `EntityTag` or `LastModified`. A
   stream handed over at a later position than its start announced the length of the whole stream, so the download broke
@@ -2119,13 +2731,6 @@ minor releases may include breaking changes.
   `[SettingDefinitions]` containers declare, and the types it reaches. A value type the generator does not describe
   is not an `ELRPC016` error: it still comes from a context, the module's or the host's, as before. A context a module
   declared only for its settings can be removed.
-- **A route a module maps itself runs as the module's code** (`Elarion.AspNetCore`, `Elarion.Generators`, ADR-0172). With
-  `EnforceModuleBoundaries`, a route a module mapped in its `MapEndpoints` hook ran its statements under the
-  application's role, so it could not read the module's own tables (`42501`) unless it entered `ModuleCode` by hand. The
-  generated mapping now puts `ModuleCodeMetadata` on those routes, and `MapElarion` runs each of them as the module's
-  code for the whole request when the host enforces module boundaries; a host that does not gets no wrapper. The host's
-  middleware, authorization included, and the routes a host maps with `[ModuleEndpoints]` still run as the
-  application. Remove a hand-written `ModuleCode.Enter` from such a route; it is harmless if left.
 - **The host requirements name the types that protect columns** (`Elarion`). A module whose types inject
   `IColumnProtector` was listed as "handlers that use ProtectedColumns: …"; it now reads "types that protect columns:
   …", in the requirements list and the module template's README block.

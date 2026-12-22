@@ -122,6 +122,18 @@ public sealed class ElarionHostRequirementsTests {
     }
 
     [Fact]
+    public void AnOptionalUse_IsNoRequirement_SoAHostWithoutTheProviderStarts() {
+        // [Auditable(RequiresTrail = false)] (spec 0082, FR-006): a package's operations are audited on a host with a
+        // trail, and a host without one starts.
+        var builder = Compose(elarion => elarion.Services.AddSingleton(new ElarionCapabilityUse {
+            Capability = ElarionCapability.Auditing, Module = "Items", Handler = "RetryItem", IsOptional = true
+        }));
+
+        ElarionHostRequirements.Of(builder.Services, "Items").Should().BeEmpty();
+        builder.Build().Dispose();
+    }
+
+    [Fact]
     public void ProtectedColumns_AreNamedByTheTypesThatProtectThem_NotAsHandlers() {
         var builder = Compose(elarion => {
             Use(elarion, ElarionCapability.ProtectedColumns, "GatewayDbContext");

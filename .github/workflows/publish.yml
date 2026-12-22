@@ -84,6 +84,20 @@ jobs:
           dotnet-version: 11.0.x
           dotnet-quality: ga
 
+      - name: Setup Node
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Build the UI package Elarion.Jobs carries
+        # Elarion.Jobs carries the Jobs module's UI package in its NuGet package (ADR-0215), and its build takes the
+        # package's dist/, so the npm side is built first: the Elarion npm packages it links, then the package itself.
+        run: |
+          npm ci
+          npm run build --workspace src/elarion-client-generator --workspace src/elarion-contributions \
+            --workspace src/elarion-ui-headless --workspace src/elarion-ui --workspace src/Elarion.Jobs/web
+
       - name: Restore
         run: dotnet restore Elarion.slnx
 

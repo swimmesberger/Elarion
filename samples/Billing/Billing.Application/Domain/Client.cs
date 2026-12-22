@@ -18,4 +18,13 @@ public sealed partial record Client {
     public required string Name { get; init; }
     public required string Email { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
+
+    /// <summary>What the client pays for. It decides, among other things, which queue the client's receipts are read in.</summary>
+    public ClientTier Tier { get; init; }
+}
+
+/// <summary>A client's tier, stored by its name; a new client is <see cref="Free"/>.</summary>
+public enum ClientTier {
+    Free,
+    Premium
 }

@@ -16,7 +16,7 @@ namespace Elarion.Abstractions.Auditing;
 public interface IAuditTrailVerifier {
     /// <summary>
     /// Reads every seal and every record that was not purged, and answers what it found. It stops at the first
-    /// seal that does not hold. It reads the whole trail: run it from a maintenance operation or a scheduled job,
+    /// seal that does not hold. It reads the whole trail: run it from a maintenance operation or a job on a schedule,
     /// not on a request a user waits for.
     /// </summary>
     ValueTask<AuditTrailVerification> VerifyAsync(CancellationToken cancellationToken = default);

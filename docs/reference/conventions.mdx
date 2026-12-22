@@ -34,7 +34,7 @@ module. A common per-module layout:
 ClientsModule.cs            # [AppModule("Clients")] + optional ConfigureServices / JSON resolver
 ClientsJsonContext.cs       # [JsonSerializable(...)] per request/response type
 Handlers/
-├─ GetClient.cs             # [Handler] IHandler<GetClientQuery, Result<ClientResponse>>
+├─ GetClient.cs             # [Operation] IHandler<GetClientQuery, Result<ClientResponse>>
 └─ CreateClient.cs          # handler; its Command carries the DataAnnotations constraints
 Services/
 └─ ClientNumberGenerator.cs # [Service] implementation
@@ -55,12 +55,12 @@ These rules are load-bearing for the generators in `Elarion.Generators`.
 ### Framework API naming
 
 Framework registration and wiring methods follow a single prefix convention: **DI registration methods are
-named `AddElarionX`** (`AddElarionScheduler`, `AddElarionOutbox`, `AddElarionResilience`,
+named `AddElarionX`** (`AddElarionJobs`, `AddElarionOutbox`, `AddElarionResilience`,
 `AddElarionInMemoryEventBus<TContext>`, …), and **EF Core model-wiring methods are `UseElarionX` /
 `ApplyElarionX`** (`ApplyElarionIdentity`, `ApplyElarionTenantScoping`). A model-wiring method that maps tables takes
 the same overrides — a `tablePrefix` (Identity) and `schema` parameter and a `snakeCase` toggle (default `true`) — and
 each has a `[GenerateElarionX]` attribute counterpart for `[GenerateDbSets]` contexts. The framework's stores (the
-outbox, idempotency, the scheduling claims, the audit trail, the role leases, the actor snapshots, app passwords, device
+outbox, idempotency, the job store, the audit trail, the role leases, the actor snapshots, app passwords, device
 identity, resource grants, settings, Web Push, WebDAV, the PostgreSQL blob and staged-upload stores) have neither: they
 are written once against the SQL session (ADR-0145), are not part of the application's model, and their tables come
 from migration streams of their own. The one exception is `ApplyElarionResourceGrants()`, a read mapping of the grants
@@ -79,38 +79,39 @@ MyApp.Application.Modules.Billing.Invoices   → owned by Billing (prefix match)
 MyApp.Application.Modules.Reporting          → not owned by Billing
 ```
 
-A `[Handler]`/`[HttpEndpoint]` handler whose namespace falls under **no** module is not dropped — it is
+An `[Operation]`/`[HttpEndpoint]` handler whose namespace falls under **no** module is not dropped — it is
 mapped ungated and a warning is raised (`ELRPC001` for RPC/MCP, `ELHTTP003` for HTTP). Module-scoped
-runtime registrations that require an owner (scheduled jobs, event consumers) are instead left
-unregistered with `ELSG010` / `ELEVT003`.
+runtime registrations that require an owner are refused or left out: a node timer outside a module is an error
+(`ELJOB011`), and an event consumer is left unregistered with `ELEVT003`.
 
 ### Handler request/response shape
 
 The transport generators resolve a handler's request and response **from its `IHandler<TRequest, TResponse>`
 interface** — argument 0 is the request, argument 1 is the response, and the success type is unwrapped from
 `Result<T>`. Request and response types may be **nested or top-level**; nesting and naming carry no semantic
-weight. (The older convention of scanning for nested `Command`/`Query`/`Response` members no longer applies.)
+weight.
 
 ```csharp title="A handler with top-level request/response types"
 public sealed record GetClientQuery(Guid Id) : IQuery;
 public sealed record ClientResponse(Guid Id, string Name);
 
-[Handler("clients.get")]
+[Operation("clients.get")]
 public sealed class GetClient : IHandler<GetClientQuery, Result<ClientResponse>> {
     public ValueTask<Result<ClientResponse>> HandleAsync(GetClientQuery request, CancellationToken ct) =>
         /* ... */;
 }
 ```
 
-A handler annotated with `[Handler]`/`[HttpEndpoint]` that does not implement `IHandler<,>` with a
-`Result<T>` response generates no endpoint and reports `ELRPC002` / `ELHTTP001`. For HTTP, when no explicit
+An `[Operation]` that does not implement `IHandler<,>` with a `Result<T>` response is the build error `ELRPC002`; an
+`[HttpEndpoint]` on one generates no endpoint and reports `ELHTTP001`. An `[HttpEndpoint]` needs an `[Operation]` beside
+it (`ELAUTH019`). For HTTP, when no explicit
 verb is given, the verb is inferred from the request's CQRS marker (`ICommand` → POST, `IQuery` → GET);
 neither marker present without an explicit verb reports `ELHTTP004`. A `Result<ElarionFile>` response maps
 as a [file download](/docs/capabilities/transports/http-endpoints#files-downloads-and-uploads) over HTTP and
 as the canonical [base64 envelope](/docs/capabilities/transports/operations#file-payloads) on the operation wire and
 MCP.
 
-The `[Handler]` operation name is **optional**: `[Handler]` alone is valid. When omitted, the name is
+The `[Operation]` operation name is **optional**: `[Operation]` alone is valid. When omitted, the name is
 inferred by convention as `{module}.{operation}`, where `operation` is the handler type name minus a
 `Handler`/`Command`/`Query`/`Request` suffix, camelCased (e.g. module `Clients` + `CreateClient` →
 `clients.createClient`). Supply an explicit name for stable public/wire contracts.
@@ -147,12 +148,12 @@ the compilation references `Elarion.Validation`) and the handler generator auto-
 ## Auto-wiring: `ConfigureDefaultServices`
 
 In a composed host (`builder.AddElarion(…)`), a module's discovered **handlers (including stream handlers), services,
-validation metadata, scheduled jobs, event consumers, and other generated module content** are registered automatically — you do **not** hand-write `Add{Module}…()` calls.
+validation metadata, node timers, event consumers, and other generated module content** are registered automatically — you do **not** hand-write `Add{Module}…()` calls.
 
 - `ModuleDefaultServicesGenerator` emits, per `[AppModule]`, a sibling `static partial class
   {ModuleType}ElarionModuleServices` with `ConfigureDefaultServices(IServiceCollection)` that calls one
   `static partial void` hook per category (`AddHandlers`, `AddStreamHandlers`, `AddServices`,
-  `AddVariantServices`, `AddValidators`, `AddScheduledJobs`, `AddEventConsumers`, `AddAuthorizationPolicies`,
+  `AddVariantServices`, `AddValidators`, `AddNodeTimers`, `AddEventConsumers`, `AddAuthorizationPolicies`,
   `AddPermissions`, `AddModuleApi`, `AddActors`, `AddClientEvents`, `AddJsonTypeInfoResolver`).
 - Each category generator contributes a filler partial implementing its hook; unimplemented hooks elide to
   no-ops, so a module pays nothing for categories it does not use.

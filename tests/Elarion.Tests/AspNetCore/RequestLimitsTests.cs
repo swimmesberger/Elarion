@@ -44,6 +44,7 @@ public sealed class RequestLimitsTests {
 
             public sealed record Received(long Length);
 
+            [Operation(Transports = OperationTransports.None)]
             [AllowAnonymous, RequestLimits(MaxBytes = 100)]
             [HttpEndpoint(HttpVerb.Post, "notes")]
             public sealed class ImportNote : IHandler<ImportNote.Command, Result<Received>> {
@@ -55,6 +56,7 @@ public sealed class RequestLimitsTests {
                 }
             }
 
+            [Operation(Transports = OperationTransports.None)]
             [RequestLimits(MaxBytes = 100)]
             [HttpEndpoint(HttpVerb.Post, "secrets")]
             public sealed class ImportSecret : IHandler<ImportSecret.Command, Result<Received>> {
@@ -65,6 +67,7 @@ public sealed class RequestLimitsTests {
             }
 
             // Above what the test host's server and form options take by default.
+            [Operation(Transports = OperationTransports.None)]
             [AllowAnonymous, RequestLimits(MaxBytes = 400_000)]
             [HttpEndpoint(HttpVerb.Post, "files")]
             public sealed class ImportFile : IHandler<ImportFile.Command, Result<Received>> {
@@ -76,6 +79,7 @@ public sealed class RequestLimitsTests {
                 }
             }
 
+            [Operation(Transports = OperationTransports.None)]
             [AllowAnonymous]
             [HttpEndpoint(HttpVerb.Post, "unlimited")]
             public sealed class ImportAnything : IHandler<ImportAnything.Command, Result<Received>> {
@@ -85,7 +89,7 @@ public sealed class RequestLimitsTests {
                     new(new Received(request.Text.Length));
             }
 
-            [AllowAnonymous, RequestLimits(MaxBytes = 100), Handler]
+            [AllowAnonymous, RequestLimits(MaxBytes = 100), Operation]
             public sealed class ImportRow : IHandler<ImportRow.Command, Result<Received>> {
                 public sealed record Command(string Text) : ICommand;
 
@@ -95,7 +99,7 @@ public sealed class RequestLimitsTests {
                 }
             }
 
-            [RequestLimits(MaxBytes = 100), Handler]
+            [RequestLimits(MaxBytes = 100), Operation]
             public sealed class ImportSecretRow : IHandler<ImportSecretRow.Command, Result<Received>> {
                 public sealed record Command(string Text) : ICommand;
 

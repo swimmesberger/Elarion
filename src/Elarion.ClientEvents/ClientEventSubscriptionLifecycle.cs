@@ -5,6 +5,7 @@ using Elarion.Abstractions.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Elarion.Threading;
 
 namespace Elarion.ClientEvents;
 
@@ -21,6 +22,11 @@ namespace Elarion.ClientEvents;
 /// transition is always observed before the greeting that follows it, and a linger-elapsed <c>inactive</c>
 /// is always observed before the <c>active</c> of a resubscribe that raced it — the observer's last
 /// callback always reflects the current interest. Exceptions are logged, never surfaced to the client.
+/// <para>
+/// An observer is the application's reaction to a subscription the topic's requirements admitted, so a handler a
+/// callback sends through <c>IHandlerSender</c> runs as the application's, whoever subscribed (ADR-0246), and the
+/// linger's timer does not capture the execution context of the subscriber that left last (spec 0086, FR-042).
+/// </para>
 /// </remarks>
 internal sealed class ClientEventSubscriptionLifecycle(
     ClientEventTopicCatalog catalog,
@@ -87,9 +93,9 @@ internal sealed class ClientEventSubscriptionLifecycle(
 
             // The reload-debounce: report inactive only if nobody resubscribed within the linger.
             state.LingerTimer?.Dispose();
-            state.LingerTimer = _timeProvider.CreateTimer(
+            state.LingerTimer = OwnFlow.Start(() => _timeProvider.CreateTimer(
                 _ => OnLingerElapsed(subscription, observerType),
-                null, topic.InterestLinger, Timeout.InfiniteTimeSpan);
+                null, topic.InterestLinger, Timeout.InfiniteTimeSpan));
         }
     }
 

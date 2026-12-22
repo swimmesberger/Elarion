@@ -11,9 +11,11 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 /// </summary>
 /// <remarks>
 /// The upload is an <see cref="ElarionFile"/>, which binds from the JSON body's base64 envelope. Like
-/// <c>telemetry.ingest</c>, the insert runs in the unit of work's transaction and skips readings already stored.
+/// <c>telemetry.ingest</c>, the insert runs in the unit of work's transaction and skips readings already stored. An
+/// operation carried by its route only (<c>OperationTransports.None</c>): the transports that route by name do not offer
+/// it.
 /// </remarks>
-[HttpEndpoint("readings/import")]
+[Operation(Transports = OperationTransports.None), HttpEndpoint("readings/import")]
 public sealed class ImportReadingsSpreadsheet(SpreadsheetReader reader, ISqlSession db)
     : IHandler<ImportReadingsSpreadsheet.Command, Result<IngestResult>> {
     public sealed record Command : ICommand {

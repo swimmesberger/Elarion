@@ -121,7 +121,8 @@ public sealed partial class HandlerRegistrationGenerator {
             "                    concurrencyFailureClassifiers: sp.GetServices<global::Elarion.Abstractions.Pipeline.IConcurrencyFailureClassifier>(),");
         sb.AppendLine("                    handler: __handlerMetadata,");
         sb.AppendLine(
-            "                    loggerFactory: sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>());");
+            "                    loggerFactory: sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>(),");
+        sb.AppendLine($"                    afterCommit: {AfterCommitWorkArgument(handler)});");
         AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.PreviewDecorator<,,>", false);
     }
 }

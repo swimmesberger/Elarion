@@ -66,7 +66,7 @@ export {
   type StandardSchemaLike,
 } from "./schema.js"
 export {createLabels, defaultLabels, errorLabelKeys, type LabelOptions, type LabelParams, type Labels} from "./labels.js"
-export {decideCall, type ClientEventSource} from "./gating.js"
+export {clientEventSource, decideCall, type ClientEvents, type ClientEventSource} from "./gating.js"
 export {
   decimalSeparator,
   durationKind,

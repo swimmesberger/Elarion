@@ -4,7 +4,7 @@ using System.Text;
 namespace Elarion.Sql.PostgreSql;
 
 /// <summary>
-/// The names of the database roles of an application that enforces module boundaries (ADR-0172). Roles are global to a
+/// The names of the database roles of an application with module roles (ADR-0172, ADR-0248). Roles are global to a
 /// PostgreSQL cluster, so each name starts with the application's prefix (its login by default): two applications on one
 /// server, each with its own login, never share a role. A module's role is <c>{prefix}_{schema}</c>; the application's
 /// role is <c>{prefix}$app</c>, whose <c>$</c> no module schema (a plain identifier) can contain, so the two never

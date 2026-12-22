@@ -1,10 +1,10 @@
 ---
 title: Modules
-description: A module is an application boundary marked with [AppModule], in one assembly or spread over a contract assembly, an implementation and parts. Its handlers, services, validation metadata, scheduled jobs, and event consumers are registered automatically, its dependencies are derived from what it injects and what its SQL reads of other modules' read surfaces, and the host decides whether configuration may switch it off.
+description: A module is an application boundary marked with [AppModule], in one assembly or spread over a contract assembly, an implementation and parts. Its handlers, services, validation metadata, node timers, and event consumers are registered automatically, its dependencies are derived from what it injects and what its SQL reads of other modules' read surfaces, and the host decides whether configuration may switch it off.
 ---
 
 A module is an application boundary: a static partial class marked with `[AppModule]`, sitting at the
-root of a namespace that contains the module's handlers, services, scheduled jobs, and
+root of a namespace that contains the module's handlers, services, node timers, and
 event consumers. The module decides what it exposes; the host only composes modules.
 
 You do **not** wire a module's own building blocks by hand. Everything that belongs to a module is discovered and
@@ -65,7 +65,7 @@ extra manifest metadata.
 | `AddServices` | The module's `[Service]` registrations — see [services](/docs/concepts/services). |
 | `AddVariantServices` | The module's `[FeatureVariant]`/`[ConfigurationVariant]` implementations — see [variant service injection](/docs/concepts/feature-flags#variant-service-injection). |
 | `AddValidators` | The module's generated [request-validation](/docs/concepts/validation) resolver — the DataAnnotations metadata for its handlers' request types. |
-| `AddScheduledJobs` | The module's [scheduled jobs](/docs/capabilities/scheduling). |
+| `AddNodeTimers` | The module's [node timers](/docs/capabilities/schedules-and-timers#node-timers). A job and its schedule are registered with their handler, by `AddHandlers`. |
 | `AddEventConsumers` | The module's [event consumers](/docs/capabilities/events/consuming-events). |
 | `AddAuthorizationPolicies` | The module's `[AuthorizationPolicy]` classes — see [named policies](/docs/concepts/authorization#named-policies). |
 | `AddPermissions` | The module's slice of the runtime [permission catalog](/docs/concepts/authorization#permission-catalog). |
@@ -263,7 +263,9 @@ snake case, `time_tracking`:
 | `web` (with `--ui`) | the UI package: the marker `"elarion": { "module": "TimeTracking" }` in its `package.json`, the module's manifest on the contribution kit, gated by the module and bound to its generated vocabulary, its route factory `routes(parent, path?)` with a first page at `/time-tracking`, and its client, generated from `web/rpc-schema.json` before every build. Its entry exports the module's vocabulary (`Modules`, `Permissions`, `Flags`, `ModuleVocabulary`), so a UI package that depends on it can gate on it. An application finds it among its dependencies with the `elarionUiModules()` Vite plugin ([Packaged UI modules](/docs/concepts/frontend-modules/packaged-ui-modules)). The module's project names it with `ElarionUiPackage` and declares the static web assets SDK, so `dotnet pack` carries the built package in the module's NuGet package ([in the module's NuGet package](/docs/concepts/frontend-modules/packaged-ui-modules#in-the-modules-nuget-package)) |
 
 The test project is the module's **reference host**: it sets `<ElarionBootstrapper>true</ElarionBootstrapper>`,
-composes the module alone with `AddElarion` on a `WebApplicationBuilder`, and registers a stub of every required port.
+composes the module alone with `AddElarion` on a `WebApplicationBuilder`, runs as the module
+(`UseModuleRoles(roles => roles.RunAs = "TimeTracking")`, so the database refuses its tests whatever lies outside the
+module), and registers a stub of every required port.
 A module that declares [settings](/docs/concepts/settings#a-modules-settings) needs `AddElarionSettings` there too, as on
 every host.
 It is a [web test fixture](/docs/capabilities/testing#a-web-host-the-test-composes) (`Elarion.Testing.AspNetCore`):
@@ -369,8 +371,8 @@ disappears completely and consistently:
   jobs, event consumers, module API, actors, client-event topics) are never registered;
 - its hand-written `ConfigureServices` is never called;
 - its `MapEndpoints` routes and its generated `[HttpEndpoint]` routes are never mapped;
-- its `[Handler]` operations on the operation wire are never registered;
-- its `[Handler]` MCP tools (and their metadata) are never registered;
+- its `[Operation]` operations on the operation wire are never registered;
+- its `[Operation]` MCP tools (and their metadata) are never registered;
 - its JSON contexts are left out of the canonical options;
 - its parts' registrations go with it.
 
@@ -469,11 +471,11 @@ change, who authorizes a use of it, and what checks it.
 
 | Part | Declared with | Used by | How it changes | Authorization | Checked by |
 | --- | --- | --- | --- | --- | --- |
-| Operations | `[Handler]` with a transport | clients, over the operation wire, REST or MCP | the module's schema and the client generated from it change with it | the handler's permission, on every call | the schema export and the generated client's types |
+| Operations | `[Operation]`, with `[HttpEndpoint]` for a route | clients, over the operation wire, REST or MCP | the module's schema and the client generated from it change with it | the operation's permission, or what it declares, whenever a caller reaches it | the schema export and the generated client's types |
 | Module contract | `[ModuleContract]`, or the module's contract assembly | other modules, in process | its callers change with it, in the application's build | none of its own: the calling handler's | the compiler; reaching past it is `ELMOD002` |
 | Integration events | event types of the contract | consumers, after the commit, through the outbox | its consumers change with it; a message still in the outbox was written by the release before | none: a consumer is no caller | the compiler |
 | Extension points and required ports | `[ExtensionPoint]`, `[RequiredPort]` | implementations and contributions of other modules or the host | its implementations change with it, in the application's build | none of its own | the compiler; a missing required port refuses the host |
-| Read surface | `[ReadSurface]` | other modules' SQL, in the same database | no version: the owner's migration changes it and its readers change in the same change | none of its own: the reading handler's permission | `ELMOD020`–`ELMOD027`, the schema snapshot's drift check, and on PostgreSQL a [role per module](/docs/capabilities/migrations#module-roles) |
+| Read surface | `[ReadSurface]` | other modules' SQL, in the same database | no version: the owner's migration changes it and its readers change in the same change | none of its own: the reading operation's permission | `ELMOD020`–`ELMOD027`, the schema snapshot's drift check, and on PostgreSQL a [role per module](/docs/capabilities/migrations#module-roles) |
 
 Inside one application every caller, consumer, implementation and reader is known to the build, so none of the five
 carries a version: a change and the code it breaks land together, and the build says where.
@@ -513,8 +515,8 @@ its columns. The surface is held like the rest of the public API:
 - **No version suffix.** `time_tracking.booked_hours`, never `booked_hours_v1`. The owner changes the view in a
   migration, writes `db snapshot`, and the application's build fails at every reader the change breaks, which are
   fixed in the same change.
-- **No authorization of its own.** The view exposes data to modules, never to callers: the handler that reads it is
-  guarded by its own permission, and a row-level rule stays in that handler.
+- **No authorization of its own.** The view exposes data to modules, never to callers: the operation that reads it is
+  guarded by its permission, and a row-level rule stays in its handler.
 
 ### Reading it
 
@@ -524,7 +526,7 @@ A reader writes SQL that names the surface, with a schema, here as a [declared q
 [AppModule("Statistics", Schema = "statistics")]
 public static partial class StatisticsModule;
 
-[Handler("statistics.hoursByProject")]
+[Operation("statistics.hoursByProject")]
 public sealed partial class HoursByProject(ISqlSession db)
     : IHandler<HoursByProject.Query, Result<HoursByProject.Response>> {
     public sealed record Query : IQuery;
@@ -553,7 +555,9 @@ record, so a change of the view breaks the reader's build.
 Nothing declares that `Statistics` reads `TimeTracking`. The build finds the relations named after `FROM`, `JOIN`,
 `USING`, `REFERENCES` and in `COPY … TO` (reads) and after `INSERT INTO`, `UPDATE`, `DELETE FROM`, `MERGE INTO`,
 `TRUNCATE`, in `COPY … FROM` and a trigger's `ON` (writes) in the module's string literals, its `[SqlRecord]` tables and
-its `.sql` migration scripts, function bodies included, and derives a **read dependency**: `Statistics` and its migration stream come after `TimeTracking`, the
+its `.sql` migration scripts, function bodies included; the `Table` of a `[SqlRecord]` in the module's text
+(`$"SELECT … FROM {BookedHours.Table}"`) counts as the table the record names, written out there, whichever module
+declares the record. It derives a **read dependency**: `Statistics` and its migration stream come after `TimeTracking`, the
 composition document lists `"reads": ["TimeTracking"]`, and a host that composes `Statistics` without `TimeTracking`
 does not build (`ELMOD024`). A read of a relation `TimeTracking` keeps private is `ELMOD020` in the reader's build, or
 `ELMOD025` in the host's when the reader saw only the contract.
@@ -588,10 +592,12 @@ whatever the path.
 The scan reads text, so **a name the code builds at run time** is not read: a table name interpolated or concatenated
 (`$"SELECT * FROM billing.{table}"`, `"… FROM " + table`), a format placeholder (`{0}`, `%I`), PL/pgSQL's `EXECUTE`. A
 name the text holds only part of, next to a computed value or before a dot that leads nowhere, is never reported as
-that part. Nor does the scan see DDL on another module's relation other than a trigger (`ALTER TABLE`, `CREATE INDEX
-… ON`), or a `.sql` file embedded under a custom `LogicalName`. On PostgreSQL, [module roles](#enforced-by-the-database)
-are the guard for those: a host that calls `EnforceModuleBoundaries()` makes the database refuse such a read of a
-private table with SQLSTATE `42501`. A C# string
+that part; the build warns `ELMOD035` at the text instead, once per text, so that such a name is a decision. Where the
+name is the module's own (a partition, a table per period), suppress it there:
+`#pragma warning disable ELMOD035` with the reason. Nor does the scan see DDL on another module's relation other than a
+trigger (`ALTER TABLE`, `CREATE INDEX … ON`), or a `.sql` file embedded under a custom `LogicalName`. On PostgreSQL,
+[module roles](#enforced-by-the-database) refuse those in a migration script, and a host that runs as the module
+refuses them while it serves, with SQLSTATE `42501`. A C# string
 counts as SQL only when it starts like SQL (`SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE`, `FROM`, `JOIN`, `CREATE`
 and the like, after whitespace, comments, parentheses and interpolated values), so prose such as
 `"Loaded from settings.json"` is no read, and neither is a fragment that starts with a column list; a `FROM` inside a
@@ -611,7 +617,7 @@ GROUP BY person;
 ```
 
 For a report too slow to compute on every call, make it a materialized view and refresh it from a
-[scheduled job](/docs/capabilities/scheduling) of the module. That is a recipe, not framework machinery:
+[job with a schedule](/docs/capabilities/schedules-and-timers) of the module. That is a recipe, not framework machinery:
 
 ```sql title="Statistics/Migrations/V2__monthly_hours.sql"
 CREATE MATERIALIZED VIEW statistics.monthly_hours AS
@@ -619,10 +625,15 @@ SELECT person, project, sum(hours) AS hours FROM time_tracking.booked_hours GROU
 ```
 
 ```csharp
-public sealed class MonthlyHoursRefresh(ISqlSession db) {
-    [ScheduledJob("statistics.refreshMonthlyHours", Cron = "0 3 * * *")]
-    public async ValueTask RunAsync(CancellationToken ct) =>
+[Job("statistics.refreshMonthlyHours")]
+[Schedule(Cron = "0 3 * * *")]
+public sealed class RefreshMonthlyHours(ISqlSession db) : IHandler<RefreshMonthlyHours.Command> {
+    public sealed record Command : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
         await db.ExecuteAsync($"REFRESH MATERIALIZED VIEW statistics.monthly_hours", ct);
+        return Result.Success();
+    }
 }
 ```
 
@@ -632,7 +643,7 @@ A composing module that should also work in applications without some module rea
 marked `[OptionalSource]`:
 
 ```csharp
-[Handler("statistics.earnings")]
+[Operation("statistics.earnings")]
 [OptionalSource("Payroll")]
 public sealed class Earnings(ISqlSession db) : IHandler<Earnings.Query, Result<Earnings.Response>> {
     // SELECT … FROM time_tracking.booked_hours b JOIN payroll.hourly_rates r ON r.person = b.person …
@@ -662,25 +673,33 @@ data when a module is removed and composed again is in
 
 ### Enforced by the database
 
-The build sees only the SQL text it can read. On PostgreSQL a host can make the database refuse the rest:
+The build sees only the SQL text it can read. On PostgreSQL the database holds a module to its schema where a role
+stands behind the connection:
 
 ```csharp
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(connectionString)
-    .EnforceModuleBoundaries());
+    .UseModuleRoles());                                   // a host of several modules
+//  .UseModuleRoles(roles => roles.RunAs = "Statistics")  // a host that runs as one module
 ```
 
 Every module with a schema then gets a database role that owns its objects and may read only the other modules' read
-surfaces. Every path on which the framework runs a module's code (a handler, stream handler, event consumer, scheduled
-job, actor, connection, code migration step, seed, hosted service, a route the module maps in its `MapEndpoints` hook,
-and a call through another module's contract) runs its statements
-under its module's role, and code in no module runs under the application's role, never as the login: it reads the read
-surfaces and the application's schema. A read of a private table fails with SQLSTATE `42501`.
+surfaces, and `db migrate` runs each module's migrations under it: a migration script that reads another module's
+private table fails with SQLSTATE `42501`.
+
+- **A host of several modules** serves as the login, which inherits every module's role, and sends no role statement.
+  The database refuses nothing between its modules: there the build is the boundary (`ELMOD020`, `ELMOD021`,
+  `ELMOD025` on the names it reads, `ELMOD035` where it cannot read one).
+- **A host that runs as one module** (`RunAs`) starts every connection with that module's role, so the database
+  refuses whatever lies outside the module, whatever built the statement's text and whatever the login may do. A
+  module's own tests run on such a host: the [module template](#a-packaged-module-from-the-template)'s reference host
+  runs as its module. It needs `db migrate` first, which connects as the login and creates the role. Every composed
+  module's code runs under that one role there, so the code of another module the host composes is refused that
+  module's own private tables: such a host is for one module, with the modules whose read surfaces it reads.
 
 The boundary is there to stop accidental coupling between modules, not to sandbox code that goes around the framework
-on purpose. What goes around it is reported rather than blocked: a connection a module opens past the SQL session
-(`ELMOD028`), a `SECURITY DEFINER` routine in a module's migration script (`ELMOD029`), and, at startup, a login that is
-a superuser or has `BYPASSRLS`. See [Migrations › Module roles](/docs/capabilities/migrations#module-roles).
+on purpose: a `SECURITY DEFINER` routine in a module's migration script is reported (`ELMOD029`), and code that sends a
+role statement of its own leaves its role. See [Migrations › Module roles](/docs/capabilities/migrations#module-roles).
 
 ### In data engineering terms
 
@@ -692,12 +711,12 @@ one connection pool.
 
 ## Endpoints in modules
 
-A module's handlers expose themselves over a transport with `[Handler]`
-([the operation wire](/docs/capabilities/transports/operations) and [MCP](/docs/capabilities/transports/mcp)) or
-`[HttpEndpoint]` ([HTTP](/docs/capabilities/transports/http-endpoints)). A single `[Handler]` covers
-every name-routed transport; choose which ones with `[Handler(Transports = ...)]` (default:
-`HandlerTransports.All` — the operation wire (`HandlerTransports.Rpc`), MCP, [bidirectional connections](/docs/capabilities/connections)
-and agents). For MCP and agents the flag says that an operation may be a tool; the host's
+A module's handler is reached by callers only as an operation: `[Operation]` puts it on the transports that route by
+name ([the operation wire](/docs/capabilities/transports/operations) and [MCP](/docs/capabilities/transports/mcp)), and
+`[HttpEndpoint]` beside it gives it a route ([HTTP](/docs/capabilities/transports/http-endpoints)). A single `[Operation]` covers
+every name-routed transport; choose which ones with `[Operation(Transports = ...)]` (default:
+`OperationTransports.All` — the operation wire (`OperationTransports.Rpc`), MCP, [bidirectional connections](/docs/capabilities/connections)
+and agents; `OperationTransports.None` for an operation reached only by its type or its route). For MCP and agents the flag says that an operation may be a tool; the host's
 [tool selection](/docs/capabilities/transports/mcp#choosing-the-tools) says which ones are. The generated bootstrapper associates each handler with the module it [belongs to](#which-module-a-type-belongs-to) and
 maps its operation/tool only when the module is enabled — the same switch that governs the
 module's services.
@@ -799,7 +818,7 @@ module assemblies that stay web-free.
 ## What stays in the host
 
 Concrete infrastructure is a **platform capability**, not a second module system. Module switches decide
-which module handlers, endpoints, JSON metadata, scheduled jobs, and event consumers are exposed; the
+which module handlers, endpoints, JSON metadata, jobs, node timers, and event consumers are exposed; the
 platform registers capability providers up front, and unused providers stay dormant until a feature
 resolves the corresponding application port.
 
@@ -821,7 +840,8 @@ The modules are not isolated from each other at run time: they share one process
 isolation to the build instead. A module reaches another only through its
 [contracts](/docs/concepts/cross-module-communication), the boundary analyzer reports any other reference (`ELMOD002`),
 the [start check](#the-start-check) refuses a composition whose dependencies are switched off, and on PostgreSQL the
-database can [refuse reads of another module's tables](#enforced-by-the-database).
+database [refuses another module's tables](#enforced-by-the-database) to a module's migrations and to a host that runs
+as one module.
 
 ### On the backend: OSGi, application servers and microservices
 

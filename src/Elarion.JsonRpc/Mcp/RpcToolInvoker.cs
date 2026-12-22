@@ -51,7 +51,7 @@ public sealed record RpcToolCallOptions {
 }
 
 /// <summary>
-/// Invokes a registered operation through the shared <see cref="HandlerDispatcher"/> as a tool call, owning the
+/// Invokes a registered operation through the shared <see cref="OperationDispatcher"/> as a tool call, owning the
 /// per-invocation service scope. Centralizing the scope here keeps the invariant out of protocol adapters.
 /// </summary>
 public static class RpcToolInvoker {
@@ -62,7 +62,7 @@ public static class RpcToolInvoker {
     /// <see cref="IDispatchScopeInitializer"/> seeds that scope from <paramref name="context"/>.
     /// </summary>
     /// <param name="dispatcher">The shared registry to route through.</param>
-    /// <param name="transport">The transport surface to restrict routing to (e.g. <see cref="HandlerTransports.Mcp"/>).</param>
+    /// <param name="transport">The transport surface to restrict routing to (e.g. <see cref="OperationTransports.Mcp"/>).</param>
     /// <param name="methodName">The operation name to invoke.</param>
     /// <param name="arguments">The operation arguments as a JSON object, or <see langword="null"/> for none.</param>
     /// <param name="rootServices">The application root service provider; a per-call scope is created from it.</param>
@@ -76,8 +76,8 @@ public static class RpcToolInvoker {
     /// propagated raw to the transport SDK.
     /// </remarks>
     public static Task<RpcToolResult> InvokeAsync(
-        HandlerDispatcher dispatcher,
-        HandlerTransports transport,
+        OperationDispatcher dispatcher,
+        OperationTransports transport,
         string methodName,
         JsonElement? arguments,
         IServiceProvider rootServices,
@@ -91,11 +91,11 @@ public static class RpcToolInvoker {
     private static readonly RpcToolCallOptions DefaultOptions = new();
 
     /// <summary>
-    /// Dispatches <paramref name="methodName"/> as <see cref="InvokeAsync(HandlerDispatcher, HandlerTransports, string, JsonElement?, IServiceProvider, JsonSerializerOptions, DispatchScopeContext?, CancellationToken)"/>
+    /// Dispatches <paramref name="methodName"/> as <see cref="InvokeAsync(OperationDispatcher, OperationTransports, string, JsonElement?, IServiceProvider, JsonSerializerOptions, DispatchScopeContext?, CancellationToken)"/>
     /// does, with what <paramref name="options"/> adds: an explicit idempotency key and the telemetry system name.
     /// </summary>
     /// <param name="dispatcher">The shared registry to route through.</param>
-    /// <param name="transport">The transport surface to restrict routing to (e.g. <see cref="HandlerTransports.Agent"/>).</param>
+    /// <param name="transport">The transport surface to restrict routing to (e.g. <see cref="OperationTransports.Agent"/>).</param>
     /// <param name="methodName">The operation name to invoke.</param>
     /// <param name="arguments">The operation arguments as a JSON object, or <see langword="null"/> for none.</param>
     /// <param name="rootServices">The application root service provider; a per-call scope is created from it.</param>
@@ -103,8 +103,8 @@ public static class RpcToolInvoker {
     /// <param name="options">The call's context, idempotency key and telemetry system.</param>
     /// <param name="ct">A cancellation token flowed into the handler.</param>
     public static async Task<RpcToolResult> InvokeAsync(
-        HandlerDispatcher dispatcher,
-        HandlerTransports transport,
+        OperationDispatcher dispatcher,
+        OperationTransports transport,
         string methodName,
         JsonElement? arguments,
         IServiceProvider rootServices,

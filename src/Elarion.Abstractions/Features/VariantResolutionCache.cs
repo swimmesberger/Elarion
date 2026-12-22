@@ -17,8 +17,9 @@ namespace Elarion.Abstractions.Features;
 /// <see cref="IVariantServiceProvider{TService}"/> and resolve explicitly.
 /// </remarks>
 public sealed class VariantResolutionCache {
-    // A scope can be used concurrently: two first invocations of the same command type in one scope (the
-    // IHandlerSender fan-out via Task.WhenAll) both warm/read this cache, so a plain Dictionary would tear.
+    // A scope serves one flow at a time, and code that sends two handlers at once gives each its own scope
+    // (ADR-0247). The gate stays as a defence: should two first invocations in one scope run at once anyway, both
+    // warm and read this cache, and a plain Dictionary would tear.
     private readonly Dictionary<Type, object> _resolved = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
 

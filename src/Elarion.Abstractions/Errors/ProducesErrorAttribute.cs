@@ -34,7 +34,7 @@ namespace Elarion.Abstractions;
 /// </remarks>
 /// <example>
 /// <code>
-/// [Handler]
+/// [Operation]
 /// [ProducesError(PagingErrorCodes.SortKeyUnknown, ErrorKind.Validation)]   // forwarded from SortKeySet.Validate
 /// public sealed class ListClients(...) : IHandler&lt;ListClients.Query, Result&lt;Page&lt;ClientRow&gt;&gt;&gt; { ... }
 ///

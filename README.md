@@ -6,12 +6,12 @@
   <img src="https://raw.githubusercontent.com/swimmesberger/Elarion/main/docs/public/brand/elarion-banner-transparent-light.svg" width="640" alt="Elarion — Application framework for .NET">
 </picture>
 
-**Module-based handler pipelines, compile-time registration, one URL per operation, MCP tools for AI agents, and scheduled
+**Module-based handler pipelines, compile-time registration, one URL per operation, MCP tools for AI agents, and durable
 jobs.**
 
 Declare intent next to your code; let source generators do the wiring. No runtime reflection scanning.
 
-**AI-native by design:** the same handlers that power your API are exposed to AI agents
+**AI-native by design:** the same operations that power your API are exposed to AI agents
 as [MCP](https://modelcontextprotocol.io) tools — generated from your code at compile time, with no separate tool
 definitions or duplicated schemas.
 
@@ -27,12 +27,12 @@ definitions or duplicated schemas.
 
 Elarion's central idea is simple: **your application assemblies define modules and handlers; your
 host assembly only wires infrastructure, transport, and deployment.** Everything that can be
-discovered from your code — handlers, services, scheduled jobs, RPC methods, validation metadata, EF Core
+discovered from your code — handlers, services, jobs and schedules, RPC methods, validation metadata, EF Core
 `DbSet`s — is emitted by source generators at compile time instead of scanned by reflection at
 startup.
 
 ```csharp
-[Handler("clients.get")]
+[Operation("clients.get")]
 public sealed class GetClient(AppDbContext db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
     public sealed record Query(Guid Id);
@@ -53,36 +53,37 @@ public sealed class GetClient(AppDbContext db)
 
 That one class is a use case, a registered service, an operation at its own URL (`POST /rpc/clients.get`), an **MCP tool for AI agents**,
 and (optionally) a schema-exported TypeScript contract — with **no entry added to any `Program.cs`
-registration list.** The operation name is optional: `[Handler]` alone infers `{module}.{operation}` by
-convention (here `clients.get`), while an explicit name is recommended for stable public/wire contracts.
+registration list.** The operation name is optional: `[Operation]` alone infers `{module}.{operation}` by
+convention (here `clients.getClient`), while an explicit name is recommended for stable public/wire contracts.
 
 ## Why Elarion
 
-- **Compile-time, not reflection** — handlers, services, modules, RPC maps, validation metadata, and
-  scheduled jobs become ordinary DI code. Startup is deterministic and AOT-friendly; missing wiring
+- **Compile-time, not reflection** — handlers, services, modules, RPC maps, validation metadata, jobs and
+  schedules become ordinary DI code. Startup is deterministic and AOT-friendly; missing wiring
   is a build error, not a runtime surprise.
 - **Modules own their surface** — a module is a namespace plus an `[AppModule]` marker. Add a handler
   under it and the module publishes it automatically.
 - **Transport-neutral results** — handlers return `Result<T>` with a transport-agnostic `AppError`;
   the host maps failures to HTTP problem details, MCP, or anything else. An unexpected exception gets one configurable answer
   on every transport, with a support reference in its own field.
-- **One bus, many surfaces** — every handler maps onto a single transport-neutral `HandlerDispatcher`
+- **One bus, many surfaces** — every operation maps onto a single transport-neutral `OperationDispatcher`
   (`Elarion.Abstractions.Dispatch`); the operation wire and MCP are thin **adapters** over that one bus, each serving
-  only the operations flagged for it. Define a handler once and choose its surfaces with the `Transports`
-  flag.
-- **End-to-end operations** — mark a handler with `[Handler]`, serve it at its own URL, export a schema at build
+  only the operations flagged for it. Define an operation once and choose its surfaces with the `Transports`
+  flag. A handler without `[Operation]` is no way in: only the application sends it, from a job, an event delivery
+  or another handler.
+- **End-to-end operations** — mark a handler with `[Operation]`, serve it at its own URL, export a schema at build
   time, and generate a typed TypeScript + Zod client. The schema carries each method's requirements, so the UI gates an
   action with `canCall(rpcMethodInfo[method], capabilities)` instead of repeating its permissions.
 - **Validation that reaches the contract** — DataAnnotations on the request DTO are enforced by a
   generated pipeline decorator under every transport **and** exported to the operation schema, OpenAPI,
   MCP tool schemas, and the Zod client (which pre-validates requests). One declaration, four surfaces;
   business rules stay in the handler, inside the transaction (ADR-0027).
-- **AI-native, no extra code** — expose the same `[Handler]` handlers to AI agents as an
-  [MCP](https://modelcontextprotocol.io) server. MCP is an adapter over the shared `HandlerDispatcher`, so a
-  tool is just a handler flagged `HandlerTransports.Mcp`. Tool names, descriptions, and input schemas are
-  generated from your handlers and `[Description]` attributes at compile time — no separate tool layer, no
-  duplicated schemas, no runtime reflection. Choose a handler's transports with
-  `[Handler(Transports = …)]` (the operation wire, MCP, or both) and rename a tool with `[McpHandler]`.
+- **AI-native, no extra code** — expose the same `[Operation]` handlers to AI agents as an
+  [MCP](https://modelcontextprotocol.io) server. MCP is an adapter over the shared `OperationDispatcher`, so a
+  tool is just an operation whose transports include `OperationTransports.Mcp`. Tool names, descriptions, and input
+  schemas are generated from your handlers and `[Description]` attributes at compile time — no separate tool layer,
+  no duplicated schemas, no runtime reflection. Choose an operation's transports with
+  `[Operation(Transports = …)]` (the operation wire, MCP, or both) and rename a tool with `[McpTool]`.
 - **Feature flags & variants** — every flag is declared once with exactly one owner (a resolver class or
   the host's backend) and checked at compile time; gate any handler with `[FeatureGate]`; a generated decorator
   evaluates the flag before the handler runs and a closed gate returns **404 Not Found**, so a
@@ -92,8 +93,9 @@ convention (here `clients.get`), while an explicit name is recommended for stabl
 - **Exactly-once command handlers** — mark a handler `[Idempotent]` and the idempotency key commits
   atomically with the business writes, a retried request replays the stored result, a concurrent
   duplicate returns **409**, and there is no distributed lock.
-- **In-process scheduling** — source-generated scheduled jobs with explicit overlap, misfire, and
-  resilience policies.
+- **Durable jobs and schedules** — a command handler that runs later, stored in the application's own database,
+  retried and taken over after a crash; a schedule starts it by the clock once across all nodes, and a node timer
+  repeats a method in every process.
 - **Observable by default** — handlers, scheduling, caching, and resilience emit
   OpenTelemetry-compatible traces and metrics through `System.Diagnostics`, with no SDK dependency
   forced on you, and every handler span and log scope is enriched with the calling user across all
@@ -171,7 +173,7 @@ Full guides live at [elarion.wimmesberger.dev](https://elarion.wimmesberger.dev/
   **[Installation](https://elarion.wimmesberger.dev/docs/getting-started/installation/)** ·
   **[Quickstart](https://elarion.wimmesberger.dev/docs/getting-started/quickstart/)**
 - **Concepts** — [source generation](https://elarion.wimmesberger.dev/docs/concepts/source-generation/), [handlers](https://elarion.wimmesberger.dev/docs/concepts/handlers/), [results & errors](https://elarion.wimmesberger.dev/docs/concepts/results-and-errors/), [modules](https://elarion.wimmesberger.dev/docs/concepts/modules/), [services](https://elarion.wimmesberger.dev/docs/concepts/services/), [validation](https://elarion.wimmesberger.dev/docs/concepts/validation/), [pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines/), [cross-module communication](https://elarion.wimmesberger.dev/docs/concepts/cross-module-communication/)
-- **Capabilities** — [hosting](https://elarion.wimmesberger.dev/docs/capabilities/hosting/), [HTTP endpoints](https://elarion.wimmesberger.dev/docs/capabilities/transports/http-endpoints/), [operation wire](https://elarion.wimmesberger.dev/docs/capabilities/transports/operations/), [gRPC](https://elarion.wimmesberger.dev/docs/capabilities/transports/grpc/), [MCP server](https://elarion.wimmesberger.dev/docs/capabilities/transports/mcp/), [authorization](https://elarion.wimmesberger.dev/docs/concepts/authorization/), [feature flags](https://elarion.wimmesberger.dev/docs/capabilities/feature-flags/), [identity](https://elarion.wimmesberger.dev/docs/capabilities/identity/), [scheduling](https://elarion.wimmesberger.dev/docs/capabilities/scheduling/), [resilience](https://elarion.wimmesberger.dev/docs/capabilities/resilience/), [events & messaging](https://elarion.wimmesberger.dev/docs/capabilities/events/), [EF Core](https://elarion.wimmesberger.dev/docs/capabilities/entity-framework/), [bulk operations](https://elarion.wimmesberger.dev/docs/capabilities/bulk-operations/), [caching](https://elarion.wimmesberger.dev/docs/capabilities/caching/), [current user](https://elarion.wimmesberger.dev/docs/capabilities/current-user/), [blob storage](https://elarion.wimmesberger.dev/docs/capabilities/blob-storage/), [telemetry](https://elarion.wimmesberger.dev/docs/capabilities/telemetry/)
+- **Capabilities** — [hosting](https://elarion.wimmesberger.dev/docs/capabilities/hosting/), [HTTP endpoints](https://elarion.wimmesberger.dev/docs/capabilities/transports/http-endpoints/), [operation wire](https://elarion.wimmesberger.dev/docs/capabilities/transports/operations/), [gRPC](https://elarion.wimmesberger.dev/docs/capabilities/transports/grpc/), [MCP server](https://elarion.wimmesberger.dev/docs/capabilities/transports/mcp/), [authorization](https://elarion.wimmesberger.dev/docs/concepts/authorization/), [feature flags](https://elarion.wimmesberger.dev/docs/capabilities/feature-flags/), [identity](https://elarion.wimmesberger.dev/docs/capabilities/identity/), [schedules and node timers](https://elarion.wimmesberger.dev/docs/capabilities/schedules-and-timers/), [resilience](https://elarion.wimmesberger.dev/docs/capabilities/resilience/), [events & messaging](https://elarion.wimmesberger.dev/docs/capabilities/events/), [EF Core](https://elarion.wimmesberger.dev/docs/capabilities/entity-framework/), [bulk operations](https://elarion.wimmesberger.dev/docs/capabilities/bulk-operations/), [caching](https://elarion.wimmesberger.dev/docs/capabilities/caching/), [current user](https://elarion.wimmesberger.dev/docs/capabilities/current-user/), [blob storage](https://elarion.wimmesberger.dev/docs/capabilities/blob-storage/), [telemetry](https://elarion.wimmesberger.dev/docs/capabilities/telemetry/)
 - **Reference** — [packages](https://elarion.wimmesberger.dev/docs/reference/packages/), [configuration](https://elarion.wimmesberger.dev/docs/reference/configuration/), [troubleshooting](https://elarion.wimmesberger.dev/docs/reference/troubleshooting/)
 
 ## Requirements

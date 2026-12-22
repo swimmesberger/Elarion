@@ -20,7 +20,7 @@ namespace Elarion.Abstractions.Modules;
 /// </remarks>
 /// <example>
 /// <code>
-/// [Handler("statistics.earnings")]
+/// [Operation("statistics.earnings")]
 /// [OptionalSource("Payroll")]
 /// internal sealed class Earnings(ISqlSession db) : IHandler&lt;Earnings.Query, Result&lt;IReadOnlyList&lt;EarningsRow&gt;&gt;&gt; { … }
 /// </code>

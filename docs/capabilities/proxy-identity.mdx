@@ -200,9 +200,9 @@ little else:
 | Google Cloud IAP | `401`; send `X-Requested-With: XMLHttpRequest` where it redirects instead | Redirect: a CORS failure |
 | oauth2-proxy | `401` with `Accept: application/json` | Redirect to the provider: a CORS failure |
 
-A browser's `EventSource` sends neither header, so a live-update stream fails without a reason. Elarion's browser
-side handles both: `createSessionRenewal()` from `@swimmesberger/elarion-pwa` marks the operation calls, probes a
-failing event stream, and answers an expired session with one reload that lets the proxy renew it — see
+Elarion's browser side handles both: `createSessionRenewal()` from `@swimmesberger/elarion-pwa` marks the operation
+calls and the live-update stream, which the generated events client reads with `fetch`, and answers an expired session
+with one reload that lets the proxy renew it — see
 [Renewing an expired proxy session](/docs/capabilities/pwa#renewing-an-expired-proxy-session).
 
 How often that reload ends at a sign-in page is the proxy's and the identity provider's configuration, not the app's.

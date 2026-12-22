@@ -289,7 +289,7 @@ public sealed class ErrorContractSchemaTests {
 
     private static async Task<RecordingMonitor> Invoke(
         IReadOnlyList<ErrorContract>? errors, AppError failure) {
-        var dispatcher = new HandlerDispatcher().MapDelegate<Ping, Pong>(
+        var dispatcher = new OperationDispatcher().MapDelegate<Ping, Pong>(
             "t.ping", (_, _, _) => ValueTask.FromResult<Result<Pong>>(failure), errors: errors).Freeze();
         var monitor = new RecordingMonitor();
         var services = new ServiceCollection().AddSingleton<IErrorContractMonitor>(monitor).BuildServiceProvider();

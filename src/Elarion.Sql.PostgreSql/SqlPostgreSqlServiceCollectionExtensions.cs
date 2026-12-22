@@ -74,6 +74,8 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
 
         var resolvedConnectionString = ApplySearchPath(connectionString, schema);
         services.TryAddSingleton<NpgsqlDataSource>(sp => BuildDataSource(sp, resolvedConnectionString, configure));
+        // What db migrate connects with on a host that runs as a module: the login, without the start-up role.
+        services.TryAddSingleton(new PostgreSqlLoginConnection(resolvedConnectionString));
         // The data source logs through the application's logger factory: a line per statement in Development, Npgsql's
         // warnings elsewhere, unless the application names a level for "Npgsql" (NpgsqlLogLevelDefault).
         services.TryAddEnumerable(
@@ -97,6 +99,9 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         builder.EnableRanges();
         builder.EnableNetworkTypes();
         configure?.Invoke(builder);
+        // A host that runs as a module (spec 0089, FR-011): after the application's own configuration, so the options it
+        // set stay and the role is the last word.
+        RunAsModuleRole.Apply(services, builder.ConnectionStringBuilder);
         return builder.Build();
     }
 
@@ -157,6 +162,8 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         // hands out an instance it was given, and this one belongs to the caller.
         services.TryAddSingleton(dataSource);
         services.TryAddSingleton<System.Data.Common.DbDataSource>(dataSource);
+        // A host that runs as a module refuses it: the role is set on a data source the framework builds (spec 0089).
+        services.TryAddSingleton(new PostgreSqlHandedDataSource(dataSource));
         // The data source's connection string carries no password unless it persists it: a throwaway database
         // for db snapshot and db dump then needs the server to accept the connection without one.
         services.TryAddSingleton<IMigrationDatabaseTools>(sp => new PostgreSqlMigrationDatabaseTools(
@@ -165,25 +172,12 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
     }
 
     /// <summary>
-    /// The registrations behind <c>EnforceModuleBoundaries</c> (ADR-0172): the options the migration databases read, the
-    /// marker that makes the handler pipeline, the scheduler and the event buses track module code, the roles the SQL
-    /// session takes on for it, and the startup check of the login (ADR-0181).
+    /// The registrations behind <c>UseModuleRoles</c> (ADR-0172, ADR-0248): the options the migration databases read when
+    /// <c>db migrate</c> creates the roles and runs each stream under its role.
     /// </summary>
-    internal static IServiceCollection AddPostgreSqlModuleBoundaries(this IServiceCollection services,
-        PostgreSqlModuleBoundaryOptions options) {
+    internal static IServiceCollection AddPostgreSqlModuleRoles(this IServiceCollection services,
+        PostgreSqlModuleRoleOptions options) {
         services.TryAddSingleton(options);
-        services.TryAddSingleton(ModuleCodeTracking.Instance);
-        // The streams of the plan: those the modules' registrations add to the container, and those the host adds to the
-        // migration options.
-        services.TryAddSingleton<ISqlSessionRoles>(sp => new PostgreSqlModuleRoles(
-            options.ResolvePrefix(sp.GetRequiredService<NpgsqlDataSource>().ConnectionString),
-            sp.GetServices<MigrationStream>()
-                .Concat(sp.GetService<MigrationRunnerFactory>()?.Options.Streams ?? [])));
-        // A login that skips the roles (a superuser, BYPASSRLS) is said at startup (ADR-0181).
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, ModuleBoundaryLoginCheck>(sp =>
-            new ModuleBoundaryLoginCheck(
-                sp.GetRequiredService<NpgsqlDataSource>(),
-                sp.GetService<ILogger<ModuleBoundaryLoginCheck>>() ?? NullLogger<ModuleBoundaryLoginCheck>.Instance)));
         return services;
     }
 
@@ -201,13 +195,26 @@ public static class SqlPostgreSqlServiceCollectionExtensions {
         // The access tier's provider wraps the same NpgsqlDataSource (an upcast to DbDataSource); the migration
         // factory captures it and the advisory-lock key. Both draw from the one core source.
         services.AddElarionSqlDatabase(sp => sp.GetRequiredService<NpgsqlDataSource>());
-        services.TryAddSingleton<IMigrationDatabaseFactory>(
-            sp => new PostgreSqlMigrationDatabaseFactory(sp.GetRequiredService<NpgsqlDataSource>(), advisoryLockKey,
-                sp.GetService<PostgreSqlModuleBoundaryOptions>(), ModuleRolePlan.ModulesWithoutSchema(sp),
-                sp.GetService<SqlTenantRowsSetting>()));
+        services.TryAddSingleton<IMigrationDatabaseFactory>(sp => {
+            var dataSource = sp.GetRequiredService<NpgsqlDataSource>();
+            // A data source the application handed over has no connection string of the framework's to connect as the
+            // login by, whatever else was registered beside it.
+            var login = PostgreSqlHandedDataSource.IsUsed(sp, dataSource)
+                ? null
+                : sp.GetService<PostgreSqlLoginConnection>();
+            return new PostgreSqlMigrationDatabaseFactory(dataSource, advisoryLockKey,
+                sp.GetService<PostgreSqlModuleRoleOptions>(), ModuleRolePlan.ModulesWithoutSchema(sp),
+                sp.GetService<SqlTenantRowsSetting>(), RunAsModuleRole.Module(sp), login);
+        });
         // The fixed-text statements db snapshot describes (ADR-0159): the ones the generator registered for the loaded
         // assemblies.
         services.TryAddSingleton<ISchemaStatementSource>(GeneratedStatementSource.Instance);
+        // The hints between the nodes of the database (spec 0073, FR-012): LISTEN and pg_notify on the same data source,
+        // under a store per tenant the catalog's. Nothing connects before the first hint or the first listener.
+        services.TryAddSingleton<ISqlHints>(sp => new PostgreSqlHints(
+            () => sp.GetRequiredService<NpgsqlDataSource>(),
+            sp.GetService<PostgreSqlHintTimings>() ?? PostgreSqlHintTimings.Default,
+            sp.GetService<ILogger<PostgreSqlHints>>() ?? NullLogger<PostgreSqlHints>.Instance));
         return services;
     }
 }

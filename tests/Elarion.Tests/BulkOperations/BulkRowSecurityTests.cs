@@ -113,9 +113,9 @@ public sealed class BulkRowSecurityTests(BulkRowSecurityFixture fixture) : IClas
     public async Task Spec0090_FR011_RowsThePolicyAllows_AreInserted(string? mechanism) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        using var forced = BulkMechanisms.Force(mechanism);
         var rows = NewRows(20);
         await using var context = fixture.CreateTenantContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var written = await context.TenantRows.ExecuteInsertAsync(rows, Ct);
         var more = NewRows(5);
         written += await context.TenantRows.ExecuteInsertAsync(more, Ct);
@@ -155,9 +155,9 @@ public sealed class BulkRowSecurityTests(BulkRowSecurityFixture fixture) : IClas
     public async Task Spec0090_FR011_OneRowThePolicyRefuses_FailsTheInsertAndStoresNone(string? mechanism) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        using var forced = BulkMechanisms.Force(mechanism);
         List<BulkTenantRow> rows = [.. NewRows(10), .. NewRows(1, "another_tenant"), .. NewRows(5)];
         await using var context = fixture.CreateTenantContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var act = async () => await context.TenantRows.ExecuteInsertAsync(rows, Ct);
 
         (await act.Should().ThrowAsync<PostgresException>()).Which.SqlState
@@ -178,8 +178,8 @@ public sealed class BulkRowSecurityTests(BulkRowSecurityFixture fixture) : IClas
             .. stored.Select(r => new BulkTenantRow { Id = r.Id, Tenant = r.Tenant, Value = r.Value + 100 }),
             .. NewRows(3)
         ];
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateTenantContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var written = await context.TenantRows.ExecuteUpsertAsync(incoming, Ct);
 
         written.Should().Be(8);
@@ -201,8 +201,8 @@ public sealed class BulkRowSecurityTests(BulkRowSecurityFixture fixture) : IClas
             .. fresh,
             .. NewRows(1, "another_tenant")
         ];
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateTenantContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var act = async () => await context.TenantRows.ExecuteUpsertAsync(incoming, Ct);
 
         (await act.Should().ThrowAsync<PostgresException>()).Which.SqlState
@@ -230,9 +230,9 @@ public sealed class BulkRowSecurityTests(BulkRowSecurityFixture fixture) : IClas
     public async Task Spec0090_FR011_FR024_UnderTheForcedPolicy_AReadBackInsertAssignsTheGeneratedKeys(string? mechanism) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        using var forced = BulkMechanisms.Force(mechanism);
         var events = NewEvents(15);
         await using var context = fixture.CreateTenantContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         (await context.TenantEvents.ExecuteInsertReadBackAsync(events, Ct)).Should().Be(15);
 
         events.Select(e => e.Id).Should().OnlyHaveUniqueItems().And.AllSatisfy(id => id.Should().BePositive());
@@ -246,9 +246,9 @@ public sealed class BulkRowSecurityTests(BulkRowSecurityFixture fixture) : IClas
         string? mechanism) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        using var forced = BulkMechanisms.Force(mechanism);
         List<BulkTenantEvent> events = [.. NewEvents(5), .. NewEvents(1, "another_tenant"), .. NewEvents(5)];
         await using var context = fixture.CreateTenantContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var act = async () => await context.TenantEvents.ExecuteInsertReadBackAsync(events, Ct);
 
         (await act.Should().ThrowAsync<PostgresException>()).Which.SqlState
@@ -270,8 +270,8 @@ public sealed class BulkRowSecurityTests(BulkRowSecurityFixture fixture) : IClas
             .. NewRows(3)
         ];
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateTenantContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         (await context.TenantRows.ExecuteUpsertReadBackAsync(incoming, Ct)).Should().Be(7);
 
         (await ReadAsync(incoming)).Should().BeEquivalentTo(incoming);

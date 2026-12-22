@@ -350,7 +350,7 @@ public sealed partial class SqlRecordMapperGenerator {
 
                                      /// <summary>
                                      /// Deletes the archived rows whose retention ended before <paramref name="now"/> and answers how many; run it from
-                                     /// a scheduled job with the time of <c>TimeProvider</c>.
+                                     /// a job on a schedule with the time of <c>TimeProvider</c>.
                                      /// </summary>
                                      public static {{ValueTask("int")}} PurgeExpiredAsync({{Session}} session, global::System.DateTimeOffset now, {{Ct}} cancellationToken = default) =>
                                          {{helper}}.PurgeAsync<{{type}}>(session, now - Retention, cancellationToken);

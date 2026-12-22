@@ -78,7 +78,7 @@ public sealed record AgentToolReply {
 /// turn's user, with the tool-call id as idempotency key and the session and tool-call ids on the audit record.
 /// </summary>
 public sealed class AgentToolInvoker(
-    HandlerDispatcher dispatcher,
+    OperationDispatcher dispatcher,
     IServiceProvider services,
     IElarionJsonSerialization json) {
     /// <summary>The audit detail that names the agent session of a call.</summary>
@@ -102,7 +102,7 @@ public sealed class AgentToolInvoker(
         var context = new DispatchScopeContext();
         context.Set(user);
         context.Set(call);
-        var result = await RpcToolInvoker.InvokeAsync(dispatcher, HandlerTransports.Agent, tool.Operation, arguments,
+        var result = await RpcToolInvoker.InvokeAsync(dispatcher, OperationTransports.Agent, tool.Operation, arguments,
             services, json.Options,
             new RpcToolCallOptions { Context = context, IdempotencyKey = call.Key, TelemetrySystem = "agent" },
             ct).ConfigureAwait(false);

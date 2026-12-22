@@ -1,5 +1,5 @@
 // The module's route factory (ADR-0165, ADR-0214). The route-level mirror of the navigation item's `when`: a deep
-// link into a hidden module bounces home. UX only: the handlers still enforce their permission.
+// link into a hidden module bounces home. UX only: the operations still enforce their permission.
 import {lazy} from "react"
 import {createRoute, type AnyRoute} from "@tanstack/react-router"
 import type {RouteFactory} from "@swimmesberger/elarion-contributions/tanstack-router"

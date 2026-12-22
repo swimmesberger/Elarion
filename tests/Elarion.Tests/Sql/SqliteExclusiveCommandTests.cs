@@ -1,7 +1,7 @@
 using AwesomeAssertions;
 using Elarion.Sql;
 using Elarion.Sql.Sqlite;
-using Elarion.Testing;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -41,8 +41,8 @@ public sealed class SqliteExclusiveCommandTests : ExclusiveCommandTests, IDispos
         var probe = new Probe();
         await using var host = BuildHost(probe);
 
-        var results = await ConcurrentCalls.SendAsync<Count.Command, int>(
-            host, caller => new Count.Command(names[caller]), Callers, cancellationToken: Ct);
+        var results = await ConcurrentSends.OfTheApplicationAsync<Count.Command, int>(
+            host, caller => new Count.Command(names[caller]), Callers, Ct);
 
         results.Should().AllSatisfy(result => result.Value.Should().Be(1));
         probe.MostInside.Should().Be(1, "SQLite has one writer, and each command's transaction is a write transaction");

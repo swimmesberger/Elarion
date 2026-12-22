@@ -7,7 +7,9 @@ status: stable
 ---
 # ADR-0181: The module boundary stops accidental coupling
 
-- Status: Accepted (implemented 2026-12-09)
+- Status: Accepted (implemented 2026-12-09; amended by
+  [ADR-0248](0248-a-module-role-belongs-to-a-connection-not-to-the-code-that-runs.md): measures 1 to 3 go with the
+  role switch, measure 4 stays)
 - Date: 2026-12-09
 - Amends: [ADR-0172](0172-module-boundaries-are-enforced-by-a-role-per-module.md) (what is not covered)
 - Related: [ADR-0171](0171-modules-read-each-other-through-read-surfaces.md) (read surfaces and the build-time checks),

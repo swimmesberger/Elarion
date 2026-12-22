@@ -89,6 +89,22 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
     }
 
     [Fact]
+    public void Spec0088_FR024_TheStagesThatOwnAUnitOfWork_AreGivenTheScopesAfterCommitQueue() {
+        // The queue is a field of the scoped AfterCommitWork (ADR-0247): resolved once per chain, before the stages,
+        // and handed to every stage that discards what a rolled-back run enqueued.
+        const string queue = "var __afterCommitWork = sp.GetService<global::Elarion.Pipeline.AfterCommitWork>();";
+        var result = Run(Preamble + "namespace Sample.App {\n" + Handlers + "\n}");
+
+        var place = Generated(result, "PlaceHandler");
+        place.Should().Contain(queue).And.Contain(
+            "sp.GetService<global::Elarion.Pipeline.TransactionOptions>(),\n                        __afterCommitWork);");
+        place.IndexOf(queue, StringComparison.Ordinal)
+            .Should().BeLessThan(place.IndexOf(TransactionStage, StringComparison.Ordinal));
+        Generated(result, "PayHandler").Should().Contain(queue).And.Contain(
+            "sp.GetService<global::Elarion.Pipeline.TransactionOptions>(),\n                    __afterCommitWork);");
+    }
+
+    [Fact]
     public void TheInnerSlot_IsInsideTheTransaction_AndTheAdmittedSlotOutsideIt() {
         var result = Run(Preamble + "namespace Sample.App {\n" + Handlers + """
 
@@ -222,7 +238,7 @@ public sealed class HandlerPipelineSlotsGeneratorTests {
                                         public static class AppModule { }
 
                                         public sealed record Place(int Id) : ICommand;
-                                        [Handler(Scope = ServiceScope.Singleton)]
+                                        [Operation, HandlerScope(ServiceScope.Singleton)]
                                         [Elarion.Abstractions.Authorization.AllowAnonymous]
                                         public sealed class PlaceHandler : IHandler<Place, Result<int>> {
                                             public ValueTask<Result<int>> HandleAsync(Place request, CancellationToken ct) => ValueTask.FromResult(Result<int>.Success(1));

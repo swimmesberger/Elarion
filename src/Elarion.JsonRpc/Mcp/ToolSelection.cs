@@ -54,10 +54,10 @@ public sealed record ToolSelection {
     /// transports exclude <paramref name="surface"/>, as a message that starts with <paramref name="owner"/>.
     /// </summary>
     /// <param name="declarations">What the composition declares, switched off by configuration or not.</param>
-    /// <param name="surface">The surface the selection serves: <see cref="HandlerTransports.Mcp"/> or <see cref="HandlerTransports.Agent"/>.</param>
+    /// <param name="surface">The surface the selection serves: <see cref="OperationTransports.Mcp"/> or <see cref="OperationTransports.Agent"/>.</param>
     /// <param name="owner">Who the selection belongs to, for example <c>The MCP tool selection</c>.</param>
     /// <returns>The first problem, or <see langword="null"/> when there is none.</returns>
-    public string? Check(ToolDeclarations declarations, HandlerTransports surface, string owner) {
+    public string? Check(ToolDeclarations declarations, OperationTransports surface, string owner) {
         ArgumentNullException.ThrowIfNull(declarations);
         ArgumentException.ThrowIfNullOrEmpty(owner);
         foreach (var module in Modules)
@@ -118,7 +118,7 @@ public sealed record DeclaredOperation {
     public string? Module { get; init; }
 
     /// <summary>The transports its handler declares.</summary>
-    public HandlerTransports Transports { get; init; } = HandlerTransports.All;
+    public OperationTransports Transports { get; init; } = OperationTransports.All;
 
     /// <summary>Its client tag keys.</summary>
     public IReadOnlyList<string> Tags { get; init; } = [];

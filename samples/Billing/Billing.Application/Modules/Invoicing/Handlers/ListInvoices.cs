@@ -9,7 +9,7 @@ namespace Billing.Application.Modules.Invoicing.Handlers;
 /// <summary>Lists the current account's invoices through a query cached under its resource, <c>invoices</c>,
 /// which <see cref="CreateInvoice"/> invalidates whenever it succeeds. Requires the <c>invoices.list</c>
 /// permission (ADR-0141).</summary>
-[Handler("invoices.list")]
+[Operation("invoices.list")]
 [Cacheable(DurationSeconds = 30)]
 public sealed partial class ListInvoices(ISqlSession db, ICurrentUser user)
     : IHandler<ListInvoices.Query, Result<ListInvoices.Response>> {

@@ -14,7 +14,8 @@ namespace Elarion.Migrations;
 /// Write it idempotently (<c>INSERT … ON CONFLICT DO NOTHING</c> or <c>DO UPDATE</c>): it runs on a database that
 /// already holds the rows whenever its revision changes, and the test fixture runs it again after it empties the
 /// tables. It runs on <see cref="MigrationStepContext.Connection"/> in <see cref="MigrationStepContext.Transaction"/>,
-/// so a failure rolls its writes back with its history row and the next start runs it again.
+/// so a failure rolls its writes back with its history row and the next start runs it again. It is the application's
+/// code, as a code migration is (ADR-0246).
 /// </para>
 /// <para>
 /// Implementations are stateless singletons, registered with
@@ -68,8 +69,8 @@ internal sealed class RequiredDataStep(IRequiredData data) : MigrationStep {
 
     public override string Checksum => data.Revision;
 
-    public override Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
-        return data.ExecuteAsync(context, cancellationToken);
+    public override async Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        await data.ExecuteAsync(context, cancellationToken).ConfigureAwait(false);
     }
 }
 

@@ -1,12 +1,14 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Idempotency;
-using Elarion.Abstractions.Scheduling;
+using Elarion.Abstractions.MultiTenancy;
 using Elarion.Idempotency.PostgreSql;
 using Elarion.Messaging.Outbox;
 using Elarion.Migrations;
-using Elarion.Scheduling.PostgreSql;
 using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Sqlite;
+using Elarion.Sql.Tenancy;
+using Elarion.Tests.Jobs;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
@@ -23,11 +25,11 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
     : IClassFixture<PostgreSqlMigrationsFixture> {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    // Versions: the outbox's version 2 adds the publisher's tenant column.
+    // Versions: the outbox's version 2 adds the publisher's tenant column, its version 3 the index the claim reads in
+    // queue order.
     private static readonly (string Stream, string History, string Table, string Versions)[] Stores = [
-        ("Elarion.Outbox", "elarion_outbox_schema_history", "elarion_outbox_messages", "1,2"),
-        ("Elarion.Idempotency", "elarion_idempotency_schema_history", "elarion_idempotency_keys", "1"),
-        ("Elarion.Scheduling", "elarion_scheduler_schema_history", "elarion_scheduler_claims", "1")
+        ("Elarion.Outbox", "elarion_outbox_schema_history", "elarion_outbox_messages", "1,2,3"),
+        ("Elarion.Idempotency", "elarion_idempotency_schema_history", "elarion_idempotency_keys", "1")
     ];
 
     private async Task<string> CreateDatabaseAsync() {
@@ -42,7 +44,6 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
         services.AddElarionOutbox(options => options.RunDeliveryWorker = false);
         services.AddElarionPostgreSqlIdempotency();
-        services.AddElarionPostgreSqlSchedulerClaims();
         return services.BuildServiceProvider();
     }
 
@@ -70,8 +71,8 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
         applied.Select(result => (result.Step.Stream, result.Step.Version, result.Outcome)).Should().BeEquivalentTo([
             ("Elarion.Outbox", "1", MigrationOutcome.Applied),
             ("Elarion.Outbox", "2", MigrationOutcome.Applied),
-            ("Elarion.Idempotency", "1", MigrationOutcome.Applied),
-            ("Elarion.Scheduling", "1", MigrationOutcome.Applied)
+            ("Elarion.Outbox", "3", MigrationOutcome.Applied),
+            ("Elarion.Idempotency", "1", MigrationOutcome.Applied)
         ]);
         foreach (var (_, history, table, versions) in Stores) {
             (await ScalarAsync<long>(connectionString,
@@ -83,6 +84,113 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
 
         // The application's own history records none of the store steps.
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_schema_history")).Should().Be(0);
+    }
+
+    // The job store's two streams (spec 0070, FR-009): under a store per tenant the jobs of the whole application are kept
+    // in the catalog, with tables of their own, so the database commands can run both sets of steps on one database.
+    private static readonly string[] JobTables = [
+        "elarion_jobs", "elarion_job_workers", "elarion_job_schedules", "elarion_job_once", "elarion_job_queue_pauses",
+        "elarion_job_queue_holds"
+    ];
+
+    private static readonly string[] CatalogJobTables = [
+        "elarion_catalog_jobs", "elarion_catalog_job_workers", "elarion_catalog_job_schedules", "elarion_catalog_job_once",
+        "elarion_catalog_job_queue_pauses", "elarion_catalog_job_queue_holds"
+    ];
+
+    [Fact]
+    public async Task Spec0070_FR009_OnOneDatabase_BothJobStreamsRun_EachWithTablesOfItsOwn() {
+        var connectionString = await CreateDatabaseAsync();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSqlTenantStores(connectionString);
+        services.AddElarionMigrations(options => options.ApplyOnStartup = false);
+        services.AddElarionJobs(configure: static options => options.RunWorker = false);
+        // As the database commands build a throwaway database: the whole plan on one database.
+        OneDatabaseRegistration.ApplyAll(services);
+        await using var host = services.BuildServiceProvider();
+
+        var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        applied.Where(static result => result.Step.Stream?.StartsWith("Elarion.Jobs", StringComparison.Ordinal) == true)
+            .Select(static result => (result.Step.Stream, result.Step.Version, result.Outcome))
+            .Should().BeEquivalentTo([
+                ("Elarion.Jobs", "1", MigrationOutcome.Applied),
+                ("Elarion.Jobs", "2", MigrationOutcome.Applied),
+                ("Elarion.Jobs", "3", MigrationOutcome.Applied),
+                ("Elarion.Jobs", "4", MigrationOutcome.Applied),
+                ("Elarion.Jobs", "5", MigrationOutcome.Applied),
+                ("Elarion.Jobs", "6", MigrationOutcome.Applied),
+                ("Elarion.Jobs", "7", MigrationOutcome.Applied),
+                ("Elarion.Jobs", "8", MigrationOutcome.Applied),
+                ("Elarion.Jobs.Catalog", "1", MigrationOutcome.Applied),
+                ("Elarion.Jobs.Catalog", "2", MigrationOutcome.Applied),
+                ("Elarion.Jobs.Catalog", "3", MigrationOutcome.Applied),
+                ("Elarion.Jobs.Catalog", "4", MigrationOutcome.Applied),
+                ("Elarion.Jobs.Catalog", "5", MigrationOutcome.Applied),
+                ("Elarion.Jobs.Catalog", "6", MigrationOutcome.Applied)
+            ]);
+        foreach (var table in JobTables.Concat(CatalogJobTables))
+            (await ScalarAsync<long>(connectionString,
+                    $"SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '{table}'"))
+                .Should().Be(1, table);
+        (await ScalarAsync<string>(connectionString,
+                "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_catalog_jobs_schema_history"))
+            .Should().Be("1,2,3,4,5,6");
+        // Spec 0082: the progress and the saved state of a job, on the jobs of both kinds of store.
+        foreach (var table in new[] { "elarion_jobs", "elarion_catalog_jobs" })
+            (await ScalarAsync<long>(connectionString,
+                    "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' "
+                    + $"AND table_name = '{table}' AND is_nullable = 'YES' "
+                    + "AND column_name IN ('progress_percent', 'progress_text', 'progress_on_utc', 'saved_state')"))
+                .Should().Be(4, table);
+    }
+
+    [Fact]
+    public async Task Spec0070_FR009_UnderAStorePerTenant_TheCatalogGetsTheJobTablesOfTheApplicationsOwnStore() {
+        var catalog = await CreateDatabaseAsync();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<ITenantResolver, NoTenantResolver>();
+        services.AddElarionPostgreSqlTenantStores(catalog);
+        services.AddElarionMigrations(options => options.ApplyOnStartup = false);
+        services.AddElarionJobs(configure: static options => options.RunWorker = false);
+        await using var host = services.BuildServiceProvider();
+
+        await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        var tenant = await host.GetRequiredService<ITenantStores>().ProvisionAsync("acme", cancellationToken: Ct);
+        var store = new NpgsqlConnectionStringBuilder(catalog) { Database = tenant.Location }.ConnectionString;
+
+        foreach (var table in CatalogJobTables) {
+            (await TableCountAsync(catalog, table)).Should().Be(1, table);
+            (await TableCountAsync(store, table)).Should().Be(0, table);
+        }
+
+        foreach (var table in JobTables) {
+            (await TableCountAsync(catalog, table)).Should().Be(0, table);
+            (await TableCountAsync(store, table)).Should().Be(1, table);
+        }
+    }
+
+    [Fact]
+    public async Task Spec0070_FR009_AHostWithOneDatabase_RegistersNoStreamOfTheApplicationsOwnJobStore() {
+        var connectionString = await CreateDatabaseAsync();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionPostgreSql(connectionString);
+        services.AddElarionMigrations(options => options.ApplyOnStartup = false);
+        services.AddElarionJobs(configure: static options => options.RunWorker = false);
+        await using var host = services.BuildServiceProvider();
+
+        host.GetServices<MigrationStream>().Select(static stream => stream.Name).Should().Contain("Elarion.Jobs")
+            .And.NotContain("Elarion.Jobs.Catalog");
+        await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        (await TableCountAsync(connectionString, "elarion_catalog_jobs")).Should().Be(0);
+    }
+
+    private static Task<long> TableCountAsync(string connectionString, string table) {
+        return ScalarAsync<long>(connectionString,
+            $"SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '{table}'");
     }
 
     [Fact]
@@ -100,7 +208,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
     public async Task TablesAnEfCoreModelCreated_AreTakenOver_WithTheirRows() {
         var connectionString = await CreateDatabaseAsync();
         // The tables as the EF Core mappings of the removed packages created them (UseElarionOutbox,
-        // [GenerateElarionIdempotencyKeys], UseElarionSchedulerClaims with their defaults), with a row each.
+        // [GenerateElarionIdempotencyKeys] with their defaults), with a row each.
         await ExecuteAsync(connectionString,
             """
             CREATE TABLE elarion_outbox_messages (
@@ -120,18 +228,12 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
                 completed_on_utc timestamp with time zone, expires_on_utc timestamp with time zone,
                 version integer NOT NULL,
                 CONSTRAINT "PK_elarion_idempotency_keys" PRIMARY KEY (operation, scope, owner, key));
-            CREATE TABLE elarion_scheduler_claims (
-                job_name character varying(256) NOT NULL, occurrence_utc timestamp with time zone NOT NULL,
-                claimed_at_utc timestamp with time zone NOT NULL,
-                CONSTRAINT "PK_elarion_scheduler_claims" PRIMARY KEY (job_name, occurrence_utc));
             INSERT INTO elarion_outbox_messages (id, message_id, occurred_on_utc, event_type, payload, correlation_id, attempts)
                 VALUES ('0190f0f0-0000-7000-8000-000000000001', '0190f0f0-0000-7000-8000-000000000001', now(),
                         'Legacy.Event', '{}', '0190f0f0-0000-7000-8000-000000000002', 0);
             INSERT INTO elarion_idempotency_keys (operation, scope, owner, key, fingerprint, completed, is_failure, payload,
                                                   created_on_utc, completed_on_utc, version)
                 VALUES ('Legacy.Operation', 'global', '', 'legacy-key', '', true, false, '"ok"', now(), now(), 2);
-            INSERT INTO elarion_scheduler_claims (job_name, occurrence_utc, claimed_at_utc)
-                VALUES ('legacy-job', '2026-01-01T00:00:00Z', now());
             """);
 
         await using var host = BuildHost(connectionString);
@@ -144,10 +246,14 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
                 .Should().Be(versions, history);
         }
 
-        // The missing index was added beside the table it took over.
-        (await ScalarAsync<long>(connectionString,
-                "SELECT count(*) FROM pg_indexes WHERE indexname = 'ix_elarion_outbox_messages_claim'"))
-            .Should().Be(1);
+        // The missing claim index was added beside the table it took over: today the due index of version 3, while the
+        // claim index version 1 created is gone again, and the purge index the table came with is kept.
+        (await ScalarAsync<string>(connectionString,
+                """
+                SELECT string_agg(indexname, ',' ORDER BY indexname) FROM pg_indexes
+                WHERE tablename = 'elarion_outbox_messages' AND indexname LIKE 'ix\_%'
+                """))
+            .Should().Be("ix_elarion_outbox_messages_due,ix_elarion_outbox_messages_purge");
 
         // The stores work on the rows they took over.
         await using var scope = host.CreateAsyncScope();
@@ -160,11 +266,6 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
             IdempotencyConflictBehavior.Conflict, Ct);
         replay.Status.Should().Be(IdempotencyBeginStatus.Replay);
         replay.Payload.Should().Be("\"ok\"");
-
-        (await host.GetRequiredService<IScheduledOccurrenceCoordinator>().TryClaimAsync(
-                new ScheduledOccurrence { JobName = "legacy-job", DueTimeUtc = DateTimeOffset.Parse("2026-01-01T00:00:00Z") },
-                Ct))
-            .Should().BeFalse("the occurrence was claimed before the takeover");
     }
 }
 
@@ -179,9 +280,62 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
 
     public static TheoryData<string, string> StoreRegistrations => new() {
         { "outbox", "The Elarion outbox" },
-        { "idempotency", "The Elarion idempotency store" },
-        { "scheduling", "The Elarion scheduler claims store" }
+        { "idempotency", "The Elarion idempotency store" }
     };
+
+    [Fact]
+    public async Task Spec0070_FR009_OnOneDatabase_BothJobStreamsRun_EachWithTablesOfItsOwn() {
+        var catalog = fixture.CreateConnectionString();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddElarionSqliteTenantStores(catalog,
+            Path.Combine(Path.GetTempPath(), "elarion_job_streams_" + Guid.CreateVersion7().ToString("N")));
+        services.AddElarionMigrations(options => options.ApplyOnStartup = false);
+        services.AddElarionJobs(configure: static options => options.RunWorker = false);
+        OneDatabaseRegistration.ApplyAll(services);
+        await using var host = services.BuildServiceProvider();
+
+        var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        applied.Where(static result => result.Step.Stream?.StartsWith("Elarion.Jobs", StringComparison.Ordinal) == true)
+            .Select(static result => (result.Step.Stream, result.Step.Version))
+            .Should().BeEquivalentTo([
+                ("Elarion.Jobs", "1"), ("Elarion.Jobs", "2"), ("Elarion.Jobs", "3"), ("Elarion.Jobs", "4"),
+                ("Elarion.Jobs", "5"), ("Elarion.Jobs", "6"), ("Elarion.Jobs", "7"), ("Elarion.Jobs", "8"),
+                ("Elarion.Jobs.Catalog", "1"),
+                ("Elarion.Jobs.Catalog", "2"), ("Elarion.Jobs.Catalog", "3"), ("Elarion.Jobs.Catalog", "4"),
+                ("Elarion.Jobs.Catalog", "5"), ("Elarion.Jobs.Catalog", "6")
+            ]);
+        await using var connection = new SqliteConnection(catalog);
+        await connection.OpenAsync(Ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT name FROM sqlite_master WHERE type IN ('table', 'trigger') AND name LIKE 'elarion_%' OR name LIKE 'tr_elarion_%'";
+        var names = new List<string>();
+        await using (var reader = await command.ExecuteReaderAsync(Ct))
+            while (await reader.ReadAsync(Ct))
+                names.Add(reader.GetString(0));
+
+        names.Should().Contain([
+            "elarion_jobs", "elarion_job_workers", "elarion_job_schedules", "elarion_job_once", "elarion_job_queue_pauses",
+            "elarion_job_queue_holds", "elarion_catalog_job_queue_holds", "elarion_catalog_jobs", "elarion_catalog_job_workers", "elarion_catalog_job_schedules",
+            "elarion_catalog_job_once", "elarion_catalog_job_queue_pauses", "tr_elarion_jobs_delete_once",
+            "tr_elarion_catalog_jobs_delete_once", "tr_elarion_jobs_wake_parent"
+        ]);
+
+        // Spec 0082: the progress and the saved state of a job, on the jobs of both kinds of store.
+        foreach (var table in new[] { "elarion_jobs", "elarion_catalog_jobs" }) {
+            await using var columns = connection.CreateCommand();
+            columns.CommandText = $"SELECT name FROM pragma_table_info('{table}')";
+            var found = new List<string>();
+            await using (var reader = await columns.ExecuteReaderAsync(Ct))
+                while (await reader.ReadAsync(Ct))
+                    found.Add(reader.GetString(0));
+
+            found.Should().Contain(["progress_percent", "progress_text", "progress_on_utc", "saved_state"], table);
+            // Spec 0083: the job a job is waited for by, and the answer it keeps for it.
+            found.Should().Contain(["parent_id", "answer"], table);
+        }
+    }
 
     [Theory]
     [MemberData(nameof(StoreRegistrations))]
@@ -192,8 +346,7 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
         _ = store switch {
             "outbox" => services.AddElarionOutbox(options => options.RunDeliveryWorker = false),
-            "idempotency" => services.AddElarionPostgreSqlIdempotency(),
-            _ => services.AddElarionPostgreSqlSchedulerClaims()
+            _ => services.AddElarionPostgreSqlIdempotency()
         };
         await using var host = services.BuildServiceProvider();
 

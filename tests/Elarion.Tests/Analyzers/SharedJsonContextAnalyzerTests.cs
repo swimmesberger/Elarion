@@ -34,7 +34,7 @@ public sealed class SharedJsonContextAnalyzerTests {
 
             public sealed record Signed(FormattedText Text, Stamp Stamp);
 
-            [Handler("docs.sign")]
+            [Operation("docs.sign")]
             public sealed class Sign : IHandler<Signed, Result<Signed>> {
                 public ValueTask<Result<Signed>> HandleAsync(Signed request, CancellationToken ct) => default;
             }
@@ -95,7 +95,7 @@ public sealed class SharedJsonContextAnalyzerTests {
 
                 public sealed record Title(FormattedText Text);
 
-                [Handler("notes.write")]
+                [Operation("notes.write")]
                 public sealed class WriteNote : IHandler<Note, Result<Title>> {
                     public ValueTask<Result<Title>> HandleAsync(Note request, CancellationToken ct) => default;
                 }

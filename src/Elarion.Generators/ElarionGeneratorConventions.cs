@@ -64,8 +64,9 @@ internal static class ElarionGeneratorConventions {
 
     /// <summary>
     /// The streamed file response payload (<c>Result&lt;ElarionStreamedFile&gt;</c>), fully qualified. Only HTTP can
-    /// carry it: the HTTP emission switches to the streamed translation (<c>ToStreamedFileResult</c>), and a
-    /// <c>[Handler]</c> (ELRPC005) or a cached or idempotent handler (ELHTTP007) responding with it is an error.
+    /// carry it: the HTTP emission switches to the streamed translation (<c>ToStreamedFileResult</c>), an
+    /// <c>[Operation]</c> responding with it is on no transport that routes by name (ELRPC005 when its <c>Transports</c>
+    /// names one), and a cached or idempotent handler (ELHTTP007) responding with it is an error.
     /// </summary>
     public const string StreamedFileResponseTypeFqn = "global::Elarion.Abstractions.ElarionStreamedFile";
 

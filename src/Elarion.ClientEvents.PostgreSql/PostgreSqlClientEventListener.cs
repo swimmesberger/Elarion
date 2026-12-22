@@ -105,7 +105,8 @@ internal sealed class PostgreSqlClientEventListener(
         }
 
         logger.LogWarning(
-            "Ignoring a malformed client-event notification on channel '{Channel}'.", options.ChannelName);
+            "Ignoring a client-event notification on channel '{Channel}' that this node cannot read: it is " +
+            "malformed, or it carries a scope kind of a newer build.", options.ChannelName);
     }
 
     private static string QuoteIdentifier(string identifier) {

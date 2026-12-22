@@ -66,7 +66,7 @@ A handler takes `ISqlSession` as it always does. Inside a request of tenant `acm
 the unit of work commits there.
 
 ```csharp
-[Handler]
+[Operation]
 public sealed class CreateContact(ISqlSession sql) {
     public async Task<Result<Guid>> HandleAsync(Command command, CancellationToken ct) {
         var contact = new Contact { Id = Guid.CreateVersion7(), Name = command.Name };
@@ -114,7 +114,7 @@ The framework's own stores say where they live:
 
 | In the catalog | In each tenant's store |
 |---|---|
-| scheduler claims, role leases, app passwords, device identity, the Web Push VAPID key pair, actor snapshots, the tenant catalog | outbox, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads |
+| role leases, app passwords, device identity, the Web Push VAPID key pair, actor snapshots, jobs across tenants and their schedules, the tenant catalog | jobs and their schedules, outbox, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads |
 
 Actor snapshots are the catalog's because an actor has no tenant: one activation per key serves the callers of every
 tenant. A tenant's export and erasure leave them; an actor whose state is one tenant's carries the tenant in its key, and
@@ -128,7 +128,7 @@ or file, runs the tenant's migration steps with their [required data](/docs/capa
 marks it active. Each part checks whether it is done, so calling it again after a failure resumes it.
 
 ```csharp
-[Handler]
+[Operation]
 public sealed class CreateWorkspace(ITenantStores stores, ITenantCatalog catalog, ICurrentUser user) {
     public async Task<Result<string>> HandleAsync(Command command, CancellationToken ct) {
         var tenant = await stores.ProvisionAsync(command.Slug, command.Name, ct);
@@ -169,23 +169,53 @@ dotnet run -- db migrate --tenant acme   # acme's store alone, its position reco
 
 ## 6. Work across tenants
 
-There is no SQL across stores. A job enters each tenant in turn with `ITenantLoop`: every active tenant gets a scope of
-its own inside it, a few run at a time, and each gets a result, whether its work completed or failed.
+There is no SQL across stores, so work for every tenant is done tenant by tenant. Which shape fits depends on whose
+work it is; [Work that runs later](/docs/concepts/background-work#patterns-with-tenants) has the three patterns in
+full.
+
+**Each tenant's own work, by the clock.** A [durable job](/docs/capabilities/jobs) lives in the store of the tenant
+that enqueued it and runs inside that tenant, and a [schedule](/docs/capabilities/schedules-and-timers) runs once in
+each tenant's store. Write the job for one tenant:
 
 ```csharp
-public sealed class PurgeExpiredSessions(ITenantLoop tenants, ILogger<PurgeExpiredSessions> logger) {
-    [ScheduledJob("sessions.purgeExpired", Cron = "0 3 * * *")]
-    public async Task RunAsync(CancellationToken ct) {
-        var results = await tenants.ForEachTenantAsync(async (services, token) => {
-            var sql = services.GetRequiredService<ISqlSession>();
-            await sql.ExecuteAsync($"DELETE FROM sessions WHERE expires_at < {DateTimeOffset.UtcNow}", token);
-        }, new TenantLoopOptions { MaxConcurrency = 4 }, ct);
+[Job("sessions.purgeExpired")]
+[Schedule(Cron = "0 3 * * *")]
+public sealed class PurgeExpiredSessions(ISqlSession sql) : IHandler<PurgeExpiredSessions.Command> {
+    public sealed record Command : ICommand;
 
-        foreach (var failed in results.Where(r => !r.Succeeded))
-            logger.LogError(failed.Error, "Purging failed for tenant {Tenant}.", failed.TenantId);
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
+        await sql.ExecuteAsync($"DELETE FROM sessions WHERE expires_at < now()", ct);
+        return Result.Success();
     }
 }
 ```
+
+**Work of the whole application.** A job that declares `[AcrossTenants]` is kept in the catalog and runs once, in no
+tenant ([Jobs across tenants](/docs/capabilities/jobs#jobs-across-tenants)). When it has work that changes every
+tenant's data, it hands a command out with `ITenantJobs.EnqueueInEachAsync` instead of looping: each tenant gets a job
+of its own, once, also when the job starts again after a crash
+([Handing work out to every tenant](/docs/capabilities/jobs#handing-work-out-to-every-tenant)).
+
+**One result over all tenants.** Such a job reads each tenant in turn with `ITenantLoop`: every active tenant gets a
+scope of its own inside it, a few run at a time, and each gets a result, whether its work completed or failed.
+
+```csharp
+var results = await tenants.ForEachTenantAsync(async (services, token) => {
+    var sql = services.GetRequiredService<ISqlSession>();
+    var orders = await sql.QueryValueAsync<long>($"SELECT count(*) FROM orders", token);
+    Interlocked.Add(ref total, orders);
+}, new TenantLoopOptions { MaxConcurrency = 4 }, ct);
+
+foreach (var failed in results.Where(r => !r.Succeeded))
+    logger.LogError(failed.Error, "Counting failed for tenant {Tenant}.", failed.TenantId);
+```
+
+`ITenantLoop` is a scoped service: a handler, a job and a scope a hosted service creates take it. A singleton takes
+`IServiceScopeFactory` instead, creates a scope and resolves the loop there. The loop reads from the scope it is
+resolved from whether that scope runs a schedule's job in a tenant's store, and refuses to run there, because such a
+job already runs in every tenant. A scope that code inside such a job creates for itself is not the job's run, and its
+loop is not refused. The build warns when a `[Job]` class uses the loop (`ELTEN003`), because a loop that changes data
+repeats its work after a crash.
 
 What an administrative view shows about every tenant, write into the catalog as it happens; a view that asks every
 store on every request does not scale past a handful.
@@ -198,6 +228,7 @@ its work through the **loop across stores** (`IStoreLoop`): once in every tenant
 
 | Worker | What it does in each tenant store |
 |---|---|
+| Jobs | claims and runs the tenant's jobs, each in a scope inside the tenant, enqueues the jobs of its schedules and purges the ended ones; the same once more on the catalog, for the [jobs across tenants](/docs/capabilities/jobs#jobs-across-tenants) |
 | Outbox delivery | claims and delivers the tenant's messages, each in a scope inside the tenant, so a consumer writes to the store the event was published in; once per `PurgeInterval` it purges the delivered ones |
 | Idempotency keys | purges the expired keys |
 | Audit trail | deletes the records past `AuditRetentionOptions.RetainFor`; with [sealing](/docs/concepts/auditing#sealing-the-trail), seals each tenant's records in a chain of that store |
@@ -216,8 +247,8 @@ keeps one connection per tenant open on each node that runs the worker; see
 The [in-memory integration bus](/docs/capabilities/events/backends#in-memory-integration-bus) has no worker in the
 stores: it carries the publisher's tenant with the event, and its consumers run in a scope inside that tenant.
 
-The scheduler's claims and the role leases are in the catalog, and their workers are unchanged. Your own
-[scheduled jobs](/docs/capabilities/scheduling) are unchanged too: a job that works in every tenant uses `ITenantLoop`.
+The role leases are in the catalog, and their worker is unchanged. A [node timer](/docs/capabilities/schedules-and-timers#node-timers)
+runs once per node, in no tenant.
 
 On a host with one database, and on an instance per tenant, there is no loop across stores: each worker runs once, as it
 always did.

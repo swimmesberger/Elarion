@@ -35,6 +35,14 @@ public sealed class SendInvoiceEmail(IEmailSender email) : IHandler<InvoiceCreat
 }
 ```
 
+<Callout type="info">
+  This consumer and a [durable job](/docs/capabilities/jobs) both send the mail after the commit, and both survive a
+  crash. Consume the event when the publisher should not know who reacts, or when several modules react. Enqueue a job
+  when the sending code knows this one piece of work, or when the work needs a delay, a key, a limit, a run of minutes
+  or a way to follow and cancel it. See
+  [Job, event or after-commit work](/docs/concepts/background-work#job-event-or-after-commit-work).
+</Callout>
+
 Because it *is* a handler, it runs through the **full handler decorator pipeline** — tracing, resilience,
 validation, cache-invalidation — exactly like a command or query handler, and it is discovered,
 registered, and feature-gated by its module like every other handler. The event bus simply becomes one
@@ -125,6 +133,20 @@ event type would share that identity and are rejected by `ELEVT006`; rename or s
 
 A class-level `[ConsumeEvent]` on a non-handler class, or a method-form consumer not on a `[Service]`, is
 reported (`ELEVT005`/`ELEVT001`); an invalid signature is `ELEVT002`.
+
+A consumer of either form is the
+[application's](/docs/concepts/authorization#on-whose-behalf-the-application-acts) code: what a method-form consumer
+sends in process through `IHandlerSender` is the application's, like a handler consumer's, and an operation it sends
+is not asked who may call it. A delivery has no user, so only a handler with a
+[resource rule](/docs/concepts/authorization#a-resource-rule-holds-on-every-call) (`[RequireResource]`) refuses it, as
+`unauthorized`.
+
+A consumer is a handler, no operation: it takes no permission, and a requirement, a route or `[AllowAnonymous]` on it is
+the build error `ELAUTH019`. Only the delivery runs it, and no caller can reach it: many consumers share one event
+type, so no [way in](/docs/concepts/authorization#handlers-that-are-no-operation) is registered for a consumer, and
+`[Operation]` on one is the build error `ELAUTH022`. Work that a caller should run too is an operation with a request of
+its own, which the consumer sends through `IHandlerSender`. A test that runs a handler-form consumer itself sends it
+with [`scope.SendAsApplicationAsync`](/docs/capabilities/testing#running-handlers-in-a-test-scope).
 
 <Callout type="info">
   What the `CancellationToken` *means* differs by plane. For **domain** consumers it is the originating
@@ -237,7 +259,7 @@ module's statistics current — maps onto the pieces like this:
 // must return the FIRST invoice, not create a second. The client sends an Idempotency-Key.
 // Bonus: a replayed command never re-runs, so InvoiceCreated is never published twice — the
 // entire downstream chain is protected at its source.
-[Idempotent]
+[Operation, Idempotent]
 public sealed class CreateInvoiceHandler(AppDbContext db, IIntegrationEventBus events)
     : IHandler<CreateInvoiceCommand, Result<InvoiceResponse>> { /* insert + PublishAsync + save */ }
 

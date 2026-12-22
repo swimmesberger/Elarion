@@ -1,5 +1,8 @@
 using System.Data.Common;
+using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
+using Elarion.Abstractions.Serialization;
+using Elarion.Jobs;
 using Elarion.Migrations;
 using Elarion.MultiTenancy;
 using Elarion.Sql.Stores;
@@ -22,10 +25,10 @@ public static class TenantStoreServiceCollectionExtensions {
     /// <remarks>
     /// Called by the provider's registration (<c>AddElarionPostgreSqlTenantStores</c>, <c>AddElarionSqliteTenantStores</c>)
     /// after it registered the catalog's database; an application calls those. It registers
-    /// <see cref="ITenantCatalog"/>, <see cref="ITenantStores"/>, <see cref="ITenantLoop"/> and the tenant context
-    /// (<c>AddElarionTenantScoping</c>), whose resolver decides each request's tenant, and, for a store per tenant, the
-    /// loop across stores (<see cref="IStoreLoop"/>) through which the framework's background workers reach every tenant
-    /// store (ADR-0164).
+    /// <see cref="ITenantCatalog"/>, <see cref="ITenantStores"/>, <see cref="ITenantLoop"/>, <see cref="ITenantJobs"/> and
+    /// the tenant context (<c>AddElarionTenantScoping</c>), whose resolver decides each request's tenant, and, for a store
+    /// per tenant, the loop across stores (<see cref="IStoreLoop"/>) through which the framework's background workers reach
+    /// every tenant store (ADR-0164).
     /// </remarks>
     /// <param name="services">The service collection, with the catalog's database registered.</param>
     /// <param name="provider">The provider half: where a tenant's store goes and how it is made.</param>
@@ -72,8 +75,15 @@ public static class TenantStoreServiceCollectionExtensions {
             sp.GetService<ILogger<TenantStores>>()));
         services.AddSingleton<ITenantStores>(sp => sp.GetRequiredService<TenantStores>());
         services.AddSingleton<ITenantStoreMigrator>(sp => sp.GetRequiredService<TenantStores>());
-        services.AddSingleton<ITenantLoop>(sp => new TenantLoop(
-            sp, sp.GetRequiredService<ITenantCatalog>(), sp.GetService<ILogger<TenantLoop>>()));
+        // Scoped: the loop asks the scope whether a schedule's job runs in a tenant's store (spec 0069, FR-023).
+        services.AddScoped<ITenantLoop>(sp => new TenantLoop(
+            sp, sp.GetRequiredService<ITenantCatalog>(),
+            sp.GetService<global::Elarion.Jobs.JobRun>(), sp.GetService<ILogger<TenantLoop>>()));
+        // Scoped: the hand-out asks the scope which job runs (spec 0070, FR-013). The job context, the job catalog and the
+        // JSON options come with the jobs; a host without them is refused when it calls.
+        services.AddScoped<ITenantJobs>(sp => new TenantJobs(
+            sp, sp.GetRequiredService<ITenantCatalog>(), sp.GetService<IJobContext>(), sp.GetService<JobCatalog>(),
+            sp.GetService<IElarionJsonSerialization>(), sp.GetService<ILogger<TenantJobs>>()));
 
         if (options.Tenant is { } tenant) {
             // An instance for one tenant: every scope is inside it, and the configured database is its store.
@@ -95,7 +105,7 @@ public static class TenantStoreServiceCollectionExtensions {
                 sp.GetRequiredService<TenantDirectory>(),
                 sp.GetRequiredService<TenantDataSources>(),
                 sp.GetRequiredService<TenantPlan>(),
-                sp.GetService<ISqlSessionRoles>()));
+                sp.GetRequiredService<ISqlCatalogDatabase>()));
             services.AddElarionSqlCatalogDatabase(sp => sp.GetRequiredService<DbDataSource>());
             // The framework's background workers run their work in every tenant store this node serves (ADR-0164). An
             // instance for one tenant registers none: its workers run on the one database, inside its tenant.

@@ -63,13 +63,29 @@ public sealed class ConcurrentCallsTests {
     }
 
     [Fact]
-    public async Task SendAsync_SendsEveryCopyThroughTheHandlerInItsOwnScope() {
+    public async Task Spec0088_FR010_SendAsync_SendsEveryCopyThroughTheWayInInItsOwnScope() {
         await using var provider = Host();
 
         var results = await ConcurrentCalls.SendAsync<Ping, ScopeMarker>(provider, new Ping(), Copies, cancellationToken: Ct);
 
         results.Should().AllSatisfy(result => result.IsSuccess.Should().BeTrue());
         results.Select(result => result.Value).Distinct().Should().HaveCount(Copies);
+        provider.GetRequiredService<WayInCalls>().Count.Should().Be(Copies, "each copy is a caller");
+    }
+
+    [Fact]
+    public async Task Spec0088_FR012_SendAsync_ForAHandlerThatIsNoOperation_Throws_NamingTheApplicationsPath() {
+        var services = new ServiceCollection();
+        services.AddScoped<IHandler<Ping, Result<ScopeMarker>>, PingHandler>();
+        services.AddScoped<ScopeMarker>();
+        await using var provider = services.BuildServiceProvider();
+
+        var send = async () => await ConcurrentCalls.SendAsync<Ping, ScopeMarker>(provider, new Ping(), Copies,
+            cancellationToken: Ct);
+
+        var thrown = (await send.Should().ThrowAsync<InvalidOperationException>()).Which;
+        thrown.Message.Should().Contain(typeof(Ping).FullName!).And.Contain("[Operation]")
+            .And.Contain("ConcurrentCalls.RunAsync").And.Contain("IHandlerSender");
     }
 
     [Fact]
@@ -109,14 +125,35 @@ public sealed class ConcurrentCallsTests {
         await send.Should().ThrowAsync<ArgumentOutOfRangeException>();
     }
 
+    // An operation, registered as its handler and as its way in, which counts the callers it served.
     private static ServiceProvider Host() {
         var services = new ServiceCollection();
         services.AddScoped<IHandler<Ping, Result<ScopeMarker>>, PingHandler>();
+        services.AddScoped<IOperation<Ping, Result<ScopeMarker>>, PingWayIn>();
         services.AddScoped<ScopeMarker>();
+        services.AddSingleton<WayInCalls>();
         return services.BuildServiceProvider();
     }
 
     private sealed class ScopeMarker;
+
+    private sealed class WayInCalls {
+        private int _count;
+
+        public int Count => _count;
+
+        public void Add() {
+            Interlocked.Increment(ref _count);
+        }
+    }
+
+    private sealed class PingWayIn(IHandler<Ping, Result<ScopeMarker>> handler, WayInCalls calls)
+        : IOperation<Ping, Result<ScopeMarker>> {
+        public ValueTask<Result<ScopeMarker>> HandleAsync(Ping request, CancellationToken ct) {
+            calls.Add();
+            return handler.HandleAsync(request, ct);
+        }
+    }
 
     private sealed record Ping : ICommand;
 

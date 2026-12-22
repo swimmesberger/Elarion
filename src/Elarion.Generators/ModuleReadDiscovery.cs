@@ -14,7 +14,9 @@ namespace Elarion.Generators;
 /// the assembly's own build can decide: a read of a private relation (<c>ELMOD020</c>), a write of another module's
 /// relation (<c>ELMOD021</c>), a migration script naming an optional source (<c>ELMOD022</c>), an invalid read surface
 /// (<c>ELMOD023</c>), an invalid <c>[OptionalSource]</c> (<c>ELMOD026</c>) and <c>SECURITY DEFINER</c> in a module's
-/// migration script (<c>ELMOD029</c>, ADR-0181). The host's bootstrapper checks the rest
+/// migration script (<c>ELMOD029</c>, ADR-0181), and a relation name a module's migration script completes at run time,
+/// which the build cannot read (<c>ELMOD035</c>, ADR-0248; <see cref="IncompleteRelationNameAnalyzer"/> reports it for
+/// code, where a pragma suppresses it). The host's bootstrapper checks the rest
 /// against the whole composition (<c>ELMOD024</c>, <c>ELMOD025</c>, <c>ELMOD027</c>) and derives the read dependencies
 /// from the manifests.
 /// </summary>
@@ -83,7 +85,7 @@ internal static class ModuleReadDiscovery {
 
     private const string ReadSurfaceAttribute = "Elarion.Abstractions.Modules.ReadSurfaceAttribute";
     private const string OptionalSourceAttribute = "Elarion.Abstractions.Modules.OptionalSourceAttribute";
-    private const string SqlRecordAttribute = "Elarion.Sql.SqlRecordAttribute";
+    internal const string SqlRecordAttribute = "Elarion.Sql.SqlRecordAttribute";
     private const string ExternalSchemaAttribute = "Elarion.Abstractions.Modules.ExternalSchemaAttribute";
     private const string Category = "Elarion.Modules";
 
@@ -194,6 +196,9 @@ internal static class ModuleReadDiscovery {
         + "(or the search path a SET search_path earlier in the text sets), else in the one schema of the snapshot that "
         + "holds a relation of that name. When several do, the build cannot tell which the statement reads.");
 
+    /// <summary>A name a text holds only a part of: what the text holds, with a placeholder for the rest, and where.</summary>
+    internal sealed record IncompleteUse(string Fragment, LocationInfo Location);
+
     /// <summary>
     /// A relation named in SQL text, normalized (<c>schema.name</c>), and where. A name written without a schema is
     /// <see cref="Unqualified"/>: its <see cref="Relation"/> is the name alone, resolved against the schema snapshot with
@@ -222,7 +227,10 @@ internal static class ModuleReadDiscovery {
         string Path,
         bool IsMigrationScript,
         EquatableArray<SqlUse> Uses,
-        EquatableArray<LocationInfo> SecurityDefiners);
+        EquatableArray<LocationInfo> SecurityDefiners) {
+        /// <summary>The first name the script completes at run time (a format placeholder), or <see langword="null"/>.</summary>
+        public IncompleteUse? Incomplete { get; init; }
+    }
 
     /// <summary>A module of the compilation with its declared schema.</summary>
     internal sealed record OwnModule(string Name, string Namespace, string? Schema);
@@ -508,78 +516,24 @@ internal static class ModuleReadDiscovery {
         List<SqlUse>? uses = null;
         foreach (var node in type.DescendantNodes(node => node == type || node is not BaseTypeDeclarationSyntax)) {
             ct.ThrowIfCancellationRequested();
-            if (TextOf(node) is not { } text)
+            // A record whose table cannot be read here names no relation this build records either way, so it is read
+            // as a whole name; the analyzer, which reports a name the code completes, tells the module's own apart.
+            if (ModuleSqlText.TextOf(node, ctx.SemanticModel, static _ => true, ct) is not { } text)
                 continue;
 
             // Only SQL text: a string that does not start like a statement is prose ("Loaded from settings.json").
-            if (!SqlRelationScanner.StartsLikeSql(text, Hole))
+            if (!SqlRelationScanner.StartsLikeSql(text.Value, Hole))
                 continue;
 
-            foreach (var use in SqlRelationScanner.Scan(text, true))
-                (uses ??= []).Add(ToSqlUse(use, LocationInfo.From(node.GetLocation())));
+            var location = LocationInfo.From(node.GetLocation());
+            foreach (var use in SqlRelationScanner.Scan(text.Value, true, null, text.Known))
+                (uses ??= []).Add(ToSqlUse(use, location));
         }
 
         if (uses is null || ctx.SemanticModel.GetDeclaredSymbol(type, ct) is not INamedTypeSymbol symbol)
             return null;
 
         return new CodeUses(NamespaceOf(symbol), OptionalSourcesOf(symbol), uses.Distinct().ToEquatableArray());
-    }
-
-    // The SQL text of a node: a string literal, an interpolated string's text parts, or a '+' concatenation of them,
-    // scanned as one text. A literal inside a concatenation is scanned with the concatenation, not alone.
-    private static string? TextOf(SyntaxNode node) {
-        if (node.Parent is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression })
-            return null;
-
-        switch (node) {
-            case LiteralExpressionSyntax { RawKind: (int)SyntaxKind.StringLiteralExpression } literal:
-                return literal.Token.ValueText;
-            case InterpolatedStringExpressionSyntax interpolated:
-                return InterpolatedText(interpolated);
-            case BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression } binary:
-                var sb = new StringBuilder();
-                var any = false;
-                AppendConcatenation(binary, sb, ref any);
-                return any ? sb.ToString() : null;
-            default:
-                return null;
-        }
-    }
-
-    private static void AppendConcatenation(ExpressionSyntax expression, StringBuilder sb, ref bool any) {
-        switch (expression) {
-            case BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression } binary:
-                AppendConcatenation(binary.Left, sb, ref any);
-                AppendConcatenation(binary.Right, sb, ref any);
-                return;
-            case ParenthesizedExpressionSyntax parenthesized:
-                AppendConcatenation(parenthesized.Expression, sb, ref any);
-                return;
-            case LiteralExpressionSyntax { RawKind: (int)SyntaxKind.StringLiteralExpression } literal:
-                sb.Append(literal.Token.ValueText);
-                any = true;
-                return;
-            case InterpolatedStringExpressionSyntax interpolated:
-                sb.Append(InterpolatedText(interpolated));
-                any = true;
-                return;
-            default:
-                // A value the code computes breaks the text: nothing is read across it, and a name it touches is only
-                // part of a name ("FROM billing." + table), so the hole keeps the text's own spacing.
-                sb.Append(Hole);
-                return;
-        }
-    }
-
-    private static string InterpolatedText(InterpolatedStringExpressionSyntax interpolated) {
-        var sb = new StringBuilder();
-        foreach (var content in interpolated.Contents)
-            if (content is InterpolatedStringTextSyntax text)
-                sb.Append(text.TextToken.ValueText);
-            else
-                sb.Append(Hole);
-
-        return sb.ToString();
     }
 
     private static SqlUse ToSqlUse(SqlRelationScanner.Use use, LocationInfo location) {
@@ -595,17 +549,27 @@ internal static class ModuleReadDiscovery {
 
         var uses = new List<SqlUse>();
         foreach (var attribute in ctx.Attributes) {
-            if (attribute.ConstructorArguments.Length == 0 || attribute.ConstructorArguments[0].Value is not string table)
+            if (RecordTable(attribute) is not { } table)
                 continue;
 
             var location = LocationInfo.From(attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation());
-            if (SqlRelationScanner.ParseRelation(table) is { } relation)
-                uses.Add(new SqlUse(relation, false, location));
-            else if (SqlRelationScanner.ParseUnqualified(table) is { } name)
-                uses.Add(new SqlUse(name, false, location) { Unqualified = true });
+            uses.Add(table.Schema is null
+                ? new SqlUse(table.Name, false, location) { Unqualified = true }
+                : new SqlUse(table.Schema + "." + table.Name, false, location));
         }
 
         return uses.Count == 0 ? null : new CodeUses(NamespaceOf(type), OptionalSourcesOf(type), uses.ToEquatableArray());
+    }
+
+    /// <summary>
+    /// The table a <c>[SqlRecord]</c> names, normalized, or <see langword="null"/> when the build cannot read it here: the
+    /// attribute names none (the SQL generator derives it from the type's name), or names something that is no relation.
+    /// One reading for the record's own declaration and for its <c>Table</c> in another type's SQL text.
+    /// </summary>
+    internal static SqlRelationScanner.KnownRelation? RecordTable(AttributeData attribute) {
+        return attribute.ConstructorArguments.Length > 0 && attribute.ConstructorArguments[0].Value is string table
+            ? SqlRelationScanner.ParseName(table)
+            : null;
     }
 
     private static ScriptUses? ReadScript(AdditionalText file, CancellationToken ct) {
@@ -613,12 +577,13 @@ internal static class ModuleReadDiscovery {
             return null;
 
         var content = text.ToString();
-        var uses = SqlRelationScanner.Scan(content, true);
+        var skipped = new List<SqlRelationScanner.Incomplete>();
+        var uses = SqlRelationScanner.Scan(content, true, skipped);
         var name = Path.GetFileName(file.Path);
         var isMigrationScript = IsMigrationScriptName(name);
         // Only a migration script runs with a module's role, so only there is SECURITY DEFINER a door (ADR-0181).
         var definers = isMigrationScript ? SqlRelationScanner.FindSecurityDefiner(content) : [];
-        if (uses.Count == 0 && definers.Count == 0)
+        if (uses.Count == 0 && definers.Count == 0 && skipped.Count == 0)
             return null;
 
         LocationInfo At(int start, int length) {
@@ -630,7 +595,12 @@ internal static class ModuleReadDiscovery {
             file.Path,
             isMigrationScript,
             uses.Select(use => ToSqlUse(use, At(use.Start, use.Length))).Distinct().ToEquatableArray(),
-            definers.Select(definer => At(definer.Start, definer.Length)).ToEquatableArray());
+            definers.Select(definer => At(definer.Start, definer.Length)).ToEquatableArray()) {
+            // Once per script, at its first name the text completes (ELMOD035).
+            Incomplete = skipped.Count > 0
+                ? new IncompleteUse(ModuleSqlText.Fragment(content, skipped[0]), At(skipped[0].Start, skipped[0].Length))
+                : null
+        };
     }
 
     // The relations of a PostgreSQL schema snapshot; none for a project without one, with two, with an unreadable one
@@ -1011,9 +981,15 @@ internal static class ModuleReadDiscovery {
             var reader = ModuleScanner.FindBest(ResourceName(script.Path, scope), modules)?.Name;
             foreach (var use in script.Uses)
                 Attribute(reader, use, script.IsMigrationScript, EquatableArray<string>.Empty);
-            if (reader is not null)
-                foreach (var definer in script.SecurityDefiners)
-                    diagnostics.Add(DiagnosticInfo.Create(SecurityDefiner, definer, reader));
+            if (reader is null)
+                continue;
+
+            foreach (var definer in script.SecurityDefiners)
+                diagnostics.Add(DiagnosticInfo.Create(SecurityDefiner, definer, reader));
+            // A script has no pragma: its ELMOD035 is reported here, the code's by IncompleteRelationNameAnalyzer.
+            if (script.Incomplete is { } name)
+                diagnostics.Add(DiagnosticInfo.Create(IncompleteRelationNameAnalyzer.Descriptor, name.Location, reader,
+                    name.Fragment));
         }
 
         Check(reads.Select(static read => (read, true)), optional, known, null, diagnostics);

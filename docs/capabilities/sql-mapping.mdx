@@ -59,7 +59,7 @@ SQL with `@name` placeholders on a `static partial` method, whose body the gener
 checked when the project builds ([Declared queries](#declared-queries)):
 
 ```csharp
-[Handler]
+[Operation]
 public sealed partial class ListOrders(ISqlSession db) {
     public async ValueTask<Result<List<Order>>> HandleAsync(ListOrdersQuery query, CancellationToken ct) {
         return await OfCustomerAsync(db, query.CustomerName, query.Status, ct);
@@ -606,7 +606,7 @@ removes. How you obtain the session states the semantics:
 ```csharp
 // The default: a scoped handler injects ISqlSession — every read and write below runs on the
 // request's connection and joins its unit of work; the decorator commits or rolls back by Result.
-[Handler]
+[Operation]
 public sealed class CloseOrder(ISqlSession db) {
     public async ValueTask<Result> HandleAsync(CloseOrderCommand command, CancellationToken ct) {
         await db.ExecuteAsync(
@@ -1164,7 +1164,7 @@ hand-written queries (a list of deleted orders) and `InsertAsync(new OrderArchiv
 The version of an archived row means nothing: `xmin` reads the archive row's own.
 
 **Retention.** `RetentionDays` gives `OrderArchived.Retention` and `PurgeExpiredAsync`; a
-[scheduled job](/docs/capabilities/scheduling) calls it. Erasing one person's data before that is a hand-written
+[scheduled job](/docs/capabilities/schedules-and-timers) calls it. Erasing one person's data before that is a hand-written
 `UPDATE` or `DELETE` on the archive table.
 
 `[SqlArchive]` on a record without a key, on one that maps `archived_at` or `archived_by`, on one whose archive is its
@@ -1180,7 +1180,7 @@ static sort map names the keys a client may sort by. The handler writes its quer
 `SELECT` of the record's columns with its filter, and the session does the rest:
 
 ```csharp
-[Handler("orders.list")]
+[Operation("orders.list")]
 [HttpEndpoint("orders")]
 [ProducesError(PagingErrorCodes.SortKeyUnknown, ErrorKind.Validation)]
 public sealed class ListOrders(ISqlSession db) : IHandler<ListOrders.Query, Result<OffsetPage<Order>>> {
@@ -1611,7 +1611,7 @@ public sealed class WorldTick(ISqlDatabase db) {          // singleton-eligible:
 ```
 
 ```csharp
-[Handler]
+[Operation]
 public sealed class PlaceOrder(ISqlSession db) {
     public async ValueTask<Result> HandleAsync(PlaceOrderCommand command, CancellationToken ct) {
         await db.InsertAsync(command.Order, ct);

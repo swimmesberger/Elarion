@@ -80,7 +80,7 @@ A host that writes its own `OnModelCreating` can skip the attribute and call
 That is the point. Neither of these mentions the tenant, and both are correct:
 
 ```csharp
-[Handler("crm.contacts.list")]
+[Operation("crm.contacts.list")]
 public sealed class ListContacts(AppDbContext db) : IHandler<ListContacts.Query, Result<Page<ContactDto>>> {
     public async ValueTask<Result<Page<ContactDto>>> HandleAsync(Query request, CancellationToken ct) =>
         await db.Contacts                                    // already scoped to the caller's tenant
@@ -89,7 +89,7 @@ public sealed class ListContacts(AppDbContext db) : IHandler<ListContacts.Query,
                 cancellationToken: ct);
 }
 
-[Handler("crm.contacts.create")]
+[Operation("crm.contacts.create")]
 public sealed class CreateContact(AppDbContext db) : IHandler<CreateContact.Command, Result<Guid>> {
     public async ValueTask<Result<Guid>> HandleAsync(Command request, CancellationToken ct) {
         var contact = new Contact { Name = request.Name };   // TenantId stamped on save
@@ -228,8 +228,9 @@ and never names its tenant column; work in the system scope suppresses it on its
 scoped record maps a constraint without the tenant column: a value one tenant holds would be taken in every tenant.
 
 An integration event records the tenant it was published in, and the [outbox](/docs/capabilities/events/backends)
-delivers it to its consumers inside that tenant's scope. A [scheduled job](/docs/capabilities/scheduling) runs in
-no tenant: enter each one with `tenant.Scope(id)`, or declare the system scope, as below.
+delivers it to its consumers inside that tenant's scope. A [durable job](/docs/capabilities/jobs) runs in the tenant
+that enqueued it. A [scheduled job](/docs/capabilities/schedules-and-timers) on one database runs in no tenant: enter
+each one with `tenant.Scope(id)`, or declare the system scope, as below.
 
 ### Row-level security
 
@@ -271,17 +272,22 @@ Declare it. A background job crossing tenants is legitimate; *silently omitting 
 the two must not look alike.
 
 ```csharp
-public sealed class PurgeExpiredSessions(AppDbContext db, ITenantContext tenant) {
-    [ScheduledJob("sessions.purgeExpired", Cron = "0 3 * * *")]
-    public async Task RunAsync(CancellationToken ct) {
+[Job("sessions.purgeExpired")]
+[Schedule(Cron = "0 3 * * *")]
+public sealed class PurgeExpiredSessions(AppDbContext db, ITenantContext tenant) : IHandler<PurgeExpiredSessions.Command> {
+    public sealed record Command : ICommand;
+
+    public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
         using var _ = tenant.SystemScope();            // deliberately every tenant — greppable
         await db.Sessions.Where(s => s.ExpiresAt < DateTimeOffset.UtcNow).ExecuteDeleteAsync(ct);
+        return Result.Success();
     }
 }
 ```
 
 To act as one tenant at a time instead — the usual shape for a per-tenant worker — enter each one (on a store per
-tenant, [`ITenantLoop`](/docs/capabilities/tenant-stores#6-work-across-tenants) does this for you):
+tenant a schedule already runs once in each tenant, see
+[Work across tenants](/docs/capabilities/tenant-stores#6-work-across-tenants)):
 
 ```csharp
 foreach (var tenantId in await LoadActiveTenantsAsync(ct)) {

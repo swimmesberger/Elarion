@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -58,17 +59,18 @@ internal static class BulkWriteExecutor {
     /// </summary>
     internal const int InsertArrayThreshold = 2_000;
 
-    private static readonly AsyncLocal<BulkWriteMechanism?> Forced = new();
+    // Keyed by the context whose calls it forces, and gone with it; empty in an application.
+    private static readonly ConditionalWeakTable<DbContext, ForcedMechanism> Forced = new();
 
     /// <summary>
-    /// Makes the calls of the current asynchronous flow take <paramref name="mechanism"/> instead of the one
+    /// Makes the bulk calls on <paramref name="context"/> take <paramref name="mechanism"/> instead of the one
     /// <see cref="Choose"/> picks, until the result is disposed. For tests and benchmarks only; a call the
     /// mechanism cannot carry fails.
     /// </summary>
-    internal static IDisposable ForceMechanism(BulkWriteMechanism mechanism) {
-        var previous = Forced.Value;
-        Forced.Value = mechanism;
-        return new ForcedScope(previous);
+    internal static IDisposable ForceMechanism(DbContext context, BulkWriteMechanism mechanism) {
+        var forced = new ForcedMechanism(context, mechanism);
+        Forced.Add(context, forced);
+        return forced;
     }
 
     public static async Task<long> ExecuteAsync<TEntity>(
@@ -170,7 +172,8 @@ internal static class BulkWriteExecutor {
                     readBack.GeneratedKeyProperties);
 
             BulkWriteMechanism mechanism;
-            if (Forced.Value is { } forced) {
+            if (Forced.TryGetValue(context, out var entry)) {
+                var forced = entry.Mechanism;
                 EnsureCanCarry(forced, prepared, instances.Length, readBack: true);
                 mechanism = forced;
             }
@@ -290,7 +293,8 @@ internal static class BulkWriteExecutor {
             var arraysCarryColumns = prepared.Copy.ArrayColumns is not null;
 
             BulkWriteMechanism mechanism;
-            if (Forced.Value is { } forced) {
+            if (Forced.TryGetValue(context, out var entry)) {
+                var forced = entry.Mechanism;
                 EnsureCanCarry(forced, prepared, count, readBack: false);
                 mechanism = forced;
                 // A forced copy sends the check too, whatever it answers: it is the pipeline command before the
@@ -823,9 +827,11 @@ internal static class BulkWriteExecutor {
         ISqlGenerationHelper SqlHelper)
         where TEntity : class;
 
-    private sealed class ForcedScope(BulkWriteMechanism? previous) : IDisposable {
+    private sealed class ForcedMechanism(DbContext context, BulkWriteMechanism mechanism) : IDisposable {
+        public BulkWriteMechanism Mechanism => mechanism;
+
         public void Dispose() {
-            Forced.Value = previous;
+            Forced.Remove(context);
         }
     }
 }

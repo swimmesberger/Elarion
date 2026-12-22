@@ -14,8 +14,9 @@ here or in a pattern rule, never in a router, a mirror or a pointer file.
 - `src/`: the packages. `Elarion.Abstractions` (contracts), `Elarion` (core), provider, protocol and host
   packages, the `*.Generators` projects bundled by them, and the npm packages (`src/elarion-*`), members of the
   npm workspace the root `package.json` declares.
-- `tests/`: `Elarion.Tests` (the one test project), `Elarion.Benchmarks`, and `Elarion.Benchmarks.WebApp`, the
-  idiomatic application its end-to-end web benchmark runs.
+- `tests/`: `Elarion.Tests` (the one test project), `Elarion.Tests.Fixtures` (modules that `Elarion.Generators`
+  builds as an application's assembly, for the tests and the benchmarks that need generated code), `Elarion.Benchmarks`,
+  and `Elarion.Benchmarks.WebApp`, the idiomatic application its end-to-end web benchmark runs.
 - `samples/`: applications that show the intended use of the framework.
 - `docs/`: project knowledge beyond the code, and the content source of the documentation website. Two kinds
   of pages, told apart by extension: `.mdx` pages are published and describe shipped behavior; `.md` pages
@@ -60,7 +61,9 @@ npm pack --dry-run --workspace src/elarion-ui        # each npm package you chan
 
 The npm packages and the samples' web apps and UI packages are one npm workspace (root `package.json`, one
 `package-lock.json`, ADR-0199): install at the root, never in a member's folder, and add a new sample web app or UI
-package that links a package with `file:` to `workspaces`.
+package that links a package with `file:` to `workspaces`. `Elarion.Jobs` carries its module's UI package
+(`src/Elarion.Jobs/web`, a workspace member): `dotnet pack` refuses the package while that UI package is not built, so
+run `npm ci && npm run build` before `dotnet build` when you pack.
 
 Run `dotnet run --project tests/Elarion.Benchmarks -c Release` for relevant performance-sensitive changes. The `net11.0`
 build compiles with runtime async (ADR-0092; `ElarionRuntimeAsync=false` opts out); when a change touches async hot paths,
@@ -156,8 +159,17 @@ instead of weakening a guarantee silently. What SQLite does support must be corr
   exist, choose the simplest coherent one, implement it, and record the choice and the rejected alternatives in
   the ADR as revisable. A pre-1.0 decision can be revisited; an unshipped feature helps nobody. Defer only when
   no answer makes sense yet, or when the choice would be unsafe (a default that fails open).
+- Remove, do not deprecate. A replaced attribute, type, option or diagnostic is deleted in the change that replaces
+  it. `CHANGELOG.md` names what went and what to write instead, and the published page shows the new form: a person
+  or an agent migrates from those. No `[Obsolete]` stub, transitional warning or compatibility switch stays behind
+  for the hint.
 - Prefer compile-time generation over runtime reflection scanning. Framework paths must preserve trimming
   and AOT friendliness; a reflection fallback is an explicit, isolated opt-in, not a quiet default.
+- State does not travel on the execution flow. A fact a piece of code needs reaches it as a parameter, a field of
+  an object it holds, a scoped service, or the registration it resolves. Ambient state (an `AsyncLocal`, a
+  `ThreadLocal`, a `[ThreadStatic]` field) needs a really good reason, and most uses have none: explore those four
+  first, and add one only with a decision record that says why none of them works and what was tried. ADR-0247
+  sets the conditions and lists the ones the packages hold.
 
 ## Commits and pull requests
 

@@ -46,7 +46,7 @@ public sealed class SqlArchiveAttribute(string? archiveTable = null) : Attribute
     /// <summary>
     /// How many days an archived row is kept, counted from <c>archived_at</c>; 0, the default, keeps it until a
     /// statement deletes it. With a period the generated <c>{Type}Archived</c> gets <c>Retention</c> and
-    /// <c>PurgeExpiredAsync</c>, which a scheduled job of the application runs.
+    /// <c>PurgeExpiredAsync</c>, which a job of the application runs on a schedule.
     /// </summary>
     public int RetentionDays { get; init; }
 }

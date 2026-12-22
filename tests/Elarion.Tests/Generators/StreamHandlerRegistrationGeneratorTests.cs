@@ -32,17 +32,14 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
     }
 
     [Fact]
-    public void AStream_RunsAsItsModuleCode_JustInsideObservability_WhenTheHostTracksIt() {
+    public void AStream_HasNoModuleCodeStage() {
         var generated = Generated(Source(""), "Sample_Handlers_ReadHandler.stream.g.cs");
 
-        generated.Should().Contain(
-            "if (sp.GetService<global::Elarion.Abstractions.Modules.ModuleCodeTracking>() is not null) {");
-        generated.Should().Contain("steps?.Add(new(typeof(global::Elarion.Pipeline.StreamModuleCodeDecorator<,>), true));");
-        var moduleCode = generated.IndexOf("new global::Elarion.Pipeline.StreamModuleCodeDecorator<", StringComparison.Ordinal);
-        moduleCode.Should().BeGreaterThan(
-            generated.IndexOf("new global::Sample.Handlers.OuterStreamDecorator<", StringComparison.Ordinal));
-        moduleCode.Should().BeLessThan(
-            generated.IndexOf("new global::Elarion.Pipeline.StreamObservabilityDecorator<", StringComparison.Ordinal));
+        // Spec 0089, FR-022: nothing is entered for the module whose stream runs; the outer slot sits inside observability.
+        generated.Should().NotContain("ModuleCode");
+        generated.IndexOf("new global::Sample.Handlers.OuterStreamDecorator<", StringComparison.Ordinal).Should()
+            .BePositive().And.BeLessThan(
+                generated.IndexOf("new global::Elarion.Pipeline.StreamObservabilityDecorator<", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -274,7 +271,7 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                               namespace Sample.App {
                                   [AppModule("App")] public static class AppModule { }
                                   [RequirePermission("reports", "read")] public abstract class SecuredBase { }
-                                  [AllowAnonymous] [FeatureGate(Negate = true)]
+                                  [Operation] [AllowAnonymous] [FeatureGate(Negate = true)]
                                   public sealed class ExportHandler : SecuredBase, IStreamHandler<Request, string> {
                                       public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(Request request, CancellationToken ct) =>
                                           ValueTask.FromResult(Result<IAsyncEnumerable<string>>.Success(Values()));
@@ -292,15 +289,18 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
 
     [Fact]
     public void AStreamThatDeclaresNoRequirement_RequiresItsOperationsPermission() {
-        // ADR-0141, aligned with the unary path: the permission named like the operation, "{module}.{operation}".
+        // ADR-0141, aligned with the unary path: the permission named like the operation, "{module}.{operation}". Spec
+        // 0086, FR-007: a stream handler takes it with [Operation].
         const string source = """
                               using System.Collections.Generic; using System.Threading; using System.Threading.Tasks;
                               using Elarion.Abstractions; using Elarion.Abstractions.Authorization; using Elarion.Abstractions.Modules;
                               namespace Sample.App {
                                   [AppModule("Reports")] public static class ReportsModule { }
                                   public sealed record Request;
+                                  [Operation]
                                   public sealed class ExportRowsHandler : IStreamHandler<Request, string> {
                                       public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(Request r, CancellationToken ct) => throw null!; }
+                                  [Operation]
                                   [RequireAuthenticated]
                                   public sealed class ExportOwnRowsHandler : IStreamHandler<Request, string> {
                                       public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(Request r, CancellationToken ct) => throw null!; }
@@ -313,6 +313,31 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
             .Should().Contain("IAuthorizer>(), \"reports.exportRows\", new");
         Get(result, "Sample_App_ExportOwnRowsHandler.stream.g.cs")
             .Should().Contain("IAuthorizer>(), null, new");
+    }
+
+    [Fact]
+    public void Spec0086_FR002_FR012_AStreamOperation_TakesItsExplicitNameForItsPermission() {
+        // FR-008, FR-012: [Operation("…")] on a stream handler names its permission; without a name it is inferred.
+        const string source = """
+                              using System.Collections.Generic; using System.Threading; using System.Threading.Tasks;
+                              using Elarion.Abstractions; using Elarion.Abstractions.Modules;
+                              namespace Sample.App {
+                                  [AppModule("Reports")] public static class ReportsModule { }
+                                  public sealed record Request;
+                                  [Operation("history.tail")]
+                                  public sealed class TailHistoryHandler : IStreamHandler<Request, string> {
+                                      public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(Request r, CancellationToken ct) => throw null!; }
+                                  [Operation]
+                                  public sealed class ExportRowsHandler : IStreamHandler<Request, string> {
+                                      public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(Request r, CancellationToken ct) => throw null!; }
+                              }
+                              """;
+
+        var result = Run(source);
+
+        result.Diagnostics.Should().NotContain(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning);
+        Get(result, "Sample_App_TailHistoryHandler.stream.g.cs").Should().Contain("IAuthorizer>(), \"history.tail\", new");
+        Get(result, "Sample_App_ExportRowsHandler.stream.g.cs").Should().Contain("IAuthorizer>(), \"reports.exportRows\", new");
     }
 
     [Fact]
@@ -453,7 +478,7 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
             .Select(static path => SharedMetadataReferences.FromFile(path));
         return tpa.Concat([
             SharedMetadataReferences.FromFile(typeof(IStreamHandler<,>).Assembly.Location),
-            SharedMetadataReferences.FromFile(typeof(StreamHandlerInvoker).Assembly.Location),
+            SharedMetadataReferences.FromFile(typeof(StreamOperationInvoker).Assembly.Location),
             SharedMetadataReferences.FromFile(typeof(Microsoft.Extensions.DependencyInjection.ElarionValidationServiceCollectionExtensions)
                 .Assembly.Location)
         ]).ToArray();
@@ -492,6 +517,7 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
                      public sealed record Request([property: StringLength(20)] string Name);
                      public sealed record UnaryRequest(string Name);
 
+                     [Operation]
                      {{handlerAttribute}}
                      public sealed class ReadHandler : IStreamHandler<Request, string>, IHandler<UnaryRequest, Result<string>> {
                          public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(Request request, CancellationToken ct) =>
@@ -589,6 +615,7 @@ public sealed class StreamHandlerRegistrationGeneratorTests {
 
                                                public sealed record UnaryRequest(int Id);
                                                public sealed record StreamRequest(int Id);
+                                               [Operation]
                                                [AllowAnonymous]
                                                public sealed class DualHandler : IHandler<UnaryRequest, Result<string>>, IStreamHandler<StreamRequest, string> {
                                                    public static int Instances;

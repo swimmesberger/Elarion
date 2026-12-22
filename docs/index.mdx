@@ -16,7 +16,7 @@ jobs, event consumers, policy catalogs, actor facades, and data-access metadata 
 source generators at compile time instead of scanned by reflection at startup.
 
 ```csharp
-[Handler("clients.get")]
+[Operation("clients.get")]
 public sealed class GetClient(AppDbContext db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
     public sealed record Query(Guid Id);
@@ -44,7 +44,7 @@ registration list.
 
 <Cards>
   <Card title="Compile-time, not reflection" href="/docs/concepts/source-generation">
-    Handlers, services, modules, RPC maps, validation metadata, and scheduled jobs are generated as
+    Handlers, services, modules, RPC maps, validation metadata, jobs, and node timers are generated as
     ordinary DI code. Startup is deterministic and AOT-friendly; missing wiring is a build error,
     not a runtime surprise.
   </Card>
@@ -57,17 +57,17 @@ registration list.
     HTTP problem details, MCP, or any other protocol.
   </Card>
   <Card title="End-to-end operations" href="/docs/capabilities/transports/operations">
-    Mark a handler with `[Handler]`, serve it at its own URL, export a schema at build time, and
+    Mark a handler with `[Operation]`, serve it at its own URL, export a schema at build time, and
     generate a typed TypeScript + Zod client — without hand-writing DTOs.
   </Card>
   <Card title="AI-native, no extra code" href="/docs/capabilities/transports/mcp">
-    Expose the same `[Handler]` handlers to AI agents as an MCP server. Tool names, descriptions,
+    Expose the same `[Operation]` handlers to AI agents as an MCP server. Tool names, descriptions,
     and input schemas are generated from your handlers and `[Description]` attributes at compile
     time — no separate tool layer, no duplicated schemas.
   </Card>
-  <Card title="In-process scheduling" href="/docs/capabilities/scheduling">
-    Source-generated scheduled jobs share one scheduler with explicit overlap, misfire, and
-    resilience policies — and full OpenTelemetry instrumentation.
+  <Card title="Durable jobs and schedules" href="/docs/concepts/background-work">
+    A command handler that runs later, stored with your data, retried and taken over after a crash; a schedule
+    starts it by the clock, once across all nodes.
   </Card>
   <Card title="Declarative feature flags" href="/docs/concepts/feature-flags">
     Gate any handler behind a flag with `[FeatureGate]` — runtime rollouts, kill switches, and
@@ -75,9 +75,9 @@ registration list.
     gate returns 404 so the feature name never leaks.
   </Card>
   <Card title="Declarative authorization" href="/docs/concepts/authorization">
-    Gate any handler with `[RequirePermission]`/`[RequireRole]`/`[RequireClaim]`/`[RequirePolicy]` — the
-    generator auto-attaches the decorator, so the same rules apply on the operation wire, MCP, and HTTP.
-    Opt-in deny-by-default, and no ASP.NET coupling.
+    Only an `[Operation]` is a way in, and it requires its own permission unless it declares
+    `[RequirePermission]`/`[RequireRole]`/`[RequireClaim]`/`[RequirePolicy]` instead. The check runs where a caller
+    enters, the same on the operation wire, MCP, and HTTP, and fails closed. No ASP.NET coupling.
   </Card>
   <Card title="Resource & data-level access control" href="/docs/concepts/resource-authorization">
     Point-check a resource with `[RequireResource]`, or filter whole result sets at the database with
@@ -96,13 +96,13 @@ registration list.
 
 ## Choose the right runtime shape
 
-The framework now covers several kinds of work, but they are not interchangeable. Start with the
+The framework covers several kinds of work, but they are not interchangeable. Start with the
 simplest shape whose correctness contract fits:
 
 <Cards>
   <Card title="Request or command" href="/docs/concepts/handlers">
-    Use a handler for bounded request/reply work. It is the transport-facing gate for authorization,
-    validation, transactions, idempotency, resilience, caching, and audit policy.
+    Use a handler for bounded request/reply work, and `[Operation]` on it when a caller may reach it. Its
+    pipeline applies authorization, validation, transactions, idempotency, resilience, caching, and audit policy.
   </Card>
   <Card title="Deferred response to one request" href="/docs/capabilities/transports/server-streaming">
     Use a cold stream when one request returns lazy output such as an export, token output, or tail query.

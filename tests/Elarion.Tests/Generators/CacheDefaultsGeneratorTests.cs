@@ -40,7 +40,7 @@ public sealed class CacheDefaultsGeneratorTests {
     public void ACacheableQueryWithoutTags_IsCachedUnderItsResource() {
         const string source = Preamble +
                               """
-                                  [Handler("invoices.list")]
+                                  [Operation("invoices.list")]
                                   [Cacheable]
                                   public sealed class ListInvoicesHandler : IHandler<ListInvoicesQuery, Result<int>> {
                                       public ValueTask<Result<int>> HandleAsync(ListInvoicesQuery request, CancellationToken ct) =>
@@ -61,7 +61,7 @@ public sealed class CacheDefaultsGeneratorTests {
     public void ACacheableQuery_IsAlsoCachedUnderTheResourcesItReads() {
         const string source = Preamble +
                               """
-                                  [Handler("invoices.list")]
+                                  [Operation("invoices.list")]
                                   [Reads("clients")]
                                   [Cacheable]
                                   public sealed class ListInvoicesHandler : IHandler<ListInvoicesQuery, Result<int>> {
@@ -80,7 +80,7 @@ public sealed class CacheDefaultsGeneratorTests {
     public void ACommand_InvalidatesItsResource_WhenAHandlerCacheIsRegistered() {
         const string source = Preamble +
                               """
-                                  [Handler("invoices.create")]
+                                  [Operation("invoices.create")]
                                   public sealed class CreateInvoiceHandler : IHandler<CreateInvoiceCommand, Result<int>> {
                                       public ValueTask<Result<int>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) =>
                                           ValueTask.FromResult(Result<int>.Success(1));
@@ -101,7 +101,7 @@ public sealed class CacheDefaultsGeneratorTests {
     public void ACommand_AlsoInvalidatesTheResourcesItWrites() {
         const string source = Preamble +
                               """
-                                  [Handler("invoices.create")]
+                                  [Operation("invoices.create")]
                                   [Writes("clients")]
                                   public sealed class CreateInvoiceHandler : IHandler<CreateInvoiceCommand, Result<int>> {
                                       public ValueTask<Result<int>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) =>
@@ -119,7 +119,7 @@ public sealed class CacheDefaultsGeneratorTests {
     public void ADeclaredCacheInvalidateWithoutTags_InvalidatesTheResource_AndRequiresTheCache() {
         const string source = Preamble +
                               """
-                                  [Handler("invoices.create")]
+                                  [Operation("invoices.create")]
                                   [CacheInvalidate]
                                   public sealed class CreateInvoiceHandler : IHandler<CreateInvoiceCommand, Result<int>> {
                                       public ValueTask<Result<int>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) =>
@@ -140,7 +140,7 @@ public sealed class CacheDefaultsGeneratorTests {
     public void AQuery_InvalidatesNothing() {
         const string source = Preamble +
                               """
-                                  [Handler("invoices.list")]
+                                  [Operation("invoices.list")]
                                   public sealed class ListInvoicesHandler : IHandler<ListInvoicesQuery, Result<int>> {
                                       public ValueTask<Result<int>> HandleAsync(ListInvoicesQuery request, CancellationToken ct) =>
                                           ValueTask.FromResult(Result<int>.Success(1));
@@ -157,7 +157,7 @@ public sealed class CacheDefaultsGeneratorTests {
         // A singleton handler cannot resolve the scoped cache when its chain is built.
         const string source = Preamble +
                               """
-                                  [Handler("invoices.create", Scope = ServiceScope.Singleton)]
+                                  [Operation("invoices.create"), HandlerScope(ServiceScope.Singleton)]
                                   [AllowAnonymous]
                                   public sealed class CreateInvoiceHandler : IHandler<CreateInvoiceCommand, Result<int>> {
                                       public ValueTask<Result<int>> HandleAsync(CreateInvoiceCommand request, CancellationToken ct) =>
@@ -175,7 +175,7 @@ public sealed class CacheDefaultsGeneratorTests {
         // A name without a dot declares no resource, so there is nothing to cache under.
         const string source = Preamble +
                               """
-                                  [Handler("listEverything")]
+                                  [Operation("listEverything")]
                                   [Cacheable]
                                   public sealed class ListInvoicesHandler : IHandler<ListInvoicesQuery, Result<int>> {
                                       public ValueTask<Result<int>> HandleAsync(ListInvoicesQuery request, CancellationToken ct) =>

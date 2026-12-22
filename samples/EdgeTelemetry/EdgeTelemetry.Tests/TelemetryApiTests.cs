@@ -7,7 +7,9 @@ using System.Text.Json.Serialization.Metadata;
 using AwesomeAssertions;
 using EdgeTelemetry.Api.Modules.Telemetry;
 using EdgeTelemetry.Api.Modules.Telemetry.Handlers;
+using EdgeTelemetry.Api.Modules.Telemetry.Objects;
 using Elarion.Abstractions;
+using Elarion.Abstractions.DurableObjects;
 using Elarion.Abstractions.Paging;
 using Elarion.Migrations;
 using Elarion.Spreadsheets;
@@ -63,7 +65,7 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
         };
         ActivitySource.AddActivityListener(listener);
 
-        // Every handler requires its operation's permission (ADR-0141): without the device key the caller is anonymous
+        // Every operation requires its own permission (ADR-0141): without the device key the caller is anonymous
         // and refused, with it the device role holds every permission.
         using var anonymous = host.CreateClient();
         using var refused = await anonymous.GetAsync("/devices/edge-1/history?metric=temperature&limit=1", Ct);
@@ -287,6 +289,48 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
         using var refused = await client.GetAsync("/devices?sort=name%3B%20DROP%20TABLE%20devices", Ct);
         refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await refused.Content.ReadAsStringAsync(Ct)).Should().Contain("paging.sort_key_unknown");
+    }
+
+    // Each device of a batch hears of its latest reading through its durable object (spec 0074), in the ingest's
+    // transaction; a late batch older than that changes nothing, and the alarm waits a window after the latest reading.
+    [Fact]
+    public async Task Ingest_TellsEachDeviceItsLatestReading_ThroughItsDurableObject() {
+        using var client = await StartAsync();
+        var now = DateTimeOffset.UtcNow;
+        ReadingInput[] batch = [
+            new() { DeviceId = "beat-1", Metric = "temperature", Value = 1, RecordedAt = now.AddMinutes(-2) },
+            new() { DeviceId = "beat-1", Metric = "humidity", Value = 2, RecordedAt = now.AddMinutes(-1) },
+            new() { DeviceId = "beat-2", Metric = "temperature", Value = 3, RecordedAt = now.AddMinutes(-3) }
+        ];
+        (await client.PostAsJsonAsync("/readings", batch, Json<ReadingInput[]>(), Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        ReadingInput[] late = [
+            new() { DeviceId = "beat-1", Metric = "temperature", Value = 0, RecordedAt = now.AddMinutes(-10) }
+        ];
+        (await client.PostAsJsonAsync("/readings", late, Json<ReadingInput[]>(), Ct))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        await using var scope = host.Services.CreateAsyncScope();
+        var objects = scope.ServiceProvider.GetRequiredService<IDurableObjects>();
+        (await objects.Get<IDeviceSilence>("beat-1").HeartbeatAsync(Ct)).Value
+            .Should().Be(new DeviceHeartbeat(now.AddMinutes(-1), Silent: false));
+        (await objects.Get<IDeviceSilence>("beat-2").HeartbeatAsync(Ct)).Value
+            .Should().Be(new DeviceHeartbeat(now.AddMinutes(-3), Silent: false));
+        (await objects.Get<IDeviceSilence>("never-heard").HeartbeatAsync(Ct)).Value.Should().BeNull();
+    }
+
+    // The job store that runs the alarms brings the Jobs module and its operations onto the operation wire. The device
+    // role holds the Telemetry module's permissions only, so a device that holds the shared key is refused them.
+    [Theory]
+    [InlineData("jobs.list")]
+    [InlineData("jobs.queues.list")]
+    public async Task ADevice_IsRefusedTheJobsModulesOperations(string operation) {
+        using var client = await StartAsync();
+
+        using var response = await client.PostAsync("/rpc/" + operation,
+            new StringContent("{}", System.Text.Encoding.UTF8, "application/json"), Ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Fact]

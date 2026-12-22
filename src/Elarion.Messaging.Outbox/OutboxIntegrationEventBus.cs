@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Elarion.Abstractions.Messaging;
-using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
+using Elarion.AmbientTenant;
 
 namespace Elarion.Messaging.Outbox;
 
@@ -46,9 +46,7 @@ internal sealed class OutboxIntegrationEventBus(
         var correlationId = Guid.CreateVersion7();
         var traceParent = Activity.Current?.Id;
         // The consumers run in the publisher's tenant; an event of the system scope or of no tenant names none (ADR-0190).
-        var tenantId = serviceProvider.GetService(typeof(ITenantContext)) is ITenantContext { IsSystemScope: false } tenant
-            ? tenant.TenantId
-            : null;
+        var tenantId = TenantLabel.Read(serviceProvider);
 
         // Most events have no role-routed consumers. The catalog records that once at startup so this path remains
         // one envelope, one append and O(1) with respect to consumer count.

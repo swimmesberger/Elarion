@@ -7,13 +7,13 @@ namespace Elarion.Abstractions.Dispatch;
 /// into the schema's <c>endpoints</c> block, from which the TypeScript client is generated (ADR-0219).
 /// </summary>
 /// <remarks>
-/// It describes a route; it registers nothing. A handler with this contract is in no <see cref="HandlerDispatcher"/>, so
+/// It describes a route; it registers nothing. A handler with this contract is in no <see cref="OperationDispatcher"/>, so
 /// the operation wire, MCP and connections cannot call it.
 /// </remarks>
 public sealed record HttpEndpointContract {
     /// <summary>
     /// The name of the endpoint in the generated client, <c>{module}.{handler}</c>: the operation name the handler would
-    /// have with <c>[Handler]</c>, which is also the permission it requires by default (ADR-0141).
+    /// have with <c>[Operation]</c>, which is also the permission it requires by default (ADR-0141).
     /// </summary>
     public required string Name { get; init; }
 
@@ -57,7 +57,7 @@ public sealed record HttpEndpointContract {
     public IReadOnlyList<ErrorContract> Errors { get; init; } = [];
 
     /// <summary>The module, the requirements and the hints of the handler, as for an operation (ADR-0085).</summary>
-    public HandlerClientMetadata? Client { get; init; }
+    public OperationClientMetadata? Client { get; init; }
 }
 
 /// <summary>One request member of an <see cref="HttpEndpointContract"/> and where its value travels.</summary>

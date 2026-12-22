@@ -1,4 +1,8 @@
+using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Hosting;
+using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Workflows;
+using Elarion.Jobs;
 using Elarion.Modules;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -9,10 +13,10 @@ namespace Elarion.Hosting;
 /// The composition's checks (ADR-0152, ADR-0153), one sentence per gap. Two run when the service provider is built,
 /// reading the service collection only, so they come before the container's own validation and before anything touches
 /// infrastructure: the host names a database, every composed module and part is written for it (ADR-0209), every
-/// capability a composed module uses has its provider, and every required port of a composed module has exactly one
-/// implementation. The rest run when the host starts, as its first
-/// hosted service: the database's connection string, which a host that only builds (the schema export) may lack, and
-/// the checks packages added that read the built provider.
+/// capability a composed module uses has its provider, every required port of a composed module has exactly one
+/// implementation, and no two composed jobs share a name or a former name (ADR-0221). The rest run when the host starts, as its first
+/// hosted service: the database's connection string, which a host that only builds (the schema export) may lack, every
+/// route by name has a way in (spec 0088, FR-013), and the checks packages added that read the built provider.
 /// </summary>
 internal sealed class ElarionStartCheck(
     IServiceProvider provider,
@@ -47,10 +51,24 @@ internal sealed class ElarionStartCheck(
             if (group.Key == ElarionCapability.Transactions && database is null)
                 continue;
 
+            if (group.Key == ElarionCapability.Jobs) {
+                JobStoreGaps(services, group.ToList(), gaps);
+                continue;
+            }
+
+            if (group.Key == ElarionCapability.DurableObjects && database is { Kind: not ElarionDatabaseKind.PostgreSql }) {
+                gaps.Add(DurableObjectsOffPostgreSql(group.ToList(), database));
+                continue;
+            }
+
             var first = group.First();
             var more = group.Sum(static r => r.Handlers.Count) - 1;
-            // A protected column's use names the type that injects the protector, a handler or a service.
-            var kind = group.Key == ElarionCapability.ProtectedColumns ? "Type" : "Handler";
+            // A protected column's use names the type that injects the protector, a handler or a service; a workflow's its class.
+            var kind = group.Key switch {
+                ElarionCapability.ProtectedColumns => "Type",
+                ElarionCapability.Workflows or ElarionCapability.DurableObjects => "Class",
+                _ => "Handler"
+            };
             gaps.Add(
                 $"{kind} {first.Handlers[0]} of module {first.Module}{(more > 0 ? $" (and {more} more)" : string.Empty)} "
                 + $"{ElarionComposition.Describe(group.Key)}, and no {first.Service.Name} is registered: {first.Remedy}.");
@@ -68,7 +86,109 @@ internal sealed class ElarionStartCheck(
                      .OrderBy(static r => r.Module, StringComparer.Ordinal))
             gaps.Add($"Module {settings.Module} declares settings, and the settings subsystem is not registered: {settings.Remedy}.");
 
+        // Two composed jobs with one name or former name (ADR-0221): a stored job of it would run with either.
+        var jobs = services
+            .Where(static descriptor => !descriptor.IsKeyedService)
+            .Select(static descriptor => descriptor.ImplementationInstance)
+            .OfType<JobDescriptor>()
+            .Distinct()
+            .ToList();
+        gaps.AddRange(JobCatalog.Conflicts(jobs));
+        // A workflow's runs are jobs stored under its name (spec 0083): a name it shares with a job or another workflow
+        // would advance a stored run with either.
+        var workflows = services
+            .Where(static descriptor => !descriptor.IsKeyedService)
+            .Select(static descriptor => descriptor.ImplementationInstance)
+            .OfType<WorkflowDescriptor>()
+            .Distinct()
+            .ToList();
+        gaps.AddRange(WorkflowConflicts(jobs, workflows));
+
         return gaps;
+    }
+
+    // A durable object on a host that is not on PostgreSQL (spec 0074, FR-028): Elarion.DurableObjects registers nothing
+    // there, and referencing it would not help, so the sentence names the database instead of the package.
+    private static string DurableObjectsOffPostgreSql(List<ElarionHostRequirement> uses, ElarionDatabase database) {
+        var first = uses[0];
+        var more = uses.Sum(static r => r.Handlers.Count) - 1;
+        var name = database.Kind switch {
+            ElarionDatabaseKind.Sqlite => "SQLite",
+            ElarionDatabaseKind.InMemory => "no SQL database (UseInMemory)",
+            _ => database.Kind.ToString()
+        };
+        return $"Class {first.Handlers[0]} of module {first.Module}{(more > 0 ? $" (and {more} more)" : string.Empty)} is a "
+               + $"durable object, which needs PostgreSQL, but the host runs on {name}: durable objects keep their state and "
+               + "lock their rows on PostgreSQL only (spec 0074, FR-028). Run the host on PostgreSQL (UsePostgreSql), or "
+               + "leave the object's module out of this host.";
+    }
+
+    private static List<string> WorkflowConflicts(List<JobDescriptor> jobs, List<WorkflowDescriptor> workflows) {
+        var conflicts = new List<string>();
+        if (workflows.Count == 0) return conflicts;
+
+        var taken = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var job in jobs)
+            foreach (var name in job.Aliases.Prepend(job.Name))
+                taken.TryAdd(name, $"job '{job.Name}' ({job.HandlerType.Name} of module {job.Module})");
+
+        foreach (var workflow in workflows) {
+            var describe = $"workflow '{workflow.Name}' ({workflow.WorkflowType.Name} of module {workflow.Module})";
+            foreach (var name in workflow.Aliases.Prepend(workflow.Name).Distinct(StringComparer.Ordinal)) {
+                if (taken.TryGetValue(name, out var other)) {
+                    conflicts.Add(
+                        $"The {describe} and the {other} share the name '{name}': a workflow's runs are jobs stored under "
+                        + "its name, so a stored one would run with either. Rename one, and list a former name in the "
+                        + "Aliases of one of them only.");
+                    continue;
+                }
+
+                taken[name] = describe;
+            }
+        }
+
+        return conflicts;
+    }
+
+    // The module of Elarion.Jobs whose operations read and change the job store (spec 0082).
+    private const string JobsModule = "Jobs";
+
+    // The job store's users without it (ADR-0221). The jobs in one sentence, as for any capability, naming the first by
+    // its job name as well, which is what its store and its operators know it by. The operations of the module Jobs in
+    // a sentence of their own, which names the module and its two ways out, since switching it off is one.
+    private static void JobStoreGaps(IServiceCollection services, List<ElarionHostRequirement> requirements, List<string> gaps) {
+        var provider = requirements[0];
+        var uses = requirements
+            .SelectMany(requirement => requirement.Handlers
+                .Select(handler => (requirement.Module, Handler: handler, Job: JobNameOf(services, requirement.Module, handler))))
+            .ToList();
+        var others = uses.Where(static use => !IsOperation(use)).ToList();
+        if (others.Count > 0) {
+            var (module, handler, job) = others[0];
+            var describe = job is null ? ElarionComposition.Describe(ElarionCapability.Jobs) : $"is the job '{job}'";
+            gaps.Add(
+                $"Handler {handler} of module {module}{(others.Count > 1 ? $" (and {others.Count - 1} more)" : string.Empty)} "
+                + $"{describe}, and no {provider.Service.Name} is registered: {provider.Remedy}.");
+        }
+
+        if (uses.Any(IsOperation))
+            gaps.Add(
+                $"Module {JobsModule} operates the job store, which Elarion.Jobs registers only on a SQL database, and no "
+                + $"{provider.Service.Name} is registered: name a SQL database with UsePostgreSql or UseSqlite, or switch the "
+                + $"module off by naming it in [assembly: SwitchableModules(\"{JobsModule}\")] and setting "
+                + $"Modules:{JobsModule}:Enabled to false.");
+
+        static bool IsOperation((string Module, string Handler, string? Job) use) {
+            return use.Job is null && string.Equals(use.Module, JobsModule, StringComparison.Ordinal);
+        }
+    }
+
+    private static string? JobNameOf(IServiceCollection services, string module, string handler) {
+        return services
+            .Where(static descriptor => !descriptor.IsKeyedService)
+            .Select(static descriptor => descriptor.ImplementationInstance)
+            .OfType<JobDescriptor>()
+            .FirstOrDefault(job => job.Module == module && job.HandlerType.Name == handler)?.Name;
     }
 
     // A module, or a part, written for another database (ADR-0209), said before anything migrates: one sentence per
@@ -94,11 +214,27 @@ internal sealed class ElarionStartCheck(
                 ? $"The host keeps a store per tenant on {database.Kind} without the tenant catalog's connection string."
                 : $"The host names a {database.Kind} database without a connection string.");
 
+        gaps.AddRange(RouteGaps(provider));
         foreach (var check in checks)
             if (check(provider) is { Length: > 0 } gap)
                 gaps.Add(gap);
 
         return gaps;
+    }
+
+    /// <summary>
+    /// A route by name whose handler is no operation (spec 0088, FR-013): the route calls the operation's way in, which
+    /// a handler without <c>[Operation]</c> has not, so it could serve no call. The generated registration maps only
+    /// operations; a route mapped by hand, or a handler registered by hand, can name one.
+    /// </summary>
+    internal static IEnumerable<string> RouteGaps(IServiceProvider provider) {
+        if (provider.GetService<OperationDispatcher>() is not { } dispatcher)
+            yield break;
+
+        foreach (var route in dispatcher.AllRoutes.OrderBy(static route => route.Name, StringComparer.Ordinal))
+            if (route.ServiceType is { } wayIn
+                && HandlerWayIn.Refusal(provider, route.RequestType, wayIn, $"the route '{route.Name}'") is { } gap)
+                yield return gap;
     }
 
     public Task StartAsync(CancellationToken cancellationToken) {

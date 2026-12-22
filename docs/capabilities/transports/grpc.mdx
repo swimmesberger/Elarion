@@ -18,7 +18,7 @@ pipeline, and stable error translation.
 ```
 
 Compose Elarion onto grpc-dotnet's normal server builder. ASP.NET Core authentication populates
-`HttpContext.User`; Elarion adopts that principal for every handler dispatch:
+`HttpContext.User`; Elarion adopts that principal for every dispatch:
 
 ```csharp
 using Elarion.Grpc.AspNetCore;
@@ -32,7 +32,7 @@ default mapping.
 
 For a non-ASP.NET host, reference `Elarion.Grpc` directly and call
 `services.AddElarionGrpcTransport(context => principal)` (or pass an `IGrpcPrincipalFactory`). Inject
-`GrpcHandlerInvoker` or `GrpcStreamHandlerInvoker` into the service and use their equivalent
+`GrpcOperationInvoker` or `GrpcStreamOperationInvoker` into the service and use their equivalent
 `InvokeUnaryAsync<TRequest,TResponse>(request, context)` or
 `InvokeServerStreamingAsync<TRequest,TItem>(request, context)` methods. Requests carrying a self-typed
 marker (`IQuery<TSelf, TResponse>`, `ICommand<TSelf, TResponse>`, or `IStreamRequest<TSelf, TItem>`) need
@@ -83,11 +83,17 @@ return context.InvokeElarionAsync(
 
 That call resolves the invoker from the current grpc-dotnet request services, captures the already
 authenticated `HttpContext.User`, creates a fresh `DispatchScopeContext`, stores that principal and the
-exact `ServerCallContext`, and invokes `HandlerInvoker`. The handler is therefore resolved from DI through its
+exact `ServerCallContext`, and invokes `OperationInvoker`. The handler is therefore resolved from DI through its
 generated decorator chain—authorization, validation, transactions, resilience, and observability stay
 identical to the other transports. `ServerCallContext.CancellationToken` is the handler cancellation
 token. A host that uses `AddElarionClaimsCurrentUser()` gets its usual `ICurrentUser` mapping from the
 captured principal.
+
+gRPC reaches operations only: the handler a service method dispatches carries `[Operation]`. A handler that is
+[no operation](/docs/concepts/authorization#handlers-that-are-no-operation) has no way in, so the invoker throws for it,
+naming the way in it looked for, and so it does for a stream handler without `[Operation]` before a stream exists. The
+dispatch is always a caller's: the invokers resolve the operation's way in, which checks who may call against the
+user of the call's scope ([a transport is always a caller's entry](/docs/concepts/authorization#a-transport-is-always-a-callers-entry)).
 
 The service method remains the deliberate seam for proto-field presence, versioning, and application
 DTO choices. Do not expose generated protobuf messages in a handler and do not add a generic automatic
@@ -148,8 +154,8 @@ public override async Task WatchClients(
 }
 ```
 
-`GrpcStreamHandlerInvoker` seeds the same principal and exact `ServerCallContext` as unary dispatch,
-then calls `StreamHandlerInvoker`. The accepted invocation owns its fresh dispatch scope until normal
+`GrpcStreamOperationInvoker` seeds the same principal and exact `ServerCallContext` as unary dispatch,
+then calls `StreamOperationInvoker`. The accepted invocation owns its fresh dispatch scope until normal
 completion, cancellation, fault, or disposal; `await using` is therefore required. The gRPC cancellation
 token is passed when the handler starts and when the stream is enumerated.
 
@@ -183,8 +189,9 @@ backpressure, and post-response failures are represented. Use unary/batched comm
 - `Elarion.Grpc.AspNetCore` references `Elarion.Grpc`, `Grpc.AspNetCore.Server`, and the ASP.NET Core shared
   framework. Only this composition package calls `GetHttpContext()`.
 - `Elarion` core and `Elarion.Abstractions` do not reference gRPC.
-- No `HandlerTransports` value is added: gRPC overrides are typed and application-owned, rather than
-  entries in the name-routed bus of the operation wire and MCP.
+- No `OperationTransports` value is added: gRPC overrides are typed and application-owned, rather than
+  entries in the name-routed bus of the operation wire and MCP. gRPC reaches an operation by its type whatever its
+  `Transports`, so one that only gRPC should reach sets `Transports = OperationTransports.None`.
 - Authentication stays host-owned. `IGrpcPrincipalFactory` is deliberately only the synchronous capture
   seam for a principal the host has already authenticated. The ASP.NET convention supplies it from
   `HttpContext.User`; custom hosts configure it once rather than per method.

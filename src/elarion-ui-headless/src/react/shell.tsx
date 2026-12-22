@@ -18,7 +18,7 @@ import {
   type LinkParams,
 } from "@swimmesberger/elarion-contributions"
 import {createLabels, type Labels} from "../labels.js"
-import type {ClientEventSource} from "../gating.js"
+import {clientEventSource, type ClientEventSource, type ClientEvents} from "../gating.js"
 
 /**
  * Where a link or a navigation leads, besides its path: the module the path is relative to, and the values of its
@@ -88,8 +88,6 @@ export interface ShellTransport {
    * served at it plus `/` and the operation name.
    */
   readonly rpcUrl: string
-  /** The client-events endpoint, when the host has one. */
-  readonly eventsUrl?: string
   /** Headers for every call: credentials, trace propagation. */
   readonly headers?: () => HeadersInit | Promise<HeadersInit>
   readonly fetch?: typeof fetch
@@ -113,13 +111,21 @@ export interface Shell {
   /** Labels and formatting: locale, time zone, numbers, dates. */
   readonly labels: Labels
   readonly transport: ShellTransport
-  /** Client events, when the host has them; lists query again on the topics they name. */
+  /**
+   * Client events, when the host has them: lists query again on the topics they name, and a module's page follows
+   * its own (the Jobs page, `jobs.changed`). The application's one events client, which also reads the host's stream.
+   */
   readonly events?: ClientEventSource
   readonly ErrorBoundary: ComponentType<ShellErrorBoundaryProps>
 }
 
-/** What a shell must supply; every other service has a default. */
-export type ShellInit = Pick<Shell, "capabilities" | "transport"> & Partial<Omit<Shell, "capabilities" | "transport">>
+/**
+ * What a shell must supply; every other service has a default. `events` takes the client events as the application
+ * has them: what the generated `createElarionEvents(...)` returns, or its `createElarionEventsClient(...)`.
+ */
+export type ShellInit = Pick<Shell, "capabilities" | "transport">
+  & Partial<Omit<Shell, "capabilities" | "transport" | "events">>
+  & { readonly events?: ClientEvents }
 
 /**
  * A shell from what the application supplies, with defaults for the rest: plain anchors and `location` for
@@ -134,7 +140,7 @@ export function createShell(init: ShellInit): Shell {
     confirm: init.confirm ?? defaultConfirm,
     labels: init.labels ?? createLabels(),
     transport: init.transport,
-    events: init.events,
+    events: init.events === undefined ? undefined : clientEventSource(init.events),
     ErrorBoundary: init.ErrorBoundary ?? ShellErrorBoundary,
   }
 }
@@ -154,7 +160,8 @@ function isShell(value: Shell | ShellInit): value is Shell {
     value.labels !== undefined &&
     typeof value.notify === "function" &&
     typeof value.confirm === "function" &&
-    value.ErrorBoundary !== undefined
+    value.ErrorBoundary !== undefined &&
+    (value.events === undefined || !("$client" in value.events))
   )
 }
 

@@ -207,22 +207,22 @@ public sealed partial class DeclaredErrorsOpenApiTests {
         builder.Logging.ClearProviders();
         builder.Services.ConfigureElarionJson(static o => o.TypeInfoResolvers.Add(DeclaredErrorsJsonContext.Default));
         builder.Services.AddProblemDetails();
-        builder.Services.AddSingleton(new HandlerDispatcher()
+        builder.Services.AddSingleton(new OperationDispatcher()
             .MapDelegate<BookSeat, Booked>("seats.book",
                 static (request, _, _) => ValueTask.FromResult(Result<Booked>.Success(new Booked(request.Seat))),
-                HandlerTransports.Rpc, errors: SeatErrors)
+                OperationTransports.Rpc, errors: SeatErrors)
             .MapDelegate<CloseOrder, Booked>("orders.close",
                 static (_, _, _) => ValueTask.FromResult(Result<Booked>.Success(new Booked("closed"))),
-                HandlerTransports.Rpc, errors: OrderErrors)
+                OperationTransports.Rpc, errors: OrderErrors)
             .MapDelegate<FindThings, Booked>("things.find",
                 static (_, _, _) => ValueTask.FromResult(Result<Booked>.Success(new Booked("found"))),
-                HandlerTransports.Rpc, errors: [])
+                OperationTransports.Rpc, errors: [])
             .MapDelegate<BookSeat, Booked>("things.guarded",
                 static (request, _, _) => ValueTask.FromResult(Result<Booked>.Success(new Booked(request.Seat))),
-                HandlerTransports.Rpc, errors: GuardedErrors)
+                OperationTransports.Rpc, errors: GuardedErrors)
             .MapDelegate<BookSeat, Booked>("bookings.create",
                 static (request, _, _) => ValueTask.FromResult(Result<Booked>.Success(new Booked(request.Seat))),
-                HandlerTransports.Rpc, errors: DecisionErrors)
+                OperationTransports.Rpc, errors: DecisionErrors)
             .Freeze());
         builder.Services.AddElarionOperations();
         builder.Services.AddElarionOpenApi(configure);

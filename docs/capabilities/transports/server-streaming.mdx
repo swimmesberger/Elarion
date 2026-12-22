@@ -39,6 +39,7 @@ A stream handler is a distinct shape, rather than a widened unary handler:
 ```csharp
 using System.Runtime.CompilerServices;
 
+[Operation]
 public sealed class ExportRows(AppDbContext db)
     : IStreamHandler<ExportRows.Query, ExportRows.Row> {
     public sealed record Query : IQuery {
@@ -76,10 +77,17 @@ handler return its response does not reach an `IAsyncEnumerable<T>`. An expressi
 implements the interface converts as usual; return it directly. A check that never awaits keeps `HandleAsync`
 synchronous: build the `Result` in a method of its own and return `ValueTask.FromResult(Start(query, ct))`.
 
+A caller reaches a stream handler only as a **stream operation**: without `[Operation]` it is code the application
+enumerates itself, has no permission, and has [no way in](/docs/concepts/authorization#handlers-that-are-no-operation)
+(`IStreamOperation<TRequest, TItem>`), so a transport that looks for one throws before a stream exists. A transport
+checks the caller once, when it starts the stream through the way in; what each step, each `MoveNextAsync`, sends
+through `IHandlerSender` is the application's, a handler without `[Operation]` included.
+
 <Callout type="info">
-  A stream handler is not exposed by <code>[Handler]</code> on the operation wire or MCP and it is not a generated
-  <code>[HttpEndpoint]</code> route. The operation wire and MCP remain single-response. HTTP/SSE and gRPC expose this
-  contract explicitly.
+  A stream handler is not carried by the operation wire, MCP, connections or agents, and it is not a generated
+  <code>[HttpEndpoint]</code> route. <code>[Operation]</code> on it makes it a way in, names its operation and permission, and needs no
+  <code>Transports</code>; one that names such a transport is error <code>ELRPC005</code>. The operation wire and MCP
+  remain single-response. HTTP/SSE and gRPC expose this contract explicitly.
 </Callout>
 
 ## HTTP/SSE: map the request directly
@@ -131,7 +139,7 @@ Stream handlers retain the request gates that decide whether a stream may begin:
   for a unary request.
 
 For a custom server-streaming transport, call
-`StreamHandlerInvoker.InvokeAsync<TRequest, TItem>`. On success, `await using` its returned invocation
+`StreamOperationInvoker.InvokeAsync<TRequest, TItem>`. On success, `await using` its returned invocation
 while writing items; it owns the fresh scope until enumeration ends. Dispose an accepted invocation that
 you never enumerate, and never return its bare sequence after releasing the scope. The
 [custom transports guide](/docs/capabilities/transports/custom-transports) shows the adapter shape.

@@ -4,7 +4,7 @@ using Elarion.Sql;
 namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 
 /// <summary>Recent history for a device+metric, newest first — a declared query, read into <c>ReadingRow</c>.</summary>
-[Handler("telemetry.history")]
+[Operation("telemetry.history")]
 public sealed partial class GetReadingHistory(ISqlSession db)
     : IHandler<GetReadingHistory.Query, Result<List<ReadingRow>>> {
     public sealed record Query(string DeviceId, string Metric, int Limit) : IQuery;

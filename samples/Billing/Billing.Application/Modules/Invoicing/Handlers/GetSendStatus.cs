@@ -5,11 +5,10 @@ using Elarion.Sql;
 
 namespace Billing.Application.Modules.Invoicing.Handlers;
 
-/// <summary>Reports whether an invoice's email went out, from the invoice itself: <c>Draft</c> while the send job
-/// is still queued or retrying, <c>Sent</c> (with the time) once it delivered. The invoice row is durable, so the answer
-/// survives a restart, which the scheduler's in-memory job state would not. Requires the <c>invoices.sendStatus</c>
-/// permission (ADR-0141).</summary>
-[Handler("invoices.sendStatus")]
+/// <summary>Reports whether an invoice's email went out, from the invoice itself: <c>Draft</c> while the durable
+/// <see cref="Jobs.SendInvoiceEmail"/> job is still queued or retrying, <c>Sent</c> (with the time) once it delivered.
+/// Requires the <c>invoices.sendStatus</c> permission (ADR-0141).</summary>
+[Operation("invoices.sendStatus")]
 public sealed class GetSendStatus(ISqlSession db, ICurrentUser user)
     : IHandler<GetSendStatus.Query, Result<GetSendStatus.Response, InvoiceNotFound>> {
     public sealed record Query(Guid InvoiceId) : IQuery;

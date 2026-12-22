@@ -25,7 +25,7 @@ internal static class AgentsStartCheck {
         if (services.GetService<IRpcMcpMetadataSource>()?.Declarations is not { } declarations)
             return null;
         foreach (var agent in options.Agents.Values)
-            if (agent.Tools.Check(declarations, HandlerTransports.Agent, $"The tool selection of agent '{agent.Name}'") is { } refusal)
+            if (agent.Tools.Check(declarations, OperationTransports.Agent, $"The tool selection of agent '{agent.Name}'") is { } refusal)
                 return refusal;
         return null;
     }

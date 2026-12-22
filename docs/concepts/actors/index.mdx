@@ -31,10 +31,16 @@ An actor earns its place in exactly three shapes:
 | Two users race to update a record | Optimistic concurrency |
 | A webhook can arrive twice | `[Idempotent]` or the consumer inbox |
 | A follow-up must survive the request | Outbox integration event |
-| One import per tenant | Scheduled job claims |
+| One import per tenant | A durable job with a `[JobKey]` |
 | One ordered TCP/API session per key | Actor owning the resource |
 | Live, disposable per-key readings | Actor with no snapshot |
 | Act once after a sequence of events | Actor + snapshot, or a versioned state row |
+| Per-key rules and a deadline that must commit with the caller's data | A [durable object](/docs/capabilities/durable-objects) |
+
+An actor keeps its state in memory and writes a snapshot in a commit of its own; a durable object keeps none in memory
+and saves its state in the caller's transaction, with an alarm that runs exactly once.
+[Durable object, actor or Orleans grain](/docs/capabilities/durable-objects#durable-object-actor-or-orleans-grain)
+compares the three.
 
 For common loss-tolerant batching and latest-wins publishing, prefer the ready-made
 [data-rate shaping helpers](/docs/capabilities/data-rate-shaping) before writing an actor. For

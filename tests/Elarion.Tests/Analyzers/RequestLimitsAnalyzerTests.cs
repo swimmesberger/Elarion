@@ -13,13 +13,13 @@ public sealed class RequestLimitsAnalyzerTests {
     [Theory]
     [InlineData("[RequestLimits, HttpEndpoint(\"a\")]", "string Text", "ELHTTP010")]
     [InlineData("[RequestLimits(MaxBytes = 0), HttpEndpoint(\"a\")]", "string Text", "ELHTTP010")]
-    [InlineData("[RequestLimits(MaxBytes = -1), Handler]", "string Text", "ELHTTP010")]
+    [InlineData("[RequestLimits(MaxBytes = -1), Operation]", "string Text", "ELHTTP010")]
     [InlineData("[RequestLimits(MaxBytes = 1)]", "string Text", "ELHTTP011")]
-    [InlineData("[RequestLimits(MaxBytes = 1), Handler(Transports = HandlerTransports.Mcp)]", "string Text", "ELHTTP011")]
+    [InlineData("[RequestLimits(MaxBytes = 1), Operation(Transports = OperationTransports.Mcp)]", "string Text", "ELHTTP011")]
     [InlineData("[RequestLimits(MaxBytes = 1), HttpEndpoint(HttpVerb.Get, \"a\")]", "string Text", "ELHTTP011")]
     [InlineData("[RequestLimits(MaxBytes = 1), HttpEndpoint(\"a\")]", "string Text", null)]
     [InlineData("[RequestLimits(MaxBytes = 1), HttpEndpoint(\"a\")]", "Microsoft.AspNetCore.Http.IFormFile File", null)]
-    [InlineData("[RequestLimits(MaxBytes = 1), HttpEndpoint(HttpVerb.Get, \"a\"), Handler]", "string Text", null)]
+    [InlineData("[RequestLimits(MaxBytes = 1), HttpEndpoint(HttpVerb.Get, \"a\"), Operation]", "string Text", null)]
     public async Task Spec0066_FR007_ALimitNothingEnforces_IsReported(string attributes, string member, string? expected) {
         var source =
             $$"""

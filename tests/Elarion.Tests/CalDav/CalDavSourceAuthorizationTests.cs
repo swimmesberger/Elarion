@@ -12,15 +12,17 @@ using Elarion.Tests.WebDav;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace Elarion.Tests.CalDav;
 
 /// <summary>
-/// A source handler's <c>[RequirePermission]</c> is enforced by the handler pipeline although the handler carries no
-/// <c>[Handler]</c> (spec 0006 FR-011): the module registration wraps every handler of the module in its decorators,
-/// and the CalDAV dispatcher resolves that registration, so the authorization a source declares is the one that runs.
+/// A source handler is an operation on no transport that routes by name (<c>[Operation(Transports =
+/// OperationTransports.None)]</c>, ADR-0245), and its <c>[RequirePermission]</c> is enforced by the handler pipeline
+/// (spec 0006 FR-011): the module registration wraps every handler of the module in its decorators, and the CalDAV
+/// dispatcher resolves that registration, so the authorization a source declares is the one that runs.
 /// </summary>
 public sealed class CalDavSourceAuthorizationTests {
     private const string ModuleSource =
@@ -41,6 +43,7 @@ public sealed class CalDavSourceAuthorizationTests {
                 public static string SourceName => "shifts";
             }
 
+            [Operation(Transports = OperationTransports.None)]
             [RequirePermission("shifts", "read")]
             public sealed class ListMyShiftCalendars : IHandler<MyShiftCalendars, Result<CalDavSourceListing>> {
                 public ValueTask<Result<CalDavSourceListing>> HandleAsync(MyShiftCalendars query, CancellationToken ct) =>
@@ -50,7 +53,7 @@ public sealed class CalDavSourceAuthorizationTests {
         """;
 
     [Fact]
-    public void SourceHandlerWithoutHandlerAttribute_IsRegisteredInItsModuleBehindItsAuthorization() {
+    public void Spec0086_ASourceHandler_IsAnOperationOnNoTransport_RegisteredInItsModuleBehindItsAuthorization() {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var compilation = CSharpCompilation.Create(
             "CalDavSourceModule",
@@ -69,8 +72,8 @@ public sealed class CalDavSourceAuthorizationTests {
 
         diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
         output.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
-        // Transport exposure is decided by [Handler] and [HttpEndpoint] alone (covered by the generator's own tests);
-        // a source handler carries neither and is reached only through this registration.
+        // Transport exposure is decided by [Operation]'s transports and [HttpEndpoint] (covered by the generator's own
+        // tests); a source handler is on no transport and is reached only through this registration.
         var trees = driver.GetRunResult().GeneratedTrees.ToDictionary(t => Path.GetFileName(t.FilePath), t => t.GetText().ToString());
 
         var registration = trees["Sample_Shifts_ListMyShiftCalendars.g.cs"];
@@ -81,24 +84,7 @@ public sealed class CalDavSourceAuthorizationTests {
 
     [Fact]
     public async Task SourceGuardedByThePipelinesAuthorization_ShowsItsCalendarOnlyToAUserWithThePermission() {
-        await using var harness = CalDavTestHarness.Create(services => {
-            // As the generated module registration does: the handler behind the authorization decorator, with the
-            // requirements read from the handler's own attributes.
-            services.AddScoped<ICurrentUser>(provider => {
-                var user = provider.GetRequiredService<TestUserAccessor>().User;
-                return new FakeCurrentUser {
-                    UserId = user.UserId,
-                    IsAuthenticated = true,
-                    Claims = user.UserId == "alice" ? [("permission", "shifts.read")] : [],
-                };
-            });
-            services.AddScoped<IHandler<MyShiftCalendars, Result<CalDavSourceListing>>>(provider =>
-                new AuthorizationDecorator<MyShiftCalendars, Result<CalDavSourceListing>>(
-                    new UncheckedShiftSource(provider.GetRequiredService<ICurrentUser>()),
-                    new HandlerMetadata(typeof(UncheckedShiftSource), typeof(MyShiftCalendars), typeof(Result<CalDavSourceListing>)),
-                    new ClaimsAuthorizer(provider.GetRequiredService<ICurrentUser>(), [], new StubResourceAuthorizer(),
-                        new AuthorizationOptions(), NullLogger<ClaimsAuthorizer>.Instance)));
-        });
+        await using var harness = GuardedHarness();
         harness.Directory.Teams.Clear();
         harness.Directory.GateOpen = false;
         var depthOne = new Dictionary<string, string> { ["Depth"] = "1" };
@@ -114,10 +100,42 @@ public sealed class CalDavSourceAuthorizationTests {
         deniedDirect.Status.Should().Be(404);
     }
 
+    private static CalDavTestHarness GuardedHarness() {
+        var harness = CalDavTestHarness.Create(services => {
+            // As the generated module registration does: the handler behind the authorization decorator, with the
+            // requirements read from the handler's own attributes.
+            services.AddScoped<ICurrentUser>(provider => {
+                var user = provider.GetRequiredService<TestUserAccessor>().User;
+                return new FakeCurrentUser {
+                    UserId = user.UserId,
+                    IsAuthenticated = true,
+                    Claims = user.UserId == "alice" ? [("permission", "shifts.read")] : [],
+                };
+            });
+            services.AddScoped<IHandler<MyShiftCalendars, Result<CalDavSourceListing>>>(static provider =>
+                Pipeline(provider, wayIn: false));
+            // And the way in, whose authorization decorator checks who may call (spec 0088).
+            services.RemoveAll<IOperation<MyShiftCalendars, Result<CalDavSourceListing>>>();
+            services.AddScoped<IOperation<MyShiftCalendars, Result<CalDavSourceListing>>>(static provider =>
+                new Operation<MyShiftCalendars, Result<CalDavSourceListing>>(Pipeline(provider, wayIn: true)));
+        });
+        return harness;
+    }
+
+    private static IHandler<MyShiftCalendars, Result<CalDavSourceListing>> Pipeline(IServiceProvider provider, bool wayIn) {
+        return new AuthorizationDecorator<MyShiftCalendars, Result<CalDavSourceListing>>(
+            new UncheckedShiftSource(provider.GetRequiredService<ICurrentUser>()),
+            new HandlerMetadata(typeof(UncheckedShiftSource), typeof(MyShiftCalendars), typeof(Result<CalDavSourceListing>)),
+            new ClaimsAuthorizer(provider.GetRequiredService<ICurrentUser>(), [], new StubResourceAuthorizer(),
+                new AuthorizationOptions(), NullLogger<ClaimsAuthorizer>.Instance),
+            checksCaller: wayIn);
+    }
+
     private static MetadataReference[] TrustedPlatformReferences() =>
         [.. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator).Select(SharedMetadataReferences.FromFile)];
 
     /// <summary>A source that checks nothing itself: only the pipeline's authorization keeps it from a user.</summary>
+    [Operation(Transports = OperationTransports.None)]
     [RequirePermission("shifts", "read")]
     private sealed class UncheckedShiftSource(ICurrentUser user) : IHandler<MyShiftCalendars, Result<CalDavSourceListing>> {
         public ValueTask<Result<CalDavSourceListing>> HandleAsync(MyShiftCalendars request, CancellationToken ct) =>

@@ -48,6 +48,11 @@ internal sealed class MeterCollector : IDisposable {
 
     public IReadOnlyList<Measurement> Measurements => _measurements.ToArray();
 
+    /// <summary>Asks the observable instruments for their values now; what they answer joins <see cref="Measurements"/>.</summary>
+    public void RecordObservableInstruments() {
+        _listener.RecordObservableInstruments();
+    }
+
     public void Dispose() {
         _listener.Dispose();
     }

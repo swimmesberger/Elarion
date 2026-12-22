@@ -43,14 +43,14 @@ the same credentials.
 ## Address-book sources: who sees which address book
 
 A module declares an **address-book source**: a query request implementing `ICardDavSource<TSelf>`, whose static
-`SourceName` names it, and an ordinary handler that returns the address books of the source the current user may see.
+`SourceName` names it, and an operation that returns the address books of the source the current user may see.
 
 ```csharp
 public sealed record CustomerAddressBooks : ICardDavSource<CustomerAddressBooks> {
     public static string SourceName => "customers";
 }
 
-[RequirePermission("customers", Verbs.Read)]
+[Operation(Transports = OperationTransports.None), RequirePermission("customers", Verbs.Read)]
 public sealed class ListCustomerAddressBooks : IHandler<CustomerAddressBooks, Result<CardDavSourceListing>> {
     public ValueTask<Result<CardDavSourceListing>> HandleAsync(CustomerAddressBooks query, CancellationToken ct) =>
         ValueTask.FromResult(Result<CardDavSourceListing>.Success(new CardDavSourceListing([
@@ -65,7 +65,9 @@ services.AddElarionCardDavSource<CustomerAddressBooks>();
 Sources behave as calendar sources do: every DAV request invokes them through the handler pipeline as the
 authenticated user, so `[RequirePermission]`, resource rules and `[FeatureGate]` apply; a source that answers
 not-found, forbidden or unauthorized shows no address books; an address book no source returns, and another user's
-home, answer `404`. Leave `[Handler]` off the handler. Names and keys are 1 to 64 ASCII letters, digits, `-` and `_`,
+home, answer `404`. The handler is an operation off the operation wire, `[Operation(Transports =
+OperationTransports.None)]`, as a [calendar source's](/docs/capabilities/caldav#calendar-sources-who-sees-which-calendar)
+is; without `[Operation]` the host refuses to start, naming the handler and the attribute to add. Names and keys are 1 to 64 ASCII letters, digits, `-` and `_`,
 and a source whose handler is not registered stops the host from starting. An address-book source and a calendar
 source may share a name; they share nothing else.
 

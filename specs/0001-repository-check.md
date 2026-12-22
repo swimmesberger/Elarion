@@ -11,7 +11,7 @@ This spec describes `tools/check_repo.py`. It comes from the [agentic repository
 
 ## Intent
 
-Every convention of this repository (routers, mirrors, skills, the bundle, the published pages, the decision records, specs) is only worth something while it holds. A maintainer runs one command and learns every place where the layout has drifted, so drift is caught in the pull request that causes it and not by an agent that silently reads the wrong instructions.
+Every convention of this repository (routers, mirrors, skills, the bundle, the published pages, the decision records, specs, the closed list of ambient state in the packages) is only worth something while it holds. A maintainer runs one command and learns every place where the layout has drifted, so drift is caught in the pull request that causes it and not by an agent that silently reads the wrong instructions.
 
 ## User scenarios
 
@@ -77,6 +77,14 @@ Every convention of this repository (routers, mirrors, skills, the bundle, the p
 - Given a package outside the workspace that links a folder outside the repository with `file:`, when the check runs, then it does not fail on it.
 - Given a workspace without a lockfile at the root, when the check runs, then it names the missing lockfile and fails.
 
+### Ambient state is reported (P2)
+
+- Given an `AsyncLocal`, a `ThreadLocal` or a `[ThreadStatic]` field in a C# file under `src/` that is not one of the values ADR-0247 keeps, when the check runs, then it names the file, the line and ADR-0247 and fails.
+- Given a second ambient value in a file that holds one of the kept values, when the check runs, then it names the file and the line and fails.
+- Given a kept value that is not directly preceded by a comment that starts with `// Ambient state (ADR-0247):` and names its reason, when the check runs, then it names the file and the value and fails.
+- Given a comment, a documentation comment or a string literal that names `AsyncLocal`, `ThreadLocal` or `[ThreadStatic]`, when the check runs, then it does not fail on it.
+- Given ambient state outside `src/`, or in a build-output folder under it, when the check runs, then it does not fail on it.
+
 ## Requirements
 
 The key words MUST, SHOULD and MAY are to be interpreted as described in RFC 2119 and RFC 8174.
@@ -98,6 +106,8 @@ The key words MUST, SHOULD and MAY are to be interpreted as described in RFC 211
 - FR-015: The check MUST fail when a decision record exists in `docs/adr/`.
 - FR-016: The check MUST verify, for every ADR in `docs/decisions/`, that its number is unique, that its heading carries the number of its file name, that its status line starts with a known status word which agrees with its frontmatter status, and that a superseded ADR names its successor.
 - FR-017: When the root `package.json` declares an npm workspace, the check MUST verify that every `package.json` that links a repository package with `file:` is a workspace member, that no member keeps a lockfile of its own, and that the root lockfile resolves every package a member declares as a dependency, development dependency or peer to one copy.
+- FR-018: The check MUST fail on an `AsyncLocal`, a `ThreadLocal` or a `[ThreadStatic]` field in a C# file under `src/` that is not on the list of the values ADR-0247 keeps, and the finding MUST name the file and ADR-0247. Comments and string literals MUST NOT count as ambient state.
+- FR-019: The check MUST fail when a value on that list is not directly preceded by a comment that starts with `// Ambient state (ADR-0247):` and names its reason.
 
 ## Success criteria
 
@@ -113,4 +123,5 @@ Fixing findings automatically; checking the content or quality of pages; validat
 - [ADR-0097](../docs/decisions/0097-adopt-the-agentic-repository-layout.md): the layout this check keeps, and how the template's layout was adapted.
 - [ADR-0096](../docs/decisions/0096-the-repository-is-the-memory.md): the repository is the memory.
 - [ADR-0199](../docs/decisions/0199-the-repository-s-npm-packages-and-samples-share-one-npm-workspace.md): the npm workspace whose drift FR-017 reports.
+- [ADR-0247](../docs/decisions/0247-ambient-state-needs-a-reason-no-object-can-meet.md): the ambient state FR-018 and FR-019 keep to a closed list.
 - The template's ADRs 0001, 0002, 0003, 0005 and 0007 hold the reasoning for the conventions taken over unchanged: <https://github.com/swimmesberger/agentic-repo-template/tree/main/docs/adr>.

@@ -21,9 +21,10 @@ public sealed class BulkUpsertConcurrencyTests(BulkOperationsFixture fixture) : 
 
         var run = Guid.CreateVersion7().ToString("N");
         var keys = Enumerable.Range(0, 100).Select(i => (Id: Guid.CreateVersion7(), Key: $"race-{run}-{i}")).ToList();
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var forward = fixture.CreateContext();
         await using var backward = fixture.CreateContext();
+        using var forcedForward = BulkMechanisms.Force(forward, mechanism);
+        using var forcedBackward = BulkMechanisms.Force(backward, mechanism);
         await forward.Database.OpenConnectionAsync(Ct);
         await backward.Database.OpenConnectionAsync(Ct);
 

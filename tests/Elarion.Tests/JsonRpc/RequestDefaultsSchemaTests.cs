@@ -113,32 +113,32 @@ public sealed partial class RequestDefaultsSchemaTests {
 
             public sealed record Answer(int Count);
 
-            [Handler("raises.start")]
+            [Operation("raises.start")]
             public sealed class StartRaise : IHandler<RaiseRequest, Result<Answer>> {
                 public ValueTask<Result<Answer>> HandleAsync(RaiseRequest request, CancellationToken ct) => default;
             }
 
-            [Handler("starters.list")]
+            [Operation("starters.list")]
             public sealed class ListStarters : IHandler<StarterQuery, Result<Answer>> {
                 public ValueTask<Result<Answer>> HandleAsync(StarterQuery request, CancellationToken ct) => default;
             }
 
-            [Handler("pages.get")]
+            [Operation("pages.get")]
             public sealed class GetPage : IHandler<PageRequest, Result<Answer>> {
                 public ValueTask<Result<Answer>> HandleAsync(PageRequest request, CancellationToken ct) => default;
             }
 
-            [Handler("settable.save")]
+            [Operation("settable.save")]
             public sealed class SaveSettable : IHandler<SettableRequest, Result<Answer>> {
                 public ValueTask<Result<Answer>> HandleAsync(SettableRequest request, CancellationToken ct) => default;
             }
 
             public static class Export {
-                public static HandlerDispatcher Dispatcher() => new HandlerDispatcher()
-                    .MapDelegate<RaiseRequest, Answer>("raises.start", static (_, _, _) => default, HandlerTransports.Rpc)
-                    .MapDelegate<StarterQuery, Answer>("starters.list", static (_, _, _) => default, HandlerTransports.Rpc)
-                    .MapDelegate<PageRequest, Answer>("pages.get", static (_, _, _) => default, HandlerTransports.Rpc)
-                    .MapDelegate<SettableRequest, Answer>("settable.save", static (_, _, _) => default, HandlerTransports.Rpc)
+                public static OperationDispatcher Dispatcher() => new OperationDispatcher()
+                    .MapDelegate<RaiseRequest, Answer>("raises.start", static (_, _, _) => default, OperationTransports.Rpc)
+                    .MapDelegate<StarterQuery, Answer>("starters.list", static (_, _, _) => default, OperationTransports.Rpc)
+                    .MapDelegate<PageRequest, Answer>("pages.get", static (_, _, _) => default, OperationTransports.Rpc)
+                    .MapDelegate<SettableRequest, Answer>("settable.save", static (_, _, _) => default, OperationTransports.Rpc)
                     .Freeze();
             }
         }
@@ -197,7 +197,7 @@ public sealed partial class RequestDefaultsSchemaTests {
     [InlineData(Metadata.Context)]
     public void TheServer_AcceptsWhatTheSchemaLeavesOptional(Metadata metadata) {
         var (dispatcher, options) = Compose(metadata);
-        var request = dispatcher.RoutesFor(HandlerTransports.Rpc).Single(route => route.Name == "starters.list").RequestType;
+        var request = dispatcher.RoutesFor(OperationTransports.Rpc).Single(route => route.Name == "starters.list").RequestType;
 
         var read = JsonSerializer.Deserialize(
             """{"starterId":"0199a1c4-0000-7000-8000-000000000001"}""", options.GetTypeInfo(request))!;
@@ -206,7 +206,7 @@ public sealed partial class RequestDefaultsSchemaTests {
         var missing = () => JsonSerializer.Deserialize("""{"take":5}""", options.GetTypeInfo(request));
         missing.Should().Throw<JsonException>().Which.Message.Should().Contain("starterId");
 
-        var raise = dispatcher.RoutesFor(HandlerTransports.Rpc).Single(route => route.Name == "raises.start").RequestType;
+        var raise = dispatcher.RoutesFor(OperationTransports.Rpc).Single(route => route.Name == "raises.start").RequestType;
         var started = JsonSerializer.Deserialize(
             """{"id":"0199a1c4-0000-7000-8000-000000000001"}""", options.GetTypeInfo(raise))!;
         raise.GetProperty("StartRaising")!.GetValue(started).Should().Be(false);
@@ -220,13 +220,13 @@ public sealed partial class RequestDefaultsSchemaTests {
             .Select(static name => name!.GetValue<string>()).ToArray();
     }
 
-    private static (HandlerDispatcher Dispatcher, JsonSerializerOptions Options) Compose(Metadata metadata) {
+    private static (OperationDispatcher Dispatcher, JsonSerializerOptions Options) Compose(Metadata metadata) {
         var services = new ServiceCollection();
         if (metadata == Metadata.Generated) {
             Module.Value.GetTypes().Single(type => type.Name == "DefaultsModuleElarionModuleServices")
                 .GetMethod("ConfigureDefaultServices", BindingFlags.Public | BindingFlags.Static)!
                 .Invoke(null, [services]);
-            var dispatcher = (HandlerDispatcher)Module.Value.GetType("Sample.Defaults.Export")!
+            var dispatcher = (OperationDispatcher)Module.Value.GetType("Sample.Defaults.Export")!
                 .GetMethod("Dispatcher", BindingFlags.Public | BindingFlags.Static)!
                 .Invoke(null, null)!;
             return (dispatcher, Options(services));
@@ -237,11 +237,11 @@ public sealed partial class RequestDefaultsSchemaTests {
             if (metadata == Metadata.Reflection) o.EnableReflectionFallback = true;
             else o.TypeInfoResolvers.Add(DefaultsJsonContext.Default);
         });
-        return (new HandlerDispatcher()
-            .MapDelegate<RaiseRequest, Answer>("raises.start", static (_, _, _) => default, HandlerTransports.Rpc)
-            .MapDelegate<StarterQuery, Answer>("starters.list", static (_, _, _) => default, HandlerTransports.Rpc)
-            .MapDelegate<PageRequest, Answer>("pages.get", static (_, _, _) => default, HandlerTransports.Rpc)
-            .MapDelegate<SettableRequest, Answer>("settable.save", static (_, _, _) => default, HandlerTransports.Rpc)
+        return (new OperationDispatcher()
+            .MapDelegate<RaiseRequest, Answer>("raises.start", static (_, _, _) => default, OperationTransports.Rpc)
+            .MapDelegate<StarterQuery, Answer>("starters.list", static (_, _, _) => default, OperationTransports.Rpc)
+            .MapDelegate<PageRequest, Answer>("pages.get", static (_, _, _) => default, OperationTransports.Rpc)
+            .MapDelegate<SettableRequest, Answer>("settable.save", static (_, _, _) => default, OperationTransports.Rpc)
             .Freeze(), Options(services));
     }
 

@@ -3,6 +3,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Identity;
 using Elarion.CalDav;
 using Elarion.Calendars;
+using Elarion.Tests.Infrastructure;
 using Elarion.Tests.WebDav;
 using Elarion.WebDav;
 using Microsoft.Extensions.DependencyInjection;
@@ -99,11 +100,14 @@ internal sealed class CalDavTestHarness : IAsyncDisposable {
         services.AddScoped<TestUserAccessor>();
         services.AddScoped<ICurrentUser>(provider => provider.GetRequiredService<TestUserAccessor>().User);
         services.AddScoped<IHandler<MyShiftCalendars, Result<CalDavSourceListing>>, ListMyShiftCalendars>();
+        services.AddWayIn<MyShiftCalendars, Result<CalDavSourceListing>>();
         services.AddScoped<IHandler<TeamCalendars, Result<CalDavSourceListing>>, ListTeamCalendars>();
+        services.AddWayIn<TeamCalendars, Result<CalDavSourceListing>>();
         services.AddElarionCalDavSource<MyShiftCalendars>();
         services.AddElarionCalDavSource<TeamCalendars>();
         if (registerGated) {
             services.AddScoped<IHandler<GatedCalendars, Result<CalDavSourceListing>>, ListGatedCalendars>();
+            services.AddWayIn<GatedCalendars, Result<CalDavSourceListing>>();
             services.AddElarionCalDavSource<GatedCalendars>();
         }
 

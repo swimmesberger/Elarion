@@ -11,7 +11,7 @@ namespace LiveQuotes.Api.Modules.Market.Handlers;
 /// Because this handler lives in the Market module, on a multi-node deployment it exists only on the
 /// worker instance — route <c>/quotes/*</c> there at the ingress; web nodes serve everything else.
 /// </summary>
-[Handler("market.quote")]
+[Operation("market.quote")]
 [HttpEndpoint("quotes/{symbol}")]
 public sealed class GetQuote(IActorSystem actors) : IHandler<GetQuote.Query, Result<GetQuote.Response>> {
     public sealed record Query(string Symbol) : IQuery;

@@ -57,7 +57,7 @@ public sealed record PushSubscriptionKeys {
 
 /// <summary>
 /// The server half of subscribe/unsubscribe for the current user, called by the application's
-/// <c>[Handler]</c>s — the operations <c>MapElarionWebPush</c> dispatches to, so the handler pipeline (global
+/// <c>[Operation]</c>s — the operations <c>MapElarionWebPush</c> dispatches to, so the handler pipeline (global
 /// authorization rules, tenant and realm rules, audit, rate limiting) applies to every call. It validates what the
 /// browser sent, binds the subscription to <see cref="ICurrentUser"/>, and returns a normal <see cref="Result"/>.
 /// Who may subscribe is the handler's decision (its <c>[Require*]</c> attributes and the pipeline); this service
@@ -65,7 +65,7 @@ public sealed record PushSubscriptionKeys {
 /// </summary>
 /// <example>
 /// <code>
-/// [Handler("webPush.subscribe")]
+/// [Operation("webPush.subscribe")]
 /// public sealed class SubscribeToPush(WebPushSubscriptionService subscriptions)
 ///     : IHandler&lt;PushSubscriptionRequest&gt; {
 ///     public ValueTask&lt;Result&gt; HandleAsync(PushSubscriptionRequest request, CancellationToken ct) =>

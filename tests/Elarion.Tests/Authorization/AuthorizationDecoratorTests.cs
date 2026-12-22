@@ -21,7 +21,8 @@ public sealed class AuthorizationDecoratorTests {
         string? operationPermission = null,
         IEnumerable<NamedAuthorizationPolicy>? policies = null,
         AuthorizationOptions? options = null,
-        IHandler<GuardedCommand, Result<string>>? inner = null) {
+        IHandler<GuardedCommand, Result<string>>? inner = null,
+        bool checksCaller = true) {
         inner ??= new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok"));
         var authorizer = new ClaimsAuthorizer(
             user, policies ?? [], new StubResourceAuthorizer(), options ?? new AuthorizationOptions(),
@@ -30,7 +31,8 @@ public sealed class AuthorizationDecoratorTests {
             inner,
             new HandlerMetadata(handlerType, typeof(GuardedCommand), typeof(Result<string>)),
             authorizer,
-            operationPermission);
+            operationPermission,
+            checksCaller: checksCaller);
     }
 
     private static AuthorizationDecorator<GuardedCommand, Result<string>> DecorateWithGlobalRules(
@@ -415,66 +417,39 @@ public sealed class AuthorizationDecoratorTests {
     }
 
     [Fact]
-    public async Task OperationPermission_IsSkippedForAnApplicationCall_ButADeclaredRequirementIsNot() {
-        // Inside an admitted operation, an event consumer or a job, the application acts: a handler it calls in
-        // process is not re-checked against the caller's permissions — but what a handler declares still holds.
+    public async Task Spec0088_FR007_OperationPermission_AndADeclaredRequirement_AreNotAskedInTheHandlersPipeline() {
+        // The handler's pipeline, which the application resolves (an admitted operation, an event consumer, a job, a
+        // hosted service), does not ask who may call: neither its operation permission nor what it declares (ADR-0246).
         var anonymous = new FakeCurrentUser();
-        using (ApplicationCall.Begin()) {
-            var implicitOnly = await Decorate(typeof(NoAttributesHandler), anonymous, "guarded.run")
-                .HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
-            implicitOnly.IsSuccess.Should().BeTrue();
+        var implicitOnly = await Decorate(typeof(NoAttributesHandler), anonymous, "guarded.run", checksCaller: false)
+            .HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
+        implicitOnly.IsSuccess.Should().BeTrue();
 
-            var declared = await Decorate(typeof(RequirePermissionHandler), anonymous)
-                .HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
-            declared.Error.Kind.Should().Be(ErrorKind.Unauthorized);
-        }
-
-        ApplicationCall.IsActive.Should().BeFalse();
+        var declared = await Decorate(typeof(RequirePermissionHandler), anonymous, checksCaller: false)
+            .HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
+        declared.IsSuccess.Should().BeTrue();
     }
 
     [Fact]
-    public async Task AnAdmittedCall_RunsItsHandlerAsAnApplicationCall() {
-        var inner = new ApplicationCallProbe();
-        var decorator = Decorate(
-            typeof(NoAttributesHandler),
-            new FakeCurrentUser { IsAuthenticated = true, Claims = [("permission", "guarded.run")] },
-            "guarded.run", inner: inner);
+    public async Task Spec0088_ADecoratorBuiltByHand_ChecksWhoMayCall_ByDefault() {
+        var refused = await new AuthorizationDecorator<GuardedCommand, Result<string>>(
+                new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok")),
+                new HandlerMetadata(typeof(RequirePermissionHandler), typeof(GuardedCommand), typeof(Result<string>)),
+                new ClaimsAuthorizer(new FakeCurrentUser(), [], new StubResourceAuthorizer(), new AuthorizationOptions(),
+                    NullLogger<ClaimsAuthorizer>.Instance))
+            .HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
 
-        ApplicationCall.IsActive.Should().BeFalse();
-        await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
-
-        inner.SawApplicationCall.Should().BeTrue();
-        ApplicationCall.IsActive.Should().BeFalse();
+        refused.Error!.Kind.Should().Be(ErrorKind.Unauthorized, "a decorator built by hand fails closed");
     }
 
     [Fact]
     public async Task ARefusedCall_NeverReachesTheHandler() {
-        var inner = new ApplicationCallProbe();
+        var inner = new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok"));
         var decorator = Decorate(typeof(NoAttributesHandler), new FakeCurrentUser(), "guarded.run", inner: inner);
 
         await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
 
-        inner.SawApplicationCall.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task ApplicationCallDecorator_MarksTheCallForTheHandlersItCalls() {
-        var inner = new ApplicationCallProbe();
-        var decorator = new ApplicationCallDecorator<GuardedCommand, Result<string>>(inner);
-
-        await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
-
-        inner.SawApplicationCall.Should().BeTrue();
-        ApplicationCall.IsActive.Should().BeFalse();
-    }
-
-    private sealed class ApplicationCallProbe : IHandler<GuardedCommand, Result<string>> {
-        public bool? SawApplicationCall { get; private set; }
-
-        public ValueTask<Result<string>> HandleAsync(GuardedCommand request, CancellationToken ct) {
-            SawApplicationCall = ApplicationCall.IsActive;
-            return ValueTask.FromResult(Result<string>.Success("ok"));
-        }
+        inner.WasInvoked.Should().BeFalse();
     }
 
     [Fact]
@@ -488,5 +463,75 @@ public sealed class AuthorizationDecoratorTests {
         var result = await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
 
         result.Error.Kind.Should().Be(ErrorKind.Forbidden);
+    }
+    // A decorator built by hand on a handler that declares nothing, with no operation permission and no resource rule,
+    // has nothing to decide. The generator never builds one; built by hand, it must not admit everyone (spec 0086,
+    // FR-044).
+    [Fact]
+    public async Task Spec0086_FR044_ADecoratorWithNothingToDecide_RefusesTheCaller_AndNeverAsksTheAuthorizer() {
+        var inner = new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok"));
+        var authorizer = new CountingAuthorizer();
+        var decorator = new AuthorizationDecorator<GuardedCommand, Result<string>>(
+            inner, new HandlerMetadata(typeof(NoAttributesHandler), typeof(GuardedCommand), typeof(Result<string>)),
+            authorizer);
+
+        var result = await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
+
+        result.Error!.Kind.Should().Be(ErrorKind.Forbidden);
+        result.Error.Message.Should().Be(new AuthorizationOptions().ForbiddenMessageFormat);
+        inner.WasInvoked.Should().BeFalse();
+        authorizer.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Spec0086_FR044_AStreamDecoratorWithNothingToDecide_RefusesTheCallerBeforeTheStreamStarts() {
+        var authorizer = new CountingAuthorizer();
+        var started = false;
+        var decorator = new StreamAuthorizationDecorator<GuardedCommand, string>(
+            new StartProbe(() => started = true),
+            new StreamHandlerMetadata(typeof(NoAttributesHandler), typeof(GuardedCommand), typeof(string)),
+            authorizer);
+
+        var result = await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
+
+        result.Error!.Kind.Should().Be(ErrorKind.Forbidden);
+        started.Should().BeFalse();
+        authorizer.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Spec0086_FR044_ADecoratorWithNothingToDecide_Spec0088_FR007_RunsInTheHandlersPipeline() {
+        var inner = new StubInnerHandler<GuardedCommand, Result<string>>(Result<string>.Success("ok"));
+        var authorizer = new CountingAuthorizer();
+        var decorator = new AuthorizationDecorator<GuardedCommand, Result<string>>(
+            inner, new HandlerMetadata(typeof(NoAttributesHandler), typeof(GuardedCommand), typeof(Result<string>)),
+            authorizer, checksCaller: false);
+
+        var result = await decorator.HandleAsync(new GuardedCommand(1), TestContext.Current.CancellationToken);
+
+        result.IsSuccess.Should().BeTrue("who may call is not asked of a call the application makes");
+        authorizer.Calls.Should().Be(0, "without a resource rule the handler's pipeline asks the authorizer nothing");
+    }
+
+    private sealed class CountingAuthorizer : IAuthorizer {
+        public int Calls { get; private set; }
+
+        public ValueTask<AppError?> AuthorizeAsync(
+            AuthorizationRequirements requirements, object? resource, CancellationToken ct) {
+            Calls++;
+            return ValueTask.FromResult<AppError?>(null);
+        }
+
+        public ValueTask<AppError?> AuthorizeGateAsync(AuthorizationRequirements requirements, CancellationToken ct) {
+            Calls++;
+            return ValueTask.FromResult<AppError?>(null);
+        }
+    }
+
+    private sealed class StartProbe(Action started) : IStreamHandler<GuardedCommand, string> {
+        public ValueTask<Result<IAsyncEnumerable<string>>> HandleAsync(GuardedCommand request, CancellationToken ct) {
+            started();
+            return ValueTask.FromResult(Result<IAsyncEnumerable<string>>.Success(AsyncEnumerable.Empty<string>()));
+        }
     }
 }
