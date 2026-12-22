@@ -62,11 +62,11 @@ public sealed class BulkReadBackPostgres16Tests(BulkPostgres16Fixture fixture) :
         string? mechanism) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        using var forced = BulkMechanisms.Force(mechanism);
         var run = Guid.CreateVersion7().ToString("N");
         var parents = Enumerable.Range(0, 5).Select(i => new BulkParent { Name = $"pg16-{run}-{i}" }).ToList();
         var interceptor = new SessionStateInterceptor();
         await using var context = fixture.CreateContext(interceptor);
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var act = async () => await context.Parents.ExecuteInsertReadBackAsync(parents, Ct);
 
         await act.Should().ThrowAsync<NotSupportedException>()
@@ -83,13 +83,13 @@ public sealed class BulkReadBackPostgres16Tests(BulkPostgres16Fixture fixture) :
     public async Task Spec0090_FR027_OnPostgreSql16_AKeyTheApplicationAssigns_IsReadBack(string? mechanism) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        using var forced = BulkMechanisms.Force(mechanism);
         var run = Guid.CreateVersion7().ToString("N");
         var invoices = Enumerable.Range(0, 5).Select(i => new BulkInvoice {
             Id = Guid.CreateVersion7(), Number = new DeviceCode($"pg16-{run}-{i}"), Quantity = i, UnitPrice = 2m,
             Audit = new InvoiceAudit()
         }).ToList();
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         (await context.Invoices.ExecuteInsertReadBackAsync(invoices, Ct)).Should().Be(5);
         (await context.Invoices.ExecuteUpsertReadBackAsync(invoices, u => u.Match(i => i.Number), Ct)).Should().Be(5);
 

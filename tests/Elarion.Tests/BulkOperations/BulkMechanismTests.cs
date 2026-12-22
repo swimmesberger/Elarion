@@ -141,8 +141,8 @@ public sealed class BulkMechanismIntegrationTests(BulkOperationsFixture fixture)
             .Select(i => new BulkCounter { Id = Guid.CreateVersion7(), Key = $"fr029-{run}-{i}", Count = i })
             .ToList();
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         await using var transaction = await context.Database.BeginTransactionAsync(Ct);
         var before = await CatalogInsertsAsync(context);
 

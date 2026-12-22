@@ -62,61 +62,61 @@ public class PostgreSqlBulkThresholdBenchmarks {
 
     [Benchmark]
     public async Task<long> InsertArrays() {
-        using var forced = BulkWriteExecutor.ForceMechanism(BulkWriteMechanism.Arrays);
+        using var forced = BulkWriteExecutor.ForceMechanism(_context, BulkWriteMechanism.Arrays);
         return await _context.Rows.ExecuteInsertAsync(_rows);
     }
 
     [Benchmark]
     public async Task<long> InsertDirect() {
-        using var forced = BulkWriteExecutor.ForceMechanism(BulkWriteMechanism.Direct);
+        using var forced = BulkWriteExecutor.ForceMechanism(_context, BulkWriteMechanism.Direct);
         return await _context.Rows.ExecuteInsertAsync(_rows);
     }
 
     [Benchmark]
     public async Task<long> UpsertArrays() {
-        using var forced = BulkWriteExecutor.ForceMechanism(BulkWriteMechanism.Arrays);
+        using var forced = BulkWriteExecutor.ForceMechanism(_context, BulkWriteMechanism.Arrays);
         return await _context.Rows.ExecuteUpsertAsync(_upsertRows);
     }
 
     [Benchmark]
     public async Task<long> UpsertStaged() {
-        using var forced = BulkWriteExecutor.ForceMechanism(BulkWriteMechanism.Staged);
+        using var forced = BulkWriteExecutor.ForceMechanism(_context, BulkWriteMechanism.Staged);
         return await _context.Rows.ExecuteUpsertAsync(_upsertRows);
     }
 
     [Benchmark]
     public async Task<long> InsertReadBackArrays() {
-        using var forced = BulkWriteExecutor.ForceMechanism(BulkWriteMechanism.Arrays);
+        using var forced = BulkWriteExecutor.ForceMechanism(_context, BulkWriteMechanism.Arrays);
         return await _context.Rows.ExecuteInsertReadBackAsync(_rows);
     }
 
     [Benchmark]
     public async Task<long> InsertReadBackStaged() {
-        using var forced = BulkWriteExecutor.ForceMechanism(BulkWriteMechanism.Staged);
+        using var forced = BulkWriteExecutor.ForceMechanism(_context, BulkWriteMechanism.Staged);
         return await _context.Rows.ExecuteInsertReadBackAsync(_rows);
     }
 
     [Benchmark]
     public async Task<long> InsertGeneratedKeyReadBackArrays() {
-        using var forced = BulkWriteExecutor.ForceMechanism(BulkWriteMechanism.Arrays);
+        using var forced = BulkWriteExecutor.ForceMechanism(_context, BulkWriteMechanism.Arrays);
         return await _context.SerialRows.ExecuteInsertReadBackAsync(_serialRows);
     }
 
     [Benchmark]
     public async Task<long> InsertGeneratedKeyReadBackStaged() {
-        using var forced = BulkWriteExecutor.ForceMechanism(BulkWriteMechanism.Staged);
+        using var forced = BulkWriteExecutor.ForceMechanism(_context, BulkWriteMechanism.Staged);
         return await _context.SerialRows.ExecuteInsertReadBackAsync(_serialRows);
     }
 
     [Benchmark]
     public async Task<long> UpsertReadBackArrays() {
-        using var forced = BulkWriteExecutor.ForceMechanism(BulkWriteMechanism.Arrays);
+        using var forced = BulkWriteExecutor.ForceMechanism(_context, BulkWriteMechanism.Arrays);
         return await _context.Rows.ExecuteUpsertReadBackAsync(_upsertRows);
     }
 
     [Benchmark]
     public async Task<long> UpsertReadBackStaged() {
-        using var forced = BulkWriteExecutor.ForceMechanism(BulkWriteMechanism.Staged);
+        using var forced = BulkWriteExecutor.ForceMechanism(_context, BulkWriteMechanism.Staged);
         return await _context.Rows.ExecuteUpsertReadBackAsync(_upsertRows);
     }
 }

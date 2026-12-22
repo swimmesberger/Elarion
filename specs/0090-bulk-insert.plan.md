@@ -49,7 +49,7 @@ were run.
   mappings are name-addressed). A plan whose columns include an array, a range or multirange, or a mapped PostgreSQL
   enum (`NpgsqlEnumTypeMapping`) has no array columns, so every call of that type is staged: arrays of arrays
   flatten in `unnest`, and the other two are untested as array elements here, so staging (the same COPY writers as
-  the direct path) keeps their semantics. `BulkWriteExecutor.ForceMechanism`, internal and per asynchronous flow,
+  the direct path) keeps their semantics. `BulkWriteExecutor.ForceMechanism`, internal and per context (ADR-0247),
   forces a mechanism for tests and the benchmark; the value-shape, complex, TPH, upsert, row-level security,
   key-twice and concurrency tests run through the mechanisms that can carry them. FR-029 is checked by counting the
   `Npgsql` activities under a root activity of the test's own and `pg_stat_xact_sys_tables.n_tup_ins` for `pg_class`
