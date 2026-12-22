@@ -84,8 +84,11 @@ The EF Core adapter is then a closed list:
 2. EF Core migrations as steps of the one plan;
 3. the generated `DbSet`s and entity configuration;
 4. Identity's model;
-5. paging, tenant scoping, row rules, change capture and bulk inserts as they are today: kept working and fixed, not
-   extended.
+5. paging, tenant scoping, row rules and change capture as they are today: kept working and fixed, not extended.
+
+The bulk verbs are the exception
+([ADR-0249](decisions/0249-the-bulk-verbs-use-ef-core-s-words-in-a-shape-of-their-own-in-one-package-that-stands-alone.md)): they are useful to any EF
+Core application, so they stand alone in a package that needs nothing of Elarion, and are extended.
 
 A new feature needs no EF Core version and no ADR paragraph that explains its absence. There is no removal date: eight
 of the nine surveyed applications keep their data in EF Core, and the adapter is how they move, table by table.
@@ -268,7 +271,8 @@ database brings.**
 |---|---|---|
 | The outbox, idempotency, the audit trail, role leases and resource grants move into `Elarion.Sql.PostgreSql` | 5 → 0 | −5 |
 | Agent sessions, app passwords, WebDAV, Web Push and the settings store move into `Elarion.Agents`, `Elarion.AppPasswords`, `Elarion.WebDav`, `Elarion.WebPush`, `Elarion.Settings` | 10 → 5 | −5 |
-| `Elarion.EntityFrameworkCore` takes in the unit of work, migrations, change capture, row rules and bulk inserts; all need EF Core and nothing more | 6 → 1 | −5 |
+| `Elarion.EntityFrameworkCore` takes in the unit of work, migrations, change capture and row rules; all need EF Core and nothing more | 5 → 1 | −4 |
+| `Elarion.BulkOperations.PostgreSql` goes into `Elarion.EntityFrameworkCore.BulkOperations` ([ADR-0249](decisions/0249-the-bulk-verbs-use-ef-core-s-words-in-a-shape-of-their-own-in-one-package-that-stands-alone.md)) | 2 → 1 | −1 |
 | `Elarion.EntityFrameworkCore.LeasedWork` goes when jobs replace it | 1 → 0 | −1 |
 | `Elarion.Scheduling.PostgreSql` goes and `Elarion.Jobs` comes, as the jobs branch plans | 1 → 1 | 0 |
 | **Total** | 87 → 71 | **−16** |
@@ -279,8 +283,9 @@ What stays apart, and why:
   should not get a database layer.
 - `Elarion.Actors.PostgreSql`: it builds on the role leases, so merging it into `Elarion.Actors` would bring Npgsql into
   an application that uses actors without a database.
-- `Elarion.EntityFrameworkCore.Identity`, `.Design` and `Elarion.BulkOperations.PostgreSql`: each has a dependency of
-  its own.
+- `Elarion.EntityFrameworkCore.Identity` and `.Design`: each has a dependency of its own.
+- `Elarion.EntityFrameworkCore.BulkOperations`: it references no other Elarion package, so that any EF Core
+  application can use it.
 - Every `*.AspNetCore` package, however small: they carry the ASP.NET Core framework.
 
 Streams, table names, seams and namespaces do not change, so no database notices. All five stores of the first row

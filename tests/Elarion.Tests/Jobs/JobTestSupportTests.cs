@@ -167,6 +167,27 @@ public abstract class JobTestSupportScenarios {
     }
 
     [Fact]
+    public async Task Spec0092_FR030_APostponedAttempt_IsReportedAsPostponed_AndIsDueOnceTheClockMoved() {
+        await using var host = await StartAsync(new JobsHost(this));
+        var tag = Tag();
+        _script.On(tag, static call => Task.FromResult(call.Attempt == 1
+            ? Result.Failure(JobError.RetryAfter(TimeSpan.FromMinutes(5), "Busy."))
+            : Result.Success()));
+        await EnqueueAsync(host, new PlainJob(tag));
+
+        var postponed = (await host.Jobs.RunDueAsync(Ct)).Should().ContainSingle().Which;
+        (await host.Jobs.RunDueAsync(Ct)).Should().BeEmpty();
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        var second = (await host.Jobs.RunDueAsync(Ct)).Should().ContainSingle().Which;
+
+        postponed.Postponed.Should().BeTrue();
+        postponed.Succeeded.Should().BeFalse();
+        postponed.Job.State.Should().Be(JobState.Waiting);
+        second.Postponed.Should().BeFalse();
+        second.Succeeded.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task Spec0068_FR049_AJobThatKeepsEnqueueingItself_StopsTheRun_WithAnExceptionThatNamesIt() {
         await using var host = await StartAsync(new JobsHost(this));
         var tag = Tag();
@@ -251,6 +272,25 @@ public abstract class JobTestSupportScenarios {
             .Equal(["test.report", "test.report", "test.plain", "test.no-transaction"],
                 "the queue 'reports' has the higher priority, so its jobs go first, each queue's in the order of its due times");
         order.Should().Equal(nameof(ReportJob), nameof(ReportJob), nameof(PlainJob), nameof(NoTransactionJob));
+    }
+
+    [Fact]
+    public async Task Spec0093_FR019_AWeight_ChangesNothingInTheOrderOfTheDrain() {
+        await using var host = await StartAsync(new JobsHost(this, configure: static services =>
+            services.Configure<JobsOptions>(static options =>
+                options.Queues["reports"] = new JobQueueOptions { Weight = 1000 })));
+        var tag = Tag();
+        _script.Default = static _ => Task.FromResult(Result.Success());
+        await EnqueueAsync(host, new PlainJob(tag), TimeSpan.FromMinutes(1));
+        await EnqueueAsync(host, new ReportJob(tag), TimeSpan.FromMinutes(2));
+        await EnqueueAsync(host, new NoTransactionJob(tag), TimeSpan.FromMinutes(3));
+        await EnqueueAsync(host, new ReportJob(tag), TimeSpan.FromMinutes(4));
+        _clock.Advance(TimeSpan.FromMinutes(5));
+
+        var runs = await host.Jobs.RunDueAsync(Ct);
+
+        runs.Select(static run => run.Job.Name).Should()
+            .Equal("test.plain", "test.report", "test.no-transaction", "test.report");
     }
 
     [Fact]

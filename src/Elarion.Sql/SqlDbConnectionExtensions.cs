@@ -227,17 +227,21 @@ internal static class SqlDbConnectionExtensions {
 
     /// <summary>
     /// Streams the query's rows without buffering them into a list — for large exports. The connection
-    /// is held open for the whole enumeration; enumerate fully (or break) promptly.
+    /// is held open for the whole enumeration; enumerate fully (or break) promptly. Outside a transaction
+    /// (<paramref name="inTransaction"/> is <see langword="false"/> and no ambient
+    /// <see cref="System.Transactions.Transaction"/> is set), an enumeration left before the end of the result
+    /// cancels the command; inside one it reads the rest of the result.
     /// </summary>
     public static IAsyncEnumerable<T> QueryUnbufferedAsync<T>(
-        this DbConnection connection, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default)
+        this DbConnection connection, SqlInterpolatedStringHandler sql, bool inTransaction,
+        CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
-        return connection.QueryUnbufferedAsync<T>(new SqlStatement(sql), cancellationToken);
+        return connection.QueryUnbufferedAsync<T>(new SqlStatement(sql), inTransaction, cancellationToken);
     }
 
-    /// <inheritdoc cref="QueryUnbufferedAsync{T}(DbConnection, SqlInterpolatedStringHandler, CancellationToken)"/>
+    /// <inheritdoc cref="QueryUnbufferedAsync{T}(DbConnection, SqlInterpolatedStringHandler, bool, CancellationToken)"/>
     public static async IAsyncEnumerable<T> QueryUnbufferedAsync<T>(
-        this DbConnection connection, SqlStatement sql,
+        this DbConnection connection, SqlStatement sql, bool inTransaction,
         [System.Runtime.CompilerServices.EnumeratorCancellation]
         CancellationToken cancellationToken = default)
         where T : ISqlRecord<T> {
@@ -251,14 +255,39 @@ internal static class SqlDbConnectionExtensions {
                 var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
-                    await foreach
-                        (var row in mapper.ReadAllStreamAsync(reader, cancellationToken).ConfigureAwait(false))
-                        yield return row;
+                    var finished = false;
+                    try {
+                        await foreach
+                            (var row in mapper.ReadAllStreamAsync(reader, cancellationToken).ConfigureAwait(false))
+                            yield return row;
+
+                        finished = true;
+                    }
+                    finally {
+                        if (!finished && !inTransaction && System.Transactions.Transaction.Current is null)
+                            CancelBeforeDispose(command);
+                    }
                 }
             }
         }
         finally {
             if (wasClosed) await connection.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    // Disposing a reader before its end reads every row that is left: Npgsql's Close consumes the result, so a `break`
+    // after 10 of 1,000,000 rows waited 1.5 s; cancelling first, a few milliseconds. Cancel asks the server to stop the
+    // statement (Npgsql sends a cancel request on a connection of its own), and the dispose then reads only what is
+    // already on the way. Inside a transaction the cancelled statement would abort the caller's transaction (25P02 on
+    // the next statement), so the caller passes whether one is open and the rest is read there. SQLite's Cancel does
+    // nothing, and its reader stops without reading on. A failing cancel only costs the drain it would have saved, so
+    // it never replaces the exception that ended the enumeration, nor turns a `break` into one.
+    private static void CancelBeforeDispose(DbCommand command) {
+        try {
+            command.Cancel();
+        }
+        catch {
+            // The dispose reads the rest of the result instead.
         }
     }
 }

@@ -169,10 +169,10 @@ public sealed class PostgreSqlStagedUploadStoreIntegrationTests(PostgreSqlBlobSt
     [Theory]
     [InlineData(StoreHost.EntityFrameworkCore)]
     [InlineData(StoreHost.Sql)]
-    public async Task CompleteAsync_StampsBlobIdRetentionAndDropsStagedBytesAtomically(StoreHost kind) {
+    public async Task CompleteAsync_StampsBlobIdRetentionAndHandsTheRowsToTheBlobAtomically(StoreHost kind) {
         // Completion writes the pending blob and stamps the session's blob_id in one transaction, so a completed
         // session always carries its blob reference, plus the retention deadline it is later reaped by; the staged
-        // bytes are dropped (the content now lives in the blob).
+        // rows now belong to the blob.
         var host = await fixture.GetHostAsync(kind);
         await using var scope = host.CreateScope();
         var store = scope.Get<IStagedUploadStore>();
@@ -186,12 +186,16 @@ public sealed class PostgreSqlStagedUploadStoreIntegrationTests(PostgreSqlBlobSt
         await using var connection = new NpgsqlConnection(host.ConnectionString);
         await connection.OpenAsync(Ct);
         await using var command = new NpgsqlCommand(
-            "SELECT blob_id, length(data), expires_at FROM staged_uploads WHERE id = $1", connection);
+            """
+            SELECT blob_id, (SELECT count(*) FROM blob_contents WHERE upload_id = $1), expires_at
+            FROM staged_uploads WHERE id = $1
+            """, connection);
         command.Parameters.Add(new NpgsqlParameter { Value = created.Id });
         await using var reader = await command.ExecuteReaderAsync(Ct);
         (await reader.ReadAsync(Ct)).Should().BeTrue();
         reader.GetString(0).Should().Be(completed.BlobRef!.Value.Value);
-        reader.GetInt32(1).Should().Be(0);
+        // The session holds no rows any more: they belong to the blob.
+        reader.GetInt64(1).Should().Be(0);
         // timestamptz keeps microsecond precision; a tick-precision DateTimeOffset loses its last digit on the round
         // trip, so compare within the truncation rather than for exact equality.
         reader.GetFieldValue<DateTimeOffset>(2).Should().BeCloseTo(retention, TimeSpan.FromMilliseconds(1));

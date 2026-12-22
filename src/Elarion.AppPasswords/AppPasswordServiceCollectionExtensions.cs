@@ -8,10 +8,11 @@ using Microsoft.Extensions.Options;
 // ReSharper disable once CheckNamespace
 namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>Registers app passwords (ADR-0111).</summary>
+/// <summary>Registers app passwords and service accounts (ADR-0111, ADR-0256).</summary>
 public static class AppPasswordServiceCollectionExtensions {
     /// <summary>
-    /// Registers <see cref="IAppPasswords"/> (scoped) and binds <see cref="AppPasswordOptions"/> from
+    /// Registers <see cref="IAppPasswords"/> and <see cref="IServiceAccounts"/> (scoped) and binds
+    /// <see cref="AppPasswordOptions"/> from
     /// <paramref name="configuration"/>, conventionally the <see cref="AppPasswordOptions.SectionName"/> section, then
     /// applies <paramref name="configure"/>; the options are validated when the host starts. Binding is source-generated,
     /// so it is trimming- and NativeAOT-safe. Safe to call repeatedly.
@@ -20,7 +21,8 @@ public static class AppPasswordServiceCollectionExtensions {
     /// Registers no store: app passwords are durable credentials, so a silent in-memory default would lose them on
     /// restart. Add <c>AddElarionPostgreSqlAppPasswords()</c> (production, <c>Elarion.AppPasswords.PostgreSql</c>),
     /// <see cref="AddElarionInMemoryAppPasswordStore"/> (tests, development) or an <see cref="IAppPasswordStore"/> of
-    /// your own. Resolving <see cref="IAppPasswords"/> without a store throws.
+    /// your own. Resolving <see cref="IAppPasswords"/> without a store throws, and so does <see cref="IServiceAccounts"/>
+    /// without an <see cref="IServiceAccountStore"/>, which the first two bring.
     /// </remarks>
     /// <param name="services">The service collection.</param>
     /// <param name="configuration">The section holding the <see cref="AppPasswordOptions"/> keys, or <see langword="null"/>.</param>
@@ -52,18 +54,28 @@ public static class AppPasswordServiceCollectionExtensions {
             provider.GetRequiredService<IOptions<AppPasswordOptions>>(),
             provider.GetRequiredService<TimeProvider>(),
             provider.GetService<IPermissionCatalog>()));
+        services.TryAddScoped<IServiceAccounts>(provider => new ServiceAccountService(
+            provider.GetService<IServiceAccountStore>() ?? throw new InvalidOperationException(
+                "No IServiceAccountStore is registered. Call AddElarionPostgreSqlAppPasswords() "
+                + "(Elarion.AppPasswords.PostgreSql), AddElarionInMemoryAppPasswordStore() for tests, or "
+                + "register an IServiceAccountStore beside your own IAppPasswordStore."),
+            provider.GetRequiredService<TimeProvider>()));
         return services;
     }
 
     /// <summary>
-    /// Registers the <see cref="InMemoryAppPasswordStore"/>, replacing any other store: tests and single-node
-    /// development only, because app passwords vanish on restart.
+    /// Registers the <see cref="InMemoryAppPasswordStore"/> for app passwords and service accounts, replacing any other
+    /// store: tests and single-node development only, because both vanish on restart.
     /// </summary>
     /// <param name="services">The service collection.</param>
     public static IServiceCollection AddElarionInMemoryAppPasswordStore(this IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(services);
         services.RemoveAll<IAppPasswordStore>();
-        services.AddSingleton<IAppPasswordStore, InMemoryAppPasswordStore>();
+        services.RemoveAll<IServiceAccountStore>();
+        // One instance behind both seams: a service account and its app passwords are one state.
+        services.TryAddSingleton<InMemoryAppPasswordStore>();
+        services.AddSingleton<IAppPasswordStore>(static provider => provider.GetRequiredService<InMemoryAppPasswordStore>());
+        services.AddSingleton<IServiceAccountStore>(static provider => provider.GetRequiredService<InMemoryAppPasswordStore>());
         return services;
     }
 }

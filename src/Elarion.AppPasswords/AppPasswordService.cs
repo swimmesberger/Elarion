@@ -6,7 +6,7 @@ namespace Elarion.AppPasswords;
 
 /// <summary>The <see cref="IAppPasswords"/> over the registered <see cref="IAppPasswordStore"/>.</summary>
 /// <param name="store">Where the passwords are kept.</param>
-/// <param name="settings">The cap, the prefix and the last-use interval.</param>
+/// <param name="settings">The cap, the prefix, the last-use interval and the overlap of a rotation.</param>
 /// <param name="timeProvider">The clock of the creation time, the expiry and the last use.</param>
 /// <param name="permissions">
 /// The permission catalog an API scope's names are checked against; a host without one knows no name, so it issues no
@@ -17,84 +17,158 @@ internal sealed class AppPasswordService(
     IOptions<AppPasswordOptions> settings,
     TimeProvider timeProvider,
     IPermissionCatalog? permissions = null) : IAppPasswords {
-    public async ValueTask<Result<AppPasswordIssued>> CreateAsync(string userId, string name, AppPasswordScope scope,
-        AppPasswordCreateOptions options, CancellationToken cancellationToken = default) {
-        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
+    public async ValueTask<Result<AppPasswordIssued>> CreateAsync(AppPasswordOwner owner, string name,
+        AppPasswordScope scope, AppPasswordCreateOptions? options = null, CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(owner);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(scope);
-        ArgumentNullException.ThrowIfNull(options);
-        if (userId.Length > AppPasswordOptions.MaxUserIdLength)
+        if (owner.Id.Length > AppPasswordOptions.MaxUserIdLength)
             throw new ArgumentException(
-                $"A user id must be at most {AppPasswordOptions.MaxUserIdLength} characters.", nameof(userId));
+                $"A user id must be at most {AppPasswordOptions.MaxUserIdLength} characters.", nameof(owner));
         if (name.Length > AppPasswordOptions.MaxNameLength)
             throw new ArgumentException(
                 $"An app password name must be at most {AppPasswordOptions.MaxNameLength} characters.", nameof(name));
 
         var now = timeProvider.GetUtcNow();
-        if (options.ExpiresAt <= now)
-            return AppError.Validation("An app password must expire after now.", AppPasswordErrorCodes.InvalidExpiry);
+        if (options?.ExpiresAt <= now) return InvalidExpiry();
         if (scope.Kind == AppPasswordScopeKind.Api && UnknownNames(scope) is { Count: > 0 } unknown)
             return AppError.Validation(
                 $"No enabled module declares the permission or permission set '{string.Join("', '", unknown)}'.",
                 AppPasswordErrorCodes.UnknownPermission,
                 new AppPasswordUnknownPermissionData { Names = unknown });
 
+        var maxPerOwner = settings.Value.MaxPerUser;
+        var (record, secret) = NewRecord(owner, name, scope, now, options?.ExpiresAt);
+        return await store.AddAsync(record, maxPerOwner, cancellationToken).ConfigureAwait(false) switch {
+            AppPasswordStoreOutcome.Stored => new AppPasswordIssued { Password = record.ToInfo(), Secret = secret },
+            AppPasswordStoreOutcome.NotFound => AppError.NotFound(
+                $"No service account '{owner.Id}' exists.", ServiceAccountErrorCodes.NotFound),
+            _ => LimitReached(
+                $"The owner already holds the maximum of {maxPerOwner} app passwords; revoke one first.", maxPerOwner),
+        };
+    }
+
+    public ValueTask<IReadOnlyList<AppPasswordInfo>> ListAsync(AppPasswordOwner owner,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(owner);
+        return store.ListAsync(owner, cancellationToken);
+    }
+
+    public ValueTask<IReadOnlyList<AppPasswordInfo>> ListAllAsync(AppPasswordQuery? query = null,
+        CancellationToken cancellationToken = default) {
+        query ??= new AppPasswordQuery();
+        if (query.Limit is < 1 or > AppPasswordQuery.MaxLimit)
+            throw new ArgumentOutOfRangeException(nameof(query), query.Limit,
+                $"A page holds 1 to {AppPasswordQuery.MaxLimit} app passwords.");
+        return store.ListAllAsync(query, cancellationToken);
+    }
+
+    public async ValueTask<Result<AppPasswordIssued>> RotateAsync(AppPasswordOwner owner, Guid id,
+        AppPasswordRotateOptions? options = null, CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(owner);
         var configured = settings.Value;
-        var secret = AppPasswordSecrets.Generate(configured.SecretPrefix);
-        var record = new AppPasswordRecord {
+        var overlap = options?.Overlap ?? configured.RotationOverlap;
+        if (!AppPasswordOptions.IsOverlap(overlap))
+            throw new ArgumentOutOfRangeException(nameof(options), overlap,
+                $"An overlap must be 0 to {AppPasswordOptions.MaxRotationOverlap.TotalDays} days.");
+
+        // The name, the scope and the lifetime of an app password never change, so reading them before the store's atomic
+        // step is safe; that step decides again whether it is still there and not replaced.
+        var replaced = await store.FindAsync(owner, id, cancellationToken).ConfigureAwait(false);
+        if (replaced is null) return NotFound();
+        if (replaced.ReplacedAt is not null) return AlreadyReplaced();
+
+        var now = timeProvider.GetUtcNow();
+        var expiresAt = options?.ExpiresAt ?? SameLifetime(replaced, now);
+        if (expiresAt <= now) return InvalidExpiry();
+
+        var (successor, secret) = NewRecord(owner, replaced.Name, replaced.Scope, now, expiresAt);
+        DateTimeOffset? validUntil = overlap > TimeSpan.Zero ? now + overlap : null;
+        var outcome = await store.ReplaceAsync(id, successor, validUntil, configured.MaxPerUser, cancellationToken)
+            .ConfigureAwait(false);
+        if (outcome != AppPasswordStoreOutcome.Stored)
+            return outcome switch {
+                AppPasswordStoreOutcome.NotFound => NotFound(),
+                AppPasswordStoreOutcome.AlreadyReplaced => AlreadyReplaced(),
+                _ => LimitReached(
+                    $"The owner already holds {configured.MaxPerUser} replaced app passwords that still work; revoke one, "
+                    + "or rotate without an overlap.", configured.MaxPerUser),
+            };
+
+        var worksUntil = replaced.ExpiresAt < validUntil ? replaced.ExpiresAt : validUntil;
+        return new AppPasswordIssued {
+            Password = successor.ToInfo(),
+            Secret = secret,
+            Replaced = worksUntil > now
+                ? replaced with { ExpiresAt = worksUntil, ReplacedAt = now, ReplacedById = successor.Id }
+                : null,
+        };
+    }
+
+    public async ValueTask<Result> RevokeAsync(AppPasswordOwner owner, Guid id,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(owner);
+        return await store.RemoveAsync(owner, id, cancellationToken).ConfigureAwait(false)
+            ? Result.Success()
+            : NotFound();
+    }
+
+    public async ValueTask<Result> RevokeAnyAsync(Guid id, CancellationToken cancellationToken = default) {
+        return await store.RemoveAsync(null, id, cancellationToken).ConfigureAwait(false)
+            ? Result.Success()
+            : NotFound();
+    }
+
+    public async ValueTask<AppPasswordMatch?> VerifyAsync(string secret, Func<AppPasswordScope, bool> accepts,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(accepts);
+        // An empty or oversized credential is refused before any work: the length cap keeps a hostile header from
+        // being hashed, and no issued secret is near it.
+        if (string.IsNullOrEmpty(secret) || secret.Length > AppPasswordSecrets.MaxSecretLength) return null;
+        var record = await store.FindByHashAsync(AppPasswordSecrets.ComputeHash(secret), cancellationToken)
+            .ConfigureAwait(false);
+        if (record is null || !accepts(record.Scope)) return null;
+
+        var now = timeProvider.GetUtcNow();
+        // An expired password is refused like an unknown one, whatever its scope (spec 0081, FR-004).
+        if (record.ExpiresAt <= now) return null;
+        // So is one whose service account is disabled, or whose account the store did not return (spec 0094, FR-005).
+        if (record.PrincipalKind == AppPasswordPrincipalKind.ServiceAccount
+            && record.ServiceAccount is not { DisabledAt: null })
+            return null;
+
+        var staleBefore = now - settings.Value.LastUseInterval;
+        // Checked here first so a polling client causes no write within the interval; the store repeats the check in
+        // its conditional write, so two nodes that both pass it still write once.
+        if (record.LastUsedAt is null || record.LastUsedAt < staleBefore)
+            await store.TouchAsync(record.Id, now, staleBefore, cancellationToken).ConfigureAwait(false);
+        return new AppPasswordMatch {
+            Id = record.Id.ToString(), UserId = record.UserId, PrincipalKind = record.PrincipalKind,
+            ServiceAccount = record.ServiceAccount, Scope = record.Scope, ExpiresAt = record.ExpiresAt,
+            ReplacedAt = record.ReplacedAt,
+        };
+    }
+
+    private (AppPasswordRecord Record, string Secret) NewRecord(AppPasswordOwner owner, string name,
+        AppPasswordScope scope, DateTimeOffset now, DateTimeOffset? expiresAt) {
+        var secret = AppPasswordSecrets.Generate(settings.Value.SecretPrefix);
+        return (new AppPasswordRecord {
             Id = Guid.CreateVersion7(),
-            UserId = userId,
+            UserId = owner.Id,
+            PrincipalKind = owner.Kind,
             Name = name,
             Scope = scope,
             Hash = AppPasswordSecrets.ComputeHash(secret),
             CreatedAt = now,
-            ExpiresAt = options.ExpiresAt,
-        };
-
-        if (!await store.TryAddAsync(record, configured.MaxPerUser, cancellationToken).ConfigureAwait(false))
-            return AppError.Conflict(
-                $"The user already holds the maximum of {configured.MaxPerUser} app passwords; revoke one first.",
-                AppPasswordErrorCodes.LimitReached,
-                new AppPasswordLimitReachedData { MaxPerUser = configured.MaxPerUser });
-
-        return new AppPasswordIssued { Password = record.ToInfo(), Secret = secret };
+            ExpiresAt = expiresAt,
+        }, secret);
     }
 
-    public ValueTask<IReadOnlyList<AppPasswordInfo>> ListAsync(string userId,
-        CancellationToken cancellationToken = default) {
-        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
-        return store.ListAsync(userId, cancellationToken);
-    }
-
-    public async ValueTask<Result> RevokeAsync(string userId, Guid id, CancellationToken cancellationToken = default) {
-        ArgumentException.ThrowIfNullOrWhiteSpace(userId);
-        return await store.RemoveAsync(userId, id, cancellationToken).ConfigureAwait(false)
-            ? Result.Success()
-            : AppError.NotFound("The app password was not found.", AppPasswordErrorCodes.NotFound);
-    }
-
-    public async ValueTask<AppPasswordMatch?> VerifyAsync(string secret, AppPasswordScope requiredScope,
-        CancellationToken cancellationToken = default) {
-        ArgumentNullException.ThrowIfNull(requiredScope);
-        var record = await FindAsync(secret, cancellationToken).ConfigureAwait(false);
-        if (record is null || record.Scope != requiredScope) return null;
-        return await AcceptAsync(record, cancellationToken).ConfigureAwait(false);
-    }
-
-    public async ValueTask<AppPasswordMatch?> VerifyAsync(string secret, AppPasswordScopeKind requiredKind,
-        CancellationToken cancellationToken = default) {
-        if (requiredKind == AppPasswordScopeKind.Other) return null;
-        var record = await FindAsync(secret, cancellationToken).ConfigureAwait(false);
-        if (record is null || record.Scope.Kind != requiredKind) return null;
-        return await AcceptAsync(record, cancellationToken).ConfigureAwait(false);
-    }
-
-    private ValueTask<AppPasswordRecord?> FindAsync(string secret, CancellationToken cancellationToken) {
-        // An empty or oversized credential is refused before any work: the length cap keeps a hostile header from
-        // being hashed, and no issued secret is near it.
-        if (string.IsNullOrEmpty(secret) || secret.Length > AppPasswordSecrets.MaxSecretLength)
-            return ValueTask.FromResult<AppPasswordRecord?>(null);
-        return store.FindByHashAsync(AppPasswordSecrets.ComputeHash(secret), cancellationToken);
+    // The lifetime the replaced one was created with, counted from now. One created to last practically forever stays so.
+    private static DateTimeOffset? SameLifetime(AppPasswordInfo replaced, DateTimeOffset now) {
+        if (replaced.ExpiresAt is not { } expiresAt) return null;
+        var lifetime = expiresAt - replaced.CreatedAt;
+        return lifetime < DateTimeOffset.MaxValue - now ? now + lifetime : DateTimeOffset.MaxValue;
     }
 
     // The names of an API scope that no enabled module declares as a permission or a permission set, in scope order.
@@ -110,18 +184,21 @@ internal sealed class AppPasswordService(
         return unknown;
     }
 
-    private async ValueTask<AppPasswordMatch?> AcceptAsync(AppPasswordRecord record,
-        CancellationToken cancellationToken) {
-        var now = timeProvider.GetUtcNow();
-        // An expired password is refused like an unknown one, whatever its scope (spec 0081, FR-004).
-        if (record.ExpiresAt <= now) return null;
-        var staleBefore = now - settings.Value.LastUseInterval;
-        // Checked here first so a polling client causes no write within the interval; the store repeats the check in
-        // its conditional write, so two nodes that both pass it still write once.
-        if (record.LastUsedAt is null || record.LastUsedAt < staleBefore)
-            await store.TouchAsync(record.Id, now, staleBefore, cancellationToken).ConfigureAwait(false);
-        return new AppPasswordMatch {
-            Id = record.Id.ToString(), UserId = record.UserId, Scope = record.Scope, ExpiresAt = record.ExpiresAt,
-        };
+    private static AppError InvalidExpiry() {
+        return AppError.Validation("An app password must expire after now.", AppPasswordErrorCodes.InvalidExpiry);
+    }
+
+    private static AppError NotFound() {
+        return AppError.NotFound("The app password was not found.", AppPasswordErrorCodes.NotFound);
+    }
+
+    private static AppError AlreadyReplaced() {
+        return AppError.Conflict("The app password was replaced already; rotate the one that replaced it.",
+            AppPasswordErrorCodes.AlreadyReplaced);
+    }
+
+    private static AppError LimitReached(string message, int maxPerUser) {
+        return AppError.Conflict(message, AppPasswordErrorCodes.LimitReached,
+            new AppPasswordLimitReachedData { MaxPerUser = maxPerUser });
     }
 }

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>PostgreSQL blob storage for Elarion on the SQL session (ADR-0145): blob metadata and bytea content, the pending-blob lifecycle with its garbage collector, and the durable staged-upload store behind the resumable upload seam, written once so they work with or without EF Core. Content streams through Npgsql in both directions. The tables ship as migration streams of their own.</Description>
+    <Description>PostgreSQL blob storage for Elarion on the SQL session (ADR-0145): blob metadata and content in bytea rows of a fixed size (ADR-0254), the pending-blob lifecycle with its garbage collector, and the durable staged-upload store behind the resumable upload seam, written once so they work with or without EF Core. Content streams through Npgsql in both directions. The tables ship as migration streams of their own.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
@@ -14,7 +14,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- bytea content streams through Npgsql's binary protocol: a Stream parameter on write, GetStream on read. -->
+    <!-- Content goes through Npgsql's binary protocol: one bytea parameter per content row on write, GetStream on read. -->
     <PackageReference Include="Npgsql"/>
   </ItemGroup>
 
@@ -32,6 +32,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
+    <!-- The blob-store load runner times range reads, which the IBlobStore contract does not offer yet (ADR-0254). -->
+    <InternalsVisibleTo Include="Elarion.Benchmarks"/>
   </ItemGroup>
 
 </Project>

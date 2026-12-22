@@ -46,6 +46,12 @@ public sealed record JobDescriptor {
     /// <summary>The name of the <c>[ResiliencePolicy]</c> its retries follow; <see langword="null"/> for the jobs' default.</summary>
     public string? RetryPolicy { get; init; }
 
+    /// <summary>
+    /// How long the job may be postponed in all by <see cref="JobError.RetryAfter"/>
+    /// (<see cref="JobAttribute.MaxPostponed"/>), one day unless declared.
+    /// </summary>
+    public TimeSpan MaxPostponed { get; init; } = TimeSpan.FromDays(1);
+
     /// <summary>What an enqueue does when a job of the same name and key waits.</summary>
     public WhenWaiting WhenWaiting { get; init; } = WhenWaiting.Add;
 

@@ -103,6 +103,19 @@ public sealed class JobAttribute : Attribute {
     public string? Retry { get; init; }
 
     /// <summary>
+    /// How long the job may be postponed in all by <see cref="JobError.RetryAfter"/>, such as <c>"36h"</c> or <c>"3d"</c>:
+    /// a number with <c>ms</c>, <c>s</c>, <c>m</c>, <c>h</c> or <c>d</c>, or invariant <see cref="TimeSpan"/> text. One day
+    /// when omitted.
+    /// </summary>
+    /// <remarks>
+    /// The delays the handler asked for add up; the one that would pass the limit ends the job as failed
+    /// (<see cref="JobError.PostponedTooLongCode"/>). A retry by an operator and a new command under
+    /// <see cref="Jobs.WhenWaiting.Replace"/> or <see cref="Jobs.WhenWaiting.Merge"/> start the sum again. A value that
+    /// cannot be read, or is not more than zero, is the build error <c>ELJOB015</c>.
+    /// </remarks>
+    public string? MaxPostponed { get; init; }
+
+    /// <summary>
     /// What an enqueue does when a job of the same name and key already waits: add another (the default), keep the
     /// waiting one, replace it, or merge the two commands. See <see cref="Jobs.WhenWaiting"/>.
     /// </summary>

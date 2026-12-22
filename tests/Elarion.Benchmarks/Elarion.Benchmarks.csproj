@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- Micro-benchmarks for framework hot paths (the Elarion.Actors call path — gating the ADR-0042
-       optimization roadmap — outbox publishing/consumer lookup, the PostgreSQL bulk insert vs. comparable
-       libraries, gating ADR-0051, and
+       optimization roadmap — outbox publishing/consumer lookup, the PostgreSQL bulk insert, upsert and
+       read-back vs. comparable libraries and the baseline, gating ADR-0249, and
        the SQL row mapping vs. hand-written ADO.NET / Dapper / EF Core, gating ADR-0058, and the spreadsheet
        record writer and reader, SC-005 of spec 0003).
        Run instructions are in Program.cs. -->
@@ -20,6 +20,11 @@
          project has no schema snapshot to describe its statement, so the record waits for one (ELSQL064) by design. -->
     <NoWarn>$(NoWarn);ELSQL064</NoWarn>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Counts what the database server sends, as the blob store tests do. -->
+    <Compile Include="../Elarion.Tests/Infrastructure/CountingForwarder.cs" Link="Blobs/CountingForwarder.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet"/>
@@ -58,8 +63,9 @@
     <ProjectReference Include="../../src/Elarion.DurableObjects/Elarion.DurableObjects.csproj"/>
     <!-- The test objects of the durable objects, whose interfaces, handles and descriptors the generator writes. -->
     <ProjectReference Include="../Elarion.Tests.Fixtures/Elarion.Tests.Fixtures.csproj"/>
+    <ProjectReference Include="../../src/Elarion.EntityFrameworkCore.BulkOperations/Elarion.EntityFrameworkCore.BulkOperations.csproj"/>
+    <ProjectReference Include="../../src/Elarion.Blobs.PostgreSql/Elarion.Blobs.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Sql.PostgreSql/Elarion.Sql.PostgreSql.csproj"/>
-    <ProjectReference Include="../../src/Elarion.BulkOperations.PostgreSql/Elarion.BulkOperations.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Sql/Elarion.Sql.csproj"/>
     <ProjectReference Include="../../src/Elarion.Spreadsheets/Elarion.Spreadsheets.csproj"/>
     <ProjectReference Include="../../src/Elarion.CardDav/Elarion.CardDav.csproj"/>

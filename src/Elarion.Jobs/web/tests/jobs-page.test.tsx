@@ -30,6 +30,22 @@ describe("the jobs list", () => {
     expect(server.of("jobs.list")[0].params).toEqual({size: 20})
   })
 
+  it("shows a postponed job as postponed with its reason, and not as failed", async () => {
+    const postponed = job({
+      state: "Waiting", endedAt: null,
+      postponement: {waits: true, count: 1, total: "00:05:00", limit: "1.00:00:00", reason: "The mail service is busy."},
+    })
+    const waiting = job({state: "Waiting", endedAt: null, postponement: {...postponed.postponement!, waits: false}})
+    const server = fakeServer({"jobs.list": () => page([postponed, waiting])})
+    renderPage(<JobsPage/>, {fetch: server.fetch})
+
+    const table = await screen.findByRole("table", {name: "Jobs"})
+    expect(await within(table).findByText("The mail service is busy.")).toBeTruthy()
+    const [, first, second] = within(table).getAllByRole("row")
+    expect(within(first).getByText("Postponed")).toBeTruthy()
+    expect(within(second).getByText("Waiting")).toBeTruthy()
+  })
+
   it("sends the filter it was given as the request of jobs.list, and nothing for a cleared one", async () => {
     const server = fakeServer({"jobs.list": () => page([job()])})
     renderPage(<JobsPage/>, {fetch: server.fetch})

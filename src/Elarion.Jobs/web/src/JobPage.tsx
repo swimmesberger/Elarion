@@ -11,7 +11,7 @@ import {ShellLink, useCommand, useLabels, useShell} from "@swimmesberger/elarion
 import {useJobsClient, type JobRow, type JobsMethods} from "./client.js"
 import {errorText} from "./errors.js"
 import {useFollowJob} from "./follow.js"
-import {formatJson, progressText, timeText} from "./format.js"
+import {durationText, formatJson, progressText, timeText} from "./format.js"
 import {Modules} from "./generated/vocabulary.js"
 import {StateBadge} from "./StateBadge.js"
 
@@ -60,7 +60,7 @@ function JobDetails({details}: { readonly details: Details }) {
         <Item label="jobs.detail.name">{job.name}</Item>
         <Item label="jobs.detail.key">{job.key ?? labels.t("jobs.none")}</Item>
         <Item label="jobs.detail.queue">{job.queue}</Item>
-        <Item label="jobs.detail.state"><StateBadge state={job.state}/></Item>
+        <Item label="jobs.detail.state"><StateBadge job={job}/></Item>
         <Item label="jobs.detail.attempts">{labels.formatNumber(job.attempts)}</Item>
         <Item label="jobs.detail.enqueuedAt">{time(job.enqueuedAt)}</Item>
         <Item label="jobs.detail.dueAt">{time(job.dueAt)}</Item>
@@ -68,6 +68,7 @@ function JobDetails({details}: { readonly details: Details }) {
         <Item label="jobs.detail.endedAt">{time(job.endedAt)}</Item>
         {job.plannedFor !== null && job.plannedFor !== undefined && <Item label="jobs.detail.plannedFor">{time(job.plannedFor)}</Item>}
         <Item label="jobs.detail.progress"><Progress progress={job.progress}/></Item>
+        <Item label="jobs.detail.postponement"><Postponement postponement={job.postponement}/></Item>
         <Item label="jobs.detail.lastError">
           {job.lastError === null || job.lastError === undefined ? labels.t("jobs.detail.lastError.none") : (
             <div className="flex flex-col gap-1">
@@ -112,6 +113,24 @@ function Progress({progress}: { readonly progress: JobRow["progress"] }) {
       <span className="text-xs text-muted-foreground">
         {labels.t("jobs.detail.progress.reportedAt", {time: labels.formatDateTime(progress.reportedAt)})}
       </span>
+    </div>
+  )
+}
+
+// How long the job was postponed beside its limit, which a node that does not know the job cannot tell, and why.
+function Postponement({postponement}: { readonly postponement: JobRow["postponement"] }) {
+  const labels = useLabels()
+  if (postponement === null || postponement === undefined) return <>{labels.t("jobs.detail.postponement.none")}</>
+  const {count, limit, reason} = postponement
+  const total = durationText(labels, postponement.total)
+  return (
+    <div className="flex flex-col gap-1">
+      <span>
+        {limit === null || limit === undefined
+          ? labels.t("jobs.detail.postponement.total", {total, count})
+          : labels.t("jobs.detail.postponement.limited", {total, limit: durationText(labels, limit), count})}
+      </span>
+      {reason !== null && reason !== undefined && <span className="whitespace-pre-wrap text-muted-foreground">{reason}</span>}
     </div>
   )
 }

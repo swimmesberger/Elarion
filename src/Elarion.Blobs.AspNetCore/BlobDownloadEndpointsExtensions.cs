@@ -1,5 +1,6 @@
 using Elarion;
 using Elarion.Abstractions.Identity;
+using Elarion.AspNetCore;
 using Elarion.Blobs;
 using Elarion.Blobs.AspNetCore;
 using Microsoft.AspNetCore.Http;
@@ -17,9 +18,14 @@ namespace Microsoft.AspNetCore.Builder;
 /// streams it from here. Pending blobs expire through the blob garbage collector, so a never-collected export
 /// cleans itself up. Small payloads don't need any of this — they ride <c>ElarionFile</c> directly.
 /// </summary>
+/// <remarks>
+/// The answer is that of a streamed file (<see cref="ElarionHttpResults.ToStreamedFileResult"/>): one byte range on
+/// request, so a broken download resumes, <c>304</c> for a client that has the file, and <c>HEAD</c>. Every form of the
+/// request passes the same ownership checks first.
+/// </remarks>
 public static class BlobDownloadEndpointsExtensions {
     /// <summary>
-    /// Maps the download (<c>GET /{blobId}</c>) endpoint under the configured route prefix (shared with
+    /// Maps the download (<c>GET</c> and <c>HEAD /{blobId}</c>) endpoint under the configured route prefix (shared with
     /// <c>MapElarionBlobUploads</c> via <see cref="BlobUploadEndpointOptions"/>; requires
     /// <c>AddElarionBlobUploads</c>).
     /// </summary>
@@ -41,6 +47,7 @@ public static class BlobDownloadEndpointsExtensions {
             .WithMetadata(
                 ((Func<string, HttpContext, ICurrentUser, IBlobStore, BlobUploadEndpointOptions,
                     CancellationToken, Task<IResult>>)DownloadApiShape).Method);
+        group.MapMethods("/{blobId}", [HttpMethods.Head], (RequestDelegate)DownloadAsync).ExcludeFromDescription();
 
         return group;
     }
@@ -51,7 +58,6 @@ public static class BlobDownloadEndpointsExtensions {
         var services = context.RequestServices;
         var result = await DownloadCoreAsync(
             blobId,
-            context,
             services.GetRequiredService<ICurrentUser>(),
             services.GetRequiredService<IBlobStore>(),
             services.GetRequiredService<BlobUploadEndpointOptions>(),
@@ -75,7 +81,6 @@ public static class BlobDownloadEndpointsExtensions {
 
     private static async Task<IResult> DownloadCoreAsync(
         string blobId,
-        HttpContext httpContext,
         ICurrentUser currentUser,
         IBlobStore blobStore,
         BlobUploadEndpointOptions options,
@@ -95,13 +100,9 @@ public static class BlobDownloadEndpointsExtensions {
             || !BlobEndpointOwnership.IsOwnedBy(metadata, currentUser.UserId))
             return Results.NotFound();
 
-        var download = await blobStore.OpenReadAsync(blobRef, cancellationToken);
-        if (download is null) return Results.NotFound();
-
-        // The download handle (the content stream plus any backend reader it owns) lives exactly until the
-        // response completes — streamed end to end, never buffered here.
-        httpContext.Response.RegisterForDisposeAsync(download);
-        return Results.Stream(download.Content, download.Metadata.ContentType, LeafName(download.Metadata.Name));
+        // Opens only what the request asks for, streamed end to end; the read ends with the response.
+        return ElarionHttpResults.ToStreamedFileResult(
+            blobStore.ToStreamedFile(metadata) with { FileName = LeafName(metadata.Name) });
     }
 
     // Storage names are "{owner}/{guid}/{leaf}"; the leaf is the client-facing download name.

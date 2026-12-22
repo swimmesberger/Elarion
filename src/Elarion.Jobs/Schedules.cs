@@ -45,6 +45,9 @@ internal sealed partial record ScheduleRead {
 
     /// <summary>The failed attempts of the last job.</summary>
     public int? LastFailures { get; init; }
+
+    /// <summary>Whether the last job waits because it was postponed (spec 0092), whatever failed before.</summary>
+    public bool? LastPostponed { get; init; }
 }
 
 /// <summary>What a schedule's row needs before its time is handled.</summary>
@@ -161,7 +164,7 @@ internal sealed record ScheduleDecision(
 
         var action = row.PausedOnUtc is not null || !schedule.Enabled ? ScheduleAction.Move
             : row.LastJobId is not null && row.LastState == JobStates.Waiting
-                ? (row.LastFailures ?? 0) == 0 ? ScheduleAction.Cover : ScheduleAction.Overtake
+                ? (row.LastFailures ?? 0) == 0 || row.LastPostponed == true ? ScheduleAction.Cover : ScheduleAction.Overtake
             : row.LastJobId is not null && row.LastState == JobStates.Running
               && row.LastJobKey != job.Key?.Invoke(schedule.Schedule.CreateCommand())
                 ? ScheduleAction.Wait
@@ -198,7 +201,8 @@ internal static class ScheduleRows {
         return new SqlStatement(
             $"""
              SELECT s.name, s.handled_until, s.last_job_id, s.paused_on_utc, s.pause_note, s.renamed_to,
-                    j.state AS last_state, j.job_key AS last_job_key, j.failures AS last_failures
+                    j.state AS last_state, j.job_key AS last_job_key, j.failures AS last_failures,
+                    j.postponed AS last_postponed
              FROM {tables.Schedules} s LEFT JOIN {tables.Jobs} j ON j.id = s.last_job_id
              """);
     }
@@ -515,7 +519,7 @@ internal static class ScheduleStep {
         await ScheduleRows.HandledAsync(tx, tables, row.Name, now, enqueued.Id, ct).ConfigureAwait(false);
         return row with {
             HandledUntil = now, LastJobId = enqueued.Id, LastState = JobStates.Waiting, LastJobKey = jobRow.JobKey,
-            LastFailures = 0
+            LastFailures = 0, LastPostponed = false
         };
     }
 

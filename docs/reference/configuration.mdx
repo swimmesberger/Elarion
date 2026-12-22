@@ -87,6 +87,7 @@ database. The worker reads the section again at every claim, so a changed limit 
 | `Elarion:Jobs:Queues:{name}:PerNode` | none | How many jobs of the queue one node runs at once. `0` keeps the node out of the queue. |
 | `Elarion:Jobs:Queues:{name}:AcrossNodes` | none | How many jobs of the queue run at once across all nodes. |
 | `Elarion:Jobs:Queues:{name}:Priority` | `0` | The queue's [priority](/docs/capabilities/jobs#a-priority-among-queues), a whole number that may be negative: a node offers its free places to the highest first. Read at every claim. |
+| `Elarion:Jobs:Queues:{name}:Weight` | `1` | The queue's [weight](/docs/capabilities/jobs#a-weight-among-the-queues-of-one-priority), a whole number from 1 to 1000: the queues of one priority share the jobs a node starts in proportion to their weights. Read at every claim. |
 
 Time spans are written as `TimeSpan` text and must be positive; counts are positive integers, and `PerNode` may also be
 `0`. A value that cannot be read stops the host and names the key. The options can also be
@@ -328,11 +329,14 @@ host starts.
 | Key | Default |
 | --- | --- |
 | `AppPasswords:SecretPrefix` | `elap_` (up to 32 ASCII letters, digits, `-`, `_`; affects new secrets only) |
-| `AppPasswords:MaxPerUser` | `10` |
+| `AppPasswords:MaxPerUser` | `10` (current ones per person or service account, and as many replaced ones) |
 | `AppPasswords:LastUseInterval` | `00:15:00` |
+| `AppPasswords:RotationOverlap` | `1.00:00:00` (zero to 365 days) |
 
-The schemes' options (`AppPasswordAuthenticationOptions`: `Realm`, `FeedTokenReader`, `ForwardWithoutCredentialTo`,
-`Events`) are set in code, not configuration, and so is an app password's expiry (`AppPasswordCreateOptions.ExpiresAt`).
+The schemes' options are set in code, not configuration: `Realm`, `ForwardWithoutCredentialTo` and `Events` on both,
+`FeedTokenReader` on `AppPasswordAuthenticationOptions`, and `AcceptBasic`, `BasicUserName`, `TokenHeaders`,
+`AcceptApiScope` and `AcceptScope` on `ApiTokenAuthenticationOptions`. So are an app password's expiry
+(`AppPasswordCreateOptions.ExpiresAt`) and the overlap of one rotation (`AppPasswordRotateOptions.Overlap`).
 See [App passwords](/docs/capabilities/app-passwords).
 
 ## Proxy identity

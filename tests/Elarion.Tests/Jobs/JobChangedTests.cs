@@ -242,7 +242,7 @@ public abstract class JobChangedTests(IJobStoreFixture fixture) : JobStoreTestBa
     }
 
     // Client events with the module's topic, published to the test's recorder.
-    private static Action<IServiceCollection> Events(RecordingPublisher publisher) {
+    internal static Action<IServiceCollection> Events(RecordingPublisher publisher) {
         return services => {
             JobsClientEventExtensions.AddJobsClientEvents(services);
             services.AddSingleton<IClientEventPublisher>(publisher);

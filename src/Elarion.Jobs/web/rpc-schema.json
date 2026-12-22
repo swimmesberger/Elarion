@@ -321,6 +321,44 @@
                   "code"
                 ]
               },
+              "postponement": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "waits": {
+                    "type": "boolean"
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "total": {
+                    "$comment": "Represents a System.TimeSpan value.",
+                    "type": "string",
+                    "pattern": "^-?(\\d\u002B\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$"
+                  },
+                  "limit": {
+                    "$comment": "Represents a System.TimeSpan value.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^-?(\\d\u002B\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$"
+                  },
+                  "reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "waits",
+                  "count",
+                  "total"
+                ]
+              },
               "progress": {
                 "type": [
                   "object",
@@ -592,6 +630,44 @@
                     "code"
                   ]
                 },
+                "postponement": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "waits": {
+                      "type": "boolean"
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "$comment": "Represents a System.TimeSpan value.",
+                      "type": "string",
+                      "pattern": "^-?(\\d\u002B\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$"
+                    },
+                    "limit": {
+                      "$comment": "Represents a System.TimeSpan value.",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^-?(\\d\u002B\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$"
+                    },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "waits",
+                    "count",
+                    "total"
+                  ]
+                },
                 "progress": {
                   "type": [
                     "object",
@@ -726,6 +802,9 @@
                 "priority": {
                   "type": "integer"
                 },
+                "weight": {
+                  "type": "integer"
+                },
                 "pausedAt": {
                   "type": [
                     "string",
@@ -738,13 +817,27 @@
                     "string",
                     "null"
                   ]
+                },
+                "heldUntil": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "holdReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
                 "name",
                 "waiting",
                 "running",
-                "priority"
+                "priority",
+                "weight"
               ]
             }
           }
@@ -824,6 +917,9 @@
           "priority": {
             "type": "integer"
           },
+          "weight": {
+            "type": "integer"
+          },
           "pausedAt": {
             "type": [
               "string",
@@ -836,13 +932,27 @@
               "string",
               "null"
             ]
+          },
+          "heldUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "holdReason": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "name",
           "waiting",
           "running",
-          "priority"
+          "priority",
+          "weight"
         ]
       },
       "module": "Jobs",
@@ -914,6 +1024,9 @@
           "priority": {
             "type": "integer"
           },
+          "weight": {
+            "type": "integer"
+          },
           "pausedAt": {
             "type": [
               "string",
@@ -926,13 +1039,27 @@
               "string",
               "null"
             ]
+          },
+          "heldUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "holdReason": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "name",
           "waiting",
           "running",
-          "priority"
+          "priority",
+          "weight"
         ]
       },
       "module": "Jobs",
@@ -1803,6 +1930,12 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "postponed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "readAgain": {
             "type": "boolean"

@@ -70,6 +70,7 @@ export function job(overrides: Partial<JobRow> = {}): JobRow {
     plannedFor: null,
     lastError: null,
     progress: null,
+    postponement: null,
     ...overrides,
   }
 }

@@ -354,7 +354,8 @@ On the Entity Framework Core path, these bypass both legs, exactly as they bypas
 - **Raw SQL** (`FromSql`, `SqlQuery`) — scope your own statements.
 - **The [SQL tier](/docs/capabilities/sql-mapping)** scopes its own statements, as
   [above](#rows-per-tenant-on-the-sql-tier); with `EnforceTenantRows()` the database scopes the EF Core queries too.
-- **Bulk COPY** ([bulk operations](/docs/capabilities/bulk-operations)) — set the tenant yourself.
+- **The bulk verbs** ([bulk operations](/docs/capabilities/bulk-operations)) — set the tenant on each entity
+  yourself; with `EnforceTenantRows()` the policy checks every row they write.
 - **`ExecuteUpdate`/`ExecuteDelete`** run against the *filtered* query, so they cannot reach another
   tenant's rows, but they are not stamped or guarded because they never reach `SaveChanges`.
 

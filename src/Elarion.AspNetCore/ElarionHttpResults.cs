@@ -81,8 +81,10 @@ public static class ElarionHttpResults {
     /// The response states the file's <c>Content-Disposition</c> (attachment or inline, with its file name), its
     /// <c>ETag</c>, <c>Last-Modified</c> and <c>Cache-Control</c> when set, and <c>X-Content-Type-Options:
     /// nosniff</c>; a matching <c>If-None-Match</c> or <c>If-Modified-Since</c> answers <c>304</c> without writing the
-    /// content. The file is disposed with the response. A failure after the first byte aborts the connection, so the
-    /// client never mistakes a truncated file for a complete one.
+    /// content. A <see cref="ElarionStreamedFile.FromRanges"/> file, and a seekable stream whose file states an entity tag
+    /// or a modification time, answers one byte <c>Range</c> with <c>206</c>. Map the endpoint for <c>HEAD</c> as well as
+    /// <c>GET</c>: it answers the headers alone. The file is disposed with the response. A failure after the first byte
+    /// aborts the connection, so the client never mistakes a truncated file for a complete one.
     /// </remarks>
     public static IResult ToStreamedFileResult(Result<ElarionStreamedFile> result) {
         return result.IsSuccess ? new ElarionStreamedFileHttpResult(result.Value) : ToProblem(result.Error);

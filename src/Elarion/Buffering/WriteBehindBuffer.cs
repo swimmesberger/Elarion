@@ -7,7 +7,7 @@ namespace Elarion.Buffering;
 /// thread, and the buffer flushes accumulated batches through an async delegate when
 /// <see cref="WriteBehindBufferOptions.MaxItems"/> or <see cref="WriteBehindBufferOptions.FlushInterval"/>
 /// is reached — whichever comes first. The delegate's natural body is a set-based database write
-/// (ADR-0051 <c>ExecuteInsertAsync</c>); the natural owner is the actor or gateway component that
+/// (ADR-0249 <c>ExecuteInsertAsync</c> or <c>ExecuteUpsertAsync</c>); the natural owner is the actor or gateway component that
 /// produces the samples (ADR-0055).
 /// </summary>
 /// <remarks>

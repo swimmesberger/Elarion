@@ -52,6 +52,11 @@
           "kind": "code",
           "version": "7",
           "name": "JobParentMigration"
+        },
+        {
+          "kind": "code",
+          "version": "8",
+          "name": "JobPostponementMigration"
         }
       ]
     },
@@ -381,6 +386,40 @@
     },
     {
       "schema": "public",
+      "name": "elarion_job_queue_holds",
+      "stream": "Elarion.Jobs",
+      "columns": [
+        {
+          "name": "queue",
+          "type": "varchar",
+          "nullable": false
+        },
+        {
+          "name": "held_until",
+          "type": "timestamptz",
+          "nullable": false
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "primaryKey": [
+        "queue"
+      ],
+      "uniqueConstraints": [
+        {
+          "name": "pk_elarion_job_queue_holds",
+          "columns": [
+            "queue"
+          ],
+          "primary": true
+        }
+      ]
+    },
+    {
+      "schema": "public",
       "name": "elarion_job_queue_pauses",
       "stream": "Elarion.Jobs",
       "columns": [
@@ -648,6 +687,29 @@
         },
         {
           "name": "answer",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "postponed",
+          "type": "bool",
+          "nullable": false,
+          "default": "false"
+        },
+        {
+          "name": "postponed_count",
+          "type": "int4",
+          "nullable": false,
+          "default": "0"
+        },
+        {
+          "name": "postponed_ms",
+          "type": "int8",
+          "nullable": false,
+          "default": "0"
+        },
+        {
+          "name": "postponed_reason",
           "type": "text",
           "nullable": true
         }

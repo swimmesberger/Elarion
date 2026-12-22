@@ -459,19 +459,22 @@ public sealed class DownloadDocument(AppDbContext db, IBlobStore blobs)
 
     public async ValueTask<Result<ElarionStreamedFile>> HandleAsync(Query query, CancellationToken ct) {
         var document = await db.Documents.FindAsync([query.Id], ct);
-        var download = document is null ? null : await blobs.OpenReadAsync(document.Blob, ct);
-        if (download is null) return AppError.NotFound("No such document.");
+        // Reads the blob's metadata. The content is opened when the response is written, and only the part it sends.
+        var file = document is null ? null : await blobs.ToStreamedFileAsync(document.Blob, ct);
+        if (file is null) return AppError.NotFound("No such document.");
 
-        // The download (its stream and the database reader behind it) is disposed with the response.
-        return ElarionStreamedFile.FromStream(download.Content, download.Metadata.ContentType, owner: download) with {
+        return file with {
             FileName = document!.FileName,
             Disposition = query.Inline ? FileDisposition.Inline : FileDisposition.Attachment,
-            EntityTag = download.Metadata.ContentSha256,
             CacheControl = "private, max-age=3600",
         };
     }
 }
 ```
+
+`ToStreamedFileAsync` states the blob's size, its content type and, as the entity tag, the hash the store recorded. A
+stream of your own becomes a file with `ElarionStreamedFile.FromStream(stream, contentType, owner)`, which disposes the
+stream and its owner with the response.
 
 `FromWriter` builds the content while it is sent; the writer gets the response body and the request's cancellation:
 
@@ -513,12 +516,55 @@ The answered file states everything the response carries; a property set on the 
 Authorization and whether the record exists stay in the handler. In process (a test, a module API), `OpenAsync`
 answers the file or the refusal.
 
+#### Ranges and resumed downloads
+
+A client may ask for a part of a file: to resume a download that broke off, to seek in a video, to show one page of a
+document. A file whose content can be opened at any byte answers such a request with that part, and opens nothing else.
+A blob from `ToStreamedFileAsync` is one. For content from elsewhere, say how to open a range and how long the file is:
+
+```csharp
+return ElarionStreamedFile.FromRanges(async (range, ct) => {
+    var part = await archive.OpenAsync(key, range.Offset, range.Length, ct);
+    return part is null
+        ? AppError.NotFound("The recording is gone.")
+        : ElarionStreamedFile.FromStream(part, "video/mp4");
+}, "video/mp4", recording.Size) with { EntityTag = recording.Version };
+```
+
+An endpoint the host maps itself answers the same way when it returns `ElarionHttpResults.ToStreamedFileResult(file)`;
+map it for `HEAD` too, as the generated endpoints are.
+
+| Request | Answer |
+| --- | --- |
+| `GET` | `200` with `Accept-Ranges: bytes`, `Content-Length` and, when the file states one, its `ETag` |
+| `GET` with one range (`bytes=0-499`, `bytes=500-`, `bytes=-500`) | `206` with `Content-Range` and the part |
+| A range that starts at or past the end | `416` with `Content-Range: bytes */<size>` |
+| Several ranges, another unit, or a `Range` that cannot be read | `200` with the whole file |
+| `Range` with an `If-Range` that is not exactly this version | `200` with the whole file |
+| `If-None-Match` with the file's tag | `304` |
+| `If-Match` with another tag | `412` |
+| `HEAD` | The headers of the `GET` for the whole file |
+
+- **State an entity tag.** It must change exactly when the bytes do. A client that resumes sends it in `If-Range` and gets
+  the rest only of the version it has; without a tag or a modification time it always starts again.
+- **A replaced file.** The content is opened after the handler has run. A blob that was saved again in between is a `409`,
+  and one that is gone a `404`, so the headers never describe other bytes. In `FromRanges`, check this in the open.
+- **Seekable streams.** A `FromStream` file with a seekable stream answers ranges too, once it states `EntityTag` or
+  `LastModified`: each request runs the handler again, and one of the two says that the content is the same. A
+  forward-only stream and a writer always send the whole file.
+- **`HEAD`.** A `GET` handler that answers with a streamed file is mapped for `HEAD` as well: it runs with all its checks,
+  and no content is opened or sent. The OpenAPI document describes the `GET`.
+
+See [ADR-0257](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0257-a-blob-is-read-by-range-and-a-streamed-file-opens-the-part-it-answers.md).
+
+#### What the response carries
+
 | Property | Response |
 | --- | --- |
 | `ContentType` | `Content-Type` |
 | `FileName`, `Disposition` | `Content-Disposition: attachment` (the default) or `inline`, with the name as UTF-8 and an ASCII fallback. A streamed file always states a disposition. |
-| `EntityTag` | a strong `ETag`; a matching `If-None-Match` answers `304` without writing the content |
-| `LastModified` | `Last-Modified`, honoured for `If-Modified-Since` |
+| `EntityTag` | a strong `ETag`; a matching `If-None-Match` answers `304` without writing the content, and a matching `If-Range` allows a part |
+| `LastModified` | `Last-Modified`, honoured for `If-Modified-Since`, `If-Unmodified-Since` and `If-Range` |
 | `CacheControl` | `Cache-Control`; keep files behind authorization `private` |
 | `Length` | `Content-Length`, for content that cannot state it itself (a forward-only stream, a writer); checked against the bytes written. Unset, a seekable stream states its own length and anything else is sent chunked. |
 
@@ -526,7 +572,7 @@ What happens around the bytes:
 
 - **When the content runs.** After the pipeline, in the request's service scope but after the handler's transaction has
   committed. Open what the content needs in the handler, where a missing record still answers `404`; a blob read
-  opened outside a transaction streams from the database without buffering.
+  streams from the database, whether you opened it inside the transaction or outside.
 - **On whose behalf.** The writer and the open are the
   [application's](/docs/concepts/authorization#on-whose-behalf-the-application-acts) code: a handler they send through
   `IHandlerSender` runs, one without `[Operation]` included, and is not asked who may call it; a dispatch by name from

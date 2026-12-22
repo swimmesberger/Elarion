@@ -14,8 +14,9 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>Wires the durable app-password store on the SQL session (ADR-0111, ADR-0145).</summary>
 public static class AppPasswordPostgreSqlServiceCollectionExtensions {
     /// <summary>
-    /// Registers app passwords (<c>AddElarionAppPasswords</c>) with the durable store and its migration stream
-    /// <c>Elarion.AppPasswords</c>, which creates <c>elarion_app_passwords</c>.
+    /// Registers app passwords and service accounts (<c>AddElarionAppPasswords</c>) with the durable store and its
+    /// migration stream <c>Elarion.AppPasswords</c>, which creates <c>elarion_app_passwords</c> and
+    /// <c>elarion_service_accounts</c>.
     /// </summary>
     /// <remarks>
     /// The host registers its PostgreSQL database for the SQL session (<c>AddElarionPostgreSql</c>), with or without EF
@@ -35,10 +36,13 @@ public static class AppPasswordPostgreSqlServiceCollectionExtensions {
         services.AddElarionAppPasswords(configuration, configure);
         services.RemoveAll<IAppPasswordStore>();
         services.AddSingleton<IAppPasswordStore, PostgreSqlAppPasswordStore>();
+        services.RemoveAll<IServiceAccountStore>();
+        services.AddSingleton<IServiceAccountStore, PostgreSqlServiceAccountStore>();
 
         StoreDatabase.AddStream(services, AppPasswordMigrations.Stream);
         services.AddCodeMigration<AppPasswordsTableMigration>();
         services.AddCodeMigration<AppPasswordsExpiryMigration>();
+        services.AddCodeMigration<ServiceAccountsMigration>();
         return services;
     }
 }

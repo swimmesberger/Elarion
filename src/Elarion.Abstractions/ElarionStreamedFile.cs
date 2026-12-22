@@ -46,19 +46,24 @@ public enum FileDisposition {
 /// written yet.
 /// </para>
 /// <para>
+/// Content that can be opened at any byte is best returned as a <see cref="FromRanges"/> file; a stored blob is one
+/// with <c>blobs.ToStreamedFileAsync(blobRef, ct)</c>. A client then resumes a broken download or seeks in a video, and
+/// the server opens only the part it sends.
+/// </para>
+/// <para>
 /// The instance owns its content: the HTTP layer disposes it with the response. A caller that invokes the handler
 /// in process (a test, a module API) disposes it, and opens a deferred file with <see cref="OpenAsync"/>.
 /// </para>
 /// </remarks>
 /// <example>
 /// <code>
-/// // A stored blob, streamed to the caller with its name, shown in the browser when asked to:
-/// var download = await blobs.OpenReadAsync(blobRef, ct);
-/// if (download is null) return AppError.NotFound("No such document.");
-/// return ElarionStreamedFile.FromStream(download.Content, download.Metadata.ContentType, owner: download) with {
+/// // A stored blob, streamed to the caller with its name, shown in the browser when asked to. Its size, type and hash
+/// // come from the blob, and only the part a client asks for is opened:
+/// var file = await blobs.ToStreamedFileAsync(document.Blob, ct);
+/// if (file is null) return AppError.NotFound("No such document.");
+/// return file with {
 ///     FileName = document.FileName,
 ///     Disposition = query.Inline ? FileDisposition.Inline : FileDisposition.Attachment,
-///     EntityTag = download.Metadata.ContentSha256,
 ///     CacheControl = "private, max-age=3600",
 /// };
 ///
@@ -89,7 +94,18 @@ public sealed record ElarionStreamedFile : IAsyncDisposable {
     private readonly IAsyncDisposable? _owner;
     private readonly Func<Stream, CancellationToken, Task>? _writer;
     private readonly Func<CancellationToken, ValueTask<Result<ElarionStreamedFile>>>? _open;
+    private readonly Func<ByteRange, CancellationToken, ValueTask<Result<ElarionStreamedFile>>>? _openRange;
     private int _disposed;
+
+    private ElarionStreamedFile(
+        string contentType,
+        Func<ByteRange, CancellationToken, ValueTask<Result<ElarionStreamedFile>>> openRange,
+        long length)
+        : this(contentType, null, null, null) {
+        // The length first: once the range open is set, it can no longer change.
+        Length = length;
+        _openRange = openRange;
+    }
 
     private ElarionStreamedFile(
         string contentType,
@@ -111,8 +127,10 @@ public sealed record ElarionStreamedFile : IAsyncDisposable {
     /// content stream, and <paramref name="owner"/> after it, are disposed with the response.
     /// </summary>
     /// <param name="content">
-    /// The content; a seekable stream also lets the response state its length. For a forward-only stream whose size is
-    /// known, state it with <c>with { Length = … }</c>.
+    /// The content; a seekable stream also lets the response state its length and, when the file states an
+    /// <see cref="EntityTag"/> or <see cref="LastModified"/>, answer a client that asks for a range. For a forward-only
+    /// stream whose size is known, state it with <c>with { Length = … }</c>; when its source can be opened at any byte,
+    /// use <see cref="FromRanges"/>.
     /// </param>
     /// <param name="contentType">The MIME content type.</param>
     /// <param name="owner">
@@ -139,10 +157,51 @@ public sealed record ElarionStreamedFile : IAsyncDisposable {
     }
 
     /// <summary>
+    /// A file whose content can be opened at any byte, such as a stored blob or an object of another store. Nothing is
+    /// opened until the response is written, and then only what it sends: the whole file, the range the client asked
+    /// for, or nothing for a <c>HEAD</c> request, a <c>304</c> or a <c>416</c>. A client can therefore resume a download
+    /// or seek without the server reading the bytes before.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <paramref name="open"/> gets a range within the file and answers a <see cref="FromStream"/> or
+    /// <see cref="FromWriter"/> file that holds exactly those bytes, or an <see cref="AppError"/>, which is sent as the
+    /// ordinary failure because nothing is written yet. Only the content of the answered file counts: name, type and
+    /// caching headers are those of this file. A part of the wrong length aborts the connection.
+    /// </para>
+    /// <para>
+    /// State an <see cref="EntityTag"/>, so a client that resumes learns when the file has changed; without one, or a
+    /// <see cref="LastModified"/>, a client that asks for that check always gets the whole file. When the content may be
+    /// replaced between the handler and the open, check in <paramref name="open"/> that it is still the version the tag
+    /// names, and answer an error when it is not. <c>ToStreamedFile</c> on a blob store does both for a blob.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// return ElarionStreamedFile.FromRanges(async (range, ct) => {
+    ///     var part = await archive.OpenAsync(key, range.Offset, range.Length, ct);
+    ///     return ElarionStreamedFile.FromStream(part, "video/mp4");
+    /// }, "video/mp4", recording.Size) with { EntityTag = recording.Version, FileName = "recording.mp4" };
+    /// </code>
+    /// </example>
+    /// <param name="open">Opens one range; its token is cancelled when the client goes away.</param>
+    /// <param name="contentType">The MIME content type.</param>
+    /// <param name="length">The size of the whole file in bytes.</param>
+    public static ElarionStreamedFile FromRanges(
+        Func<ByteRange, CancellationToken, ValueTask<Result<ElarionStreamedFile>>> open,
+        string contentType,
+        long length) {
+        ArgumentNullException.ThrowIfNull(open);
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        return new ElarionStreamedFile(contentType, open, length);
+    }
+
+    /// <summary>
     /// A file decided after the pipeline: <paramref name="open"/> runs where the content would (in the request's scope,
-    /// after the handler's transaction) and answers either the file to serve — <see cref="FromStream"/> or
-    /// <see cref="FromWriter"/>, with its own name, type and caching headers — or an <see cref="AppError"/>, sent as the
-    /// ordinary failure response because nothing has been written yet. One read of the content both decides and serves.
+    /// after the handler's transaction) and answers either the file to serve — <see cref="FromStream"/>,
+    /// <see cref="FromWriter"/> or <see cref="FromRanges"/>, with its own name, type and caching headers — or an
+    /// <see cref="AppError"/>, sent as the ordinary failure response because nothing has been written yet. One read of
+    /// the content both decides and serves.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -183,6 +242,40 @@ public sealed record ElarionStreamedFile : IAsyncDisposable {
         return opened;
     }
 
+    /// <summary>
+    /// Whether this is a <see cref="FromRanges"/> file, whose content <see cref="OpenRangeAsync"/> opens part by part.
+    /// </summary>
+    public bool IsRanged => _openRange is not null;
+
+    /// <summary>
+    /// Opens the bytes of <paramref name="range"/> of a <see cref="FromRanges"/> file: a file that holds just them, to be
+    /// disposed by the caller, or the refusal.
+    /// </summary>
+    /// <param name="range">The bytes to open, within the file's <see cref="Length"/>.</param>
+    /// <param name="cancellationToken">Cancels the open.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The file is not a <see cref="FromRanges"/> file, or its open answered a file that has to be opened itself.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">The range reaches past the end of the file.</exception>
+    public async ValueTask<Result<ElarionStreamedFile>> OpenRangeAsync(
+        ByteRange range,
+        CancellationToken cancellationToken) {
+        if (_openRange is null)
+            throw new InvalidOperationException("Only a file from FromRanges opens a range; this one has one content.");
+        if (range.Offset > Length || range.Length > Length - range.Offset)
+            throw new ArgumentOutOfRangeException(
+                nameof(range), range, $"The range reaches past the end of the file of {Length} bytes.");
+
+        var opened = await _openRange(range, cancellationToken).ConfigureAwait(false);
+        if (opened.IsSuccess && (opened.Value.IsDeferred || opened.Value.IsRanged)) {
+            await opened.Value.DisposeAsync().ConfigureAwait(false);
+            throw new InvalidOperationException(
+                "The open of a ranged file answered a deferred or ranged file; answer the bytes of the range.");
+        }
+
+        return opened;
+    }
+
     /// <summary>The MIME content type. A <see cref="Deferred"/> file has none of its own; the opened file states it.</summary>
     public string ContentType { get; }
 
@@ -201,7 +294,8 @@ public sealed record ElarionStreamedFile : IAsyncDisposable {
     /// <summary>
     /// The entity tag of this content, without quotes; sent as a strong <c>ETag</c>, and a request whose
     /// <c>If-None-Match</c> carries it answers <c>304 Not Modified</c> without writing the content. Use a value that
-    /// changes exactly when the bytes do, such as a content hash or a version.
+    /// changes exactly when the bytes do, such as a content hash or a version. A client that resumes a download sends it
+    /// in <c>If-Range</c>, and gets the rest only while it still matches.
     /// </summary>
     /// <exception cref="ArgumentException">The value is empty, or holds a character an entity tag cannot carry (a quote,
     /// a space, a control or non-ASCII character).</exception>
@@ -233,32 +327,50 @@ public sealed record ElarionStreamedFile : IAsyncDisposable {
     /// other failure after the first byte. <see langword="null"/> (the default) leaves the length to the content: a
     /// seekable stream states its own, anything else is sent chunked. On a seekable stream it must equal the bytes
     /// from the current position to the end. A <see cref="Deferred"/> file carries none; the file its open answers does.
+    /// A <see cref="FromRanges"/> file has the length it was created with.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
+    /// <exception cref="InvalidOperationException">The file is a <see cref="FromRanges"/> file of another length.</exception>
     public long? Length {
         get;
         init {
             if (value is < 0) throw new ArgumentOutOfRangeException(nameof(value), value, "A length is not negative.");
+            if (_openRange is not null && value != field)
+                throw new InvalidOperationException("The length of a file from FromRanges is the one it was created with.");
 
             field = value;
         }
     }
 
-    /// <summary>The content stream of a <see cref="FromStream"/> file; <see langword="null"/> for a writer.</summary>
+    /// <summary>The content stream of a <see cref="FromStream"/> file; <see langword="null"/> for any other file.</summary>
     public Stream? Content => _content;
 
-    /// <summary>Writes the content to <paramref name="destination"/>: copies the stream, or runs the writer.</summary>
+    /// <summary>
+    /// Writes the content to <paramref name="destination"/>: copies the stream, runs the writer, or opens and writes the
+    /// whole of a <see cref="FromRanges"/> file.
+    /// </summary>
     /// <param name="destination">The stream to write to; not disposed.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <exception cref="InvalidOperationException">The file is <see cref="Deferred"/>; open it first.</exception>
+    /// <exception cref="IOException">The open of a <see cref="FromRanges"/> file answered an error.</exception>
     public Task WriteToAsync(Stream destination, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(destination);
         if (_open is not null)
             throw new InvalidOperationException("A deferred file has no content of its own; write the file OpenAsync answers.");
 
+        if (_openRange is not null) return WriteWholeAsync(destination, cancellationToken);
         if (_writer is null) return _content!.CopyToAsync(destination, cancellationToken);
 
         return _writer(destination, cancellationToken);
+    }
+
+    private async Task WriteWholeAsync(Stream destination, CancellationToken cancellationToken) {
+        var opened = await OpenRangeAsync(new ByteRange { Offset = 0, Length = Length ?? 0 }, cancellationToken)
+            .ConfigureAwait(false);
+        if (!opened.IsSuccess) throw new IOException($"The file could not be opened: {opened.Error.Message}");
+
+        await using (opened.Value.ConfigureAwait(false))
+            await opened.Value.WriteToAsync(destination, cancellationToken).ConfigureAwait(false);
     }
 
     // RFC 9110 etagc without obs-text: '!' and '#' to '~'.

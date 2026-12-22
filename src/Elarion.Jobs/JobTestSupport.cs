@@ -20,7 +20,8 @@ internal sealed class JobTestSupport(IServiceProvider services) : IJobTestSuppor
     public async Task<IReadOnlyList<JobListing>> ListAsync(IServiceProvider scope, Type commandType, CancellationToken ct) {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(commandType);
-        var descriptor = scope.GetRequiredService<JobCatalog>().For(commandType);
+        var catalog = scope.GetRequiredService<JobCatalog>();
+        var descriptor = catalog.For(commandType);
         var json = scope.GetRequiredService<IElarionJsonSerialization>().Options;
         IReadOnlyCollection<string> names = [descriptor.Name, .. descriptor.Aliases];
         // The scope's store, as IJobs reads: where the host keeps stores apart, one in no tenant reads the application's own.
@@ -42,7 +43,7 @@ internal sealed class JobTestSupport(IServiceProvider services) : IJobTestSuppor
                     ex);
             }
 
-            listings.Add(new JobListing(row.ToInfo(), command));
+            listings.Add(new JobListing(row.ToInfo(catalog), command));
         }
 
         return listings;

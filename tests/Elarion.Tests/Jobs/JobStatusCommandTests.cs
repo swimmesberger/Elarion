@@ -66,13 +66,32 @@ public abstract class JobStatusCommandTests(IJobStoreFixture fixture) : JobStore
         var (exitCode, output, _) = await RunAsync(services, "status");
 
         exitCode.Should().Be(0, output);
-        output.Should().MatchRegex(@"(?m)^queue\s+waiting\s+running\s+failed\s+interrupted\s+oldest overdue\s+paused$");
-        output.Should().MatchRegex(@"(?m)^default\s+5\s+1\s+4\s+2\s+2026-06-01 14:00:00Z\s+-$",
+        output.Should().MatchRegex(@"(?m)^queue\s+waiting\s+running\s+failed\s+interrupted\s+oldest overdue\s+paused\s+held$");
+        output.Should().MatchRegex(@"(?m)^default\s+5\s+1\s+4\s+2\s+2026-06-01 14:00:00Z\s+-\s+-$",
             "a succeeded job counts in none, and only a waiting job that is due is overdue");
-        output.Should().MatchRegex(@"(?m)^mail\s+1\s+0\s+0\s+0\s+-\s+-$");
-        output.Should().MatchRegex($@"(?m)^reports\s+0\s+0\s+0\s+0\s+-\s+since \d{{4}}-\d\d-\d\d \d\d:\d\d:\d\dZ \({Note}\)$");
+        output.Should().MatchRegex(@"(?m)^mail\s+1\s+0\s+0\s+0\s+-\s+-\s+-$");
+        output.Should().MatchRegex($@"(?m)^reports\s+0\s+0\s+0\s+0\s+-\s+since \d{{4}}-\d\d-\d\d \d\d:\d\d:\d\dZ \({Note}\)\s+-$");
         output.Should().MatchRegex(@"(?m)^test\.scheduled\s+\d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ\s+-$", "the schedule with its next time");
         output.Should().Contain("Every stored job name and schedule is known to this build.");
+    }
+
+    [Fact]
+    public async Task Spec0092_FR028_AHeldQueue_IsShownWithTheEndAndTheReasonOfItsHold() {
+        var (host, services) = await CommandHostAsync();
+        var until = new DateTimeOffset(DateTime.UtcNow.Year + 1, 1, 1, 6, 0, 0, TimeSpan.Zero);
+        await host.ExecuteAsync(
+            $"INSERT INTO elarion_job_queue_holds (queue, held_until, reason) VALUES ({"reports"}, {until}, {"The service is busy."})");
+
+        var text = await RunAsync(services, "status");
+        var json = await RunAsync(services, "status", "--json");
+
+        text.ExitCode.Should().Be(0, "a hold ends by itself: " + text.Output);
+        text.Output.Should().MatchRegex($@"(?m)^reports\s.*until {until.Year}-01-01 06:00:00Z \(The service is busy\.\)$");
+        using var document = JsonDocument.Parse(json.Output);
+        var reports = document.RootElement.GetProperty("stores")[0].GetProperty("queues").EnumerateArray()
+            .Single(static queue => queue.GetProperty("name").GetString() == "reports");
+        reports.GetProperty("heldUntil").GetDateTimeOffset().Should().Be(until);
+        reports.GetProperty("holdReason").GetString().Should().Be("The service is busy.");
     }
 
     [Fact]
@@ -87,7 +106,7 @@ public abstract class JobStatusCommandTests(IJobStoreFixture fixture) : JobStore
         exitCode.Should().Be(0, output);
         output.Should().MatchRegex(@"(?m)^reports\.build\s+0\s+0\s+5\s+2\s+0\s+1\s+0$");
         output.Should().Contain("1 name this build does not know has only ended jobs");
-        output.Should().MatchRegex(@"(?m)^default\s+0\s+0\s+2\s+0\s+-\s+-$", "the failed jobs of the queue are counted");
+        output.Should().MatchRegex(@"(?m)^default\s+0\s+0\s+2\s+0\s+-\s+-\s+-$", "the failed jobs of the queue are counted");
     }
 
     [Fact]
@@ -99,7 +118,7 @@ public abstract class JobStatusCommandTests(IJobStoreFixture fixture) : JobStore
 
         exitCode.Should().Be(0, output);
         output.Should().NotContain("unknown job").And.NotContain("test.plain-former");
-        output.Should().MatchRegex(@"(?m)^default\s+2\s+0\s+0\s+0\s+2026-06-01 14:00:00Z\s+-$");
+        output.Should().MatchRegex(@"(?m)^default\s+2\s+0\s+0\s+0\s+2026-06-01 14:00:00Z\s+-\s+-$");
     }
 
     [Fact]
@@ -214,7 +233,7 @@ public abstract class JobStatusCommandTests(IJobStoreFixture fixture) : JobStore
 
         exitCode.Should().Be(0, output);
         output.Should().Contain("Nothing waits or runs.");
-        output.Should().MatchRegex(@"(?m)^default\s+0\s+0\s+0\s+0\s+-\s+-$", "the queues of the build's jobs are listed");
+        output.Should().MatchRegex(@"(?m)^default\s+0\s+0\s+0\s+0\s+-\s+-\s+-$", "the queues of the build's jobs are listed");
     }
 
     [Fact]

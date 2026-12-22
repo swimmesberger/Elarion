@@ -95,6 +95,9 @@ public sealed class EntityWriterAnalyzerTests {
     [InlineData("await db.Accounts.Where(a => a.Id == 1).ExecuteDeleteAsync();", "ExecuteDeleteAsync")]
     [InlineData("await db.Accounts.ExecuteUpdateAsync(s => s.SetProperty(a => a.Iban, \"x\"));", "ExecuteUpdateAsync")]
     [InlineData("await db.Accounts.ExecuteInsertAsync(accounts);", "ExecuteInsertAsync")]
+    [InlineData("await db.Accounts.ExecuteUpsertAsync(accounts);", "ExecuteUpsertAsync")]
+    [InlineData("await db.Accounts.ExecuteUpsertAsync(accounts, u => u.Match(a => a.Iban).DoNothing());",
+        "ExecuteUpsertAsync")]
     [InlineData("await session.UpdateAsync(rate);", "ISqlSession.UpdateAsync")]
     public async Task Spec0067_FR002_AWriteInAnotherModule_IsReportedOnce(string statement, string what) {
         var diagnostic = (await AnalyzeAsync(Usings + Kernel + Code("App.Banking.Import", statement)))
@@ -105,6 +108,19 @@ public sealed class EntityWriterAnalyzerTests {
         diagnostic.GetMessage().Should().StartWith("Module 'Banking' writes '").And.Contain($"({what})")
             .And.Contain("only module 'Companies' writes");
 
+        (await AnalyzeAsync(Usings + Kernel + Code("App.Companies.Accounts", statement))).Should().BeEmpty();
+    }
+
+    // The read-back verbs of the bulk package (spec 0090, FR-032), with and without a configuration.
+    [Theory]
+    [InlineData("await db.Accounts.ExecuteInsertReadBackAsync(accounts);", "ExecuteInsertReadBackAsync")]
+    [InlineData("await db.Accounts.ExecuteUpsertReadBackAsync(accounts);", "ExecuteUpsertReadBackAsync")]
+    [InlineData("await db.Accounts.ExecuteUpsertReadBackAsync(accounts, u => u.Match(a => a.Iban).DoNothing());",
+        "ExecuteUpsertReadBackAsync")]
+    public async Task Spec0090_FR032_TheReadBackVerbs_AreWrites(string statement, string what) {
+        var diagnostics = await AnalyzeAsync(Usings + Kernel + Code("App.Banking.Import", statement));
+
+        diagnostics.Should().ContainSingle().Which.GetMessage().Should().Contain($"({what})");
         (await AnalyzeAsync(Usings + Kernel + Code("App.Companies.Accounts", statement))).Should().BeEmpty();
     }
 

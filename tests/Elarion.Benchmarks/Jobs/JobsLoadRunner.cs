@@ -51,7 +51,12 @@ namespace Elarion.Benchmarks.Jobs;
 ///   dotnet run --project tests/Elarion.Benchmarks -c Release -- jobs-load --repeat 3
 ///   dotnet run --project tests/Elarion.Benchmarks -c Release -- jobs-load --arms Jobs --nodes 1,3 --work 0 --count 10000
 ///       --paced 500 --rate 100 --durable off --timeout 600
+///   dotnet run --project tests/Elarion.Benchmarks -c Release -- jobs-load --arms Jobs --weights 1,3,8
 /// </code>
+/// <para>
+/// With <c>--weights</c> the job declares a queue per weight (spec 0093), the jobs are spread evenly over them, and each
+/// run prints how the first quarter of the starts, in which every queue has work, was shared.
+/// </para>
 /// </summary>
 public static class JobsLoadRunner {
     private const int Enqueuers = 16;
@@ -68,6 +73,8 @@ public static class JobsLoadRunner {
             .ToArray();
         var arms = Option(args, "--arms", "Jobs,Outbox").Split(',');
         var durable = Option(args, "--durable", "on") != "off";
+        var weights = Option(args, "--weights", "").Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(static n => int.Parse(n, CultureInfo.InvariantCulture)).ToArray();
 
         var scenarios = new List<Scenario>();
         foreach (var milliseconds in work) {
@@ -107,7 +114,7 @@ public static class JobsLoadRunner {
             foreach (var scenario in scenarios) {
                 var result = scenario.Arm == Arm.Outbox
                     ? await RunOutboxAsync(connectionString, scenario, count, paced, rate, timeout)
-                    : await RunJobsAsync(connectionString, scenario, count, paced, rate, timeout);
+                    : await RunJobsAsync(connectionString, scenario, count, paced, rate, timeout, weights);
                 results.Add(result);
                 Console.WriteLine(result.ToRow(round));
                 foreach (var line in result.Problems) Console.WriteLine("    ! " + line);
@@ -120,18 +127,19 @@ public static class JobsLoadRunner {
     }
 
     private static async Task<Measurement> RunJobsAsync(
-        string connectionString, Scenario scenario, int count, int paced, int rate, TimeSpan timeout) {
-        await ExecuteAsync(connectionString, "TRUNCATE elarion_jobs, elarion_job_workers");
+        string connectionString, Scenario scenario, int count, int paced, int rate, TimeSpan timeout, int[] weights) {
+        await ExecuteAsync(connectionString, "TRUNCATE elarion_jobs, elarion_job_workers CASCADE");
         var recorder = new LoadRecorder(count + paced);
         var problems = new ProblemLog();
-        await using var enqueuer = JobNode(connectionString, scenario, recorder, problems, runWorker: false);
+        await using var enqueuer = JobNode(connectionString, scenario, recorder, problems, runWorker: false, weights);
         var nodes = Enumerable.Range(0, scenario.Nodes)
-            .Select(_ => JobNode(connectionString, scenario, recorder, problems, runWorker: true)).ToArray();
+            .Select(_ => JobNode(connectionString, scenario, recorder, problems, runWorker: true, weights)).ToArray();
         try {
             var enqueueStarted = Stopwatch.GetTimestamp();
             await Parallel.ForAsync(0, count, new ParallelOptions { MaxDegreeOfParallelism = Enqueuers }, async (sequence, ct) => {
                 await using var scope = enqueuer.CreateAsyncScope();
-                await scope.ServiceProvider.GetRequiredService<IJobs>().EnqueueAsync(new JobsLoadCommand(sequence), ct);
+                await scope.ServiceProvider.GetRequiredService<IJobs>().EnqueueAsync(new JobsLoadCommand(sequence),
+                    new JobOptions { Queue = weights.Length == 0 ? null : QueueOf(sequence % weights.Length) }, ct);
             });
             var enqueueRate = count / Stopwatch.GetElapsedTime(enqueueStarted).TotalSeconds;
             // The planner's statistics of a table that holds a backlog, as autovacuum gives them to one that has it for long.
@@ -147,6 +155,13 @@ public static class JobsLoadRunner {
                 timeout, () => "jobs that ran did not all end as succeeded");
             var claims = workers.Sum(static worker => (long)worker.Claims);
             var drain = await DrainOfJobsAsync(connectionString);
+            for (var index = 0; index < weights.Length; index++) {
+                var starts = await ScalarAsync<long>(connectionString,
+                    $"SELECT count(*) FROM (SELECT queue FROM elarion_jobs ORDER BY started_on_utc LIMIT {count / 4}) s "
+                    + $"WHERE queue = '{QueueOf(index)}'");
+                Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                    $"    weight {weights[index]}: {starts:N0} of the first {count / 4:N0} starts ({100d * starts / (count / 4):N1} %)"));
+            }
 
             var delays = await StartDelaysAsync(recorder, count, paced, rate, timeout, async sequence => {
                 await using var scope = nodes[sequence % nodes.Length].CreateAsyncScope();
@@ -231,18 +246,25 @@ public static class JobsLoadRunner {
     }
 
     private static ServiceProvider JobNode(
-        string connectionString, Scenario scenario, LoadRecorder recorder, ProblemLog problems, bool runWorker) {
+        string connectionString, Scenario scenario, LoadRecorder recorder, ProblemLog problems, bool runWorker,
+        int[] weights) {
         var transactional = scenario.Arm == Arm.TransactionalJob;
         var work = TimeSpan.FromMilliseconds(scenario.WorkMilliseconds);
         var services = Node(connectionString, problems);
         // The default options, but for the node that only enqueues the backlog.
-        services.AddElarionJobs(configure: options => options.RunWorker = runWorker);
+        services.AddElarionJobs(configure: options => {
+            options.RunWorker = runWorker;
+            for (var index = 0; index < weights.Length; index++)
+                options.Queues[QueueOf(index)] = new JobQueueOptions { Weight = weights[index] };
+        });
         services.AddSingleton(new JobDescriptor {
             Name = "bench.load",
             Module = "Bench",
             HandlerType = typeof(JobsLoadHandler),
             CommandType = typeof(JobsLoadCommand),
             RunsInTransaction = transactional,
+            Queue = QueueOf(0),
+            OtherQueues = [.. weights.Skip(1).Select(static (_, index) => QueueOf(index + 1))],
             Serialize = static (command, _) => JsonSerializer.Serialize((JobsLoadCommand)command,
                 JobsLoadJsonContext.Default.JobsLoadCommand),
             Deserialize = static (json, _) => JsonSerializer.Deserialize(json, JobsLoadJsonContext.Default.JobsLoadCommand)!,
@@ -267,6 +289,11 @@ public static class JobsLoadRunner {
                 loggerFactory: sp.GetService<ILoggerFactory>());
         });
         return services.BuildServiceProvider();
+    }
+
+    // The first is the default queue, so a run without weights is the run it always was.
+    private static string QueueOf(int index) {
+        return index == 0 ? "default" : $"tier-{index}";
     }
 
     private static ServiceProvider OutboxNode(

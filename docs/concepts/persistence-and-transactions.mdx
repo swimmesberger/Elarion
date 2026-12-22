@@ -512,7 +512,7 @@ afresh.
 | **Resource grants** (`Elarion.Authorization.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` and `DELETE` on the session | Yes — the share commits with the command |
 | **Outbox capture** (`IIntegrationEventBus.PublishAsync`) | an `INSERT` on the session at publish time | Yes |
 | **Idempotency and the inbox** (`Elarion.Idempotency.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` on the session | Yes — the key commits with the command |
-| **Blob store** (`Elarion.Blobs.PostgreSql`) | metadata via SQL on the session; `bytea` content streamed via raw Npgsql on the session's connection and transaction | Yes — metadata + content together |
+| **Blob store** (`Elarion.Blobs.PostgreSql`) | metadata via SQL on the session; content as `bytea` rows of a fixed size, written row by row via raw Npgsql on the session's connection and transaction | Yes — metadata + content together |
 | **Domain events** (`IDomainEventBus`) | dispatched inline in your scope | Yes — runs inside your transaction |
 | **Integration events** (in-memory) | a session participant: held while the transaction is open, delivered **after commit**, dropped on rollback; at once outside a transaction | Commit-gated (see below) |
 | **Outbox delivery** (`OutboxDeliveryService`) | runs on its own scope **after** commit | No — by design, post-commit |

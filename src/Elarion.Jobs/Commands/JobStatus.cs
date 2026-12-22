@@ -12,11 +12,11 @@ namespace Elarion.Jobs;
 /// It reads only, in a scope of the store; it starts no worker, takes no lease and writes nothing (FR-021).
 /// </summary>
 /// <remarks>
-/// <para>Three statements per store:</para>
+/// <para>Three reads per store:</para>
 /// <list type="number">
 /// <item>The counts by queue (<see cref="JobQueues.ReadAsync"/>): <c>WHERE state IN ('waiting', 'running', 'failed',
 /// 'interrupted') GROUP BY queue</c>, which the index <c>(state, id)</c> serves without visiting a succeeded or cancelled
-/// row; and the queue pauses.</item>
+/// row; the queue pauses; and the queue holds.</item>
 /// <item>The stored names the build does not know: <c>WHERE name NOT IN (…) GROUP BY name, state</c>. No index holds the
 /// name, so it scans the jobs table once, comparing a column per row and answering a row per unknown name and state; no
 /// job row is read into the process.</item>
@@ -71,7 +71,9 @@ internal static class JobStatusReader {
                     Interrupted = queue.Count.Interrupted,
                     OldestOverdueAt = queue.Count.OldestOverdue,
                     PausedAt = queue.Pause?.PausedOnUtc,
-                    PauseNote = queue.Pause?.PauseNote
+                    PauseNote = queue.Pause?.PauseNote,
+                    HeldUntil = queue.Hold?.HeldUntil,
+                    HoldReason = queue.Hold?.Reason
                 })
             ],
             Schedules = [
@@ -193,7 +195,7 @@ internal sealed record JobStoreStatus {
     public bool UnknownWaitOrRun => UnknownJobs.Any(static name => name.Jobs.Waiting + name.Jobs.Running > 0);
 }
 
-/// <summary>A queue: its waiting, running, failed and interrupted jobs, its oldest overdue job and its pause.</summary>
+/// <summary>A queue: its waiting, running, failed and interrupted jobs, its oldest overdue job, its pause and its hold.</summary>
 internal sealed record JobQueueStatus {
     public required string Name { get; init; }
 
@@ -211,6 +213,11 @@ internal sealed record JobQueueStatus {
     public DateTimeOffset? PausedAt { get; init; }
 
     public string? PauseNote { get; init; }
+
+    /// <summary>Until when a job holds the queue because its service is busy (spec 0092).</summary>
+    public DateTimeOffset? HeldUntil { get; init; }
+
+    public string? HoldReason { get; init; }
 }
 
 /// <summary>A schedule of the build: its next time and its pause.</summary>
