@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0096: range reads and partial downloads"
 description: "What an application gets when a part of a blob can be read from any store without the rest, and when file downloads over HTTP answer Range, If-Range, If-None-Match and HEAD requests as RFC 9110 describes them."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T09:06:00Z }
-status: draft
+status: stable
 ---
 # Spec 0096: range reads and partial downloads
 

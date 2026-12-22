@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0257: A blob is read by range, and a streamed file opens the part it answers"
 description: "IBlobStore has one read method that takes the part to open, settled alike by every store; ElarionStreamedFile.FromRanges is a file whose content is opened by range after the answer is decided, so ranges, If-Range, preconditions and HEAD work for content that is not seekable; several ranges in one request are answered with the whole file."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T09:06:00Z }
-status: draft
+status: stable
 ---
 # ADR-0257: A blob is read by range, and a streamed file opens the part it answers
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-21
 - Amends: [ADR-0098](0098-streamed-files-for-http-only-endpoints.md) (streamed files: a file opened by range, own
   handling of `Range` and preconditions, `HEAD` for handlers)
