@@ -23,15 +23,22 @@ public interface IBlobStore {
     Task<BlobRef> SaveAsync(BlobUploadRequest request, Stream content, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Opens a stored blob for streaming reads.
+    /// Opens a stored blob, or a part of it, for streaming reads.
+    /// <see cref="BlobStoreExtensions.OpenReadAsync(IBlobStore, BlobRef, CancellationToken)"/> opens the whole blob.
     /// </summary>
+    /// <remarks>
+    /// A store reads and sends only the part asked for, give or take one unit of its storage: it never reads the bytes
+    /// before the part to get to it. It settles the options with <see cref="BlobReadOptions.Within"/> against the size of
+    /// the very version whose bytes it opens, so the metadata and the content of one download always belong together.
+    /// </remarks>
     /// <param name="blobRef">Reference to the blob.</param>
+    /// <param name="options">The part to open.</param>
     /// <param name="cancellationToken">Token used to cancel the operation.</param>
     /// <returns>
-    /// A disposable <see cref="BlobDownload"/> carrying the metadata and an open content stream, or
-    /// <c>null</c> when the blob does not exist. The caller must dispose the result.
+    /// A disposable <see cref="BlobDownload"/> carrying the metadata of the whole blob, the range it holds and an open
+    /// content stream of that range, or <c>null</c> when the blob does not exist. The caller must dispose the result.
     /// </returns>
-    Task<BlobDownload?> OpenReadAsync(BlobRef blobRef, CancellationToken cancellationToken);
+    Task<BlobDownload?> OpenReadAsync(BlobRef blobRef, BlobReadOptions options, CancellationToken cancellationToken);
 
     /// <summary>
     /// Retrieves metadata without loading the blob content.

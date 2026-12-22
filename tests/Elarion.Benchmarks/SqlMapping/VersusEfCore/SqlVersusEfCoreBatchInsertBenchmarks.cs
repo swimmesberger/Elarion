@@ -8,7 +8,7 @@ namespace Elarion.Benchmarks.SqlMapping.VersusEfCore;
 
 // A batch of `Rows` new orders, each with a key the database assigns, into an empty table: one whole load per iteration
 // (the table is truncated before each, outside the measurement). EF Core's change-tracked AddRange + SaveChanges is the
-// baseline; Elarion's EF-tier binary COPY (ExecuteInsertAsync of Elarion.BulkOperations.PostgreSql) is EF's documented
+// baseline; Elarion's EF-tier binary COPY (ExecuteInsertAsync of Elarion.EntityFrameworkCore.BulkOperations) is EF's documented
 // faster path and the extra column. The EF entities are built anew before each iteration, because SaveChanges writes the
 // assigned keys back into them; the Elarion records are immutable and reused.
 //

@@ -288,7 +288,7 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
 - **Data-rate shaping (ADR-0055)** — don't hand-roll batching/throttling between "samples arrive" and
   "database/UI consume": `Elarion.Buffering` (in `Elarion` core, BCL-only, no DI) ships
   `WriteBehindBuffer<T>` (`Add(item)`; flushes batches via your async delegate — naturally
-  `ExecuteInsertAsync` — on `MaxItems` or `FlushInterval`, whichever first; bounded drop-oldest,
+  `ExecuteInsertAsync` or `ExecuteUpsertAsync` — on `MaxItems` or `FlushInterval`, whichever first; bounded drop-oldest,
   single-flight, `FlushAsync` + flush-on-dispose; pass `onFlushError` to observe dropped batches) and
   `KeyedConflater<TKey,TValue>` (`Post(key, value)` latest-wins; at most one emit per key per
   `MinInterval` via your delegate — naturally `IClientEventPublisher.PublishAsync`; leading emit
@@ -396,6 +396,16 @@ own-account handlers calling `IAppPasswords.CreateAsync(user.UserId, name, AppPa
 once), `ListAsync` and `RevokeAsync`, and `AddAuthentication().AddElarionAppPasswordAuthentication()` with
 `AddElarionIdentityAppPasswordPrincipals<TUser>()` or `o.Events.OnCreatePrincipal`. Name the scheme only on the DAV
 routes, never as the default. An app with its own credential table keeps it behind `o.Events.OnVerifyCredential`.
+
+Don't hand-roll API keys, a user for a machine or a second token table either. A script sends an API token
+(`AppPasswordScope.Api(permissions)`) on `AddElarionApiTokenAuthentication()`. A machine gets a service account:
+`IServiceAccounts.CreateAsync(new ServiceAccountDetails { Name, Roles })`, then
+`IAppPasswords.CreateAsync(AppPasswordOwner.ServiceAccount(id), …)`; grant permissions to its roles, stop it with
+`DisableAsync`, ask `user.IsServiceAccount()` in a handler. Replace a secret with `RotateAsync` (the old one works for
+24 h; `Overlap = TimeSpan.Zero` after a leak), never by revoking and creating. Tools that cannot send Bearer:
+`o.AcceptBasic = true` or `o.TokenHeaders.Add("X-Api-Key")`. A right that is no permission (a path pattern):
+`AppPasswordScope.Application(name, argument)` with `o.AcceptScope(name, check)`. A protocol's own `401` challenge:
+`o.Events.OnChallenge`. `ListAllAsync` and `RevokeAnyAsync` check no owner: administrators' handlers only.
 
 Don't hand-roll a CalDAV server, a change log or an ICS feed endpoint — `Elarion.CalDav` publishes calendars
 (ADR-0111): `AddElarionPostgreSqlWebDav(section)` (the store on the SQL session; its tables come from its own migration stream),
@@ -755,7 +765,7 @@ High-value pages (`<path>` in the URLs above):
 | EF, transactions, pagination, rules in queries | `capabilities/entity-framework`, `concepts/persistence-and-transactions`, `capabilities/pagination`, `concepts/rules` |
 | SQL tier (AOT row mapping, rows by key, the drift check, records from the schema) | `capabilities/sql-mapping` |
 | Migrations, the schema snapshot, `db` commands | `capabilities/migrations`, `reference/commands` |
-| Bulk insert (imports, backfills) | `capabilities/bulk-operations` |
+| Bulk insert, upsert, read-back of generated keys (imports, backfills) | `capabilities/bulk-operations` |
 | Preview before commit (imports, bulk changes) | `concepts/previewable-commands` |
 | Events, outbox, idempotency | `capabilities/events/`, `concepts/idempotency` |
 | Durable jobs (work that runs later and must not get lost) | `capabilities/jobs` |

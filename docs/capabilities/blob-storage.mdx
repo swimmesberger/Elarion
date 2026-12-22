@@ -77,16 +77,17 @@ await blobs.SaveAsync(request, uploadStream, ct);
 
 `BlobUploadRequest.ContentLength` is an optional hint; the recorded `BlobMetadata.Size` is always the
 actual number of bytes written, so you can leave it `null` for unknown-length sources. A store may use
-the hint to optimize the write — the PostgreSQL store streams a non-seekable source straight into
-`bytea` when the hint is present (verifying it against the actual bytes), and only buffers to learn the
-length when it is absent.
+the hint to optimize the write. The PostgreSQL store streams any source without buffering, hint or not, and uses
+the hint as a check: a non-seekable source, such as a request body, that ends before or after the declared length
+fails the save, so a transfer that breaks off is not stored as if it were whole. A seekable source is stored as it is,
+whatever the hint says.
 
 The core `IBlobStore` is intentionally small:
 
 | Method | Purpose |
 | --- | --- |
 | `SaveAsync(BlobUploadRequest, Stream)` | Streams content in and returns a `BlobRef`. |
-| `OpenReadAsync` | Opens a disposable `BlobDownload` carrying metadata plus an open content stream. |
+| `OpenReadAsync(BlobRef, BlobReadOptions)` | Opens a disposable `BlobDownload` carrying metadata plus an open stream of the blob, or of [a part of it](#reading-a-part-of-a-blob). |
 | `GetMetadataAsync` | Loads metadata without content. |
 | `ExistsAsync` | Checks whether a reference exists. |
 | `DeleteAsync` | Deletes a referenced blob. |
@@ -99,6 +100,8 @@ them for free:
 | Extension | Purpose |
 | --- | --- |
 | `SaveAsync(BlobUploadRequest, byte[])` | Stores an in-memory byte array. |
+| `OpenReadAsync(BlobRef)` | Opens the whole blob. |
+| `ToStreamedFileAsync`, `ToStreamedFile` | The blob as the [streamed file](/docs/capabilities/transports/http-endpoints#ranges-and-resumed-downloads) of an HTTP response, which opens only what the client asks for. |
 | `SaveFromFileAsync` | Stores content from a local file path (opened as a stream, no backend file assumption). |
 | `DownloadContentAsync` | Loads metadata plus bytes into a `BlobContent`. |
 | `ReadAllBytesAsync` | Loads just the content bytes. |
@@ -195,11 +198,12 @@ The tables are version 1 of the store's own [migration stream](/docs/capabilitie
 | Table | Purpose |
 | --- | --- |
 | `stored_blobs` | Metadata: id, container, name, content type, size, created timestamp, the [content hash](#content-hash), and the lifecycle state, expiry, and owner id used by [blob uploads](/docs/capabilities/blob-uploads). A unique index on `(container, name)`, and a partial index on `expires_at` over pending rows. |
-| `blob_contents` | Content bytes keyed by blob id, with cascade delete from `stored_blobs`. |
+| `blob_contents` | The content, in [rows of a fixed size](#content-io): a surrogate `id`, the owner (`blob_id`, or the `upload_id` of a [staged upload](/docs/capabilities/blob-uploads) still in progress), the `byte_offset` the row starts at and its `content`, with `STORAGE EXTERNAL`. A unique index per owner on `(owner, byte_offset)`, and cascade delete from `stored_blobs`. |
 
-The names are fixed, in the application's schema. The step creates each table and index only where it is missing,
-and refuses, naming the store, a database other than PostgreSQL. When an Elarion release changes these tables, the
-change is a new step of the stream and runs at the next start.
+The names are fixed, in the application's schema. Version 1 creates each table and index only where it is missing,
+and refuses, naming the store, a database other than PostgreSQL. Version 2 cuts content into rows: it keeps every
+stored blob where it is, as one row at offset 0, without copying its bytes. When an Elarion release changes these
+tables, the change is a new step of the stream and runs at the next start.
 
 <Callout type="warn">
   **Moving from the EF Core mapping.** Replace `AddElarionPostgreSqlBlobStore<TDbContext>()`,
@@ -208,18 +212,49 @@ change is a new step of the stream and runs at the next start.
   `modelBuilder.UseElarionBlobStorage()` and `modelBuilder.UseElarionStagedUploads()` from your context, add
   `AddElarionMigrations()`, and delete the `DropTable` of `stored_blobs`, `blob_contents` and `staged_uploads` from
   the next EF migration. The streams take the existing tables and their rows over at the next start. A table with
-  another name, schema or PascalCase columns is renamed to the defaults first.
+  another name, schema or PascalCase columns is renamed to the defaults first; the names of keys, constraints and
+  indexes do not matter.
+</Callout>
+
+<Callout type="warn">
+  **Upgrading from a release that kept each blob in one value.** Stop every node of the old release before you start the
+  new one. The new release changes the tables when it starts, and an old node that is still up then fails on every blob
+  read, save and append, because the column `data` is now `content`. It fails on purpose: it knows only one row per
+  blob, and would otherwise serve the start of a larger blob as the whole.
 </Callout>
 
 ### Content I/O
 
-The store talks to Npgsql directly for content bytes. Writes stream a seekable source (a file, an in-memory buffer)
-straight into the `bytea` column without buffering, and compute the [content hash](#content-hash) on the way. Reads
-stream too: `OpenReadAsync` opens a dedicated connection from the session's data source and reads through
-`CommandBehavior.SequentialAccess` + `NpgsqlDataReader.GetStream`, so the content flows from the wire without
-materializing the blob in memory; the reader, command, and connection are owned by the returned `BlobDownload` and
-released on its disposal (double-dispose safe). The one exception is a read inside an open unit of work, which must
-share the session's connection to see its own uncommitted writes and therefore stays buffered.
+The store keeps content in rows of at most `ContentRowSize` bytes, 1 MiB by default
+([ADR-0254](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0254-postgresql-blob-content-is-stored-in-rows-of-a-fixed-size.md)).
+About one row is in memory at a time, in your process and in the database server, whatever the blob's size, and a blob
+is not held to PostgreSQL's 1 GiB limit on one value. The same holds for a blob an earlier release stored in one value,
+unless PostgreSQL stored that value compressed: the server unpacks such a value from its start for every read, until the
+blob is saved again.
+
+- **Writes** cut the source into rows as they read it, one `INSERT` per row. Any stream works, seekable or not, with or
+  without a length, and the [content hash](#content-hash) is computed on the way. A blob that is replaced keeps its old
+  content until the source has ended, so you can save a blob over itself, for example to correct its content type. A save
+  that fails inside your unit of work takes back only what it wrote: catch the error, commit, and the blob is as it was.
+- **Reads** stream. Outside a unit of work, `OpenReadAsync` opens a dedicated connection from the session's data source
+  and reads the rows of one statement through `CommandBehavior.SequentialAccess`. The reader, command and connection
+  are owned by the returned `BlobDownload` and released when it is disposed (double-dispose safe).
+  Closing a download before its end cancels the statement, so a client that goes away does not make the store read the
+  rest.
+- **A read inside an open unit of work** must see the unit of work's own uncommitted writes, so it runs on the
+  session's connection, one short statement per row. The connection is free for your other statements between rows,
+  and the read goes on after the transaction commits: a [streamed file](/docs/capabilities/transports/http-endpoints#streamed-files-http-only-endpoints) returned from
+  a handler writes its content after the commit. If the blob is deleted or saved again while it is read, the read
+  fails with an `IOException` instead of mixing two versions. Open it again.
+
+The row size is an option of the registration. The default suits every blob size; a different setting changes only
+how new content is cut, and rows of any size read alike:
+
+```csharp
+builder.Services.AddElarionPostgreSqlBlobStore(options => options.ContentRowSize = 4 * 1024 * 1024);
+```
+
+`ContentRowSize` takes 1 KiB to 64 MiB. A value outside that range fails when the options are first resolved.
 
 ### One shared connection pool
 
@@ -296,15 +331,21 @@ return new DownloadAttachment.Response(
     blob.Data);
 ```
 
-To avoid materializing large content, stream instead. `DownloadToAsync` copies straight to a
-destination such as the HTTP response body — the store opens, copies, and disposes the source for you:
+To avoid materializing large content, stream instead. For an HTTP response, return the blob as a
+[streamed file](/docs/capabilities/transports/http-endpoints#streamed-files-http-only-endpoints): the client can resume
+the download, and the server opens only what it sends.
 
 ```csharp
-response.ContentType = "application/octet-stream";
-var found = await blobs.DownloadToAsync(blobRef, response.Body, ct);
-if (!found) {
-    return Results.NotFound();
-}
+var file = await blobs.ToStreamedFileAsync(blobRef, ct);
+if (file is null) return AppError.NotFound("No such attachment.");
+return file with { FileName = attachment.FileName };
+```
+
+`DownloadToAsync` copies to any other destination — the store opens, copies, and disposes the source for you:
+
+```csharp
+await using var target = File.Create(path);
+var found = await blobs.DownloadToAsync(blobRef, target, ct);
 ```
 
 `OpenReadAsync` is the lower-level pull primitive: it hands you the open stream plus metadata. You own
@@ -317,9 +358,39 @@ if (download is null) {
     return;
 }
 
-response.ContentType = download.Metadata.ContentType;
-await download.Content.CopyToAsync(response.Body, ct);
+await foreach (var line in ReadLinesAsync(download.Content, ct)) {
+    // …
+}
 ```
+
+### Reading a part of a blob
+
+`BlobReadOptions` names the part: how many bytes to leave out at the start, and how many to read at most. The store finds
+the first byte without reading what comes before it, and sends only the part:
+
+```csharp
+// The last 64 KiB of an archive, where its index is.
+var metadata = await blobs.GetMetadataAsync(blobRef, ct);
+if (metadata is null) return;
+await using var tail = await blobs.OpenReadAsync(
+    blobRef, new BlobReadOptions { Offset = Math.Max(0, metadata.Size - 65_536) }, ct);
+```
+
+`Metadata` always describes the whole blob; `Range` says which bytes the stream holds. Every store treats the edges alike:
+
+| Asked for | Answer |
+| --- | --- |
+| A length that reaches past the end, or none | The bytes up to the end |
+| An offset at or past the end, a length of zero, any part of an empty blob | A download with metadata and no bytes |
+| A part of a blob that does not exist | `null`, as for the whole blob |
+| A negative offset or length | `ArgumentOutOfRangeException`, when the options are created |
+
+The metadata and the bytes of one download belong to the same version. Two downloads may not: when you put a file
+together from several reads, compare `Metadata.ContentSha256`. The PostgreSQL store finds the
+[content rows](#content-io) that hold the part, and the server cuts the part out of them: a 4 KiB read sends 4 KiB, not a
+row of 1 MiB. The Azure store asks the service for the part alone.
+[How PostgreSQL stores a blob and serves a part of it](https://github.com/swimmesberger/Elarion/blob/main/docs/research/2026-12-22-how-postgresql-serves-a-part-of-a-blob.md)
+follows such a read down to the pages, with a diagram.
 
 Use `GetMetadataAsync` when you only need filename, content type, or size for a listing. Use
 `DeleteAsync` when the owning record is removed and the blob should not be retained.

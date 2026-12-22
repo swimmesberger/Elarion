@@ -1,5 +1,6 @@
 using System.Net;
 using AwesomeAssertions;
+using Elarion.Abstractions;
 using Elarion.Abstractions.Identity;
 using Elarion.Blobs;
 using Elarion.Blobs.AspNetCore;
@@ -117,6 +118,77 @@ public sealed class BlobDownloadEndpointsTests {
         var response = await host.Client.GetAsync($"/_elarion/blobs/{ExportRef.Value}", ct);
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Download_AnswersARange_AndAHead() {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await StartAsync(ct);
+        host.Store.Seed(ExportRef, ExportMetadata() with { ContentSha256 = "abc" }, [1, 2, 3]);
+
+        var part = await SendAsync(host, HttpMethod.Get, "bytes=1-");
+        var head = await SendAsync(host, HttpMethod.Head, null);
+
+        part.StatusCode.Should().Be(HttpStatusCode.PartialContent);
+        part.Content.Headers.ContentRange!.ToString().Should().Be("bytes 1-2/3");
+        part.Content.Headers.ContentDisposition!.FileName.Should().Be("clients.xlsx");
+        part.Headers.GetValues("X-Content-Type-Options").Should().Equal("nosniff");
+        (await part.Content.ReadAsByteArrayAsync(ct)).Should().Equal(2, 3);
+        head.StatusCode.Should().Be(HttpStatusCode.OK);
+        head.Content.Headers.ContentLength.Should().Be(3);
+        head.Headers.ETag!.Tag.Should().Be("\"abc\"");
+        head.Headers.AcceptRanges.Should().Equal("bytes");
+        // Only the range was opened, for both.
+        host.Store.Opened.Should().Equal(new ByteRange { Offset = 1, Length = 2 });
+    }
+
+    // Who may read a blob is decided before the range, the condition or the method: none of them tells a stranger that
+    // the blob exists, how large it is or which version it has.
+    [Theory]
+    [InlineData("other user", 404)]
+    [InlineData("no owner", 404)]
+    [InlineData("other container", 404)]
+    [InlineData("committed", 404)]
+    [InlineData("missing", 404)]
+    [InlineData("anonymous", 401)]
+    public async Task Download_ItsRulesHoldForEveryFormOfTheRequest(string scenario, int status) {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await StartAsync(ct, new FakeCurrentUser("user-1", scenario != "anonymous"));
+        var metadata = scenario switch {
+            "other user" => ExportMetadata("user-2"),
+            "no owner" => ExportMetadata(null),
+            "other container" => ExportMetadata(container: "avatars"),
+            "committed" => ExportMetadata(state: BlobLifecycleState.Committed),
+            _ => ExportMetadata()
+        };
+        if (scenario != "missing")
+            host.Store.Seed(ExportRef, metadata with { ContentSha256 = "abc" }, [1, 2, 3]);
+
+        HttpResponseMessage[] responses = [
+            await SendAsync(host, HttpMethod.Get, null),
+            await SendAsync(host, HttpMethod.Get, "bytes=0-1"),
+            await SendAsync(host, HttpMethod.Get, "bytes=500-"),
+            await SendAsync(host, HttpMethod.Get, null, "\"abc\""),
+            await SendAsync(host, HttpMethod.Head, null),
+            await SendAsync(host, HttpMethod.Head, null, "\"abc\"")
+        ];
+
+        foreach (var response in responses) {
+            ((int)response.StatusCode).Should().Be(status);
+            response.Headers.ETag.Should().BeNull();
+            response.Headers.AcceptRanges.Should().BeEmpty();
+            response.Content.Headers.Contains("Content-Range").Should().BeFalse();
+        }
+
+        host.Store.Opened.Should().BeEmpty();
+    }
+
+    private static async Task<HttpResponseMessage> SendAsync(
+        TestHost host, HttpMethod method, string? range, string? ifNoneMatch = null) {
+        using var request = new HttpRequestMessage(method, $"/_elarion/blobs/{ExportRef.Value}");
+        if (range is not null) request.Headers.TryAddWithoutValidation("Range", range);
+        if (ifNoneMatch is not null) request.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);
+        return await host.Client.SendAsync(request, TestContext.Current.CancellationToken);
     }
 
     private static async Task<TestHost> StartAsync(

@@ -477,11 +477,14 @@ public sealed class UploadedFilesTests {
             return _blobs.ContainsKey(id);
         }
 
-        public Task<BlobDownload?> OpenReadAsync(BlobRef blobRef, CancellationToken cancellationToken) {
+        public Task<BlobDownload?> OpenReadAsync(
+            BlobRef blobRef, BlobReadOptions options, CancellationToken cancellationToken) {
             if (!_blobs.TryGetValue(blobRef.Value, out var entry)) return Task.FromResult<BlobDownload?>(null);
 
             Interlocked.Increment(ref _openStreams);
-            var download = new BlobDownload(entry.Metadata, new MemoryStream(entry.Data, false), new Release(this));
+            var range = options.Within(entry.Data.Length);
+            var content = new MemoryStream(entry.Data, (int)range.Offset, (int)range.Length, false);
+            var download = new BlobDownload(entry.Metadata, content, range, new Release(this));
             return Task.FromResult<BlobDownload?>(download);
         }
 

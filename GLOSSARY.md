@@ -921,6 +921,45 @@ the same copy into a temporary table, then one `INSERT … SELECT` the policy ch
 violation fails the whole copy.
 _Avoid_: bulk insert (the EF tier's `ExecuteInsertAsync`), bulk copy, import
 
+**Bulk insert**:
+The write of many entities of one `DbSet` in one call that tracks none of them: `ExecuteInsertAsync(entities)` from
+`Elarion.EntityFrameworkCore.BulkOperations`. A violated constraint fails the whole call. The SQL tier's counterpart
+is the copy-in (ADR-0249).
+_Avoid_: bulk copy, batch insert, import, bulk save
+
+**Bulk upsert**:
+The bulk insert that updates or leaves the stored rows its match key finds, and inserts the others:
+`ExecuteUpsertAsync(entities, u => …)`, whose builder says the match key, the columns that change
+(`SetProperties`, `SetAllExcept`, `SetProperty`), a condition (`Where`), or `DoNothing`. It keeps the primary key of
+a stored row (ADR-0249).
+_Avoid_: merge, insert-or-update, bulk merge, synchronize
+
+**Match key**:
+The properties by which a bulk upsert decides that an incoming row is a stored one: the primary key, or the key or
+unique index of the model that `Match` names (ADR-0249).
+_Avoid_: conflict target, conflict properties, upsert key, merge key
+
+**Read-back**:
+The assignment of what the database stored to the instances a bulk verb was given: the primary key of each row and
+the values the database generated for it, matched by key or by an ordinal the statement carries, never by position:
+`ExecuteInsertReadBackAsync`, `ExecuteUpsertReadBackAsync` (ADR-0249).
+_Avoid_: set output identity, write-back, output mapping, returning
+
+**Read in batches**:
+`QueryBatchesAsync<T>` on the SQL session: the rows of a query in batches of a count of rows, read through a
+server-side cursor in the caller's transaction, each batch read to its end before it is handed out, so the loop body
+can write on the same connection between two batches; PostgreSQL only (ADR-0251). The third read mode, beside
+`QueryAsync` (buffered) and `QueryUnbufferedAsync` (streamed).
+_Avoid_: fetch size, chunked query, paging (keyset pages are another read), server-side cursor (the mechanism)
+
+**Insert from a query**:
+The statement family of a SQL record that inserts the rows of the caller's query into the record's table in one
+statement, each column taken from the query's output column of the same name: `InsertFromAsync<T>`,
+`InsertFromReturningAsync<T>`, and, where the key statements allow them, `InsertMissingFromAsync<T>` (a key the table
+holds is skipped) and `UpsertFromAsync<T>`. The tier writes the column lists, the conflict clause from the key and the
+current tenant; the query stays the caller's SQL (ADR-0250).
+_Avoid_: INSERT … SELECT helper, insert-select, copy from query, bulk move, merge
+
 **Stale rows**:
 The rows of a versioned write of many rows that another writer changed or deleted since they were read:
 `UpdateManyAsync(rows)` then writes none and answers `concurrency.conflict` whose data, `StaleRowsData`, names their
@@ -1096,6 +1135,17 @@ A blob written in parts through the protocol-neutral staged-upload seam and temp
 caller's transaction commits it.
 _Avoid_: multipart upload, tus upload (one protocol over the seam), temp file
 
+**Content row**:
+One piece of a blob's or a staged upload's content in the PostgreSQL blob store: a `bytea` row of at most the
+configured row size, keyed by its owner and the byte offset it starts at. Completing an upload hands its rows to the
+blob without copying them (ADR-0254).
+_Avoid_: chunk (a piece a client sends), block, page, segment
+
+**Byte range**:
+A run of bytes inside content whose size is known, by its offset and length (`ByteRange`): what an opened part of a blob
+holds, and what a streamed file is asked to open. It lies within the content, and may hold no bytes (ADR-0257).
+_Avoid_: chunk, slice, segment, window
+
 **ElarionFile**:
 The small, in-memory file payload of a handler. Large exports and uploads use the staged-blob tier instead.
 _Avoid_: attachment, stream (for a small file), form file
@@ -1123,7 +1173,7 @@ _Avoid_: upload target (the generated client's method and member pair), upload p
 **Streamed file**:
 The file response of an HTTP-only handler (`ElarionStreamedFile`): content written to the response body after
 the handler pipeline has run, never buffered. A deferred streamed file decides after the pipeline, before its first
-byte, which file it is or that it is refused. Only HTTP carries it; JSON surfaces use an ElarionFile or a
+byte, which file it is or that it is refused. A ranged streamed file opens only the byte range an answer sends. Only HTTP carries it; JSON surfaces use an ElarionFile or a
 pending blob.
 _Avoid_: file stream, push stream, download result
 
@@ -1173,16 +1223,32 @@ at that moment. It is answered by a CTag only, without sync tokens; its address-
 _Avoid_: dynamic address book, virtual address book, unpublished address book
 
 **App password**:
-A credential Elarion issues to a person for one device or client: a random secret returned once, stored as a hash,
-revocable on its own, and accepted only by the routes of its scope (a calendar app over HTTP Basic, or one feed).
-Only one with the `api` scope, an API token, signs in to the application's operations (ADR-0237).
+A credential Elarion issues to a person or a service account for one device or client: a random secret returned once,
+stored as a hash, revocable on its own, and accepted only by the routes of its scope (a calendar app over HTTP Basic, or
+one feed). Only one with the `api` scope, an API token, signs in to the application's operations (ADR-0237).
 _Avoid_: API key, token (for the Basic credential), device password
 
 **API token**:
 An app password with the `api` scope, which names the permissions and permission sets it may use and may expire. A
-script sends it as a Bearer credential and runs the application's operations as the token's user, under a permission
-ceiling of the names in its scope (ADR-0237).
+script sends it as a Bearer credential, or as the host allows over HTTP Basic or in a named header, and runs the
+application's operations as the token's owner, under a permission ceiling of the names in its scope (ADR-0237, ADR-0256).
 _Avoid_: API key, personal access token (PAT), service token, bearer password
+
+**Service account**:
+A principal that is not a person, stored by Elarion for a machine that calls the application: a name, the roles it holds
+and whether it is disabled. It signs in only with an app password it owns, never as a user of the application
+(ADR-0256).
+_Avoid_: technical user, bot user, machine user, robot account, client (for the principal)
+
+**Rotation**:
+Replacing an app password by a successor with the same owner, name and scope, while the replaced one keeps working for the
+**overlap**. Revoking is the other act: it ends an app password at once, without a successor (ADR-0256).
+_Avoid_: renewal, regeneration, rollover; grace period (for the overlap)
+
+**Application scope**:
+An app password scope the application defines (`registry:pull=acme/web`), accepted by a scheme only when the host names
+it with a check, whose answer also says which permissions its caller may use (ADR-0256).
+_Avoid_: custom scope, other scope, OAuth scope
 
 **Feed token**:
 An app password scoped to one published calendar and carried in the path of its ICS feed URL, for calendar apps that

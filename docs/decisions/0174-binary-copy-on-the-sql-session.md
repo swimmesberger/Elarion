@@ -9,6 +9,8 @@ status: stable
 - Status: Accepted (implemented 2026-12-08)
 - Date: 2026-12-08
 - Supersedes: [ADR-0068](0068-aot-sql-binary-copy.md)
+- Amended by: [ADR-0250](0250-a-sql-record-inserts-the-rows-of-a-query-by-column-name.md) (`CopyInAsync` takes an
+  `IAsyncEnumerable<T>` as well)
 - Related: [ADR-0051](0051-postgresql-bulk-insert.md) (the EF tier's COPY),
   [ADR-0058](0058-aot-sql-row-mapping.md) (the generated mapper),
   [ADR-0150](0150-the-schema-snapshot-and-the-database-commands-live-in-the-application.md) (the snapshot whose column

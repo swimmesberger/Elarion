@@ -42,7 +42,7 @@ internal sealed class AppPasswordTestHost(WebApplication app, HttpClient client)
         Action<IServiceCollection>? services = null,
         Action<AppPasswordAuthenticationOptions>? configureScheme = null,
         bool defaultPrincipals = true,
-        Action<AppPasswordAuthenticationOptions>? configureApiTokens = null) {
+        Action<ApiTokenAuthenticationOptions>? configureApiTokens = null) {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production" });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();

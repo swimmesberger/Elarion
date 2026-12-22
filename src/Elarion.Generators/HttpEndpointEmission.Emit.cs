@@ -43,7 +43,12 @@ internal static partial class HttpEndpointEmission {
         // A handler-declared CustomizeEndpoint hook receives the builder after the full metadata chain, so its
         // conventions land last; without a hook the registration stays a plain expression statement.
         var endpointLocal = entry.CustomizeEndpointTypeFqn is null ? string.Empty : $"var __endpoint{index} = ";
-        sb.AppendLine($"{indent}{endpointLocal}{target}.Map{entry.Verb}({Literal(entry.Route)},");
+        // A streamed file answers HEAD with the headers of its GET and opens no content (ADR-0257), so a client learns
+        // the size and version of a download before it asks for a part.
+        var map = entry is { ResponseIsStreamedFile: true, Verb: "Get" }
+            ? $"MapMethods({Literal(entry.Route)}, new[] {{ \"GET\", \"HEAD\" }},"
+            : $"Map{entry.Verb}({Literal(entry.Route)},";
+        sb.AppendLine($"{indent}{endpointLocal}{target}.{map}");
         sb.AppendLine(
             $"{inner}({RequestDelegateFqn})({(bodyTypeFqn is null ? "static " : string.Empty)}async __context => {{");
         AppendDelegateBody(sb, entry, body, index);

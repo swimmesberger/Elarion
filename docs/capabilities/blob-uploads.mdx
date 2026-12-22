@@ -158,10 +158,15 @@ services.AddElarionPostgreSqlStagedUploads();   // with AddElarionPostgreSql and
 `AddElarionPostgreSqlStagedUploads` also wires the PostgreSQL **blob lifecycle** and its
 `BlobGarbageCollector` (idempotently, via `AddElarionPostgreSqlBlobLifecycle`) — a completed upload
 produces a *pending* blob, so without that collector an abandoned upload would leak its blob forever. The
-staging table `staged_uploads` is version 1 of the store's own migration stream, `Elarion.Blobs.StagedUploads`
-(history `elarion_staged_uploads_schema_history`), beside the blob store's `Elarion.Blobs`; nothing of either is in
-your `DbContext`. Completion writes the pending blob and marks the session complete in one transaction on the
-scope's SQL session: the caller's unit of work when one is open, otherwise one the store opens. A completed
+staging table `staged_uploads` comes with the store's own migration stream, `Elarion.Blobs.StagedUploads`
+(history `elarion_staged_uploads_schema_history`), which runs after the blob store's `Elarion.Blobs`; nothing of either
+is in your `DbContext`. The staged bytes are [content rows](/docs/capabilities/blob-storage#content-io) of the blob
+store's `blob_contents` table, owned by the session. An append inserts rows only while the session's offset still
+matches, so a stale or concurrent `PATCH` fails with a conflict even partway through a chunk. Each row commits as it is
+written, so an append that breaks off keeps its finished rows and the client resumes from them. Completion hands the
+rows to a pending blob without copying them, records its size and [content hash](/docs/capabilities/blob-storage#content-hash),
+and marks the session complete. That is one transaction on the scope's SQL session: the caller's unit of work when one
+is open, otherwise one the store opens. A completed
 session row is retained for `ResumableBlobUploadOptions.CompletedSessionRetention` (default 1 hour) so a client `HEAD`
 can still fetch the reference, then reclaimed; the session collector applies a
 `StagedUploadGcOptions.SafetyMargin` (default 1 minute) to the expiry cutoff, mirroring the blob
@@ -405,7 +410,7 @@ is never committed is garbage-collected after its TTL.
 The read side is the owner-scoped streaming download endpoint:
 
 ```csharp
-app.MapElarionBlobDownloads().RequireAuthorization();   // GET {prefix}/{blobId}; requires AddElarionBlobUploads
+app.MapElarionBlobDownloads().RequireAuthorization();   // GET, HEAD {prefix}/{blobId}; requires AddElarionBlobUploads
 ```
 
 `GET /{blobId}` streams the blob with its content type and leaf file name (`Content-Disposition:
@@ -413,6 +418,10 @@ attachment`), applying the same exact-owner, fail-closed check as cancel — a m
 unowned, committed, or someone else's blob is `404`, so ownership is never leaked. Once a handler commits a blob to
 a record, the record's own (authorized) download path serves it; the uploader cannot keep reading it here after
 losing access to the record.
+
+A client can [resume a broken download or read a part of the file](/docs/capabilities/transports/http-endpoints#ranges-and-resumed-downloads),
+and `HEAD` answers the size and the entity tag without the content. The check of the owner comes first for each of these
+requests.
 
 **Import (large upload → processing handler):**
 

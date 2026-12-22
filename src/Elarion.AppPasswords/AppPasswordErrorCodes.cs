@@ -3,13 +3,19 @@ namespace Elarion.AppPasswords;
 /// <summary>The stable codes of the <c>AppError</c>s <see cref="IAppPasswords"/> returns (ADR-0111).</summary>
 public static class AppPasswordErrorCodes {
     /// <summary>
-    /// The user already holds <see cref="AppPasswordOptions.MaxPerUser"/> app passwords; a conflict whose data is an
-    /// <see cref="AppPasswordLimitReachedData"/>.
+    /// The owner already holds <see cref="AppPasswordOptions.MaxPerUser"/> app passwords, or, for a rotation, that many
+    /// replaced ones that still work; a conflict whose data is an <see cref="AppPasswordLimitReachedData"/>.
     /// </summary>
     public const string LimitReached = "app_password.limit_reached";
 
-    /// <summary>No app password with that id belongs to the user; a not-found, also for another user's id.</summary>
+    /// <summary>No app password with that id belongs to the owner; a not-found, also for another owner's id.</summary>
     public const string NotFound = "app_password.not_found";
+
+    /// <summary>
+    /// The app password to rotate was replaced already; a conflict. Rotate the one that replaced it,
+    /// <see cref="AppPasswordInfo.ReplacedById"/>.
+    /// </summary>
+    public const string AlreadyReplaced = "app_password.already_replaced";
 
     /// <summary>
     /// An API scope names a permission or permission set no enabled module declares; a validation error whose data is an
@@ -40,6 +46,6 @@ public sealed record AppPasswordUnknownPermissionData {
 /// the payload is in its error contract and its serializer context.
 /// </remarks>
 public sealed record AppPasswordLimitReachedData {
-    /// <summary>The most app passwords one user may hold, <see cref="AppPasswordOptions.MaxPerUser"/>.</summary>
+    /// <summary>The most app passwords one owner may hold, <see cref="AppPasswordOptions.MaxPerUser"/>.</summary>
     public required int MaxPerUser { get; init; }
 }

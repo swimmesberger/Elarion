@@ -47,10 +47,10 @@ public sealed class AppPasswordScopeTests {
     [Theory]
     [InlineData("carddav")]
     [InlineData("contact-feed:people.all")]
-    public void Parse_KeepsAScopeOfALaterVersionAsOther(string value) {
+    public void Parse_ReadsAScopeElarionDoesNotDefine_AsAnApplicationScope(string value) {
         var scope = AppPasswordScope.Parse(value);
 
-        scope.Kind.Should().Be(AppPasswordScopeKind.Other);
+        scope.Kind.Should().Be(AppPasswordScopeKind.Application);
         scope.Value.Should().Be(value);
     }
 

@@ -1,29 +1,15 @@
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 
 namespace Elarion.AppPasswords.AspNetCore;
 
 /// <summary>
-/// The options of the app-password authentication scheme, and of the API token scheme, which reads a Bearer token
-/// instead and ignores <see cref="FeedTokenReader"/> (ADR-0237).
+/// The options of the app-password authentication scheme (ADR-0111): HTTP Basic for calendar apps, and a feed token in the
+/// path of a feed URL. It accepts the scopes <c>dav</c> and <c>calendar-feed</c>, each only the way it is sent.
 /// </summary>
-public sealed class AppPasswordAuthenticationOptions : AuthenticationSchemeOptions {
+public sealed class AppPasswordAuthenticationOptions : AppPasswordSchemeOptions {
     /// <summary>Creates the options with the default events and the default feed-token reader.</summary>
-    public AppPasswordAuthenticationOptions() {
-        Events = new AppPasswordAuthenticationEvents();
+    public AppPasswordAuthenticationOptions() : base(AppPasswordAuthenticationDefaults.Realm) {
     }
-
-    /// <summary>The events of the scheme; see <see cref="AppPasswordAuthenticationEvents"/>.</summary>
-    public new AppPasswordAuthenticationEvents Events {
-        get => (AppPasswordAuthenticationEvents)base.Events!;
-        set => base.Events = value ?? throw new ArgumentNullException(nameof(value));
-    }
-
-    /// <summary>
-    /// The realm of the <c>WWW-Authenticate: Basic realm="…", charset="UTF-8"</c> challenge. Default
-    /// <see cref="AppPasswordAuthenticationDefaults.Realm"/>; printable ASCII without <c>"</c> or <c>\</c>.
-    /// </summary>
-    public string Realm { get; set; } = AppPasswordAuthenticationDefaults.Realm;
 
     /// <summary>
     /// Reads a feed token from a request, or returns <see langword="null"/> when the request is not for a feed. A
@@ -35,26 +21,19 @@ public sealed class AppPasswordAuthenticationOptions : AuthenticationSchemeOptio
     public Func<HttpRequest, string?>? FeedTokenReader { get; set; } =
         AppPasswordFeedPaths.CreateReader(AppPasswordFeedPaths.DefaultPrefix);
 
-    /// <summary>
-    /// The scheme that gets every request carrying no credential this scheme reads, or <see langword="null"/> (the
-    /// default) to answer such a request itself. For the API token scheme, the browser's scheme: a request with a Bearer
-    /// token is the token's, any other request is signed in, challenged and forbidden by the browser's scheme, so both
-    /// serve the same routes. For the app-password scheme, a request without HTTP Basic or a feed token.
-    /// </summary>
-    /// <example>
-    /// <code>
-    /// builder.Services.AddAuthentication(ApiTokenAuthenticationDefaults.AuthenticationScheme)
-    ///     .AddCookie()
-    ///     .AddElarionApiTokenAuthentication(o =&gt; o.ForwardWithoutCredentialTo = CookieAuthenticationDefaults.AuthenticationScheme);
-    /// </code>
-    /// </example>
-    public string? ForwardWithoutCredentialTo { get; set; }
+    internal override AppPasswordCredentialKind? Locate(HttpRequest request, out string value) {
+        if (FeedTokenReader?.Invoke(request) is { } token) {
+            value = token;
+            return AppPasswordCredentialKind.Feed;
+        }
 
-    /// <inheritdoc />
-    public override void Validate() {
-        base.Validate();
-        if (string.IsNullOrEmpty(Realm) || Realm.Any(c => c is < ' ' or > '~' or '"' or '\\'))
-            throw new InvalidOperationException(
-                "AppPasswordAuthenticationOptions.Realm must be printable ASCII without '\"' or '\\'.");
+        return TryGetAuthorization(request, "Basic ", out value) ? AppPasswordCredentialKind.Basic : null;
+    }
+
+    // A feed token never works as a Basic password, nor the reverse.
+    internal override bool Accepts(AppPasswordCredentialKind kind, AppPasswordScope scope) {
+        return scope.Kind == (kind == AppPasswordCredentialKind.Feed
+            ? AppPasswordScopeKind.CalendarFeed
+            : AppPasswordScopeKind.Dav);
     }
 }
