@@ -69,6 +69,29 @@ public sealed class StreamedFileApplicationCallTests {
         seen.Should().Equal(true, true);
     }
 
+    [Theory]
+    [InlineData(null, 4)]
+    [InlineData("bytes=1-2", 2)]
+    public async Task Spec0086_FR041_ARangedFileCreatedInsideAnApplicationCall_OpensItsPartAsTheApplication(
+        string? requested, int length) {
+        var seen = new List<bool>();
+        ElarionStreamedFile file;
+        using (ApplicationCall.Begin())
+            file = ElarionStreamedFile.FromRanges(async (range, _) => {
+                await Task.Yield();
+                seen.Add(ApplicationCall.IsActive);
+                return ElarionStreamedFile.FromStream(new MemoryStream(new byte[range.Length]), "text/plain");
+            }, "text/plain", 4) with { EntityTag = "v1" };
+
+        var context = HttpContext();
+        context.Request.Method = "GET";
+        context.Request.Headers.Range = requested;
+        await ElarionHttpResults.ToStreamedFileResult(file).ExecuteAsync(context);
+
+        seen.Should().Equal(true);
+        context.Response.Body.Length.Should().Be(length);
+    }
+
     [Fact]
     public async Task Spec0086_FR041_AWriterCreatedOutsideAnApplicationCall_RunsAsItWasCreated() {
         var writePage = GuardedWritePage();

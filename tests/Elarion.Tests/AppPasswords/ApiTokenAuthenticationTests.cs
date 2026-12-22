@@ -18,7 +18,7 @@ namespace Elarion.Tests.AppPasswords;
 public sealed class ApiTokenAuthenticationTests {
     private static readonly AppPasswordScope Ledger = AppPasswordScope.Api("ledger.read", "ledger:keep");
 
-    private static Task<AppPasswordTestHost> StartAsync(Action<AppPasswordAuthenticationOptions>? configure = null,
+    private static Task<AppPasswordTestHost> StartAsync(Action<ApiTokenAuthenticationOptions>? configure = null,
         Action<IServiceCollection>? services = null) {
         return AppPasswordTestHost.StartAsync(
             s => {

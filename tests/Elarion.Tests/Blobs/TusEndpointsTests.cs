@@ -468,7 +468,8 @@ public sealed class TusEndpointsTests {
             return Task.FromResult(_content.ContainsKey(blobRef.Value));
         }
 
-        public Task<BlobDownload?> OpenReadAsync(BlobRef blobRef, CancellationToken cancellationToken) {
+        public Task<BlobDownload?> OpenReadAsync(
+            BlobRef blobRef, BlobReadOptions options, CancellationToken cancellationToken) {
             return Task.FromResult<BlobDownload?>(null);
         }
 

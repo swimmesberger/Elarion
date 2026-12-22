@@ -9,7 +9,8 @@ namespace Elarion.AspNetCore.OpenApi.Transformers;
 /// dot included, as its <c>operationId</c>: the name is its URL and its identity on every transport. A query of the
 /// wire is described twice in OpenAPI 3.2, under <c>query</c> and <c>post</c>; the <c>query</c> operation carries the id
 /// and the <c>post</c> alternative none, as ids are unique in a document. A document of an earlier version describes
-/// the query under <c>post</c> alone, with its id.
+/// the query under <c>post</c> alone, with its id. A streamed file answers <c>HEAD</c> with the endpoint of its
+/// <c>GET</c> (ADR-0257), which every HTTP client expects of a download: the document describes the <c>get</c> alone.
 /// </summary>
 /// <remarks>
 /// Every other endpoint is named by the generator after the handler's fully-qualified type name (e.g.
@@ -49,6 +50,12 @@ internal sealed class ElarionOperationIdDocumentTransformer(IOptionsMonitor<Open
             else if (byMethod.TryGetValue(HttpMethod.Post, out var post) && post.OperationId == id)
                 post.OperationId = null;
         }
+
+        foreach (var pathItem in document.Paths.Values)
+            if (pathItem.Operations is { } byMethod
+                && byMethod.TryGetValue(HttpMethod.Head, out var head) && head.OperationId is { } headId
+                && byMethod.TryGetValue(HttpMethod.Get, out var get) && get.OperationId == headId)
+                byMethod.Remove(HttpMethod.Head);
 
         var operations = document.Paths.Values
             .Where(pathItem => pathItem.Operations is not null)

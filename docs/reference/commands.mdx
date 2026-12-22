@@ -356,8 +356,8 @@ dotnet run -- jobs status --json
 
 `Elarion.Jobs` adds the command when the host has a [job store](/docs/capabilities/jobs). It reports, for each store:
 
-1. every queue with its waiting, running, failed and interrupted jobs, the due time of its oldest overdue job and
-   its pause;
+1. every queue with its waiting, running, failed and interrupted jobs, the due time of its oldest overdue job,
+   its pause and its hold;
 2. every schedule with its next time and its pause;
 3. every stored job name the store's worker does not know, with its jobs by state, and every stored schedule it does
    not know.
@@ -383,7 +383,8 @@ The document of `--json`:
       "problem": null,
       "queues": [
         { "name": "default", "waiting": 8, "running": 1, "failed": 4, "interrupted": 0,
-          "oldestOverdueAt": "2026-12-19T09:30:00+00:00", "pausedAt": null, "pauseNote": null }
+          "oldestOverdueAt": "2026-12-19T09:30:00+00:00", "pausedAt": null, "pauseNote": null,
+          "heldUntil": null, "holdReason": null }
       ],
       "schedules": [
         { "name": "invoices.nightly", "isEnabled": true, "nextAt": "2026-12-20T02:00:00+00:00",

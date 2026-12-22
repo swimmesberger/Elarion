@@ -8,8 +8,8 @@ import {fakeServer, problem, READ, renderPage} from "./harness.js"
 
 const queues = {
   queues: [
-    {name: "default", waiting: 8, running: 1, oldestOverdueAt: "2026-06-01T09:30:00Z", perNode: 4, acrossNodes: null, priority: 0, pausedAt: null, pauseNote: null},
-    {name: "payments", waiting: 2, running: 0, oldestOverdueAt: null, perNode: null, acrossNodes: null, priority: 10, pausedAt: "2026-06-01T09:36:20Z", pauseNote: "provider maintenance"},
+    {name: "default", waiting: 8, running: 1, oldestOverdueAt: "2026-06-01T09:30:00Z", perNode: 4, acrossNodes: null, priority: 0, weight: 1, pausedAt: null, pauseNote: null, heldUntil: null, holdReason: null},
+    {name: "payments", waiting: 2, running: 0, oldestOverdueAt: null, perNode: null, acrossNodes: null, priority: 10, weight: 8, pausedAt: "2026-06-01T09:36:20Z", pauseNote: "provider maintenance", heldUntil: null, holdReason: null},
   ],
 }
 
@@ -20,13 +20,15 @@ const schedules = {
 }
 
 describe("the queues", () => {
-  it("shows each queue with its counts, limits, priority and pause, and pauses one with a note", async () => {
+  it("shows each queue with its counts, limits, priority, weight and pause, and pauses one with a note", async () => {
     const server = fakeServer({"jobs.queues.list": () => queues, "jobs.queues.pause": () => ({})})
     renderPage(<QueuesPage/>, {fetch: server.fetch})
     const table = await screen.findByRole("table", {name: "Queues"})
     await within(table).findByText("payments")
     const [, first, second] = within(table).getAllByRole("row")
     expect(within(first).getByText("4 per node, none across nodes")).toBeTruthy()
+    expect(within(table).getByRole("columnheader", {name: "Weight"})).toBeTruthy()
+    expect(within(second).getByRole("cell", {name: "8"})).toBeTruthy()
     expect(within(second).getByText("provider maintenance")).toBeTruthy()
     expect(within(second).getByRole("button", {name: "Resume"})).toBeTruthy()
 
@@ -36,6 +38,20 @@ describe("the queues", () => {
 
     await screen.findByRole("table", {name: "Queues"})
     expect(server.of("jobs.queues.pause").map((call) => call.params)).toEqual([{name: "default", note: "until 14:00"}])
+  })
+
+  it("shows a held queue with the end and the reason of its hold, and lets it be resumed or paused", async () => {
+    const [first] = queues.queues
+    const held = {...first, heldUntil: "2026-06-01T14:05:00Z", holdReason: "The mail service is busy."}
+    const server = fakeServer({"jobs.queues.list": () => ({queues: [held]}), "jobs.queues.resume": () => first})
+    renderPage(<QueuesPage/>, {fetch: server.fetch})
+    const table = await screen.findByRole("table", {name: "Queues"})
+
+    expect(await within(table).findByText("The mail service is busy.")).toBeTruthy()
+    expect(within(table).getByText(/^until .*2026/)).toBeTruthy()
+    expect(within(table).getByRole("button", {name: "Pause"})).toBeTruthy()
+    await userEvent.click(within(table).getByRole("button", {name: "Resume"}))
+    expect(server.of("jobs.queues.resume").map((call) => call.params)).toEqual([{name: "default"}])
   })
 
   it("says what the refusal jobs.application_wide means", async () => {

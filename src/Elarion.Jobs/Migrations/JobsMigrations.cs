@@ -508,3 +508,75 @@ internal sealed class JobParentMigration : ICodeMigration {
         };
     }
 }
+
+/// <summary>
+/// Version 8 of the job stream (spec 0092): on <c>elarion_jobs</c> how often and for how long a job was postponed because
+/// its handler answered <c>JobError.RetryAfter</c>, and <c>elarion_job_queue_holds</c>, a row per queue such an answer
+/// holds, with the end of the hold and its reason.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The columns have constant defaults: PostgreSQL adds them to its catalog and rewrites no row, and SQLite changes only
+/// the table's definition. A node of an earlier build that inserts a job names none of them and gets the defaults.
+/// <c>postponed</c> says that the waiting job waits because of its last postponement; the claim clears it. The sum is in
+/// milliseconds, which both databases keep alike; the limit is no column, because it is code.
+/// </para>
+/// <para>
+/// A hold ends by itself: the claim leaves a queue alone while <c>held_until</c> is later than its clock (<c>NOT EXISTS</c>
+/// on the primary key, beside that of the pauses and inside the same statement), so no write ends it, and the purge
+/// deletes the rows whose time passed. It is a table of its own and no column of the pauses, because the two begin and
+/// end independently: a queue may be paused by an operator and held by a job at once.
+/// </para>
+/// <para>
+/// Under a store per tenant the application's own store gets the same (<see cref="Catalog.JobsCatalogPostponementMigration"/>).
+/// </para>
+/// </remarks>
+internal sealed class JobPostponementMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "8";
+
+    /// <inheritdoc />
+    public string Description => "Add the postponement of a job and the holds of queues";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(Sql(context, "elarion_jobs", "elarion_job_queue_holds"), cancellationToken);
+    }
+
+    /// <summary>
+    /// The columns on <paramref name="jobs"/> and the table <paramref name="holds"/> on the database of
+    /// <paramref name="context"/>.
+    /// </summary>
+    internal static string Sql(MigrationStepContext context, string jobs, string holds) {
+        return StoreDatabase.PostgreSqlOrSqlite(context.Connection, JobsMigrations.StoreName) switch {
+            StoreProvider.PostgreSql =>
+                $"""
+                 ALTER TABLE {jobs} ADD COLUMN IF NOT EXISTS postponed boolean NOT NULL DEFAULT false;
+                 ALTER TABLE {jobs} ADD COLUMN IF NOT EXISTS postponed_count integer NOT NULL DEFAULT 0;
+                 ALTER TABLE {jobs} ADD COLUMN IF NOT EXISTS postponed_ms bigint NOT NULL DEFAULT 0;
+                 ALTER TABLE {jobs} ADD COLUMN IF NOT EXISTS postponed_reason text;
+                 CREATE TABLE IF NOT EXISTS {holds} (
+                     queue character varying(128) NOT NULL,
+                     held_until timestamp with time zone NOT NULL,
+                     reason text,
+                     CONSTRAINT pk_{holds} PRIMARY KEY (queue)
+                 );
+                 """,
+            // SQLite has no IF NOT EXISTS for a column; the history runs the step once.
+            _ =>
+                $"""
+                 ALTER TABLE "{jobs}" ADD COLUMN "postponed" INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE "{jobs}" ADD COLUMN "postponed_count" INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE "{jobs}" ADD COLUMN "postponed_ms" INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE "{jobs}" ADD COLUMN "postponed_reason" TEXT NULL;
+                 CREATE TABLE IF NOT EXISTS "{holds}" (
+                     "queue" TEXT NOT NULL,
+                     "held_until" TEXT NOT NULL,
+                     "reason" TEXT NULL,
+                     CONSTRAINT "pk_{holds}" PRIMARY KEY ("queue")
+                 );
+                 """
+        };
+    }
+}

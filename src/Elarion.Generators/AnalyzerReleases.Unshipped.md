@@ -218,6 +218,7 @@
  ELJOB012   | Elarion.Generators                 | Error    | A key does not name one waiting job
 ELJOB013   | Elarion.Generators                 | Error    | The enqueue names a queue its job does not declare
  ELJOB014   | Elarion.Generators                 | Error    | A job's saved state has a type the build cannot know
+ ELJOB015   | Elarion.Generators                 | Error    | MaxPostponed cannot be used
  ELTEN002   | Elarion.Generators                 | Error    | [AcrossTenants] cannot be used
  ELTEN003   | Elarion.Generators                 | Warning  | A job loops over the tenants
  ELWF001    | Elarion.Generators                 | Error    | Invalid workflow

@@ -260,3 +260,24 @@ internal sealed class JobsCatalogParentMigration : ICodeMigration {
         return context.ExecuteSqlAsync(JobParentMigration.Columns(context, "elarion_catalog_jobs"), cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 6 of the catalog's job stream (spec 0092): the postponement of the jobs of the application's own store and the
+/// holds of its queues, as version 8 of the job stream adds them in every other store
+/// (<see cref="JobPostponementMigration"/> says why).
+/// </summary>
+internal sealed class JobsCatalogPostponementMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "6";
+
+    /// <inheritdoc />
+    public string Description => "Add the postponement of a job and the holds of queues of the application's own store";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(
+            JobPostponementMigration.Sql(context, "elarion_catalog_jobs", "elarion_catalog_job_queue_holds"),
+            cancellationToken);
+    }
+}

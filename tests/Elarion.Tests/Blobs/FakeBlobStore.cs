@@ -1,3 +1,4 @@
+using Elarion.Abstractions;
 using Elarion.Blobs;
 
 namespace Elarion.Tests.Blobs;
@@ -31,11 +32,17 @@ internal sealed class FakeBlobStore : IBlobStore {
         return new BlobRef { Value = $"{request.Container}/{request.Name}" };
     }
 
-    public Task<BlobDownload?> OpenReadAsync(BlobRef blobRef, CancellationToken cancellationToken) {
+    /// <summary>The ranges opened so far, in order.</summary>
+    public List<ByteRange> Opened { get; } = [];
+
+    public Task<BlobDownload?> OpenReadAsync(
+        BlobRef blobRef, BlobReadOptions options, CancellationToken cancellationToken) {
         if (!_blobs.TryGetValue(blobRef.Value, out var entry)) return Task.FromResult<BlobDownload?>(null);
 
-        var download = new BlobDownload(entry.Metadata, new MemoryStream(entry.Data, false));
-        return Task.FromResult<BlobDownload?>(download);
+        var range = options.Within(entry.Data.Length);
+        Opened.Add(range);
+        var content = new MemoryStream(entry.Data, (int)range.Offset, (int)range.Length, false);
+        return Task.FromResult<BlobDownload?>(new BlobDownload(entry.Metadata, content, range));
     }
 
     public Task<BlobMetadata?> GetMetadataAsync(BlobRef blobRef, CancellationToken cancellationToken) {

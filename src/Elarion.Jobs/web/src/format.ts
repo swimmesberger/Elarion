@@ -17,6 +17,26 @@ export function progressText(labels: Labels, progress: JobRow["progress"]): stri
   return parts.length === 0 ? undefined : parts.join(" · ")
 }
 
+const UNITS = ["day", "hour", "minute", "second"] as const
+
+/**
+ * A length of time as the operations write it (`d.hh:mm:ss`), in the reader's language with its two largest units:
+ * "2 hrs 30 mins". Less than a second reads as none.
+ */
+export function durationText(labels: Labels, value: string): string {
+  const match = /^-?(?:(\d+)\.)?(\d{2}):(\d{2}):(\d{2})/.exec(value)
+  if (match === null) return value
+  const amounts = UNITS.map((unit, index) => ({unit, amount: Number(match[index + 1] ?? 0)}))
+  const first = amounts.findIndex(({amount}) => amount !== 0)
+  const shown = first < 0 ? amounts.slice(-1) : amounts.slice(first, first + 2).filter(({amount}) => amount !== 0)
+  return shown.map(({unit, amount}) => labels.formatNumber(amount, {style: "unit", unit, unitDisplay: "short"})).join(" ")
+}
+
+/** Whether the job waits because a busy service postponed it, not because it failed. */
+export function isPostponed(job: JobRow): boolean {
+  return job.postponement?.waits === true
+}
+
 /** A time, or the page's sign for none. */
 export function timeText(labels: Labels, value: string | null | undefined): string {
   return value === null || value === undefined ? labels.t("jobs.none") : labels.formatDateTime(value)

@@ -52,21 +52,20 @@ public sealed record JobPage {
 
 /// <summary>
 /// Lists the jobs that match a filter, newest first (by their ids, which are minted when they are enqueued), a page at a
-/// time: each job with its id, name, key, queue, state, attempts, times, last error and progress, never its stored
-/// command or saved state. A
-/// page continues after the last job of the page before it, so the first page of a large store answers as fast as that
+/// time: each job with its id, name, key, queue, state, attempts, times, last error, postponement and
+/// progress, never its stored command or saved state. A page continues after the last job of the page before it, so the first page of a large store answers as fast as that
 /// of a small one.
 /// </summary>
 [Operation(JobsModule.List, Transports = JobsModule.Transports)]
 [Description("Lists the durable jobs that match a filter (name, queue, state, key, enqueue and end time), newest first, a page at a time.")]
 [ProducesError(JobsErrors.MalformedCursor, ErrorKind.Validation)]
-internal sealed class ListJobsHandler(JobBrowser jobs) : IHandler<ListJobs, Result<JobPage>> {
+internal sealed class ListJobsHandler(JobBrowser jobs, JobCatalog catalog) : IHandler<ListJobs, Result<JobPage>> {
     /// <inheritdoc />
     public async ValueTask<Result<JobPage>> HandleAsync(ListJobs query, CancellationToken ct) {
         try {
             var page = await jobs.ListAsync(query.Filter, query, JobsModule.MaxPageSize, ct).ConfigureAwait(false);
             var items = new JobInfo[page.Items.Count];
-            for (var i = 0; i < items.Length; i++) items[i] = page.Items[i].ToInfo();
+            for (var i = 0; i < items.Length; i++) items[i] = page.Items[i].ToInfo(catalog);
 
             return new JobPage {
                 Items = items, StartCursor = page.StartCursor, EndCursor = page.EndCursor, HasNext = page.HasNext,
@@ -113,9 +112,9 @@ public sealed record JobDetails {
 /// tenant, answers as one that does not exist.
 /// </summary>
 [Operation(JobsModule.Get, Transports = JobsModule.Transports)]
-[Description("Reads one durable job by its id: its state, attempts, times, last error, progress, the command it runs and the state it saved.")]
+[Description("Reads one durable job by its id: its state, attempts, times, last error, postponement, progress, the command it runs and the state it saved.")]
 [ProducesError(JobsErrors.NotFound, ErrorKind.NotFound)]
-internal sealed class GetJobHandler(JobBrowser jobs) : IHandler<GetJob, Result<JobDetails>> {
+internal sealed class GetJobHandler(JobBrowser jobs, JobCatalog catalog) : IHandler<GetJob, Result<JobDetails>> {
     /// <inheritdoc />
     public async ValueTask<Result<JobDetails>> HandleAsync(GetJob query, CancellationToken ct) {
         if (await jobs.FindAsync(query.Id, ct).ConfigureAwait(false) is not { } found)
@@ -129,7 +128,7 @@ internal sealed class GetJobHandler(JobBrowser jobs) : IHandler<GetJob, Result<J
             state = saved.RootElement.Clone();
         }
 
-        return new JobDetails { Job = row.ToInfo(), Command = command.RootElement.Clone(), SavedState = state };
+        return new JobDetails { Job = row.ToInfo(catalog), Command = command.RootElement.Clone(), SavedState = state };
     }
 }
 

@@ -17,6 +17,7 @@ function changed(shown: Shown, overrides: Record<string, unknown> = {}) {
     attempts: shown.attempts,
     progress: shown.progress,
     endedAt: shown.endedAt,
+    postponed: shown.postponement?.waits ?? false,
     readAgain: false,
     ...overrides,
   }
@@ -38,6 +39,21 @@ describe("an open job follows its client events", () => {
     })
     return {server, events, view, set: (next: Shown) => (current = next)}
   }
+
+  it("reads a job again when the event says another postponement than it shows, though its state and attempts stay", async () => {
+    const waiting = job({
+      state: "Waiting", attempts: 1, endedAt: null,
+      postponement: {waits: true, count: 1, total: "00:05:00", limit: "1.00:00:00", reason: "busy"},
+    })
+    const {server, events, set} = openJob(waiting)
+    expect(await screen.findByText("busy")).toBeTruthy()
+
+    set({...waiting, postponement: null})
+    act(() => events.emit(JOBS_CHANGED, changed(waiting, {postponed: false})))
+
+    expect(await screen.findByText("Never postponed.")).toBeTruthy()
+    expect(server.of("jobs.get")).toHaveLength(2)
+  })
 
   it("reads the job again when its state changes, and shows the new state", async () => {
     const running = job({state: "Running", attempts: 1, endedAt: null})

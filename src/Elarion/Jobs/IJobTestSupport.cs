@@ -75,4 +75,7 @@ internal sealed record JobAttemptReport {
 
     /// <summary>The error the attempt ended with, or <see langword="null"/> when its handler succeeded.</summary>
     public AppError? Error { get; init; }
+
+    /// <summary>Whether the attempt postponed its job (<see cref="JobError.RetryAfter"/>, spec 0092).</summary>
+    public bool Postponed { get; init; }
 }

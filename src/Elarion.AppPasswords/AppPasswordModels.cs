@@ -5,8 +5,11 @@ public sealed record AppPasswordInfo {
     /// <summary>The app password's id (a version 7 GUID).</summary>
     public required Guid Id { get; init; }
 
-    /// <summary>The id of the user it belongs to, as <c>ICurrentUser.UserId</c>.</summary>
+    /// <summary>The id of its owner, the user or the service account, as <c>ICurrentUser.UserId</c>.</summary>
     public required string UserId { get; init; }
+
+    /// <summary>Whether its owner is a person or a service account.</summary>
+    public AppPasswordPrincipalKind PrincipalKind { get; init; }
 
     /// <summary>The name the user gave it, such as <c>iPhone</c>.</summary>
     public required string Name { get; init; }
@@ -21,19 +24,68 @@ public sealed record AppPasswordInfo {
     public DateTimeOffset? LastUsedAt { get; init; }
 
     /// <summary>
-    /// When it stops working; null when it works until it is revoked. An expired password stays listed until its user
-    /// revokes it or creates another app password.
+    /// When it stops working; null when it works until it is revoked. For a replaced one, the end of the overlap. An expired
+    /// password stays listed until it is revoked or its owner gets another app password.
     /// </summary>
     public DateTimeOffset? ExpiresAt { get; init; }
+
+    /// <summary>When a rotation replaced it (ADR-0256); null for one that was not replaced.</summary>
+    public DateTimeOffset? ReplacedAt { get; init; }
+
+    /// <summary>
+    /// The app password that stands in its place now; null for one that was not replaced. After several rotations every
+    /// replaced one names the latest.
+    /// </summary>
+    public Guid? ReplacedById { get; init; }
+
+    /// <summary>Its owner, to pass back to <see cref="IAppPasswords"/>.</summary>
+    /// <returns>The person or the service account.</returns>
+    public AppPasswordOwner GetOwner() {
+        return AppPasswordOwner.Of(PrincipalKind, UserId);
+    }
 }
 
-/// <summary>The optional settings of a new app password, given to <see cref="IAppPasswords.CreateAsync(string, string, AppPasswordScope, AppPasswordCreateOptions, CancellationToken)"/>.</summary>
+/// <summary>The optional settings of a new app password, given to <see cref="IAppPasswords.CreateAsync(AppPasswordOwner, string, AppPasswordScope, AppPasswordCreateOptions?, CancellationToken)"/>.</summary>
 public sealed record AppPasswordCreateOptions {
     /// <summary>
     /// When the password stops working, after now; null (the default) for a password that works until it is revoked.
     /// Verification refuses it from then on, whatever its scope (spec 0081).
     /// </summary>
     public DateTimeOffset? ExpiresAt { get; init; }
+}
+
+/// <summary>The optional settings of a rotation, given to <see cref="IAppPasswords.RotateAsync(AppPasswordOwner, Guid, AppPasswordRotateOptions?, CancellationToken)"/>.</summary>
+public sealed record AppPasswordRotateOptions {
+    /// <summary>
+    /// How long the replaced app password keeps working, at most <see cref="AppPasswordOptions.MaxRotationOverlap"/>; null
+    /// (the default) for <see cref="AppPasswordOptions.RotationOverlap"/>. <see cref="TimeSpan.Zero"/> ends it at once,
+    /// with every one it replaced itself: the choice after a leak.
+    /// </summary>
+    public TimeSpan? Overlap { get; init; }
+
+    /// <summary>
+    /// When the successor stops working, after now; null (the default) for the lifetime the replaced app password was
+    /// created with, counted from now, or no expiry when it had none.
+    /// </summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
+}
+
+/// <summary>Which app passwords <see cref="IAppPasswords.ListAllAsync"/> returns, page by page.</summary>
+public sealed record AppPasswordQuery {
+    /// <summary>The largest <see cref="Limit"/>: 1000.</summary>
+    public const int MaxLimit = 1000;
+
+    /// <summary>Only those of people, or only those of service accounts; null (the default) for both.</summary>
+    public AppPasswordPrincipalKind? PrincipalKind { get; init; }
+
+    /// <summary>
+    /// The <see cref="AppPasswordInfo.Id"/> of the last app password of the page before; null (the default) for the first
+    /// page.
+    /// </summary>
+    public Guid? After { get; init; }
+
+    /// <summary>How many to return, 1 to <see cref="MaxLimit"/>. Default 100. A shorter page is the last one.</summary>
+    public int Limit { get; init; } = 100;
 }
 
 /// <summary>
@@ -46,6 +98,12 @@ public sealed record AppPasswordIssued {
 
     /// <summary>The secret: the configured prefix and 256 random bits, base64url without padding.</summary>
     public required string Secret { get; init; }
+
+    /// <summary>
+    /// After a rotation, the app password this one replaced, which works until its <see cref="AppPasswordInfo.ExpiresAt"/>;
+    /// null when nothing replaced still works, and for a password that replaced none.
+    /// </summary>
+    public AppPasswordInfo? Replaced { get; init; }
 
     /// <summary>Prints the app password with the secret masked, so the secret cannot reach a log this way.</summary>
     public override string ToString() {
@@ -62,14 +120,30 @@ public sealed record AppPasswordMatch {
     /// <summary>The credential's id; the value of the <see cref="AppPasswordClaimTypes.Id"/> claim.</summary>
     public required string Id { get; init; }
 
-    /// <summary>The id of the user the credential belongs to, as <c>ICurrentUser.UserId</c>.</summary>
+    /// <summary>The id of the user or the service account the credential belongs to, as <c>ICurrentUser.UserId</c>.</summary>
     public required string UserId { get; init; }
+
+    /// <summary>
+    /// Whether the credential belongs to a person (the default) or a service account; the value of the
+    /// <see cref="AppPasswordClaimTypes.PrincipalKind"/> claim.
+    /// </summary>
+    public AppPasswordPrincipalKind PrincipalKind { get; init; }
+
+    /// <summary>
+    /// The service account the credential belongs to, enabled, with the roles its principal gets; null for a person's.
+    /// </summary>
+    public ServiceAccount? ServiceAccount { get; init; }
 
     /// <summary>The credential's scope; the value of the <see cref="AppPasswordClaimTypes.Scope"/> claim.</summary>
     public required AppPasswordScope Scope { get; init; }
 
     /// <summary>When the credential stops working; null when it does not expire. An event can warn a client with it.</summary>
     public DateTimeOffset? ExpiresAt { get; init; }
+
+    /// <summary>
+    /// When a rotation replaced the credential; null for a current one. An event can report who still uses the old secret.
+    /// </summary>
+    public DateTimeOffset? ReplacedAt { get; init; }
 }
 
 /// <summary>An app password as an <see cref="IAppPasswordStore"/> keeps it: its listing data and the hash of its secret.</summary>
@@ -77,8 +151,17 @@ public sealed record AppPasswordRecord {
     /// <summary>The app password's id (a version 7 GUID).</summary>
     public required Guid Id { get; init; }
 
-    /// <summary>The id of the user it belongs to.</summary>
+    /// <summary>The id of the user or the service account it belongs to.</summary>
     public required string UserId { get; init; }
+
+    /// <summary>Whether <see cref="UserId"/> is a person or a service account.</summary>
+    public AppPasswordPrincipalKind PrincipalKind { get; init; }
+
+    /// <summary>
+    /// The service account it belongs to, which <see cref="IAppPasswordStore.FindByHashAsync"/> reads with it; null for a
+    /// person's, and where a store only lists. Without it a service account's app password never verifies.
+    /// </summary>
+    public ServiceAccount? ServiceAccount { get; init; }
 
     /// <summary>The name the user gave it.</summary>
     public required string Name { get; init; }
@@ -98,11 +181,23 @@ public sealed record AppPasswordRecord {
     /// <summary>When it stops working; null when it does not expire.</summary>
     public DateTimeOffset? ExpiresAt { get; init; }
 
+    /// <summary>When a rotation replaced it; null for a current one.</summary>
+    public DateTimeOffset? ReplacedAt { get; init; }
+
+    /// <summary>The current app password that stands in its place; null for a current one.</summary>
+    public Guid? ReplacedById { get; init; }
+
+    /// <summary>Its owner.</summary>
+    /// <returns>The person or the service account.</returns>
+    public AppPasswordOwner GetOwner() {
+        return AppPasswordOwner.Of(PrincipalKind, UserId);
+    }
+
     /// <summary>The record without its hash.</summary>
     public AppPasswordInfo ToInfo() {
         return new AppPasswordInfo {
-            Id = Id, UserId = UserId, Name = Name, Scope = Scope, CreatedAt = CreatedAt, LastUsedAt = LastUsedAt,
-            ExpiresAt = ExpiresAt,
+            Id = Id, UserId = UserId, PrincipalKind = PrincipalKind, Name = Name, Scope = Scope, CreatedAt = CreatedAt,
+            LastUsedAt = LastUsedAt, ExpiresAt = ExpiresAt, ReplacedAt = ReplacedAt, ReplacedById = ReplacedById,
         };
     }
 }

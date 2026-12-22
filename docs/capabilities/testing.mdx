@@ -338,8 +338,10 @@ runs.Should().OnlyContain(run => run.Succeeded);
 - `RunDueAsync()` runs the due jobs one at a time until none is due, in the order the claim takes them (the queue of
   the highest priority first, then the due time), through the worker's own claim, scope, tenant,
   pipeline and end, and returns every attempt. A handler's failure does not throw: it is an attempt with an `Error`,
-  and its job waits for a retry or ended as failed by its retry rules.
-- Due is by the host's `TimeProvider`. A test that moves that clock makes a delayed job or a retry due.
+  and its job waits for a retry or ended as failed by its retry rules. An attempt that
+  [postponed](/docs/capabilities/jobs#when-another-system-is-busy) its job has an `Error` too, and `Postponed` is true.
+- Due is by the host's `TimeProvider`. A test that moves that clock makes a delayed job, a retry or a postponed job due,
+  and ends the hold of a queue.
 - Pass the test's cancellation token to `RunDueAsync`: cancelling it stops a running handler, so a handler that hangs
   ends with the test's timeout.
 - After 1,000 runs with a job still due, `RunDueAsync` throws and names the job, such as one that enqueues itself

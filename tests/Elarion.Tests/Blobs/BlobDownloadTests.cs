@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Elarion.Abstractions;
 using Elarion.Blobs;
 using Xunit;
 
@@ -46,6 +47,20 @@ public sealed class BlobDownloadTests {
         var act = () => new BlobDownload(Metadata(), null!);
 
         act.Should().Throw<ArgumentNullException>();
+
+        var noMetadata = () => new BlobDownload(null!, new MemoryStream());
+
+        noMetadata.Should().Throw<ArgumentNullException>();
+    }
+
+    [Fact]
+    public void Range_IsTheWholeBlob_UnlessAPartIsStated() {
+        var metadata = Metadata() with { Size = 10 };
+        var part = new ByteRange { Offset = 4, Length = 3 };
+
+        new BlobDownload(metadata, new MemoryStream()).Range
+            .Should().Be(new ByteRange { Offset = 0, Length = 10 });
+        new BlobDownload(metadata, new MemoryStream(), part).Range.Should().Be(part);
     }
 
     private static BlobMetadata Metadata() {

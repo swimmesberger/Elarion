@@ -215,6 +215,17 @@ minor releases may include breaking changes.
   member names** (`"state": "Failed"`), also in an application's own answers that carry them; a number is still read.
   See
   [Operating jobs](https://elarion.wimmesberger.dev/docs/capabilities/operating-jobs).
+- **A job postponed by a busy service** (`Elarion.Jobs`, `Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
+  `Elarion.Testing.Sql`, ADR-0252, spec 0092). `JobError.RetryAfter(delay, message)` makes the job wait without using up
+  one of its attempts. `[Job(MaxPostponed = "3d")]` limits how long a job may wait this way in all, one day by default;
+  past it the job ends as failed with `job.postponed_too_long` (new diagnostic `ELJOB015` for a value that cannot be
+  used). With `holdQueue: true` no node starts a job of the queue until the delay has passed; the hold ends by itself,
+  and `jobs.queues.resume` ends it earlier. `JobInfo.Postponement`, `heldUntil` and `holdReason` in `jobs.queues.list`,
+  `postponed` in `jobs.changed`, the operator page and `jobs status` show both; `elarion.jobs.postponed` counts such
+  attempts, which `elarion.jobs.retried` leaves out; `TestJobRun.Postponed` tells one from a failure. Migration 8 of
+  `Elarion.Jobs` and 6 of `Elarion.Jobs.Catalog`: run the migrations before the nodes of the new version start. Until
+  the last node of an earlier build is replaced, that node ignores a hold and counts `RetryAfter` as a failure. See
+  [When another system is busy](https://elarion.wimmesberger.dev/docs/capabilities/jobs#when-another-system-is-busy).
 - **Following a job: the client event `jobs.changed`** (`Elarion.Jobs`, `Elarion.Schema`,
   `@swimmesberger/elarion-client-generator`, spec 0082). Every change of a job's state and every stored progress
   sends a per-tenant client event after the change commits, with the job's id, name, queue, state, attempts, progress
@@ -241,9 +252,18 @@ minor releases may include breaking changes.
   job does not declare is refused before anything is stored, and by the build where it is a constant (`ELJOB013`).
   `Elarion:Jobs:Queues:{name}:Priority` orders the queues of a node: the highest is offered the free places first, a
   queue below gets what is left, and a `PerNode` limit on the higher queue keeps a share for the others. A queue below
-  can wait for as long as the one above has due work. A host that sets no priority behaves as before, and a claim
-  sends no further statement. `jobs.queues.list` answers each queue's priority. No migration. See
+  can wait for as long as the one above has due work. Without a priority the queues take turns (see the weights below),
+  and a claim sends no further statement. `jobs.queues.list` answers each queue's priority. No migration. See
   [A priority among queues](https://elarion.wimmesberger.dev/docs/capabilities/jobs#a-priority-among-queues).
+- **A weight among the queues of one priority** (`Elarion.Jobs`, ADR-0253, spec 0093).
+  `Elarion:Jobs:Queues:{name}:Weight`, or `JobQueueOptions.Weight` in code, is a whole number from 1 to 1000, 1 by
+  default. While several queues of one priority have due work, a node starts their jobs in proportion to their weights:
+  with 1, 3 and 8, of every 12 starts. A queue that is alone uses every place, none starves, and a queue without work
+  saves nothing up. A weight shares starts, not running time. Queues without a weight now take turns by start, no
+  longer by poll, so an empty queue's turns no longer all go to the queue after it, and the free places of one claim are
+  split among the queues. A claim writes all its starts in one statement and reads each queue at most once.
+  `jobs.queues.list` and the queues page answer each queue's weight. No migration. See
+  [A weight among the queues of one priority](https://elarion.wimmesberger.dev/docs/capabilities/jobs#a-weight-among-the-queues-of-one-priority).
 - **Long jobs report their progress and go on where they stopped** (`Elarion.Abstractions`, `Elarion.Jobs`,
   spec 0082). `IJobContext.ReportAsync(percent, text)` stores how far a running job is; every node answers it in
   `JobInfo.Progress`, and so do `jobs.get` and `jobs.list`. It writes at most once in two seconds however often it is
@@ -266,6 +286,22 @@ minor releases may include breaking changes.
   `Elarion.Generators`, ADR-0239). A handler with it is recorded in a host with an audit trail and runs unrecorded in
   a host without one, which is not refused at start for it (`ElarionCapabilityUse.IsOptional`). It is for the
   operations of a module that a package ships; an application's own `[Auditable]` handlers still require a trail.
+- **A part of a blob is read without the rest, and file downloads can be resumed** (`Elarion.Abstractions`,
+  `Elarion.Blobs`, `Elarion.Blobs.PostgreSql`, `Elarion.Blobs.Azure`, `Elarion.AspNetCore`,
+  `Elarion.Blobs.AspNetCore`, ADR-0257, spec 0096).
+  `blobs.OpenReadAsync(blobRef, new BlobReadOptions { Offset = …, Length = … }, ct)` opens the bytes from an offset on,
+  up to a length; `BlobDownload.Range` says which ones it holds, and its metadata still describes the whole blob. Every
+  store answers alike at the edges: a part is cut at the end of the blob, and one past the end is empty. PostgreSQL
+  cuts the part out in the server: reading 4 KiB from the middle of a 512 MiB blob sends 4.6 KiB and reads 2 of its
+  67,584 content pages.
+  `blobs.ToStreamedFileAsync(blobRef, ct)` makes a blob the response of an `[HttpEndpoint]` handler or of an endpoint
+  the host maps, and `ElarionStreamedFile.FromRanges(open, contentType, length)` does it for any content that can be
+  opened at a byte. Such a file answers one `Range` with `206` and opens only that part, an unsatisfiable one with
+  `416`, `If-None-Match` with `304`, and the whole file with `Content-Length`, `Accept-Ranges` and the blob's SHA-256 as
+  its `ETag`. `If-Range` gives the rest only of exactly the version the client has. Several ranges in one request are
+  answered with the whole file. `MapElarionBlobDownloads()` answers the same way, after the same ownership checks. See
+  [Reading a part of a blob](https://elarion.wimmesberger.dev/docs/capabilities/blob-storage#reading-a-part-of-a-blob)
+  and [Ranges and resumed downloads](https://elarion.wimmesberger.dev/docs/capabilities/transports/http-endpoints#ranges-and-resumed-downloads).
 - **`Result.Success(value)` infers the result type, so a stream handler returns its sequence without naming it**
   (`Elarion.Abstractions`). `Result.Success(Rows(ct))` is `Result<IAsyncEnumerable<Row>>`. C# applies no user-defined
   conversion from an interface type, so `return Rows(ct);` does not compile, and a handler wrote
@@ -342,6 +378,27 @@ minor releases may include breaking changes.
   listing, the match and the record carry `ExpiresAt`, and creating a password removes the user's expired ones first,
   so they do not count toward `MaxPerUser`. The PostgreSQL store's migration stream gains version 2: the column
   `expires_at`, and `scope` widened to 2000 characters for API scopes. Existing passwords get no expiry.
+- **Service accounts: a machine signs in as itself, not as a person** (`Elarion.AppPasswords`,
+  `Elarion.AppPasswords.PostgreSql`, `Elarion.AppPasswords.AspNetCore`, ADR-0256, spec 0094). `IServiceAccounts` creates,
+  changes, lists, disables, enables and deletes accounts with a name, a description and roles; an app password belongs to
+  an `AppPasswordOwner`, a person or a service account. The schemes sign an account in with its id, name and roles without
+  code of the host (`OnCreateServiceAccountPrincipal` replaces that), and `ICurrentUser.IsServiceAccount()` tells it from a
+  person. Disabling an account refuses its app passwords from the next request on. `IAppPasswords.ListAllAsync` and
+  `RevokeAnyAsync` let an administrator see and revoke the app passwords of everyone. The PostgreSQL store's migration
+  stream gains version 3: the table `elarion_service_accounts` and four columns on `elarion_app_passwords`. Existing app
+  passwords stay valid, as people's. See
+  [Service accounts](https://elarion.wimmesberger.dev/docs/capabilities/app-passwords#service-accounts).
+- **An app password is replaced without a gap** (`Elarion.AppPasswords`, ADR-0256, spec 0094). `IAppPasswords.RotateAsync`
+  returns a successor with the same name, scope and lifetime, while the old secret keeps working for
+  `AppPasswords:RotationOverlap` (24 hours by default) or the overlap the call names; an overlap of zero ends it at once,
+  with every one it replaced. The listing shows for each what replaced it, until when it works and when it was last used.
+- **API tokens over HTTP Basic, in a named header, and with scopes of the application**
+  (`Elarion.AppPasswords.AspNetCore`, ADR-0256, spec 0094). `ApiTokenAuthenticationOptions.AcceptBasic` reads a token from
+  the Basic password, `TokenHeaders` from headers such as `X-Api-Key`; both are off by default, and a calendar app's
+  password or a feed token is refused however it is sent. `AcceptScope(name, check)` accepts tokens of an
+  `AppPasswordScope.Application(name, argument)` the application's check admits, under a permission ceiling of what the
+  check names, or of nothing (`PermissionCeiling.Nothing`). `Events.OnChallenge` changes the `WWW-Authenticate` challenges
+  of a `401` on both schemes, and Elarion writes and quotes them.
 - **A permission ceiling any authentication scheme can set** (`Elarion.Abstractions`, `Elarion`, ADR-0237). A principal
   with `elarion:permission-ceiling` claims (`PermissionCeiling.ClaimType`) holds a permission only when its user holds
   it and a claim names it or a permission set that contains it: in the gate, `[VisibleWith]`, the client snapshot,
@@ -1685,6 +1742,69 @@ minor releases may include breaking changes.
   the first valid instant after the gap, 03:00 in that example; several skipped times lead to one run. An expression
   whose hour field names every hour still skips such times, since the hours after the gap have times of their own. A
   local time that the clock repeats occurs once, as before. `[Schedule]` reads it.
+- **BREAKING: `IBlobStore.OpenReadAsync` takes the part to open** (`Elarion.Blobs`, ADR-0257, spec 0096). Code that calls
+  `OpenReadAsync(blobRef, ct)` compiles unchanged: it is now an extension method that opens the whole blob. A store of
+  your own, or a test double, implements `OpenReadAsync(BlobRef, BlobReadOptions, CancellationToken)`: settle the part
+  with `options.Within(size)`, open only those bytes, and pass the range to the new constructor of `BlobDownload`. A
+  mocking library must set up that method, not the extension.
+- **`HEAD` answers on every `[HttpEndpoint]` `GET` handler that returns `ElarionStreamedFile`, and on the blob download
+  endpoint** (`Elarion.Generators`, `Elarion.AspNetCore.OpenApi`, `Elarion.Blobs.AspNetCore`, ADR-0257). It was a `405`.
+  The handler runs with all its checks, and no content is sent; a ranged file does not even open it. If you mapped
+  `HEAD` on such a route yourself, remove that endpoint: the two are ambiguous. The document of `AddElarionOpenApi`
+  describes the `GET` alone; a plain `AddOpenApi` shows both.
+- **BREAKING: the PostgreSQL blob store keeps content in rows of a fixed size, so a blob may be larger than 1 GiB and
+  the database server holds about one row per read or write** (`Elarion.Blobs.PostgreSql`, ADR-0254, spec 0095).
+  **Stop every node of the release before, then start this one.** The migration changes the tables, and the two releases
+  cannot share a database: an old node that is still up fails on every blob read, save and append with an error about
+  the missing column `data`. Content was one `bytea` value per blob. PostgreSQL refuses a value over 1 GiB, and the
+  server held about four times the blob to write it and twice to read it. A staged upload's every append rewrote all the
+  bytes before it: 64 MiB in 1 MiB chunks took 37 s and 3.1 GiB of WAL. Now `blob_contents` holds rows of at most
+  `PostgreSqlBlobStoreOptions.ContentRowSize` bytes (1 MiB by default, `AddElarionPostgreSqlBlobStore(options => …)`),
+  keyed by byte offset. A save streams any source without buffering, with or without a `ContentLength`; a non-seekable
+  source that does not match the length it declares still fails. A save or a completed upload that fails inside your unit
+  of work now takes back only itself, so the blob stored before stays, also when you catch the error and commit. A read
+  inside a unit of work no longer buffers the blob: it goes on after the commit and fails with an `IOException` if the
+  blob changes under it. A download closed early no longer reads the rest of the blob first. Staged uploads keep their
+  bytes as rows of the same table. An append inserts rows under the offset guard and commits each one, and completion
+  hands the rows to the blob without copying them. Measured with 1 MiB rows, the server process stayed at about 35 MiB
+  to save or read blobs up to 768 MiB. 256 MiB of staged appends wrote 274 MiB of WAL, their completion 122 KiB. The
+  migration (version 2 of `Elarion.Blobs`) keeps stored content where it is, as one row per blob, without copying it,
+  and renames `blob_contents.data` to `content`; it also runs on tables an EF Core model created and on tables a
+  publication publishes. An old blob is read in pieces too, unless PostgreSQL had stored it compressed; then it is read
+  whole until it is saved again. Version 2 of `Elarion.Blobs.StagedUploads` moves the bytes of uploads in progress into
+  rows and drops `staged_uploads.data`; that stream now runs after `Elarion.Blobs`. This change leaves the interfaces as
+  they are. SQL of your own that reads `blob_contents` must read the rows of a blob in `byte_offset` order.
+  See [Content I/O](https://elarion.wimmesberger.dev/docs/capabilities/blob-storage#content-io).
+- **BREAKING: an app password has an owner that is a person or a service account** (`Elarion.AppPasswords`,
+  `Elarion.AppPasswords.PostgreSql`, `Elarion.AppPasswords.AspNetCore`, ADR-0256, spec 0094). Calls of `IAppPasswords` with
+  a user id and rows copied into `elarion_app_passwords` keep working. What changes: an implementation of
+  `IAppPasswords` or `IAppPasswordStore` implements the members with `AppPasswordOwner`, `ReplaceAsync`, `FindAsync` and
+  `ListAllAsync`, and `AddAsync` instead of `TryAddAsync`; `AppPasswordCredentialContext.RequiredKind` is
+  `Accepts(scope)`, because a scheme no longer accepts one kind; the contexts' `Options` is `AppPasswordSchemeOptions`, the
+  base of both schemes' options; `AppPasswordScopeKind.Other` is `Application`. `Elarion.AppPasswords.PostgreSql` now
+  references `Npgsql`, and `Elarion.AppPasswords.AspNetCore` references `Elarion`. Run the migration plan before the new
+  version serves requests, as for every store.
+- **BREAKING: the bulk verbs are one package with nothing to register, and the upsert is a verb of its own**
+  (`Elarion.EntityFrameworkCore.BulkOperations`, ADR-0249, spec 0090). `ExecuteInsertAsync` and the new
+  `ExecuteUpsertAsync` on `DbSet<T>` run on any EF Core context on the Npgsql provider, with no registration; the
+  package references only `Npgsql.EntityFrameworkCore.PostgreSQL`, so an application uses it without the rest of
+  Elarion. An upsert is said in one builder with EF Core's planned words: `u => u.Match(key)`, `SetProperties`,
+  `SetAllExcept`, `SetProperty` with a constant or `(stored, incoming) => value`, `Where((stored, incoming) => …)` and
+  `DoNothing()`. `ExecuteInsertReadBackAsync` and `ExecuteUpsertReadBackAsync` write the stored primary key and the
+  database-generated values into the given instances, matched by key or, for a key the database generates, by a source
+  ordinal through `MERGE … RETURNING` (PostgreSQL 17; refused by name on 16). Every call is all or nothing, with or
+  without a transaction of the context's; a table under row-level security can be written and its policy checks every
+  row; every statement but a binary `COPY` is a command of the context, so command interceptors and logging see it; the
+  context's command timeout bounds it. A list of up to 1,000 rows (more, up to a measured limit) is one statement and
+  creates no table; a small upsert takes about half the time it did. To move: drop
+  `UseElarionPostgreSqlBulkOperations()` and the `Elarion.BulkOperations.PostgreSql` reference; write
+  `ExecuteInsertAsync(rows, new BulkInsertOptions { OnConflict = BulkInsertConflictBehavior.Update }, ct)` as
+  `ExecuteUpsertAsync(rows, ct)`, `ConflictProperties = [nameof(Counter.Key)]` as `u => u.Match(c => c.Key)`,
+  `OnConflict = BulkInsertConflictBehavior.DoNothing` as `u => u.DoNothing()` (with `Match` when the key was not the
+  primary key), and raise a long import's timeout with `Database.SetCommandTimeout`. Two behaviors change: an update
+  never assigns the primary key, so a row matched on another unique index keeps its own; and `DoNothing()` skips a row
+  that conflicts on the match key only, where it skipped a conflict on any unique constraint, so another conflict is
+  now an error.
 - **`Elarion.EntityFrameworkCore` references `Microsoft.EntityFrameworkCore.Relational`** (ADR-0122). `JsonMember`'s
   translation is relational; every relational provider brings the package anyway.
 - **BREAKING: one build-time export writes the schema and the OpenAPI documents** (`Elarion.AspNetCore.SchemaGeneration`,
@@ -2402,6 +2522,9 @@ minor releases may include breaking changes.
   caller's writes. A resilience policy that was passed in `ScheduledJobOptions` goes to `[Job(Retry = …)]`, a delay to
   `JobOptions.Delay` or `DueAt`, and `GetJob` and `CancelJobAsync` to `IJobs.GetAsync` and `CancelAsync`. The rest of
   the in-memory scheduler goes with `[ScheduledJob]` (the entry above).
+- **BREAKING: `Elarion.BulkOperations.PostgreSql`, `UseElarionPostgreSqlBulkOperations()`, `BulkInsertOptions`,
+  `BulkInsertConflictBehavior` and `IBulkInsertProvider`** (`Elarion.EntityFrameworkCore.BulkOperations`, ADR-0249):
+  the bulk verbs need no provider and no registration; see the bulk verbs entry under Changed for the replacements.
 - **BREAKING: JSON-RPC over HTTP** (`Elarion.AspNetCore`, `Elarion.JsonRpc`, ADR-0161): `MapElarionJsonRpc`,
   `AddElarionJsonRpc`, `JsonRpcOptions`, the batch, `MaxBatchSize`, `IBatchExecutionStrategy`, the key at
   `params._meta.idempotencyKey` on HTTP, and the client's `batch`. A caller of `POST /rpc` moves to
@@ -2463,6 +2586,19 @@ minor releases may include breaking changes.
   `ix_elarion_outbox_messages_claim`, which nothing else used. A claim is now an index scan that stops after its batch,
   0.1 ms with 100,000 rows pending. The step runs with the next migration. It builds the index over the pending rows only, and publishing waits while it
   does: a moment with a normal backlog, longer when the step meets a large one.
+- **A streamed file from a seekable stream answers ranges, and starts where the stream stands** (`Elarion.AspNetCore`).
+  A `Range` request got the whole file. It now gets the part when the file states an `EntityTag` or `LastModified`. A
+  stream handed over at a later position than its start announced the length of the whole stream, so the download broke
+  off; it now announces what is left.
+- **An Azure blob saved again while it is opened no longer mixes two versions** (`Elarion.Blobs.Azure`). The content was
+  opened without checking that it belongs to the metadata read before. The store now reads both again, three times at
+  most, and then fails with an `IOException`.
+- **Leaving `QueryUnbufferedAsync` early no longer reads the rest of the result** (`Elarion.Sql`). A `break`, a `Take`
+  or an exception disposed the reader, and Npgsql then read every row that was left before the call returned: 1.3 s
+  after 10 of 3,000,000 rows. Outside a transaction the enumeration now cancels the command first, so the server stops
+  and the connection is free within milliseconds. Inside the session's transaction or an ambient `TransactionScope` it
+  still reads the rest, because PostgreSQL aborts the transaction a cancelled statement ran in. See
+  [Insert many rows](https://elarion.wimmesberger.dev/docs/capabilities/sql-mapping#insert-many-rows).
 - **An EF Core context runs in the tenant in scope under `EnforceTenantRows()`** (`Elarion.EntityFrameworkCore.UnitOfWork`,
   ADR-0190). The context asked the session to prepare the connection before its commands only on a host that also
   enforced module boundaries. Without them, a query outside a transaction on a connection the context opened itself ran

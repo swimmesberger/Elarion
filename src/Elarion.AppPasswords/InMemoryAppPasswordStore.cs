@@ -1,36 +1,72 @@
 namespace Elarion.AppPasswords;
 
 /// <summary>
-/// An <see cref="IAppPasswordStore"/> in process memory: tests and single-node development only, because every app
-/// password is lost on restart. Register it with <c>AddElarionInMemoryAppPasswordStore()</c>.
+/// An <see cref="IAppPasswordStore"/> and <see cref="IServiceAccountStore"/> in process memory: tests and single-node
+/// development only, because every app password and service account is lost on restart. Register it with
+/// <c>AddElarionInMemoryAppPasswordStore()</c>.
 /// </summary>
-public sealed class InMemoryAppPasswordStore : IAppPasswordStore {
+public sealed class InMemoryAppPasswordStore : IAppPasswordStore, IServiceAccountStore {
     private readonly Lock _gate = new();
     private readonly List<AppPasswordRecord> _records = [];
+    private readonly Dictionary<Guid, ServiceAccount> _accounts = [];
 
     /// <inheritdoc />
-    public ValueTask<bool> TryAddAsync(AppPasswordRecord record, int maxPerUser,
+    public ValueTask<AppPasswordStoreOutcome> AddAsync(AppPasswordRecord record, int maxPerOwner,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(record);
         lock (_gate) {
-            if (_records.Exists(existing => string.Equals(existing.Hash, record.Hash, StringComparison.Ordinal)))
-                throw new InvalidOperationException("An app password with this hash already exists.");
-            _records.RemoveAll(existing => string.Equals(existing.UserId, record.UserId, StringComparison.Ordinal)
-                                           && existing.ExpiresAt <= record.CreatedAt);
-            if (_records.Count(existing => string.Equals(existing.UserId, record.UserId, StringComparison.Ordinal))
-                >= maxPerUser)
-                return ValueTask.FromResult(false);
-            _records.Add(record);
-            return ValueTask.FromResult(true);
+            var owner = record.GetOwner();
+            if (record.PrincipalKind == AppPasswordPrincipalKind.ServiceAccount
+                && !_accounts.ContainsKey(Guid.Parse(record.UserId)))
+                return ValueTask.FromResult(AppPasswordStoreOutcome.NotFound);
+            RemoveExpired(owner, record.CreatedAt);
+            if (_records.Count(existing => existing.GetOwner() == owner && existing.ReplacedAt is null) >= maxPerOwner)
+                return ValueTask.FromResult(AppPasswordStoreOutcome.LimitReached);
+            Insert(record);
+            return ValueTask.FromResult(AppPasswordStoreOutcome.Stored);
         }
     }
 
     /// <inheritdoc />
-    public ValueTask<IReadOnlyList<AppPasswordInfo>> ListAsync(string userId,
+    public ValueTask<AppPasswordStoreOutcome> ReplaceAsync(Guid id, AppPasswordRecord successor,
+        DateTimeOffset? validUntil, int maxReplaced, CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(successor);
+        lock (_gate) {
+            var owner = successor.GetOwner();
+            var replaced = _records.Find(record => record.Id == id && record.GetOwner() == owner);
+            if (replaced is null) return ValueTask.FromResult(AppPasswordStoreOutcome.NotFound);
+            if (replaced.ReplacedAt is not null) return ValueTask.FromResult(AppPasswordStoreOutcome.AlreadyReplaced);
+            RemoveExpired(owner, successor.CreatedAt);
+            if (validUntil is not { } until) {
+                _records.RemoveAll(record => record.Id == id || record.ReplacedById == id);
+            }
+            else {
+                if (_records.Count(record => record.GetOwner() == owner && record.ReplacedAt is not null) >= maxReplaced)
+                    return ValueTask.FromResult(AppPasswordStoreOutcome.LimitReached);
+                for (var i = 0; i < _records.Count; i++) {
+                    if (_records[i].Id == id)
+                        _records[i] = _records[i] with {
+                            ReplacedAt = successor.CreatedAt,
+                            ReplacedById = successor.Id,
+                            ExpiresAt = _records[i].ExpiresAt < until ? _records[i].ExpiresAt : until,
+                        };
+                    else if (_records[i].ReplacedById == id)
+                        _records[i] = _records[i] with { ReplacedById = successor.Id };
+                }
+            }
+
+            Insert(successor);
+            return ValueTask.FromResult(AppPasswordStoreOutcome.Stored);
+        }
+    }
+
+    /// <inheritdoc />
+    public ValueTask<IReadOnlyList<AppPasswordInfo>> ListAsync(AppPasswordOwner owner,
         CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(owner);
         lock (_gate) {
             IReadOnlyList<AppPasswordInfo> list = _records
-                .Where(record => string.Equals(record.UserId, userId, StringComparison.Ordinal))
+                .Where(record => record.GetOwner() == owner)
                 .OrderBy(record => record.CreatedAt)
                 .ThenBy(record => record.Id)
                 .Select(record => record.ToInfo())
@@ -40,19 +76,48 @@ public sealed class InMemoryAppPasswordStore : IAppPasswordStore {
     }
 
     /// <inheritdoc />
-    public ValueTask<bool> RemoveAsync(string userId, Guid id, CancellationToken cancellationToken = default) {
+    public ValueTask<IReadOnlyList<AppPasswordInfo>> ListAllAsync(AppPasswordQuery query,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(query);
         lock (_gate) {
-            var removed = _records.RemoveAll(record =>
-                record.Id == id && string.Equals(record.UserId, userId, StringComparison.Ordinal));
-            return ValueTask.FromResult(removed > 0);
+            IReadOnlyList<AppPasswordInfo> list = _records
+                .Where(record => (query.PrincipalKind is null || record.PrincipalKind == query.PrincipalKind)
+                                 && (query.After is not { } after || record.Id.CompareTo(after) > 0))
+                .OrderBy(record => record.Id)
+                .Take(query.Limit)
+                .Select(record => record.ToInfo())
+                .ToArray();
+            return ValueTask.FromResult(list);
+        }
+    }
+
+    /// <inheritdoc />
+    public ValueTask<AppPasswordInfo?> FindAsync(AppPasswordOwner owner, Guid id,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(owner);
+        lock (_gate) {
+            return ValueTask.FromResult(
+                _records.Find(record => record.Id == id && record.GetOwner() == owner)?.ToInfo());
+        }
+    }
+
+    /// <inheritdoc />
+    public ValueTask<bool> RemoveAsync(AppPasswordOwner? owner, Guid id, CancellationToken cancellationToken = default) {
+        lock (_gate) {
+            if (!_records.Exists(record => record.Id == id && (owner is null || record.GetOwner() == owner)))
+                return ValueTask.FromResult(false);
+            _records.RemoveAll(record => record.Id == id || record.ReplacedById == id);
+            return ValueTask.FromResult(true);
         }
     }
 
     /// <inheritdoc />
     public ValueTask<AppPasswordRecord?> FindByHashAsync(string hash, CancellationToken cancellationToken = default) {
         lock (_gate) {
-            return ValueTask.FromResult(
-                _records.Find(record => string.Equals(record.Hash, hash, StringComparison.Ordinal)));
+            var found = _records.Find(record => string.Equals(record.Hash, hash, StringComparison.Ordinal));
+            if (found is { PrincipalKind: AppPasswordPrincipalKind.ServiceAccount })
+                found = found with { ServiceAccount = _accounts.GetValueOrDefault(Guid.Parse(found.UserId)) };
+            return ValueTask.FromResult(found);
         }
     }
 
@@ -65,5 +130,76 @@ public sealed class InMemoryAppPasswordStore : IAppPasswordStore {
                 _records[index] = _records[index] with { LastUsedAt = usedAt };
             return ValueTask.CompletedTask;
         }
+    }
+
+    ValueTask<bool> IServiceAccountStore.TryAddAsync(ServiceAccount account, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(account);
+        lock (_gate) {
+            if (IsNameTaken(account.Name, account.Id)) return ValueTask.FromResult(false);
+            _accounts.Add(account.Id, account);
+            return ValueTask.FromResult(true);
+        }
+    }
+
+    ValueTask<ServiceAccountUpdateOutcome> IServiceAccountStore.UpdateAsync(Guid id, ServiceAccountDetails details,
+        CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(details);
+        lock (_gate) {
+            if (!_accounts.TryGetValue(id, out var account))
+                return ValueTask.FromResult(ServiceAccountUpdateOutcome.NotFound);
+            if (IsNameTaken(details.Name, id)) return ValueTask.FromResult(ServiceAccountUpdateOutcome.NameTaken);
+            _accounts[id] = account with {
+                Name = details.Name, Description = details.Description, Roles = details.Roles,
+            };
+            return ValueTask.FromResult(ServiceAccountUpdateOutcome.Updated);
+        }
+    }
+
+    ValueTask<bool> IServiceAccountStore.SetDisabledAsync(Guid id, DateTimeOffset? disabledAt,
+        CancellationToken cancellationToken) {
+        lock (_gate) {
+            if (!_accounts.TryGetValue(id, out var account)) return ValueTask.FromResult(false);
+            _accounts[id] = account with { DisabledAt = disabledAt is null ? null : account.DisabledAt ?? disabledAt };
+            return ValueTask.FromResult(true);
+        }
+    }
+
+    ValueTask<ServiceAccount?> IServiceAccountStore.FindAsync(Guid id, CancellationToken cancellationToken) {
+        lock (_gate) {
+            return ValueTask.FromResult(_accounts.GetValueOrDefault(id));
+        }
+    }
+
+    ValueTask<IReadOnlyList<ServiceAccount>> IServiceAccountStore.ListAsync(CancellationToken cancellationToken) {
+        lock (_gate) {
+            IReadOnlyList<ServiceAccount> list = _accounts.Values
+                .OrderBy(static account => account.Name, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            return ValueTask.FromResult(list);
+        }
+    }
+
+    ValueTask<bool> IServiceAccountStore.DeleteAsync(Guid id, CancellationToken cancellationToken) {
+        lock (_gate) {
+            if (!_accounts.Remove(id)) return ValueTask.FromResult(false);
+            var owner = AppPasswordOwner.ServiceAccount(id);
+            _records.RemoveAll(record => record.GetOwner() == owner);
+            return ValueTask.FromResult(true);
+        }
+    }
+
+    private bool IsNameTaken(string name, Guid id) {
+        return _accounts.Values.Any(account =>
+            account.Id != id && string.Equals(account.Name, name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void RemoveExpired(AppPasswordOwner owner, DateTimeOffset now) {
+        _records.RemoveAll(record => record.GetOwner() == owner && record.ExpiresAt <= now);
+    }
+
+    private void Insert(AppPasswordRecord record) {
+        if (_records.Exists(existing => string.Equals(existing.Hash, record.Hash, StringComparison.Ordinal)))
+            throw new InvalidOperationException("An app password with this hash already exists.");
+        _records.Add(record);
     }
 }

@@ -214,7 +214,7 @@ public sealed class JobChangeFeedTests {
     [Fact]
     public void Spec0082_FR029_FR043_TheEvent_CarriesNoKey_NoError_NoCommand_AndNoSavedState() {
         typeof(JobChanged).GetProperties().Select(static p => p.Name).Should().BeEquivalentTo(
-            "Id", "Name", "Queue", "State", "Attempts", "Progress", "EndedAt", "ReadAgain");
+            "Id", "Name", "Queue", "State", "Attempts", "Progress", "EndedAt", "Postponed", "ReadAgain");
     }
 
     [Fact]

@@ -9,6 +9,8 @@ status: draft
 - Status: Proposed
 - Date: 2026-11-21
 - Amends: [ADR-0039](0039-binary-file-responses.md) (file payloads: the in-memory and the staged-blob tier)
+- Amended by: [ADR-0257](0257-a-blob-is-read-by-range-and-a-streamed-file-opens-the-part-it-answers.md) (a file
+  opened by range, own handling of `Range` and preconditions, `HEAD` for handlers)
 - Related: [ADR-0071](0071-generator-owned-http-endpoint-binding.md) (generated `RequestDelegate` endpoints),
   [ADR-0040](0040-host-declared-module-endpoints.md) (host-declared module endpoints)
 

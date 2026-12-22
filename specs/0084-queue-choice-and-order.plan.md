@@ -31,9 +31,9 @@ the durable work, after `jobs status` of [plan 0082](0082-operating-jobs.plan.md
    start (FR-010). An upper queue with a limit per node below the node's places leaves the rest to the others
    (FR-011), which is how an application keeps a share for the lower tier. *Rejected:* weights (three premium jobs for
    every free one), which need a state per node and are hard to predict with few places; revisit if strict order with a
-   limit proves too coarse.
+   limit proves too coarse. *It did:* [spec 0093](0093-queue-weights.md) adds weights among the queues of one priority.
 6. **Equal priorities take turns as today** (FR-012): the rotation that exists stays, inside each group of equal
-   priority.
+   priority. *Replaced by [plan 0093](0093-queue-weights.plan.md), choice 8.*
 7. **`Replace` and `Merge` take the new enqueue's queue, `Keep` keeps the old one** (FR-007), as each does for the
    command: the newer request wins under the first two, the waiting job under the third.
 8. **No operation changes a priority.** It stays configuration, as the limits do (plan 0082, choice 6).

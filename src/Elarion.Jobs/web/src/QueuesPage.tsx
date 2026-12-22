@@ -1,6 +1,7 @@
-// The queues (`jobs.queues.list`): waiting and running jobs, the oldest overdue job, the limits and the priority as the
-// answering node is configured, and the pause with its note; pause with a note and resume, each offered only to a caller
-// who may call it (FR-031). A refusal `jobs.application_wide` is said as what it is.
+// The queues (`jobs.queues.list`): waiting and running jobs, the oldest overdue job, the limits, the priority and the weight as
+// the answering node is configured, the pause with its note and the hold of a busy service with its end and reason (spec
+// 0092, FR-027); pause with a note and resume, which ends both, each offered only to a caller who may call it (FR-031). A
+// refusal `jobs.application_wide` is said as what it is.
 import {useState} from "react"
 import {RefreshCw} from "lucide-react"
 import {Button, DataTable, EmptyState, PageHeader, cn, defineColumns} from "@swimmesberger/elarion-ui"
@@ -40,6 +41,7 @@ function Queues() {
   const mayPause = useCanCall(client, "jobs.queues.pause").allowed
   const mayResume = useCanCall(client, "jobs.queues.resume").allowed
   const paused = (queue: QueueRow) => queue.pausedAt !== null && queue.pausedAt !== undefined
+  const held = (queue: QueueRow) => queue.heldUntil !== null && queue.heldUntil !== undefined
   const limit = (value: number | null | undefined) => value === null || value === undefined ? labels.t("jobs.queues.limit.none") : labels.formatNumber(value)
   const columns = defineColumns<QueueRow>((c) => [
     c.text("name", {label: "jobs.queues.column.name"}),
@@ -54,6 +56,7 @@ function Queues() {
       cell: (queue) => labels.t("jobs.queues.limits", {perNode: limit(queue.perNode), acrossNodes: limit(queue.acrossNodes)}),
     }),
     c.number("priority", {label: "jobs.queues.column.priority", align: "right", className: "tabular-nums"}),
+    c.number("weight", {label: "jobs.queues.column.weight", align: "right", className: "tabular-nums"}),
     c.custom("pause", {
       label: "jobs.queues.column.pause",
       cell: (queue) => queue.pausedAt === null || queue.pausedAt === undefined ? labels.t("jobs.none") : (
@@ -63,27 +66,39 @@ function Queues() {
         </span>
       ),
     }),
+    c.custom("hold", {
+      label: "jobs.queues.column.hold",
+      cell: (queue) => queue.heldUntil === null || queue.heldUntil === undefined ? labels.t("jobs.none") : (
+        <span className="flex flex-col">
+          <span>{labels.t("jobs.queues.heldUntil", {time: labels.formatDateTime(queue.heldUntil)})}</span>
+          {queue.holdReason !== null && queue.holdReason !== undefined && <span className="text-muted-foreground">{queue.holdReason}</span>}
+        </span>
+      ),
+    }),
     ...(mayPause || mayResume ? [c.custom("actions", {
       label: "elarion.action.actions",
-      cell: (queue) => paused(queue)
-        ? mayResume && (
-          <Button size="sm" variant="outline" disabled={resume.isPending}
-                  onClick={() => {
-                    setError(undefined)
-                    void resume.submit({name: queue.name})
-                  }}>
-            {labels.t("jobs.queues.resume")}
-          </Button>
-        )
-        : mayPause && (
-          <Button size="sm" variant="outline"
-                  onClick={() => {
-                    setError(undefined)
-                    setPausing(queue.name)
-                  }}>
-            {labels.t("jobs.queues.pause")}
-          </Button>
-        ),
+      cell: (queue) => (
+        <span className="flex gap-2">
+          {mayResume && (paused(queue) || held(queue)) && (
+            <Button size="sm" variant="outline" disabled={resume.isPending}
+                    onClick={() => {
+                      setError(undefined)
+                      void resume.submit({name: queue.name})
+                    }}>
+              {labels.t("jobs.queues.resume")}
+            </Button>
+          )}
+          {mayPause && !paused(queue) && (
+            <Button size="sm" variant="outline"
+                    onClick={() => {
+                      setError(undefined)
+                      setPausing(queue.name)
+                    }}>
+              {labels.t("jobs.queues.pause")}
+            </Button>
+          )}
+        </span>
+      ),
     })] : []),
   ])
   return (

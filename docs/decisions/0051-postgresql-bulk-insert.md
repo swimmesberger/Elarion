@@ -2,17 +2,23 @@
 type: Architecture Decision Record
 title: "ADR-0051: Bulk insert as an EF-shaped seam with a PostgreSQL binary COPY provider"
 description: "Bulk insert as an EF-shaped seam with a PostgreSQL binary COPY provider."
-status: stable
+status: deprecated
+superseded_by: 0249
 ---
 # ADR-0051: Bulk insert as an EF-shaped seam with a PostgreSQL binary COPY provider
 
-- Status: Accepted
+- Status: Superseded by [ADR-0249](0249-the-bulk-verbs-use-ef-core-s-words-in-a-shape-of-their-own-in-one-package-that-stands-alone.md)
 - Date: 2026-07-11
 - Related: [ADR-0038](0038-client-assigned-entity-identity.md) (client-assigned Guid keys — why bulk
   insert needs no generated-key round trip),
   [ADR-0041](0041-blob-streaming-connections-clone-the-context-connection.md) (the one-connection-channel
   principle the provider follows), [ADR-0025](0025-distributed-scheduler-coordination.md) (scale
   positioning).
+
+> **Superseded by [ADR-0249](0249-the-bulk-verbs-use-ef-core-s-words-in-a-shape-of-their-own-in-one-package-that-stands-alone.md).**
+> The binary `COPY` path and its column rules stay. The two packages become one that needs no registration, the
+> provider seam and the options bag are removed, conflicts are handled by `ExecuteUpsertAsync` with a builder, and
+> an upsert no longer assigns the primary key. The record below is kept as written.
 
 ## Context
 

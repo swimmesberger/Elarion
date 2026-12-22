@@ -78,3 +78,55 @@ internal sealed class AppPasswordsExpiryMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+
+/// <summary>
+/// Version 3 of the app-password stream (spec 0094): the service accounts, and on an app password its service account and
+/// the rotation that replaced it. A stored app password stays valid as a person's: it has a user id, and nothing replaced
+/// it.
+/// </summary>
+/// <remarks>
+/// <c>replaced_by_id</c> has no foreign key: a revoked or expired successor may be gone while the one it replaced is
+/// deleted in the same statement, and nothing reads the successor through it.
+/// </remarks>
+internal sealed class ServiceAccountsMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "3";
+
+    /// <inheritdoc />
+    public string Description => "Create the service accounts table and add the app password rotation";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion app-password store");
+        return context.ExecuteSqlAsync(
+            """
+            CREATE TABLE IF NOT EXISTS elarion_service_accounts (
+                id uuid NOT NULL,
+                name character varying(200) NOT NULL,
+                description character varying(1000),
+                roles text[] NOT NULL,
+                created_at timestamp with time zone NOT NULL,
+                disabled_at timestamp with time zone,
+                CONSTRAINT "PK_elarion_service_accounts" PRIMARY KEY (id)
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_elarion_service_accounts_name" ON elarion_service_accounts (lower(name));
+
+            ALTER TABLE elarion_app_passwords ALTER COLUMN user_id DROP NOT NULL;
+            ALTER TABLE elarion_app_passwords ADD COLUMN IF NOT EXISTS service_account_id uuid
+                CONSTRAINT "FK_elarion_app_passwords_service_account_id"
+                REFERENCES elarion_service_accounts (id) ON DELETE CASCADE;
+            ALTER TABLE elarion_app_passwords ADD COLUMN IF NOT EXISTS replaced_at timestamp with time zone;
+            ALTER TABLE elarion_app_passwords ADD COLUMN IF NOT EXISTS replaced_by_id uuid;
+            ALTER TABLE elarion_app_passwords DROP CONSTRAINT IF EXISTS "CK_elarion_app_passwords_owner";
+            ALTER TABLE elarion_app_passwords ADD CONSTRAINT "CK_elarion_app_passwords_owner"
+                CHECK (num_nonnulls(user_id, service_account_id) = 1);
+            CREATE INDEX IF NOT EXISTS "IX_elarion_app_passwords_service_account_id"
+                ON elarion_app_passwords (service_account_id) WHERE service_account_id IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS "IX_elarion_app_passwords_replaced_by_id"
+                ON elarion_app_passwords (replaced_by_id) WHERE replaced_by_id IS NOT NULL;
+            """,
+            cancellationToken);
+    }
+}

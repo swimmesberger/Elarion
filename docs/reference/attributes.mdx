@@ -428,11 +428,12 @@ work or an integration event.
 | --- | --- | --- | --- |
 | `name` | `string` (ctor) → `Name` | required | The job's stable name, which the store keeps with every job: segments of letters, digits, `_` and `-`, each starting with a letter, separated by dots; at most 128 characters. |
 | `Aliases` | `string[]` (init) | none | The names the job had before. A job stored under one of them runs with this handler. |
-| `Queue` | `string` (init) | `"default"` | The queue the job waits in; its limits and its priority are configuration (`Elarion:Jobs:Queues`). |
+| `Queue` | `string` (init) | `"default"` | The queue the job waits in; its limits, its priority and its weight are configuration (`Elarion:Jobs:Queues`). |
 | `OtherQueues` | `string[]` (init) | none | Further queues a job of this handler may wait in; an enqueue names one in `JobOptions.Queue`. A name that is not a valid queue name reports `ELJOB001`. |
 | `Retry` | `string?` (init) | `null` | The name of a `[ResiliencePolicy]` whose attempts, delays and timeout the retries follow. Without one: ten attempts, ten seconds apart at first, doubling up to an hour, randomized. |
 | `WhenWaiting` | `WhenWaiting` (init) | `Add` | What an enqueue does when a job of the same tenant, name and key already waits. |
 | `OnInterrupted` | `OnInterrupted` (init) | `Retry` | What happens to a run that a dead process or a shutdown cut off. |
+| `MaxPostponed` | `string?` (init) | `"1d"` | How long `JobError.RetryAfter` may [postpone](/docs/capabilities/jobs#when-another-system-is-busy) the job in all: a number with `ms`, `s`, `m`, `h` or `d`, or a `TimeSpan` text. A value that cannot be used reports `ELJOB015`. |
 
 **`WhenWaiting`:** `Add`, `Keep`, `Replace`, `Merge` (the command implements `IMergeableJob<TSelf>`).
 

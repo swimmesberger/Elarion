@@ -1,47 +1,54 @@
 using System.Data;
 using System.Data.Common;
 using System.Security.Cryptography;
+using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Npgsql;
-using NpgsqlTypes;
 
 namespace Elarion.Blobs.PostgreSql;
 
 /// <summary>
 /// The PostgreSQL <see cref="IBlobStore"/> and <see cref="IBlobLifecycle"/>, written once against the scope's
-/// <see cref="ISqlSession"/> (ADR-0145): the metadata is a row of <c>stored_blobs</c>, the content a <c>bytea</c> row of
-/// <c>blob_contents</c>, and both join the unit of work's transaction when one is open, whether the handler wrote
-/// through the session or through an EF Core context enlisted in it (ADR-0142).
+/// <see cref="ISqlSession"/> (ADR-0145): the metadata is a row of <c>stored_blobs</c>, the content rows of
+/// <c>blob_contents</c> of at most <see cref="PostgreSqlBlobStoreOptions.ContentRowSize"/> bytes each (ADR-0254), and
+/// both join the unit of work's transaction when one is open, whether the handler wrote through the session or through
+/// an EF Core context enlisted in it (ADR-0142).
 /// </summary>
 /// <remarks>
 /// <para>
-/// Writes stream a seekable source straight through the Npgsql binary protocol without buffering. A non-seekable
-/// source streams without buffering too when the caller supplies a <see cref="BlobUploadRequest.ContentLength"/> hint
-/// (the protocol needs the length up front; the bytes are verified against the hint so the recorded size stays
-/// truthful); without a hint it is buffered first only to learn its length. Every write hashes the bytes as they pass
-/// and records their SHA-256 (<see cref="BlobMetadata.ContentSha256"/>) in the same transaction as the content. With no
-/// transaction open, the metadata and the content are written in a unit of work the store begins and commits itself on
-/// the session, so they land together or not at all.
+/// Writes cut the source into rows as they read it, one <c>INSERT</c> per row: no length needs to be known up front,
+/// one row is in memory at a time, and there is no size limit but the database's. Every write hashes the bytes as they
+/// pass and records their size and SHA-256 (<see cref="BlobMetadata.ContentSha256"/>) in the same transaction as the
+/// content. With no transaction open, the metadata and the content are written in a unit of work the store begins and
+/// commits itself on the session; in the caller's transaction they stand behind a savepoint. Either way they land
+/// together or not at all, and a write that fails leaves the blob stored before as it was.
 /// </para>
 /// <para>
-/// Reads <b>stream</b>: <see cref="OpenReadAsync"/> opens a connection of its own from the data source the scope's
-/// <see cref="ISqlDatabase"/> hands out (the session's own, so the same database, pool and type mapping) and reads
-/// through <see cref="CommandBehavior.SequentialAccess"/> and <see cref="DbDataReader.GetStream"/>, with the reader,
-/// command and connection owned by the returned <see cref="BlobDownload"/>. The session's connection cannot host that
-/// reader: it would outlive the call and block every other statement of the scope. A read inside an open transaction
-/// must see the transaction's own uncommitted writes, so it runs on the session's connection and is buffered.
+/// Reads <b>stream</b>. Outside a transaction, <see cref="OpenReadAsync"/> opens a
+/// connection of its own from the data source the scope's <see cref="ISqlDatabase"/> hands out (the session's own, so
+/// the same database, pool and type mapping) and reads the rows of one statement through
+/// <see cref="CommandBehavior.SequentialAccess"/>, with the reader, command and connection owned by the returned
+/// <see cref="BlobDownload"/>. Inside a transaction the read must see the transaction's own writes, so it runs on the
+/// session's connection, one statement per row, which leaves the connection free between rows and lets the read go on
+/// after the transaction ends. Either way, about one row is in memory at a time, in this process and in the database
+/// server.
 /// </para>
 /// </remarks>
 internal sealed class PostgreSqlBlobStore(
     ISqlSession session,
     IUnitOfWork unitOfWork,
     ISqlDatabase database,
+    IOptions<PostgreSqlBlobStoreOptions> storeOptions,
     ILogger<PostgreSqlBlobStore> logger,
     TimeProvider timeProvider) : IBlobStore, IBlobLifecycle {
     private const int Pending = (int)BlobLifecycleState.Pending;
     private const int Committed = (int)BlobLifecycleState.Committed;
+
+    // How often a streaming read opens again when the blob was saved anew between its metadata and its content.
+    private const int OpenAttempts = 3;
 
     /// <inheritdoc />
     public async Task<BlobRef> SaveAsync(
@@ -50,62 +57,15 @@ internal sealed class PostgreSqlBlobStore(
         CancellationToken cancellationToken) {
         ValidateUploadRequest(request);
         ArgumentNullException.ThrowIfNull(content);
+        // Only a source that cannot tell its length is held to the declared one, so a transfer that breaks off is not
+        // stored as if it were whole. A seekable source ends where it ends, whatever the hint says.
+        var expectedLength = content.CanSeek ? null : request.ContentLength;
+        if (expectedLength is long hint) ArgumentOutOfRangeException.ThrowIfNegative(hint, nameof(request));
 
-        // The bytea bind needs the exact length up front. A seekable source streams without buffering. A non-seekable
-        // source streams without buffering too when the caller supplies a ContentLength hint (verified against the
-        // actual bytes); otherwise it is buffered here only to learn the length. Every path reads through a
-        // HintedLengthStream, which hashes the bytes as they pass. The caller's stream is never disposed: they own it.
-        if (content.CanSeek)
-            return await WriteAsync(request, content, content.Length - content.Position, cancellationToken)
-                .ConfigureAwait(false);
-
-        if (request.ContentLength is long hint) {
-            ArgumentOutOfRangeException.ThrowIfNegative(hint, nameof(request));
-            return await WriteAsync(request, content, hint, cancellationToken).ConfigureAwait(false);
-        }
-
-        var bufferedStream = new MemoryStream();
-        await using (bufferedStream.ConfigureAwait(false)) {
-            await content.CopyToAsync(bufferedStream, cancellationToken).ConfigureAwait(false);
-            bufferedStream.Position = 0;
-            return await WriteAsync(request, bufferedStream, bufferedStream.Length, cancellationToken)
-                .ConfigureAwait(false);
-        }
-    }
-
-    private async Task<BlobRef> WriteAsync(
-        BlobUploadRequest request,
-        Stream content,
-        long size,
-        CancellationToken cancellationToken) {
-        using var sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-
-        // With no transaction open, the store begins a unit of work on the session for the three statements below, so
-        // the metadata, the content and its hash land together or not at all. Inside the caller's transaction they
-        // simply join it.
-        var unit = session.CurrentTransaction is null
-            ? await unitOfWork.BeginAsync(UnitOfWorkOptions.Default, cancellationToken).ConfigureAwait(false)
-            : null;
-        string blobId;
-        try {
-            blobId = await UpsertMetadataAsync(request, size, cancellationToken).ConfigureAwait(false);
-
-            var counted = new HintedLengthStream(content, size, sha256);
-            await UpsertContentStreamAsync(blobId, counted, cancellationToken).ConfigureAwait(false);
-            await VerifyLengthAsync(counted, size, cancellationToken).ConfigureAwait(false);
-
-            // Taken from the bytes just written, and recorded in the same transaction as them.
-            var hash = Convert.ToHexStringLower(sha256.GetHashAndReset());
-            await session.ExecuteAsync(
-                    $"UPDATE {StoredBlob.Table} SET content_sha256 = {hash} WHERE id = {blobId}",
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-            if (unit is not null) await unit.CommitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        finally {
-            if (unit is not null) await unit.DisposeAsync().ConfigureAwait(false);
-        }
+        var (blobId, size) = await session
+            .RunAtomicallyAsync(
+                unitOfWork, () => WriteBlobAsync(request, content, expectedLength, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
 
         logger.LogInformation(
             "Blob stored: {BlobId} ({Container}/{Name}, {Size} bytes)",
@@ -117,44 +77,173 @@ internal sealed class PostgreSqlBlobStore(
         return new BlobRef { Value = blobId };
     }
 
-    // The bytes written must be exactly the declared size: a short source, or a ContentLength hint below the real
-    // length, would otherwise record a wrong size and hash.
-    private static async Task VerifyLengthAsync(HintedLengthStream counted, long size, CancellationToken cancellationToken) {
-        if (counted.BytesRead != size || await counted.HasUnreadInnerDataAsync(cancellationToken).ConfigureAwait(false))
+    private async Task<(string BlobId, long Size)> WriteBlobAsync(
+        BlobUploadRequest request,
+        Stream content,
+        long? expectedLength,
+        CancellationToken cancellationToken) {
+        using var sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var connection = await session.GetNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var (blobId, replaces) = await UpsertMetadataAsync(request, cancellationToken).ConfigureAwait(false);
+
+        // Until the source ends, content that is replaced keeps its rows, size and hash: the source may be a download of
+        // this very blob, read on this transaction.
+        var startOffset = replaces ? BlobContentRows.ReplacementOffset : 0;
+        var size = await BlobContentRows.WriteAsync(
+                connection,
+                (NpgsqlTransaction?)session.CurrentTransaction,
+                blobId,
+                startOffset,
+                content,
+                expectedLength,
+                storeOptions.Value.ContentRowSize,
+                sha256,
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        if (replaces) {
+            await session.ExecuteAsync(
+                    $"DELETE FROM {BlobContentRow.Table} WHERE blob_id = {blobId} AND byte_offset >= 0",
+                    cancellationToken)
+                .ConfigureAwait(false);
+            // Changes the rows' offset only, so their stored bytes stay where they were written.
+            await session.ExecuteAsync(
+                    $"UPDATE {BlobContentRow.Table} SET byte_offset = byte_offset - {startOffset} WHERE blob_id = {blobId}",
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        // Taken from the bytes just written, and recorded in the same transaction as them.
+        await RecordContentAsync(blobId, size, Convert.ToHexStringLower(sha256.GetHashAndReset()), cancellationToken)
+            .ConfigureAwait(false);
+        return (blobId, size);
+    }
+
+    private async Task RecordContentAsync(string blobId, long size, string hash, CancellationToken cancellationToken) {
+        await session.ExecuteAsync(
+                $"UPDATE {StoredBlob.Table} SET size = {size}, content_sha256 = {hash} WHERE id = {blobId}",
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Makes the content rows a staged upload holds the content of a blob (ADR-0254): upserts the blob's metadata as
+    /// <see cref="SaveAsync"/> does, drops the content it had, hands the upload's rows to it with one <c>UPDATE</c>,
+    /// which keeps every row's stored bytes where they are, and records the size and the SHA-256 it reads back from
+    /// them. Runs in the caller's open transaction, which must hold the upload's row lock so no append adds a row
+    /// meanwhile.
+    /// </summary>
+    internal async Task<BlobRef> AdoptStagedContentAsync(
+        BlobUploadRequest request,
+        string uploadId,
+        long size,
+        CancellationToken cancellationToken) {
+        ValidateUploadRequest(request);
+        if (session.CurrentTransaction is null)
+            throw new InvalidOperationException("Adopting a staged upload's rows needs the transaction of its completion.");
+
+        var (blobId, _) = await UpsertMetadataAsync(request, cancellationToken).ConfigureAwait(false);
+        await session.ExecuteAsync($"DELETE FROM {BlobContentRow.Table} WHERE blob_id = {blobId}", cancellationToken)
+            .ConfigureAwait(false);
+        await session.ExecuteAsync(
+                $"UPDATE {BlobContentRow.Table} SET blob_id = {blobId}, upload_id = NULL WHERE upload_id = {uploadId}",
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        // The hash of a staged upload cannot be kept across appends (ADR-0099), so it is read back once, in this
+        // transaction: the rows travel from the database, but none is written again.
+        var connection = await session.GetNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var (length, hash) = await BlobContentRows
+            .HashAsync(connection, (NpgsqlTransaction?)session.CurrentTransaction, blobId, cancellationToken)
+            .ConfigureAwait(false);
+        if (length != size)
             throw new InvalidOperationException(
-                $"The actual content length did not match the expected {size} bytes (the declared " +
-                $"{nameof(BlobUploadRequest)}.{nameof(BlobUploadRequest.ContentLength)} hint, or the remaining " +
-                "length of a seekable stream).");
+                $"Staged upload '{uploadId}' holds {length} bytes in its rows, but its offset is {size}.");
+
+        await RecordContentAsync(blobId, size, hash, cancellationToken).ConfigureAwait(false);
+
+        logger.LogInformation(
+            "Blob stored from staged upload {UploadId}: {BlobId} ({Container}/{Name}, {Size} bytes)",
+            uploadId,
+            blobId,
+            request.Container,
+            request.Name,
+            size);
+
+        return new BlobRef { Value = blobId };
     }
 
     /// <inheritdoc />
-    public async Task<BlobDownload?> OpenReadAsync(BlobRef blobRef, CancellationToken cancellationToken) {
+    /// <remarks>
+    /// The rows that hold the part are found by their offset on the index, and the server sends only the part's bytes.
+    /// </remarks>
+    public async Task<BlobDownload?> OpenReadAsync(
+        BlobRef blobRef,
+        BlobReadOptions options,
+        CancellationToken cancellationToken) {
         ValidateBlobRef(blobRef);
+        ArgumentNullException.ThrowIfNull(options);
 
-        var metadata = await FindAsync(blobRef.Value, cancellationToken).ConfigureAwait(false);
-        if (metadata is null) return null;
+        for (var attempt = 1; ; attempt++) {
+            var metadata = await FindAsync(blobRef.Value, cancellationToken).ConfigureAwait(false);
+            if (metadata is null) return null;
 
-        // A read inside an open transaction must see the transaction's own uncommitted writes, and the session's
-        // connection cannot host a reader that outlives this call, so the transactional path is buffered.
-        if (session.CurrentTransaction is not null)
-            return await OpenBufferedReadAsync(metadata, blobRef, cancellationToken).ConfigureAwait(false);
+            var range = options.Within(metadata.Size);
 
-        // Streaming path: a connection of its own whose lifetime the returned BlobDownload owns, so the content flows
-        // straight from the wire without materializing the blob in memory.
-        var connection = await database.GetDataSource().OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        DbCommand? command = null;
-        DbDataReader? reader = null;
+            // A read inside an open transaction must see the transaction's own writes, and only the session's
+            // connection does; a reader left open on it would block every other statement of the scope, so the read
+            // fetches one row per statement.
+            if (session.CurrentTransaction is not null)
+                return new BlobDownload(
+                    ToMetadata(metadata),
+                    new SessionContentStream(
+                        session,
+                        BlobContentRows.BlobPieceAt(
+                            metadata, storeOptions.Value.ContentRowSize, range.Offset + range.Length),
+                        $"blob {metadata.Id}",
+                        range.Offset,
+                        range.Offset + range.Length),
+                    range);
+
+            // Nothing to read (an empty blob, or a part without bytes): no statement, no connection.
+            if (range.Length == 0) return new BlobDownload(ToMetadata(metadata), new MemoryStream([], false), range);
+
+            var download = await OpenStreamingReadAsync(metadata, range, cancellationToken).ConfigureAwait(false);
+            if (download is not null) return download;
+
+            // The blob was saved again or deleted between its metadata and its content: read both again.
+            if (attempt == OpenAttempts) throw BlobContentRows.Changed($"blob {blobRef.Value}", range.Offset);
+        }
+    }
+
+    // Streaming path: a connection of its own whose lifetime the returned BlobDownload owns, so the content flows
+    // straight from the wire without materializing the blob in memory. Null when the statement's guard finds the blob
+    // changed since its metadata was read.
+    private async Task<BlobDownload?> OpenStreamingReadAsync(
+        StoredBlob metadata,
+        ByteRange range,
+        CancellationToken cancellationToken) {
+        var start = range.Offset;
+        var end = range.Offset + range.Length;
+        var connection = (NpgsqlConnection)await database.GetDataSource().OpenConnectionAsync(cancellationToken)
+            .ConfigureAwait(false);
+        NpgsqlCommand? command = null;
+        NpgsqlDataReader? reader = null;
         var transferred = false;
         try {
-            command = CreateSelectContentCommand(connection, null, blobRef.Value);
+            command = BlobContentRows.CreateRangeCommand(
+                connection, metadata, storeOptions.Value.ContentRowSize, start, end);
             reader = await command
-                .ExecuteReaderAsync(CommandBehavior.SequentialAccess | CommandBehavior.SingleRow, cancellationToken)
+                .ExecuteReaderAsync(CommandBehavior.SequentialAccess, cancellationToken)
                 .ConfigureAwait(false);
+            // The part starts with a row, unless the guard refused the statement.
             if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return null;
 
-            var content = reader.GetStream(0);
             var download = new BlobDownload(
-                ToMetadata(metadata), content, new StreamingReadResources(connection, command, reader));
+                ToMetadata(metadata),
+                new RowReaderContentStream(command, reader, metadata.Id, start, end),
+                range,
+                new StreamingReadResources(connection, command, reader));
             transferred = true;
 
             return download;
@@ -166,33 +255,6 @@ internal sealed class PostgreSqlBlobStore(
                 await connection.DisposeAsync().ConfigureAwait(false);
             }
         }
-    }
-
-    private async Task<BlobDownload?> OpenBufferedReadAsync(
-        StoredBlob metadata,
-        BlobRef blobRef,
-        CancellationToken cancellationToken) {
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var command = CreateSelectContentCommand(connection, session.CurrentTransaction, blobRef.Value);
-        await using (command.ConfigureAwait(false)) {
-            var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            await using (reader.ConfigureAwait(false)) {
-                if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return null;
-
-                var data = reader.GetFieldValue<byte[]>(0);
-                return new BlobDownload(ToMetadata(metadata), new MemoryStream(data, false));
-            }
-        }
-    }
-
-    private static DbCommand CreateSelectContentCommand(DbConnection connection, DbTransaction? transaction, string blobId) {
-        var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = $"SELECT data FROM {BlobContentRowSqlMapper.TableName} WHERE blob_id = $1";
-        var parameter = command.CreateParameter();
-        parameter.Value = blobId;
-        command.Parameters.Add(parameter);
-        return command;
     }
 
     /// <summary>
@@ -226,7 +288,7 @@ internal sealed class PostgreSqlBlobStore(
     public async Task<bool> DeleteAsync(BlobRef blobRef, CancellationToken cancellationToken) {
         ValidateBlobRef(blobRef);
 
-        // The content row goes with it: blob_contents references stored_blobs with ON DELETE CASCADE.
+        // The content rows go with it: blob_contents references stored_blobs with ON DELETE CASCADE.
         var deleted = await session
             .ExecuteAsync($"DELETE FROM {StoredBlob.Table} WHERE id = {blobRef.Value}", cancellationToken)
             .ConfigureAwait(false);
@@ -407,12 +469,12 @@ internal sealed class PostgreSqlBlobStore(
         return deleted;
     }
 
-    // Inserts the metadata row, or updates the one stored under the same (container, name), and returns its id; the
-    // hash is cleared until the content write records the new one. The upsert refuses to turn a committed blob back
-    // into a pending one: application data already references it, and an expiry would make it collectable.
-    private async Task<string> UpsertMetadataAsync(
+    // Inserts the metadata row, or updates the one stored under the same (container, name), and answers its id and
+    // whether it was there before. Size and hash are recorded with the content; until then a replaced blob keeps its old
+    // ones. The upsert refuses to turn a committed blob back into a pending one: application data already references it,
+    // and an expiry would make it collectable.
+    private async Task<(string Id, bool Replaces)> UpsertMetadataAsync(
         BlobUploadRequest request,
-        long size,
         CancellationToken cancellationToken) {
         // The lifecycle state and expiry come from the request: a plain save is committed (no expiry), a pre-upload
         // transport saves pending with an expiry. Only a pending blob keeps its expiry, so a committed blob is never
@@ -426,12 +488,11 @@ internal sealed class PostgreSqlBlobStore(
                 $"""
                  INSERT INTO {StoredBlob.Table} AS blob
                      (id, container, name, content_type, size, created_at, state, expires_at, owner_id, content_sha256)
-                 VALUES ({newId}, {request.Container}, {request.Name}, {request.ContentType}, {size}, {createdAt},
+                 VALUES ({newId}, {request.Container}, {request.Name}, {request.ContentType}, 0, {createdAt},
                          {state}, {expiresAt}, {request.OwnerId}, NULL)
                  ON CONFLICT (container, name) DO UPDATE SET
-                     content_type = EXCLUDED.content_type, size = EXCLUDED.size, created_at = EXCLUDED.created_at,
-                     state = EXCLUDED.state, expires_at = EXCLUDED.expires_at, owner_id = EXCLUDED.owner_id,
-                     content_sha256 = NULL
+                     content_type = EXCLUDED.content_type, created_at = EXCLUDED.created_at,
+                     state = EXCLUDED.state, expires_at = EXCLUDED.expires_at, owner_id = EXCLUDED.owner_id
                  WHERE NOT (blob.state = {Committed} AND EXCLUDED.state = {Pending})
                  RETURNING id
                  """,
@@ -444,26 +505,7 @@ internal sealed class PostgreSqlBlobStore(
                 "eligible for garbage collection.");
 
         logger.LogDebug("Stored the metadata of blob {BlobId} ({Container}/{Name})", id, request.Container, request.Name);
-        return id;
-    }
-
-    private async Task UpsertContentStreamAsync(string blobId, Stream content, CancellationToken cancellationToken) {
-        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
-        if (connection is not NpgsqlConnection npgsql)
-            throw new InvalidOperationException(
-                $"The PostgreSQL blob store needs an Npgsql connection, but the SQL session runs on a " +
-                $"{connection.GetType().Name}. Register the database with AddElarionPostgreSql.");
-
-        var command = npgsql.CreateCommand();
-        await using (command.ConfigureAwait(false)) {
-            command.Transaction = (NpgsqlTransaction?)session.CurrentTransaction;
-            command.CommandText =
-                $"INSERT INTO {BlobContentRowSqlMapper.TableName} (blob_id, data) VALUES ($1, $2) " +
-                "ON CONFLICT (blob_id) DO UPDATE SET data = EXCLUDED.data";
-            command.Parameters.Add(new NpgsqlParameter { Value = blobId });
-            command.Parameters.Add(new NpgsqlParameter { Value = content, NpgsqlDbType = NpgsqlDbType.Bytea });
-            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
+        return (id, id != newId);
     }
 
     private Task<StoredBlob?> FindAsync(string id, CancellationToken cancellationToken) {

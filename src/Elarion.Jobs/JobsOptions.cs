@@ -78,6 +78,7 @@ public sealed class JobsOptions {
             limits.PerNode = ReadOptionalInt(queue, nameof(JobQueueOptions.PerNode), minimum: 0) ?? limits.PerNode;
             limits.AcrossNodes = ReadOptionalInt(queue, nameof(JobQueueOptions.AcrossNodes)) ?? limits.AcrossNodes;
             limits.Priority = ReadPriority(queue) ?? limits.Priority;
+            limits.Weight = ReadWeight(queue) ?? limits.Weight;
             Queues[queue.Key] = limits;
         }
     }
@@ -119,6 +120,18 @@ public sealed class JobsOptions {
                 + "must be a whole number.");
     }
 
+    // Spec 0093, FR-003: the refusal names what someone who writes a 0 is likely to want.
+    private static int? ReadWeight(IConfigurationSection queue) {
+        var value = queue[nameof(JobQueueOptions.Weight)];
+        if (string.IsNullOrWhiteSpace(value)) return null;
+
+        return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+               && JobQueueOptions.IsWeight(parsed)
+            ? parsed
+            : throw new InvalidOperationException(
+                $"The configuration value '{queue.Path}:{nameof(JobQueueOptions.Weight)}' {JobQueueOptions.WeightRule}");
+    }
+
     private static TimeSpan ReadSpan(IConfiguration section, string key, TimeSpan fallback) {
         var value = section[key];
         if (string.IsNullOrWhiteSpace(value)) return fallback;
@@ -130,7 +143,7 @@ public sealed class JobsOptions {
     }
 }
 
-/// <summary>The limits and the priority of one queue.</summary>
+/// <summary>The limits, the priority and the weight of one queue.</summary>
 /// <example>
 /// <code>
 /// "Queues": {
@@ -157,7 +170,7 @@ public sealed class JobQueueOptions {
     /// <para>
     /// A node offers its free places to its queues in the order of their priorities, highest first, and a queue gets a
     /// place only when every queue above it has no due job the node may start: none waits, they are paused, or their
-    /// limits stop them. Queues of one priority take turns, as all queues do on a host that sets none. A running job is
+    /// limits stop them. Queues of one priority share the starts by their <see cref="Weight"/>. A running job is
     /// never stopped or delayed for a job of a higher queue, and inside a queue the jobs start in the order of their due
     /// times.
     /// </para>
@@ -170,6 +183,55 @@ public sealed class JobQueueOptions {
     /// </para>
     /// </remarks>
     public int Priority { get; set; }
+
+    /// <summary>
+    /// The queue's weight among the queues of its priority (spec 0093): a whole number from 1 to 1000, 1 unless set. While
+    /// several of them have due work, the node starts their jobs in proportion to their weights. The worker reads it at
+    /// every claim, as it reads the limits, so a change applies without a restart.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// With the weights 1, 3 and 8, of every 12 jobs the node starts, 1, 3 and 8 come from the three queues. A queue that is
+    /// alone with due work takes every place its limits allow, and none starves beside a heavier one. A queue without
+    /// work, a paused one and one at a limit leave their share to the others and save nothing up for later. Queues without
+    /// a weight get one start each in turn.
+    /// </para>
+    /// <para>
+    /// A weight shares the starts, not the running time: a queue whose jobs take longer than the others' holds more places
+    /// than its weight says. Divide the weights by how long the jobs take and scale them to whole numbers (1, 3 and 8, with
+    /// jobs of the last ten times as long, are 5, 15 and 4), or give the queue a <see cref="PerNode"/> limit. A weight is no
+    /// precedence either: a job that must start at the next free place needs a higher
+    /// <see cref="Priority"/>. A node shares its own places only, and under a store per tenant the shares hold inside each
+    /// store.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// "Queues": {
+    ///   "ocr-premium": { "Weight": 8 },
+    ///   "ocr-normal": { "Weight": 3 },
+    ///   "ocr": {}
+    /// }
+    /// </code>
+    /// </example>
+    /// <exception cref="ArgumentOutOfRangeException">The value is below 1 or above 1000.</exception>
+    public int Weight {
+        get;
+        set => field = IsWeight(value)
+            ? value
+            : throw new ArgumentOutOfRangeException(nameof(value), value, $"The {nameof(Weight)} of a queue {WeightRule}");
+    } = DefaultWeight;
+
+    internal const int DefaultWeight = 1;
+    private const int LargestWeight = 1000;
+
+    internal static readonly string WeightRule =
+        $"must be a whole number from 1 to {LargestWeight}. To serve the queue only when the others have no work, give it a lower "
+        + "Priority; to run none of its jobs on a node, set PerNode to 0 there, and to run none at all, pause the queue.";
+
+    internal static bool IsWeight(int value) {
+        return value is >= 1 and <= LargestWeight;
+    }
 }
 
 /// <summary>The reload token of the configuration section, so the options monitor reads a changed limit.</summary>

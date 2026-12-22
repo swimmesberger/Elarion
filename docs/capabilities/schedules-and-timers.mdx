@@ -67,7 +67,9 @@ A schedule has either a cron expression or an interval.
   that was enqueued by hand.
 - **At most one run waits.** A time that comes due while a run still waits adds no second one: the waiting run covers
   it.
-- **A time that comes due while the run before waits for a retry** ends that run as failed and takes its place.
+- **A time that comes due while the run before waits for a retry** ends that run as failed and takes its place. A run
+  that its handler [postponed](/docs/capabilities/jobs#when-another-system-is-busy) covers the time instead, since
+  the busy service would only refuse a new run too.
 
 `IJobContext.PlannedFor` is the time a scheduled run was planned for; for a run that covers several times, the
 latest. It is the same in every attempt, so use it, and not the clock, for the day or the period the run works on.

@@ -33,6 +33,8 @@ internal sealed partial record JobChangeRow {
 
     public DateTimeOffset? EndedOnUtc { get; init; }
 
+    public bool Postponed { get; init; }
+
     /// <summary>The columns, for a <c>SELECT</c> or a <c>RETURNING</c>.</summary>
     public static readonly SqlStatement Columns = SqlStatement.Verbatim(JobChangeRowSqlMapper.Columns.All);
 }
@@ -50,6 +52,7 @@ internal sealed partial record JobChangeRow {
 /// <param name="EndedAt">When it ended, or <see langword="null"/> while it waits or runs.</param>
 /// <param name="Tenant">The tenant it is published for, or <see langword="null"/> for none.</param>
 /// <param name="NoTenant">Whether it is published for the subscribers in no tenant as well.</param>
+/// <param name="Postponed">Whether it waits because its handler postponed it (spec 0092).</param>
 internal sealed record JobChange(
     Guid Id,
     string Name,
@@ -59,34 +62,38 @@ internal sealed record JobChange(
     JobProgressValue? Progress,
     DateTimeOffset? EndedAt,
     string? Tenant,
-    bool NoTenant) {
+    bool NoTenant,
+    bool Postponed = false) {
     /// <summary>The change <paramref name="row"/> stands for, of the store <paramref name="storeKey"/>.</summary>
     public static JobChange Of(JobRow row, string storeKey) {
         var (tenant, noTenant) = Audience(storeKey, row.TenantId);
         return new JobChange(row.Id, row.Name, row.Queue, row.State, row.Attempt, ProgressOf(row.ProgressPercent,
-            row.ProgressText, row.ProgressOnUtc), row.EndedOnUtc, tenant, noTenant);
+            row.ProgressText, row.ProgressOnUtc), row.EndedOnUtc, tenant, noTenant,
+            row.Postponed && row.State == JobStates.Waiting);
     }
 
     /// <summary>The change <paramref name="row"/> stands for, of the store <paramref name="storeKey"/>.</summary>
     public static JobChange Of(JobChangeRow row, string storeKey) {
         var (tenant, noTenant) = Audience(storeKey, row.TenantId);
         return new JobChange(row.Id, row.Name, row.Queue, row.State, row.Attempt, ProgressOf(row.ProgressPercent,
-            row.ProgressText, row.ProgressOnUtc), row.EndedOnUtc, tenant, noTenant);
+            row.ProgressText, row.ProgressOnUtc), row.EndedOnUtc, tenant, noTenant,
+            row.Postponed && row.State == JobStates.Waiting);
     }
 
     /// <summary>
     /// The change of a running <paramref name="job"/> whose attempt ended as <paramref name="state"/> at
     /// <paramref name="now"/>, as <see cref="JobRules.EndAsync"/> wrote it: a job that waits again under <c>Keep</c>,
     /// <c>Replace</c> or <c>Merge</c> takes the current name <paramref name="current"/>; a report the throttle held back
-    /// (<paramref name="progress"/>) is the job's progress.
+    /// (<paramref name="progress"/>) is the job's progress; <paramref name="postponed"/> says that the end postponed it.
     /// </summary>
     public static JobChange Ended(JobRow job, string state, string storeKey, DateTimeOffset now, string current,
-        JobProgressValue? progress) {
+        JobProgressValue? progress, bool postponed = false) {
         var waits = state == JobStates.Waiting;
         return Of(job, storeKey) with {
             Name = waits && job.SingleWaiting ? current : job.Name,
             State = state,
             EndedAt = waits ? null : now,
+            Postponed = waits && postponed,
             Progress = progress ?? ProgressOf(job.ProgressPercent, job.ProgressText, job.ProgressOnUtc)
         };
     }
@@ -114,7 +121,8 @@ internal sealed record JobChange(
             Progress = Progress is { } p
                 ? new JobProgress { Percent = p.Percent, Text = p.Text, ReportedAt = p.ReportedAt }
                 : null,
-            EndedAt = EndedAt
+            EndedAt = EndedAt,
+            Postponed = Postponed
         };
     }
 

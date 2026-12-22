@@ -1,15 +1,19 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Provider-neutral EF Core bulk operations for Elarion applications: ExecuteInsertAsync over DbSet&lt;T&gt; with a pluggable provider seam.</Description>
+    <Description>Bulk insert and upsert for EF Core on PostgreSQL: ExecuteInsertAsync and ExecuteUpsertAsync over DbSet&lt;T&gt;, on the context's connection and transaction, with no registration and no other Elarion package.</Description>
   </PropertyGroup>
 
+  <!-- The package stands alone (ADR-0249): it references the Npgsql EF Core provider and no Elarion project or
+       package, so any EF Core application can use it. -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational"/>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL"/>
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
+    <!-- The bulk benchmarks force each mechanism through BulkWriteExecutor.ForceMechanism. -->
+    <InternalsVisibleTo Include="Elarion.Benchmarks"/>
   </ItemGroup>
 
 </Project>
