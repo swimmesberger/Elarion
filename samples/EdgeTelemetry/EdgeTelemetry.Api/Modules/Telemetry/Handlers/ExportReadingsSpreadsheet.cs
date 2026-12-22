@@ -10,10 +10,11 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 /// come off the database reader, so a large export holds only the rows the writer measures for its column widths.
 /// </summary>
 /// <remarks>
-/// <c>[HttpEndpoint]</c> alone: a streamed file reaches only HTTP. The rows are enumerated after the pipeline, inside
-/// the request's scope, where the session is still open.
+/// An operation carried by its route: a streamed file reaches only HTTP, so no transport that routes by name carries
+/// it, and it needs no <c>Transports</c> to say so. The rows are enumerated after the pipeline, inside the request's
+/// scope, where the session is still open.
 /// </remarks>
-[HttpEndpoint("devices/{deviceId}/readings.xlsx")]
+[Operation, HttpEndpoint("devices/{deviceId}/readings.xlsx")]
 public sealed class ExportReadingsSpreadsheet(ISqlSession db)
     : IHandler<ExportReadingsSpreadsheet.Query, Result<ElarionStreamedFile>> {
     public sealed record Query(string DeviceId, string Metric) : IQuery;

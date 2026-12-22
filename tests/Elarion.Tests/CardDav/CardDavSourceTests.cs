@@ -1,8 +1,11 @@
 using AwesomeAssertions;
+using Elarion.Abstractions;
+using Elarion.Abstractions.Pipeline;
 using Elarion.CardDav;
 using Elarion.Tests.WebDav;
 using Elarion.WebDav;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Xunit;
 
@@ -132,6 +135,24 @@ public sealed class CardDavSourceTests {
         FluentActions.Invoking(() => new CardDavAddress("a.b", "k")).Should().Throw<ArgumentException>();
         FluentActions.Invoking(() => new CardDavAddress("s", new string('k', 65))).Should().Throw<ArgumentException>();
         new CardDavAddress("customers", "u-1_A").ToString().Should().Be("customers.u-1_A");
+    }
+
+    // Spec 0086, FR-043: a DAV client is a caller, so the source's handler must be a way in. The keyed HandlerMetadata
+    // is what the generated registration of a handler adds.
+    [Fact]
+    public async Task Spec0086_FR043_ASourceWhoseHandlerIsNoOperation_FailsTheStartNamingTheHandlerAndTheWayIn() {
+        // What the generator registers for a handler that is no operation: the handler and its metadata, no way in.
+        await using var harness = CardDavTestHarness.Create(services => {
+            services.RemoveAll<IOperation<CustomerAddressBooks, Result<CardDavSourceListing>>>();
+            services.AddKeyedSingleton<HandlerMetadata>(typeof(CustomerAddressBooks),
+                new HandlerMetadata(typeof(ListCustomerAddressBooks), typeof(CustomerAddressBooks), typeof(Result<CardDavSourceListing>)));
+        });
+
+        var validate = () => _ = harness.Services.GetRequiredService<IOptions<CardDavOptions>>().Value;
+
+        validate.Should().Throw<OptionsValidationException>().Which.Failures.Should().ContainSingle()
+            .Which.Should().Contain("ListCustomerAddressBooks").And.Contain("address-book source 'customers'")
+            .And.Contain("[Operation(Transports = OperationTransports.None)]");
     }
 
     [Fact]

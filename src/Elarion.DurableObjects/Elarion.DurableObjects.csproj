@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Durable objects for Elarion (spec 0074, ADR-0231): a class marked [DurableObject] is found by a key, its methods run one at a time across all nodes as transactions of the caller, its state is kept as JSON in one row, and one alarm per object calls it back through the job store. PostgreSQL only; its table is a migration stream of its own.</Description>
+    <PackageTags>elarion;durable-objects;state;alarm;transactions;postgresql;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <!-- The unit-of-work helpers, the after-commit work and the job context a turn shares live in core. -->
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+    <!-- An object's alarm is a job (spec 0074, FR-026): the job store claims, retries and keeps it. -->
+    <ProjectReference Include="..\Elarion.Jobs\Elarion.Jobs.csproj"/>
+    <!-- The object table is written on the SQL session (ADR-0145), with generated [SqlRecord] mappers. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <!-- Its table is a step of the host's migration plan, in a stream of its own (ADR-0143). -->
+    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
+  </ItemGroup>
+
+  <!-- The row mappers are generated into this assembly; nothing of the generator ships with the package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+    <InternalsVisibleTo Include="Elarion.Benchmarks"/>
+  </ItemGroup>
+
+</Project>

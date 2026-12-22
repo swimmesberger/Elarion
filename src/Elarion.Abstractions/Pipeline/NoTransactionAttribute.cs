@@ -19,7 +19,7 @@ namespace Elarion.Abstractions.Pipeline;
 /// </remarks>
 /// <example>
 /// <code>
-/// [Handler("settings.smtp.test"), NoTransaction]
+/// [Operation("settings.smtp.test"), NoTransaction]
 /// public sealed class TestSmtp(ISmtpClient smtp) : IHandler&lt;TestSmtp.Command, Result&lt;Unit&gt;&gt; { … }
 /// </code>
 /// </example>

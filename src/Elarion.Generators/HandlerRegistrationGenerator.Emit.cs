@@ -56,6 +56,7 @@ public sealed partial class HandlerRegistrationGenerator {
         AppendVisibilityMembers(sb, handler);
         AppendUploadLimitsMembers(sb, pipeline);
         AppendExclusiveKeys(sb, pipeline);
+        AppendJobMembers(sb, handler);
 
         if (handler.Cacheable is not null)
             AppendCachePolicy(sb, pipeline);
@@ -117,7 +118,7 @@ public sealed partial class HandlerRegistrationGenerator {
             "            static () => __pipeline ?? global::System.Array.Empty<global::Elarion.Abstractions.Pipeline.PipelineStep>());");
     }
 
-    // ServiceScope enum value → the ServiceLifetime expression the registration uses. [Handler(Scope = …)]
+    // ServiceScope enum value → the ServiceLifetime expression the registration uses. [HandlerScope(…)]
     // is the single source of truth for the handler's lifetime (ADR-0066); there is deliberately no
     // caller-supplied lifetime parameter — one would silently defeat the ELSG011-013 singleton verification.
     private static string LifetimeExpression(int scopeValue) {
@@ -191,6 +192,7 @@ public sealed partial class HandlerRegistrationGenerator {
             sb.AppendLine($"            typeof({interfaceType}),");
             sb.AppendLine($"            sp => {factory},");
             sb.AppendLine("            __handlerLifetime));");
+            AppendWayInRegistration(sb, handler);
         }
         else {
             // Event consumer (ADR-0046): keyed by the handler's identity so any number of consumers — hand-written
@@ -211,12 +213,39 @@ public sealed partial class HandlerRegistrationGenerator {
             // through the typed connection path.
             sb.AppendLine(
                 $"        services.Add(ServiceDescriptor.KeyedSingleton<global::Elarion.Abstractions.Pipeline.HandlerMetadata>(typeof({handler.RequestFqn}), __handlerMetadata));");
-            // The request-independent admission gate (IHandlerGate): a transport that cannot bind the payload asks it
+            // The request-independent admission gate (IOperationGate): a transport that cannot bind the payload asks it
             // first, so an unauthenticated or forbidden caller gets 401/403 instead of an invalid-params error.
             if (handler.HasAuthorization)
                 sb.AppendLine(
-                    $"        services.Add(ServiceDescriptor.KeyedSingleton<global::Elarion.Abstractions.Dispatch.IHandlerGate>(typeof({handler.RequestFqn}), new global::Elarion.Pipeline.AuthorizationGate(__handlerMetadata{(handler.OperationPermission is { } permission ? ", " + FormatStringLiteral(permission) : string.Empty)})));");
+                    $"        services.Add(ServiceDescriptor.KeyedSingleton<global::Elarion.Abstractions.Dispatch.IOperationGate>(typeof({handler.RequestFqn}), new global::Elarion.Pipeline.AuthorizationGate(__handlerMetadata{(handler.OperationPermission is { } permission ? ", " + FormatStringLiteral(permission) : string.Empty)})));");
         }
+    }
+
+    // An operation has a way in of its own (ADR-0246): IOperation<TReq, TResp>, which a transport resolves, is the same
+    // pipeline built a second time, with the check of who may call in the authorization stage. A handler that is no
+    // operation gets none, so no caller can reach it. An event consumer is registered by its key only, and has none
+    // either: no transport resolves a consumer.
+    internal static bool HasWayIn(HandlerInfo handler) {
+        return handler.IsOperation && handler.EventConsumerKey is null;
+    }
+
+    private static void AppendWayInRegistration(StringBuilder sb, HandlerInfo handler) {
+        if (!HasWayIn(handler))
+            return;
+
+        var pipelineResponse = PipelineHandler(handler).ResponseFqn;
+        var pipeline = handler.VariantContractDeps.IsEmpty
+            ? "BuildPipeline(sp, wayIn: true)"
+            : $"new global::Elarion.Abstractions.Pipeline.AsyncResolvedHandler<{handler.RequestFqn}, {pipelineResponse}>(sp, BuildWayInAsync)";
+        // A handler with declared errors answers a transport with Result<T> (ADR-0210): the edge stands outside the way
+        // in as it stands outside the handler's pipeline.
+        if (handler.ErrorUnion is { } union)
+            pipeline = $"new global::Elarion.Pipeline.ErrorUnionHandler<{handler.RequestFqn}, {union.ValueFqn}, {union.ResultFqn}>({pipeline})";
+
+        sb.AppendLine("        services.Add(new ServiceDescriptor(");
+        sb.AppendLine($"            typeof(global::Elarion.Abstractions.IOperation<{handler.RequestFqn}, {handler.ResponseFqn}>),");
+        sb.AppendLine($"            sp => new global::Elarion.Pipeline.Operation<{handler.RequestFqn}, {handler.ResponseFqn}>({pipeline}),");
+        sb.AppendLine("            __handlerLifetime));");
     }
 
     // The shared pipeline factory: builds the decorator chain once per resolution, preserving normal scoped
@@ -225,7 +254,11 @@ public sealed partial class HandlerRegistrationGenerator {
     private static void AppendBuildPipelineMethods(StringBuilder sb, HandlerInfo handler) {
         var ifaceFqn = $"global::Elarion.Abstractions.IHandler<{handler.RequestFqn}, {handler.ResponseFqn}>";
 
-        sb.AppendLine($"    private static {ifaceFqn} BuildPipeline(global::System.IServiceProvider sp)");
+        // The way in of an operation is the same chain, built with wayIn set: only the authorization stage reads it.
+        var wayIn = HasWayIn(handler);
+        sb.AppendLine(wayIn
+            ? $"    private static {ifaceFqn} BuildPipeline(global::System.IServiceProvider sp, bool wayIn = false)"
+            : $"    private static {ifaceFqn} BuildPipeline(global::System.IServiceProvider sp)");
         sb.AppendLine("    {");
         sb.AppendLine($"                {ifaceFqn} handler =");
         sb.AppendLine($"                    {InnermostHandlerExpression(handler)};");
@@ -241,6 +274,8 @@ public sealed partial class HandlerRegistrationGenerator {
         if (handler.AsksHostContributor)
             sb.AppendLine(
                 "                var __host = global::Elarion.Pipeline.HandlerPipelineContributions.Resolve(sp, __handlerMetadata, ref __hostContribution);");
+
+        AppendAfterCommitWork(sb, handler);
 
         // The stages are emitted innermost first; each wraps what is built so far. The order is fixed (ADR-0146), and
         // the application's decorators run in the three named slots between the stages.
@@ -287,7 +322,7 @@ public sealed partial class HandlerRegistrationGenerator {
         AppendVisibilityDecorator(sb, handler);
         // Authorization is the outermost functional gate (just inside tracing): a denied request never touches
         // caching, the transaction, validation, or the handler, yet the denial is still traced.
-        AppendAuthorizationDecorator(sb, handler);
+        AppendAuthorizationDecorator(sb, handler, wayIn);
         // Slot Outer: every call, a refused one included, inside tracing and the audit outcome observer.
         AppendSlot(sb, handler, HandlerDecoratorDiscovery.SlotOuter, "Outer");
         // The outer audit decorator wraps authorization so denied attempts are observed and recorded on the
@@ -298,9 +333,6 @@ public sealed partial class HandlerRegistrationGenerator {
         // by the time the outermost handler returns successfully everything inside it has committed; inside
         // observability, so the work's failures are logged in the handler's span and log scope.
         AppendAfterCommitDecorator(sb, handler);
-        // The module code (ADR-0172): every stage inside runs as the handler's module, so the SQL session takes on the
-        // module's database role, when the host enforces module boundaries; inside observability, so its span is first.
-        AppendModuleCodeDecorator(sb, handler);
         // Observability is emitted last, so it is the outermost decorator: its span parents any
         // cache/resilience/transaction child spans, and its context-enrichment log scope wraps
         // authorization/validation/handler — a denied or invalid request is still attributed to its caller.
@@ -319,9 +351,17 @@ public sealed partial class HandlerRegistrationGenerator {
             return;
 
         // The asynchronous builder: await-resolve each variant the handler depends on into the scoped cache (so the
-        // transparent unkeyed registration reads the right implementation), then build the same pipeline.
+        // transparent unkeyed registration reads the right implementation), then build the same pipeline. The way in of
+        // an operation has one of its own, which builds the chain with wayIn set.
+        AppendBuildPipelineAsyncMethod(sb, handler, ifaceFqn, "BuildPipelineAsync", "BuildPipeline(sp)");
+        if (wayIn)
+            AppendBuildPipelineAsyncMethod(sb, handler, ifaceFqn, "BuildWayInAsync", "BuildPipeline(sp, wayIn: true)");
+    }
+
+    private static void AppendBuildPipelineAsyncMethod(StringBuilder sb, HandlerInfo handler, string ifaceFqn, string name,
+        string build) {
         sb.AppendLine(
-            $"    private static async global::System.Threading.Tasks.ValueTask<{ifaceFqn}> BuildPipelineAsync(");
+            $"    private static async global::System.Threading.Tasks.ValueTask<{ifaceFqn}> {name}(");
         sb.AppendLine("        global::System.IServiceProvider sp,");
         sb.AppendLine("        global::System.Threading.CancellationToken ct)");
         sb.AppendLine("    {");
@@ -330,7 +370,7 @@ public sealed partial class HandlerRegistrationGenerator {
         foreach (var contractFqn in handler.VariantContractDeps.AsImmutableArray)
             sb.AppendLine($"        await __variantCache.WarmAsync<{contractFqn}>(sp, ct).ConfigureAwait(false);");
 
-        sb.AppendLine("        return BuildPipeline(sp);");
+        sb.AppendLine($"        return {build};");
         sb.AppendLine("    }");
     }
 
@@ -394,6 +434,8 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine(
             "                if (sp.GetService<global::Elarion.Abstractions.Pipeline.IUnitOfWork>() is { } __unitOfWork)");
         sb.AppendLine("                {");
+        // The completion stage of a job (ADR-0221) sits directly inside the transaction stage.
+        AppendJobCompletionDecorator(sb, handler, "                    ");
         sb.AppendLine(
             $"                    handler = new global::Elarion.Pipeline.TransactionDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
         sb.AppendLine("                        handler,");
@@ -406,25 +448,14 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine("                        sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>(),");
         // [Transaction] as a constant, and the host's defaults (ADR-0147).
         sb.AppendLine($"                        {TransactionDeclarationExpression(handler.Transaction)},");
-        sb.AppendLine("                        sp.GetService<global::Elarion.Pipeline.TransactionOptions>());");
+        sb.AppendLine("                        sp.GetService<global::Elarion.Pipeline.TransactionOptions>(),");
+        sb.AppendLine($"                        {AfterCommitWorkArgument(handler)});");
         AppendPipelineStep(sb, "                    ", "global::Elarion.Pipeline.TransactionDecorator<,>", true);
         sb.AppendLine("                }");
     }
 
     // Records one attached decorator into the resolved-pipeline collector (null after the first resolution).
     // `conditional` is true when attachment went through a runtime gate (AppliesTo or a soft service check).
-    // The module code stage (ADR-0172): attached only when the host tracks module code, so a host that does not enforce
-    // module boundaries builds the pipeline it built before.
-    private static void AppendModuleCodeDecorator(StringBuilder sb, HandlerInfo handler) {
-        sb.AppendLine(
-            "                if (sp.GetService<global::Elarion.Abstractions.Modules.ModuleCodeTracking>() is not null)");
-        sb.AppendLine("                {");
-        sb.AppendLine(
-            $"                    handler = new global::Elarion.Pipeline.ModuleCodeDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(handler, __handlerMetadata);");
-        AppendPipelineStep(sb, "                    ", "global::Elarion.Pipeline.ModuleCodeDecorator<,>", true);
-        sb.AppendLine("                }");
-    }
-
     private static void AppendPipelineStep(StringBuilder sb, string indent, string openGenericFqn, bool conditional) {
         sb.AppendLine(
             $"{indent}__steps?.Add(new global::Elarion.Abstractions.Pipeline.PipelineStep(typeof({openGenericFqn}), {(conditional ? "true" : "false")}));");
@@ -487,7 +518,8 @@ public sealed partial class HandlerRegistrationGenerator {
         sb.AppendLine($"{indent}    __handlerMetadata,");
         sb.AppendLine($"{indent}    sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>(),");
         sb.AppendLine($"{indent}    {TransactionDeclarationExpression(handler.Transaction)},");
-        sb.AppendLine($"{indent}    sp.GetService<global::Elarion.Pipeline.TransactionOptions>());");
+        sb.AppendLine($"{indent}    sp.GetService<global::Elarion.Pipeline.TransactionOptions>(),");
+        sb.AppendLine($"{indent}    {AfterCommitWorkArgument(handler)});");
         // The inbox attaches softly (runtime service check), so it is conditional; explicit [Idempotent] always attaches.
         AppendPipelineStep(sb, indent, "global::Elarion.Pipeline.IdempotencyDecorator<,>", isInbox);
 
@@ -693,44 +725,52 @@ public sealed partial class HandlerRegistrationGenerator {
             : $"{indent}    }}, new string[] {{ {string.Join(", ", requirement.AnyOf)} }}),");
     }
 
-    private static void AppendAuthorizationDecorator(StringBuilder sb, HandlerInfo handler) {
-        // A handler reached without authorization — an event consumer, an [AllowAnonymous] handler — marks its call
-        // as an application call, as the authorization decorator does for an admitted one (ADR-0141).
-        if (handler.RunsAsApplicationCall) {
-            sb.AppendLine(
-                $"                handler = new global::Elarion.Pipeline.ApplicationCallDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(handler);");
-            AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.ApplicationCallDecorator<,>", false);
+    private static void AppendAuthorizationDecorator(StringBuilder sb, HandlerInfo handler, bool wayIn) {
+        // The way in checks who may call; the handler's pipeline, which the application resolves, evaluates the resource
+        // rules only, and has the stage only when there is one (ADR-0246). HandlerMetadata.Pipeline lists the stages of
+        // the way in, so the step is recorded whichever registration is resolved first.
+        var hasResourceRules = !handler.ResourceBindings.IsEmpty;
+        var placement = AuthorizationStages.Place(handler.HasAuthorization, wayIn, hasResourceRules);
+        if (placement == AuthorizationStagePlacement.None)
             return;
-        }
 
-        if (!handler.HasAuthorization)
-            return;
+        var indent = "                ";
+        if (placement == AuthorizationStagePlacement.WayInOnly) {
+            sb.AppendLine("                if (wayIn)");
+            sb.AppendLine("                {");
+            indent = "                    ";
+        }
 
         sb.AppendLine(
-            $"                handler = new global::Elarion.Pipeline.AuthorizationDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
-        sb.AppendLine("                    handler,");
-        sb.AppendLine("                    __handlerMetadata,");
-        sb.Append(
-            "                    sp.GetRequiredService<global::Elarion.Abstractions.Authorization.IAuthorizer>()");
+            $"{indent}handler = new global::Elarion.Pipeline.AuthorizationDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
+        sb.AppendLine($"{indent}    handler,");
+        sb.AppendLine($"{indent}    __handlerMetadata,");
+        sb.Append($"{indent}    sp.GetRequiredService<global::Elarion.Abstractions.Authorization.IAuthorizer>()");
         if (handler.OperationPermission is { } operationPermission) {
-            sb.Append(",");
-            sb.AppendLine();
-            sb.Append($"                    operationPermission: {FormatStringLiteral(operationPermission)}");
+            sb.AppendLine(",");
+            sb.Append($"{indent}    operationPermission: {FormatStringLiteral(operationPermission)}");
         }
 
-        if (!handler.ResourceBindings.IsEmpty) {
-            sb.Append(",");
-            sb.AppendLine();
-            sb.Append("                    resourceBindings: __resourceBindings");
+        if (hasResourceRules) {
+            sb.AppendLine(",");
+            sb.Append($"{indent}    resourceBindings: __resourceBindings");
         }
 
         if (!handler.MemberPermissions.IsEmpty) {
-            sb.Append(",");
-            sb.AppendLine();
-            sb.Append("                    memberPermissionBindings: __memberPermissionBindings");
+            sb.AppendLine(",");
+            sb.Append($"{indent}    memberPermissionBindings: __memberPermissionBindings");
+        }
+
+        // A stage in both registrations is told which it is in; one in the way in only checks who may call, the default.
+        if (AuthorizationStages.ChecksCaller(placement, wayIn) is { } checksCaller) {
+            sb.AppendLine(",");
+            sb.Append($"{indent}    checksCaller: {checksCaller}");
         }
 
         sb.AppendLine(");");
+        if (placement == AuthorizationStagePlacement.WayInOnly)
+            sb.AppendLine("                }");
+
         AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.AuthorizationDecorator<,>", false);
     }
 
@@ -837,15 +877,29 @@ public sealed partial class HandlerRegistrationGenerator {
         AppendPipelineStep(sb, "                ", "global::Elarion.Pipeline.ObservabilityDecorator<,>", false);
     }
 
-    // Attached when IAfterCommit is registered (the generated AddElarion registers it), so a hand-built container
-    // without it keeps its pipelines unchanged. A singleton chain is built from the root provider and cannot hold the
-    // scoped queue (nor can a singleton handler depend on IAfterCommit), so it gets none.
-    private static void AppendAfterCommitDecorator(StringBuilder sb, HandlerInfo handler) {
+    // The scope's after-commit queue (ADR-0123), resolved once per chain: the after-commit stage opens it, and the stages
+    // that own a unit of work discard from it what a rolled-back run enqueued (ADR-0247: a field of the scoped queue,
+    // not a value on the flow). Null when IAfterCommit is not registered (the generated AddElarion registers it), so a
+    // hand-built container without it keeps its pipelines unchanged. A singleton chain is built from the root provider
+    // and cannot hold the scoped queue (nor can a singleton handler depend on IAfterCommit), so it gets none.
+    private static void AppendAfterCommitWork(StringBuilder sb, HandlerInfo handler) {
         if (handler.ScopeValue == 1)
             return;
 
         sb.AppendLine(
-            "                if (sp.GetService<global::Elarion.Pipeline.AfterCommitWork>() is { } __afterCommit)");
+            "                var __afterCommitWork = sp.GetService<global::Elarion.Pipeline.AfterCommitWork>();");
+    }
+
+    // The argument that hands a unit-of-work owner the scope's queue; a singleton chain has none.
+    private static string AfterCommitWorkArgument(HandlerInfo handler) {
+        return handler.ScopeValue == 1 ? "null" : "__afterCommitWork";
+    }
+
+    private static void AppendAfterCommitDecorator(StringBuilder sb, HandlerInfo handler) {
+        if (handler.ScopeValue == 1)
+            return;
+
+        sb.AppendLine("                if (__afterCommitWork is { } __afterCommit)");
         sb.AppendLine("                {");
         sb.AppendLine(
             $"                    handler = new global::Elarion.Pipeline.AfterCommitDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");

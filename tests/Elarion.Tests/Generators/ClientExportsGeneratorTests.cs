@@ -160,7 +160,7 @@ public sealed class ClientExportsGeneratorTests {
             public sealed record ListQuery(bool? ToTransfer = null, int Size = 20) : IQuery;
             public sealed record OtherQuery(int Id) : IQuery;
 
-            [Handler]
+            [Operation]
             public sealed class ListThings : IHandler<ListQuery, Result<int>> {
                 {{FIELDS}}
 
@@ -210,7 +210,7 @@ public sealed class ClientExportsGeneratorTests {
                                       [RequestPreset("a")] public static readonly ListQuery A = new();
                                   }
 
-                                  [Handler]
+                                  [Operation]
                                   public sealed class ListThings : IHandler<ListQuery, Result<int>> {
                                       [RequestPreset("same")] public static readonly ListQuery First = new();
                                       [RequestPreset("same")] public static readonly ListQuery Second = new(true);
@@ -221,7 +221,7 @@ public sealed class ClientExportsGeneratorTests {
 
                                   public sealed record McpQuery(int Id) : IQuery;
 
-                                  [Handler(Transports = HandlerTransports.Mcp)]
+                                  [Operation(Transports = OperationTransports.Mcp)]
                                   public sealed class McpOnly : IHandler<McpQuery, Result<int>> {
                                       [RequestPreset("one")] public static readonly McpQuery One = new(1);
 
@@ -254,7 +254,7 @@ public sealed class ClientExportsGeneratorTests {
 
                 public sealed record ListQuery(bool? ToTransfer = null) : IQuery;
 
-                [Handler]
+                [Operation]
                 public sealed class ListThings : IHandler<ListQuery, Result<int>> {
                     [RequestPreset("a")] public static readonly ListQuery A = new(true);
 

@@ -5,7 +5,7 @@ using Elarion.Sql;
 namespace Acme.TimeTracking.Handlers;
 
 /// <summary>Adds a task to a target the application knows. Requires <c>timeTracking.addTask</c>.</summary>
-[Handler("timeTracking.addTask")]
+[Operation("timeTracking.addTask")]
 internal sealed class AddTask(ISqlSession db, IBookingTargets targets)
     : IHandler<AddTaskCommand, Result<TimeTask, TargetUnknown, TaskNameTaken>> {
     public async ValueTask<Result<TimeTask, TargetUnknown, TaskNameTaken>> HandleAsync(AddTaskCommand command,
@@ -22,7 +22,7 @@ internal sealed class AddTask(ISqlSession db, IBookingTargets targets)
 }
 
 /// <summary>The tasks of a target, by name. Requires <c>timeTracking.listTasks</c>.</summary>
-[Handler("timeTracking.listTasks")]
+[Operation("timeTracking.listTasks")]
 internal sealed partial class ListTasks(ISqlSession db) : IHandler<ListTasksQuery, Result<TaskList>> {
     public async ValueTask<Result<TaskList>> HandleAsync(ListTasksQuery query, CancellationToken ct) {
         var tasks = await OfTargetAsync(db, query.TargetId, ct);
@@ -38,7 +38,7 @@ internal sealed partial class ListTasks(ISqlSession db) : IHandler<ListTasksQuer
 /// The targets whose names match a search, for the target picker: the module's UI calls only the module's operations,
 /// so it asks this one, which asks the application's port. Requires <c>timeTracking.searchTargets</c>.
 /// </summary>
-[Handler("timeTracking.searchTargets")]
+[Operation("timeTracking.searchTargets")]
 internal sealed class SearchTargets(IBookingTargets targets) : IHandler<SearchTargetsQuery, Result<TargetList>> {
     private const int Limit = 20;
 

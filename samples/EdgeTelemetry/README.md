@@ -3,8 +3,14 @@
 A telemetry ingest node published as a **native binary**: devices POST readings, operators query
 latest values, recent history, and hourly aggregates from a **TimescaleDB hypertable**. The use case
 is **cold-start speed and footprint** — edge boxes, scale-to-zero deployments, sidecars, CLI-style
-lifetimes — and the business logic lives in **`[Handler]` classes like every Elarion app**: dropping
+lifetimes — and the business logic lives in **`[Operation]` handlers like every Elarion app**: dropping
 EF for this tier does not mean dropping the programming model.
+
+Each ingested batch also tells every device in it of its latest reading through a
+[durable object](https://elarion.wimmesberger.dev/docs/capabilities/durable-objects), `DeviceSilence`, one per device. Its
+alarm marks the device silent when no newer reading comes within fifteen minutes. The calls of one device run one at a
+time on every node, in the batch's transaction, and the handler calls the devices in the order of their ids so that two
+batches never wait for each other in a circle.
 
 Recent history has two deliberately different read shapes: `/history` buffers a bounded JSON array for
 ordinary UI queries, while `/history/stream` is a finite, cold SSE export. The latter keeps its PostgreSQL
@@ -15,9 +21,9 @@ POST /readings … GET /devices/{id}/stats     hand-authored unary endpoints (RD
 GET /devices/{id}/history/stream             direct MapGet (RDG binding) → lazy SSE IResult
         │                                    bind → handler → Result<T> or streamed rows
         ▼
-[Handler] classes ([AppModule] Telemetry)    registered by the GENERATED module bootstrapper
-        │                                    (AddElarion) — one always-on observability decorator only;
-        │                                    gate decorators would attach per attribute
+[Operation] handlers ([AppModule] Telemetry) registered by the GENERATED module bootstrapper
+        │                                    (AddElarion) — observability, the operation's permission
+        │                                    check, and further stages only where attributes ask
         ▼
 Elarion.Sql                    (ADR-0058)    the access half: [SqlRecord] → generated
         │                                    ISqlRowMapper<T> + injection-safe interpolation
@@ -50,6 +56,7 @@ claim that a specialized workload is a *recipe over the one PostgreSQL*, never a
 | --- | --- |
 | Publish output | **21 MB** self-contained native executable, **zero** trim/AOT warnings (17 MB without the OpenTelemetry pipeline) |
 | Publish output with spreadsheets (.NET 11, osx-arm64, 2026-11) | **26 MB** with the spreadsheet records, their reader and validation added, still **zero** trim/AOT warnings; CI publishes it on Linux and fails on any IL2xxx/IL3xxx warning |
+| Publish output with a durable object (.NET 11, osx-arm64, 2026-12) | **36 MB** with `DeviceSilence` and the job store that runs its alarm, still **zero** trim/AOT warnings. Most of the growth is the job store and the Jobs module, whose operator page's static files are published as well although this host serves no static files |
 | Cold start, fresh database | **≈630 ms** to the first `200 /healthz` — dominated by the one-time `CREATE EXTENSION timescaledb` + `create_hypertable`; the runner, lock, and history bookkeeping are noise |
 | Warm restarts (schema current) | **≈115–160 ms** to first response, migration validation and handler registration included — the handler pipeline costs nothing measurable |
 
@@ -78,10 +85,12 @@ dotnet publish samples/EdgeTelemetry/EdgeTelemetry.Api -c Release -o out
 ./out/EdgeTelemetry.Api
 ```
 
-Every call carries the device key: each handler requires a signed-in caller holding the permission named like its
-operation ([ADR-0141](../../docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md)), and the
+Every call carries the device key: each operation requires a signed-in caller holding the permission named like it
+([ADR-0141](../../docs/decisions/0141-an-operation-requires-its-own-permission-by-default.md)), and the
 host signs a device in from the `X-Device-Key` header (`Telemetry:DeviceKey` in `appsettings.json`) with the
-`device` role, which one line in `AddElarion` grants every permission: `UseAuthorization(grants => grants.GrantAll("device"))`.
+`device` role, which one line in `AddElarion` grants the Telemetry module's permissions:
+`UseAuthorization(grants => grants.Grant("device", ElarionPermissions.ByModule["Telemetry"]))`. The operations of the Jobs
+module, which comes with the job store that runs the alarms, stay refused to a device.
 
 ```bash
 alias curl='curl -H "X-Device-Key: local-development-key"'
@@ -122,9 +131,9 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   transactional migration in the same history as everything else: `CREATE EXTENSION`, the table with
   its **composite natural key** (TimescaleDB's rule: every unique constraint must contain the
   partition column — and the same key makes ingest idempotent), `create_hypertable`, and an
-  in-database `add_retention_policy` (zero application code; use an Elarion scheduled job instead
+  in-database `add_retention_policy` (zero application code; use an Elarion job with a schedule instead
   when the window must live in app configuration).
-- **`Modules/Telemetry/Handlers`** — the business logic, in the same `[Handler]` shape as every
+- **`Modules/Telemetry/Handlers`** — the business logic, in the same `[Operation]` shape as every
   Elarion app, on the self-mapping Elarion.Sql surface: `db.QueryAsync<ReadingRow>($"{ReadingRow.Select} …")`
   resolves the mapper from the row type (no mapper argument, no `:raw`), and `IngestReadings` is one
   `db.InsertManyAsync(rows, " ON CONFLICT DO NOTHING")` — the helper owns the transaction and the
@@ -135,10 +144,10 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   SSE export is cold (one query per request), unbuffered, and holds its connection/reader only until the
   consumer completes or disconnects. It is intentionally unlike [LiveQuotes](../LiveQuotes), whose
   producer-owned `StreamHub` is hot, ordered, and resumable. Failures are `Result` values (`AppError.NotFound`, `AppError.Validation`),
-  not exceptions. With no functional decorator attributes only the always-on `ObservabilityDecorator` wraps the
-  handlers (ADR-0059: merged tracing + user-context enrichment — the `Elarion.Handlers` span +
-  `handler.execution.duration` metric per call, near-zero cost when nothing listens); add `[Idempotent]`
-  or `[RequirePermission]` later and only then does a gate decorator join the chain.
+  not exceptions. The always-on `ObservabilityDecorator` wraps every handler (ADR-0059: merged tracing +
+  user-context enrichment — the `Elarion.Handlers` span + `handler.execution.duration` metric per call, near-zero
+  cost when nothing listens), and the authorization decorator checks each operation's own permission (ADR-0141); a
+  stage such as `[Idempotent]` joins the chain only when its attribute is added.
 - **`Modules/Telemetry/ReadingSheetRow.cs`** and the two spreadsheet handlers — readings as
   [spreadsheet records](https://elarion.wimmesberger.dev/docs/capabilities/spreadsheets) (ADR-0108).
   `[SpreadsheetRecord]` generates the mapping both ways, so the native binary writes and reads workbooks
@@ -179,7 +188,7 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   line: bind → typed handler call → `ElarionHttpResults.ToResult` (200 / 400 / 404 ProblemDetails).
   The stream endpoint is the same RDG-visible shape: its typed `MapGet` builds the request and returns
   `ElarionHttpResults.ToStreamResult`; that lazy result owns native SSE framing and invocation lifetime,
-  while the generated stream handler owns validation and SQL.
+  while the stream operation's pipeline owns validation and SQL.
 - **`EdgeTelemetry.Tests`** — the whole slice end-to-end against real TimescaleDB (Testcontainers,
   Docker-gated skip): startup migrates (extension + hypertable included), ingest flows through the
   handler pipeline into the generated mapper, a retransmit writes zero rows, the rollup reads

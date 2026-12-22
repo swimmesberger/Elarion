@@ -2,7 +2,10 @@ using System.Security.Claims;
 using Billing.Api;
 using Billing.Application.Modules.Core;
 using Billing.Application.Modules.Invoicing.Services;
+using Billing.Infrastructure.Collections;
 using Billing.Infrastructure.Email;
+using Billing.Infrastructure.Ocr;
+using Elarion.AspNetCore.ProxyIdentity;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
@@ -13,9 +16,9 @@ builder.WebHost.UseKestrelHttpsConfiguration();
 
 // The migration plan, applied before the host reports ready. The application's stream is the scripts the application
 // project embeds, Billing.Application/Migrations: the schema the SQL records map, one script per change. The framework
-// stores written on the SQL session ship their tables as migration streams of their own (the outbox's, the audit
-// trail's and the actor snapshots', ADR-0145). Registered before AddElarion, so it starts before the outbox worker:
-// hosted services start in registration order.
+// stores written on the SQL session ship their tables as migration streams of their own (the outbox's, the job store's,
+// the workflow store's, the durable objects', the audit trail's, ADR-0145). Registered before AddElarion, so it starts before the outbox
+// and job workers: hosted services start in registration order.
 builder.Services.AddElarionMigrations(
     o => o.AddScripts(typeof(CoreModule).Assembly, "Billing.Application.Migrations."));
 
@@ -23,12 +26,15 @@ builder.Services.AddElarionMigrations(
 // of every request; the connection string is injected by the Aspire AppHost ("billing"), and the build-time schema tool
 // builds the host without it and never connects. Handlers inject the session (ISqlSession), so their statements and the
 // framework stores commit together. Because the database is PostgreSQL and the packages are referenced, the entry also registers
-// what the composed modules use: the transactional outbox for integration events, the audit trail of the [Auditable]
-// handlers (CreateClient, CreateInvoice), the dunning actor's state snapshots, the handler cache with its PostgreSQL
-// second level, the resilience runtime and the generated policies, the validator, the scheduler, and every module's and
-// assembly's services. MCP and OpenAPI are served because their packages are referenced. MCP serves the operations the
-// host chooses (ADR-0234): the clients and invoices an assistant works with, and not the packaged TimeTracking module,
-// whose operations become tools only if this host names it.
+// what the composed modules use: the transactional outbox for integration events, the durable job store with its worker
+// for the invoice email, the morning's overdue run, the receipt scans and the exports, the workflow store of the invoices'
+// dunning runs, the durable objects of the clients' dunning, the audit trail of the [Auditable] handlers (CreateClient,
+// CreateInvoice), the client events the Jobs page follows, across the nodes through PostgreSQL LISTEN/NOTIFY on the
+// same database (a job's change on the node that runs it reaches the Jobs page open on any node), the handler cache
+// with its PostgreSQL second level, the resilience runtime and the generated policies, the validator, and every
+// module's and assembly's services. MCP and OpenAPI are served because their packages are referenced. MCP serves the
+// operations the host chooses (ADR-0234): the clients and invoices an assistant works with, and not the packaged
+// TimeTracking module, whose operations become tools only if this host names it.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("billing"))
     .UseMcp(mcp => {
@@ -36,20 +42,26 @@ builder.AddElarion(elarion => elarion
         mcp.Module("Clients").Module("Invoicing");
     })
     .UseOpenApi()
-    // Who may call (ADR-0141): every handler requires a signed-in caller holding the permission named like its
-    // operation (clients.create, invoices.list, …) unless it declares otherwise — the same check on the operation wire,
+    // Who may call (ADR-0141): every operation requires a signed-in caller holding the permission named like it
+    // (clients.create, invoices.list, …) unless it declares otherwise — the same check on the operation wire,
     // MCP and HTTP. Every permission is granted to the admin role; the people who only book time get the TimeTracking
-    // module's permission sets (ADR-0217), so a module version that changes what booking needs keeps them working.
+    // module's permission sets (ADR-0217), so a module version that changes what booking needs keeps them working. The
+    // Jobs module's operator page shows to the roles that hold its sets: support looks, the operator also changes.
     // elarion-grants.json, beside this file, lists what each role may do; a test rewrites it when that changes.
     .UseCurrentUser(user => user.UserIdClaimType = "sub")
     .UseAuthorization(grants => grants
         .GrantAll("admin")
         .Grant("employee", ElarionPermissionSets.TimeTracking.BookTime)
-        .Grant("lead", ElarionPermissionSets.TimeTracking.BookTime, ElarionPermissionSets.TimeTracking.PlanTasks)));
+        .Grant("lead", ElarionPermissionSets.TimeTracking.BookTime, ElarionPermissionSets.TimeTracking.PlanTasks)
+        .Grant("support", ElarionPermissionSets.Jobs.Read)
+        .Grant("operator", ElarionPermissionSets.Jobs.Operate)));
 
-// Infrastructure capability: the concrete email sender behind the module's port. (The account-standing
-// credit policy is a Core [ModuleContract] with a Core-internal [Service] impl — so it self-registers.)
+// Infrastructure capabilities behind the Invoicing module's ports: the email sender, the collections agency and the OCR
+// engine. (The account-standing credit policy is a Core [ModuleContract] with a Core-internal [Service] impl — so it
+// self-registers.)
 builder.Services.AddScoped<IInvoiceEmailSender, SmtpInvoiceEmailSender>();
+builder.Services.AddScoped<ICollectionsAgency, LoggingCollectionsAgency>();
+builder.Services.AddSingleton<IReceiptReader, FakeReceiptReader>();
 
 // Authentication: a JWT bearer issuer of your choice (Entra, Auth0, Keycloak, …). Locally, the
 // Development-only middleware below stamps a dev principal so the sample runs without an issuer.
@@ -95,19 +107,25 @@ var app = builder.Build();
 app.UseCors(DevCorsPolicy);
 app.UseAuthentication();
 
-// Development-only: stamp a stable dev principal so ICurrentUser resolves without an external issuer. It
-// carries the admin role, which the grant above gives every permission, so the authorization checks pass
-// locally; a real issuer would mint the user's roles.
+// Development-only: stamp a stable dev principal so ICurrentUser resolves without an external issuer. Its roles are the
+// ones the X-Elarion-Dev-Roles header lists, comma-separated (X-Elarion-Dev-Roles: support,operator), the switch of the
+// framework's development stand-in (Elarion.AspNetCore.ProxyIdentity); without the header it is an admin. So a developer
+// or a test acts as a narrower role by sending one header, and the grants above decide what the roles may do. A real
+// issuer would mint the user's roles. Outside Development the middleware is not added, and the header means nothing.
 if (app.Environment.IsDevelopment())
     app.Use(async (context, next) => {
-        if (context.User.Identity?.IsAuthenticated != true)
+        if (context.User.Identity?.IsAuthenticated != true) {
+            Claim[] roles = context.Request.Headers.TryGetValue(ProxyIdentityDefaults.DevelopmentRolesHeader, out var listed)
+                ? listed.ToString()
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Distinct(StringComparer.Ordinal)
+                    .Select(static role => new Claim(ClaimTypes.Role, role))
+                    .ToArray()
+                : [new Claim(ClaimTypes.Role, "admin")];
             context.User = new ClaimsPrincipal(
-                new ClaimsIdentity(
-                    [
-                        new Claim("sub", "dev-user"),
-                        new Claim(ClaimTypes.Role, "admin")
-                    ],
-                    "Development"));
+                new ClaimsIdentity([new Claim("sub", "dev-user"), ..roles], "Development"));
+        }
+
         await next();
     });
 
@@ -117,6 +135,12 @@ app.UseAuthorization();
 // Every Elarion route: the generated [HttpEndpoint] REST routes (e.g. GET /clients/{id}), each operation at
 // /rpc/{operation} (POST /rpc/clients.create), /mcp, and the OpenAPI document and GET /session, which stay anonymous.
 app.MapElarion().RequireAuthorization();
+
+// The client-event stream (server-sent events) the web app subscribes to: the Jobs page follows jobs.changed through it,
+// so a job's state and progress show without a refresh. A subscriber must be signed in and hold the topic's permission
+// (jobs.get); everyone else is refused by the endpoint itself. The web app's events client sends the same bearer token
+// as its operation client, and a stream ends when the token that opened it expires.
+app.MapElarionClientEvents("/events");
 
 await app.RunAsync();
 return 0;

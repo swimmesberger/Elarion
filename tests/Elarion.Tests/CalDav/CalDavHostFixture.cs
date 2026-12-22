@@ -9,6 +9,7 @@ using Elarion.AppPasswords.AspNetCore;
 using Elarion.AspNetCore;
 using Elarion.CalDav;
 using Elarion.Identity;
+using Elarion.Tests.Infrastructure;
 using Elarion.Tests.WebDav;
 using Elarion.WebDav;
 using Elarion.WebDav.AspNetCore;
@@ -49,7 +50,9 @@ internal sealed class CalDavHost(WebApplication app, HttpClient client) : IAsync
         builder.Services.AddElarionAppPasswords().AddElarionInMemoryAppPasswordStore();
         builder.Services.AddSingleton<CalDavTestDirectory>();
         builder.Services.AddScoped<IHandler<MyShiftCalendars, Result<CalDavSourceListing>>, ListMyShiftCalendars>();
+        builder.Services.AddWayIn<MyShiftCalendars, Result<CalDavSourceListing>>();
         builder.Services.AddScoped<IHandler<TeamCalendars, Result<CalDavSourceListing>>, ListTeamCalendars>();
+        builder.Services.AddWayIn<TeamCalendars, Result<CalDavSourceListing>>();
         builder.Services.AddElarionCalDavSource<MyShiftCalendars>();
         builder.Services.AddElarionCalDavSource<TeamCalendars>();
         services?.Invoke(builder.Services);

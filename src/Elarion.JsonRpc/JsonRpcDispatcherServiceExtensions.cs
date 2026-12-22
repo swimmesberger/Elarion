@@ -10,11 +10,11 @@ namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
 /// DI registration for the JSON-RPC adapter (<see cref="JsonRpcDispatcher"/>) over the host's
-/// <see cref="HandlerDispatcher"/> (the named bus), which the composition entry builds once (ADR-0152).
+/// <see cref="OperationDispatcher"/> (the named bus), which the composition entry builds once (ADR-0152).
 /// </summary>
 public static class JsonRpcDispatcherServiceExtensions {
     /// <summary>
-    /// Registers a singleton <see cref="JsonRpcDispatcher"/> adapter over the registered <see cref="HandlerDispatcher"/>.
+    /// Registers a singleton <see cref="JsonRpcDispatcher"/> adapter over the registered <see cref="OperationDispatcher"/>.
     /// The adapter reads the canonical <see cref="IElarionJsonSerialization"/> options for params/result handling, and
     /// contributes the JSON-RPC envelope context to those options. A host calls it to dispatch JSON-RPC messages
     /// on a wire of its own (a custom transport); the operation wire and MCP do not use it (ADR-0161).
@@ -36,7 +36,7 @@ public static class JsonRpcDispatcherServiceExtensions {
                 o.TypeInfoResolvers.Insert(0, JsonRpcJsonContext.Default);
         });
         services.TryAddSingleton(sp => new JsonRpcDispatcher(
-            sp.GetRequiredService<HandlerDispatcher>(),
+            sp.GetRequiredService<OperationDispatcher>(),
             sp.GetRequiredService<IElarionJsonSerialization>().Options,
             sp.GetService<ILogger<JsonRpcDispatcher>>()));
     }

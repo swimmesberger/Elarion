@@ -11,9 +11,9 @@ loads its assets from the cache, and moves to a new deploy without throwing away
   to the foreground and reloads into a new one **on the next navigation that changed the path**, never on the
   foreground return itself, never while a dialog is open or a field is focused, at most once a minute.
 - **Session renewal** — `createSessionRenewal()` for an app behind an authenticating proxy (Cloudflare Access, IAP,
-  oauth2-proxy): its `fetch` (for the generated RPC client) marks calls so the proxy answers an expired session with `401`
-  instead of a login redirect, its `eventSource` (for the client-events client) probes a failing stream, and an
-  expired session reloads the page once so the proxy renews it — at most once a minute, then `onSignedOut`.
+  oauth2-proxy): its `fetch` (for the generated RPC client and the client-events client) marks calls so the proxy
+  answers an expired session with `401` instead of a login redirect, and an expired session reloads the page once so
+  the proxy renews it — at most once a minute, then `onSignedOut`.
 - **Registration** — `registerServiceWorker('/sw.js')` with `updateViaCache: 'none'`; resolves `null` instead of
   throwing where there is no service worker.
 - **`/sw`** — `registerShellRouter(self, …)`: network-only or network-first navigations, cache-first hashed assets,
@@ -38,7 +38,7 @@ router.subscribe('onResolved', (event) => updates.navigationResolved({ pathChang
 // Behind an authenticating proxy:
 const session = createSessionRenewal({ onSignedOut: () => showSignedOut() })
 export const rpc = createRpcApi({ fetch: session.fetch })
-export const events = createElarionEvents({ url: '/events', eventSource: session.eventSource })
+export const events = createElarionEvents({ url: '/events', fetch: session.fetch })
 ```
 
 ## Service worker

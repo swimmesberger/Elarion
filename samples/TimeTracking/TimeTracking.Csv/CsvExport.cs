@@ -23,7 +23,7 @@ internal sealed class CsvTimesheetWriter {
 }
 
 /// <summary>Exports a person's timesheet as CSV.</summary>
-[Handler("timeTracking.exportCsv")]
+[Operation("timeTracking.exportCsv")]
 [HttpEndpoint("time-entries/{person}/csv")]
 internal sealed class ExportTimesheet(ITimesheet timesheet, CsvTimesheetWriter writer)
     : IHandler<ExportTimesheetQuery, Result<TimesheetExport>> {

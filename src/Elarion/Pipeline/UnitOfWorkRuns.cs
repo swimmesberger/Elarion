@@ -47,14 +47,16 @@ internal static class UnitOfWorkRuns {
     }
 
     /// <summary>
-    /// Records the repeated run, discards what the failed run left in the scope (the after-commit work it enqueued since
-    /// <paramref name="afterCommitMark"/>, the change trackers of the enlisted contexts) and waits a random delay.
+    /// Records the repeated run, discards what the failed run left in the scope (the after-commit work it enqueued in
+    /// <paramref name="afterCommit"/> since <paramref name="afterCommitMark"/>, the change trackers of the enlisted
+    /// contexts) and waits a random delay.
     /// </summary>
     public static async ValueTask PrepareAsync(
         IUnitOfWork unitOfWork,
         HandlerMetadata handler,
         ConcurrencyFailureKind kind,
         int run,
+        AfterCommitWork? afterCommit,
         int afterCommitMark,
         TransactionOptions options,
         CancellationToken ct) {
@@ -64,7 +66,7 @@ internal static class UnitOfWorkRuns {
         HandlerTelemetry.RecordConcurrencyFailure(handler.HandlerType.Name, tag);
         HandlerTelemetry.RecordTransactionRetry(handler.HandlerType.Name, tag);
 
-        AfterCommitWork.DiscardTo(afterCommitMark);
+        afterCommit?.DiscardTo(afterCommitMark);
         await unitOfWork.ResetAsync(ct).ConfigureAwait(false);
 
         var ceiling = options.RetryDelay * (1 << Math.Min(run - 1, 10));

@@ -12,7 +12,7 @@ namespace Elarion.Abstractions.Authorization;
 /// </remarks>
 /// <example>
 /// <code>
-/// [Handler("profile.get")]
+/// [Operation("profile.get")]
 /// [RequireAuthenticated]   // every signed-in caller, no "profile.get" grant needed
 /// public sealed class GetProfile(ICurrentUser user) : IHandler&lt;GetProfile.Query, Result&lt;Profile&gt;&gt; { … }
 /// </code>

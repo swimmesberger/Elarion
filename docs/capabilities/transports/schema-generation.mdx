@@ -142,10 +142,11 @@ JSON configuration, so names and enum spellings match calls. The generated clien
 
 ### HTTP endpoints in the schema
 
-An [`[HttpEndpoint]`](/docs/capabilities/transports/http-endpoints) handler that the operation wire does not serve is
+An operation with an [`[HttpEndpoint]`](/docs/capabilities/transports/http-endpoints) route that the operation wire
+does not serve (`Transports = OperationTransports.None`, or an answer the wire cannot carry, such as a streamed file) is
 listed in `endpoints`, beside `methods`, for the
-[client of those endpoints](/docs/capabilities/transports/typescript-client#http-endpoints-that-are-not-operations).
-It is no operation: no transport but its own route answers it.
+[client of those endpoints](/docs/capabilities/transports/typescript-client#http-endpoints-off-the-operation-wire).
+It is an operation carried by its route alone: its permission guards the route, and `requires` lists it.
 
 ```json
 "endpoints": {
@@ -256,7 +257,7 @@ Add the schema generation package as private build tooling in the host project:
 The package imports MSBuild targets that run after the host compiles. The target launches the built
 application and runs its entry point until the host has started, inert: the server is a no-op that listens on no
 port, the lifetime waits for nothing, and no hosted service runs except the web host's own, which builds the request
-pipeline. It then resolves the registered `HandlerDispatcher`, reads the prefix from the routes of the operations'
+pipeline. It then resolves the registered `OperationDispatcher`, reads the prefix from the routes of the operations'
 endpoints, and writes the schema with the application's canonical serializer options.
 
 The same start writes the host's other documents
@@ -426,7 +427,7 @@ if (!BuildTimeExport.IsRunning) {
 
 ## Requirements
 
-Schema generation requires the host to compose the **frozen** `HandlerDispatcher` with `builder.AddElarion(…)`. If
+Schema generation requires the host to compose the **frozen** `OperationDispatcher` with `builder.AddElarion(…)`. If
 the dispatcher is missing, unfrozen, or has no operation on the wire (or none of the module asked for), the build
 target fails with an actionable error instead of writing a stale schema. See [Hosting](/docs/capabilities/hosting)
 for the composition.

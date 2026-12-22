@@ -1,8 +1,6 @@
-using System.Diagnostics;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
-using Elarion.Diagnostics;
 
 namespace Elarion.Pipeline;
 
@@ -18,9 +16,20 @@ namespace Elarion.Pipeline;
 /// <see cref="AppError.Forbidden(string, string, object)"/>.
 /// </summary>
 /// <remarks>
-/// The implicit requirement guards the call that enters the application. An admitted handler runs as an
-/// <see cref="ApplicationCall"/>, so a handler it calls in process is checked against its declared requirements only:
-/// the application, not the caller, decided to make that call.
+/// <para>
+/// Who may call guards the call that enters the application (ADR-0245, point 4): the operation permission or the
+/// declared caller requirements, the global rules and the permission ceiling are evaluated in the way in of an operation,
+/// <see cref="IOperation{TRequest,TResponse}"/>, which a transport resolves (ADR-0246). A decorator built with nothing
+/// to decide (no operation permission, no requirement on the handler, no resource rule), which the generator never
+/// builds, refuses every caller with <c>forbidden</c> rather than admit them.
+/// </para>
+/// <para>
+/// In the handler's pipeline, <see cref="IHandler{TRequest,TResponse}"/>, which the application resolves, none of that
+/// is asked, wherever the call is made: the application decided to make it. Only <c>[RequireResource]</c>, which says
+/// which record, holds on every call (point 5): the authorizer is given the resource rules alone, marked
+/// <see cref="AuthorizationRequirements.InProcess"/>, and evaluates them against the user of the scope. The generator
+/// leaves the stage out of a handler's pipeline without a resource rule.
+/// </para>
 /// </remarks>
 /// <param name="inner">The next handler in the pipeline.</param>
 /// <param name="metadata">The handler's compile-time facts.</param>
@@ -31,50 +40,70 @@ namespace Elarion.Pipeline;
 /// </param>
 /// <param name="resourceBindings">The typed accessors of the handler's <c>[RequireResource]</c> ids.</param>
 /// <param name="memberPermissionBindings">The typed accessors of the handler's <c>[RequirePermissionFor]</c> members.</param>
+/// <param name="checksCaller">
+/// Whether the stage checks who may call: <see langword="true"/>, the default, in the way in of an operation
+/// (<see cref="IOperation{TRequest,TResponse}"/>, ADR-0246), which a transport resolves; <see langword="false"/> in the
+/// handler's pipeline, which evaluates the resource rules only.
+/// </param>
 public sealed class AuthorizationDecorator<TRequest, TResponse>(
     IHandler<TRequest, TResponse> inner,
     HandlerMetadata metadata,
     IAuthorizer authorizer,
     string? operationPermission = null,
     IReadOnlyList<ResourceRequirementBinding<TRequest>>? resourceBindings = null,
-    IReadOnlyList<MemberPermissionBinding<TRequest>>? memberPermissionBindings = null
+    IReadOnlyList<MemberPermissionBinding<TRequest>>? memberPermissionBindings = null,
+    bool checksCaller = true
 ) : IHandler<TRequest, TResponse>
     where TResponse : IResultFailureFactory<TResponse> {
     /// <inheritdoc />
-    public async ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
+    public ValueTask<TResponse> HandleAsync(TRequest request, CancellationToken ct) {
+        // Who may call is asked in the way in, which a transport resolves, never in the handler's pipeline, which the
+        // application resolves (ADR-0246): there only the resource rules are evaluated, and a handler without one goes
+        // straight in, without a call to the authorizer.
+        if (checksCaller)
+            return HandleCallerAsync(request, ct);
+
+        return resourceBindings is { Count: > 0 } ? HandleInProcessAsync(request, ct) : inner.HandleAsync(request, ct);
+    }
+
+    private async ValueTask<TResponse> HandleCallerAsync(TRequest request, CancellationToken ct) {
         var requirements = HandlerAuthorizationRequirements.Resolve(
             metadata.HandlerType, operationPermission, out var declaredMemberPermissions);
 
         // Resource ids and member-scoped permissions are per-call state, so they are resolved here from the generated
         // typed accessors (never parsed at run time) and merged into the requirements the authorizer evaluates.
-        if (resourceBindings is { Count: > 0 }) {
-            var resolved = new ResourceRequirement[resourceBindings.Count];
-            for (var i = 0; i < resourceBindings.Count; i++) resolved[i] = resourceBindings[i].Resolve(request);
-
-            requirements = requirements with { Resources = resolved };
-        }
+        if (resourceBindings is { Count: > 0 })
+            requirements = requirements with { Resources = ResourceRequirementBindings.Resolve(resourceBindings, request) };
 
         requirements = MemberPermissionBindings.Apply(
             requirements, declaredMemberPermissions, memberPermissionBindings, request);
 
-        // An in-process call of an operation that declares nothing: the call that entered was authorized (global rules
-        // included), so there is nothing left to decide.
+        // A decorator built with nothing to decide (no operation permission, no requirement on the handler, no
+        // resource rule) refuses: the generator never builds one, and one built by hand must not admit every caller.
         if (!requirements.HasAny && !requirements.AllowAnonymous)
-            return await inner.HandleAsync(request, ct).ConfigureAwait(false);
+            return Deny(AuthorizationRefusal.Forbidden(null, AuthorizationRefusal.NothingToDecide));
 
         var error = await authorizer.AuthorizeAsync(requirements, request, ct).ConfigureAwait(false);
-        if (error is not null) {
-            // Denials are a security-relevant signal: tag the handler span and count by outcome so
-            // 401/403 rates are observable per handler without logging caller identity. The outcome follows
-            // the denial's kind — a global rule may answer NotFound — and ErrorKind is a closed enum, so
-            // cardinality stays bounded.
-            var outcome = HandlerTelemetry.AuthorizationOutcome(error.Kind);
-            Activity.Current?.SetTag("elarion.authorization.outcome", outcome);
-            HandlerTelemetry.RecordAuthorizationDenied(metadata.HandlerType.Name, outcome);
-            return TResponse.Failure(error);
-        }
+        if (error is not null) return Deny(error);
 
-        using var call = ApplicationCall.Begin();
         return await inner.HandleAsync(request, ct).ConfigureAwait(false);
+    }
+
+    // The resource rules of a call the application makes, against the user of the scope: a scope without a user is
+    // refused as unauthorized, since the list query's filter would match nothing for it (spec 0086, FR-026, FR-027).
+    private async ValueTask<TResponse> HandleInProcessAsync(TRequest request, CancellationToken ct) {
+        var requirements = HandlerAuthorizationRequirements.InProcess(
+            metadata.HandlerType, ResourceRequirementBindings.Resolve(resourceBindings, request));
+        var error = await authorizer.AuthorizeAsync(requirements, request, ct).ConfigureAwait(false);
+        if (error is not null) return Deny(error);
+
+        return await inner.HandleAsync(request, ct).ConfigureAwait(false);
+    }
+
+    private TResponse Deny(AppError error) {
+        // Denials are a security-relevant signal: tagged on the handler span and counted by outcome, so 401/403 rates
+        // are observable per handler without logging caller identity.
+        AuthorizationRefusal.Record(metadata.HandlerType, error.Kind);
+        return TResponse.Failure(error);
     }
 }

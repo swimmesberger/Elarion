@@ -153,6 +153,11 @@ public sealed class PostgreSqlTestServer : TestDatabaseServer {
 
         public override string ConnectionString => connectionString;
 
+        // A tenant's store is a database on the same server, reached by this database's login.
+        protected override string StoreConnectionString(string location) {
+            return new NpgsqlConnectionStringBuilder(connectionString) { Database = location }.ConnectionString;
+        }
+
         // A tenant's database of a store per tenant, {name}_{tenant}, is this database's too.
         protected override bool IsConnectionTo(DbConnection connection) {
             return connection is NpgsqlConnection

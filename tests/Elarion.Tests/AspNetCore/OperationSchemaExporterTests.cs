@@ -468,7 +468,7 @@ public sealed class OperationSchemaExporterTests {
         static ValueTask<Result<PingResponse>> Ok<TRequest>(TRequest _, IServiceProvider __, CancellationToken ___) =>
             ValueTask.FromResult<Result<PingResponse>>(new PingResponse("ok"));
         var dispatcher = new JsonRpcDispatcher(options)
-            .MapDelegate<ImportCommand, PingResponse>("ledger.import", Ok, client: new HandlerClientMetadata {
+            .MapDelegate<ImportCommand, PingResponse>("ledger.import", Ok, client: new OperationClientMetadata {
                 RequiresAuthentication = true,
                 Permissions = ["ledger.write", "ledger.import"],
                 Roles = ["Clerk"],
@@ -476,7 +476,7 @@ public sealed class OperationSchemaExporterTests {
                 Tags = new Dictionary<string, string> { ["viewAs"] = "refused", ["timeout"] = "180s" }
             })
             .MapDelegate<StatusQuery, PingResponse>("ledger.status", Ok,
-                client: new HandlerClientMetadata { AllowAnonymous = true })
+                client: new OperationClientMetadata { AllowAnonymous = true })
             .MapDelegate<PingRequest, PingResponse>("ledger.ping", Ok)
             .Freeze();
 
@@ -512,7 +512,7 @@ public sealed class OperationSchemaExporterTests {
         static ValueTask<Result<PingResponse>> Ok<TRequest>(TRequest _, IServiceProvider __, CancellationToken ___) =>
             ValueTask.FromResult<Result<PingResponse>>(new PingResponse("ok"));
         var dispatcher = new JsonRpcDispatcher(options)
-            .MapDelegate<FieldsQuery, PingResponse>("customFields.list", Ok, client: new HandlerClientMetadata {
+            .MapDelegate<FieldsQuery, PingResponse>("customFields.list", Ok, client: new OperationClientMetadata {
                 RequiresAuthentication = true,
                 MemberPermissions = [
                     new ClientMemberPermission {
@@ -553,7 +553,7 @@ public sealed class OperationSchemaExporterTests {
         static ValueTask<Result<PingResponse>> Ok<TRequest>(TRequest _, IServiceProvider __, CancellationToken ___) =>
             ValueTask.FromResult<Result<PingResponse>>(new PingResponse("ok"));
         var dispatcher = new JsonRpcDispatcher(options)
-            .MapDelegate<FieldsQuery, PingResponse>("customFields.list", Ok, client: new HandlerClientMetadata {
+            .MapDelegate<FieldsQuery, PingResponse>("customFields.list", Ok, client: new OperationClientMetadata {
                 RequiresAuthentication = true,
                 MemberPermissions = [
                     new ClientMemberPermission {
@@ -751,6 +751,46 @@ public sealed class OperationSchemaExporterTests {
         payload.GetProperty("properties").TryGetProperty("invoiceId", out _).Should().BeTrue();
         events.GetProperty("invoicing.importProgress").GetProperty("payload")
             .GetProperty("properties").TryGetProperty("processed", out _).Should().BeTrue();
+    }
+
+    [Fact]
+    public void Generate_OneModulesSchema_HoldsTheTopicsItOwns_WhateverTheirNames() {
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        var dispatcher = new JsonRpcDispatcher(options)
+            .MapDelegate<PingRequest, PingResponse>(
+                "invoicing.ping",
+                (request, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse(request.Message)),
+                client: new OperationClientMetadata { Module = "Invoicing" })
+            .MapDelegate<PingRequest, PingResponse>(
+                "billing.ping",
+                (request, _, _) => ValueTask.FromResult<Result<PingResponse>>(new PingResponse(request.Message)),
+                client: new OperationClientMetadata { Module = "Billing" })
+            .Freeze();
+        var topics = new ClientEventTopicManifest {
+            Topics = [
+                // Invoicing's topic under a pinned name ([ClientEvent]) that starts with another module's.
+                new ClientEventTopicManifestEntry {
+                    Name = "billing.invoiceChanged", EventType = typeof(InvoiceChangedEvent), Module = "Invoicing"
+                },
+                // Registered by hand, without a module.
+                new ClientEventTopicManifestEntry { Name = "billing.importProgress", EventType = typeof(ImportProgressEvent) }
+            ]
+        };
+
+        var invoicing = OperationSchemaExporter.Generate(dispatcher.Registry, options,
+            new OperationSchemaExportOptions { Module = "Invoicing", ClientEventTopics = topics });
+        var billing = OperationSchemaExporter.Generate(dispatcher.Registry, options,
+            new OperationSchemaExportOptions { Module = "Billing", ClientEventTopics = topics });
+        var whole = OperationSchemaExporter.Generate(dispatcher.Registry, options,
+            new OperationSchemaExportOptions { ClientEventTopics = topics });
+
+        using (var doc = JsonDocument.Parse(invoicing))
+            doc.RootElement.GetProperty("events").EnumerateObject().Select(static p => p.Name)
+                .Should().Equal("billing.invoiceChanged");
+        billing.Should().NotContain("\"events\"", "the module owns no topic, whatever the topics' names say");
+        using (var doc = JsonDocument.Parse(whole))
+            doc.RootElement.GetProperty("events").EnumerateObject().Select(static p => p.Name)
+                .Should().Equal("billing.importProgress", "billing.invoiceChanged");
     }
 
     private sealed class FakePermissionCatalog(

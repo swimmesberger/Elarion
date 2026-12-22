@@ -2,11 +2,17 @@
 type: Architecture Decision Record
 title: "ADR-0025: Cross-instance scheduler coordination (per-occurrence claims over EF Core/PostgreSQL)"
 description: "Cross-instance scheduler coordination (per-occurrence claims over EF Core/PostgreSQL)."
-status: stable
+status: deprecated
+superseded_by: 0221
 ---
 # ADR-0025: Cross-instance scheduler coordination (per-occurrence claims over EF Core/PostgreSQL)
 
-- Status: Accepted
+> Superseded: a schedule enqueues a durable job and a node timer repeats the work of one process, so neither the claims nor
+> one-offs on the outbox are needed ([ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md)). The code described
+> here ships until [spec 0069](../../specs/0069-schedules-and-node-timers.md) is built. The scale positioning holds and is
+> kept in `AGENTS.md`.
+
+- Status: Superseded by [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md)
 - Date: 2026-07-02
 - Related: [ADR-0017](0017-dependency-light-core.md) (seam in Abstractions, provider-backed default in an
   opt-in package), [ADR-0021](0021-idempotency.md) (the unique-constrained claim row as a lock-free fence),

@@ -1,4 +1,5 @@
 using System.Text;
+using Elarion.Commands;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Migrations;

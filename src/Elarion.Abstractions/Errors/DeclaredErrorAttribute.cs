@@ -37,7 +37,7 @@ namespace Elarion.Abstractions;
 /// [DeclaredError("clients.not_found", ErrorKind.NotFound, Message = "The client does not exist.")]
 /// public sealed partial record ClientNotFound(Guid ClientId);
 ///
-/// [Handler("clients.get")]
+/// [Operation("clients.get")]
 /// public sealed class GetClient(ISqlSession db) : IHandler&lt;GetClient.Query, Result&lt;GetClient.Response, ClientNotFound&gt;&gt; { ... }
 /// </code>
 /// </example>

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Elarion.Threading;
 
 namespace Elarion.Buffering;
 
@@ -23,6 +24,11 @@ namespace Elarion.Buffering;
 /// <c>onPublishError</c> callback (supply it to log/count — without it failures are swallowed; these are
 /// hints, and the next post heals). <see cref="DisposeAsync"/> flushes every pending latest value
 /// (ignoring windows) before returning and never throws; posts after dispose are dropped.
+/// </para>
+/// <para>
+/// <b>The publish runs as the application.</b> The delegate publishes every producer's values, so a handler it sends
+/// through <c>IHandlerSender</c> runs as the application's whoever created the conflater or posted the value
+/// (ADR-0246), and a key's timer does not capture the poster's execution context (spec 0086, FR-042).
 /// </para>
 /// </remarks>
 /// <typeparam name="TKey">The conflation key (symbol, device id, …).</typeparam>
@@ -137,8 +143,12 @@ public sealed class KeyedConflater<TKey, TValue> : IAsyncDisposable where TKey :
     private void StartEmitLocked(TKey key, KeyState state, TValue value) {
         state.Publishing = true;
         state.WindowOpen = true;
-        state.Timer ??= _timeProvider.CreateTimer(
-            s => OnWindowElapsed(key, (KeyState)s!), state, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        // The window's timer is the conflater's own: it must not run in the context of the first poster of the key.
+        state.Timer ??= OwnFlow.Start((Conflater: this, Key: key, State: state), static start =>
+            start.Conflater._timeProvider.CreateTimer(
+                s => start.Conflater.OnWindowElapsed(start.Key, (KeyState)s!), start.State,
+                Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan));
+
         state.Timer.Change(_minInterval, Timeout.InfiniteTimeSpan);
         state.InFlight = EmitAsync(key, state, value);
     }

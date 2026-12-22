@@ -3,7 +3,6 @@ using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using System.Security.Claims;
 using Elarion.Abstractions.Connections;
-using Elarion.Abstractions.Modules;
 using Elarion.Connections.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -14,18 +13,22 @@ namespace Elarion.Connections;
 /// The node-local registry default: a concurrent index of this instance's live connections, doubling as the
 /// lifecycle broker — observers are notified after the index mutation (a connect observer already sees the
 /// connection in lookups, a disconnect observer no longer does), and an observer failure is logged, never
-/// propagated, so one faulty observer can neither tear down a connection nor starve its peers.
+/// propagated, so one faulty observer can neither tear down a connection nor starve its peers. Observers run as the
+/// application, whoever registers the connection: a handler they send through <c>IHandlerSender</c> runs (ADR-0246).
 /// </summary>
 internal sealed class ClientConnectionRegistry(
     IEnumerable<IClientConnectionObserver> observers,
     ElarionConnectionsOptions options,
-    ILogger<ClientConnectionRegistry>? logger = null,
-    ModuleCodeTracking? moduleCode = null) : IClientConnectionRegistry {
+    ILogger<ClientConnectionRegistry>? logger = null) : IClientConnectionRegistry {
     private readonly IClientConnectionObserver[] _observers = [.. observers];
 
     private readonly ILogger<ClientConnectionRegistry> _logger =
         logger ?? NullLogger<ClientConnectionRegistry>.Instance;
 
+    // Ambient state (ADR-0247): whether a promotion or an unregistration of a connection comes from that connection's own
+    // observer callback, which would wait for itself. A flag on the registration cannot tell the callback's flow from
+    // another flow, which may wait. It only throws, and it is cleared when the callback ends, so a task the callback
+    // started cannot trip it.
     private static readonly AsyncLocal<NotificationScope?> CurrentNotification = new();
     private readonly ConcurrentDictionary<string, Registration> _connections = new(StringComparer.Ordinal);
 
@@ -160,7 +163,7 @@ internal sealed class ClientConnectionRegistry(
         CancellationToken ct) {
         foreach (var observer in _observers)
             try {
-                using (AsObserver(observer)) await observer.OnConnectedAsync(connection, ct);
+                await observer.OnConnectedAsync(connection, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                 throw;
@@ -176,7 +179,7 @@ internal sealed class ClientConnectionRegistry(
         CancellationToken ct) {
         foreach (var observer in _observers)
             try {
-                using (AsObserver(observer)) await observer.OnDisconnectedAsync(connection, ct);
+                await observer.OnDisconnectedAsync(connection, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                 throw;
@@ -195,7 +198,7 @@ internal sealed class ClientConnectionRegistry(
         CancellationToken ct) {
         foreach (var observer in _observers)
             try {
-                using (AsObserver(observer)) await observer.OnIdentityPromotedAsync(previous, current, ct);
+                await observer.OnIdentityPromotedAsync(previous, current, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                 throw;
@@ -205,12 +208,6 @@ internal sealed class ClientConnectionRegistry(
                     "Client-connection observer {Observer} failed on identity promotion of {ConnectionId}.",
                     observer.GetType().Name, connectionId);
             }
-    }
-
-    // An observer runs as the code of its own module (ADR-0172), not as the connection's handler that registers the
-    // connection, when the host tracks module code.
-    private ModuleCode.Scope AsObserver(IClientConnectionObserver observer) {
-        return moduleCode is null ? default : ModuleCode.Enter(observer.GetType());
     }
 
     private ClientConnection NormalizeInitial(ClientConnection connection) {

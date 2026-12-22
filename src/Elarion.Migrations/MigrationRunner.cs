@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Elarion.Abstractions.Modules;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -250,7 +249,7 @@ public class MigrationRunner : IMigrationRunner {
     /// <summary>
     /// Drops one orphaned stream recorded at <paramref name="history"/>, under the plan's exclusive lock: everything
     /// <c>db drop-stream</c> removes for a module the application no longer composes happens here: the provider drops the
-    /// schema and, where the host enforces module boundaries, the module's database role (ADR-0172).
+    /// schema and, where the host gives each module a role (UseModuleRoles), the module's database role (ADR-0172).
     /// </summary>
     /// <returns>Whether the stream's tables and data were dropped with its history.</returns>
     private async Task<bool> DropOrphanedStreamAsync(IMigrationSession session, MigrationHistoryLocation history,
@@ -500,10 +499,6 @@ public class MigrationRunner : IMigrationRunner {
 
         // A fresh scope per step: scoped services (a DbContext, an ISqlSession) never leak between steps.
         await using var scope = AsyncScope();
-        // The step runs as the code of its type's module (ADR-0172), the rule that put it in its stream: a session the
-        // step resolves from the scope takes on the stream's role, as the plan's own connection has, when the host
-        // enforces module boundaries.
-        using var code = ModuleCode.EnterIfTracked(scope.ServiceProvider, step.OwnerType);
         MigrationOutcome outcome;
         try {
             outcome = await RunStepAsync(session, history, planned, scope.ServiceProvider, installedRank, stopwatch,

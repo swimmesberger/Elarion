@@ -1,7 +1,7 @@
 namespace Elarion.Abstractions;
 
 /// <summary>
-/// Declares a named request preset: a <c>static readonly</c> field of a <see cref="HandlerAttribute"/> handler that
+/// Declares a named request preset: a <c>static readonly</c> field of a <see cref="OperationAttribute"/> handler that
 /// holds a value of the handler's request type — a list's quick filter, a wizard's default. The exported schema carries
 /// the preset under the method (<c>presets.{name}</c>, the members that differ from the request's defaults, in the
 /// canonical JSON form), and the generated client offers it as <c>rpcPresets['{method}'].{name}</c>, typed as the
@@ -21,7 +21,7 @@ namespace Elarion.Abstractions;
 /// </remarks>
 /// <example>
 /// <code>
-/// [Handler]
+/// [Operation]
 /// public sealed class ListInvoices(AppDbContext db) : IHandler&lt;ListInvoices.Query, Result&lt;Page&lt;InvoiceRow&gt;&gt;&gt; {
 ///     [RequestPreset("toTransfer")]
 ///     public static readonly Query ToTransfer = new() { ToTransfer = true };

@@ -15,8 +15,8 @@ namespace Elarion.Abstractions.Modules;
 /// </para>
 /// <para>
 /// A generated <c>{ModuleType}ElarionModuleServices.ConfigureDefaultServices(IServiceCollection)</c>
-/// sibling registers the module's discovered handlers, services, validators, scheduled jobs, and event
-/// consumers automatically. <c>ConfigureServices</c> below is therefore reserved for registrations no attribute
+/// sibling registers the module's discovered handlers, services, validators, jobs, node timers, and
+/// event consumers automatically. <c>ConfigureServices</c> below is therefore reserved for registrations no attribute
 /// expresses (one instance under several service types, several implementations of one interface, a keyed
 /// service, a registration computed from configuration) and runs after the generated defaults. The same class
 /// contributes the module's JSON metadata: every <c>JsonSerializerContext</c> that belongs to the module is found and

@@ -99,9 +99,9 @@ public sealed class AppModuleDiscoveryGeneratorTests {
             .Contain("global::Sample.Modules.Core.CoreModule.ConfigureServices(services, configuration);");
         generated.Should().Contain("if (IsModuleEnabled(configuration, \"AiAgent\"))");
         generated.Should().NotContain("if (IsModuleEnabled(configuration, \"Core\"))");
-        // A module's own routes are its code (ADR-0172): they map onto a group that carries ModuleCodeMetadata.
-        generated.Should().Contain(
-            "global::Sample.Modules.AiAgent.AiAgentModule.MapEndpoints(global::Microsoft.AspNetCore.Builder.RoutingEndpointConventionBuilderExtensions.WithMetadata(global::Microsoft.AspNetCore.Builder.EndpointRouteBuilderExtensions.MapGroup(__elarionEndpoints, string.Empty), new global::Elarion.AspNetCore.ModuleCodeMetadata(typeof(global::Sample.Modules.AiAgent.AiAgentModule))));");
+        // A module's own routes map as they are, onto the host's group (spec 0089, FR-022).
+        generated.Should().Contain("global::Sample.Modules.AiAgent.AiAgentModule.MapEndpoints(__elarionEndpoints);");
+        generated.Should().NotContain("ModuleCodeMetadata");
         generated.Should().Contain("\"Core\" => true,");
         generated.Should().Contain(
             "\"AiAgent\" => global::Elarion.Modules.ModuleSwitches.IsEnabled(configuration, \"AiAgent\"),");
@@ -192,7 +192,7 @@ public sealed class AppModuleDiscoveryGeneratorTests {
         var bootstrapper = GeneratedSource(HostSource, "ElarionBootstrapper.g.cs");
 
         var services = bootstrapper.IndexOf("global::Sample.ElarionAssemblyServices.Register(services);", StringComparison.Ordinal);
-        var dispatcher = bootstrapper.IndexOf("AddSingleton<global::Elarion.Abstractions.Dispatch.HandlerDispatcher>(services, _ =>", StringComparison.Ordinal);
+        var dispatcher = bootstrapper.IndexOf("AddSingleton<global::Elarion.Abstractions.Dispatch.OperationDispatcher>(services, _ =>", StringComparison.Ordinal);
         var defaults = bootstrapper.IndexOf("global::Elarion.Validation.ValidationPackageDefaults.Register(elarion);", StringComparison.Ordinal);
         services.Should().BePositive();
         dispatcher.Should().BeGreaterThan(services);

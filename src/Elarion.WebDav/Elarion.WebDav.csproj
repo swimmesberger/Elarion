@@ -17,6 +17,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\WayIn\**\*.cs" LinkBase="WayIn"/>
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
     <!-- The protocol packages share the XML name tables and the hardened reader settings, not a public surface. -->
     <InternalsVisibleTo Include="Elarion.CalDav"/>

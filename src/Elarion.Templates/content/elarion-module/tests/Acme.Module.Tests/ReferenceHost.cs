@@ -49,8 +49,10 @@ public sealed class ReferenceHost() : ElarionWebTestFixture(PostgreSqlTestServer
 
         builder.AddElarion(elarion => elarion
             .UsePostgreSql(connectionString)
-            // The module's schema is its own in the database too: its handlers run under its own role (ADR-0172).
-            .EnforceModuleBoundaries()
+            // The host runs as the module (ADR-0248): every connection starts with the module's role, so a statement
+            // on a relation outside the module's schema and the surfaces it may read fails in these tests (SQLSTATE
+            // 42501), whatever SQL text the build saw. Migrations connect as the login and create the role.
+            .UseModuleRoles(roles => roles.RunAs = "TemplateModule")
             .UseCurrentUser(user => user.UserIdClaimType = "sub")
             .UseAuthorization(grants => grants.GrantAll("admin")));
         return builder;

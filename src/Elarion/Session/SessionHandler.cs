@@ -20,7 +20,7 @@ namespace Elarion.Session;
 /// snapshot cannot disagree with the gate. A flag is reported as a variant only when its owner allocates one;
 /// otherwise it appears as a boolean flag, so a pure UI flag is first-class.
 /// Registered <see cref="IClientSnapshotContributor"/> instances add named application sections on top of that fixed
-/// shape. The user's permissions are the principal's permission claims plus every catalog permission the
+/// shape; they run as the application's code (ADR-0246). The user's permissions are the principal's permission claims plus every catalog permission the
 /// <see cref="IPermissionChecker"/> grants, so a host whose checker grants more than the claims (administrators
 /// holding everything) projects the same answer the gate gives.
 /// </remarks>

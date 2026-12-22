@@ -18,7 +18,7 @@ public static class SettingsPostgreSqlServiceCollectionExtensions {
     /// Replaces the in-process settings change source with the cross-instance PostgreSQL
     /// <c>LISTEN/NOTIFY</c> source, so a settings write on one node fires <c>IChangeToken</c> watchers — and
     /// everything built on them: <c>ISettingsManager.Watch</c>, the settings <c>IConfiguration</c> provider,
-    /// and the scheduler's <c>${...}</c> live rescheduling — on every node. Also replaces the settings store's
+    /// and the live <c>${...}</c> values of schedules and node timers — on every node. Also replaces the settings store's
     /// change notifier with one that publishes on the write's own session, so a write inside the unit of work
     /// is announced only on commit (PostgreSQL <c>NOTIFY</c> is transactional).
     /// </summary>

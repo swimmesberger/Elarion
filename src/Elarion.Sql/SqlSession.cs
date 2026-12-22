@@ -41,13 +41,6 @@ namespace Elarion.Sql;
 /// after its first statement fails instead of running on the first tenant's store.
 /// </para>
 /// <para>
-/// With <see cref="ISqlSessionRoles"/> (a host that enforces module boundaries, ADR-0172) the session brings the role of
-/// its connection in line with the code that runs now before each statement it hands the connection out for: inside a
-/// transaction with <c>SET LOCAL ROLE</c>, which a rollback to a savepoint takes back and the end of the transaction
-/// ends, and outside one with <c>SET ROLE</c>, reset before the connection is closed. A nested unit of work that took on
-/// another module's role puts the outer one back when it commits.
-/// </para>
-/// <para>
 /// With <see cref="SqlTenantRowsSetting"/> (a PostgreSQL host that enforces tenant rows, ADR-0190) the session sets
 /// <c>elarion.tenant</c> to the tenant of <paramref name="tenant"/> the same way: with <c>set_config</c> when it differs
 /// from the value it last set on the connection, again after a rollback took that back, and empty before the connection
@@ -56,21 +49,12 @@ namespace Elarion.Sql;
 /// </remarks>
 internal sealed class SqlSession(
     ISqlDatabase database,
-    ISqlSessionRoles? roles = null,
     ITenantContext? tenant = null,
     SqlTenantRowsSetting? tenantRows = null)
     : ISqlSession, ISqlCatalogSession, ISqlSessionEnlistment, IUnitOfWork {
     private DbConnection? _connection;
     private DbDataSource? _dataSource;
     private List<ISqlSessionParticipant>? _participants;
-
-    // The role in force on the connection outside a transaction (SET ROLE), and inside the open transaction (SET LOCAL
-    // ROLE over it); null is the login's own. Only tracked with roles.
-    private string? _sessionRole;
-    private string? _transactionRole;
-
-    // The role in force when each savepoint a scope created by name was set: rolling back to it takes the role back too.
-    private Dictionary<string, string?>? _savepointRoles;
 
     // The value of elarion.tenant this session last set on the connection, or null when it is not known: never set, or
     // taken back by a rollback or the connection's return to the pool. Only tracked with tenantRows.
@@ -100,9 +84,9 @@ internal sealed class SqlSession(
             if (_connection is null) {
                 _dataSource = dataSource;
                 _connection = dataSource.CreateConnection();
-                // A closed connection goes back to the pool, whose reset ends a role set on it: whoever closed it (a
-                // participant that opened it itself), the next open starts from the login's own role.
-                if (roles is not null || tenantRows is not null) _connection.StateChange += OnStateChange;
+                // A closed connection goes back to the pool, whose reset ends the tenant setting made on it: whoever
+                // closed it (a participant that opened it itself), the next open starts without one.
+                if (tenantRows is not null) _connection.StateChange += OnStateChange;
                 return _connection;
             }
 
@@ -117,7 +101,6 @@ internal sealed class SqlSession(
     /// <inheritdoc />
     public async ValueTask<DbConnection> GetConnectionAsync(CancellationToken cancellationToken = default) {
         var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
-        if (roles is not null) await ApplyRoleAsync(connection, cancellationToken).ConfigureAwait(false);
         if (tenantRows is not null) await ApplyTenantAsync(connection, cancellationToken).ConfigureAwait(false);
         return connection;
     }
@@ -126,21 +109,12 @@ internal sealed class SqlSession(
     public async ValueTask PrepareStatementAsync(CancellationToken cancellationToken = default) {
         if (_connection is not { State: ConnectionState.Open } connection) return;
 
-        if (roles is not null) await ApplyRoleAsync(connection, cancellationToken).ConfigureAwait(false);
         if (tenantRows is not null) await ApplyTenantAsync(connection, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public void PrepareStatement() {
         if (_connection is not { State: ConnectionState.Open } connection) return;
-
-        if (roles is not null) {
-            var role = roles.CurrentRole();
-            if (RoleStatement(role) is { } statement) {
-                Execute(connection, statement);
-                Applied(role);
-            }
-        }
 
         if (tenantRows is not null) {
             var value = TenantValue();
@@ -156,11 +130,6 @@ internal sealed class SqlSession(
     /// <inheritdoc />
     public void ReleaseConnection() {
         if (CurrentTransaction is not null || _connection is not { State: ConnectionState.Open } connection) return;
-
-        if (roles is not null && _sessionRole is not null) {
-            Execute(connection, "RESET ROLE");
-            _sessionRole = null;
-        }
 
         if (tenantRows is not null && !string.IsNullOrEmpty(_tenantSetting)) {
             using var command = SqlTenantRowsSetting.CreateCommand(connection, null, "");
@@ -202,53 +171,7 @@ internal sealed class SqlSession(
     private void OnStateChange(object sender, StateChangeEventArgs e) {
         if (e.CurrentState is not (ConnectionState.Closed or ConnectionState.Broken)) return;
 
-        _sessionRole = null;
         _tenantSetting = null;
-    }
-
-    // Brings the connection's role in line with the code that runs now, with one statement when it differs.
-    private async ValueTask ApplyRoleAsync(DbConnection connection, CancellationToken cancellationToken) {
-        var role = roles!.CurrentRole();
-        if (RoleStatement(role) is not { } statement) return;
-
-        await SqlSessionRoleStatements.ExecuteAsync(connection, CurrentTransaction, statement, cancellationToken)
-            .ConfigureAwait(false);
-        Applied(role);
-    }
-
-    // The statement that switches to role, or null when it is in force already. Inside a transaction SET LOCAL, which
-    // the end of the transaction takes back; outside one SET ROLE, which stays on the connection until it is reset.
-    private string? RoleStatement(string? role) {
-        return CurrentTransaction is not null
-            ? SqlSessionRoleStatements.Switch(role, _transactionRole, true)
-            : SqlSessionRoleStatements.Switch(role, _sessionRole, false);
-    }
-
-    // Recorded once the statement succeeded: a failed SET leaves the connection where it was.
-    private void Applied(string? role) {
-        if (CurrentTransaction is not null) _transactionRole = role;
-        else _sessionRole = role;
-    }
-
-    private void Execute(DbConnection connection, string statement) {
-        using var command = connection.CreateCommand();
-        command.Transaction = CurrentTransaction;
-        command.CommandText = statement;
-        command.ExecuteNonQuery();
-    }
-
-    // Inside the open transaction: puts role back as the transaction's role, after a nested unit of work took on another.
-    private async ValueTask RestoreTransactionRoleAsync(DbConnection connection, string? role, CancellationToken ct) {
-        if (roles is null || CurrentTransaction is null || string.Equals(role, _transactionRole, StringComparison.Ordinal))
-            return;
-
-        _transactionRole = role;
-        var command = connection.CreateCommand();
-        await using (command.ConfigureAwait(false)) {
-            command.Transaction = CurrentTransaction;
-            command.CommandText = role is null ? "SET LOCAL ROLE NONE" : "SET LOCAL ROLE " + role;
-            await command.RunNonQueryAsync(ct).ConfigureAwait(false);
-        }
     }
 
     /// <inheritdoc />
@@ -261,7 +184,6 @@ internal sealed class SqlSession(
 
     /// <inheritdoc />
     public async ValueTask<IUnitOfWorkScope> BeginAsync(UnitOfWorkOptions options, CancellationToken ct) {
-        // Opened without its role: a root transaction takes on its role with SET LOCAL, a nested one after its savepoint.
         var connection = await OpenAsync(ct).ConfigureAwait(false);
 
         if (CurrentTransaction is { } ambient) {
@@ -287,22 +209,15 @@ internal sealed class SqlSession(
                 await ApplyLockTimeoutAsync(connection, ambient, nestedLockTimeout, ct).ConfigureAwait(false);
             }
 
-            // The nested unit of work takes on the role of the code that begins it (a handler of another module, called
-            // through its contract), and puts the outer role back when it commits; rolling back to the savepoint takes the
-            // switch back by itself.
-            var outerRole = _transactionRole;
-            if (roles is not null) await ApplyRoleAsync(connection, ct).ConfigureAwait(false);
             if (tenantRows is not null) await ApplyTenantAsync(connection, ct).ConfigureAwait(false);
 
-            return new NestedScope(this, connection, ambient, savepoint, restoreLockTimeout, outerRole);
+            return new NestedScope(this, connection, ambient, savepoint, restoreLockTimeout);
         }
 
         var transaction = options.IsolationLevel is { } isolationLevel
             ? await connection.BeginTransactionAsync(isolationLevel, ct).ConfigureAwait(false)
             : await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
         CurrentTransaction = transaction;
-        // The transaction starts under the role in force on the connection.
-        _transactionRole = _sessionRole;
         // Microsoft.Data.Sqlite begins a transaction at ReadUncommitted deferred, and reports it as Serializable: it
         // holds no write lock until its first write, so a lock on the session must not rely on it (ADR-0151).
         DeferredSqliteTransaction =
@@ -318,7 +233,6 @@ internal sealed class SqlSession(
             if (options.LockTimeout is { } lockTimeout && SqlProviderDetection.IsNpgsql(connection))
                 await ApplyLockTimeoutAsync(connection, transaction, lockTimeout, ct).ConfigureAwait(false);
 
-            if (roles is not null) await ApplyRoleAsync(connection, ct).ConfigureAwait(false);
             if (tenantRows is not null) await ApplyTenantAsync(connection, ct).ConfigureAwait(false);
         }
         catch {
@@ -377,15 +291,9 @@ internal sealed class SqlSession(
 
         if (_connection is null) return;
 
-        // A role set outside a transaction stays on the connection: reset it before the connection goes back to the pool,
-        // so the next scope that borrows it starts as the login. A broken connection is discarded by the pool anyway.
-        if (_sessionRole is not null) {
-            await SqlSessionRoleStatements.ResetBeforeReturnAsync(_connection).ConfigureAwait(false);
-            _sessionRole = null;
-        }
-
-        // The same for the tenant setting: the next scope on the connection starts with none. Unknown counts as set: a
-        // transaction disposed above may have taken it back to a value set before it.
+        // A tenant setting made outside a transaction stays on the connection: clear it before the connection goes back to
+        // the pool, so the next scope on the connection starts with none. Unknown counts as set: a transaction disposed
+        // above may have taken it back to a value set before it. A broken connection is discarded by the pool anyway.
         if (tenantRows is not null && _tenantSetting != "") {
             await SqlTenantRowsSetting.ResetBeforeReturnAsync(_connection).ConfigureAwait(false);
             _tenantSetting = null;
@@ -417,9 +325,6 @@ internal sealed class SqlSession(
         if (!ReferenceEquals(CurrentTransaction, transaction)) return;
 
         CurrentTransaction = null;
-        // SET LOCAL ends with the transaction: the role set on the connection outside it is in force again.
-        _transactionRole = _sessionRole;
-        _savepointRoles?.Clear();
         // A rollback takes back a set_config made inside the transaction: set the tenant again before the next statement.
         if (!committed) _tenantSetting = null;
         if (_participants is not { } participants) return;
@@ -501,13 +406,12 @@ internal sealed class SqlSession(
 
         public async ValueTask CreateSavepointAsync(string name, CancellationToken ct) {
             await transaction.SaveAsync(name, ct).ConfigureAwait(false);
-            session.RememberSavepointRole(name);
             await session.NotifySavepointAsync(SqlSavepointAction.Created, name, ct).ConfigureAwait(false);
         }
 
         public async ValueTask RollbackToSavepointAsync(string name, CancellationToken ct) {
             await transaction.RollbackAsync(name, ct).ConfigureAwait(false);
-            session.RestoreSavepointRole(name);
+            session.RolledBackToSavepoint();
             await session.NotifySavepointAsync(SqlSavepointAction.RolledBackTo, name, ct).ConfigureAwait(false);
         }
 
@@ -527,17 +431,15 @@ internal sealed class SqlSession(
     /// A nested scope that joins the ambient transaction via a savepoint. It never commits or rolls back the physical
     /// transaction (the outer root scope owns that): commit flushes the participants and releases the savepoint,
     /// rollback discards only this nested handler's writes by rolling back to the savepoint. When the nested scope
-    /// applied its own <c>lock_timeout</c> or took on another role, the commit path restores the captured ambient values
-    /// (SET LOCAL would otherwise persist to the end of the physical transaction); rolling back to the savepoint reverts
-    /// them by itself.
+    /// applied its own <c>lock_timeout</c>, the commit path restores the captured ambient value (SET LOCAL would otherwise
+    /// persist to the end of the physical transaction); rolling back to the savepoint reverts it by itself.
     /// </summary>
     private sealed class NestedScope(
         SqlSession session,
         DbConnection connection,
         DbTransaction transaction,
         string savepoint,
-        string? restoreLockTimeout,
-        string? outerRole) : IUnitOfWorkScope {
+        string? restoreLockTimeout) : IUnitOfWorkScope {
         private bool _completed;
 
         public async ValueTask CommitAsync(CancellationToken ct) {
@@ -549,27 +451,23 @@ internal sealed class SqlSession(
                 // Releasing the savepoint keeps this scope's SET LOCAL alive for the rest of the physical
                 // transaction: put the ambient value back so the outer scope's statements are unaffected.
                 await RestoreLockTimeoutAsync(connection, transaction, restoreLockTimeout, ct).ConfigureAwait(false);
-            // The same for the role: the caller's statements after the call run as the caller's module again.
-            await session.RestoreTransactionRoleAsync(connection, outerRole, ct).ConfigureAwait(false);
         }
 
         public async ValueTask RollbackAsync(CancellationToken ct) {
             await transaction.RollbackAsync(savepoint, ct).ConfigureAwait(false);
             _completed = true;
-            session._transactionRole = outerRole;
             session._tenantSetting = null;
             await session.NotifySavepointAsync(SqlSavepointAction.RolledBackTo, savepoint, ct).ConfigureAwait(false);
         }
 
         public async ValueTask CreateSavepointAsync(string name, CancellationToken ct) {
             await transaction.SaveAsync(name, ct).ConfigureAwait(false);
-            session.RememberSavepointRole(name);
             await session.NotifySavepointAsync(SqlSavepointAction.Created, name, ct).ConfigureAwait(false);
         }
 
         public async ValueTask RollbackToSavepointAsync(string name, CancellationToken ct) {
             await transaction.RollbackAsync(name, ct).ConfigureAwait(false);
-            session.RestoreSavepointRole(name);
+            session.RolledBackToSavepoint();
             await session.NotifySavepointAsync(SqlSavepointAction.RolledBackTo, name, ct).ConfigureAwait(false);
         }
 
@@ -580,20 +478,14 @@ internal sealed class SqlSession(
             // transaction the outer scope still owns.
             _completed = true;
             await transaction.RollbackAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
-            session._transactionRole = outerRole;
             session._tenantSetting = null;
             await session.NotifySavepointAsync(SqlSavepointAction.RolledBackTo, savepoint, CancellationToken.None)
                 .ConfigureAwait(false);
         }
     }
 
-    private void RememberSavepointRole(string name) {
-        if (roles is not null) (_savepointRoles ??= new Dictionary<string, string?>(StringComparer.Ordinal))[name] = _transactionRole;
-    }
-
-    // Rolling back to a savepoint takes back every SET LOCAL made after it.
-    private void RestoreSavepointRole(string name) {
+    // Rolling back to a savepoint takes back every set_config made after it.
+    private void RolledBackToSavepoint() {
         _tenantSetting = null;
-        if (_savepointRoles is not null && _savepointRoles.TryGetValue(name, out var role)) _transactionRole = role;
     }
 }

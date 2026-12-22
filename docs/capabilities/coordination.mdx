@@ -8,7 +8,8 @@ being coordinated:
 
 | Need | Primitive | Coordination key |
 | --- | --- | --- |
-| Run one recurring occurrence across the cluster | [Scheduler claim](/docs/capabilities/scheduling/multi-node) | Job + due time |
+| Run recurring work once across the cluster | [Schedule](/docs/capabilities/schedules-and-timers) | Job + due time |
+| Run one piece of work once, or one at a time per thing | [Durable job](/docs/capabilities/jobs) | Job id, or job key |
 | Deliver one integration consumer invocation at a time | [Outbox delivery lease](/docs/capabilities/events/backends) | Message + consumer |
 | Work through your own queue table, one worker per row | [Leased work rows](#leased-work-rows) | Row id + lease token |
 | Serialize writers of one row or key inside a transaction | [Row and advisory locks](#row-and-advisory-locks) | Entity key, or scope + key |
@@ -22,7 +23,7 @@ releases immediately; a crashed holder fails over when its lease expires.
 <Callout type="warn">
   A role lease is **not a distributed-lock API**. Do not create one per tenant, record, or work item.
   An application should have a handful of stable roles. Use database constraints and optimistic
-  concurrency for rows, scheduler claims for job occurrences, outbox leases for messages, and
+  concurrency for rows, schedules and durable jobs for work, outbox leases for messages, and
   leased work rows for your own queue tables.
 </Callout>
 
@@ -224,9 +225,9 @@ The full rationale and proxy design are recorded in
 
 When an application keeps its own queue-shaped table — outbound e-mail or SMS deliveries, webhook
 dispatches, a durable retry table — and workers on any instance must process each row one at a time,
-use the leased-work-row primitive from `Elarion.EntityFrameworkCore.LeasedWork`. It is the same claim
-the outbox delivers integration events with, packaged so a second table does not re-derive its
-invariants from memory:
+use the leased-work-row primitive from `Elarion.EntityFrameworkCore.LeasedWork`. It packages the rules
+such a queue has to keep, so a second table does not re-derive them from memory. The outbox keeps the same
+rules with a claim statement of its own:
 
 - **Claim is select → conditional stamp → re-read.** Candidates are read without locks; one
   `ExecuteUpdate` restating the whole eligibility predicate stamps a lease token and expiry onto the rows
@@ -314,7 +315,7 @@ public async Task<int> DeliverBatchAsync(CancellationToken ct) {
 }
 ```
 
-Run the method from a [scheduled job](/docs/capabilities/scheduling) or a `BackgroundService` loop on
+Run the method from a [node timer](/docs/capabilities/schedules-and-timers#node-timers) or a `BackgroundService` loop on
 every instance; the claim makes that safe. A failed attempt's finalize sets the retry visibility
 (`LeasedWorkBackoff.Exponential`, or `LeasedWorkBackoff.Ladder`, which honors a longer remote
 `Retry-After`), so a failing row waits instead of blocking the head of the queue. `ReleaseClaimAsync`
@@ -578,7 +579,7 @@ handler runs:
 using Elarion.Abstractions.Pipeline;
 
 // Registrations of the same device run one after another, so the check and the insert cannot interleave.
-[Handler("telemetry.register_device")]
+[Operation("telemetry.register_device")]
 [Exclusive("telemetry.device", nameof(Command.DeviceId))]
 public sealed class RegisterDevice(ISqlSession sql) : IHandler<RegisterDevice.Command, Result<DeviceRow>> { … }
 
@@ -653,7 +654,7 @@ framework uses — so two `(scope, key)` pairs only meet when their hashes colli
 
 | Scope | Key | Taken by |
 | --- | --- | --- |
-| `elarion.scheduler.job` | the job name | the multi-node scheduler's window claim |
+| `elarion.jobs.claim` | empty, or `own` for the application's own store | a [job worker's](/docs/capabilities/jobs) claim |
 | `elarion.devices.pairing` | the device id | reissuing a device's pairing code |
 | `elarion.auditing.seal` | `chain` | sealing and purging a [sealed audit trail](/docs/concepts/auditing#sealing-the-trail) |
 

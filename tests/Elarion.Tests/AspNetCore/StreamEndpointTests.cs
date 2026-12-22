@@ -5,6 +5,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Serialization;
 using Elarion.AspNetCore;
 using Elarion.Streams;
+using Elarion.Tests.Infrastructure;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -130,6 +131,7 @@ public sealed class StreamEndpointTests {
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton(starts);
         builder.Services.AddScoped<IStreamHandler<ExportRequest, TestQuote>, CountingExportHandler>();
+        builder.Services.AddStreamWayIn<ExportRequest, TestQuote>();
         var app = builder.Build();
         app.MapGet("/export", static () =>
                 ElarionHttpResults.ToStreamResult<ExportRequest, TestQuote>(new ExportRequest()))
@@ -265,6 +267,7 @@ public sealed class StreamEndpointTests {
                 options.PostConfigure = json => json.WriteIndented = true;
         });
         builder.Services.AddScoped<IStreamHandler<ExportRequest, TestQuote>>(_ => new ExportHandler(reject));
+        builder.Services.AddStreamWayIn<ExportRequest, TestQuote>();
         var app = builder.Build();
         app.MapGet("/export", static () =>
             ElarionHttpResults.ToStreamResult<ExportRequest, TestQuote>(new ExportRequest()));

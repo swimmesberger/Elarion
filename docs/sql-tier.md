@@ -470,7 +470,7 @@ provisioning that resumes, the plan per store (a stream says which set it belong
 position recorded per tenant is the highest version per stream, and a node refuses a store behind its plan), the
 session that refuses a scope without an active and current tenant, `ISqlCatalogSession` beside `ISqlSession`, the loop
 across tenants, suspend, export and erase, small pools that close when idle, and the placement of every framework
-store (scheduler claims, role leases, app passwords and device identity in the catalog; the rest in the tenant's
+store (role leases, app passwords, device identity and the jobs across tenants in the catalog; the rest in the tenant's
 store). An instance per tenant is `TenantStoreOptions.Tenant`. Not built, each named in the ADR: settings change
 notification from a tenant's store; a test fixture for a store per tenant; database commands per tenant; stores on more
 than one server.

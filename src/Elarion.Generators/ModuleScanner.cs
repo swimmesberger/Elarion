@@ -5,7 +5,7 @@ namespace Elarion.Generators;
 /// <summary>
 /// Shared module model and longest-prefix namespace association, used by generators that group
 /// transport- or runtime-registrations by owning module. Discovery is an incremental provider:
-/// see <see cref="ModuleProviders.CollectModules"/>.
+/// see <see cref="ModuleProviders.CollectModules(IncrementalGeneratorInitializationContext)"/>.
 /// </summary>
 internal static class ModuleScanner {
     /// <summary>

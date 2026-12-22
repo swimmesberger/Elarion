@@ -28,7 +28,7 @@ public sealed class SharedJsonMetadataTests {
             [Elarion.Abstractions.Modules.AppModule("Echo")]
             public static class EchoModule;
 
-            [Handler("echo.block")]
+            [Operation("echo.block")]
             public sealed class EchoBlock : IHandler<Block, Result<Block>> {
                 public ValueTask<Result<Block>> HandleAsync(Block request, CancellationToken ct) => default;
             }

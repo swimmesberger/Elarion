@@ -5,7 +5,7 @@ import {keepPreviousData, useQuery, useQueryClient} from "@tanstack/react-query"
 import type {CallDecision} from "@swimmesberger/elarion-contributions"
 import type {ElarionClient, MethodMap, MethodName, ResultOf} from "../client.js"
 import {classifyError, type ErrorView} from "../errors.js"
-import {decideCall, type ClientEventSource} from "../gating.js"
+import {clientEventSource, decideCall, type ClientEvents} from "../gating.js"
 import {
   applyPreset,
   createListConfig,
@@ -40,7 +40,7 @@ export interface UseListOptions<Row, Result> extends ListConfigOptions {
   /** Client-event topics after which the list queries again. */
   readonly requeryOn?: readonly string[]
   /** The source of those events; the shell's when omitted. */
-  readonly events?: ClientEventSource
+  readonly events?: ClientEvents
   /** False holds the query. */
   readonly enabled?: boolean
 }
@@ -110,7 +110,7 @@ export function useList<M extends MethodMap<M>, K extends MethodName<M>, Row = D
     [config, state, query.data, select]
   )
 
-  const events = options.events ?? shell.events
+  const events = options.events === undefined ? shell.events : clientEventSource(options.events)
   const topics = (options.requeryOn ?? []).join("\n")
   useEffect(() => {
     if (events === undefined || topics === "") return

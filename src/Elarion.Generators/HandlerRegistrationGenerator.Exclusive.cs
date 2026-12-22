@@ -201,7 +201,7 @@ public sealed partial class HandlerRegistrationGenerator {
     }
 
     /// <summary>A readable instance property or field of the request (or a base type) named <paramref name="name"/>.</summary>
-    private static ISymbol? FindKeyMember(ITypeSymbol requestType, string name) {
+    internal static ISymbol? FindKeyMember(ITypeSymbol requestType, string name) {
         for (var current = requestType; current is not null; current = current.BaseType)
             foreach (var member in current.GetMembers(name)) {
                 if (member.IsStatic || !IsReadableFromGeneratedCode(member.DeclaredAccessibility))

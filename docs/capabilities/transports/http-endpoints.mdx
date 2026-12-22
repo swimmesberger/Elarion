@@ -1,10 +1,10 @@
 ---
 title: HTTP endpoints
-description: Mark a handler with [HttpEndpoint] and Elarion generates the minimal-API MapGet/MapPost mapping — unwrapping the Query/Command and mapping AppError to RFC 7807 status codes.
+description: Mark an operation with [HttpEndpoint] and Elarion generates the minimal-API MapGet/MapPost mapping — unwrapping the Query/Command and mapping AppError to RFC 7807 status codes.
 ---
 
 HTTP/REST is a first-class, optional transport in Elarion — the sibling of the [operation wire](/docs/capabilities/transports/operations).
-Mark a handler with `[HttpEndpoint]` and the module bootstrapper generator emits the matching minimal-API
+Mark an operation with `[HttpEndpoint]` and the module bootstrapper generator emits the matching minimal-API
 registration: it unwraps the nested `Query`/`Command` into route/query/body parameters and translates
 the handler's [`Result<T>`](/docs/concepts/results-and-errors) into a response — `200`/`204` (or
 [`201 Created`](#creation-responses-201--location)) on success, or an RFC 7807 ProblemDetails with the
@@ -12,20 +12,22 @@ right status code on failure.
 
 Like the operation wire, the mapping lives in `Elarion.AspNetCore` (plus the `[HttpEndpoint]` attribute in
 `Elarion.Abstractions`), so applications that don't need it pay nothing, and handlers stay
-transport-neutral — the same handler can carry both `[HttpEndpoint]` and `[Handler]`.
+transport-neutral. A route is a way in, so it sits on an [operation](/docs/concepts/handlers): `[HttpEndpoint]` needs
+`[Operation]` beside it (`ELAUTH019`), and the operation's permission guards the route as it guards every transport.
 
 REST is a separate exposure model from the operation wire and MCP. Those two are adapters over one
-named request/reply bus (`HandlerDispatcher`), keyed by operation name, and serve every operation at a URL or tool
-derived from its name; `[HttpEndpoint]` is route- and verb-based, so it stays its own opt-in rather than a flag on `[Handler]`. A handler can carry both
-without conflict.
+named request/reply bus (`OperationDispatcher`), keyed by operation name, and serve every operation at a URL or tool
+derived from its name; `[HttpEndpoint]` is route- and verb-based, so it stays its own opt-in rather than a flag on
+`[Operation]`. An operation with a route is on the operation wire and MCP as well, unless its `Transports` say
+otherwise: `[Operation(Transports = OperationTransports.None)]` keeps it to its route.
 
-## Marking a handler
+## Marking an operation
 
-Add `[HttpEndpoint]` to a handler. The verb is **inferred from the request's CQRS marker** —
+Add `[HttpEndpoint]` to an operation. The verb is **inferred from the request's CQRS marker** —
 `IQuery` maps to `GET`, `ICommand` maps to `POST` — and the route is explicit:
 
 ```csharp
-[HttpEndpoint("clients/{id}")]                 // GET (inferred from IQuery)
+[Operation, HttpEndpoint("clients/{id}")]      // GET (inferred from IQuery)
 public sealed class GetClient(BillingDbContext db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
     public sealed record Query : IQuery {
@@ -36,7 +38,7 @@ public sealed class GetClient(BillingDbContext db)
     public ValueTask<Result<Response>> HandleAsync(Query query, CancellationToken ct) { /* ... */ }
 }
 
-[HttpEndpoint("clients")]                       // POST (inferred from ICommand)
+[Operation, HttpEndpoint("clients")]            // POST (inferred from ICommand)
 public sealed class CreateClient : IHandler<CreateClient.Command, Result<CreateClient.Response>> { /* ... */ }
 ```
 
@@ -45,7 +47,7 @@ otherwise the generator reports `ELHTTP004` (a request that is neither marked no
 verb cannot be mapped). Naming or nesting the request `Command`/`Query` has **no** effect on the verb.
 
 ```csharp
-[HttpEndpoint(HttpVerb.Delete, "clients/{id}")]   // explicit verb; request needs no marker
+[Operation, HttpEndpoint(HttpVerb.Delete, "clients/{id}")]   // explicit verb; request needs no marker
 public sealed class DeleteClient : IHandler<DeleteClient.Command, Result<DeleteClient.Response>> { /* ... */ }
 ```
 
@@ -53,7 +55,7 @@ The generator reads the request and response from the `IHandler<TRequest, Result
 interface (the success type is unwrapped from `Result<T>`); the types may be nested or top-level. A
 `Response` with no properties returns
 `204 No Content`; a [`Result<ElarionFile>`](#files-downloads-and-uploads) response is served as a binary
-file download, a [`Result<ElarionStreamedFile>`](#streamed-files-http-only-endpoints) response is streamed to the
+file download, a [`Result<ElarionStreamedFile>`](#streamed-files-endpoints-off-the-operation-wire) response is streamed to the
 body; a [`Result<ElarionCreated<T>>`](#creation-responses-201--location) response returns
 `201 Created`; otherwise success returns `200 OK` with the JSON response body.
 
@@ -66,7 +68,7 @@ becomes the `Location` header, and the OpenAPI document truthfully advertises `2
 schema. Failures keep the central `AppError` → RFC 7807 translation unchanged.
 
 ```csharp
-[HttpEndpoint("clients")]                       // POST (inferred from ICommand)
+[Operation, HttpEndpoint("clients")]            // POST (inferred from ICommand)
 public sealed class CreateClient(BillingDbContext db)
     : IHandler<CreateClient.Command, Result<ElarionCreated<CreateClient.Response>>> {
     public sealed record Command : ICommand {
@@ -86,14 +88,14 @@ public sealed class CreateClient(BillingDbContext db)
 }
 ```
 
-The envelope never appears in an `[HttpEndpoint]` answer. On the name-routed surfaces (a handler that also carries
-`[Handler]`) a success is a plain value (`200` on the operation wire), so there it serializes as a plain object carrying `value`
+The envelope never appears in an `[HttpEndpoint]` answer. On the name-routed surfaces (where the operation's
+`Transports` include them) a success is a plain value (`200` on the operation wire), so there it serializes as a plain object carrying `value`
 and `location` — prefer a plain response type for operations designed for the operation wire or MCP.
 
 ## Request-driven SSE responses
 
 `[HttpEndpoint]` generates a unary request/reply route. A response that is itself a lazy sequence instead
-implements `IStreamHandler<TRequest, TItem>` and is mapped explicitly in the owning module's `MapEndpoints`
+implements `IStreamHandler<TRequest, TItem>`, carries `[Operation]` like every handler a caller reaches, and is mapped explicitly in the owning module's `MapEndpoints`
 hook with a direct `MapGet` and `ElarionHttpResults.ToStreamResult`. Because that call site is hand-written
 in your compilation, ASP.NET Core owns its route/query binding (and the Request Delegate Generator can
 compile it ahead of time in an AOT host); it is intentional, not a missing generated endpoint.
@@ -112,7 +114,7 @@ scope and failure semantics.
 
 ## Hosting
 
-`[HttpEndpoint]` handlers are mapped through the generated module bootstrapper, so they are
+`[HttpEndpoint]` operations are mapped through the generated module bootstrapper, so they are
 **feature-flag-gated** like everything else a module owns ([modules are the single hosting path](/docs/capabilities/hosting)).
 `app.MapElarion()` calls each enabled module's `MapEndpoints` hook and its generated `Map{Module}Http`
 method; a module disabled with `Modules:{Name}:Enabled = false` drops its routes:
@@ -220,7 +222,7 @@ document of its own, the handlers or their module declare an **HTTP API** with `
 [HttpApi("public")]                       // every [HttpEndpoint] handler of the module
 public static partial class BillingModule;
 
-[HttpEndpoint("products/featured")]
+[Operation, HttpEndpoint("products/featured")]
 [HttpApi("public")]                       // one handler of a module without [HttpApi]; wins over its module's
 public sealed class ListFeatured : IHandler<ListFeatured.Query, Result<Product>> { … }
 ```
@@ -235,7 +237,7 @@ app.MapElarion();                                                          // ev
 ```
 
 `MapElarionHttpApi` maps the HTTP API's routes under the prefix and returns the group, so the API's policy, rate limit
-or CORS go on it; `MapElarion` no longer maps them. A module's `ConfigureEndpointGroup` hook receives the API's group
+or CORS go on it; `MapElarion` leaves them out. A module's `ConfigureEndpointGroup` hook receives the API's group
 for the module's routes in it, so a module that returns `root.MapGroup("/billing")` serves `/api/v1/billing/…`. The
 handler pipeline's authorization runs behind the group's policy as on any route, and a module switched off by
 configuration contributes no route.
@@ -243,12 +245,12 @@ configuration contributes no route.
 - A handler belongs to at most one HTTP API. Versions are separate HTTP APIs (`public-v1`, `public-v2`), which may
   repeat a route template: two HTTP APIs are mapped apart.
 - A name is letters, digits, `-`, `_` and `.` (`ELHTTP012`); `[HttpApi]` on a class that is neither a module nor an
-  `[HttpEndpoint]` handler is `ELHTTP013`.
+  `[HttpEndpoint]` operation is `ELHTTP013`.
 - The host maps each declared HTTP API once. One it leaves out fails the start, naming it and `MapElarionHttpApi`; a
   name no handler declares fails at once.
 - With [`Elarion.AspNetCore.OpenApi`](/docs/capabilities/transports/openapi#a-document-per-http-api), each HTTP API has
   its own document at `/openapi/{name}.json`, and the default document leaves its routes out.
-- The exported `rpc-schema.json` writes an HTTP-only endpoint's route as the host maps it, prefix included, so the
+- The exported `rpc-schema.json` writes the route of an endpoint off the operation wire as the host maps it, prefix included, so the
   generated client calls `/api/v1/…`.
 
 ### Public handlers stay public
@@ -269,7 +271,7 @@ attach per-endpoint host conventions — an authorization policy, rate limiting,
 metadata — while keeping generated binding, ProblemDetails translation, and OpenAPI description:
 
 ```csharp
-[HttpEndpoint("exports/{list}")]
+[Operation, HttpEndpoint("exports/{list}")]
 public sealed class GetExport(IMasterDataExporter exporter)
     : IHandler<GetExport.Query, Result<ElarionFile>> {
     // Called once at mapping time, after the generated metadata chain; conventions added here land last.
@@ -300,7 +302,7 @@ A handler states how large a request it takes with `[RequestLimits]`. It is in `
 assembly without a web reference can declare it:
 
 ```csharp
-[HttpEndpoint(HttpVerb.Post, "statements")]
+[Operation, HttpEndpoint(HttpVerb.Post, "statements")]
 [RequestLimits(MaxBytes = 50L * 1024 * 1024)]
 public sealed class ImportStatement : IHandler<ImportStatement.Command, Result<ImportStatement.Response>> { /* … */ }
 ```
@@ -362,7 +364,7 @@ into ASP.NET Core's binding-source attributes by adding a `Microsoft.AspNetCore.
 `[AsParameters]` binding:
 
 ```csharp
-[HttpEndpoint("clients/{id}/avatar")]            // multipart upload
+[Operation, HttpEndpoint("clients/{id}/avatar")]            // multipart upload
 public sealed class UploadAvatar : IHandler<UploadAvatar.Command, Result<UploadAvatar.Response>> {
     public sealed record Command : ICommand {
         public required Guid Id { get; init; }    // from the route token
@@ -402,7 +404,7 @@ client speaks native `File`. Authorization, feature gating, and module scoping a
 other handler; failures still map to RFC 7807:
 
 ```csharp
-[HttpEndpoint("exports/{list}")]
+[Operation, HttpEndpoint("exports/{list}")]
 [RequirePermission("exports", "read")]
 public sealed class GetExport(IMasterDataExporter exporter)
     : IHandler<GetExport.Query, Result<ElarionFile>> {
@@ -437,16 +439,16 @@ Every file response of the framework — `ElarionFile`, `ElarionStreamedFile` an
 somebody's upload served from your own origin, so the browser must take its declared content type and never sniff the
 bytes into a type it renders.
 
-### Streamed files: HTTP-only endpoints
+### Streamed files: endpoints off the operation wire
 
 Some files are too large to buffer and only ever reach a browser: a stored document, a ZIP built from many of them, a
-report rendered while it is sent. A handler mapped with `[HttpEndpoint]` alone (no `[Handler]`) returns
-`Result<ElarionStreamedFile>`, and its content is written to the response body after the pipeline has run —
+report rendered while it is sent. An operation carried by its `[HttpEndpoint]` returns `Result<ElarionStreamedFile>`;
+no transport that routes by name can carry it, so it needs no `Transports`. Its content is written to the response body after the pipeline has run —
 `[RequirePermission]`, the module's feature gate, validation and the declared errors apply before the first byte, as
 for any handler:
 
 ```csharp
-[HttpEndpoint("documents/{id}/content")]
+[Operation, HttpEndpoint("documents/{id}/content")]
 [RequirePermission("documents", "read")]
 public sealed class DownloadDocument(AppDbContext db, IBlobStore blobs)
     : IHandler<DownloadDocument.Query, Result<ElarionStreamedFile>> {
@@ -571,6 +573,10 @@ What happens around the bytes:
 - **When the content runs.** After the pipeline, in the request's service scope but after the handler's transaction has
   committed. Open what the content needs in the handler, where a missing record still answers `404`; a blob read
   streams from the database, whether you opened it inside the transaction or outside.
+- **On whose behalf.** The writer and the open are the
+  [application's](/docs/concepts/authorization#on-whose-behalf-the-application-acts) code: a handler they send through
+  `IHandlerSender` runs, one without `[Operation]` included, and is not asked who may call it; a dispatch by name from
+  them is still checked as a caller's.
 - **Failures.** Before the first byte, an exception is an ordinary unexpected error, and a deferred file's refusal is
   its ordinary error response. After it, the status is already sent, so the connection is aborted: the client sees a
   failed download, never a truncated file that looks complete.
@@ -588,9 +594,11 @@ What happens around the bytes:
 - **Inline disposition.** Show in place only content types the browser renders safely (PDF, raster images). A
   user-supplied `text/html` or `image/svg+xml` served inline from your origin runs as part of it; `nosniff` does not
   change that.
-- **Only HTTP carries it.** The JSON surfaces and the replaying decorators need a payload that serializes: a
-  `[Handler]` responding with `ElarionStreamedFile` is error `ELRPC005`, an `[Idempotent]` or `[Cacheable]` one
-  `ELHTTP007`. A file the generated operation client must receive stays an `ElarionFile` or a pending blob.
+- **Only HTTP carries it.** The JSON surfaces and the replaying decorators need a payload that serializes. An
+  `[Operation]` responding with `ElarionStreamedFile` is carried by its route alone: the operation wire, MCP,
+  connections and agents leave it out without a `Transports` argument, and one that names any of them is error
+  `ELRPC005`. An `[Idempotent]` or `[Cacheable]` one is `ELHTTP007`. A file the operation wire must carry stays an
+  `ElarionFile` or a pending blob.
 
 ### Large files: the staged-blob tier
 
@@ -610,7 +618,7 @@ transports), which is wrong past a few megabytes. Large files move through the
 See [ADR-0039](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0039-binary-file-responses.md)
 for the full two-tier rationale, and
 [ADR-0098](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0098-streamed-files-for-http-only-endpoints.md)
-for the streamed tier of HTTP-only endpoints.
+for the streamed tier of endpoints off the operation wire.
 
 ## Errors map once, centrally
 
@@ -646,13 +654,13 @@ does not reach the host's exception-handling middleware; a request the client ab
 
 ## HTTP endpoints or operations?
 
-Both transports map the same handlers, so the choice is per-handler, not per-app. Reach for
-`[HttpEndpoint]` when you want resourceful URLs, HTTP caching/CDN semantics, raw file uploads, or
-third-party/public consumers who expect REST; reach for [`[Handler]`](/docs/capabilities/transports/operations) when one team owns both ends and
-wants an operation-shaped, end-to-end-typed contract. A handler can
+Both transports carry the same operations, so the choice is per-operation, not per-app. Give an operation a route
+with `[HttpEndpoint]` when you want resourceful URLs, HTTP caching/CDN semantics, raw file uploads, or
+third-party/public consumers who expect REST; leave it to the [operation wire](/docs/capabilities/transports/operations)
+when one team owns both ends and wants an operation-shaped, end-to-end-typed contract. An operation can
 expose both.
 
-A handler with `[HttpEndpoint]` alone has a generated TypeScript client too: the exported schema lists it with its
+An operation carried by its route alone has a generated TypeScript client too: the exported schema lists it with its
 request, limits, errors and route, and the client generator writes
-[`http-client.ts`](/docs/capabilities/transports/typescript-client#http-endpoints-that-are-not-operations). Do not add
-`[Handler]` only to get types.
+[`http-client.ts`](/docs/capabilities/transports/typescript-client#http-endpoints-off-the-operation-wire). Do not put
+it on the operation wire only to get types.

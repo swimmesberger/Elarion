@@ -57,7 +57,8 @@ public sealed class IdempotencyDecorator<TRequest, TResponse>(
     HandlerMetadata? handler = null,
     ILoggerFactory? loggerFactory = null,
     TransactionDeclaration declaration = default,
-    TransactionOptions? transactionOptions = null
+    TransactionOptions? transactionOptions = null,
+    AfterCommitWork? afterCommit = null
 ) : IHandler<TRequest, TResponse>
     where TResponse : IResultFailureFactory<TResponse> {
     private readonly TransactionOptions _transactionOptions = transactionOptions ?? TransactionOptions.Default;
@@ -124,7 +125,7 @@ public sealed class IdempotencyDecorator<TRequest, TResponse>(
         };
 
         for (var run = 1;; run++) {
-            var afterCommitMark = AfterCommitWork.Mark();
+            var afterCommitMark = afterCommit?.Mark() ?? 0;
             var (completed, response, abandonClaim, aborted) =
                 await RunAsync(request, storeKey, fingerprint, options, run, ct).ConfigureAwait(false);
             if (completed)
@@ -137,7 +138,8 @@ public sealed class IdempotencyDecorator<TRequest, TResponse>(
                 await store.AbandonAsync(storeKey, CancellationToken.None).ConfigureAwait(false);
             }
 
-            await UnitOfWorkRuns.PrepareAsync(unitOfWork, Handler, aborted, run, afterCommitMark, _transactionOptions, ct)
+            await UnitOfWorkRuns.PrepareAsync(
+                    unitOfWork, Handler, aborted, run, afterCommit, afterCommitMark, _transactionOptions, ct)
                 .ConfigureAwait(false);
         }
     }

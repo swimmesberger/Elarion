@@ -101,10 +101,21 @@ public sealed class OrderTests(OrdersHost host) : IClassFixture<OrdersHost> {
 }
 ```
 
-`scope.SendAsync` goes through `IHandlerSender`, so every decorator runs: authorization against the caller,
-validation, the unit of work. An EF Core context registered on the session (`AddElarionDbContext<T>`) writes in the
+`scope.SendAsync` calls the operation through its way in, `IOperation<TRequest, TResponse>`, as a transport would, so
+every decorator runs: authorization against the caller, validation, the unit of work. An EF Core context registered on the session (`AddElarionDbContext<T>`) writes in the
 same transaction and is rolled back with it. A host whose unit of work cannot roll back (no SQL session registered)
 is refused.
+
+`scope.SendAsync` sends as the caller, so it reaches operations only: a handler that is
+[no operation](/docs/concepts/authorization#handlers-that-are-no-operation) (a job's handler without `[Operation]`, an
+event consumer, a step only the application sends) has no way in, and the send throws an `InvalidOperationException`
+that names the request, `[Operation]` and `IHandlerSender`. `scope.SendAsApplicationAsync` sends it as the
+application, through `IHandlerSender`, as the job worker or an event's delivery would. Such a call is not asked who
+may call, as for any handler the application sends; only a `[RequireResource]` is checked, against the scope's user:
+
+```csharp
+var page = await scope.SendAsApplicationAsync<WriteExportPage.Command, Unit>(new WriteExportPage.Command(exportId, 1));
+```
 
 ## Tests whose code commits
 
@@ -139,6 +150,22 @@ protected override TestDatabaseResetOptions ResetOptions { get; } = new() {
 ```
 
 A kept table that references an emptied one fails the reset with the database's error, instead of losing its rows.
+
+### A host that runs as a module
+
+A module's own tests belong on a host that
+[runs as the module](/docs/capabilities/migrations#a-host-that-runs-as-a-module)
+(`UseModuleRoles(roles => roles.RunAs = "Billing")`): every connection of the host starts with the module's role, so
+a test fails with SQLSTATE `42501` on a statement that reads or writes another module's private relation, whatever
+the build could see. The fixture works there as on any host. The migration connects as the login and creates the
+roles on a new database, and `ResetAsync` empties the tables over the test database's own connection string, as the
+login, because the module's role may not empty another module's tables; `TenantStoreTestFixture` empties each tenant's
+store the same way. The fixture migrates through the host's own services, so a code step or required data that
+resolves a session of its own (rather than `context.ExecuteSqlAsync` or `context.Connection`) runs under the module's
+role, in the migration and in the repeatable steps a reset runs again: one of another module that writes its own
+schema that way is refused. `db migrate` from the command line connects as the login throughout. Code the test runs in
+a scope (`BeginScopeAsync`, `RunInScopeAsync`, `SeedAsync`) runs under the module's role: a test that arranges another
+module's data uses a second host or a connection of its own over `host.Database.ConnectionString`.
 
 ## A web host the test composes
 
@@ -285,6 +312,48 @@ loop that still calls it per parent is reported too.
 The tier's statements are parameterised, so equal text means equal statement. Statements an EF Core context sends
 are not seen. Another tool can listen too: `SqlCommandListeners.Add(listener)` in `Elarion.Sql` tells an
 `ISqlCommandListener` about every command the tier creates, at the cost of one field read while none listens.
+
+## Durable jobs
+
+`host.Jobs` lists the [durable jobs](/docs/capabilities/jobs) the host under test enqueued and runs the due ones on
+the calling test, so a test neither starts a worker nor waits for one:
+
+```csharp
+await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IHandlerSender>()
+    .SendAsync(new PlaceOrder.Command("book"), ct).AsTask(), Users.Admin);   // a caller: the operation checks who may call
+
+var mails = await host.Jobs.EnqueuedAsync<SendConfirmation.Command>();
+mails.Should().ContainSingle(job => job.Command.Title == "book");
+
+var runs = await host.Jobs.RunDueAsync();
+runs.Should().OnlyContain(run => run.Succeeded);
+```
+
+- A job's handler without `[Operation]` is [no operation](/docs/concepts/authorization#handlers-that-are-no-operation):
+  `scope.SendAsync` refuses it, since no caller reaches it. Enqueue the job and run it with `RunDueAsync()`, or send it
+  with `scope.SendAsApplicationAsync`.
+- Turn the host's own worker off (`Elarion:Jobs:RunWorker` set to `false`). With the worker on, `RunDueAsync` throws,
+  because the worker would race the test for the jobs.
+- `EnqueuedAsync<TCommand>()` lists the committed jobs of a command, oldest first, whatever their state, each with its
+  command read back as the worker would dispatch it.
+- `RunDueAsync()` runs the due jobs one at a time until none is due, in the order the claim takes them (the queue of
+  the highest priority first, then the due time), through the worker's own claim, scope, tenant,
+  pipeline and end, and returns every attempt. A handler's failure does not throw: it is an attempt with an `Error`,
+  and its job waits for a retry or ended as failed by its retry rules. An attempt that
+  [postponed](/docs/capabilities/jobs#when-another-system-is-busy) its job has an `Error` too, and `Postponed` is true.
+- Due is by the host's `TimeProvider`. A test that moves that clock makes a delayed job, a retry or a postponed job due,
+  and ends the hold of a queue.
+- Pass the test's cancellation token to `RunDueAsync`: cancelling it stops a running handler, so a handler that hangs
+  ends with the test's timeout.
+- After 1,000 runs with a job still due, `RunDueAsync` throws and names the job, such as one that enqueues itself
+  again whenever it runs. `RunDueAsync(maxRuns)` sets another limit.
+
+Both calls see what committed. A job enqueued in a test scope is in the scope's transaction, which no worker sees:
+list it with `scope.Jobs.EnqueuedAsync<TCommand>()`. To run it, let the test commit (`RunInScopeAsync`, or an HTTP
+request) and call `RunDueAsync`, which commits too, so reset before the next test.
+
+Under a [store per tenant](#a-store-per-tenant), `JobsIn(tenant)` of the tenant-store fixture gives the same two
+calls for one tenant's store.
 
 ## Concurrent commands
 

@@ -31,7 +31,7 @@ public sealed class McpToolSelectionTests {
 
             public sealed record Invoices(int Count);
 
-            [Handler("invoices.list")]
+            [Operation("invoices.list")]
             [AllowAnonymous]
             public sealed class ListInvoices : IHandler<ListInvoices.Query, Result<Invoices>> {
                 public sealed record Query : IQuery;
@@ -39,7 +39,7 @@ public sealed class McpToolSelectionTests {
                     ValueTask.FromResult<Result<Invoices>>(new Invoices(0));
             }
 
-            [Handler("invoices.purge")]
+            [Operation("invoices.purge")]
             [AllowAnonymous]
             public sealed class PurgeInvoices : IHandler<PurgeInvoices.Command, Result<Invoices>> {
                 public sealed record Command : ICommand;
@@ -48,7 +48,7 @@ public sealed class McpToolSelectionTests {
             }
 
             // The module never offers it to MCP.
-            [Handler("invoices.export", Transports = HandlerTransports.Rpc)]
+            [Operation("invoices.export", Transports = OperationTransports.Rpc)]
             [AllowAnonymous]
             public sealed class ExportInvoices : IHandler<ExportInvoices.Query, Result<Invoices>> {
                 public sealed record Query : IQuery;
@@ -63,7 +63,7 @@ public sealed class McpToolSelectionTests {
 
             public sealed record Notes(int Count);
 
-            [Handler("notes.list")]
+            [Operation("notes.list")]
             [ClientTag("assistant", "true")]
             [AllowAnonymous]
             public sealed class ListNotes : IHandler<ListNotes.Query, Result<Notes>> {
@@ -79,7 +79,7 @@ public sealed class McpToolSelectionTests {
 
             public sealed record Report(string Title);
 
-            [Handler("reports.weekly")]
+            [Operation("reports.weekly")]
             [ClientTag("assistant", "true")]
             [AllowAnonymous]
             public sealed class WeeklyReport : IHandler<WeeklyReport.Query, Result<Report>> {

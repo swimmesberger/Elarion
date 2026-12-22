@@ -23,6 +23,7 @@
     "polymorphic-references",
     "variable-substitution",
     "cross-module-communication",
+    "background-work",
     "actors",
     "solution-structure",
     "!transports"

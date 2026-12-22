@@ -477,7 +477,10 @@ internal sealed partial class PostgreSqlMigrationDatabaseTools(
             services.RemoveAll<NpgsqlDataSource>();
             services.RemoveAll<System.Data.Common.DbDataSource>();
             services.RemoveAll<IMigrationDatabaseTools>();
+            services.RemoveAll<PostgreSqlHandedDataSource>();
+            services.RemoveAll<PostgreSqlLoginConnection>();
             services.AddSingleton(sp => SqlPostgreSqlServiceCollectionExtensions.BuildDataSource(sp, connectionString, configure));
+            services.AddSingleton(new PostgreSqlLoginConnection(connectionString));
             // A host that passed its own data source registered it as an instance; the redirected one is built here.
             services.AddSingleton<System.Data.Common.DbDataSource>(sp => sp.GetRequiredService<NpgsqlDataSource>());
             services.AddSingleton<IMigrationDatabaseTools>(sp =>

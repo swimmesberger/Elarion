@@ -2,7 +2,6 @@ using System.Globalization;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Authorization;
 using Elarion.Abstractions.Identity;
-using Elarion.Pipeline;
 using Microsoft.Extensions.Logging;
 
 namespace Elarion.Authorization;
@@ -27,7 +26,8 @@ namespace Elarion.Authorization;
 /// <param name="logger">Records denials, including the fail-closed paths.</param>
 /// <param name="globalRules">
 /// Cross-cutting rules evaluated in registration order after the authenticated gate and before the declared
-/// requirements. Optional: a host that registers none gets the previous behavior exactly.
+/// requirements, for a caller only: requirements marked <see cref="AuthorizationRequirements.InProcess"/> run none.
+/// Optional: a host that registers none gets the previous behavior exactly.
 /// </param>
 /// <param name="permissions">
 /// The permission decision every <c>[RequirePermission]</c> and <c>[RequirePermissionFor]</c> is evaluated through, shared with handler code and
@@ -63,7 +63,8 @@ public sealed class ClaimsAuthorizer(
         // Unauthenticated callers fail with 401 before any rule/permission/role/claim/policy check.
         if (requirements.HasAny && !user.IsAuthenticated) return AppError.Unauthorized(options.UnauthorizedMessage);
 
-        if (globalRules is not null) {
+        // The global rules concern a caller, so a call the application makes in process runs none (ADR-0245).
+        if (globalRules is not null && !requirements.InProcess) {
             // DI always supplies a (usually empty) enumerable, and this runs for every authorized invocation:
             // build the context on the first rule so a host with no rules allocates nothing.
             AuthorizationContext? context = null;
@@ -85,11 +86,11 @@ public sealed class ClaimsAuthorizer(
         if (CheckDeclared(requirements) is { } declared) return declared;
 
         // A caller cut to a permission ceiling passes only an operation a permission admits (ADR-0237): an operation
-        // guarded by authentication, a role, a claim, a policy or a resource alone cannot be cut to the ceiling. A call
-        // the application makes is its own decision, as for every requirement. The gate leaves this to here, because it
-        // does not see the member permissions.
+        // guarded by authentication, a role, a claim, a policy or a resource alone cannot be cut to the ceiling. The
+        // ceiling cuts a caller, so a call the application makes in process is not cut (ADR-0245). The gate leaves this
+        // to here, because it does not see the member permissions.
         if (requirements.Permissions.Count == 0 && requirements.MemberPermissions.Count == 0
-                                                 && !ApplicationCall.IsActive && PermissionCeiling.Applies(user))
+                                                 && !requirements.InProcess && PermissionCeiling.Applies(user))
             return Forbidden("permission ceiling", requirements.HandlerType?.Name ?? "operation");
 
         // Member-scoped permissions read the request, so they are not part of the payload-independent gate.

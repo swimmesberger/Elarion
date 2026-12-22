@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Text.Json;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Messaging;
-using Elarion.Abstractions.Modules;
 using Elarion.Abstractions.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -144,9 +143,7 @@ internal sealed class OutboxEventDispatcher {
         foreach (var descriptor in consumers) {
             var startTimestamp = Stopwatch.GetTimestamp();
             try {
-                // The consumer runs as its own module's code (ADR-0172); the dispatch around it runs as the application.
-                using (ModuleCode.EnterIfTracked(serviceProvider, descriptor.ServiceType))
-                    await descriptor.InvokeAsync!(serviceProvider, instance, context, ct).ConfigureAwait(false);
+                await descriptor.InvokeAsync!(serviceProvider, instance, context, ct).ConfigureAwait(false);
                 EventTelemetry.RecordConsumer(
                     eventType.Name, descriptor.ServiceType.Name, "ok",
                     Stopwatch.GetElapsedTime(startTimestamp));

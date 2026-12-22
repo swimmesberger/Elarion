@@ -18,7 +18,7 @@ namespace Elarion.Settings.Configuration;
 /// </summary>
 /// <remarks>
 /// The initial load runs in <see cref="StartAsync"/>, so it completes <b>before</b> subsequently-registered
-/// hosted services (the scheduler, background workers) start — settings-backed <c>${...}</c> configuration
+/// hosted services (node timers, the job worker) start — settings-backed <c>${...}</c> configuration
 /// placeholders resolve to their stored values rather than to stale defaults. Register this refresher
 /// <i>before</i> any hosted service that reads settings-backed configuration at start (this is what
 /// <c>AddElarionSettingsConfiguration</c> does). The initial load is bounded by
@@ -88,7 +88,7 @@ public sealed class SettingsConfigurationRefresher(
             () => _signals.Writer.TryWrite(0));
 
         // Load synchronously (bounded) so settings-backed ${...} placeholders are populated before later hosted
-        // services — notably the scheduler — start and read them.
+        // services — notably node timers and the job worker — start and read them.
         using var timeoutCts = new CancellationTokenSource(InitialLoadTimeout);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
         try {

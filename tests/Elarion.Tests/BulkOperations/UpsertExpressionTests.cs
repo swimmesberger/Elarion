@@ -52,8 +52,8 @@ public sealed class UpsertExpressionTests(BulkOperationsFixture fixture) : IClas
 
         var incoming = IncomingScore(stored);
         long written;
-        using (BulkMechanisms.Force(mechanism)) {
-            await using var context = fixture.CreateContext();
+        await using (var context = fixture.CreateContext()) {
+            using var forced = BulkMechanisms.Force(context, mechanism);
             written = await context.Scores.ExecuteUpsertAsync([incoming], configure, Ct);
         }
 

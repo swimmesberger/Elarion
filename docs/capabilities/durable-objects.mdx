@@ -1,0 +1,261 @@
+---
+title: Durable objects
+description: A small state per key whose calls run one at a time on every node, each as a transaction of that state in the caller's transaction, with one alarm that makes the object act by itself.
+---
+
+A durable object is a class whose instances have a key and a small state, such as a pairing code, a quota per
+customer or a countdown that every event moves. Its calls run one at a time across all nodes. Each call is a
+transaction of the object's state: inside the caller's transaction, or in one of its own. When the method succeeds,
+its state is saved. When it fails, everything it did is undone. One alarm per object makes it act by itself at a time
+it chose. All of it lives in one row of the application's own PostgreSQL database, so there is no process to keep
+alive and no cluster to run.
+
+## Which one?
+
+Elarion has five ways to keep something that outlives a request. Read the table from the top: the first row that fits
+wins.
+
+| The thing | Use | Example | You chose wrong when |
+| --- | --- | --- | --- |
+| Others read, list, join or report on it | a **table** and commands | an order, an invoice, an auction listed by price | a page has to call every object to show a list |
+| A thing with a key, rules between its operations, and perhaps a time at which it acts by itself | a **durable object** | a pairing code with a limit of wrong attempts; a quota per customer; a device that falls silent | one key gets thousands of calls a second, or others need to query its state |
+| Live memory, a socket, values that may be lost | an [**actor**](/docs/concepts/actors) | the latest readings of a machine on a dashboard; a session's live cursor | a crash must not lose a step, or the state must commit with the caller's data |
+| Work to do once, soon or later | a [**job**](/docs/capabilities/jobs) | send the welcome mail; generate a report tonight | you keep a status column and a chain of jobs to know where a process is |
+| A process of several steps that waits in between | a [**workflow**](/docs/capabilities/workflows) | back up, wait for an approval, deploy, restore on failure | it has one step, or it answers callers many times a second |
+
+The first row wins on purpose. An order is a table even though it has a deadline: pages list it and other modules join
+it, and its deadline is a job. An auction is a table too, because pages list auctions by price and end.
+
+## Durable object, actor or Orleans grain
+
+All three give a key an address and run its calls one at a time. They differ in where the truth lives.
+
+| | Durable object | Actor (`Elarion.Actors`) | Orleans grain |
+| --- | --- | --- | --- |
+| What it is | a row with methods | an object in memory per key | an object in memory per key, across a cluster |
+| Between calls | nothing in memory | the activation lives until it goes idle | the activation lives until it goes idle |
+| One at a time | across all nodes, by a row lock | in one process; across nodes only with a [home node](/docs/concepts/actors/state-and-placement) | across the cluster, through its grain directory |
+| The state | read on every call, saved in the caller's transaction | in memory; an optional snapshot in a commit of its own | in memory; written explicitly through a storage provider |
+| When a call fails | its state, its alarm and the caller's writes roll back together | the snapshot may be ahead of or behind the caller's data | as for an actor, unless the grain uses Orleans transactions |
+| Acting by itself | one alarm, run as a job, exactly once | none; a timer dies with the process | reminders, which last, and timers, which do not |
+| Calls per key | hundreds a second | far more, from memory | far more, from memory |
+| What it needs | the PostgreSQL the application already runs | the application's processes | a cluster runtime with membership and placement |
+
+A durable object is a transaction with an address. An actor is memory with an address. Orleans is an actor system for a
+cluster, the step to take when actors outgrow one process or a home node; the
+[actor pages](/docs/concepts/actors#the-migration-seam) show that path.
+
+## Setting it up
+
+The host references `Elarion.DurableObjects` and runs on PostgreSQL. The package brings
+[`Elarion.Jobs`](/docs/capabilities/jobs), whose jobs run the alarms, and adds the table `elarion_durable_objects` as a
+migration stream of its own. A module's assembly does not reference the package: everything a module needs is in
+`Elarion.Abstractions`, and the package carries the Jobs module, which a module may not reference.
+
+```xml
+<ProjectReference Include="Elarion.DurableObjects" />  <!-- or PackageReference, in the host's project -->
+```
+
+```csharp
+builder.Services.AddElarionMigrations();                              // creates elarion_durable_objects
+builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString)); // registers the objects of every module
+```
+
+A host whose modules declare a durable object refuses to start when it does not reference the package, or when it runs
+on SQLite or in memory. The message names the object and what is missing.
+
+## Writing an object
+
+`[DurableObject("name")]` marks a class. Its constructor takes an `IDurableObjectContext<TKey, TState>` and any service
+of the caller's scope. The key is a string, a `Guid` or an integral value. The state is a class that serializes to
+JSON. The build writes an interface with the public methods, `I{Class}`, and a handle that calls them.
+
+```csharp
+public sealed record Pending(string Code, DateTimeOffset ExpiresAt, int WrongAttempts);
+public enum PairingOutcome { Paired, WrongCode, Expired }
+
+[DurableObject("devices.pairing")]
+public sealed class Pairing(IDurableObjectContext<Guid, Pending> self, TimeProvider time) : IDurableAlarm {
+    public ValueTask<Result> StartAsync(string code, TimeSpan validFor, CancellationToken ct) {
+        var expiresAt = time.GetUtcNow() + validFor;
+        self.State = new Pending(code, expiresAt, WrongAttempts: 0);
+        self.SetAlarm(expiresAt);                                  // clean up when nobody redeems it
+        return new(Result.Success());
+    }
+
+    public ValueTask<Result<PairingOutcome>> RedeemAsync(string code, CancellationToken ct) {
+        // The clock decides what is still allowed, never the alarm: an alarm may run late.
+        if (self.State is not { } pending || time.GetUtcNow() >= pending.ExpiresAt)
+            return new(PairingOutcome.Expired);
+
+        if (code != pending.Code) {
+            // A wrong attempt is a success with an outcome: an error would undo the count.
+            if (pending.WrongAttempts >= 4) self.Clear();
+            else self.State = pending with { WrongAttempts = pending.WrongAttempts + 1 };
+            return new(PairingOutcome.WrongCode);
+        }
+
+        self.Clear();                                              // done: nothing is left in the database
+        return new(PairingOutcome.Paired);
+    }
+
+    public ValueTask<Result> OnAlarmAsync(CancellationToken ct) {
+        self.Clear();
+        return new(Result.Success());
+    }
+}
+```
+
+A method returns a `ValueTask` or `Task` of a `Result` or `Result<T>`, and takes and answers values that could cross a
+module's contract: no delegates, streams, tasks or services. Each call creates the instance anew, so a field keeps
+nothing between calls; what the object remembers is its state.
+
+Two rules follow from "a call is a transaction":
+
+- **Count failures as successes.** A method that answers an error, or throws, undoes everything it did, also the count
+  of wrong attempts. Answer the outcome in a successful result, as `RedeemAsync` does.
+- **Call other systems from a job.** A method may run again when its transaction has to be retried, and its writes
+  are undone when it fails, but a mail that was sent stays sent. Enqueue a [job](/docs/capabilities/jobs) in the
+  method: it commits with the state, or not at all.
+
+## Calling an object
+
+A handler gets a handle from `IDurableObjects`. Getting one touches no database; the call does.
+
+```csharp
+[Operation("devices.redeem")]
+public sealed class RedeemPairing(IDurableObjects objects) : IHandler<RedeemPairing.Command, Result<PairingOutcome>> {
+    public sealed record Command(Guid PairingId, string Code) : ICommand;
+
+    public ValueTask<Result<PairingOutcome>> HandleAsync(Command command, CancellationToken ct) =>
+        objects.Get<IPairing>(command.PairingId).RedeemAsync(command.Code, ct);
+}
+```
+
+- **An object is never exposed directly.** Only handlers call it, so authorization, validation and the transport stay
+  with the handler.
+- **Inside a command**, the call runs in the command's transaction. Its changes commit with the command's own writes,
+  and the object stays locked until that transaction ends. A command that fails afterwards leaves the object as it
+  was. Two objects in one command both change or neither does.
+- **Outside a transaction**, the call opens one of its own and commits it before it answers.
+- **Waiting:** a call waits for the object at most the lock timeout, and then answers `concurrency.locked`, also inside
+  an `[Idempotent]` command. Callers that wait on one node wait in memory and hold no database connection, unless they
+  are already inside a transaction.
+- **The isolation level:** under *repeatable read* or *serializable* a call that had to wait fails with a
+  serialization conflict, and its command runs again. A busy object then fails often. Keep commands that call objects
+  at *read committed*, the default.
+- **Calling back in the same scope:** an object may call another one. A call back, in the scope of the call, to an
+  object whose method is still running further up the chain is refused at once and names both objects, a
+  `[ReadsOnly]` method included: the object is locked by the call that waits for the answer, and that call's changes
+  are not saved yet. Pass what the inner object needs as an argument, or let the outer object do the work itself.
+- **Calling back through another scope:** the chain of running calls belongs to the scope, so a call that comes back
+  through a scope of its own (a scope the method creates, or an actor it asks, whose turn runs in the actor's scope) is
+  not recognized. It waits for the object, which waits for it, and answers `concurrency.locked` after the lock timeout,
+  as for a busy object. Neither form can succeed; an object that has to act again sets its alarm or enqueues a
+  [job](/docs/capabilities/jobs): both run after the call has committed.
+- **Work the method does not wait for:** a task or a timer the method started, which calls the object later through a
+  scope of its own, is served as any other caller: it waits for the object at most the lock timeout, and runs once the
+  method's call has ended.
+
+A `[ReadsOnly]` method waits for no other call and opens no transaction. It sees the last committed state, or the state
+the caller's own transaction has saved. A page that shows an object uses one:
+
+```csharp
+[ReadsOnly]
+public ValueTask<Result<DeviceHeartbeat?>> HeartbeatAsync(CancellationToken ct) => new(self.State);
+```
+
+## The state
+
+`self.State` is empty for a key nobody has used: the object exists as soon as it is called, and nothing had to create
+it. `self.Clear()` empties the state and the alarm, and then nothing of the object is left in the database.
+
+- **Size:** a state of more than 1 MB as stored is refused. Data of that size belongs in a table.
+- **Two versions at once:** while a deployment rolls, an old node may save a state that a new node has added a member
+  to. A top-level member the running code does not know keeps its value. A member nested deeper is not covered: add
+  new members at the top level, or give the nested type `[JsonExtensionData]`.
+- **A state that cannot be read** fails the call, names the object and the key, and stays as it is.
+- **The name is the identity.** The state is stored under the object's name and key, so a new name is a new, empty
+  object. To rename one, copy its rows in a migration:
+  `UPDATE elarion_durable_objects SET name = 'new.name' WHERE name = 'old.name'`. An alarm that waits stays a job of
+  the old name (`old.name.alarm`), which no class runs any more: cancel those jobs, and set each alarm again with a
+  call of the renamed object.
+
+## The alarm
+
+An object that implements `IDurableAlarm` has one alarm. `self.SetAlarm(time)` replaces the one that is set,
+`self.ClearAlarm()` removes it, and `self.AlarmAt` answers its time while it will still run.
+
+- **When it is due**, `OnAlarmAsync` runs as a call of the object, in the object's tenant and without a user. It may set
+  the next alarm.
+- **It runs for the time it was set for, or not at all.** An alarm that a call moved or cleared before it got hold of
+  the object does not run for the old time. A countdown moved on every event runs once, after the last one.
+- **Its changes take effect exactly once.** The alarm is a job named `{object}.alarm`, retried, taken over after a
+  crash and kept as a [job](/docs/capabilities/jobs) is. An alarm that failed for good is a failed job that an
+  operator can [run again](/docs/capabilities/operating-jobs); `AlarmAt` then answers nothing, and a new `SetAlarm`
+  starts with a fresh number of attempts.
+- **Moving it costs nothing extra.** The time is kept in the object's row; the job only wakes it, and is written only
+  when the alarm comes earlier than the job.
+
+## One object or many
+
+One object handles hundreds of calls a second, not thousands, because each call reads and writes its row under a lock.
+Give each thing its own key: one object per device, per code or per customer scales with them. One object for the
+whole application is a queue that every request waits in.
+
+The EdgeTelemetry sample has one object per device: each ingested batch tells the device's object of its latest
+reading, and the alarm marks the device silent when no newer reading comes within fifteen minutes.
+
+## What the build checks
+
+| Id | What it refuses |
+| --- | --- |
+| [ELDUR001](/docs/reference/diagnostics#eldur--durable-objects) | a class or name that cannot be used, or a key that is not a string, a `Guid` or an integral value |
+| [ELDUR002](/docs/reference/diagnostics#eldur--durable-objects) | a method that returns no `Result`, overloads another, or takes or answers something that is no value |
+| [ELDUR003](/docs/reference/diagnostics#eldur--durable-objects) | a warning: a field or property that can change, which keeps nothing between calls |
+| [ELDUR004](/docs/reference/diagnostics#eldur--durable-objects) | a `[ReadsOnly]` method that changes the state or the alarm |
+| [ELDUR005](/docs/reference/diagnostics#eldur--durable-objects) | an alarm set in a class without `IDurableAlarm` |
+
+## Telemetry
+
+Each call, an alarm's included, is a span `durable object {name}` with the object's name, the method and the outcome.
+`elarion.durable_objects.wait.duration` measures how long calls waited for their object, and
+`elarion.durable_objects.calls` counts them by outcome, both by the object's name. No key or tenant becomes a tag.
+Add `DurableObjectTelemetry.ActivitySourceName` and `.MeterName` to the host's
+[telemetry](/docs/capabilities/telemetry).
+
+## Testing
+
+Alarms are jobs, so the test host runs them as it runs jobs: `host.Jobs.RunDueAsync()` runs every due job by the
+host's `TimeProvider`, without a worker and without waiting.
+
+```csharp
+[Fact]
+public async Task AnUnredeemedCode_IsGoneAfterItExpires() {
+    await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IDurableObjects>()
+        .Get<IPairing>(pairingId).StartAsync("4711", TimeSpan.FromMinutes(10), ct).AsTask());
+
+    clock.Advance(TimeSpan.FromMinutes(11));
+    await host.Jobs.RunDueAsync();                    // the alarm runs and clears the object
+
+    var outcome = await host.RunInScopeAsync((services, ct) => services.GetRequiredService<IDurableObjects>()
+        .Get<IPairing>(pairingId).RedeemAsync("4711", ct).AsTask());
+    outcome.Value.Should().Be(PairingOutcome.Expired);
+}
+```
+
+## PostgreSQL only
+
+Durable objects run on PostgreSQL, with or without Entity Framework Core, under a store per tenant and under NativeAOT.
+An object belongs to its caller's tenant: two tenants with the same key have two objects. SQLite is not supported: a
+host on SQLite with a durable object refuses to start, and names the object and the database. Support is added when
+an application needs it.
+
+## What it is not
+
+- **Not a table.** Nothing can query, list or join the state of many objects. When others need to, use a table.
+- **Not an actor.** Nothing stays in memory between calls, and every call costs a database round trip under a lock.
+- **Not reachable from outside.** No transport offers an object's methods; a handler does.
+
+The design and its trade-offs are in
+[ADR-0231](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0231-a-durable-object-is-a-class-whose-calls-are-transactions.md).

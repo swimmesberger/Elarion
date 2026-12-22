@@ -4,7 +4,7 @@ using Elarion.Abstractions.Authorization;
 namespace Notebook.Api.Modules.Pages.Handlers;
 
 /// <summary>One page by its slug; an unknown slug is <c>404</c>.</summary>
-[Handler("pages.get")]
+[Operation("pages.get")]
 [HttpEndpoint("pages/{slug}")]
 [AllowAnonymous]
 public sealed class GetPage(PageStore pages) : IHandler<GetPage.Query, Result<Page>> {

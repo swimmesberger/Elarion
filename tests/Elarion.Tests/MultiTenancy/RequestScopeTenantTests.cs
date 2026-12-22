@@ -124,11 +124,11 @@ public sealed class RequestScopeTenantTests {
                 Capability = ElarionCapability.Rpc, Module = "Tenancy", Handler = "CurrentTenant"
             });
             e.Services.ConfigureElarionJson(static o => o.EnableReflectionFallback = true);
-            e.Services.AddSingleton(new HandlerDispatcher()
+            e.Services.AddSingleton(new OperationDispatcher()
                 .MapDelegate<CurrentTenantQuery, CurrentTenantResponse>("tenancy.current",
                     static (_, services, _) => ValueTask.FromResult(Result<CurrentTenantResponse>.Success(
                         new CurrentTenantResponse(services.GetRequiredService<ITenantContext>().TenantId))),
-                    HandlerTransports.Rpc)
+                    OperationTransports.Rpc)
                 .Freeze());
             // The modules' routes, as the generated bootstrapper hands them to MapElarion; this module has none.
             e.Services.AddSingleton(new ElarionEndpointMap(static (endpoints, _) => endpoints.MapGroup(string.Empty)));

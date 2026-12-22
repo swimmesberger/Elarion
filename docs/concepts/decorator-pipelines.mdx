@@ -24,9 +24,10 @@ Outermost first. Each stage attaches only when its trigger applies; the three sl
    `IAfterCommit` is registered (runs the enqueued work after the outermost handler succeeded).
 3. [Audit](/docs/concepts/auditing) outcome observer — `[Auditable]`.
 4. **`PipelineSlot.Outer`** — every call, a refused one included.
-5. [Authorization](/docs/concepts/authorization) — every handler that answers `Result`, except `[AllowAnonymous]`
-   handlers and event consumers (which get a marker that their in-process calls are
-   [application calls](/docs/concepts/authorization#on-whose-behalf-the-application-acts)).
+5. [Authorization](/docs/concepts/authorization) — in the way in of every operation (`IOperation<,>`, which a
+   transport resolves), except `[AllowAnonymous]` ones, where it checks who may call; in the handler's pipeline
+   (`IHandler<,>`, which the application resolves) only for a handler with a `[RequireResource]` rule, which it
+   evaluates ([on whose behalf the application acts](/docs/concepts/authorization#on-whose-behalf-the-application-acts)).
 6. [Visibility](/docs/concepts/authorization#members-only-some-callers-see) — a response with `[VisibleWith]`
    members (hides them per caller, outside caching and idempotency).
 7. [Feature gate](/docs/concepts/feature-flags) — `[FeatureGate]`.

@@ -82,17 +82,17 @@ public sealed class OperationWireOpenApiTests {
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
         builder.Services.ConfigureElarionJson(static o => o.EnableReflectionFallback = true);
-        var things = new HandlerClientMetadata { Module = "Things" };
-        builder.Services.AddSingleton(new HandlerDispatcher()
+        var things = new OperationClientMetadata { Module = "Things" };
+        builder.Services.AddSingleton(new OperationDispatcher()
             .MapDelegate<CreateThing, ThingResponse>("things.create",
                 static (request, _, _) => ValueTask.FromResult(Result<ThingResponse>.Success(new ThingResponse(request.Name))),
-                HandlerTransports.Rpc, client: things)
+                OperationTransports.Rpc, client: things)
             .MapDelegate<FindThings, ThingResponse>("things.find",
                 static (_, _, _) => ValueTask.FromResult(Result<ThingResponse>.Success(new ThingResponse("found"))),
-                HandlerTransports.Rpc, client: things)
+                OperationTransports.Rpc, client: things)
             .MapDelegate<CreateThing, ResultUnit>("things.remove",
                 static (_, _, _) => ValueTask.FromResult(Result<ResultUnit>.Success(default)),
-                HandlerTransports.Rpc, client: things)
+                OperationTransports.Rpc, client: things)
             .Freeze());
         builder.Services.AddElarionOperations();
         builder.Services.AddElarionOpenApi(configure);

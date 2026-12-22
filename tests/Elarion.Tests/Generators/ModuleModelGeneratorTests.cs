@@ -70,7 +70,7 @@ public sealed class ModuleModelGeneratorTests {
                 public decimal Rate => rates.Standard;
             }
 
-            [Handler("pricing.export")]
+            [Operation("pricing.export")]
             public sealed class ExportPrices : IHandler<ExportPrices.Query, Result<ExportPrices.Response>> {
                 public sealed record Query;
                 public sealed record Response(string Url);
@@ -505,7 +505,7 @@ public sealed class ModuleModelGeneratorTests {
 
         // The part's handler belongs to the part's module (its namespace is not the module's), and the part's
         // injection makes the module depend on Tax.
-        Slice(run.Source, "HandlerDispatcher AddPricingHandlers(").Should().Contain("\"pricing.export\"");
+        Slice(run.Source, "OperationDispatcher AddPricingHandlers(").Should().Contain("\"pricing.export\"");
         run.Source.Should().Contain(
             "new global::Elarion.Modules.ModuleSwitch { Name = \"Pricing\", IsSwitchable = true, DependsOn = new string[] { \"Tax\" } },");
         run.Source.Should().Contain("return new string[] { \"Tax\", \"Pricing\" };");

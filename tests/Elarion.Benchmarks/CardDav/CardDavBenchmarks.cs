@@ -4,6 +4,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Identity;
 using Elarion.CardDav;
 using Elarion.Contacts;
+using Elarion.Pipeline;
 using Elarion.WebDav;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -30,6 +31,10 @@ public class CardDavBenchmarks {
         services.AddElarionInMemoryDavStore();
         services.AddSingleton<ICurrentUser>(new BenchmarkUser());
         services.AddScoped<IHandler<People, Result<CardDavSourceListing>>, ListPeople>();
+        // The way in the source resolves (spec 0088), which the generator registers for an operation.
+        services.AddScoped<IOperation<People, Result<CardDavSourceListing>>>(static sp =>
+            new Operation<People, Result<CardDavSourceListing>>(
+                sp.GetRequiredService<IHandler<People, Result<CardDavSourceListing>>>()));
         services.AddElarionCardDavSource<People>();
         _services = services.BuildServiceProvider();
 

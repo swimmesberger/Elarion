@@ -9,4 +9,10 @@
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Starts an activation's loop without the execution context of the code that reached the actor first
+         (spec 0086, FR-042). -->
+    <Compile Include="..\Shared\OwnFlow\**\*.cs" LinkBase="OwnFlow"/>
+  </ItemGroup>
+
 </Project>

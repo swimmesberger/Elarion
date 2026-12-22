@@ -23,5 +23,8 @@ public enum InvoiceStatus {
     Sent,
     Paid,
     Overdue,
-    Cancelled
+    Cancelled,
+
+    /// <summary>Still unpaid after the reminders: handed over to the collections agency.</summary>
+    InCollections
 }

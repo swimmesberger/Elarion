@@ -61,6 +61,12 @@ than going through the bus (see
 [calling a handler from other code](/docs/concepts/handlers#calling-a-handler-from-other-code)). Domain
 events are **never broker-portable** — they are an in-process, in-transaction mechanism by definition.
 
+A consumer may publish again, and the bus counts how deep its publishes are nested: a publish nested more than 32
+deep in one scope throws an `InvalidOperationException`, so a cycle of events that publish each other fails instead of
+running until the stack ends. The count belongs to the scope's bus, so it holds within one scope only: a cycle that
+creates a new scope at every step is not bounded by it, and a publish from a task a consumer started and does not wait
+for counts from the top once the publish returned.
+
 <Callout type="warn">
   **A domain-event handler runs nested in the command's pipeline.** Because the domain plane dispatches
   inline in the publisher's scope, a handler-form consumer's decorator pipeline runs *inside* the command
@@ -109,6 +115,12 @@ When in doubt: if the side effect should be undone when the command rolls back, 
 if it should be retried until it succeeds *after* the command is durably committed, it is an
 **integration** event.
 
+An integration event announces a **fact**, to consumers the publisher does not know. When the code knows the one piece
+of work it wants done ("send this mail", "run this export"), or the work needs a delay, a key, a limit or a way to
+follow and cancel it, enqueue a [durable job](/docs/capabilities/jobs) instead;
+[Job, event or after-commit work](/docs/concepts/background-work#job-event-or-after-commit-work) compares the two with
+examples.
+
 A third audience sits past both planes: the **browser**. When a committed fact should nudge connected UIs
 to refresh, project the integration event onto a [client event](/docs/capabilities/events/client-events) —
 an at-most-once hint carrying ids/refs, pushed over Server-Sent Events, with the client converging by
@@ -119,7 +131,7 @@ re-query. It is deliberately not a plane: no delivery guarantee crosses the trus
 In a composed host, event consumers are associated with their owning
 module and registered through that module's generated `ConfigureDefaultServices`, gated by
 `Modules:{Name}:Enabled`. So **disabling a module also stops its events from being consumed** — no
-separate wiring, consistent with how handlers, services, and scheduled jobs gate. A consumer
+separate wiring, consistent with how handlers, services, and node timers gate. A consumer
 whose namespace falls under no module is reported (`ELEVT003`, warning) so it is never silently dropped.
 
 ## Where to next

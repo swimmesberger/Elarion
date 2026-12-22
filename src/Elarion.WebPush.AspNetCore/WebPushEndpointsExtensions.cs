@@ -5,6 +5,7 @@ using Elarion;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Results;
+using Elarion.Hosting;
 using Elarion.WebPush;
 using Elarion.WebPush.AspNetCore;
 using Microsoft.AspNetCore.Http;
@@ -25,7 +26,7 @@ namespace Microsoft.AspNetCore.Builder;
 /// <item><c>POST {prefix}/unsubscribe</c> with <c>{"endpoint":"…"}</c> → <c>204</c></item>
 /// </list>
 /// The endpoints are HTTP bindings for three <b>handlers the application declares</b>, not an implementation:
-/// each request is dispatched to the <see cref="IHandler{TRequest,TResponse}"/> registered for
+/// each request is dispatched to the way in, <see cref="IOperation{TRequest,TResponse}"/>, of the operation declared for
 /// <see cref="PushSubscriptionRequest"/>, <see cref="WebPushUnsubscribeRequest"/> and
 /// <see cref="WebPushPublicKeyRequest"/>, so the full handler pipeline applies — global authorization rules,
 /// tenant and realm rules, audit, rate limiting, validation. A handler's failure maps to a bodyless status
@@ -33,7 +34,7 @@ namespace Microsoft.AspNetCore.Builder;
 /// anonymous, <c>403</c> forbidden); a malformed body is answered <c>401</c>/<c>403</c>
 /// by the handler's admission gate when the caller may not call it at all, otherwise <c>400</c>. The handlers
 /// usually delegate to <see cref="WebPushSubscriptionService"/>. <see cref="MapElarionWebPush"/> fails at
-/// startup, naming what is missing, when one of the three handlers is not registered — there is no undecorated
+/// startup, naming what is missing, when one of the three handlers is not registered or is no operation — there is no undecorated
 /// fallback to bypass the pipeline by accident. Apply endpoint-level conventions
 /// (<c>.RequireAuthorization()</c>) to the returned group as for any minimal API.
 /// </summary>
@@ -84,13 +85,28 @@ public static class WebPushEndpointsExtensions {
             missing.Add("IHandler<WebPushUnsubscribeRequest> (unsubscribe)");
         if (!probe.IsService(typeof(IHandler<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>>)))
             missing.Add("IHandler<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>> (public key)");
-        if (missing.Count == 0) return;
+        if (missing.Count > 0)
+            throw new InvalidOperationException(
+                "MapElarionWebPush dispatches to handlers the application declares, so the handler pipeline (authorization "
+                + "rules, audit, rate limiting) applies to the Web Push endpoints, but no handler is registered for: "
+                + string.Join("; ", missing)
+                + ". Declare [Operation]s that delegate to WebPushSubscriptionService (see the Web Push capability page).");
 
-        throw new InvalidOperationException(
-            "MapElarionWebPush dispatches to handlers the application declares, so the handler pipeline (authorization "
-            + "rules, audit, rate limiting) applies to the Web Push endpoints, but no handler is registered for: "
-            + string.Join("; ", missing)
-            + ". Declare [Handler]s that delegate to WebPushSubscriptionService (see the Web Push capability page).");
+        // A browser is a caller: the endpoints resolve the way in, which a handler that is no operation has not (spec 0086,
+        // FR-043; ADR-0246).
+        var refusals = new[] {
+                HandlerWayIn.Refusal(services, typeof(PushSubscriptionRequest),
+                    typeof(IOperation<PushSubscriptionRequest, Result<Unit>>), "the Web Push subscribe endpoint"),
+                HandlerWayIn.Refusal(services, typeof(WebPushUnsubscribeRequest),
+                    typeof(IOperation<WebPushUnsubscribeRequest, Result<Unit>>), "the Web Push unsubscribe endpoint"),
+                HandlerWayIn.Refusal(services, typeof(WebPushPublicKeyRequest),
+                    typeof(IOperation<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>>),
+                    "the Web Push public-key endpoint")
+            }
+            .OfType<string>()
+            .ToList();
+        if (refusals.Count > 0)
+            throw new InvalidOperationException(string.Join(" ", refusals));
     }
 
     private static object[] BodylessResponses() {
@@ -103,8 +119,9 @@ public static class WebPushEndpointsExtensions {
     }
 
     private static async Task GetPublicKeyAsync(HttpContext context) {
+        // A transport is always a caller's entry (ADR-0245): the operation's way in checks the caller.
         var handler = context.RequestServices
-            .GetRequiredService<IHandler<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>>>();
+            .GetRequiredService<IOperation<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>>>();
         var result = await handler.HandleAsync(new WebPushPublicKeyRequest(), context.RequestAborted);
         if (!result.IsSuccess) {
             context.Response.StatusCode = ToStatusCode(result.Error);
@@ -124,7 +141,8 @@ public static class WebPushEndpointsExtensions {
             return;
         }
 
-        var handler = context.RequestServices.GetRequiredService<IHandler<PushSubscriptionRequest, Result<Unit>>>();
+        // A transport is always a caller's entry (ADR-0245): the operation's way in checks the caller.
+        var handler = context.RequestServices.GetRequiredService<IOperation<PushSubscriptionRequest, Result<Unit>>>();
         var result = await handler.HandleAsync(
             request with { UserAgent = context.Request.Headers.UserAgent.ToString() }, context.RequestAborted);
         context.Response.StatusCode = result.IsSuccess ? StatusCodes.Status204NoContent : ToStatusCode(result.Error);
@@ -137,7 +155,8 @@ public static class WebPushEndpointsExtensions {
             return;
         }
 
-        var handler = context.RequestServices.GetRequiredService<IHandler<WebPushUnsubscribeRequest, Result<Unit>>>();
+        // A transport is always a caller's entry (ADR-0245): the operation's way in checks the caller.
+        var handler = context.RequestServices.GetRequiredService<IOperation<WebPushUnsubscribeRequest, Result<Unit>>>();
         var result = await handler.HandleAsync(request, context.RequestAborted);
         context.Response.StatusCode = result.IsSuccess ? StatusCodes.Status204NoContent : ToStatusCode(result.Error);
     }
@@ -145,7 +164,7 @@ public static class WebPushEndpointsExtensions {
     // A body that does not bind is a 400 — unless the caller may not call the handler at all, in which case the
     // handler's admission gate answers 401/403 first, so an anonymous caller never learns the request shape.
     private static async Task RejectUnboundAsync<TRequest>(HttpContext context) {
-        var denial = await HandlerGates.EvaluateAsync<TRequest>(context.RequestServices, context.RequestAborted);
+        var denial = await OperationGates.EvaluateAsync<TRequest>(context.RequestServices, context.RequestAborted);
         context.Response.StatusCode = denial is null ? StatusCodes.Status400BadRequest : ToStatusCode(denial);
     }
 

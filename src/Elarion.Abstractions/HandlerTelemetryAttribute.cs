@@ -19,7 +19,7 @@ namespace Elarion.Abstractions;
 /// [HandlerTelemetry(HandlerTelemetryMode.None)]   // the whole hot module opts down
 /// public sealed class RealtimeModule;
 ///
-/// [Handler]
+/// [Operation]
 /// [HandlerTelemetry(HandlerTelemetryMode.Full)]   // one cold handler opts back in
 /// public sealed class ReloadConfiguration(...) : IHandler&lt;ReloadConfiguration.Command, Result&lt;Unit&gt;&gt; { ... }
 /// </code>

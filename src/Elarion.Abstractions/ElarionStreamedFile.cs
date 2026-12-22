@@ -15,7 +15,7 @@ public enum FileDisposition {
 }
 
 /// <summary>
-/// A streamed file response of an HTTP-only <c>[HttpEndpoint]</c> handler: content that is written to the response
+/// A streamed file response of an operation carried by its <c>[HttpEndpoint]</c>: content that is written to the response
 /// body after the handler pipeline has run, so it is never buffered — a stored blob, or an archive built on the fly.
 /// It keeps what a host-mapped route loses: authorization, the module's feature gate, validation and the declared
 /// error contract all apply before a byte is written.
@@ -23,7 +23,7 @@ public enum FileDisposition {
 /// <remarks>
 /// <para>
 /// Only HTTP can carry it. The JSON surfaces (JSON-RPC, MCP, connections) and the replaying decorators
-/// (<c>[Idempotent]</c>, <c>[Cacheable]</c>) need a payload that serializes, so a <c>[Handler]</c> or a cached or
+/// (<c>[Idempotent]</c>, <c>[Cacheable]</c>) need a payload that serializes, so an <c>[Operation]</c> or a cached or
 /// idempotent handler that responds with it is a compile-time error. A file a JSON client must receive is an
 /// <see cref="ElarionFile"/> (small) or a pending blob the client downloads (large); see ADR-0098.
 /// </para>
@@ -33,6 +33,11 @@ public enum FileDisposition {
 /// a missing record can still answer <c>404</c>, and write the bytes in the content. Once the first byte is sent a
 /// failure can no longer change the status, so the HTTP layer aborts the connection instead of completing a truncated
 /// file.
+/// </para>
+/// <para>
+/// The writer of <see cref="FromWriter"/> and the open of <see cref="Deferred"/> are the application's code (ADR-0246):
+/// a handler they send through <c>IHandlerSender</c> runs, a handler that is no operation included, and a dispatch by
+/// name from them is still a caller's.
 /// </para>
 /// <para>
 /// When only reading the content can tell whether the file exists, or what its name and type are — an attachment found
@@ -228,6 +233,7 @@ public sealed record ElarionStreamedFile : IAsyncDisposable {
         if (_open is null) return this;
 
         var opened = await _open(cancellationToken).ConfigureAwait(false);
+
         if (opened.IsSuccess && opened.Value.IsDeferred) {
             await opened.Value.DisposeAsync().ConfigureAwait(false);
             throw new InvalidOperationException("A deferred file's open answered another deferred file; answer the file.");
@@ -353,10 +359,9 @@ public sealed record ElarionStreamedFile : IAsyncDisposable {
             throw new InvalidOperationException("A deferred file has no content of its own; write the file OpenAsync answers.");
 
         if (_openRange is not null) return WriteWholeAsync(destination, cancellationToken);
+        if (_writer is null) return _content!.CopyToAsync(destination, cancellationToken);
 
-        return _writer is not null
-            ? _writer(destination, cancellationToken)
-            : _content!.CopyToAsync(destination, cancellationToken);
+        return _writer(destination, cancellationToken);
     }
 
     private async Task WriteWholeAsync(Stream destination, CancellationToken cancellationToken) {

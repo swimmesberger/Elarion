@@ -33,6 +33,15 @@ public interface IStoreLoop {
     /// <returns>One result per store, by tenant id.</returns>
     Task<IReadOnlyList<TenantRunResult>> ForEachStoreAsync(Func<IServiceScopeFactory, CancellationToken, Task> work,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The application's own store, the one that belongs to no tenant (the tenant catalog), as a scope factory whose
+    /// scopes are on it and in no tenant: their SQL session, their unit of work and their database are that store's. A
+    /// worker whose work also belongs to the application, as the job worker's does for the jobs kept there (ADR-0224),
+    /// runs it here once more, beside <see cref="ForEachStoreAsync"/>. A host with one database registers no loop, and
+    /// its one database is its own store.
+    /// </summary>
+    IServiceScopeFactory OwnStore { get; }
 }
 
 /// <summary>

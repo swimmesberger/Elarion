@@ -220,11 +220,11 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
     public async Task Spec0090_FR009_AnUpsertWithoutATransactionThatFails_StoresNothingAndLeavesNothing(string mechanism) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        using var forced = BulkMechanisms.Force(mechanism);
         var stored = await StoreCountersAsync("atomic", 1);
         var fresh = NewCounters("atomic-new", 3);
 
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         // Held open so the check below sees the session the call ran on, temporary tables included.
         await context.Database.OpenConnectionAsync(Ct);
         var act = async () => await context.Counters.ExecuteUpsertAsync(
@@ -243,8 +243,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
     public async Task Spec0090_FR009_AnUpsertInTheContextsTransaction_LeavesNoStagingTableInIt(string mechanism) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         await using var transaction = await context.Database.BeginTransactionAsync(Ct);
         await context.Counters.ExecuteUpsertAsync(NewCounters("in-tx", 3), Ct);
 
@@ -275,8 +275,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
         var (stored, incoming) = await StoreReadingsAsync();
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var written = await context.Readings.ExecuteUpsertAsync(incoming,
             u => u.Match(r => new { r.DeviceId, r.At }).SetProperties(r => r.Value), Ct);
 
@@ -294,8 +294,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
         var (stored, incoming) = await StoreReadingsAsync();
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         await context.Readings.ExecuteUpsertAsync(incoming,
             u => u.Match(r => new { r.DeviceId, r.At }).SetProperties(r => new { r.Value, r.ReceivedAt }), Ct);
 
@@ -315,8 +315,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
             Id = s.Id, Email = s.Email, Plan = "pro", Seats = s.Seats + 10
         }).ToList();
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         await context.Subscriptions.ExecuteUpsertAsync(incoming, u => u.SetAllExcept(s => s.Plan), Ct);
 
         var read = await ReadSubscriptionsAsync(stored);
@@ -337,8 +337,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
             .Concat(fresh)
             .ToList();
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var written = await context.Counters.ExecuteUpsertAsync(incoming, u => u.SetProperty(c => c.Count, -7), Ct);
 
         written.Should().Be(5);
@@ -362,8 +362,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
             Id = s.Id, Email = s.Email, Plan = "pro", Seats = 5
         }).ToList();
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         await context.Subscriptions.ExecuteUpsertAsync(incoming,
             u => u.SetAllExcept(s => s.Seats).SetProperty(s => s.Seats, 99).SetProperty(s => s.Plan, "it's enterprise"),
             Ct);
@@ -387,8 +387,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
             return next;
         }).ToList();
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         await context.ValueRows.ExecuteUpsertAsync(incoming, u => u
             .SetAllExcept(r => r.Note)
             .SetProperty(r => r.Code, new DeviceCode("const'; DROP TABLE bulk_value_rows; --"))
@@ -424,8 +424,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
         var incoming = new[] { live.Email, archived.Email }
             .Select(email => new BulkSubscription { Id = Guid.CreateVersion7(), Email = email, Plan = "pro", Seats = 9 })
             .ToList();
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var written = await context.Subscriptions.ExecuteUpsertAsync(incoming, u => u.Match(s => s.Email), Ct);
 
         written.Should().Be(2);
@@ -455,8 +455,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
             new() { Id = stored[0].Id, Key = stored[0].Key, Count = 2 }
         ];
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var act = async () => await context.Counters.ExecuteUpsertAsync(incoming, Ct);
 
         var thrown = await act.Should().ThrowAsync<InvalidOperationException>()
@@ -476,8 +476,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
         var fresh = NewCounters("twice-dn", 1).Single();
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var written = await context.Counters.ExecuteUpsertAsync(
             [fresh, new BulkCounter { Id = Guid.CreateVersion7(), Key = fresh.Key, Count = 5 }],
             u => u.Match(c => c.Key).DoNothing(), Ct);
@@ -499,8 +499,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
             .Concat(fresh)
             .ToList();
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var written = await context.Counters.ExecuteUpsertAsync(incoming,
             u => u.SetProperty(c => c.Count, (stored, incoming) => stored.Count + incoming.Count), Ct);
 
@@ -524,8 +524,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
         var incoming = stored.Select(s => new BulkSubscription { Id = s.Id, Email = s.Email, Plan = "pro", Seats = 1 })
             .ToList();
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         await context.Subscriptions.ExecuteUpsertAsync(incoming, u => u.SetProperty(s => s.Plan, "import"), Ct);
 
         var read = await ReadSubscriptionsAsync(stored);
@@ -545,8 +545,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
         var incoming = UpsertExpressionTests.IncomingScore(stored);
         incoming.Label = "incoming";
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         await context.Scores.ExecuteUpsertAsync([incoming], u => u
             .SetAllExcept(s => s.CreatedAt)
             .SetProperty(s => s.Hits, (stored, incoming) => stored.Hits + incoming.Hits), Ct);
@@ -582,8 +582,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
             }
         ];
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var written = await context.Readings.ExecuteUpsertAsync(incoming, u => u
             .Match(r => new { r.DeviceId, r.At })
             .Where((stored, incoming) => incoming.ReceivedAt > stored.ReceivedAt), Ct);
@@ -608,8 +608,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
             new() { Id = stored[1].Id, Key = stored[1].Key + "-down", Count = stored[1].Count - 5 }
         ];
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var written = await context.Counters.ExecuteUpsertAsync(incoming,
             u => u.Where((stored, incoming) => incoming.Count > stored.Count), Ct);
 
@@ -633,8 +633,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
             .Select(s => new BulkSubscription { Id = Guid.CreateVersion7(), Email = s.Email, Plan = "pro", Seats = 1 })
             .ToList();
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var written = await context.Subscriptions.ExecuteUpsertAsync(incoming, u => u
             .Match(s => s.Email)
             .Where((stored, incoming) => incoming.Seats > stored.Seats && stored.ArchivedAt == null), Ct);
@@ -660,8 +660,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
         incomingBothNull.Best = null;
         var incomingOneNull = UpsertExpressionTests.IncomingScore(oneNull);
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var written = await context.Scores.ExecuteUpsertAsync([incomingBothNull, incomingOneNull], u => u
             .SetProperty(s => s.Result, 1)
             .Where((stored, incoming) => stored.Best == incoming.Best), Ct);
@@ -690,8 +690,8 @@ public sealed class BulkUpsertTests(BulkOperationsFixture fixture) : IClassFixtu
             Address = new ShippingAddress { Street = "t", Geo = new GeoPoint { Latitude = 1.5, Longitude = 2 } }
         };
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         await context.Shipments.ExecuteUpsertAsync([incoming], u => u
             .SetProperty(s => s.Address.Geo.Latitude,
                 (stored, incoming) => stored.Address.Geo.Latitude + incoming.Address.Geo.Latitude)

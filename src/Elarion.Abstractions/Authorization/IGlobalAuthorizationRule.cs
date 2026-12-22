@@ -35,12 +35,13 @@ namespace Elarion.Abstractions.Authorization;
 /// that does not declare itself allowed in some session mode, failing closed on an undeclared one.
 /// </para>
 /// <para>
-/// <b>A rule runs where a caller enters the application.</b> Every operation is authorized — by its declared
-/// requirements, or by the implicit one (an authenticated caller holding the operation's permission, ADR-0141) — so a
-/// rule covers every handler except three: an <c>[AllowAnonymous]</c> handler, an <b>event consumer</b> (a handler
-/// whose request implements <c>IDomainEvent</c>/<c>IIntegrationEvent</c>, which acts on behalf of the application),
-/// and a handler another handler, consumer or job calls in process without declaring a requirement of its own (the
-/// call that entered was already authorized, rules included).
+/// <b>A rule runs where a caller enters the application, and only there</b> (ADR-0245). Every operation a caller
+/// reaches is authorized — by its declared requirements, or by the implicit one (an authenticated caller holding the
+/// operation's permission, ADR-0141) — so a rule covers every caller except one who reaches an <c>[AllowAnonymous]</c>
+/// operation. It never runs for a handler the application sends in process, through its handler registration: the handler an
+/// admitted operation sends, an event consumer, a job, a schedule, a node timer, a workflow step or a durable object.
+/// The call that entered was already authorized, rules included, and work the application starts by itself has no
+/// caller. A condition that must also hold for that work belongs in the handler, or in the code that starts the work.
 /// </para>
 /// </remarks>
 /// <example>

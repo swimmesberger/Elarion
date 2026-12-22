@@ -165,7 +165,7 @@ public sealed class AgentToolTests {
             .AddSingleton<IRpcMcpMetadataSource>(new RpcMcpMetadataSource([
                 new RpcMcpMethodMetadata {
                     MethodName = "notes.list", RequestType = typeof(ListNotes), Module = "Notes",
-                    Transports = Elarion.Abstractions.HandlerTransports.Agent
+                    Transports = Elarion.Abstractions.OperationTransports.Agent
                 }
             ]))
             .BuildServiceProvider();

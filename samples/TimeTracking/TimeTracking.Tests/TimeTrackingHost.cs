@@ -1,5 +1,6 @@
 extern alias lite;
 using System.Security.Claims;
+using Elarion.Sql.PostgreSql;
 using Elarion.Testing.PostgreSql;
 using Elarion.Testing.Sql;
 using Microsoft.AspNetCore.Hosting;
@@ -65,6 +66,16 @@ public sealed class TimeTrackingHost : SampleHost<Program> {
     public static WebApplicationFactory<Program> Factory(string connectionString,
         params (string Module, string Enabled)[] switches) {
         return Factory(connectionString, static _ => { }, switches);
+    }
+
+    /// <summary>
+    /// A host of its own over <paramref name="connectionString"/> that runs as <paramref name="module"/> (ADR-0248): every
+    /// connection of its database starts with that module's role, so the database refuses whatever lies outside the
+    /// module. The roles exist once the database is migrated, as the fixture's own host migrates it.
+    /// </summary>
+    public static WebApplicationFactory<Program> RunningAs(string module, string connectionString) {
+        return Factory(connectionString,
+            services => services.AddSingleton(new PostgreSqlModuleRoleOptions { RunAs = module }));
     }
 }
 

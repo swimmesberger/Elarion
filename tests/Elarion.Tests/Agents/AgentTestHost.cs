@@ -12,6 +12,7 @@ using Elarion.Abstractions.Results;
 using Elarion.Abstractions.Agents;
 using Elarion.Agents;
 using Elarion.Auditing;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -270,8 +271,8 @@ public sealed class AgentTestHost : IAsyncDisposable {
             .AccessMode(AgentAccessMode.ReadWrite, AgentAccessMode.ReadWrite));
         configure?.Invoke(builder);
 
-        var notes = new HandlerClientMetadata { Module = "Notes" };
-        var dispatcher = new HandlerDispatcher()
+        var notes = new OperationClientMetadata { Module = "Notes" };
+        var dispatcher = new OperationDispatcher()
             .Map<ListNotes, NoteList>("notes.list", client: notes)
             .Map<CreateNote, Note>("notes.create", idempotent: true, client: notes)
             .Map<ImportNotes, ImportOutcome>("notes.import", client: notes)
@@ -281,7 +282,7 @@ public sealed class AgentTestHost : IAsyncDisposable {
                     Decision = new DecisionContract { Options = ["keep", "archive"] }
                 }
             ])
-            .Map<PurgeNotes, Unit>("notes.purge", HandlerTransports.All & ~HandlerTransports.Agent, client: notes)
+            .Map<PurgeNotes, Unit>("notes.purge", OperationTransports.All & ~OperationTransports.Agent, client: notes)
             .Freeze();
 
         collection.AddElarionClaimsCurrentUser();
@@ -295,12 +296,18 @@ public sealed class AgentTestHost : IAsyncDisposable {
         collection.AddScoped<CapturingKeySeed>();
         collection.AddScoped<IIdempotencyKeySeed>(static sp => sp.GetRequiredService<CapturingKeySeed>());
         collection.AddScoped<IHandler<ListNotes, Result<NoteList>>, ListNotesHandler>();
+        collection.AddWayIn<ListNotes, Result<NoteList>>();
         collection.AddScoped<IHandler<CreateNote, Result<Note>>, CreateNoteHandler>();
+        collection.AddWayIn<CreateNote, Result<Note>>();
         collection.AddScoped<IHandler<ImportNotes, Result<ImportOutcome>>, ImportNotesHandler>();
+        collection.AddWayIn<ImportNotes, Result<ImportOutcome>>();
         collection.AddScoped<IHandler<ArchiveNote, Result<Unit>>, ArchiveNoteHandler>();
+        collection.AddWayIn<ArchiveNote, Result<Unit>>();
         collection.AddScoped<IHandler<PurgeNotes, Result<Unit>>, PurgeNotesHandler>();
+        collection.AddWayIn<PurgeNotes, Result<Unit>>();
         collection.AddElarionAgents(options, directory);
         collection.AddScoped<IStreamHandler<Elarion.Agents.Operations.AgentRunRequest, JsonElement>, Elarion.Agents.Operations.RunAgent>();
+        collection.AddStreamWayIn<Elarion.Agents.Operations.AgentRunRequest, JsonElement>();
     }
 
     /// <summary>Opens a session with <paramref name="agent"/> as <paramref name="user"/>.</summary>

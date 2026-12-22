@@ -5,12 +5,12 @@ namespace Elarion.Abstractions.Resilience;
 /// </summary>
 /// <remarks>
 /// Generated policy registration stores this implementation-neutral metadata. Runtime
-/// adapters can turn it into executable pipelines, and scheduler-deferred retry can compute
+/// adapters can turn it into executable pipelines, and the job store can compute a durable job's
 /// attempts and due times from it directly.
 /// </remarks>
 public sealed record ResiliencePolicyMetadata {
     /// <summary>
-    /// Stable policy name used by handlers, scheduled jobs, generated references, and runtime adapters.
+    /// Stable policy name used by handlers, durable jobs, generated references, and runtime adapters.
     /// </summary>
     public required string Name { get; init; }
 

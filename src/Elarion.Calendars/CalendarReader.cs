@@ -13,7 +13,7 @@ namespace Elarion.Calendars;
 /// <remarks>Registered as a singleton by <c>AddElarionCalendars</c>; it holds no per-read state.</remarks>
 /// <example>
 /// <code>
-/// [Handler]
+/// [Operation]
 /// public sealed class ImportCollections(CalendarReader reader) : IHandler&lt;ImportCalendar, Result&lt;int&gt;&gt; {
 ///     public async ValueTask&lt;Result&lt;int&gt;&gt; HandleAsync(ImportCalendar command, CancellationToken ct) {
 ///         await using var stream = command.File.OpenReadStream();

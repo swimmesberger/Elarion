@@ -8,7 +8,7 @@ namespace Elarion.Abstractions.Caching;
 /// the caller but deliberately not stored.
 /// <para>
 /// Without tags the entry is tagged with the query's resources (ADR-0141): the prefix of its operation name up to the
-/// last dot plus what <c>[Reads]</c> declares, so <c>[Handler("invoices.list")] [Cacheable]</c> is tagged
+/// last dot plus what <c>[Reads]</c> declares, so <c>[Operation("invoices.list")] [Cacheable]</c> is tagged
 /// <c>invoices</c> and every command whose name starts with <c>invoices.</c> evicts it. Name tags only for what differs.
 /// </para>
 /// </remarks>

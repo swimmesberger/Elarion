@@ -14,7 +14,7 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 /// compile time and emits an AOT-safe <c>RequestDelegate</c> registration (ADR-0071) — no reflection-based
 /// binding anywhere in the published binary.
 /// </remarks>
-[Handler("telemetry.latest")]
+[Operation("telemetry.latest")]
 [HttpEndpoint("devices/{deviceId}/latest")]
 public sealed partial class GetLatestReading(ISqlSession db)
     : IHandler<GetLatestReading.Query, Result<ReadingRow>> {

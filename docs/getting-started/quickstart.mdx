@@ -126,7 +126,7 @@ statement is SQL you write. See [SQL mapping](/docs/capabilities/sql-mapping).
 
 ### Write the handlers
 
-Handlers are the unit of work. Each is exposed as an operation with `[Handler]`, injects the scoped `ISqlSession`,
+Handlers are the unit of work. Each is exposed as an operation with `[Operation]`, injects the scoped `ISqlSession`,
 and returns a `Result<T>`.
 
 ```csharp title="MyApp.Application/Modules/Clients/Handlers/CreateClient.cs"
@@ -137,8 +137,8 @@ using MyApp.Application.Data;
 
 namespace MyApp.Application.Modules.Clients.Handlers;
 
-[Handler("clients.create")]
-[AllowAnonymous]   // the quickstart has no sign-in; a handler otherwise requires the permission "clients.create"
+[Operation("clients.create")]
+[AllowAnonymous]   // the quickstart has no sign-in; an operation otherwise requires the permission "clients.create"
 public sealed class CreateClient(ISqlSession db)
     : IHandler<CreateClient.Command, Result<CreateClient.Response>> {
     public sealed record Command(string Name) : ICommand;
@@ -159,7 +159,7 @@ using MyApp.Application.Data;
 
 namespace MyApp.Application.Modules.Clients.Handlers;
 
-[Handler("clients.get")]
+[Operation("clients.get")]
 [AllowAnonymous]
 public sealed class GetClient(ISqlSession db)
     : IHandler<GetClient.Query, Result<GetClient.Response>> {
@@ -218,7 +218,7 @@ builder.Services.AddElarionMigrations(
     migrations => migrations.AddScripts(typeof(ClientsModule).Assembly, "MyApp.Application.Migrations."));
 
 // Composes every module (gated by Modules:{Name}:Enabled), contributes every enabled module's source-generated JSON
-// metadata to the canonical serializer, and builds the one handler dispatcher the operations run on. UsePostgreSql
+// metadata to the canonical serializer, and builds the one operation dispatcher the operations run on. UsePostgreSql
 // names the database: the scoped ISqlSession the handlers inject is the unit of work of every request.
 builder.AddElarion(elarion => elarion.UsePostgreSql(builder.Configuration.GetConnectionString("Default")));
 

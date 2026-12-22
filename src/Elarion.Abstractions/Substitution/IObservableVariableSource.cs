@@ -4,7 +4,7 @@ namespace Elarion.Abstractions.Substitution;
 
 /// <summary>
 /// An <see cref="IVariableSource"/> that can signal when its values may have changed, so consumers can react
-/// to runtime changes (for example the scheduler re-resolving a job's <c>${...}</c> schedule live) rather
+/// to runtime changes (for example a node timer re-resolving its <c>${...}</c> interval live) rather
 /// than only re-reading on their next natural cycle. Sources that cannot observe change (a static dictionary)
 /// simply do not implement this.
 /// </summary>

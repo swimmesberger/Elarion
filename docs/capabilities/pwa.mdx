@@ -335,10 +335,9 @@ call instead, and there neither transport can tell:
   indistinguishable from being offline. Cloudflare Access and Google IAP answer `401` instead when the request carries
   `X-Requested-With: XMLHttpRequest` (ASP.NET Core's cookie handler does too), oauth2-proxy when it carries
   `Accept: application/json`.
-- **`EventSource`** cannot send headers. Redirected off-origin it retries forever; answered with a `401` or a login
-  page it gives up. Either way the live updates stop without a sign.
+The generated events client reads its stream with `fetch` too, so it meets the same failure.
 
-`createSessionRenewal()` turns both into one signal and answers it with **one reload**, which lets the proxy renew the
+`createSessionRenewal()` turns it into one signal and answers it with **one reload**, which lets the proxy renew the
 session and lands the user on the page they were on:
 
 ```ts title="src/lib/rpc.ts"
@@ -349,16 +348,16 @@ import { createRpcApi } from '@/generated/rpc-client'
 const session = createSessionRenewal({ onSignedOut: () => signedOut.set(true) })
 
 export const rpc = createRpcApi({ fetch: session.fetch })
-export const events = createElarionEvents({ url: '/events', eventSource: session.eventSource })
+export const events = createElarionEvents({ url: '/events', fetch: session.fetch })
 ```
 
 - **`session.fetch`** adds `X-Requested-With: XMLHttpRequest` and `Accept: application/json` (unless the call sets
   them) and fetches with `redirect: 'manual'`, so a proxy that redirects anyway yields a readable opaque redirect
   instead of a CORS failure. A `401` or a redirect reloads the page, and the call never settles — the page goes away
   instead of flashing an error first.
-- **`session.eventSource`** opens the platform `EventSource` and, when the stream reports an error, probes the same
-  URL once with those headers (at most every 10 s, `probeIntervalMs`). Only a `401` or a redirect renews; a network
-  error is left to the stream's own retries, and the generated events client reopens a stream that gave up.
+- **The event stream** goes through the same `session.fetch`, which keeps the stream's `Accept: text/event-stream`. A
+  `401` or a redirect on the stream renews like any other call; a network error is left to the events client, which
+  reopens the stream after a backoff.
 - **One reload per minute at most.** The time of the last renewal is kept in `sessionStorage`; an expiry within 60 s
   of it (`reloadGuardMs`) is not one a reload can renew — the proxy denies the person, or the app itself answers
   `401` — so the answer passes through and `onSignedOut` runs: show a signed-out state with a button that reloads.

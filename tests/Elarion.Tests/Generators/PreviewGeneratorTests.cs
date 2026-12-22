@@ -187,7 +187,7 @@ public sealed class PreviewGeneratorTests {
 
                                 {{Outcome}}
 
-                                    [Handler(Scope = ServiceScope.Singleton)]
+                                    [Operation, HandlerScope(ServiceScope.Singleton)]
                                     public sealed class ImportHandler : IHandler<ImportCommand, Result<ImportOutcome>> {
                                         public ValueTask<Result<ImportOutcome>> HandleAsync(ImportCommand request, CancellationToken ct) =>
                                             ValueTask.FromResult<Result<ImportOutcome>>(new ImportOutcome(1, 0));

@@ -9,63 +9,65 @@ namespace Elarion.Pipeline;
 /// the outermost handler of a scope opens, and runs once that handler succeeded (ADR-0123).
 /// </summary>
 /// <remarks>
-/// The queue that is open is an <see cref="AsyncLocal{T}"/> frame naming the instance that opened it. A frame flows
-/// into the handlers a running handler dispatches, but not between sibling tasks, so two messages dispatched
-/// concurrently on one reused connection scope keep separate queues; and a handler dispatched into another scope opens
-/// its own, because its transaction is its own.
+/// <para>
+/// The queue that is open is a field of this scoped instance (ADR-0247): a handler sent while another handler of the
+/// scope runs joins its queue, and a handler sent into another scope opens its own, because its transaction is its
+/// own. A scope serves one flow at a time, so code that sends two handlers at once gives each its own scope; two
+/// handlers running at once in one scope share the one queue and its outcome.
+/// </para>
+/// <para>
+/// Work is the application's code (ADR-0246): a handler it sends through <see cref="Abstractions.IHandlerSender"/> is not
+/// asked who may call, whoever enqueued the work.
+/// </para>
 /// </remarks>
 public sealed class AfterCommitWork : IAfterCommit {
-    private static readonly AsyncLocal<Frame?> CurrentFrame = new();
+    private Frame? _open;
 
     /// <inheritdoc />
     public void Enqueue(Func<CancellationToken, ValueTask> work) {
         ArgumentNullException.ThrowIfNull(work);
-        var frame = OwnFrame() ?? throw new InvalidOperationException(
+        var frame = _open ?? throw new InvalidOperationException(
             "After-commit work can only be enqueued while a handler of this scope runs. Work that runs outside a " +
             "handler, or from inside other after-commit work, has nothing that would run it: dispatch a handler, or " +
             "write durable work (an outbox message or a leased-work item).");
         frame.Add(work);
     }
 
-    /// <summary>The frame this instance opened and that flows to the caller, or <see langword="null"/>.</summary>
-    internal Frame? OwnFrame() {
-        return CurrentFrame.Value is { } frame && ReferenceEquals(frame.Owner, this) ? frame : null;
-    }
+    /// <summary>The queue that is open in this scope, or <see langword="null"/>.</summary>
+    internal Frame? OpenFrame => _open;
 
-    /// <summary>Opens a new frame for this instance and returns the one it replaces, to restore later.</summary>
+    /// <summary>Opens a new queue in this scope and returns the one it replaces, to restore later.</summary>
     internal Frame? Open(out Frame opened) {
-        var previous = CurrentFrame.Value;
-        opened = new Frame(this);
-        CurrentFrame.Value = opened;
+        var previous = _open;
+        opened = new Frame();
+        _open = opened;
         return previous;
     }
 
-    /// <summary>Restores the frame that was current before <see cref="Open"/>.</summary>
-    internal static void Restore(Frame? previous) {
-        CurrentFrame.Value = previous;
+    /// <summary>Restores the queue that was open before <see cref="Open"/>.</summary>
+    internal void Restore(Frame? previous) {
+        _open = previous;
     }
 
     /// <summary>
-    /// The length of the open queue, for a decorator that may have to discard what is enqueued under it
+    /// The length of the open queue, for a stage that may have to discard what is enqueued under it
     /// (<see cref="DiscardTo"/>); 0 when no queue is open.
     /// </summary>
-    internal static int Mark() {
-        return CurrentFrame.Value?.Count ?? 0;
+    internal int Mark() {
+        return _open?.Count ?? 0;
     }
 
     /// <summary>
     /// Discards the work enqueued since <paramref name="mark"/> in the open queue: a rolled-back preview runs none of
     /// the work its handler enqueued.
     /// </summary>
-    internal static void DiscardTo(int mark) {
-        CurrentFrame.Value?.TruncateTo(mark);
+    internal void DiscardTo(int mark) {
+        _open?.TruncateTo(mark);
     }
 
     /// <summary>One open queue; the list is allocated on the first enqueue.</summary>
-    internal sealed class Frame(AfterCommitWork owner) {
+    internal sealed class Frame {
         private List<Func<CancellationToken, ValueTask>>? _work;
-
-        public AfterCommitWork Owner { get; } = owner;
 
         public int Count => _work?.Count ?? 0;
 

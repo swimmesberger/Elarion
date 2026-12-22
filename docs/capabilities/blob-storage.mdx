@@ -243,7 +243,7 @@ blob is saved again.
   rest.
 - **A read inside an open unit of work** must see the unit of work's own uncommitted writes, so it runs on the
   session's connection, one short statement per row. The connection is free for your other statements between rows,
-  and the read goes on after the transaction commits: a [streamed file](/docs/capabilities/transports/http-endpoints#streamed-files-http-only-endpoints) returned from
+  and the read goes on after the transaction commits: a [streamed file](/docs/capabilities/transports/http-endpoints#streamed-files-endpoints-off-the-operation-wire) returned from
   a handler writes its content after the commit. If the blob is deleted or saved again while it is read, the read
   fails with an `IOException` instead of mixing two versions. Open it again.
 
@@ -260,7 +260,7 @@ builder.Services.AddElarionPostgreSqlBlobStore(options => options.ContentRowSize
 
 `AddElarionPostgreSql` registers one `NpgsqlDataSource` for the host (a source the host registered first wins), and
 the session, every enlisted context, the migrations and the blob stores draw from it. What *does* multiply pools is the
-company blobs keep: `AddElarionPostgreSqlClientEvents(connectionString)`,
+company blobs keep: `AddElarionPostgreSqlClientEvents(connectionString)` when called with a string,
 `AddElarionPostgreSqlSettingsChanges(connectionString)` and `AddElarionPostgreSqlHandlerCaching(connectionString)`
 each build a source for themselves, and so does a context registered with `AddDbContext` and a connection string of
 its own. Each extra source is a second pool against one database, sized independently and counted separately against
@@ -283,7 +283,7 @@ builder.Services.AddElarionPostgreSqlBlobLifecycle();
 builder.Services.AddElarionPostgreSqlStagedUploads();
 
 // These would each build their own pool from a connection string — pass the shared source instead.
-builder.Services.AddElarionPostgreSqlClientEvents(dataSource);
+// (Client events need no line: on a PostgreSQL host the package registers itself on the host's source.)
 builder.Services.AddElarionPostgreSqlSettingsChanges(dataSource);
 builder.Services.AddElarionPostgreSqlHandlerCaching(options => options.DataSource = dataSource);
 ```
@@ -293,7 +293,7 @@ Sharing is **not** uniform across the packages, so read the registration you are
 | Registration | Connection-string form | How it shares the host's pool |
 | --- | --- | --- |
 | `AddElarionPostgreSql` (the SQL session) | `TryAddSingleton`s an `NpgsqlDataSource` built from the string | Automatically — a source the host registered first wins, because `TryAdd` does not overwrite it. |
-| `AddElarionPostgreSqlClientEvents` | Calls `NpgsqlDataSource.Create(connectionString)` inside its factory | Only through the explicit `NpgsqlDataSource` overload; the string form never consults DI. |
+| `AddElarionPostgreSqlClientEvents` | Calls `NpgsqlDataSource.Create(connectionString)` inside its factory | Automatically when the package registers itself on a PostgreSQL host, and through the overload without a connection string or the explicit `NpgsqlDataSource` overload; the string form never consults DI. |
 | `AddElarionPostgreSqlSettingsChanges` | Calls `NpgsqlDataSource.Create(connectionString)` inside its factory | Only through the explicit `NpgsqlDataSource` overload; the string form never consults DI. |
 | `AddElarionPostgreSqlHandlerCaching` | Sets the cache's `ConnectionString` option, and the cache builds its own source | Only through the options overload, setting `options.DataSource`. |
 | `AddElarionPostgreSql*Blob*` / `*StagedUploads` | No connection argument at all | Always — they draw from the SQL session's data source. |
@@ -332,7 +332,7 @@ return new DownloadAttachment.Response(
 ```
 
 To avoid materializing large content, stream instead. For an HTTP response, return the blob as a
-[streamed file](/docs/capabilities/transports/http-endpoints#streamed-files-http-only-endpoints): the client can resume
+[streamed file](/docs/capabilities/transports/http-endpoints#streamed-files-endpoints-off-the-operation-wire): the client can resume
 the download, and the server opens only what it sends.
 
 ```csharp

@@ -4,7 +4,7 @@ using Elarion.Abstractions.Authorization;
 namespace Notebook.Api.Modules.Comments.Handlers;
 
 /// <summary>The comments on a page, in the order they were added.</summary>
-[Handler("comments.list")]
+[Operation("comments.list")]
 [HttpEndpoint("pages/{pageSlug}/comments")]
 [AllowAnonymous]
 public sealed class ListComments(CommentStore comments) : IHandler<ListComments.Query, Result<List<Comment>>> {

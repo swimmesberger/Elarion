@@ -31,7 +31,7 @@ public sealed class RequestMemberDefaultsGeneratorTests {
 
           {{command}}
 
-          [Handler("raises.start"{{transports}})]
+          [Operation("raises.start"{{transports}})]
           public sealed class StartRaise : IHandler<Command, Result<string>> {
               public ValueTask<Result<string>> HandleAsync(Command request, CancellationToken ct) => default;
           }
@@ -127,7 +127,7 @@ public sealed class RequestMemberDefaultsGeneratorTests {
                 public bool StartRaising { get; set; }
             }
             """,
-            ", Transports = HandlerTransports.Connection"));
+            ", Transports = OperationTransports.Connection"));
 
         diagnostics.Should().BeEmpty();
     }

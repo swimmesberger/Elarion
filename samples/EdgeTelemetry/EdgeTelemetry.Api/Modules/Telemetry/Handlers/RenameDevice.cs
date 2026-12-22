@@ -8,7 +8,7 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 /// find compares that version, and the update compares the version it read, so a rename from a stale screen, or one
 /// that races another, answers <c>409</c> with the code <c>concurrency.conflict</c>.
 /// </summary>
-[Handler("telemetry.rename_device")]
+[Operation("telemetry.rename_device")]
 [HttpEndpoint("devices/rename")]
 public sealed class RenameDevice(ISqlSession db) : IHandler<RenameDevice.Command, Result<DeviceRow>> {
     public sealed record Command(string DeviceId, string Name, int Version) : ICommand;

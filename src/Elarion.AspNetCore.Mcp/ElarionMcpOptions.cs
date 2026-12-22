@@ -25,7 +25,7 @@ public sealed class ElarionMcpOptions {
     public string EndpointPath { get; set; } = "/mcp";
 
     /// <summary>
-    /// Derives the MCP tool name from an operation name when no <c>[McpHandler(ToolName = ...)]</c> override
+    /// Derives the MCP tool name from an operation name when no <c>[McpTool(ToolName = ...)]</c> override
     /// is present. Defaults to replacing dots with underscores (e.g. <c>"clients.create"</c> → <c>"clients_create"</c>).
     /// </summary>
     public Func<string, string> ToolNameTransform { get; set; } = static methodName => methodName.Replace('.', '_');
@@ -38,7 +38,7 @@ public sealed class ElarionMcpOptions {
 
     /// <summary>
     /// The operations the server serves as tools (ADR-0234), among those whose transports include
-    /// <c>HandlerTransports.Mcp</c>. An operation the selection does not choose is neither listed nor callable, and a host
+    /// <c>OperationTransports.Mcp</c>. An operation the selection does not choose is neither listed nor callable, and a host
     /// that serves MCP without a selection fails its start. <see cref="Module"/>, <see cref="Tag"/>,
     /// <see cref="Operations"/> and <see cref="Except"/> add to it.
     /// </summary>

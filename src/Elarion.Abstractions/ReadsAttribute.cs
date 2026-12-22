@@ -19,7 +19,7 @@ namespace Elarion.Abstractions;
 /// </remarks>
 /// <example>
 /// <code>
-/// [Handler("notifications.shell"), Reads("invoices.approvals")]   // reads notifications and invoices.approvals
+/// [Operation("notifications.shell"), Reads("invoices.approvals")]   // reads notifications and invoices.approvals
 /// public sealed class GetShell(…) : IHandler&lt;GetShell.Query, Result&lt;Shell&gt;&gt; { … }
 /// </code>
 /// </example>

@@ -175,13 +175,18 @@ public sealed partial class HandlerRegistrationGenerator {
         var resiliencePolicyName = ParseResilient(classDecl, classSymbol, requestType, compilation, diagnostics);
         diagnostics.AddRange(ValidateCacheMetadata(classSymbol, cacheable, cacheInvalidation));
 
+        // A handler is an operation exactly when it carries [Operation] (ADR-0245): only an operation has a permission and
+        // a way in (ADR-0246). A statement about callers on one that is not is ELAUTH019, and [Operation] on an event
+        // consumer is ELAUTH022, after which the consumer is registered as no operation.
+        var isOperation = OperationDefaults.IsOperation(classSymbol)
+                          && !CheckOperationOnEventConsumer(
+                              classSymbol, isEventConsumer, classDecl.Identifier.GetLocation(), handlerFqn,
+                              diagnostics.Add);
+        CheckCallerStatements(classSymbol, classDecl.Identifier.GetLocation(), handlerFqn, diagnostics.Add);
+        CheckAnonymousResourceRule(classSymbol, classDecl.Identifier.GetLocation(), handlerFqn, diagnostics.Add);
         var (hasAuthorization, operationPermission, resourceBindings, memberPermissions) = ParseAuthorization(
-            classDecl, classSymbol, requestType, responseType, compilation, isEventConsumer, operationName,
+            classDecl, classSymbol, requestType, responseType, compilation, isOperation, operationName,
             rootNamespace, diagnostics);
-        // A handler without an authorization decorator that application code reaches from a caller — an event consumer
-        // or an [AllowAnonymous] handler — runs as an application call, so the handlers it calls in process do too.
-        var runsAsApplicationCall = !hasAuthorization &&
-                                    (isEventConsumer || OperationDefaults.IsAnonymous(classSymbol));
 
         var hasFeatureGates = ParseFeatureGates(classDecl, classSymbol, responseType, compilation, diagnostics);
         var hasOptionalSources = HasOptionalSources(classSymbol, responseType, compilation);
@@ -251,6 +256,8 @@ public sealed partial class HandlerRegistrationGenerator {
         var exclusive = ParseExclusive(
             classDecl, classSymbol, requestType, handlerFqn, hasTransaction || idempotent is not null, isEventConsumer,
             diagnostics);
+        // [Job] and [JobKey] (ADR-0221): a command the job store enqueues and runs.
+        var job = ParseJob(classDecl, classSymbol, requestType, compilation, handlerFqn, hasTransaction, diagnostics);
         // Section 4.9 of the concurrency proposal: a lock taken where no transaction of the handler's own holds it.
         if (!hasTransaction && idempotent is null && !isEventConsumer)
             CheckLocksWithoutUnitOfWork(classSymbol, compilation, handlerFqn, diagnostics, ct);
@@ -308,13 +315,14 @@ public sealed partial class HandlerRegistrationGenerator {
             previewOutcomeFqn,
             uploadLimits,
             memberPermissions,
-            runsAsApplicationCall,
             hasTransaction,
             !isHost,
             transaction,
             exclusive,
             errorUnion,
-            hasOptionalSources);
+            hasOptionalSources,
+            job,
+            isOperation);
     }
 
     private const string OptionalSourceAttributeMetadataName = "Elarion.Abstractions.Modules.OptionalSourceAttribute";
@@ -414,17 +422,18 @@ public sealed partial class HandlerRegistrationGenerator {
 
     // --- Singleton handler verification (ADR-0066, ELSG011-013) ---
 
-    private const string HandlerAttributeMetadataName = "Elarion.Abstractions.HandlerAttribute";
+    private const string HandlerScopeAttributeMetadataName = "Elarion.Abstractions.HandlerScopeAttribute";
 
-    /// <summary>The [Handler(Scope = …)] value (ServiceScope enum int); Scoped (0) when undeclared.</summary>
+    /// <summary>
+    /// The [HandlerScope(…)] value (ServiceScope enum int) of any handler, operation or not; Scoped (0) when undeclared.
+    /// </summary>
     private static int ParseHandlerScope(INamedTypeSymbol classSymbol) {
         foreach (var attribute in classSymbol.GetAttributes()) {
-            if (attribute.AttributeClass?.ToDisplayString() != HandlerAttributeMetadataName)
+            if (attribute.AttributeClass?.ToDisplayString() != HandlerScopeAttributeMetadataName)
                 continue;
 
-            foreach (var named in attribute.NamedArguments)
-                if (named.Key == "Scope" && named.Value.Value is int scope)
-                    return scope;
+            if (attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is int scope)
+                return scope;
         }
 
         return 0;
@@ -754,13 +763,13 @@ public sealed partial class HandlerRegistrationGenerator {
     }
 
     // Decides whether the authorization decorator attaches to this handler, and which implicit permission it passes
-    // (ADR-0141). The decorator is a framework stage, so attachment is a compile-time
-    // presence decision the generator makes by inspecting the handler symbol. Every handler is authorized: by the
-    // requirements it declares, or — when it declares no caller requirement — by the implicit one, an authenticated
-    // caller holding the permission named like the operation. [AllowAnonymous] opens a handler; an event consumer acts
-    // on behalf of the application and takes no implicit requirement; a response that cannot carry a refusal takes
-    // none either (no transport dispatches it, so only application code reaches it), while a declared requirement on
-    // such a handler is ELAUTH001.
+    // (ADR-0141, ADR-0245). The decorator is a framework stage, so attachment is a compile-time presence decision the
+    // generator makes by inspecting the handler symbol. Every operation is authorized: by the requirements it declares,
+    // or — when it declares no caller requirement — by the implicit one, an authenticated caller holding the permission
+    // named like the operation. [AllowAnonymous] opens an operation. A handler that is no operation says nothing about
+    // callers (ELAUTH019), so the decorator attaches to it only for its [RequireResource], inside its guard. A response
+    // that cannot carry a refusal takes no implicit requirement (on an operation that is ELRPC002), while a declared
+    // requirement on such a handler is ELAUTH001.
     private static (bool HasAuthorization, string? OperationPermission, EquatableArray<ResourceBindingInfo>
         ResourceBindings, EquatableArray<MemberPermissionDiscovery.Requirement> MemberPermissions) ParseAuthorization(
             ClassDeclarationSyntax classDecl,
@@ -768,7 +777,7 @@ public sealed partial class HandlerRegistrationGenerator {
             ITypeSymbol requestType,
             ITypeSymbol responseType,
             Compilation compilation,
-            bool isEventConsumer,
+            bool isOperation,
             string operationName,
             string rootNamespace,
             ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
@@ -789,7 +798,8 @@ public sealed partial class HandlerRegistrationGenerator {
                 case RequirePolicyAttributeMetadataName:
                 case MemberPermissionDiscovery.AttributeMetadataName:
                 case OperationDefaults.RequireAuthenticatedAttribute:
-                    hasExplicit = true;
+                    // On a handler that is no operation these are ELAUTH019, so they attach nothing.
+                    hasExplicit |= isOperation;
                     break;
                 case RequireResourceAttributeMetadataName:
                     hasExplicit = true;
@@ -797,12 +807,13 @@ public sealed partial class HandlerRegistrationGenerator {
                     break;
             }
 
-        // AllowAnonymous wins: the handler is public, so no decorator is attached.
+        // AllowAnonymous wins: the operation is public, so no decorator is attached (on a handler that is no operation it
+        // is ELAUTH019).
         if (OperationDefaults.IsAnonymous(classSymbol))
             return (false, null, noBindings, noMemberPermissions);
 
         var canRefuse = ResponseSupportsFailure(responseType, compilation);
-        var operationPermission = OperationDefaults.TakesImplicitRequirement(classSymbol, requestType, canRefuse)
+        var operationPermission = OperationDefaults.TakesImplicitRequirement(classSymbol, canRefuse)
             ? operationName
             : null;
         if (!hasExplicit && operationPermission is null)
@@ -820,7 +831,9 @@ public sealed partial class HandlerRegistrationGenerator {
         }
 
         var bindings = BuildResourceBindings(classDecl, classSymbol, requestType, resourceAttributes, diagnostics);
-        var memberPermissions = ReadMemberPermissions(classSymbol, requestType, compilation, rootNamespace, diagnostics);
+        var memberPermissions = isOperation
+            ? ReadMemberPermissions(classSymbol, requestType, compilation, rootNamespace, diagnostics)
+            : noMemberPermissions;
         return (true, operationPermission, bindings, memberPermissions);
     }
 
@@ -961,10 +974,16 @@ public sealed partial class HandlerRegistrationGenerator {
                 break;
             }
 
+        var requiresTrail = true;
         if (auditable is not null) {
-            foreach (var named in auditable.NamedArguments)
+            foreach (var named in auditable.NamedArguments) {
                 if (named.Key == "Enabled" && named.Value.Value is false)
                     return null;
+                // [Auditable(RequiresTrail = false)]: the decorators attach as always, but the capability use is optional,
+                // so a host without a trail is not refused for it (a packaged module's operation).
+                if (named.Key == "RequiresTrail" && named.Value.Value is false)
+                    requiresTrail = false;
+            }
         }
         else {
             if (isEventConsumer ||
@@ -977,7 +996,7 @@ public sealed partial class HandlerRegistrationGenerator {
 
         // The action is the operation's name, resolved exactly like the RPC map resolves a wire name, so audit records
         // and the exported schema agree; the record's default resource is its prefix (ADR-0141).
-        return new AuditInfo(operationName, moduleName);
+        return new AuditInfo(operationName, moduleName, requiresTrail);
     }
 
     // The audit default in scope of a handler: null when neither the assembly nor a module it belongs to declares

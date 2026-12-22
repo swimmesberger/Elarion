@@ -77,13 +77,13 @@ public sealed class BulkReadBackTests(BulkOperationsFixture fixture) : IClassFix
         string? mechanism) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        using var forced = BulkMechanisms.Force(mechanism);
         var parents = NewParents(20);
         var children = parents.ToDictionary(p => p,
             p => Enumerable.Range(0, 3).Select(i => new BulkChild { Id = Guid.CreateVersion7(), Label = $"{p.Name}/{i}" })
                 .ToList());
 
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         (await context.Parents.ExecuteInsertReadBackAsync(parents, Ct)).Should().Be(20);
         foreach (var (parent, lines) in children)
         foreach (var child in lines)
@@ -111,9 +111,9 @@ public sealed class BulkReadBackTests(BulkOperationsFixture fixture) : IClassFix
         string? mechanism) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        using var forced = BulkMechanisms.Force(mechanism);
         var parents = NewParents(200).OrderByDescending(p => p.Name, StringComparer.Ordinal).ToList();
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         (await context.Parents.ExecuteInsertReadBackAsync(parents, Ct)).Should().Be(200);
 
         await using var verify = fixture.CreateContext();
@@ -134,10 +134,10 @@ public sealed class BulkReadBackTests(BulkOperationsFixture fixture) : IClassFix
         string? mechanism) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        using var forced = BulkMechanisms.Force(mechanism);
         var run = Run();
         var tickets = Enumerable.Range(0, 30).Select(i => new BulkTicket { Subject = $"ticket-{run}-{i}" }).ToList();
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         (await context.Tickets.ExecuteInsertReadBackAsync(tickets, Ct)).Should().Be(30);
 
         tickets.Select(t => t.Id).Should().OnlyHaveUniqueItems().And.NotContain(Guid.Empty);
@@ -156,10 +156,10 @@ public sealed class BulkReadBackTests(BulkOperationsFixture fixture) : IClassFix
         string? mechanism) {
         Assert.SkipUnless(fixture.IsAvailable, fixture.SkipReason);
 
-        using var forced = BulkMechanisms.Force(mechanism);
         var invoices = NewInvoices(25);
         var ids = invoices.Select(i => i.Id).ToList();
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         (await context.Invoices.ExecuteInsertReadBackAsync(invoices, Ct)).Should().Be(25);
 
         invoices.Select(i => i.Id).Should().Equal(ids, "the key the application assigned is the stored one");
@@ -185,8 +185,8 @@ public sealed class BulkReadBackTests(BulkOperationsFixture fixture) : IClassFix
         var incoming = NewInvoices(40, run)
             .OrderByDescending(i => i.Number.Value, StringComparer.Ordinal).ToList();
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         (await context.Invoices.ExecuteUpsertReadBackAsync(incoming, u => u.Match(i => i.Number), Ct)).Should().Be(40);
 
         var rows = (await ReadInvoicesAsync(incoming)).ToDictionary(i => i.Number);
@@ -215,8 +215,8 @@ public sealed class BulkReadBackTests(BulkOperationsFixture fixture) : IClassFix
         var incoming = NewInvoices(8, run);
         var before = incoming.Select(Snapshot).ToList();
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         (await context.Invoices.ExecuteUpsertReadBackAsync(incoming, u => u.Match(i => i.Number).DoNothing(), Ct))
             .Should().Be(3);
 
@@ -239,8 +239,8 @@ public sealed class BulkReadBackTests(BulkOperationsFixture fixture) : IClassFix
         for (var i = 0; i < 6; i++) incoming[i].Quantity = i < 3 ? 0 : 100;
         var before = incoming.Select(Snapshot).ToList();
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var written = await context.Invoices.ExecuteUpsertReadBackAsync(incoming, u => u
             .Match(i => i.Number)
             .Where((stored, incoming) => incoming.Quantity > stored.Quantity), Ct);
@@ -265,8 +265,8 @@ public sealed class BulkReadBackTests(BulkOperationsFixture fixture) : IClassFix
         incoming[3].Quantity = 99;
         var second = Snapshot(incoming[3]);
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         (await context.Invoices.ExecuteUpsertReadBackAsync(incoming, u => u.Match(i => i.Number).DoNothing(), Ct))
             .Should().Be(3);
 
@@ -289,8 +289,8 @@ public sealed class BulkReadBackTests(BulkOperationsFixture fixture) : IClassFix
         incoming[2].Number = incoming[0].Number;
         var before = incoming.Select(Snapshot).ToList();
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var act = async () => await context.Invoices.ExecuteUpsertReadBackAsync(incoming, u => u.Match(i => i.Number), Ct);
 
         (await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*holds a match key (Number) twice*"))
@@ -319,8 +319,8 @@ public sealed class BulkReadBackTests(BulkOperationsFixture fixture) : IClassFix
         }).Reverse().ToList();
         var fresh = incoming.Where(r => r.At > FixedInstant.AddMinutes(3).AddTicks(7)).Select(r => r.Id).ToList();
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         (await context.Readings.ExecuteUpsertReadBackAsync(incoming, u => u.Match(r => new { r.DeviceId, r.At }), Ct))
             .Should().Be(6);
 
@@ -349,8 +349,8 @@ public sealed class BulkReadBackTests(BulkOperationsFixture fixture) : IClassFix
         ];
         var freshId = incoming[1].Id;
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         (await context.Rates.ExecuteUpsertReadBackAsync(incoming, u => u.Match(r => new { r.Currency, r.Value }), Ct))
             .Should().Be(2);
 
@@ -371,8 +371,8 @@ public sealed class BulkReadBackTests(BulkOperationsFixture fixture) : IClassFix
             .Select(i => new BulkCounter { Id = Guid.CreateVersion7(), Key = $"rb-{run}-{i}", Count = i }).ToList();
         var before = counters.Select(c => new BulkCounter { Id = c.Id, Key = c.Key, Count = c.Count }).ToList();
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         (await context.Counters.ExecuteInsertReadBackAsync(counters, Ct)).Should().Be(10);
         (await context.Counters.ExecuteUpsertReadBackAsync(counters, Ct)).Should().Be(10);
 
@@ -411,8 +411,8 @@ public sealed class BulkReadBackTests(BulkOperationsFixture fixture) : IClassFix
         var parents = NewParents(10);
         parents[^1].Name = parents[0].Name;
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var act = call switch {
             "Insert" => async () => await context.Invoices.ExecuteInsertReadBackAsync(invoices, Ct),
             "Upsert" => async () => await context.Invoices.ExecuteUpsertReadBackAsync(invoices, Ct),
@@ -447,8 +447,8 @@ public sealed class BulkReadBackTests(BulkOperationsFixture fixture) : IClassFix
             new() { Id = Guid.CreateVersion7(), Email = email, Seats = 2, ArchivedAt = FixedInstant }
         ];
 
-        using var forced = BulkMechanisms.Force(mechanism);
         await using var context = fixture.CreateContext();
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var act = async () => await context.Subscriptions.ExecuteUpsertReadBackAsync(incoming,
             u => u.Match(s => s.Email), Ct);
 

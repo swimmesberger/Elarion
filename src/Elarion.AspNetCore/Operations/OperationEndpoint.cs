@@ -19,12 +19,12 @@ namespace Elarion.AspNetCore;
 internal sealed class OperationEndpoint {
     private static readonly string[] JsonContentTypes = ["application/json"];
 
-    private readonly HandlerRoute _route;
+    private readonly OperationRoute _route;
     private readonly JsonTypeInfo _requestType;
     private readonly JsonTypeInfo _responseType;
     private readonly bool _hasValue;
 
-    internal OperationEndpoint(HandlerRoute route, JsonSerializerOptions options) {
+    internal OperationEndpoint(OperationRoute route, JsonSerializerOptions options) {
         _route = route;
         _requestType = options.GetTypeInfo(route.RequestType);
         _responseType = options.GetTypeInfo(route.ResponseType);
@@ -161,8 +161,8 @@ internal sealed class OperationEndpoint {
     /// </summary>
     internal static Task RefuseUnmatchedAsync(HttpContext context) {
         var name = context.Request.RouteValues["operation"] as string ?? string.Empty;
-        var dispatcher = context.RequestServices.GetRequiredService<HandlerDispatcher>();
-        if (!dispatcher.TryGetRoute(name, HandlerTransports.Rpc, out var route))
+        var dispatcher = context.RequestServices.GetRequiredService<OperationDispatcher>();
+        if (!dispatcher.TryGetRoute(name, OperationTransports.Rpc, out var route))
             return RefuseAsync(context, StatusCodes.Status404NotFound, ErrorCodes.OperationNotFound,
                 $"There is no operation named '{name}'.");
 
@@ -176,7 +176,7 @@ internal sealed class OperationEndpoint {
     }
 
     /// <summary>Whether the operation is a query (an <c>IQuery</c> request), served under <c>QUERY</c> as well.</summary>
-    internal static bool IsQuery(HandlerRoute route) {
+    internal static bool IsQuery(OperationRoute route) {
         return typeof(IQuery).IsAssignableFrom(route.RequestType);
     }
 

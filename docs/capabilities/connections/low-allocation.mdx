@@ -13,7 +13,7 @@ opt-in is the right lever:
 | --- | --- | --- |
 | DI scope + initializer run + `DispatchScopeContext` dictionary | `ScopeMode = PerConnection` | The scope, the initializer list, and one reusable context are per-*connection* state; re-seeding per message keeps identity promotion observable. |
 | Decorator chain rebuilt per resolution | `ScopeMode = PerConnection` | The chain is a scoped registration — one reused scope means one build per connection, plus an invoker-side cache that skips DI lookup per message. |
-| Handler scope participation | `[Handler(Scope = ServiceScope.Singleton)]` | An all-singleton-dependency handler needs no scope at all; the compile-time check (ELSG011–013) makes a captive scoped dependency unshippable. |
+| Handler scope participation | `[HandlerScope(ServiceScope.Singleton)]` | An all-singleton-dependency handler needs no scope at all; the compile-time check (ELSG011–013) makes a captive scoped dependency unshippable. |
 | Enrichment context + tags + log scope (~300 B) | `[HandlerTelemetry(HandlerTelemetryMode.None)]` | Enrichment is **not** listener-gated: its consumers are the log scope and the ambient transport span, so it runs whenever enrichers are registered (current-user support registers one by default) — and that is correct, because handler log lines should carry user context. Since virtually every host has logging configured, the honest lever for a hot handler is not a runtime gate but not generating the decorator at all. Spans and metrics were already free without listeners. |
 | Outbound payload buffer per send | writer-based `SendBinaryAsync` | The caller serializes into the connection's pooled framed buffer instead of materializing a payload to copy from. |
 | Inbound payload copy per message (WebSocket) | nothing to opt into | Fixed unconditionally: both adapters now hand `OnBinaryAsync` a call-scoped slice of a pooled per-connection buffer — the contract that always applied. |
@@ -23,12 +23,12 @@ opt-in is the right lever:
 Each piece stands alone and composes:
 
 **Per-connection dispatch scope.** Choose the scope mode per connection at invoker construction — never
-globally (`ConnectionHandlerInvoker` is introduced on the
+globally (`ConnectionOperationInvoker` is introduced on the
 [device-gateway page](/docs/capabilities/connections/device-gateway)):
 
 ```csharp
-var invoker = new ConnectionHandlerInvoker(services, connection,
-    new ConnectionHandlerInvokerOptions { ScopeMode = ConnectionDispatchScopeMode.PerConnection });
+var invoker = new ConnectionOperationInvoker(services, connection,
+    new ConnectionOperationInvokerOptions { ScopeMode = ConnectionDispatchScopeMode.PerConnection });
 // ... dispatch as usual; then, when the connection closes:
 await invoker.DisposeAsync();
 ```
@@ -43,7 +43,7 @@ Dispatch must stay sequential (the adapter's receive loop already is), and the o
 invoker must dispose it on close. Streams keep their own scope in both modes.
 
 **Singleton handlers and telemetry opt-down.** Declare them on the handler (or the module/assembly for
-telemetry) — see [handlers](/docs/concepts/handlers): `[Handler(Scope = ServiceScope.Singleton)]` removes
+telemetry) — see [handlers](/docs/concepts/handlers): `[HandlerScope(ServiceScope.Singleton)]` removes
 scope participation entirely (compile-time verified, `ELSG011`–`ELSG013`), and
 `[HandlerTelemetry(HandlerTelemetryMode.None)]` removes the observability decorator from the generated
 chain.

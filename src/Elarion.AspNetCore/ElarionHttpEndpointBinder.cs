@@ -66,14 +66,14 @@ public static class ElarionHttpEndpointBinder {
     }
 
     /// <summary>
-    /// Asks the handler's admission gate (<see cref="IHandlerGate"/>) whether the caller may call the endpoint at
+    /// Asks the handler's admission gate (<see cref="IOperationGate"/>) whether the caller may call the endpoint at
     /// all, after request binding failed. Returns <see langword="true"/> when admitted — the caller then reports the
     /// binding problem — and <see langword="false"/> after writing the 401/403 problem, so an unauthenticated or
     /// forbidden caller never learns the parameter requirements (401/403 before 400). Binding success never
     /// reaches this: the decorator pipeline enforces authorization on the bound request.
     /// </summary>
     public static async ValueTask<bool> TryAdmitAsync<TRequest>(HttpContext httpContext) {
-        var denial = await HandlerGates.EvaluateAsync<TRequest>(httpContext.RequestServices, httpContext.RequestAborted)
+        var denial = await OperationGates.EvaluateAsync<TRequest>(httpContext.RequestServices, httpContext.RequestAborted)
             .ConfigureAwait(false);
         if (denial is null) return true;
 

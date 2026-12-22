@@ -27,3 +27,14 @@ export interface ClientEventSource {
   subscribe(topic: string, handler: (payload: unknown) => void): () => void
   onConnected?(handler: () => void): () => void
 }
+
+/**
+ * Client events as an application has them: what the generated `createElarionEvents(...)` returns (its client under
+ * `$client`), or the client itself (`createElarionEventsClient(...)`, or any {@link ClientEventSource}).
+ */
+export type ClientEvents = ClientEventSource | { readonly $client: ClientEventSource }
+
+/** The {@link ClientEventSource} of `events`: the client under `$client`, or `events` itself. */
+export function clientEventSource(events: ClientEvents): ClientEventSource {
+  return "$client" in events ? events.$client : events
+}

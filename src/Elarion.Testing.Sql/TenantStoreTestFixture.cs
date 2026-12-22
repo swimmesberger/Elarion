@@ -106,6 +106,26 @@ public abstract class TenantStoreTestFixture : ElarionTestFixture {
         return RunInScopeInAsync(work, user, tenantId, cancellationToken);
     }
 
+    /// <summary>
+    /// The durable jobs in <paramref name="tenantId"/>'s store, as <see cref="ElarionTestFixture.Jobs"/> gives them on a
+    /// host with one database: listed as committed, and run on the test inside the tenant, with the host's worker off.
+    /// </summary>
+    /// <param name="tenantId">The tenant whose store holds the jobs.</param>
+    public ElarionTestJobs JobsIn(string tenantId) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        return new ElarionTestJobs(this, tenantId);
+    }
+
+    /// <summary>
+    /// The workflow runs in <paramref name="tenantId"/>'s store, as <see cref="ElarionTestFixture.Workflows"/> reads them on
+    /// a host with one database: a run with its steps, read inside the tenant.
+    /// </summary>
+    /// <param name="tenantId">The tenant whose store holds the runs.</param>
+    public ElarionTestWorkflows WorkflowsIn(string tenantId) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantId);
+        return new ElarionTestWorkflows(this, tenantId);
+    }
+
     // A new catalog has no tenant yet: the declared ones are provisioned even when the database is new.
     private protected override Task PrepareDatabaseAsync(bool reused, CancellationToken cancellationToken) {
         return ResetDatabaseAsync(cancellationToken);
@@ -144,12 +164,28 @@ public abstract class TenantStoreTestFixture : ElarionTestFixture {
             }
 
             await using var store = await migrator.OpenAsync(tenantId, cancellationToken);
-            await store.Tools.EmptyTablesAsync(new SchemaEmptyOptions {
+            var empty = new SchemaEmptyOptions {
                 KeptHistories = [.. store.Runner.DescribePlan().Select(stream => stream.History)],
                 KeptTables = ResetOptions.KeptTables
-            }, cancellationToken);
+            };
+            if (tenant?.Location is { } location && Database.StoreConnectionString(location) is { } own)
+                await EmptyAsTheLoginAsync(store.Tools, own, empty, cancellationToken);
+            else
+                await store.Tools.EmptyTablesAsync(empty, cancellationToken);
             await store.Runner.RunRepeatableStepsAsync(cancellationToken);
         }
+    }
+
+    // The store's tables are emptied over the store's own connection string, as ElarionTestDatabase.ResetAsync empties
+    // the catalog: a host that runs as a module (spec 0089, FR-030) connects to the store with the module's role, which
+    // may not empty another module's tables. The store's tools make the provider's registrations for it.
+    private static async Task EmptyAsTheLoginAsync(IMigrationDatabaseTools tools, string connectionString,
+        SchemaEmptyOptions options, CancellationToken cancellationToken) {
+        await using var own = await tools.CreateScratchDatabaseAsync(connectionString, cancellationToken);
+        var registrations = new ServiceCollection();
+        own.Redirect(registrations);
+        await using var provider = registrations.BuildServiceProvider();
+        await provider.GetRequiredService<IMigrationDatabaseTools>().EmptyTablesAsync(options, cancellationToken);
     }
 
     // An erased tenant keeps its row, so that its id is never given out again; a test's tenant does not.

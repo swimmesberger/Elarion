@@ -44,7 +44,7 @@ gets fixed.
   or other adapters as separate packages.
 - **npm packages** (`src/elarion-*`): the TypeScript client generator, frontend contributions, web push and
   the installable-app shell. Generated client code imports no application framework.
-- **`samples/`** shows the intended use; **`tests/`** holds one test project and the benchmarks;
+- **`samples/`** shows the intended use; **`tests/`** holds one test project, the modules it needs generated (`Elarion.Tests.Fixtures`) and the benchmarks;
   **`website/`** renders `docs/`.
 
 ## Why it is this shape

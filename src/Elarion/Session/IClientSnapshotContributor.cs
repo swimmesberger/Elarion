@@ -14,6 +14,12 @@ namespace Elarion.Session;
 /// conditional on the caller without the frontend having to distinguish "absent" from "null".
 /// </para>
 /// <para>
+/// A contributor is the application's code, which runs once the session endpoint admitted its caller: a handler that
+/// is no operation, which it sends through <c>IHandlerSender</c>, runs, and an operation it sends that way is not asked
+/// who may call (ADR-0246). Decide what the caller may see in the contributor
+/// itself, from the current user, as the rest of the snapshot does.
+/// </para>
+/// <para>
 /// <b>A section is a read-only UX projection, never an enforcement surface.</b> It carries exactly what the
 /// application chose to name and nothing more — the same leak-safety rule the rest of the snapshot follows. The
 /// real gate on every operation is still the handler's <c>[RequirePermission]</c>/<c>[FeatureGate]</c>.

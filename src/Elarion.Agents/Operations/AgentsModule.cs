@@ -19,7 +19,7 @@ namespace Elarion.Agents.Operations;
 [AppModule("Agents")]
 public static partial class AgentsModule {
     /// <summary>The transports of the module's operations: not MCP, and never an agent's own tool.</summary>
-    internal const HandlerTransports Transports = HandlerTransports.Rpc | HandlerTransports.Connection;
+    internal const OperationTransports Transports = OperationTransports.Rpc | OperationTransports.Connection;
 }
 
 /// <summary>A session as its owner sees it.</summary>
@@ -64,7 +64,7 @@ public sealed record CreateAgentSession : ICommand {
 }
 
 /// <summary>Opens a session with an agent, owned by the signed-in user.</summary>
-[Handler("agents.sessions.create", Transports = AgentsModule.Transports)]
+[Operation("agents.sessions.create", Transports = AgentsModule.Transports)]
 [RequireAuthenticated]
 [Description("Opens a session with an agent.")]
 public sealed class CreateAgentSessionHandler(AgentSessions sessions)
@@ -89,7 +89,7 @@ public sealed record AgentSessionList {
 }
 
 /// <summary>Lists the signed-in user's sessions in the current tenant.</summary>
-[Handler("agents.sessions.list", Transports = AgentsModule.Transports)]
+[Operation("agents.sessions.list", Transports = AgentsModule.Transports)]
 [RequireAuthenticated]
 public sealed class ListAgentSessionsHandler(AgentSessions sessions) : IHandler<ListAgentSessions, Result<AgentSessionList>> {
     /// <inheritdoc />
@@ -112,7 +112,7 @@ public sealed record DeleteAgentSession : ICommand {
 }
 
 /// <summary>Deletes one of the signed-in user's sessions and everything kept for it.</summary>
-[Handler("agents.sessions.delete", Transports = AgentsModule.Transports)]
+[Operation("agents.sessions.delete", Transports = AgentsModule.Transports)]
 [RequireAuthenticated]
 public sealed class DeleteAgentSessionHandler(AgentSessions sessions) : IHandler<DeleteAgentSession, Result<Unit>> {
     /// <inheritdoc />
@@ -135,7 +135,7 @@ public sealed record SetAgentSessionAccessMode : ICommand {
 /// Sets a session's access mode (ADR-0212): read-only lets the agent call only queries, read/write commands too, each
 /// still after the user's approval. The owner chooses, up to the most the agent allows; the next tool call goes by it.
 /// </summary>
-[Handler("agents.sessions.setAccessMode", Transports = AgentsModule.Transports)]
+[Operation("agents.sessions.setAccessMode", Transports = AgentsModule.Transports)]
 [RequireAuthenticated]
 [Description("Sets how much the agent may do in a session: read-only or read/write.")]
 public sealed class SetAgentSessionAccessModeHandler(AgentSessions sessions)
@@ -170,7 +170,7 @@ public sealed record AgentSessionThreadView {
 }
 
 /// <summary>Reads one of the signed-in user's sessions: its transcript and its open interrupts.</summary>
-[Handler("agents.sessions.get", Transports = AgentsModule.Transports)]
+[Operation("agents.sessions.get", Transports = AgentsModule.Transports)]
 [RequireAuthenticated]
 public sealed class GetAgentSessionHandler(AgentSessions sessions) : IHandler<GetAgentSession, Result<AgentSessionThreadView>> {
     /// <inheritdoc />
@@ -213,7 +213,7 @@ public sealed record AgentModelList {
 }
 
 /// <summary>Lists the models of the model endpoint, read at run time, with the configured limits.</summary>
-[Handler("agents.models.list", Transports = AgentsModule.Transports)]
+[Operation("agents.models.list", Transports = AgentsModule.Transports)]
 [RequireAuthenticated]
 public sealed class ListAgentModelsHandler(AgentModelCatalog models, AgentsOptions options)
     : IHandler<ListAgentModels, Result<AgentModelList>> {
@@ -244,8 +244,11 @@ public sealed record AgentRunRequest : ICommand {
 /// <remarks>
 /// A body that is not a <c>RunAgentInput</c>, and a thread that is not the caller's session, are refused before the
 /// stream starts; protocol misuse after that ends the run with <c>RUN_ERROR</c> and an <c>agui.*</c> code. A consumer that
-/// leaves before the run ends cancels the turn; a run that ended on interrupts leaves it parked for the resume.
+/// leaves before the run ends cancels the turn; a run that ended on interrupts leaves it parked for the resume. It is a
+/// stream operation (ADR-0245): a caller reaches it through the host's mapping, which resolves its way in, and an
+/// agent's tool call inside the run still checks the turn's user.
 /// </remarks>
+[Operation]
 [RequireAuthenticated]
 public sealed class RunAgent(AgentSessions sessions) : IStreamHandler<AgentRunRequest, JsonElement> {
     /// <inheritdoc />

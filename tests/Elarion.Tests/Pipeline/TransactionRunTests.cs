@@ -107,7 +107,7 @@ public sealed class TransactionRunTests {
             })
         };
         var pipeline = new AfterCommitDecorator<Command, Result<string>>(
-            Decorate(handler, new RunUnitOfWork()), work,
+            Decorate(handler, new RunUnitOfWork(), afterCommit: work), work,
             new HandlerMetadata(typeof(ScriptedHandler), typeof(Command), typeof(Result<string>)));
 
         var result = await pipeline.HandleAsync(new Command(), Ct);
@@ -186,9 +186,11 @@ public sealed class TransactionRunTests {
         TransactionOptions? options = null,
         IUnitOfWorkFailureTranslator[]? translators = null,
         IConcurrencyFailureClassifier[]? classifiers = null,
-        HandlerMetadata? handler = null) {
+        HandlerMetadata? handler = null,
+        AfterCommitWork? afterCommit = null) {
         return new TransactionDecorator<Command, Result<string>>(
-            inner, unitOfWork, translators ?? [], classifiers ?? [], handler, null, declaration, options ?? NoDelay);
+            inner, unitOfWork, translators ?? [], classifiers ?? [], handler, null, declaration, options ?? NoDelay,
+            afterCommit);
     }
 
     private sealed record Command : ICommand;

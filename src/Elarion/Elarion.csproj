@@ -18,8 +18,18 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The job store provides the completion seam the generated pipeline calls (ADR-0221). -->
+    <InternalsVisibleTo Include="Elarion.Jobs"/>
     <InternalsVisibleTo Include="Elarion.Messaging.InMemory"/>
+    <!-- The loop across tenants refuses to run inside a schedule's job in a tenant's store (spec 0069, FR-023). -->
+    <InternalsVisibleTo Include="Elarion.Sql.Tenancy"/>
+    <!-- fixture.Jobs (spec 0068, FR-049) reaches the job store through IJobTestSupport, without a reference to it. -->
+    <InternalsVisibleTo Include="Elarion.Testing.Sql"/>
     <InternalsVisibleTo Include="Elarion.Tests"/>
+    <!-- A workflow run's step enters the job context and owns its unit of work through core's shared helpers (spec 0083). -->
+    <InternalsVisibleTo Include="Elarion.Workflows"/>
+    <!-- A durable object's turn owns its unit of work and its after-commit work through core's shared helpers (spec 0074). -->
+    <InternalsVisibleTo Include="Elarion.DurableObjects"/>
   </ItemGroup>
 
   <!-- Bundle the Elarion source generator's analyzer into this runtime package. Elarion is its single
@@ -66,5 +76,11 @@
             Visible="false"/>
     </ItemGroup>
   </Target>
+
+  <ItemGroup>
+    <!-- Starts the component's own timers and loops without the creator's execution context (spec 0086, FR-042). -->
+    <Compile Include="..\Shared\OwnFlow\**\*.cs" LinkBase="OwnFlow"/>
+    <Compile Include="..\Shared\WayIn\**\*.cs" LinkBase="WayIn"/>
+  </ItemGroup>
 
 </Project>

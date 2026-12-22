@@ -3,6 +3,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Identity;
 using Elarion.CardDav;
 using Elarion.Contacts;
+using Elarion.Tests.Infrastructure;
 using Elarion.Tests.WebDav;
 using Elarion.WebDav;
 using Microsoft.Extensions.DependencyInjection;
@@ -99,11 +100,14 @@ internal sealed class CardDavTestHarness : IAsyncDisposable {
         services.AddScoped<TestUserAccessor>();
         services.AddScoped<ICurrentUser>(provider => provider.GetRequiredService<TestUserAccessor>().User);
         services.AddScoped<IHandler<CustomerAddressBooks, Result<CardDavSourceListing>>, ListCustomerAddressBooks>();
+        services.AddWayIn<CustomerAddressBooks, Result<CardDavSourceListing>>();
         services.AddScoped<IHandler<TeamAddressBooks, Result<CardDavSourceListing>>, ListTeamAddressBooks>();
+        services.AddWayIn<TeamAddressBooks, Result<CardDavSourceListing>>();
         services.AddElarionCardDavSource<CustomerAddressBooks>();
         services.AddElarionCardDavSource<TeamAddressBooks>();
         if (registerGated) {
             services.AddScoped<IHandler<GatedAddressBooks, Result<CardDavSourceListing>>, ListGatedAddressBooks>();
+            services.AddWayIn<GatedAddressBooks, Result<CardDavSourceListing>>();
             services.AddElarionCardDavSource<GatedAddressBooks>();
         }
 

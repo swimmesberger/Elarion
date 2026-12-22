@@ -21,7 +21,7 @@ namespace Elarion.Abstractions.Authorization;
 /// </remarks>
 /// <example>
 /// <code>
-/// [Handler]
+/// [Operation]
 /// [RequirePermission("banking", Verbs.Write)]
 /// public sealed class PreviewImport(IPermissionChecker permissions, AppDbContext db) : IHandler&lt;…&gt; {
 ///     public async ValueTask&lt;Result&lt;ImportPreview&gt;&gt; HandleAsync(…) {

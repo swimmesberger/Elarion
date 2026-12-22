@@ -36,7 +36,7 @@ public sealed class McpPackageDefaults : IElarionPackageDefaults {
         // Refused at start rather than here, so the host builds and the message comes from where every start check's does.
         var refusal = options.Tools.IsEmpty
             ? ElarionMcpServiceExtensions.NoSelection
-            : options.Tools.Check(metadata.Declarations, HandlerTransports.Mcp, "The MCP tool selection");
+            : options.Tools.Check(metadata.Declarations, OperationTransports.Mcp, "The MCP tool selection");
         if (refusal is not null) {
             elarion.CheckAtStart(_ => refusal);
             return;

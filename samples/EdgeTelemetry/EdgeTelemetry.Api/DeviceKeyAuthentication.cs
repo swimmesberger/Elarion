@@ -9,8 +9,8 @@ namespace EdgeTelemetry.Api;
 
 /// <summary>
 /// The edge node's authentication: a device presents the shared device key in the <c>X-Device-Key</c> header and is
-/// signed in with the <c>device</c> role, which the host grants every permission (ADR-0141). Every handler requires
-/// a signed-in caller holding the permission named like its operation unless it is <c>[AllowAnonymous]</c>, so a
+/// signed in with the <c>device</c> role, which the host grants every permission (ADR-0141). Every operation requires
+/// a signed-in caller holding the permission named like it unless it is <c>[AllowAnonymous]</c>, so a
 /// request without the key is refused with 401. A host without a configured key signs nobody in. A real fleet issues
 /// a key or a certificate per device; one shared key keeps the sample short.
 /// </summary>

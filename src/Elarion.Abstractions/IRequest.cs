@@ -20,8 +20,8 @@ public interface IRequest;
 /// <para>
 /// Implementing this marker (or <see cref="ICommand{TSelf, TResponse}"/> /
 /// <see cref="IQuery{TSelf, TResponse}"/>) lets dispatch entry points such as
-/// <c>IHandlerSender.SendAsync</c>, <c>HandlerInvoker.InvokeAsync</c>, and
-/// <c>ConnectionHandlerInvoker.InvokeAsync</c> infer <b>both</b> generic arguments from the request
+/// <c>IHandlerSender.SendAsync</c>, <c>OperationInvoker.InvokeAsync</c>, and
+/// <c>ConnectionOperationInvoker.InvokeAsync</c> infer <b>both</b> generic arguments from the request
 /// argument alone — <c>await sender.SendAsync(new GetClient.Query(id), ct)</c> instead of
 /// <c>await sender.SendAsync&lt;GetClient.Query, GetClient.Response&gt;(…)</c>. Inference is purely
 /// compile-time: dispatch stays statically typed through the same <c>IHandler&lt;,&gt;</c> resolution,

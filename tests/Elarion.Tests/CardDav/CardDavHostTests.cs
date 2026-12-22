@@ -6,6 +6,7 @@ using Elarion.CalDav;
 using Elarion.CardDav;
 using Elarion.Contacts;
 using Elarion.Tests.CalDav;
+using Elarion.Tests.Infrastructure;
 using Elarion.WebDav;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -19,7 +20,9 @@ internal static class CardDavHost {
             collection.AddElarionCardDav();
             collection.AddSingleton<CardDavTestDirectory>();
             collection.AddScoped<IHandler<CustomerAddressBooks, Result<CardDavSourceListing>>, ListCustomerAddressBooks>();
+            collection.AddWayIn<CustomerAddressBooks, Result<CardDavSourceListing>>();
             collection.AddScoped<IHandler<TeamAddressBooks, Result<CardDavSourceListing>>, ListTeamAddressBooks>();
+            collection.AddWayIn<TeamAddressBooks, Result<CardDavSourceListing>>();
             collection.AddElarionCardDavSource<CustomerAddressBooks>();
             collection.AddElarionCardDavSource<TeamAddressBooks>();
             services?.Invoke(collection);

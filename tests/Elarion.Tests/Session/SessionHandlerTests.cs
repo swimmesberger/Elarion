@@ -12,6 +12,7 @@ using Elarion.Identity;
 using Elarion.Session;
 using Microsoft.Extensions.DependencyInjection;
 using Elarion.Tests.Features;
+using Elarion.Tests.WayIn;
 using Xunit;
 
 namespace Elarion.Tests.Session;
@@ -129,9 +130,9 @@ public sealed class SessionHandlerTests {
         provider.GetService<IHandler<SessionRequest, Result<SessionResponse>>>()
             .Should().BeOfType<SessionHandler>();
 
-        var dispatcher = new HandlerDispatcher().MapElarionSession().Freeze();
-        dispatcher.TryGetRoute("elarion.session", HandlerTransports.Rpc, out _).Should().BeTrue();
-        dispatcher.TryGetRoute("elarion.session", HandlerTransports.Mcp, out _).Should().BeTrue();
+        var dispatcher = new OperationDispatcher().MapElarionSession().Freeze();
+        dispatcher.TryGetRoute("elarion.session", OperationTransports.Rpc, out _).Should().BeTrue();
+        dispatcher.TryGetRoute("elarion.session", OperationTransports.Mcp, out _).Should().BeTrue();
 
         using var scope = provider.CreateScope();
         var result = await dispatcher.DispatchAsync(
@@ -163,6 +164,72 @@ public sealed class SessionHandlerTests {
         var result = await handler.HandleAsync(new SessionRequest(), TestContext.Current.CancellationToken);
 
         result.Value!.Sections.Should().BeNull();
+    }
+
+    // Spec 0088, FR-009: the session's way in admits every caller, as the way in of an [AllowAnonymous] operation does,
+    // since it answers each caller its own snapshot: an anonymous caller is answered its anonymous snapshot, and a global
+    // rule that refuses everyone is not asked. The operation that requires a permission is refused under the same rule,
+    // so the rule is in force. The operations are the generated ones of WayInTestsModule.
+    [Fact]
+    public async Task Spec0088_FR009_TheSessionsWayIn_AdmitsEveryCaller_AsTheWayInOfAnAnonymousOperationDoes() {
+        var ct = TestContext.Current.CancellationToken;
+        var lockdown = new Lockdown();
+        var services = new ServiceCollection();
+        services.AddLogging()
+            .AddSingleton(new WayInStages())
+            .AddSingleton(lockdown)
+            .AddElarionClaimsCurrentUser()
+            .AddElarionAuthorization(static grants => grants.GrantAllToAuthenticated())
+            .AddElarionGlobalAuthorizationRule<LockdownRule>()
+            .AddElarionSession(ClientCapabilityManifest.Empty);
+        WayInTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
+        await using var host = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+
+        foreach (var caller in new[] { Anonymous(), SignedIn("ed") }) {
+            var context = new DispatchScopeContext();
+            context.Set(caller);
+            await using var scope = host.CreateDispatchScope(context);
+            var session = await scope.ServiceProvider
+                .GetRequiredService<IOperation<SessionRequest, Result<SessionResponse>>>()
+                .HandleAsync(new SessionRequest(), ct);
+            var open = await scope.ServiceProvider.GetRequiredService<IOperation<Open.Query, Result<string>>>()
+                .HandleAsync(new Open.Query(), ct);
+            var guarded = await scope.ServiceProvider.GetRequiredService<IOperation<Guarded.Command, Result<string>>>()
+                .HandleAsync(new Guarded.Command(), ct);
+
+            session.Value!.User.IsAuthenticated.Should().Be(caller.Identity!.IsAuthenticated);
+            open.Value.Should().Be("open ran");
+            guarded.IsSuccess.Should().BeFalse("an operation that is not anonymous is refused under the lockdown");
+        }
+
+        lockdown.Asked.Should().Equal([nameof(Guarded)], "the rule is asked for the signed-in caller of Guarded only");
+    }
+
+    private static System.Security.Claims.ClaimsPrincipal Anonymous() {
+        return new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity());
+    }
+
+    private static System.Security.Claims.ClaimsPrincipal SignedIn(string id) {
+        return new System.Security.Claims.ClaimsPrincipal(
+            new System.Security.Claims.ClaimsIdentity([new System.Security.Claims.Claim("sub", id)], "test"));
+    }
+
+    /// <summary>The handlers a global rule that refuses everyone was asked about.</summary>
+    private sealed class Lockdown {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _asked = new();
+
+        public IReadOnlyList<string> Asked => [.. _asked];
+
+        public void Add(string handler) {
+            _asked.Enqueue(handler);
+        }
+    }
+
+    private sealed class LockdownRule(Lockdown lockdown) : IGlobalAuthorizationRule {
+        public ValueTask<AppError?> EvaluateAsync(AuthorizationContext context, CancellationToken ct) {
+            lockdown.Add(context.HandlerType?.Name ?? "?");
+            return ValueTask.FromResult<AppError?>(AppError.Forbidden("Locked down."));
+        }
     }
 
     [Fact]

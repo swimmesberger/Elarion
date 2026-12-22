@@ -37,7 +37,7 @@ switch (pushAvailability()) {
 }
 ```
 
-When the application exposes its own `webPush.*` handlers instead of `MapElarionWebPush`, adapt the generated
+When the application exposes its own `webPush.*` operations instead of `MapElarionWebPush`, adapt the generated
 JSON-RPC client:
 
 ```ts

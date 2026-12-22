@@ -152,9 +152,31 @@ internal sealed class PostgreSqlTenantStoreProvider(
         ILogger? logger) {
         // Every tenant store gives each stream its module's role, as the catalog does (ADR-0172); the roles belong to the
         // cluster, so the stores of one server share them.
+        var moduleRoles = services.GetService<PostgreSqlModuleRoleOptions>();
+        var modulesWithoutSchema = ModuleRolePlan.ModulesWithoutSchema(services);
+        var tenantRows = services.GetService<SqlTenantRowsSetting>();
+        // On a host that runs as a module the store's connections start with the module's role: its migration connects
+        // as the login, by the store's connection string without that option (spec 0089, FR-014).
+        if (RunAsModuleRole.Module(services) is not null)
+            return new PostgreSqlMigrationDatabase(StoreConnectionString((NpgsqlDataSource)dataSource), migrationOptions,
+                advisoryLockKey, logger, moduleRoles, modulesWithoutSchema, tenantRows);
+
         return new PostgreSqlMigrationDatabase((NpgsqlDataSource)dataSource, migrationOptions, advisoryLockKey, logger,
-            services.GetService<PostgreSqlModuleBoundaryOptions>(), ModuleRolePlan.ModulesWithoutSchema(services),
-            services.GetService<SqlTenantRowsSetting>());
+            moduleRoles, modulesWithoutSchema, tenantRows);
+    }
+
+    private string StoreConnectionString(NpgsqlDataSource dataSource) {
+        return StoreConnectionString(catalogConnectionString, dataSource);
+    }
+
+    /// <summary>
+    /// The database of <paramref name="dataSource"/>, a tenant's store, reached by
+    /// <paramref name="catalogConnectionString"/>, which keeps the password a data source's own string drops, and carries
+    /// no start-up role: what the store's migration connects with on a host that runs as a module.
+    /// </summary>
+    internal static string StoreConnectionString(string catalogConnectionString, NpgsqlDataSource dataSource) {
+        var database = new NpgsqlConnectionStringBuilder(dataSource.ConnectionString).Database;
+        return new NpgsqlConnectionStringBuilder(catalogConnectionString) { Database = database }.ConnectionString;
     }
 
     public IMigrationDatabaseTools CreateTools(string location, DbDataSource dataSource) {

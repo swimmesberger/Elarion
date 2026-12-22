@@ -19,7 +19,7 @@ public sealed class JsonRpcServiceExtensionsTests {
     [Fact]
     public void AddJsonRpcDispatcher_AdaptsTheRegisteredDispatcher_ReadingCanonicalOptions() {
         var services = new ServiceCollection();
-        var dispatcher = new HandlerDispatcher().Map<PingCommand, PingResponse>("ping").Freeze();
+        var dispatcher = new OperationDispatcher().Map<PingCommand, PingResponse>("ping").Freeze();
         services.AddSingleton(dispatcher);
 
         services.AddElarionJsonRpcDispatcher();

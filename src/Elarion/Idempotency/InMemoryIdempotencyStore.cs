@@ -6,7 +6,7 @@ namespace Elarion.Idempotency;
 
 /// <summary>
 /// A best-effort, single-instance <see cref="IIdempotencyStore"/> for dev/test — the idempotency analog of the
-/// in-memory event bus/scheduler. A <see cref="ConcurrentDictionary{TKey, TValue}"/> is the dedup gate:
+/// in-memory event bus. A <see cref="ConcurrentDictionary{TKey, TValue}"/> is the dedup gate:
 /// <see cref="ConcurrentDictionary{TKey, TValue}.TryAdd"/> is the atomic claim (the in-memory analog of a unique
 /// constraint), and a per-entry signal lets <see cref="IdempotencyConflictBehavior.WaitThenReplay"/> callers
 /// wait for the winner. Not durable and not cross-instance — use the EF Core store for the real guarantees.

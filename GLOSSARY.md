@@ -21,8 +21,9 @@ the published documentation already use; the page that describes its behavior is
 ### Application model
 
 **Handler**:
-The framework's use-case boundary: one request in, one `Result` out, with no transport concern. Every
-transport is a projection of the same handler definition.
+The framework's use-case boundary: one request in, one `Result` out, with no transport concern. A handler is code the
+application runs; one that a caller may reach carries `[Operation]` and is an operation, and every transport is a
+projection of that one definition (ADR-0245).
 _Avoid_: endpoint, controller, command handler, use-case class
 
 **Result**:
@@ -246,6 +247,13 @@ transport-neutral decorator in core, the default implementation in an opt-in pac
 strongest intended implementation.
 _Avoid_: extension point (a module-owned place others contribute to), hook, plug-in point, abstraction layer
 
+**Ambient state**:
+A value that travels on the execution flow (an `AsyncLocal`, a `ThreadLocal`, a `[ThreadStatic]` field) and not on an
+object the code holds, so no constructor and no signature shows who depends on it. The packages avoid it: a fact
+reaches code as a parameter, a field, a scoped service or the registration it resolves, and a new ambient value needs
+a decision record (`AGENTS.md`). ADR-0247 lists the ones that exist.
+_Avoid_: ambient context, call context, flow state
+
 **Provider**:
 A package that implements a seam for one concrete technology. Replacing it changes no handler attribute and no
 DTO.
@@ -272,19 +280,38 @@ depend on a protocol package, never the reverse.
 _Avoid_: integration package, web package
 
 **Transport**:
-A projection of handlers onto a wire: the operation wire, an `[HttpEndpoint]` route, MCP or gRPC. Transports are
-parallel and optional, and none of them carries business behavior.
+A projection of operations onto a wire: the operation wire, an `[HttpEndpoint]` route, MCP or gRPC. Transports are
+parallel and optional, and none of them carries business behavior. A transport is always a caller's entry: it resolves
+the operation's way in, wherever it is started from (ADR-0246).
 _Avoid_: API, protocol (which names the format alone), channel
 
 **Operation**:
-A handler exposed under a name (`invoices.create`) that the operation wire, MCP, connections and agents share. Declared
-with `[Handler]`, which ADR-0218 proposes to call `[Operation]`; a handler without it is no operation.
+A handler a caller may reach, exposed under a name (`invoices.create`) that the operation wire, MCP, connections and
+agents share. Declared with `[Operation]`, the only declaration that lets a caller in: a handler with a route and a
+stream handler need it too, and one on no transport that routes by name (`OperationTransports.None`) is still reached
+by its type or its route. A handler without it is no operation: it has no permission and no way in, and the
+application sends it through `IHandlerSender` (ADR-0245, ADR-0246).
 _Avoid_: RPC method, command (a kind of request), endpoint (which has a route of its own)
+
+**Stream operation**:
+A stream handler (`IStreamHandler<TRequest, TItem>`) that carries `[Operation]`: an operation whose answer is a stream
+of items, served by the host's mapping (gRPC, server-sent events, a connection) and by none of the transports that
+route by name. A transport checks its caller once, at its start, through its way in, `IStreamOperation<TRequest, TItem>`
+(ADR-0245, ADR-0246).
+_Avoid_: streaming handler, stream endpoint
+
+**Way in**:
+The `IOperation<TRequest, TResponse>` registration of an operation (`IStreamOperation<TRequest, TItem>` for a stream
+operation), which a transport resolves: the operation's handler pipeline, built a second time with the check of who
+may call. A transport, and code that serves a caller through `IOperationSender`, resolves the way in; the application
+resolves the handler (`IHandler`, `IHandlerSender`), which checks only resource rules. So what code resolves says who
+is calling, and nothing marks a call; a handler without `[Operation]` has no way in (ADR-0246).
+_Avoid_: entry point, door, endpoint, application call (there is no such mark)
 
 **Operation wire**:
 The transport that serves each operation of a host at its own URL, `POST {prefix}/{operation}` with the request as a
 JSON body and `QUERY` beside it for a query, answering with an HTTP status and problem details (ADR-0161). Mapped by
-`MapElarionOperations`, at `/rpc` by default; `HandlerTransports.Rpc` names it.
+`MapElarionOperations`, at `/rpc` by default; `OperationTransports.Rpc` names it.
 _Avoid_: JSON-RPC endpoint (removed; JSON-RPC is MCP's format), RPC endpoint, `/rpc` (which is only its default prefix)
 
 **Tool selection**:
@@ -293,12 +320,6 @@ chooses, minus the ones it excludes, among the operations whose transports allow
 flag says that an operation may be a tool, the selection that it is. Without one an agent gets no tool, and a host that
 serves MCP fails its start.
 _Avoid_: tool filter, allow list, exposure (which the transport flag decides)
-
-**HTTP-only endpoint**:
-An `[HttpEndpoint]` handler that the operation wire does not serve, typically because it answers a file. It has the name
-it would have as an operation, for its permission and its generated client function, and is called at its own route only
-(ADR-0219).
-_Avoid_: REST operation, non-RPC handler, raw endpoint
 
 **HTTP API**:
 A named set of `[HttpEndpoint]` routes, declared by their handlers or their module with `[HttpApi("name")]`, that the host
@@ -375,14 +396,31 @@ _Avoid_: shared generated metadata, assembly metadata (the manifest's word)
 ### Authorization, gating and validation
 
 **Requirement**:
-A declarative authorization condition on a handler (`[Require*]`), enforced in the handler pipeline whatever
-the transport and whatever the provider.
+A declarative condition of who may call an operation: `[RequirePermission]`, `[RequirePermissionFor]`,
+`[RequireRole]`, `[RequireClaim]`, `[RequirePolicy]` or `[RequireAuthenticated]`, declared on the operation in place of
+its operation permission. The handler pipeline checks it where a caller enters, whatever the transport and the
+provider, and never when the application sends the handler in process (ADR-0245). `[RequireResource]` declares a
+resource rule instead.
 _Avoid_: policy (an ASP.NET host concept), guard, permission check
 
+**Statement about callers**:
+An attribute that offers a handler to callers or says who may call it: `[HttpEndpoint]`, `[McpTool]`, a requirement
+or `[AllowAnonymous]`. It concerns an operation only, so on a handler that is no operation, carried or inherited, it is
+the build error `ELAUTH019` (ADR-0245).
+_Avoid_: caller attribute, exposure attribute
+
+**Resource rule**:
+The rule that decides which records of a type a principal may access for a resource operation, one per entity
+(`IQueryAuthorizer<T>`): the list filter composes it into a query, and `[RequireResource]` asks it about the one record
+a request names (the point check), on every call of the handler that declares it, against the scope's user (ADR-0095,
+ADR-0245).
+_Avoid_: record rule, row rule, resource policy
+
 **Operation permission**:
-The permission a handler that declares no requirement takes: an authenticated caller must hold the permission named
-like its operation (`invoices.create`). A declared requirement replaces it, `[AllowAnonymous]` removes it, and an
-event consumer does not take it.
+The permission an operation that declares no requirement takes: an authenticated caller must hold the permission named
+like its operation (`invoices.create`). A declared requirement replaces it and `[AllowAnonymous]` removes it. Only an
+operation has it; a handler that is no operation, a job's or an event consumer's, has none, unless it carries
+`[Operation]` too (ADR-0245).
 _Avoid_: default permission, implicit role, derived verb (`invoices.write`)
 
 **Permission grant**:
@@ -395,7 +433,8 @@ _Avoid_: role mapping, permission seed (seeding writes claims to a store)
 **Permission ceiling**:
 The permissions and permission sets a principal names in `elarion:permission-ceiling` claims, beyond which it holds
 nothing: a caller with a ceiling holds a permission only when its user holds it and the ceiling names it, and passes
-only operations that require a permission. An API token sets one (ADR-0237).
+only operations that require a permission. It cuts a caller only, never a handler the application sends in process.
+An API token sets one (ADR-0237, ADR-0245).
 _Avoid_: scope (the app password's), token permissions, permission filter, restriction
 
 **Permission set**:
@@ -430,12 +469,6 @@ of every authenticated caller, sets expanded. `ElarionGrantSnapshot.VerifyAsync`
 differs, naming what each role gained and lost, so a module update that widens a role is a reviewed diff
 (ADR-0217).
 _Avoid_: permission snapshot, role export
-
-**Application call**:
-Code that runs on behalf of the application rather than of a caller (`ApplicationCall`): a handler the authorization
-check admitted, an event consumer, a scheduled job. A handler it calls in process is checked against what it declares
-only, never against its operation permission.
-_Avoid_: system call, internal call, trusted call
 
 **Resource (invalidation)**:
 What an operation reads (a query, `[Reads]`) or writes (a command, `[Writes]`), as a plain lower-case string; by default
@@ -559,6 +592,11 @@ An after-commit, at-most-once, latest-wins hint sent to the browser, telling it 
 light payload and is not a durable event plane.
 _Avoid_: push notification (which names Web Push), real-time event, live update, message
 
+**Per-tenant topic**:
+A client-event topic whose subscribers receive only what was published for their tenant, or for no tenant when
+they are in none; the server takes the tenant from the request, and a publish that names no tenant is refused.
+_Avoid_: tenant channel, tenant-scoped event
+
 **Ordered stream**:
 A sequenced stream for a key that has one live sequencer, used only when a lost message makes the consumer
 wrong and not merely stale.
@@ -576,6 +614,144 @@ Where an actor is activated: `Local` (on whichever node asks, the default, so se
 key), `SingleHome` (one leased node is authoritative) or `VirtualShards` (each keyed actor belongs to one of a
 fixed set of role-lease partitions).
 _Avoid_: single-homed flag, clustering, distribution mode
+
+**Job**:
+A command whose handler declares `[Job("name")]`, stored in the caller's unit of work and run later by a worker of any
+node, whoever enqueued it: a command, a schedule or an operator (ADR-0221). Its handler is no operation unless it also
+carries `[Operation]`, which lets callers run it now (ADR-0245).
+_Avoid_: task, background job, message, ticker
+
+**Worker lease**:
+The row one running process renews to show that it lives; its jobs go to others when the renewal stops. A job has no
+lease of its own: its attempt number keeps a worker that was given up from finishing it.
+_Avoid_: heartbeat, visibility timeout, job lease
+
+**Job across tenants**:
+A job of the whole application (`[AcrossTenants]` beside `[Job]`), which runs once and in no tenant. Every other job
+belongs to the tenant it was enqueued in (ADR-0224).
+_Avoid_: global job, system job, host job
+
+**Schedule**:
+A cron expression or an interval beside a job (`[Schedule]`) that enqueues it by the clock, once per cluster. It only
+enqueues; what runs is a job (ADR-0221).
+_Avoid_: scheduled job (as a kind of its own), recurring job, trigger, timer
+
+**Planned time**:
+The time of its schedule that a run stands for (`IJobContext.PlannedFor`). A run that covers several times, such as the
+one run after a downtime, is planned for the latest of them; a job enqueued otherwise has none.
+_Avoid_: fire time, scheduled time, due time (a job's due time is when it may start)
+
+**Node timer**:
+A method that repeats the work of one process in memory, on every node (`[NodeTimer]`). It is not a job: it has no name,
+retry or history.
+_Avoid_: background job, scheduled job, local schedule
+
+**Queue**:
+The name a job waits under: the `Queue` of its `[Job]` (`"default"` otherwise), or one of its `OtherQueues` that the
+enqueue names in `JobOptions.Queue`. A queue has limits per node and across nodes, a priority and a weight, and an
+operator can pause it: no node starts a job of a paused queue until it is resumed, while enqueues are accepted.
+_Avoid_: message queue, topic, channel, lane
+
+**Queue priority**:
+A whole number in the configuration of a queue (`Elarion:Jobs:Queues:{name}:Priority`, `0` when unset). A node offers
+its free places to the queue of the highest priority first; a queue below gets what the queues above did not take.
+It belongs to the queue, never to a single job.
+_Avoid_: job priority, weight (which shares places among queues of one priority), share
+
+**Queue weight**:
+A whole number in the configuration of a queue (`Elarion:Jobs:Queues:{name}:Weight`, `1` when unset). The queues of one
+priority share the jobs a node starts in proportion to their weights while they have due work; a queue alone takes every
+place. It counts starts, not running time, and belongs to the queue, never to a single job (ADR-0253).
+_Avoid_: share, quota, tier priority, job weight
+
+**Overdue job**:
+A waiting job whose due time has passed. The worker's warning names an overdue job only after a minute, and never one of
+a paused queue.
+_Avoid_: late job, stuck job
+
+**Postponed job**:
+A waiting job whose handler answered `JobError.RetryAfter(delay)`: nothing failed, so it waits for the delay and uses up
+none of its attempts. The delays add up to its postponed time, and a postponement past the bound `[Job(MaxPostponed)]`
+(a day by default) ends the job as failed (ADR-0252).
+_Avoid_: snoozed job, busy wait (which spins), rescheduled job, deferred job
+
+**Queue hold**:
+A time until which no node starts a job of one queue in one store, set by a job that postpones itself with
+`holdQueue: true`, so that the queue's other jobs do not call a busy service meanwhile. It ends by itself, or when an
+operator resumes the queue; a pause, by contrast, holds until it is resumed (ADR-0252).
+_Avoid_: rate limit, backoff, throttle, pause (which is an operator's and has no end of its own)
+
+**Job key**:
+A scope and a value of the command, declared with `[JobKey]`: no two running jobs share one, on any node. It promises no
+order (ADR-0221).
+_Avoid_: partition key, concurrency key, lock
+
+**Once-key**:
+A text a caller gives an enqueue so that the same enqueue again adds no second job, for as long as the first one is kept.
+It says nothing about two jobs running at a time; that is the job key.
+_Avoid_: idempotency key (which belongs to a command), deduplication id
+
+**Hint**:
+A message without a guarantee that one node sends the others through the database (`ISqlHints`; `NOTIFY` on PostgreSQL),
+so they look now and not at their next poll. It carries a name and no data, and one that is lost costs a polling
+interval and nothing else (ADR-0225).
+_Avoid_: signal (a workflow's), notification, event, message
+
+**Durable object**:
+A class with a key per instance, typed methods, a small state and one alarm. Each call is a **turn**; one that may change
+the object is a database transaction under its lock, on any node. It keeps nothing in memory between turns, which is what
+an actor does (ADR-0231).
+_Avoid_: grain, entity, virtual object, persistent actor, durable state (as a thing of its own)
+
+**Alarm**:
+The one moment at which a durable object acts by itself. It is stored with the object's state, setting it again replaces
+it, and a job merely wakes the object for it.
+_Avoid_: timer, reminder, schedule
+
+**Job progress**:
+How far a running job says it is: a percentage or none, a short text or none, and the time of the report
+(`IJobContext.ReportAsync`). Every node answers the latest one in `JobInfo.Progress`. It is not part of the job's
+transaction, so it stays when the attempt fails.
+_Avoid_: job status (the state is `Running`, `Failed` and so on), completion
+
+**Saved state** (of a job):
+The one value a job keeps across its attempts with `IJobContext.SaveAsync` and reads with `LoadAsync`: a cursor that
+says where the work stands, so the next attempt, a takeover after a crash and a retry by an operator go on from there.
+_Avoid_: checkpoint, job data, result
+
+**Superseded job**:
+A job that ended without success because a newer one of the same name and key waits in its place.
+_Avoid_: replaced job, skipped job
+
+**Interrupted job**:
+A job that a dead process or a shutdown cut off and that does not start again unasked, because it declares so or because
+its worker died three times. It is not failed, and it
+has nothing to do with an agent's interrupt.
+_Avoid_: stale job, orphan, zombie
+
+**Workflow**:
+A class whose one method calls handlers as named steps, sleeps and waits for signals, and goes on after a crash from
+the steps already recorded. One execution of it is a **workflow run**.
+_Avoid_: saga, orchestration, process manager, pipeline
+
+**Workflow step**:
+One command or query a workflow run sends under a name; its result is recorded once and returned on every replay.
+_Avoid_: activity, stage
+
+**Undo**:
+The command a workflow step names to take itself back, sent when the run ends with an error, the last step's first.
+_Avoid_: rollback (which is a transaction's), compensation handler, saga
+
+**Signal**:
+A value sent to one workflow run under a name and type the workflow declares, kept when it arrives before the run waits
+for it. A fact for any number of
+listeners is an integration event.
+_Avoid_: external event, message, callback
+
+**Stalled run**:
+A workflow run whose recorded steps no longer fit the code. It waits for code that fits or for an operator, and is not
+failed.
+_Avoid_: broken run, non-deterministic run
 
 **Role lease**:
 A PostgreSQL lease that makes exactly one instance hold a long-lived application role: a row of
@@ -696,12 +872,25 @@ _Avoid_: onboarding (the application's whole flow), tenant creation, setup
 with one result per tenant; how a job works across tenant stores, since there is no SQL across them (ADR-0160).
 _Avoid_: tenant iterator, fan-out, cross-tenant query
 
+**Hand-out**:
+`ITenantJobs.EnqueueInEachAsync`: a job across tenants enqueues one command as an ordinary job in every active tenant,
+once per tenant however often the call runs again (ADR-0224). The loop across tenants runs work in each tenant
+directly and repeats it after a crash.
+_Avoid_: fan-out, broadcast, tenant dispatch
+
 **Loop across stores**:
 `IStoreLoop.ForEachStoreAsync`: how a framework background worker (the outbox's delivery, a purge, a sweep) reaches the
 store its data lives in. A host with one database has none, and the worker runs once; under a store per tenant the work
 runs in every tenant store the node serves, a few at a time, given a scope factory whose scopes are inside the tenant,
-with one result per tenant (ADR-0164). An application's job uses the loop across tenants instead.
+with one result per tenant (ADR-0164). An application's job uses the loop across tenants instead. Its second question,
+`IStoreLoop.OwnStore`, answers the application's own store.
 _Avoid_: store iterator, tenant fan-out, per-tenant worker
+
+**Application's own store**:
+The store that belongs to no tenant, as a framework worker sees it: the one database of a host with one, the tenant
+catalog under a store per tenant (`IStoreLoop.OwnStore`). The jobs across tenants are kept there (ADR-0224). The job
+store uses this name because it does not know what a tenant or a catalog is.
+_Avoid_: global store, system store, host store
 
 **Audit seal**:
 An entry in the chain that makes a change to the durable audit trail show (ADR-0229): it covers the audit records
@@ -712,7 +901,7 @@ that records the purge.
 _Avoid_: audit hash chain, tamper-proof log, audit block, checkpoint
 
 **Framework store**:
-A table-backed store a framework package ships (the outbox, the idempotency keys, the scheduling claims, the audit
+A table-backed store a framework package ships (the outbox, the idempotency keys, the jobs, the audit
 trail, the role leases, the actor snapshots, app passwords, device identity, the resource grants, settings, Web Push,
 WebDAV, the PostgreSQL blob and staged-upload stores), written once against the SQL session so it works with or without EF Core,
 its tables a migration stream of its own and nothing of it in the application's `DbContext` (ADR-0145).
@@ -1012,7 +1201,7 @@ accepts.
 _Avoid_: upload target (the generated client's method and member pair), upload profile, staging route
 
 **Streamed file**:
-The file response of an HTTP-only handler (`ElarionStreamedFile`): content written to the response body after
+The file response of an operation carried by its route (`ElarionStreamedFile`): content written to the response body after
 the handler pipeline has run, never buffered. A deferred streamed file decides after the pipeline, before its first
 byte, which file it is or that it is refused. A ranged streamed file opens only the byte range an answer sends. Only HTTP carries it; JSON surfaces use an ElarionFile or a
 pending blob.
@@ -1163,26 +1352,28 @@ set on every tenant store, and records each tenant's **position**, the highest v
 _Avoid_: migration target, tenant migrations (for the set), shard migrations
 
 **Module role**:
-The PostgreSQL role, `{prefix}_{schema}`, that a host enforcing module boundaries (`EnforceModuleBoundaries()`) gives
-each module with a schema: it owns the module's objects and may read only the other modules' read surfaces. The
-application's role, `{prefix}$app`, owns the application's stream and the framework's stores, and is the role of code
-in no module; `db migrate` creates and grants them all (ADR-0172).
+The PostgreSQL role, `{prefix}_{schema}`, that a host with `UseModuleRoles()` gives each module with a schema: it owns
+the module's objects, runs the module's migration stream, and may read only the other modules' read surfaces. The
+application's role, `{prefix}$app`, owns the application's stream and the framework's stores. `db migrate` creates and
+grants them all, and the login is a member of every role and inherits it, so a host of several modules serves as the
+login; only a host that runs as a module serves under one (ADR-0172, ADR-0248).
 _Avoid_: module user, module login, schema owner (the login owns the schema)
+
+**Host that runs as a module**:
+A PostgreSQL host with module roles whose connections all carry one module's role from the moment they open
+(`UseModuleRoles(roles => roles.RunAs = "Name")`): a module's own test host, the reference host of a packaged module,
+or a process that serves one module. The database refuses it whatever lies outside that module's schema, the read
+surfaces it may read and the application's schema, and no statement switches roles (ADR-0248).
+_Avoid_: module sandbox, single-module mode, enforcing host
 
 **Module boundary**:
 The line between one module's data and another's that a module may cross only through a read surface or a module
-contract: checked at build time in the SQL text the build can read (ADR-0171) and, on PostgreSQL with
-`EnforceModuleBoundaries()`, by the module roles (ADR-0172). It stops accidental coupling, not code that goes around the
-framework on purpose; such edges are warnings (`ELMOD028`, `ELMOD029`, the startup check of the login), not refusals
-(ADR-0181).
+contract: checked at build time in the SQL text the build can read (ADR-0171), with `ELMOD035` where the text completes
+a name at run time, and, on PostgreSQL with `UseModuleRoles()`, held by the module roles in the module's migrations and
+on a host that runs as a module (ADR-0172, ADR-0248). A host of several modules is not refused by the database between
+its modules; there the build is the boundary. It stops accidental coupling, not code that goes around the framework on
+purpose (ADR-0181).
 _Avoid_: module sandbox, module isolation, tenant boundary (a different line)
-
-**Module code**:
-The handler, stream handler, event consumer, scheduled job, actor, connection handler, migration step, hosted service,
-route a module maps itself, or contract implementation that runs now (`ModuleCode.Current`), whose module's role the SQL session takes on for its
-statements while the host enforces module boundaries; with none, the session takes on the application's role (ADR-0172,
-ADR-0181).
-_Avoid_: current module, module context, ambient module
 
 **Baseline script**:
 A script of the migration plan, `B{version}__{description}.sql`, that holds the schema as it is after the step of
@@ -1492,7 +1683,7 @@ _Avoid_: scaffold, starter, boilerplate, project template (which names the kind,
 The file `elarion-composition.json` an application writes with `dotnet run -- composition`: what its host composes, for
 the tool that deploys it. The modules in order with their assemblies and versions, dependencies, switch, schema,
 required ports and their implementations, extension points and their contributions, the capabilities their handlers
-use and whether the host provides them, permissions and flags, and the host's scheduled jobs. An output of the build, never committed (ADR-0163).
+use and whether the host provides them, permissions and flags, and the host's schedules and node timers. An output of the build, never committed (ADR-0163).
 _Avoid_: manifest (which is the Elarion manifest an assembly carries), deployment descriptor, composition file,
 lock file
 
@@ -1522,7 +1713,7 @@ _Avoid_: chat, thread, conversation id
 
 **Agent tool**:
 An operation an agent may call, chosen by the agent's tool selection among the operations whose transports include
-`HandlerTransports.Agent`. It runs through the handler pipeline as the signed-in user.
+`OperationTransports.Agent`. It runs through the handler pipeline as the signed-in user.
 _Avoid_: function, skill (a skill is a folder of instructions, not an operation)
 
 **Agent runtime**:

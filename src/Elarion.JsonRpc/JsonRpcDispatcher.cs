@@ -10,29 +10,29 @@ using Microsoft.Extensions.Logging;
 namespace Elarion.JsonRpc;
 
 /// <summary>
-/// The JSON-RPC 2.0 <b>transport adapter</b> over the transport-neutral <see cref="HandlerDispatcher"/> (the named
+/// The JSON-RPC 2.0 <b>transport adapter</b> over the transport-neutral <see cref="OperationDispatcher"/> (the named
 /// bus). It owns the JSON-RPC concerns — envelope validation, JSON param deserialization, <see cref="Result{T}"/> →
 /// <see cref="RpcError"/> mapping, and OpenTelemetry spans (per the
 /// <see href="https://opentelemetry.io/docs/specs/semconv/rpc/json-rpc/">JSON-RPC semantic conventions</see>) —
-/// and serves only the operations flagged <see cref="HandlerTransports.Rpc"/>. Routing and handler invocation
+/// and serves only the operations flagged <see cref="OperationTransports.Rpc"/>. Routing and handler invocation
 /// (the full decorator pipeline) live in the shared registry, so MCP and other transports reuse the same routes.
 /// </summary>
 public sealed class JsonRpcDispatcher {
-    private readonly HandlerDispatcher _registry;
+    private readonly OperationDispatcher _registry;
     private readonly JsonSerializerOptions _jsonOptions;
     private readonly ILogger<JsonRpcDispatcher>? _logger;
 
     /// <summary>
-    /// Initializes a dispatcher over its own fresh <see cref="HandlerDispatcher"/> — for manual wiring or tests.
+    /// Initializes a dispatcher over its own fresh <see cref="OperationDispatcher"/> — for manual wiring or tests.
     /// Register operations with <see cref="MapDelegate{TRequest,TResponse}"/> or <see cref="Map{TRequest,TResponse}"/>.
     /// </summary>
     public JsonRpcDispatcher(JsonSerializerOptions jsonOptions, ILogger<JsonRpcDispatcher>? logger = null)
-        : this(new HandlerDispatcher(), jsonOptions, logger) {
+        : this(new OperationDispatcher(), jsonOptions, logger) {
     }
 
-    /// <summary>Initializes a dispatcher over a shared <see cref="HandlerDispatcher"/> (the host path).</summary>
+    /// <summary>Initializes a dispatcher over a shared <see cref="OperationDispatcher"/> (the host path).</summary>
     public JsonRpcDispatcher(
-        HandlerDispatcher registry, JsonSerializerOptions jsonOptions, ILogger<JsonRpcDispatcher>? logger = null) {
+        OperationDispatcher registry, JsonSerializerOptions jsonOptions, ILogger<JsonRpcDispatcher>? logger = null) {
         ArgumentNullException.ThrowIfNull(registry);
         _registry = registry;
         _jsonOptions = jsonOptions;
@@ -43,15 +43,15 @@ public sealed class JsonRpcDispatcher {
     public JsonSerializerOptions JsonOptions => _jsonOptions;
 
     /// <summary>The underlying transport-neutral registry (shared with other transports).</summary>
-    public HandlerDispatcher Registry => _registry;
+    public OperationDispatcher Registry => _registry;
 
     /// <summary>Registers a DI-resolved handler on the underlying registry (convenience forwarder).</summary>
     public JsonRpcDispatcher Map<TRequest, TResponse>(
         string methodName,
-        HandlerTransports transports = HandlerTransports.All,
+        OperationTransports transports = OperationTransports.All,
         bool idempotent = false,
         IReadOnlyList<ErrorContract>? errors = null,
-        HandlerClientMetadata? client = null)
+        OperationClientMetadata? client = null)
         where TRequest : class {
         _registry.Map<TRequest, TResponse>(methodName, transports, idempotent, errors, client);
         return this;
@@ -61,10 +61,10 @@ public sealed class JsonRpcDispatcher {
     public JsonRpcDispatcher MapDelegate<TRequest, TResponse>(
         string methodName,
         Func<TRequest, IServiceProvider, CancellationToken, ValueTask<Result<TResponse>>> handler,
-        HandlerTransports transports = HandlerTransports.All,
+        OperationTransports transports = OperationTransports.All,
         bool idempotent = false,
         IReadOnlyList<ErrorContract>? errors = null,
-        HandlerClientMetadata? client = null)
+        OperationClientMetadata? client = null)
         where TRequest : class {
         _registry.MapDelegate(methodName, handler, transports, idempotent, errors, client);
         return this;
@@ -101,7 +101,7 @@ public sealed class JsonRpcDispatcher {
             return JsonRpcResponse.InvalidRequest(request);
         }
 
-        if (!_registry.TryGetRoute(request.Method, HandlerTransports.Rpc, out var route)) {
+        if (!_registry.TryGetRoute(request.Method, OperationTransports.Rpc, out var route)) {
             using var unregisteredMethodActivity = StartRequestActivity(request, "_unregistered");
             RecordError(unregisteredMethodActivity, "_unregistered", "-32601", "Method not found", "method-not-found",
                 startTimestamp);
@@ -210,7 +210,7 @@ public sealed class JsonRpcDispatcher {
     /// <see langword="null"/> so the caller reports the payload error.
     /// </summary>
     private async Task<JsonRpcResponse?> DenyUnadmittedAsync(
-        JsonRpcRequest request, HandlerRoute route, IServiceProvider scopeProvider, Activity? activity, string method,
+        JsonRpcRequest request, OperationRoute route, IServiceProvider scopeProvider, Activity? activity, string method,
         long startTimestamp, CancellationToken ct) {
         var denial = await route.EvaluateGateAsync(scopeProvider, ct).ConfigureAwait(false);
         if (denial is null) return null;
@@ -250,11 +250,11 @@ public sealed class JsonRpcDispatcher {
 
     /// <summary>Returns the JSON-RPC-exposed method names (for diagnostics/schema export).</summary>
     public IReadOnlyCollection<string> MethodNames =>
-        _registry.RoutesFor(HandlerTransports.Rpc).Select(static route => route.Name).ToArray();
+        _registry.RoutesFor(OperationTransports.Rpc).Select(static route => route.Name).ToArray();
 
     /// <summary>Returns the request type for a given JSON-RPC method name (for schema export).</summary>
     public Type? GetRequestType(string methodName) {
-        return _registry.TryGetRoute(methodName, HandlerTransports.Rpc, out var route) ? route.RequestType : null;
+        return _registry.TryGetRoute(methodName, OperationTransports.Rpc, out var route) ? route.RequestType : null;
     }
 
     /// <summary>
@@ -264,7 +264,7 @@ public sealed class JsonRpcDispatcher {
     public IReadOnlyList<(string MethodName, Type RequestType, Type ResponseType, bool Idempotent,
             IReadOnlyList<ErrorContract> Errors)>
         GetRegisteredMethods() {
-        return _registry.RoutesFor(HandlerTransports.Rpc)
+        return _registry.RoutesFor(OperationTransports.Rpc)
             .OrderBy(static route => route.Name, StringComparer.Ordinal)
             .Select(static route => (route.Name, route.RequestType, route.ResponseType, route.Idempotent,
                 route.Errors ?? (IReadOnlyList<ErrorContract>)[]))
@@ -275,8 +275,8 @@ public sealed class JsonRpcDispatcher {
     /// Returns every JSON-RPC-exposed route in ordinal name order — the same routes the dispatcher serves, with their
     /// full metadata. Used by schema export.
     /// </summary>
-    public IReadOnlyList<HandlerRoute> GetRegisteredRoutes() {
-        return _registry.RoutesFor(HandlerTransports.Rpc)
+    public IReadOnlyList<OperationRoute> GetRegisteredRoutes() {
+        return _registry.RoutesFor(OperationTransports.Rpc)
             .OrderBy(static route => route.Name, StringComparer.Ordinal)
             .ToList();
     }

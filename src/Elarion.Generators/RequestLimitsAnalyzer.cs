@@ -28,7 +28,7 @@ public sealed class RequestLimitsAnalyzer : DiagnosticAnalyzer {
         "ELHTTP011",
         "[RequestLimits] is not enforced",
         "[RequestLimits] on '{0}' is not enforced: the handler has neither an [HttpEndpoint] that reads a request body nor "
-        + "a [Handler] on the operation wire, and MCP and connections do not apply it; remove it, or put the handler on a "
+        + "an [Operation] on the operation wire, and MCP and connections do not apply it; remove it, or put the handler on a "
         + "transport that does",
         "Elarion.Http",
         DiagnosticSeverity.Warning,
@@ -70,7 +70,7 @@ public sealed class RequestLimitsAnalyzer : DiagnosticAnalyzer {
     private static bool IsEnforced(INamedTypeSymbol type) {
         foreach (var attribute in type.GetAttributes())
             switch (attribute.AttributeClass?.ToDisplayString()) {
-                case RpcMethodEmission.HandlerAttributeMetadataName when RpcMethodEmission.ReadTransports(attribute).OnRpc:
+                case RpcMethodEmission.OperationAttributeMetadataName when RpcMethodEmission.ReadTransports(attribute, type).OnRpc:
                 case HttpEndpointEmission.HttpEndpointAttributeMetadataName
                     when HttpEndpointEmission.ReadsRequestBody(type, attribute):
                     return true;

@@ -984,9 +984,9 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             // Relays keep the observability decorator: they run on the event plane, never a hot dispatch path.
             EmitObservability: true,
             ScopeValue: 0,
-            EquatableArray<DiagnosticInfo>.Empty,
-            // A relay is an event consumer: it acts on behalf of the application (ADR-0141).
-            RunsAsApplicationCall: true);
+            // A relay is an event consumer and no operation: its delivery resolves its handler, and it has no way in, so no
+            // caller reaches it (ADR-0246).
+            EquatableArray<DiagnosticInfo>.Empty);
     }
 
     // Wires a relay into the module's Add{Module}Actors: register its decorated pipeline, then the integration

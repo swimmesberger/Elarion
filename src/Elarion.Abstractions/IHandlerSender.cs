@@ -12,8 +12,8 @@ namespace Elarion.Abstractions;
 /// Because it resolves from the ambient scope, the call runs in the caller's transaction — so inject it only into
 /// <b>scoped</b> consumers (a handler or a <c>[Service]</c>). Do not resolve it from the root provider or capture it
 /// in a singleton: that would run the inner handler (and its scoped <c>DbContext</c>) outside any request scope. For
-/// a fresh seeded scope (a custom transport or background job) use <c>HandlerInvoker</c> instead; for name-routed
-/// transport dispatch use <c>HandlerDispatcher</c>.
+/// a fresh seeded scope (a custom transport or background job) use <c>OperationInvoker</c> instead; for name-routed
+/// transport dispatch use <c>OperationDispatcher</c>.
 /// </para>
 /// <para>
 /// Unlike the removed <c>RequestAsync</c> (whose responder was compile-time validated), the handler is resolved from

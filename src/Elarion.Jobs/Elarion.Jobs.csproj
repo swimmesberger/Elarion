@@ -1,0 +1,79 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The static web assets SDK packs the module's UI package into this NuGet package, as a Razor class library packs
+       its wwwroot (ADR-0215). -->
+  <Sdk Name="Microsoft.NET.Sdk.StaticWebAssets"/>
+
+  <!-- The module's UI package lives in web/ (ADR-0214): npm builds it, so the project leaves its files out. -->
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);web/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Description>Durable jobs for Elarion (ADR-0221): a command handler marked [Job] is enqueued in the caller's unit of work, runs once at a time per key on any node, is retried, survives a restart, and can be followed, cancelled and run again. The store is written once on the SQL session, with or without EF Core, on PostgreSQL and SQLite; its tables are a migration stream of their own, and its worker leases per process.</Description>
+    <PackageTags>elarion;jobs;queue;durable;retry;postgresql;sqlite;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <!-- The job context, the catalog and the completion seam the generated pipeline calls live in core. -->
+    <ProjectReference Include="..\Elarion\Elarion.csproj"/>
+    <!-- The store is written once against the SQL session (ADR-0145); its row is a generated [SqlRecord] mapper. -->
+    <ProjectReference Include="..\Elarion.Sql\Elarion.Sql.csproj"/>
+    <!-- Its tables are a step of the host's migration plan, in a stream of its own (ADR-0143). -->
+    <ProjectReference Include="..\Elarion.Migrations\Elarion.Migrations.csproj"/>
+    <!-- The module declares the client event jobs.changed (spec 0082, FR-028): the generated topic registration calls the
+         client-event package, which depends on Abstractions alone. The job store itself publishes through
+         IClientEventPublisher (Abstractions), resolved as an optional service. -->
+    <ProjectReference Include="..\Elarion.ClientEvents\Elarion.ClientEvents.csproj"/>
+  </ItemGroup>
+
+  <!-- The row mapper is generated into this assembly; nothing of the generator ships with the package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Sql.Generators\Elarion.Sql.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <!-- The package declares the Jobs module (its operations, spec 0082), so the Elarion generator runs on it, as on any
+       module assembly. A package consumer gets the generator from the Elarion package; inside the repository it is a
+       project reference, and the build file that makes the generation properties visible is imported below. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Elarion.Generators\Elarion.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+  <Import Project="..\Elarion\buildTransitive\Elarion.targets"/>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\SqlStores\**\*.cs" LinkBase="SqlStores"/>
+    <!-- The worker runs in every store (ADR-0164). -->
+    <Compile Include="..\Shared\StoreLoop\**\*.cs" LinkBase="StoreLoop"/>
+    <!-- The label of a row that runs later: the ambient tenant read when written, entered when run (ADR-0224). -->
+    <Compile Include="..\Shared\AmbientTenant\**\*.cs" LinkBase="AmbientTenant"/>
+    <!-- The parsing of the command line, as the database commands read it: jobs status (spec 0082). -->
+    <Compile Include="..\Shared\Commands\**\*.cs" LinkBase="Commands"/>
+  </ItemGroup>
+
+  <!-- The operator's page (spec 0082, FR-030): the module's UI package, built (web/dist), travels in this NuGet package, so
+       an application gets the operations and their page at one version, and its host copies the page into its web
+       application (ADR-0215). Build it before packing: npm run build at the repository root, or in web/. Inside the
+       repository a host references this project, so web/ stays a member of the npm workspace. -->
+  <ItemGroup>
+    <ElarionUiPackage Include="web/package.json"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+    <InternalsVisibleTo Include="Elarion.Benchmarks"/>
+    <!-- A workflow run is a job (spec 0083): the workflow store writes its job row and fences its steps through the job
+         store's own code. -->
+    <InternalsVisibleTo Include="Elarion.Workflows"/>
+    <!-- A durable object's alarm is a job (spec 0074): the object's turn writes the alarm's job row through the job
+         store's own code. -->
+    <InternalsVisibleTo Include="Elarion.DurableObjects"/>
+  </ItemGroup>
+
+</Project>

@@ -19,7 +19,7 @@ namespace Billing.Application.Modules.Clients.Handlers;
 /// (ADR-0170), so the generated client types it. The unique index decides it: the insert answers the error, mapped by
 /// <c>[SqlUnique]</c> on <see cref="Client"/> (ADR-0173), so two concurrent creates cannot both pass a check made
 /// before either inserted.</summary>
-[Handler("clients.create")]
+[Operation("clients.create")]
 [HttpEndpoint("clients")]
 [Auditable] // framework audit trail (ADR-0045): one compliance record per invocation, naming the clients resource
 [Description("Creates a new client for the current account.")]

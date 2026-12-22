@@ -4,6 +4,7 @@ using AwesomeAssertions;
 using Elarion.Generators;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 using Xunit;
 
@@ -98,7 +99,6 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
     [InlineData("\"/* JOIN billing.payments /* nested */ */ SELECT 1\"")]
     [InlineData("\"SELECT 'FROM billing.payments'\"")]
     [InlineData("\"SELECT * FROM \\\"Billing\\\".payments\"")]
-    [InlineData("$\"SELECT * FROM {Schema}.payments\"")]
     [InlineData("\"SELECT * FROM payments\"")]
     [InlineData("\"SELECT * FROM analytics.totals\"")]
     [InlineData("\"SELECT * FROM pg_catalog.pg_class\"")]
@@ -176,7 +176,7 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
 
             public sealed record EarningsQuery : IQuery;
 
-            [Handler("analytics.earnings")]
+            [Operation("analytics.earnings")]
             [OptionalSource("Payroll")]
             public sealed class Earnings : IHandler<EarningsQuery, Result<int>> {
                 private const string Sql = "SELECT sum(amount) FROM payroll.earnings";
@@ -386,7 +386,7 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
 
                    public sealed record EarningsQuery : IQuery;
 
-                   [Handler("analytics.earnings")]
+                   [Operation("analytics.earnings")]
                    [OptionalSource("Payroll")]
                    public sealed class Earnings : IHandler<EarningsQuery, Result<int>> {
                        private const string Sql = "SELECT sum(amount) FROM payroll.earnings";
@@ -511,7 +511,7 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
 
                    public sealed record EarningsQuery : IQuery;
 
-                   [Handler("reports.earnings")]
+                   [Operation("reports.earnings")]
                """ +
                "\n    " + handlerAttributes + "\n" +
                "    public sealed class Earnings : IHandler<EarningsQuery, Result<int>> {\n" +
@@ -610,7 +610,7 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
 
                          public sealed record EarningsQuery : IQuery;
 
-                         [Handler("analytics.earnings")]
+                         [Operation("analytics.earnings")]
                          [OptionalSource("Payroll")]
                          [Elarion.Abstractions.Features.FeatureGate("earnings")]
                          public sealed class Earnings : IHandler<EarningsQuery, Result<int>> {
@@ -620,7 +620,7 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
 
                          public sealed record PlainQuery : IQuery;
 
-                         [Handler("analytics.plain")]
+                         [Operation("analytics.plain")]
                          public sealed class Plain : IHandler<PlainQuery, Result<int>> {
                              public ValueTask<Result<int>> HandleAsync(PlainQuery request, CancellationToken ct) =>
                                  ValueTask.FromResult(Result<int>.Success(0));
@@ -690,17 +690,25 @@ public sealed partial class ModuleReadSurfaceGeneratorTests {
         compilation.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty("the test source must compile");
 
+        var options = new RootNamespaceOptions("Acme",
+            properties: new Dictionary<string, string> { ["ProjectDir"] = "/proj/" });
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [new ModuleReadManifestGenerator().AsSourceGenerator()],
             additionalTexts: scripts,
             parseOptions: ParseOptions,
-            optionsProvider: new RootNamespaceOptions("Acme",
-                properties: new Dictionary<string, string> { ["ProjectDir"] = "/proj/" }));
+            optionsProvider: options);
         var result = driver.RunGenerators(compilation, TestContext.Current.CancellationToken).GetRunResult();
         var manifest = result.GeneratedTrees
             .SingleOrDefault(tree => tree.FilePath.EndsWith("ElarionModuleReads.g.cs", StringComparison.Ordinal))
             ?.GetText(TestContext.Current.CancellationToken).ToString();
-        return new LocalRun(result.Diagnostics, manifest);
+
+        // The code half of ELMOD035 is the analyzer's, so that a pragma suppresses it; a suppressed one is kept, marked.
+        var analyzed = compilation.WithAnalyzers(
+                [new IncompleteRelationNameAnalyzer()],
+                new CompilationWithAnalyzersOptions(
+                    new AnalyzerOptions([.. scripts], options), null, true, false, reportSuppressedDiagnostics: true))
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult();
+        return new LocalRun([.. result.Diagnostics, .. analyzed], manifest);
     }
 
     // The generators an Elarion assembly's own build runs.

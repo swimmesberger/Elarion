@@ -23,6 +23,14 @@ namespace Elarion.Testing;
 /// exception, after every copy has ended.
 /// </para>
 /// <para>
+/// <c>SendAsync</c> sends as callers do: each copy is a caller, whose identity the context seeds, and it calls the
+/// operation through its way in (<see cref="IOperation{TRequest, TResponse}"/>), which checks who may call, as a transport
+/// does. A request whose handler is no operation has no way in, and <c>SendAsync</c> refuses it. To race the
+/// application's own sends, which nobody is asked about, use
+/// <see cref="RunAsync{T}(IServiceProvider, int, Func{IServiceProvider, int, CancellationToken, Task{T}}, CancellationToken)"/>
+/// and send through <see cref="IHandlerSender"/> in each copy.
+/// </para>
+/// <para>
 /// Run it against a database. The in-memory unit of work has no transaction and serializes nothing, so it cannot prove
 /// such a test: <see cref="SendAsync{TRequest, TResponse}(IServiceProvider, TRequest, int, DispatchScopeContext?, CancellationToken)"/>
 /// refuses a host whose unit of work does not roll back (<see cref="IUnitOfWork.SupportsRollback"/>).
@@ -41,7 +49,8 @@ namespace Elarion.Testing;
 public static class ConcurrentCalls {
     /// <summary>
     /// Sends <paramref name="request"/> <paramref name="count"/> times at once, each in its own seeded dispatch scope
-    /// through the handler's full pipeline (its transaction included), and returns every result.
+    /// through the operation's way in (who may call, then the handler's full pipeline, its transaction included), and
+    /// returns every result.
     /// </summary>
     /// <typeparam name="TRequest">The request type.</typeparam>
     /// <typeparam name="TResponse">The handler's success value type.</typeparam>
@@ -52,7 +61,9 @@ public static class ConcurrentCalls {
     /// <param name="cancellationToken">Cancels every copy.</param>
     /// <returns>The result of each copy, in the order of the copies.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is less than one.</exception>
-    /// <exception cref="InvalidOperationException">The host's unit of work does not roll back (the in-memory one).</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The host's unit of work does not roll back (the in-memory one), or the request's handler is no operation.
+    /// </exception>
     public static Task<IReadOnlyList<Result<TResponse>>> SendAsync<TRequest, TResponse>(
         IServiceProvider services, TRequest request, int count, DispatchScopeContext? context = null,
         CancellationToken cancellationToken = default)
@@ -83,8 +94,8 @@ public static class ConcurrentCalls {
 
     /// <summary>
     /// Sends the request <paramref name="request"/> makes for each copy's index, <paramref name="count"/> copies at
-    /// once, each in its own seeded dispatch scope through the handler's full pipeline, and returns every result: for
-    /// copies that differ, such as eight people booking the last seat each for themselves.
+    /// once, each in its own seeded dispatch scope through the operation's way in, and returns every result: for copies
+    /// that differ, such as eight people booking the last seat each for themselves.
     /// </summary>
     /// <typeparam name="TRequest">The request type.</typeparam>
     /// <typeparam name="TResponse">The handler's success value type.</typeparam>
@@ -95,7 +106,9 @@ public static class ConcurrentCalls {
     /// <param name="cancellationToken">Cancels every copy.</param>
     /// <returns>The result of each copy, in the order of the copies.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is less than one.</exception>
-    /// <exception cref="InvalidOperationException">The host's unit of work does not roll back (the in-memory one).</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The host's unit of work does not roll back (the in-memory one), or the request's handler is no operation.
+    /// </exception>
     public static async Task<IReadOnlyList<Result<TResponse>>> SendAsync<TRequest, TResponse>(
         IServiceProvider services, Func<int, TRequest> request, int count, DispatchScopeContext? context = null,
         CancellationToken cancellationToken = default)
@@ -103,20 +116,27 @@ public static class ConcurrentCalls {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(request);
         ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
-        await using (var probe = services.CreateAsyncScope())
+        await using (var probe = services.CreateAsyncScope()) {
             if (probe.ServiceProvider.GetService<IUnitOfWork>() is { SupportsRollback: false })
                 throw new InvalidOperationException(
                     "Concurrent calls need a database: the host's unit of work has no transaction that rolls back (the " +
                     "in-memory one), so it serializes nothing and cannot prove what concurrent writers get. Register the " +
                     "database the application runs on (AddElarionPostgreSql, AddElarionSqlite) in the test host.");
+            if (!HasWayIn<TRequest, TResponse>(probe.ServiceProvider))
+                throw new InvalidOperationException(
+                    $"{typeof(TRequest).FullName} has no way in: its handler carries no [Operation], so no caller reaches " +
+                    "it, and ConcurrentCalls.SendAsync sends as callers do. Add [Operation] to the handler to let callers " +
+                    "reach it, or race the application's own sends with ConcurrentCalls.RunAsync, sending through " +
+                    "IHandlerSender in each copy.");
+        }
 
         return await RunCoreAsync(count, async (index, barrier, ct) => {
             var message = request(index);
             var scope = services.CreateDispatchScope(context);
             await using (scope.ConfigureAwait(false)) {
-                var handler = scope.ServiceProvider.GetRequiredService<IHandler<TRequest, Result<TResponse>>>();
+                var wayIn = scope.ServiceProvider.GetRequiredService<IOperation<TRequest, Result<TResponse>>>();
                 await barrier().ConfigureAwait(false);
-                return await handler.HandleAsync(message, ct).ConfigureAwait(false);
+                return await wayIn.HandleAsync(message, ct).ConfigureAwait(false);
             }
         }, cancellationToken).ConfigureAwait(false);
     }
@@ -168,6 +188,12 @@ public static class ConcurrentCalls {
             await barrier().ConfigureAwait(false);
             return await call(index, ct).ConfigureAwait(false);
         }, cancellationToken);
+    }
+
+    private static bool HasWayIn<TRequest, TResponse>(IServiceProvider provider) {
+        return provider.GetService<IServiceProviderIsService>() is { } probe
+            ? probe.IsService(typeof(IOperation<TRequest, Result<TResponse>>))
+            : provider.GetService<IOperation<TRequest, Result<TResponse>>>() is not null;
     }
 
     // Each copy prepares, then calls its barrier, which returns once every copy has called it (or ended without).

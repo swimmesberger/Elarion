@@ -573,11 +573,13 @@ public sealed class BulkCat : BulkAnimal {
 }
 
 /// <summary>
-/// Forces the mechanism of the bulk calls in the current test, by name, so a theory can run one test through each.
+/// Forces the mechanism of the bulk calls on one context, by name, so a theory can run one test through each.
 /// <see langword="null"/> leaves the choice to the call.
 /// </summary>
 internal static class BulkMechanisms {
-    public static IDisposable? Force(string? mechanism) {
-        return mechanism is null ? null : BulkWriteExecutor.ForceMechanism(Enum.Parse<BulkWriteMechanism>(mechanism));
+    public static IDisposable? Force(DbContext context, string? mechanism) {
+        return mechanism is null
+            ? null
+            : BulkWriteExecutor.ForceMechanism(context, Enum.Parse<BulkWriteMechanism>(mechanism));
     }
 }

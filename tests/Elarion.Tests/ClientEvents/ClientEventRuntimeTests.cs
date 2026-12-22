@@ -153,6 +153,25 @@ public sealed partial class ClientEventRuntimeTests {
     }
 
     [Fact]
+    public async Task TheManifest_CarriesTheOwningModule_AndNoneForATopicRegisteredWithoutOne() {
+        var services = new ServiceCollection();
+        services.ConfigureElarionJson(o => o.TypeInfoResolvers.Add(ClientEventTestContext.Default));
+        // A pinned name need not start with its module's: the module is named, never read from the name.
+        services.AddElarionClientEvents(events => events
+            .ForModule("Invoicing")
+            .AddTopic<InvoiceChanged>("billing.invoiceChanged"));
+        services.AddElarionClientEvents(events => events.AddTopic<OrderChanged>("test.orderChanged"));
+        await using var provider = services.BuildServiceProvider();
+
+        var topics = provider.GetRequiredService<ClientEventTopicManifest>().Topics;
+
+        topics.Should().ContainSingle(static t => t.Name == "billing.invoiceChanged").Which.Module.Should().Be("Invoicing");
+        topics.Should().ContainSingle(static t => t.Name == "test.orderChanged").Which.Module.Should().BeNull();
+        provider.GetRequiredService<ClientEventTopicCatalog>().FindByName("billing.invoiceChanged")!.Module
+            .Should().Be("Invoicing");
+    }
+
+    [Fact]
     public async Task DuplicateTopicName_IsRejected() {
         var services = new ServiceCollection();
         services.ConfigureElarionJson(o => o.TypeInfoResolvers.Add(ClientEventTestContext.Default));

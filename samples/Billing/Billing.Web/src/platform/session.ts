@@ -1,6 +1,6 @@
 // Fetches the client-capability snapshot (ADR-0030) once at boot and wraps it in the generated typed
-// accessors. The snapshot is a read-only UX projection — every handler still enforces its own
-// [RequirePermission]/[FeatureGate] server-side; hiding a button here secures nothing.
+// accessors. The snapshot is a read-only UX projection — every operation still enforces its own
+// permission and [FeatureGate] server-side; hiding a button here secures nothing.
 import {
   createSessionCapabilities,
   type ClientSnapshot,

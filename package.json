@@ -9,6 +9,7 @@
     "src/elarion-webpush",
     "src/elarion-ui-headless",
     "src/elarion-ui",
+    "src/Elarion.Jobs/web",
     "samples/Billing/suite/time-tracking/web",
     "samples/Billing/Billing.Web/module-packages/help",
     "samples/Billing/Billing.Application/Modules/Clients/web",

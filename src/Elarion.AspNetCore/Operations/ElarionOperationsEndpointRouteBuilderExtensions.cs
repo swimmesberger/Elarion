@@ -53,12 +53,12 @@ public static class ElarionOperationsEndpointRouteBuilderExtensions {
                       "MapElarionOperations maps the operations the composition registered: call builder.AddElarion() "
                       + "with a module that has an operation on the operation wire, or services.AddElarionOperations() "
                       + "for a host wired by hand.");
-        var dispatcher = services.GetRequiredService<HandlerDispatcher>();
+        var dispatcher = services.GetRequiredService<OperationDispatcher>();
         var options = services.GetRequiredService<IElarionJsonSerialization>().Options;
         map.MarkMapped(prefix);
 
         var group = endpoints.MapGroup(prefix);
-        foreach (var route in dispatcher.RoutesFor(HandlerTransports.Rpc).OrderBy(static r => r.Name, StringComparer.Ordinal))
+        foreach (var route in dispatcher.RoutesFor(OperationTransports.Rpc).OrderBy(static r => r.Name, StringComparer.Ordinal))
             MapOperation(group, route, new OperationEndpoint(route, options));
 
         // A request no operation took: 404 for an unknown operation, 405 for a command called under QUERY, 415 for a
@@ -69,7 +69,7 @@ public static class ElarionOperationsEndpointRouteBuilderExtensions {
         return group;
     }
 
-    private static void MapOperation(RouteGroupBuilder group, HandlerRoute route, OperationEndpoint endpoint) {
+    private static void MapOperation(RouteGroupBuilder group, OperationRoute route, OperationEndpoint endpoint) {
         var isQuery = OperationEndpoint.IsQuery(route);
         var module = route.Client?.Module;
         // Explicit cast so the AOT-safe Map*(string, RequestDelegate) overload is chosen (ADR-0071).

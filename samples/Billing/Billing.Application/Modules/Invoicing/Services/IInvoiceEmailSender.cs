@@ -5,6 +5,9 @@ namespace Billing.Application.Modules.Invoicing.Services;
 /// resilience policy can wrap.</summary>
 public interface IInvoiceEmailSender {
     Task SendAsync(InvoiceEmail email, CancellationToken ct);
+
+    /// <summary>Reminds a client of an overdue invoice.</summary>
+    Task SendReminderAsync(PaymentReminderEmail email, CancellationToken ct);
 }
 
 public sealed record InvoiceEmail {
@@ -12,4 +15,13 @@ public sealed record InvoiceEmail {
     public required string InvoiceNumber { get; init; }
     public required long AmountCents { get; init; }
     public required string Currency { get; init; }
+}
+
+/// <summary>A reminder of an overdue invoice: the first, the second, and so on.</summary>
+public sealed record PaymentReminderEmail {
+    public required string To { get; init; }
+    public required string InvoiceNumber { get; init; }
+    public required long AmountCents { get; init; }
+    public required string Currency { get; init; }
+    public required int Reminder { get; init; }
 }

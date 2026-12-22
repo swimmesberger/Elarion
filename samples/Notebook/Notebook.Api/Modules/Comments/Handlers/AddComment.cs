@@ -5,7 +5,7 @@ using Notebook.Text;
 namespace Notebook.Api.Modules.Comments.Handlers;
 
 /// <summary>Adds a comment to a page, with the commenter's own mood when one is given.</summary>
-[Handler("comments.add")]
+[Operation("comments.add")]
 [HttpEndpoint("comments")]
 [AllowAnonymous]
 public sealed class AddComment(CommentStore comments) : IHandler<AddComment.Command, Result<Comment>> {

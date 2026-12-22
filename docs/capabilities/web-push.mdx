@@ -94,7 +94,7 @@ nodes after an overwrite.
 ## Sending
 
 Resolve `IWebPushSender` (scoped) wherever the trigger lives — a handler, an integration-event consumer, a
-scheduled job:
+job:
 
 ```csharp
 [ConsumeEvent]
@@ -157,23 +157,23 @@ themselves. A custom store implements all three.
 Subscribing is an **operation of your application**, so it runs through your handler pipeline like every
 other one: global authorization rules, tenant and realm rules, audit, rate limiting and validation apply to it.
 The framework therefore ships the request types and the shared logic, not the handlers. Declare three
-`[Handler]`s that delegate to `WebPushSubscriptionService` — they appear in the operation schema and the
+`[Operation]`s that delegate to `WebPushSubscriptionService` — they appear in the operation schema and the
 generated TypeScript client like any other:
 
 ```csharp
-[Handler("webPush.subscribe")]
+[Operation("webPush.subscribe")]
 public sealed class SubscribeToPush(WebPushSubscriptionService subscriptions) : IHandler<PushSubscriptionRequest> {
     public ValueTask<Result> HandleAsync(PushSubscriptionRequest request, CancellationToken ct) =>
         subscriptions.SubscribeAsync(request, cancellationToken: ct);
 }
 
-[Handler("webPush.unsubscribe")]
+[Operation("webPush.unsubscribe")]
 public sealed class UnsubscribeFromPush(WebPushSubscriptionService subscriptions) : IHandler<WebPushUnsubscribeRequest> {
     public ValueTask<Result> HandleAsync(WebPushUnsubscribeRequest request, CancellationToken ct) =>
         subscriptions.UnsubscribeAsync(request.Endpoint, ct);
 }
 
-[Handler("webPush.publicKey")]
+[Operation("webPush.publicKey")]
 public sealed class GetPushPublicKey(WebPushSubscriptionService subscriptions)
     : IHandler<WebPushPublicKeyRequest, Result<WebPushPublicKeyResponse>> {
     public async ValueTask<Result<WebPushPublicKeyResponse>> HandleAsync(WebPushPublicKeyRequest request, CancellationToken ct) =>
@@ -189,7 +189,10 @@ restrict who may subscribe.
 `IHandler`s for `PushSubscriptionRequest`, `WebPushUnsubscribeRequest` and `WebPushPublicKeyRequest` and calls
 them, so the decorators the generator wrapped around them decide every call. It fails at startup, naming the
 missing handlers, if one is not registered; there is deliberately no undecorated fallback that could bypass the
-pipeline by accident. The wire shapes are the browser package's fixed contract:
+pipeline by accident. The endpoints serve a caller, so each of the three handlers carries `[Operation]`: one without it
+is [no way in](/docs/concepts/authorization#handlers-that-are-no-operation), and `MapElarionWebPush()` fails, naming the
+handler and `[Operation(Transports = OperationTransports.None)]`, the form to use when the handler should be reached by
+no transport of its own. The wire shapes are the browser package's fixed contract:
 
 | Endpoint | Body | Result |
 | --- | --- | --- |

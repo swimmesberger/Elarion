@@ -45,6 +45,7 @@ public sealed class ApiTokenEndToEndTests {
             [PermissionSet("audit", "Audit the books", Permissions = ["ledger.audit"])]
             public static partial class LedgerModule;
 
+            [Operation(Transports = OperationTransports.None)]
             [RequirePermission("ledger", "read")]
             [HttpEndpoint("ledger/entries")]
             public sealed class ListEntries : IHandler<ListEntries.Query, Result<ListEntries.Response>> {
@@ -54,6 +55,7 @@ public sealed class ApiTokenEndToEndTests {
                     ValueTask.FromResult<Result<Response>>(new Response(3, "the auditor"));
             }
 
+            [Operation(Transports = OperationTransports.None)]
             [RequirePermission("ledger", "book")]
             [HttpEndpoint("ledger/balance")]
             public sealed class GetBalance : IHandler<GetBalance.Query, Result<GetBalance.Response>> {
@@ -63,6 +65,7 @@ public sealed class ApiTokenEndToEndTests {
                     ValueTask.FromResult<Result<Response>>(new Response(1m));
             }
 
+            [Operation(Transports = OperationTransports.None)]
             [RequirePermission("ledger", "audit")]
             [HttpEndpoint("ledger/audit")]
             public sealed class GetAudit : IHandler<GetAudit.Query, Result<GetAudit.Response>> {
@@ -72,6 +75,7 @@ public sealed class ApiTokenEndToEndTests {
                     ValueTask.FromResult<Result<Response>>(new Response(0));
             }
 
+            [Operation(Transports = OperationTransports.None)]
             [RequirePermission("ledger", "book")]
             [HttpEndpoint("ledger/signer")]
             public sealed class GetSigner(ICurrentUser user) : IHandler<GetSigner.Query, Result<GetSigner.Response>> {
@@ -81,6 +85,7 @@ public sealed class ApiTokenEndToEndTests {
                     ValueTask.FromResult<Result<Response>>(new Response(user.UserId, user.IsServiceAccount()));
             }
 
+            [Operation(Transports = OperationTransports.None)]
             [RequireAuthenticated]
             [HttpEndpoint("me")]
             public sealed class GetMe(ICurrentUser user) : IHandler<GetMe.Query, Result<GetMe.Response>> {
@@ -90,6 +95,7 @@ public sealed class ApiTokenEndToEndTests {
                     ValueTask.FromResult<Result<Response>>(new Response(user.UserId));
             }
 
+            [Operation(Transports = OperationTransports.None)]
             [AllowAnonymous]
             [HttpEndpoint("ping")]
             public sealed class Ping : IHandler<Ping.Query, Result<Ping.Response>> {

@@ -92,10 +92,10 @@ public sealed partial class RepeatedMemberSchemaTests {
             else o.TypeInfoResolvers.Add(RepeatedJsonContext.Default);
         });
         var options = services.BuildServiceProvider().GetRequiredService<IElarionJsonSerialization>().Options;
-        var dispatcher = new HandlerDispatcher()
-            .MapDelegate<GuideRequest, GuideDto>("guides.get", static (_, _, _) => default, HandlerTransports.Rpc)
-            .MapDelegate<TreeRequest, TreeRequest>("trees.save", static (_, _, _) => default, HandlerTransports.Rpc)
-            .MapDelegate<PatchBatch, PatchBatch>("patches.apply", static (_, _, _) => default, HandlerTransports.Rpc)
+        var dispatcher = new OperationDispatcher()
+            .MapDelegate<GuideRequest, GuideDto>("guides.get", static (_, _, _) => default, OperationTransports.Rpc)
+            .MapDelegate<TreeRequest, TreeRequest>("trees.save", static (_, _, _) => default, OperationTransports.Rpc)
+            .MapDelegate<PatchBatch, PatchBatch>("patches.apply", static (_, _, _) => default, OperationTransports.Rpc)
             .Freeze();
         return JsonNode.Parse(OperationSchemaExporter.Generate(dispatcher, options))!;
     }

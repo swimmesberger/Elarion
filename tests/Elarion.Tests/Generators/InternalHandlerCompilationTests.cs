@@ -29,7 +29,7 @@ public sealed class InternalHandlerCompilationTests {
                     public decimal PriceOf(string sku) => sku.Length;
                 }
 
-                [Handler("sales.price")]
+                [Operation("sales.price")]
                 internal sealed class GetPrice(PriceList prices) : IHandler<GetPrice.Query, Result<GetPrice.Response>> {
                     internal sealed record Query(string Sku) : IQuery<Query, Response>;
 

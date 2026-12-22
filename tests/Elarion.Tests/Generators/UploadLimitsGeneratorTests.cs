@@ -33,7 +33,7 @@ public sealed class UploadLimitsGeneratorTests {
             [AppModule("App")]
             public static class AppModule { }
 
-            [Handler]
+            [Operation]
             public sealed class ImportStatement : IHandler<ImportCommand, Result<int>> {
                 public ValueTask<Result<int>> HandleAsync(ImportCommand request, CancellationToken ct) =>
                     ValueTask.FromResult<Result<int>>(1);
@@ -172,7 +172,7 @@ public sealed class UploadLimitsGeneratorTests {
 
                                   public sealed record ImportCommand([property: UploadLimits(MaxBytes = 10)] UploadedFile Statement) : ICommand;
 
-                                  [Handler(Scope = ServiceScope.Singleton)]
+                                  [Operation, HandlerScope(ServiceScope.Singleton)]
                                   public sealed class ImportStatement : IHandler<ImportCommand, Result<int>> {
                                       public ValueTask<Result<int>> HandleAsync(ImportCommand request, CancellationToken ct) =>
                                           ValueTask.FromResult<Result<int>>(1);
@@ -201,7 +201,7 @@ public sealed class UploadLimitsGeneratorTests {
                                   public sealed record Row(int Id);
                                   public sealed record ListQuery(string? Sort = null) : IQuery;
 
-                                  [Handler]
+                                  [Operation]
                                   public sealed class ListRows : IHandler<ListQuery, Result<int>> {
                                       private static readonly Elarion.Paging.SortMap<Row> ByDate = new();
                                       private static readonly Elarion.Paging.SortMap<Row> ByName = new();
@@ -241,7 +241,7 @@ public sealed class UploadLimitsGeneratorTests {
                                   public sealed record ListQuery(string? Sort = null) : IQuery;
                                   public sealed record OtherQuery(string? Sort = null) : IQuery;
 
-                                  [Handler]
+                                  [Operation]
                                   public sealed class ListRows : IHandler<ListQuery, Result<int>> {
                                       private static readonly Elarion.Paging.SortMap<Row> ByDate = new();
                                       private static readonly Elarion.Sql.SqlSortMap<Row> ByName = new();
@@ -251,7 +251,7 @@ public sealed class UploadLimitsGeneratorTests {
                                   }
 
                                   // One SQL sort map is the one the schema exports.
-                                  [Handler]
+                                  [Operation]
                                   public sealed class ListOther : IHandler<OtherQuery, Result<int>> {
                                       private static readonly Elarion.Sql.SqlSortMap<Row> Sort = new();
 

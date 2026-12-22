@@ -1,4 +1,3 @@
-using Elarion.Abstractions.Modules;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -29,29 +28,7 @@ public sealed class ElarionEndpointMap {
             throw new InvalidOperationException("MapElarion maps the host's routes once; it was called twice.");
 
         IsMapped = true;
-        var group = _map(endpoints, configuration);
-        // Routes a module maps itself run as its code (ModuleCodeMetadata), only when the host enforces module
-        // boundaries: a host that does not gets no convention and pays nothing per request.
-        if (endpoints.ServiceProvider.GetService(typeof(ModuleCodeTracking)) is not null)
-            ((IEndpointConventionBuilder)group).Finally(RunAsModuleCode);
-        return group;
-    }
-
-    // A finally convention runs after a route handler's request delegate is built, so it wraps every kind of route,
-    // and the scope is the endpoint alone: authorization and the host's middleware still run as the application.
-    private static void RunAsModuleCode(EndpointBuilder endpoint) {
-        if (endpoint.RequestDelegate is not { } inner) return;
-
-        Type? code = null;
-        foreach (var item in endpoint.Metadata)
-            if (item is ModuleCodeMetadata metadata)
-                code = metadata.Code;
-        if (code is null) return;
-
-        endpoint.RequestDelegate = async context => {
-            using var scope = ModuleCode.Enter(code);
-            await inner(context);
-        };
+        return _map(endpoints, configuration);
     }
 }
 

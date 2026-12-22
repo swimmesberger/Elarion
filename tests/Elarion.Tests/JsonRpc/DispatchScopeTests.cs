@@ -5,6 +5,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.JsonRpc;
 using Elarion.JsonRpc.Mcp;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -75,12 +76,13 @@ public sealed class DispatchScopeTests {
             .AddScoped<ProbeState>()
             .AddSingleton<IDispatchScopeInitializer, SeedProbeInitializer>()
             .AddScoped<IHandler<ProbeQuery, Result<ProbeResponse>>, ProbeHandler>()
+            .AddWayIn<ProbeQuery, Result<ProbeResponse>>()
             .BuildServiceProvider();
         var context = new DispatchScopeContext();
         context.Set("from-context");
 
         var result = await RpcToolInvoker.InvokeAsync(
-            dispatcher.Registry, HandlerTransports.Mcp, "probe",
+            dispatcher.Registry, OperationTransports.Mcp, "probe",
             JsonSerializer.SerializeToElement(new { }, Options), services, Options, context,
             TestContext.Current.CancellationToken);
 

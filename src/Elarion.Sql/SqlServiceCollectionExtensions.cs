@@ -28,10 +28,10 @@ public static class SqlServiceCollectionExtensions {
         ArgumentNullException.ThrowIfNull(services);
 
         services.TryAddSingleton<ISqlDatabase>(
-            sp => new DataSourceSqlDatabase(sp.GetRequiredService<DbDataSource>(), sp.GetService<ISqlSessionRoles>()));
+            sp => new DataSourceSqlDatabase(sp.GetRequiredService<DbDataSource>()));
         // One database: it is also the catalog (ADR-0160).
         services.TryAddSingleton<ISqlCatalogDatabase>(
-            sp => new DataSourceCatalogDatabase(sp.GetRequiredService<DbDataSource>(), sp.GetService<ISqlSessionRoles>()));
+            sp => new DataSourceCatalogDatabase(sp.GetRequiredService<DbDataSource>()));
 
         return services.AddSession();
     }
@@ -66,8 +66,7 @@ public static class SqlServiceCollectionExtensions {
 
         services.TryAddScoped<ISqlDatabase, TDatabase>();
         // The catalog is the database the scope routes to, unless the host keeps it apart (ADR-0160).
-        services.TryAddScoped<ISqlCatalogDatabase>(sp => new RoutedCatalogDatabase(sp.GetRequiredService<ISqlDatabase>(),
-            sp.GetService<ISqlSessionRoles>()));
+        services.TryAddScoped<ISqlCatalogDatabase>(sp => new RoutedCatalogDatabase(sp.GetRequiredService<ISqlDatabase>()));
         return services.AddSession();
     }
 
@@ -89,11 +88,10 @@ public static class SqlServiceCollectionExtensions {
 
         services.RemoveAll<ISqlCatalogDatabase>();
         services.RemoveAll<ISqlCatalogSession>();
-        services.AddSingleton<ISqlCatalogDatabase>(
-            sp => new DataSourceCatalogDatabase(catalog(sp), sp.GetService<ISqlSessionRoles>()));
+        services.AddSingleton<ISqlCatalogDatabase>(sp => new DataSourceCatalogDatabase(catalog(sp)));
         services.AddScoped<ISqlCatalogSession>(
             sp => new SqlSession(new CatalogAsDatabase(sp.GetRequiredService<ISqlCatalogDatabase>()),
-                sp.GetService<ISqlSessionRoles>(), sp.GetService<ITenantContext>()));
+                sp.GetService<ITenantContext>()));
         return services;
     }
 
@@ -105,11 +103,10 @@ public static class SqlServiceCollectionExtensions {
     /// one registered after it with <c>TryAdd</c> does not replace it.
     /// </summary>
     private static IServiceCollection AddSession(this IServiceCollection services) {
-        // With ISqlSessionRoles (a host that enforces module boundaries, ADR-0172) the session switches roles; it scopes
-        // tenant rows to the scope's ITenantContext, and sets the tenant for row-level security with SqlTenantRowsSetting
-        // (ADR-0190).
-        services.TryAddScoped(sp => new SqlSession(sp.GetRequiredService<ISqlDatabase>(), sp.GetService<ISqlSessionRoles>(),
-            sp.GetService<ITenantContext>(), sp.GetService<SqlTenantRowsSetting>()));
+        // The session scopes tenant rows to the scope's ITenantContext, and sets the tenant for row-level security with
+        // SqlTenantRowsSetting (ADR-0190).
+        services.TryAddScoped(sp => new SqlSession(sp.GetRequiredService<ISqlDatabase>(), sp.GetService<ITenantContext>(),
+            sp.GetService<SqlTenantRowsSetting>()));
         services.TryAddScoped<ISqlSession>(sp => sp.GetRequiredService<SqlSession>());
         services.TryAddScoped<ISqlSessionEnlistment>(sp => sp.GetRequiredService<SqlSession>());
         services.TryAddScoped<ISqlCatalogSession>(sp => sp.GetRequiredService<SqlSession>());

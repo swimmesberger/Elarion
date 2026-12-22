@@ -243,6 +243,79 @@
       },
       "readOnly": true
     },
+    "clients.setTier": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tier": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clientId",
+          "tier"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tier": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clientId",
+          "tier"
+        ]
+      },
+      "module": "Clients",
+      "errors": {
+        "clients.not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "clientId"
+            ]
+          }
+        },
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "clients.setTier"
+        ]
+      }
+    },
     "elarion.session": {
       "params": {
         "type": "object"
@@ -504,6 +577,185 @@
         ]
       }
     },
+    "invoices.export": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "year": {
+            "type": "integer",
+            "minimum": 2000,
+            "maximum": 2100
+          }
+        },
+        "required": [
+          "clientId",
+          "year"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "exportId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "exportId",
+          "jobId"
+        ]
+      },
+      "module": "Invoicing",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "invoices.client_not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "clientId"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "invoices.export"
+        ]
+      }
+    },
+    "invoices.getExport": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "exportId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "exportId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "exportId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "year": {
+            "type": "integer"
+          },
+          "completedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "csv": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "exportId",
+          "year"
+        ]
+      },
+      "module": "Invoicing",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "invoices.export_not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "exportId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "exportId"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "invoices.getExport"
+        ]
+      },
+      "readOnly": true
+    },
     "invoices.list": {
       "params": {
         "type": "object"
@@ -573,6 +825,70 @@
         ]
       },
       "readOnly": true
+    },
+    "invoices.recordPayment": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "invoiceId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "invoiceId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "module": "Invoicing",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "invoices.not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "invoiceId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "invoiceId"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "invoices.recordPayment"
+        ]
+      }
     },
     "invoices.sendStatus": {
       "params": {
@@ -692,6 +1008,1910 @@
         ]
       },
       "readOnly": true
+    },
+    "jobs.cancel": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The job\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "enum": [
+              "Cancelled",
+              "StopRequested",
+              "AlreadyEnded",
+              "NotFound"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.cancel"
+        ]
+      }
+    },
+    "jobs.cancelMany": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The jobs of one name, such as invoices.sendEmail."
+              },
+              "queue": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The jobs of one queue."
+              },
+              "state": {
+                "enum": [
+                  "Waiting",
+                  "Running",
+                  "Succeeded",
+                  "Failed",
+                  "Interrupted",
+                  "Cancelled",
+                  "Superseded",
+                  null
+                ],
+                "description": "The jobs in one state."
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The jobs of one key, as the job stores it: scope:value, or the scope alone."
+              },
+              "enqueuedFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The jobs enqueued at or after this time."
+              },
+              "enqueuedBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The jobs enqueued before this time."
+              },
+              "endedFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The jobs that ended at or after this time."
+              },
+              "endedBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The jobs that ended before this time."
+              }
+            },
+            "description": "Which jobs, as jobs.list takes it; at least one part must be set."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The next of the call before, to go on after the jobs it looked at."
+          },
+          "countOnly": {
+            "type": "boolean",
+            "description": "Only count the jobs the call would look at, at most 1000, and change none."
+          }
+        },
+        "required": [
+          "filter"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "cancelled": {
+            "type": "integer"
+          },
+          "stopRequested": {
+            "type": "integer"
+          },
+          "alreadyEnded": {
+            "type": "integer"
+          },
+          "notFound": {
+            "type": "integer"
+          },
+          "matched": {
+            "type": "integer"
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cancelled",
+          "stopRequested",
+          "alreadyEnded",
+          "notFound",
+          "matched",
+          "more"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.empty_filter": {
+          "kind": "validation"
+        },
+        "jobs.malformed_cursor": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.cancelMany"
+        ]
+      }
+    },
+    "jobs.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The job\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "queue": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "Waiting",
+                  "Running",
+                  "Succeeded",
+                  "Failed",
+                  "Interrupted",
+                  "Cancelled",
+                  "Superseded"
+                ]
+              },
+              "attempts": {
+                "type": "integer"
+              },
+              "enqueuedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "dueAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "startedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "endedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "plannedFor": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "lastError": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "Validation",
+                      "NotFound",
+                      "Conflict",
+                      "Forbidden",
+                      "BusinessRule",
+                      "Internal",
+                      "Unauthorized",
+                      "DecisionRequired"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "data": true
+                },
+                "required": [
+                  "kind",
+                  "message",
+                  "code"
+                ]
+              },
+              "postponement": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "waits": {
+                    "type": "boolean"
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "total": {
+                    "$comment": "Represents a System.TimeSpan value.",
+                    "type": "string",
+                    "pattern": "^-?(\\d\u002B\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$"
+                  },
+                  "limit": {
+                    "$comment": "Represents a System.TimeSpan value.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^-?(\\d\u002B\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$"
+                  },
+                  "reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "waits",
+                  "count",
+                  "total"
+                ]
+              },
+              "progress": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "percent": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "text": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "reportedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "reportedAt"
+                ]
+              },
+              "parentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "queue",
+              "state",
+              "attempts",
+              "enqueuedAt",
+              "dueAt"
+            ]
+          },
+          "command": true,
+          "savedState": true
+        },
+        "required": [
+          "job",
+          "command"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.not_found": {
+          "kind": "not_found"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "jobs.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The jobs of one name, such as invoices.sendEmail."
+              },
+              "queue": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The jobs of one queue."
+              },
+              "state": {
+                "enum": [
+                  "Waiting",
+                  "Running",
+                  "Succeeded",
+                  "Failed",
+                  "Interrupted",
+                  "Cancelled",
+                  "Superseded",
+                  null
+                ],
+                "description": "The jobs in one state."
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The jobs of one key, as the job stores it: scope:value, or the scope alone."
+              },
+              "enqueuedFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The jobs enqueued at or after this time."
+              },
+              "enqueuedBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The jobs enqueued before this time."
+              },
+              "endedFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The jobs that ended at or after this time."
+              },
+              "endedBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The jobs that ended before this time."
+              }
+            },
+            "description": "Which jobs; leave it out for every job."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The endCursor of the page before, to read the page after it."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The startCursor of the page after, to read the page before it."
+          },
+          "size": {
+            "type": "integer",
+            "description": "How many jobs a page holds: 20 unless set, at most 100."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "queue": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "Waiting",
+                    "Running",
+                    "Succeeded",
+                    "Failed",
+                    "Interrupted",
+                    "Cancelled",
+                    "Superseded"
+                  ]
+                },
+                "attempts": {
+                  "type": "integer"
+                },
+                "enqueuedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "dueAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "startedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "endedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "plannedFor": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "lastError": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "Validation",
+                        "NotFound",
+                        "Conflict",
+                        "Forbidden",
+                        "BusinessRule",
+                        "Internal",
+                        "Unauthorized",
+                        "DecisionRequired"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "data": true
+                  },
+                  "required": [
+                    "kind",
+                    "message",
+                    "code"
+                  ]
+                },
+                "postponement": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "waits": {
+                      "type": "boolean"
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "$comment": "Represents a System.TimeSpan value.",
+                      "type": "string",
+                      "pattern": "^-?(\\d\u002B\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$"
+                    },
+                    "limit": {
+                      "$comment": "Represents a System.TimeSpan value.",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^-?(\\d\u002B\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$"
+                    },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "waits",
+                    "count",
+                    "total"
+                  ]
+                },
+                "progress": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "percent": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "text": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "reportedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "reportedAt"
+                  ]
+                },
+                "parentId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "queue",
+                "state",
+                "attempts",
+                "enqueuedAt",
+                "dueAt"
+              ]
+            }
+          },
+          "startCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasNext",
+          "hasPrevious"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.malformed_cursor": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "jobs.queues.list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "queues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "waiting": {
+                  "type": "integer"
+                },
+                "running": {
+                  "type": "integer"
+                },
+                "oldestOverdueAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "perNode": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "acrossNodes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "priority": {
+                  "type": "integer"
+                },
+                "weight": {
+                  "type": "integer"
+                },
+                "pausedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "pauseNote": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "heldUntil": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "holdReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "waiting",
+                "running",
+                "priority",
+                "weight"
+              ]
+            }
+          }
+        },
+        "required": [
+          "queues"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.queues.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "jobs.queues.pause": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name of the queue."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the queue is paused, shown with it; at most 1000 characters."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "waiting": {
+            "type": "integer"
+          },
+          "running": {
+            "type": "integer"
+          },
+          "oldestOverdueAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "perNode": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "acrossNodes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "weight": {
+            "type": "integer"
+          },
+          "pausedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "pauseNote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "heldUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "holdReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "waiting",
+          "running",
+          "priority",
+          "weight"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.application_wide": {
+          "kind": "forbidden"
+        },
+        "jobs.invalid_request": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.queues.pause"
+        ]
+      }
+    },
+    "jobs.queues.resume": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name of the queue."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "waiting": {
+            "type": "integer"
+          },
+          "running": {
+            "type": "integer"
+          },
+          "oldestOverdueAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "perNode": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "acrossNodes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "weight": {
+            "type": "integer"
+          },
+          "pausedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "pauseNote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "heldUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "holdReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "waiting",
+          "running",
+          "priority",
+          "weight"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.application_wide": {
+          "kind": "forbidden"
+        },
+        "jobs.invalid_request": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.queues.resume"
+        ]
+      }
+    },
+    "jobs.retry": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The job\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "enum": [
+              "Waiting",
+              "NotRetryable",
+              "NewerWaits",
+              "NotFound"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.retry"
+        ]
+      }
+    },
+    "jobs.retryMany": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The jobs of one name, such as invoices.sendEmail."
+              },
+              "queue": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The jobs of one queue."
+              },
+              "state": {
+                "enum": [
+                  "Waiting",
+                  "Running",
+                  "Succeeded",
+                  "Failed",
+                  "Interrupted",
+                  "Cancelled",
+                  "Superseded",
+                  null
+                ],
+                "description": "The jobs in one state."
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The jobs of one key, as the job stores it: scope:value, or the scope alone."
+              },
+              "enqueuedFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The jobs enqueued at or after this time."
+              },
+              "enqueuedBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The jobs enqueued before this time."
+              },
+              "endedFrom": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The jobs that ended at or after this time."
+              },
+              "endedBefore": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "The jobs that ended before this time."
+              }
+            },
+            "description": "Which jobs, as jobs.list takes it; at least one part must be set."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The next of the call before, to go on after the jobs it looked at."
+          },
+          "countOnly": {
+            "type": "boolean",
+            "description": "Only count the jobs the call would look at, at most 1000, and change none."
+          }
+        },
+        "required": [
+          "filter"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "retried": {
+            "type": "integer"
+          },
+          "notRetryable": {
+            "type": "integer"
+          },
+          "newerWaits": {
+            "type": "integer"
+          },
+          "notFound": {
+            "type": "integer"
+          },
+          "matched": {
+            "type": "integer"
+          },
+          "more": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "retried",
+          "notRetryable",
+          "newerWaits",
+          "notFound",
+          "matched",
+          "more"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.empty_filter": {
+          "kind": "validation"
+        },
+        "jobs.malformed_cursor": {
+          "kind": "validation"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.retryMany"
+        ]
+      }
+    },
+    "jobs.schedules.list": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "schedules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "cron": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "timeZone": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "every": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "isEnabled": {
+                  "type": "boolean"
+                },
+                "nextAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "handledUntil": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "lastJobId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "pausedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "pauseNote": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "isPaused": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "isEnabled",
+                "isPaused"
+              ]
+            }
+          }
+        },
+        "required": [
+          "schedules"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.schedules.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "jobs.schedules.pause": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name of the schedule\u0027s job, its current or a former one."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the schedule is paused, shown with it; at most 1000 characters."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "cron": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeZone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "every": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isEnabled": {
+            "type": "boolean"
+          },
+          "nextAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "handledUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastJobId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "pausedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "pauseNote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isPaused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "isEnabled",
+          "isPaused"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.application_wide": {
+          "kind": "forbidden"
+        },
+        "jobs.invalid_request": {
+          "kind": "validation"
+        },
+        "jobs.schedule_not_found": {
+          "kind": "not_found"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.schedules.pause"
+        ]
+      }
+    },
+    "jobs.schedules.resume": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name of the schedule\u0027s job, its current or a former one."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "cron": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeZone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "every": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isEnabled": {
+            "type": "boolean"
+          },
+          "nextAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "handledUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastJobId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "pausedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "pauseNote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isPaused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "isEnabled",
+          "isPaused"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.application_wide": {
+          "kind": "forbidden"
+        },
+        "jobs.invalid_request": {
+          "kind": "validation"
+        },
+        "jobs.schedule_not_found": {
+          "kind": "not_found"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.schedules.resume"
+        ]
+      }
+    },
+    "jobs.schedules.runNow": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The name of the schedule\u0027s job, its current or a former one."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "outcome": {
+            "enum": [
+              "Created",
+              "Kept",
+              "Replaced",
+              "Merged",
+              "AlreadyEnqueued"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "outcome"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "jobs.application_wide": {
+          "kind": "forbidden"
+        },
+        "jobs.invalid_request": {
+          "kind": "validation"
+        },
+        "jobs.schedule_not_found": {
+          "kind": "not_found"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "jobs.schedules.runNow"
+        ]
+      }
+    },
+    "receipts.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "receiptId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "receiptId"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "clientId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "uploadedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scannedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "merchant": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "totalCents": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "clientId",
+          "fileName",
+          "uploadedAt"
+        ]
+      },
+      "module": "Invoicing",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "receipts.not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "receiptId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "receiptId"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "receipts.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "receipts.upload": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fileName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "content": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "description": "The receipt\u0027s bytes, base64 in JSON: a photo or a one-page PDF of at most 1 MB.",
+            "minLength": 1,
+            "maxLength": 1048576
+          }
+        },
+        "required": [
+          "clientId",
+          "fileName",
+          "content"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "receiptId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scanJobId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "receiptId",
+          "scanJobId"
+        ]
+      },
+      "module": "Invoicing",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "receipts.client_not_found": {
+          "kind": "not_found",
+          "data": {
+            "type": "object",
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "clientId"
+            ]
+          }
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "receipts.upload"
+        ]
+      }
     },
     "timeTracking.addTask": {
       "params": {
@@ -1054,6 +3274,12 @@
               ]
             }
           },
+          "page": {
+            "type": "integer"
+          },
+          "size": {
+            "type": "integer"
+          },
           "total": {
             "type": "integer"
           },
@@ -1066,6 +3292,8 @@
         },
         "required": [
           "items",
+          "page",
+          "size",
           "total",
           "hasNext",
           "hasPrevious"
@@ -1281,6 +3509,835 @@
         ]
       },
       "readOnly": true
+    },
+    "workflows.runs.acceptChange": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The run\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reopened": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "from",
+          "deleted",
+          "reopened"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.not_found": {
+          "kind": "not_found"
+        },
+        "workflows.not_stalled": {
+          "kind": "conflict"
+        },
+        "workflows.run_advancing": {
+          "kind": "conflict"
+        },
+        "workflows.step_job_open": {
+          "kind": "conflict"
+        },
+        "workflows.step_undone": {
+          "kind": "conflict"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.acceptChange"
+        ]
+      }
+    },
+    "workflows.runs.cancel": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The run\u0027s id."
+          },
+          "undo": {
+            "type": "boolean",
+            "description": "Whether the run first runs the undos of its recorded steps, newest first."
+          }
+        },
+        "required": [
+          "id",
+          "undo"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "enum": [
+              "Cancelled",
+              "Undoing",
+              "StopRequested",
+              "AlreadyEnded",
+              "NotFound"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.cancel"
+        ]
+      }
+    },
+    "workflows.runs.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The run\u0027s id."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "workflow": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "Running",
+                  "Succeeded",
+                  "Failed",
+                  "Cancelled",
+                  "Stalled"
+                ]
+              },
+              "advances": {
+                "type": "integer"
+              },
+              "startedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "endedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "dueAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "stalledAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "undoIncomplete": {
+                "type": "boolean"
+              },
+              "waitsFor": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "Signal",
+                      "Delay",
+                      "Job"
+                    ]
+                  },
+                  "record": {
+                    "type": "string"
+                  },
+                  "signal": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "jobId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "until": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "record"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "workflow",
+              "key",
+              "state",
+              "advances",
+              "startedAt",
+              "undoIncomplete"
+            ]
+          },
+          "input": true,
+          "error": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "Validation",
+                  "NotFound",
+                  "Conflict",
+                  "Forbidden",
+                  "BusinessRule",
+                  "Internal",
+                  "Unauthorized",
+                  "DecisionRequired"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string"
+              },
+              "data": true
+            },
+            "required": [
+              "kind",
+              "message",
+              "code"
+            ]
+          },
+          "stallReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cancelRequested": {
+            "type": "boolean"
+          },
+          "undoing": {
+            "type": "boolean"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "position": {
+                  "type": "integer"
+                },
+                "kind": {
+                  "enum": [
+                    "Step",
+                    "Signal",
+                    "Delay",
+                    "Undo"
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "Succeeded",
+                    "Failed",
+                    "Waiting",
+                    "TimedOut"
+                  ]
+                },
+                "stepId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "recordedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "until": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "answer": true,
+                "error": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "Validation",
+                        "NotFound",
+                        "Conflict",
+                        "Forbidden",
+                        "BusinessRule",
+                        "Internal",
+                        "Unauthorized",
+                        "DecisionRequired"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "data": true
+                  },
+                  "required": [
+                    "kind",
+                    "message",
+                    "code"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "position",
+                "kind",
+                "state",
+                "stepId",
+                "recordedAt"
+              ]
+            }
+          }
+        },
+        "required": [
+          "run",
+          "input",
+          "cancelRequested",
+          "undoing",
+          "steps"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.not_found": {
+          "kind": "not_found"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.get"
+        ]
+      },
+      "readOnly": true
+    },
+    "workflows.runs.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "workflow": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The runs of one workflow, such as orders.fulfil."
+              },
+              "state": {
+                "enum": [
+                  "Running",
+                  "Succeeded",
+                  "Failed",
+                  "Cancelled",
+                  "Stalled",
+                  null
+                ],
+                "description": "The runs in one state: Running, Stalled, Succeeded, Failed or Cancelled."
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The runs of one key, as it was started with."
+              }
+            },
+            "description": "Which runs; leave it out for every run."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The endCursor of the page before, to read the page after it."
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The startCursor of the page after, to read the page before it."
+          },
+          "size": {
+            "type": "integer",
+            "description": "How many runs a page holds: 20 unless set, at most 100."
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "workflow": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "Running",
+                    "Succeeded",
+                    "Failed",
+                    "Cancelled",
+                    "Stalled"
+                  ]
+                },
+                "advances": {
+                  "type": "integer"
+                },
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "endedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "dueAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "stalledAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "undoIncomplete": {
+                  "type": "boolean"
+                },
+                "waitsFor": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "Signal",
+                        "Delay",
+                        "Job"
+                      ]
+                    },
+                    "record": {
+                      "type": "string"
+                    },
+                    "signal": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "jobId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "until": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "record"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "workflow",
+                "key",
+                "state",
+                "advances",
+                "startedAt",
+                "undoIncomplete"
+              ]
+            }
+          },
+          "startCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasNext": {
+            "type": "boolean"
+          },
+          "hasPrevious": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "hasNext",
+          "hasPrevious"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.malformed_cursor": {
+          "kind": "validation"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.list"
+        ]
+      },
+      "readOnly": true
+    },
+    "workflows.runs.retryFrom": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The run\u0027s id."
+          },
+          "step": {
+            "type": "string",
+            "description": "The name of the step to run again from, as workflows.runs.get shows it."
+          }
+        },
+        "required": [
+          "id",
+          "step"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reopened": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "from",
+          "deleted",
+          "reopened"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.newer_run": {
+          "kind": "conflict"
+        },
+        "workflows.not_found": {
+          "kind": "not_found"
+        },
+        "workflows.not_retryable": {
+          "kind": "conflict"
+        },
+        "workflows.run_advancing": {
+          "kind": "conflict"
+        },
+        "workflows.step_job_open": {
+          "kind": "conflict"
+        },
+        "workflows.step_not_found": {
+          "kind": "not_found"
+        },
+        "workflows.step_undone": {
+          "kind": "conflict"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.retryFrom"
+        ]
+      }
+    },
+    "workflows.runs.signal": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The run\u0027s id; or leave it out and name the workflow and the key."
+          },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The workflow, with the key: the signal goes to the latest run of the key."
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The run\u0027s key, with the workflow."
+          },
+          "signal": {
+            "type": "string",
+            "description": "The signal\u0027s name, as the workflow declares it, such as approval."
+          },
+          "value": true
+        },
+        "required": [
+          "signal",
+          "value"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "enum": [
+              "Accepted",
+              "NoSuchRun",
+              "Finished"
+            ]
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "module": "Jobs",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "forbidden": {
+          "kind": "forbidden"
+        },
+        "unauthorized": {
+          "kind": "unauthorized"
+        },
+        "workflows.invalid_request": {
+          "kind": "validation"
+        },
+        "workflows.not_found": {
+          "kind": "not_found"
+        },
+        "workflows.signal_not_found": {
+          "kind": "not_found"
+        },
+        "workflows.signal_unreadable": {
+          "kind": "validation"
+        },
+        "workflows.tenant_required": {
+          "kind": "forbidden"
+        }
+      },
+      "requires": {
+        "authenticated": true,
+        "permissions": [
+          "workflows.runs.signal"
+        ]
+      }
     }
   },
   "capabilities": {
@@ -1295,6 +4352,9 @@
         "features": []
       },
       "Invoicing": {
+        "features": []
+      },
+      "Jobs": {
         "features": []
       },
       "TimeTracking": {
@@ -1318,6 +4378,11 @@
         "verb": "list"
       },
       {
+        "permission": "clients.setTier",
+        "resource": "clients",
+        "verb": "setTier"
+      },
+      {
         "permission": "invoices.clientDunning",
         "resource": "invoices",
         "verb": "clientDunning"
@@ -1328,9 +4393,24 @@
         "verb": "create"
       },
       {
+        "permission": "invoices.export",
+        "resource": "invoices",
+        "verb": "export"
+      },
+      {
+        "permission": "invoices.getExport",
+        "resource": "invoices",
+        "verb": "getExport"
+      },
+      {
         "permission": "invoices.list",
         "resource": "invoices",
         "verb": "list"
+      },
+      {
+        "permission": "invoices.recordPayment",
+        "resource": "invoices",
+        "verb": "recordPayment"
       },
       {
         "permission": "invoices.sendStatus",
@@ -1341,6 +4421,81 @@
         "permission": "invoices.unbilledTime",
         "resource": "invoices",
         "verb": "unbilledTime"
+      },
+      {
+        "permission": "jobs.cancel",
+        "resource": "jobs",
+        "verb": "cancel"
+      },
+      {
+        "permission": "jobs.cancelMany",
+        "resource": "jobs",
+        "verb": "cancelMany"
+      },
+      {
+        "permission": "jobs.get",
+        "resource": "jobs",
+        "verb": "get"
+      },
+      {
+        "permission": "jobs.list",
+        "resource": "jobs",
+        "verb": "list"
+      },
+      {
+        "permission": "jobs.queues.list",
+        "resource": "jobs.queues",
+        "verb": "list"
+      },
+      {
+        "permission": "jobs.queues.pause",
+        "resource": "jobs.queues",
+        "verb": "pause"
+      },
+      {
+        "permission": "jobs.queues.resume",
+        "resource": "jobs.queues",
+        "verb": "resume"
+      },
+      {
+        "permission": "jobs.retry",
+        "resource": "jobs",
+        "verb": "retry"
+      },
+      {
+        "permission": "jobs.retryMany",
+        "resource": "jobs",
+        "verb": "retryMany"
+      },
+      {
+        "permission": "jobs.schedules.list",
+        "resource": "jobs.schedules",
+        "verb": "list"
+      },
+      {
+        "permission": "jobs.schedules.pause",
+        "resource": "jobs.schedules",
+        "verb": "pause"
+      },
+      {
+        "permission": "jobs.schedules.resume",
+        "resource": "jobs.schedules",
+        "verb": "resume"
+      },
+      {
+        "permission": "jobs.schedules.runNow",
+        "resource": "jobs.schedules",
+        "verb": "runNow"
+      },
+      {
+        "permission": "receipts.get",
+        "resource": "receipts",
+        "verb": "get"
+      },
+      {
+        "permission": "receipts.upload",
+        "resource": "receipts",
+        "verb": "upload"
       },
       {
         "permission": "timeTracking.addTask",
@@ -1366,7 +4521,245 @@
         "permission": "timeTracking.searchTargets",
         "resource": "timeTracking",
         "verb": "searchTargets"
+      },
+      {
+        "permission": "workflows.runs.acceptChange",
+        "resource": "workflows.runs",
+        "verb": "acceptChange"
+      },
+      {
+        "permission": "workflows.runs.cancel",
+        "resource": "workflows.runs",
+        "verb": "cancel"
+      },
+      {
+        "permission": "workflows.runs.get",
+        "resource": "workflows.runs",
+        "verb": "get"
+      },
+      {
+        "permission": "workflows.runs.list",
+        "resource": "workflows.runs",
+        "verb": "list"
+      },
+      {
+        "permission": "workflows.runs.retryFrom",
+        "resource": "workflows.runs",
+        "verb": "retryFrom"
+      },
+      {
+        "permission": "workflows.runs.signal",
+        "resource": "workflows.runs",
+        "verb": "signal"
+      }
+    ],
+    "permissionSets": [
+      {
+        "id": "jobs:operate",
+        "module": "Jobs",
+        "name": "operate",
+        "label": "Operate jobs",
+        "description": "Look at the jobs, the queues, the schedules and the workflow runs, retry and cancel jobs one at a time or by a filter, pause and resume queues, pause, resume and run schedules, and cancel, signal and repair workflow runs.",
+        "permissions": [
+          "jobs.cancel",
+          "jobs.cancelMany",
+          "jobs.get",
+          "jobs.list",
+          "jobs.queues.list",
+          "jobs.queues.pause",
+          "jobs.queues.resume",
+          "jobs.retry",
+          "jobs.retryMany",
+          "jobs.schedules.list",
+          "jobs.schedules.pause",
+          "jobs.schedules.resume",
+          "jobs.schedules.runNow",
+          "workflows.runs.acceptChange",
+          "workflows.runs.cancel",
+          "workflows.runs.get",
+          "workflows.runs.list",
+          "workflows.runs.retryFrom",
+          "workflows.runs.signal"
+        ]
+      },
+      {
+        "id": "jobs:read",
+        "module": "Jobs",
+        "name": "read",
+        "label": "Look at jobs",
+        "description": "List the jobs, the queues, the schedules and the workflow runs, read one job with its stored command, and read one run with its steps. Changes nothing.",
+        "permissions": [
+          "jobs.get",
+          "jobs.list",
+          "jobs.queues.list",
+          "jobs.schedules.list",
+          "workflows.runs.get",
+          "workflows.runs.list"
+        ]
+      },
+      {
+        "id": "timeTracking:bookTime",
+        "module": "TimeTracking",
+        "name": "bookTime",
+        "label": "Book time",
+        "description": "Book time against the application\u0027s targets and see your entries.",
+        "permissions": [
+          "timeTracking.book",
+          "timeTracking.listEntries",
+          "timeTracking.listTasks",
+          "timeTracking.searchTargets"
+        ]
+      },
+      {
+        "id": "timeTracking:planTasks",
+        "module": "TimeTracking",
+        "name": "planTasks",
+        "label": "Plan tasks",
+        "description": "Add the tasks time is booked on.",
+        "permissions": [
+          "timeTracking.addTask",
+          "timeTracking.listTasks"
+        ]
       }
     ]
+  },
+  "events": {
+    "jobs.changed": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "queue": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "Waiting",
+              "Running",
+              "Succeeded",
+              "Failed",
+              "Interrupted",
+              "Cancelled",
+              "Superseded",
+              null
+            ]
+          },
+          "attempts": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "progress": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "percent": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reportedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "reportedAt"
+            ]
+          },
+          "endedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "postponed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "readAgain": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "readAgain"
+        ]
+      }
+    },
+    "workflows.changed": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "workflow": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "Succeeded",
+              "Failed",
+              "Waiting",
+              "TimedOut",
+              null
+            ]
+          },
+          "readAgain": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "readAgain"
+        ]
+      }
+    }
   }
 }

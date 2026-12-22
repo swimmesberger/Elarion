@@ -304,7 +304,7 @@ The first three are a precondition of the steps in packaged modules and are wort
   [decision index](decisions/index.md), `.github/instructions/framework.instructions.md`
 - The Billing sample: [`Program.cs`](../samples/Billing/Billing.Api/Program.cs),
   [`CreateInvoice.cs`](../samples/Billing/Billing.Application/Modules/Invoicing/Handlers/CreateInvoice.cs),
-  [`InvoicingJsonContext.cs`](../samples/Billing/Billing.Application/Modules/Invoicing/InvoicingJsonContext.cs),
+  `InvoicingJsonContext.cs` (removed since: the generator describes a job's saved state),
   `Billing.Application/Pipeline/Pipelines.cs` (removed since, with [ADR-0146](decisions/0146-pipeline-stages-and-slots.md))
 - [Decorator pipelines](concepts/decorator-pipelines.mdx), [Modules](concepts/modules.mdx)
 - [ADR-0007](decisions/0007-data-is-platform-module-as-plugin.md),

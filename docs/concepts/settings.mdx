@@ -117,6 +117,7 @@ global data.
 ## Reading and writing
 
 ```csharp
+[Operation]
 public sealed class SendEmailHandler(ISettingsManager settings) : IHandler<SendEmail, Result<Unit>> {
     public async ValueTask<Result<Unit>> HandleAsync(SendEmail request, CancellationToken ct) {
         var smtp = await settings.GetAsync(AppSettings.Smtp, cancellationToken: ct);
@@ -387,13 +388,13 @@ already durable), while a write made *inside* one is deferred and announced only
 on rollback, and dropped on a rollback to a savepoint taken before the write, so a watcher never reloads a value a
 rollback discards. The notifier takes part in the session itself, so this holds whether the handler wrote through the
 session or through an EF Core context enlisted in it. A write inside a `TransactionScope` is announced when that
-transaction commits. Single-node live reload of `IConfiguration`/`IOptionsMonitor<T>` and the scheduler therefore
+transaction commits. Single-node live reload of `IConfiguration`/`IOptionsMonitor<T>`, schedules and node timers therefore
 applies as soon as the command that changed the setting commits. The one thing the in-process notifier cannot do is
 cross process boundaries; the PostgreSQL change source below extends the same commit-gated delivery to **every** node.
 `ISqlSettingsChangeNotifier` is the seam such a source replaces: it is called with the write's `ISqlSession`.
 
 **Single-instance notification.** With only the shipped in-process source, a settings change on one node is
-not observed by another node's watchers or scheduler until that node restarts. When the database store is
+not observed by another node's watchers, schedules or node timers until that node restarts. When the database store is
 paired with the in-process source, `AddElarionSqlSettings` registers a startup service that logs a **Warning**
 making this limitation visible at runtime; registering the PostgreSQL source below silences it. In a deliberately
 single-node deployment — a SQLite-backed host, say — the warning is informational and safe to ignore: there is no
@@ -413,7 +414,7 @@ builder.Services.AddElarionPostgreSqlSettingsChanges(dataSource);
 ```
 
 A write on any node now fires `IChangeToken` watchers on **every** node — `ISettingsManager.Watch`, the
-settings `IConfiguration` projection, `IOptionsMonitor<T>`, and the scheduler's `${...}` live rescheduling all
+settings `IConfiguration` projection, `IOptionsMonitor<T>`, and the `${...}` values of schedules and node timers all
 follow. How it works:
 
 - A hosted listener holds one dedicated `LISTEN` connection per node and fires the matching watch tokens for
@@ -438,7 +439,7 @@ catalog once its unit of work commits, rather than inside the transaction. See
 ## IConfiguration projection
 
 `Elarion.Settings.Configuration` projects the resolver's effective **global** values into `IConfiguration` with
-live reload, for `IOptionsMonitor<T>` and the scheduler's `${...}` variable substitution:
+live reload, for `IOptionsMonitor<T>` and the `${...}` variable substitution of schedules and node timers:
 
 ```csharp
 builder.AddElarionSettingsConfiguration();   // after the other configuration sources
@@ -463,7 +464,7 @@ so `ISettingsManager` returns the declared default for such a key. Declare the d
 deployment value should be authoritative for every reader (and freeze writes).
 
 Because `IConfiguration` is built before the DI container, the background refresher performs the initial load in
-its `StartAsync`, before later-registered hosted services (notably the scheduler) start. The load is time-bounded
+its `StartAsync`, before later-registered hosted services (notably the job worker and the node timers) start. The load is time-bounded
 so a slow store cannot hang startup. The refresher reprojects on store changes and when the rest of the
 configuration reloads (a pin may have appeared); the provider reloads only when its data actually changed.
 
@@ -477,17 +478,17 @@ Pass the snapshot to `builder.AddElarionSettingsConfiguration(snapshot)` so the 
 (one provider, so a value that is later reset cannot linger), or add it to a plain `IConfigurationBuilder` with
 `AddElarionSettingsSnapshot(snapshot)`. Secret definitions are skipped.
 
-## Scheduler integration
+## Schedules and node timers
 
-Settings flow into the scheduler through [variable substitution](/docs/concepts/variable-substitution): a job's
-`${...}` schedule variables resolve from the (config-backed) variable source, and the settings
-`IConfiguration` adapter is observable, so changing a setting **reschedules affected recurring jobs live**
-(not just on their next fire). No scheduler-specific wiring is needed.
+Settings flow into schedules and node timers through [variable substitution](/docs/concepts/variable-substitution):
+their `${...}` variables resolve from the (config-backed) variable source, and the settings `IConfiguration` adapter
+is observable, so changing a setting **changes a schedule or a timer without a restart**. No wiring of their own is
+needed.
 
 ## Roadmap
 
-The foundation, the database store on the SQL session, the `IConfiguration`/`IOptionsMonitor` adapter, the scheduler
-integration, and the cross-instance PostgreSQL `LISTEN/NOTIFY` change source ship today. A Redis pub/sub
+The foundation, the database store on the SQL session, the `IConfiguration`/`IOptionsMonitor` adapter, its use by
+schedules and node timers, and the cross-instance PostgreSQL `LISTEN/NOTIFY` change source ship today. A Redis pub/sub
 change source is a possible future provider over the same contracts. See
 [ADR-0011](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0011-runtime-settings-subsystem.md) for the full design and phasing and
 [ADR-0024](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0024-postgres-listen-notify-settings-changes.md) for the multi-node backend.

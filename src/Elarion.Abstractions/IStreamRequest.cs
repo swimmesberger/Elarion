@@ -4,7 +4,7 @@ namespace Elarion.Abstractions;
 /// Optional self-typed marker for a stream handler's request (the <c>TRequest</c> of
 /// <see cref="IStreamHandler{TRequest, TItem}"/>) that additionally declares the stream's item type,
 /// enabling fully inferred stream dispatch: <c>record Tail(…) : IStreamRequest&lt;Tail, LogLine&gt;</c>
-/// lets <c>StreamHandlerInvoker.InvokeAsync(request, …)</c> infer both generic arguments.
+/// lets <c>StreamOperationInvoker.InvokeAsync(request, …)</c> infer both generic arguments.
 /// </summary>
 /// <remarks>
 /// The stream shape is deliberately not an <see cref="IRequest{TSelf, TResponse}"/>: a stream's

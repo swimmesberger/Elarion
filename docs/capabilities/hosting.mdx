@@ -52,18 +52,18 @@ app.Run();
 needs no `using`. It composes in this order, once (a second call throws):
 
 1. The host's choices, the `Use…` calls inside the lambda.
-2. Every module the host references, and every module of its own: handlers, services, validators, scheduled jobs,
+2. Every module the host references, and every module of its own: handlers with their jobs and schedules, services, validators, node timers,
    event consumers, the parts of each module, and every module's generated JSON metadata. A module the host
    names in `[assembly: SwitchableModules]` is gated by `Modules:{Name}:Enabled`; see
    [Modules](/docs/concepts/modules#the-start-check).
 3. The kernel services and resilience policies of every referenced assembly, never gated (see
    [Services](/docs/concepts/services#kernel-services)).
-4. The handler dispatcher, built once and shared by every transport, with the session operation.
+4. The operation dispatcher, built once and shared by every transport, with the session operation.
 5. The default of every referenced package, which reads what the modules use and what the host chose: the validator,
    the handler cache, the resilience runtime, the outbox, the idempotency store, the audit trail, actor snapshots,
    the operation wire, MCP, OpenAPI.
 6. The framework's own defaults: the claims current user, authorization, after-commit work, `TimeProvider`, and the
-   scheduler when a module has a scheduled job.
+   node timers when a module has one.
 
 A host written before the composition entry called `builder.Services.AddElarion(builder.Configuration)`,
 `builder.Services.AddElarionCurrentUser()` and `app.UseElarionCurrentUser()`. Those calls still compile into an error,
@@ -349,7 +349,9 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
       "flags": []
     }
   ],
-  "jobs": []
+  "jobs": [],
+  "schedules": [],
+  "nodeTimers": []
 }
 ```
 
@@ -367,12 +369,14 @@ with the configuration the command runs with. An excerpt of the TimeTracking sam
 | `schema` | The schema it owns, whose migration stream it brings, or `null` |
 | `database` | The database its stores and migration stream are written for (`[AppModule(…, Database = …)]`), or `null` |
 | `databaseParts` | The part it declares for each database it supports (`[ModuleDatabasePart]`), each with `database` and `assembly`, composed or not |
-| `requiredPorts` | Each required port and the types registered for it, a module-internal port included while the module is switched on: exactly one when the host starts; a factory registration is shown as `a factory`; a module's `[Service]` registered under a module contract, resolved through its generated [contract forwarder](/docs/concepts/cross-module-communication#what-a-contracts-consumer-must-know), is shown by its type |
+| `requiredPorts` | Each required port and the types registered for it, a module-internal port included while the module is switched on: exactly one when the host starts; a factory registration is shown as `a factory` |
 | `extensionPoints` | Each extension point and its contributions, any number |
 | `capabilities` | Each capability the module's handlers use whose provider the host registers, the provider's service, the handlers, and whether the host's registrations provide it; the start check refuses the host when one is `false` ([host requirements](#a-modules-host-requirements)) |
 | `operations` | The names of its operations on the [operation wire](/docs/capabilities/transports/operations), each served at `{prefix}/{operation}`; an operation off the wire (MCP or a connection only) is not listed |
 | `permissions`, `roles`, `flags` | What the module declares in the permission catalog and its feature flags |
-| `jobs` | The scheduled jobs of the host |
+| `jobs` | The names of the host's [durable jobs](/docs/capabilities/jobs). Each runs on one node of the cluster |
+| `schedules` | The jobs among them that a [schedule](/docs/capabilities/schedules-and-timers) starts by the clock |
+| `nodeTimers` | The host's [node timers](/docs/capabilities/schedules-and-timers#node-timers), by type and method. Each runs on every node |
 
 A module that the configuration switches off is listed with what the build knows and `"enabled": false`, without
 implementations or permissions, since its registrations are not made. Lists are sorted, the file ends in one line
@@ -418,14 +422,17 @@ A module reads it through `IPublicBaseUrl` (`Elarion.Abstractions.Hosting`), a s
 registers, and builds an absolute URL from a path that starts at the application's root:
 
 ```csharp
-public sealed class ListEndpoints(IPublicBaseUrl publicBaseUrl) {
-    [Handler]
-    public Result<Endpoints> Handle(ListEndpointsRequest request) =>
-        new Endpoints { OpenAiBaseUrl = publicBaseUrl.ToAbsoluteUrl("/ai-gateway/v1") };   // https://example.com/suite/ai-gateway/v1
+[Operation]
+public sealed class ListEndpoints(IPublicBaseUrl publicBaseUrl) : IHandler<ListEndpoints.Query, Result<Endpoints>> {
+    public sealed record Query : IQuery;
+
+    public ValueTask<Result<Endpoints>> HandleAsync(Query query, CancellationToken ct) =>
+        ValueTask.FromResult<Result<Endpoints>>(
+            new Endpoints { OpenAiBaseUrl = publicBaseUrl.ToAbsoluteUrl("/ai-gateway/v1") });   // https://example.com/suite/ai-gateway/v1
 }
 ```
 
-- **The same answer everywhere.** The configured value is the answer in a request, a scheduled job and an event
+- **The same answer everywhere.** The configured value is the answer in a request, a job and an event
   consumer, and behind a proxy whose forwarded headers the host does not apply.
 - **`ToAbsoluteUrl(path)`** joins the base URL without its trailing slash and the path as given, query and fragment
   included. A path that does not start with a single `/` is an `ArgumentException`, so a module cannot pass another

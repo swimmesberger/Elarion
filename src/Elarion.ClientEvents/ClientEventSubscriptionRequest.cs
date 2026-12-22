@@ -2,7 +2,8 @@ namespace Elarion.ClientEvents;
 
 /// <summary>
 /// One requested subscription as a transport delivered it: a topic, optionally narrowed to a resource key.
-/// A topic-only request observes the topic's global scope plus the caller's own user scope; a resource
+/// A topic-only request observes the topic's global scope plus the caller's own user scope (on a per-tenant
+/// topic, the caller's tenant scope in place of the global one; no field here can name a tenant); a resource
 /// request observes exactly that resource scope (and must pass the
 /// <c>IClientEventSubscriptionAuthorizer</c>). Transport-neutral — the SSE endpoint parses its
 /// <c>subscriptions</c> query parameter into these, a connection adapter parses its subscribe frame.

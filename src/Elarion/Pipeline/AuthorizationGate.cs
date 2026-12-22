@@ -9,7 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Elarion.Pipeline;
 
 /// <summary>
-/// The <see cref="IHandlerGate"/> of a handler with an authorization decorator: evaluates the request-independent
+/// The <see cref="IOperationGate"/> of a handler with an authorization decorator: evaluates the request-independent
 /// part of the same requirements (authentication, permissions — the operation's implicit one included —, roles,
 /// claims) through <see cref="IAuthorizer.AuthorizeGateAsync"/>, so a transport that cannot bind the payload still
 /// answers an unauthenticated or forbidden caller with the authorization error. A denial is counted and tagged exactly
@@ -20,7 +20,7 @@ namespace Elarion.Pipeline;
 /// The operation's implicit permission when the handler declares no caller requirement (ADR-0141).
 /// </param>
 public sealed class AuthorizationGate(HandlerMetadata metadata, string? operationPermission = null)
-    : IHandlerGate {
+    : IOperationGate {
     /// <inheritdoc />
     public async ValueTask<AppError?> EvaluateAsync(IServiceProvider scope, CancellationToken ct) {
         var requirements = HandlerAuthorizationRequirements.Resolve(metadata, operationPermission);

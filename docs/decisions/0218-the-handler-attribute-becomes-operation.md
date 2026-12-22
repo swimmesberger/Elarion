@@ -3,11 +3,16 @@ type: Architecture Decision Record
 title: "ADR-0218: [Handler] becomes [Operation]"
 description: "The attribute that gives a handler an operation name and exposes it under that name is called [Operation], its transports OperationTransports, and the handler's lifetime moves to an attribute of its own, [HandlerScope]; the old names fail the build with the name of their replacement."
 generated: { by: claude-code/claude-fable-5-2, at: 2026-12-16T16:00:00Z }
-status: draft
+status: deprecated
+superseded_by: 0245
 ---
 # ADR-0218: `[Handler]` becomes `[Operation]`
 
-- Status: Proposed
+> Superseded: the rename happens as this record proposed, with two differences. `[Operation]` becomes the only
+> declaration that lets a caller reach a handler, also beside `[HttpEndpoint]`, and the old names are removed without
+> obsolete types ([ADR-0245](0245-a-handler-is-code-an-operation-is-the-way-in.md)). Nothing described here was built.
+
+- Status: Superseded by [ADR-0245](0245-a-handler-is-code-an-operation-is-the-way-in.md)
 - Date: 2026-12-16
 - Related: [ADR-0002](0002-cross-module-communication.md) (deferred this rename as a follow-up),
   [ADR-0066](0066-low-allocation-connection-dispatch.md) (put the lifetime on `[Handler]`; its placement changes here),

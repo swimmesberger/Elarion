@@ -1,6 +1,6 @@
 ---
 title: Device gateways
-description: Keepalives, codec conversation helpers, and the full device-gateway loop — connections as the carrier, actors as the concurrency gate, handlers as the authorization gate.
+description: Keepalives, codec conversation helpers, and the full device-gateway loop — connections as the carrier, actors as the concurrency gate, operations as the authorization gate.
 ---
 
 ## Keepalives and conversations
@@ -53,7 +53,7 @@ internal sealed class DeviceCodec(TcpClientConnection connection) : IClientConne
 ## Putting it together — the device-gateway loop
 
 Connections are deliberately **not a fourth invocation model** — they're a carrier with identity.
-Actors stay the concurrency gate for device state, handlers stay the authorization gate for anything
+Actors stay the concurrency gate for device state, operations stay the authorization gate for anything
 command-shaped, client events stay the one fan-out. The whole loop, end to end:
 
 **Connect/disconnect → the twin.** An observer (the one piece of hand-written glue) routes lifecycle
@@ -82,31 +82,32 @@ and [TCP](/docs/capabilities/connections/tcp) pages). The codec's one routing de
 are commands* — those go through the dispatch rail instead:
 
 ```csharp
-// Inside a codec, for command-shaped messages: ConnectionHandlerInvoker rides the same per-call scope
+// Inside a codec, for command-shaped messages: ConnectionOperationInvoker rides the same per-call scope
 // rail MCP uses. Bind it once per connection; every call then runs authorization,
 // validation, [Idempotent], transaction, and audit per message, evaluated against the connection's
 // captured identity snapshot (seeded as ICurrentUser by the standard initializer) — a promotion racing
 // a dispatch affects the next message, never the scope underneath the current one, and adapter
 // metadata can never overwrite the framework identity entries.
-var invoker = new ConnectionHandlerInvoker(services, connection);
+var invoker = new ConnectionOperationInvoker(services, connection);
 
 // A request with a self-typed marker (StartCommand : ICommand<StartCommand, StartAck>) infers both
 // generic arguments; marker-free requests use the explicit InvokeAsync<StartCommand, StartAck> form.
+// The call is a caller's: its handler carries [Operation], and one without it answers forbidden.
 var result = await invoker.InvokeAsync(decoded, ct);
 // encode the result back over the sink — your framing; a failed Result stays a value
 
 // Decoded-by-name traffic goes through the filtered named rail instead: only routes exposed with
-// HandlerTransports.Connection are reachable, and unknown/other-transport names return the same
+// OperationTransports.Connection are reachable, and unknown/other-transport names return the same
 // generic NotFound so exposure is never leaked.
 var named = await invoker.InvokeNamedAsync(dispatcher, name, decodedRequest, ct);
 ```
 
-**User → device.** A UI action arrives as a normal `[Handler]` (over HTTP or the operation wire — `[RequirePermission]`,
+**User → device.** A UI action arrives as a normal `[Operation]` (over HTTP or the operation wire — `[RequirePermission]`,
 ownership check, `[Auditable]`) and calls the twin facade; the twin talks to the device through its
 captured sink, serialized with everything else in its mailbox:
 
 ```csharp
-[Handler("robots.start")]
+[Operation("robots.start")]
 internal sealed class StartRobot(IActorSystem actors) : IHandler<StartRobot.Command, Result<Unit>> {
     public sealed record Command : ICommand { public required Guid RobotId { get; init; } }
 

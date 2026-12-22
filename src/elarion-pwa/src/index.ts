@@ -21,12 +21,10 @@ export {
 } from './install.js'
 export {
   createSessionRenewal,
-  DEFAULT_SESSION_PROBE_INTERVAL_MS,
   DEFAULT_SESSION_RENEWAL_GUARD_MS,
   DEFAULT_SESSION_RENEWAL_STORAGE_KEY,
   isSessionExpired,
   SESSION_REQUEST_HEADERS,
-  type SessionEventSource,
   type SessionRenewal,
   type SessionRenewalOptions,
 } from './session.js'

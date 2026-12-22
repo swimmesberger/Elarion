@@ -66,7 +66,7 @@ public sealed class DbContextLockSqliteTests : IDisposable {
         await context.AdvisoryLockAsync("billing-account", "1", Ct);
         await context.AdvisoryLockAllAsync("invoice-family", ["b", "a"], Ct);
         (await context.TryAdvisoryLockAsync("statement-run", "2026-10", Ct)).Should().BeTrue();
-        var reserved = async () => await context.AdvisoryLockAsync("elarion.scheduler.job", "nightly", Ct);
+        var reserved = async () => await context.AdvisoryLockAsync("elarion.devices.pairing", "device-7", Ct);
         await reserved.Should().ThrowAsync<ArgumentException>();
     }
 
@@ -104,7 +104,7 @@ public sealed class DbContextLockSqliteTests : IDisposable {
         await context.AdvisoryLockAsync("billing-account", "1", Ct);
         (await context.TryAdvisoryLockAsync("statement-run", "2026-10", Ct)).Should().BeTrue();
 
-        var reserved = async () => await context.AdvisoryLockAsync("elarion.scheduler.job", "nightly", Ct);
+        var reserved = async () => await context.AdvisoryLockAsync("elarion.devices.pairing", "device-7", Ct);
         var wrongType = async () => await context.LockRowAsync<WidgetRow>(42, RowLockMode.Update, Ct);
         await reserved.Should().ThrowAsync<ArgumentException>();
         await wrongType.Should().ThrowAsync<ArgumentException>();

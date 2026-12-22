@@ -12,7 +12,7 @@ namespace Billing.Application.Modules.Clients.Handlers;
 /// (ADR-0146); <c>[Cacheable]</c> caches per-user (the default scope) under its resource,
 /// <c>clients</c>, and the query is scoped to <c>OwnerId == user.UserId</c> so one account never sees another's
 /// data. An unknown id answers the declared error <see cref="ClientNotFound"/>, a case of the result (ADR-0170).</summary>
-[Handler("clients.get")]
+[Operation("clients.get")]
 [HttpEndpoint("clients/{id}")]
 [Cacheable(DurationSeconds = 120)]
 public sealed class GetClient(ISqlSession db, ICurrentUser user)

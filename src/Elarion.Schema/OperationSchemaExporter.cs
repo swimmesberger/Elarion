@@ -46,7 +46,7 @@ public static class OperationSchemaExporter {
         "JSON Schema export reflects over the request/response types; it is a build-time operation and is not supported under trimming or Native AOT.";
 
     /// <summary>
-    /// Generates the schema of a built host from its services: its frozen <see cref="HandlerDispatcher"/>, its
+    /// Generates the schema of a built host from its services: its frozen <see cref="OperationDispatcher"/>, its
     /// serializer options, and every input of the capability vocabulary <paramref name="exportOptions"/> leaves unset
     /// (the client capability manifest, the feature flags, the permission catalog, the client-event topics, the
     /// modules' constants and each method's handler type), as the schema generation tool reads them. The host need
@@ -68,9 +68,9 @@ public static class OperationSchemaExporter {
     [RequiresDynamicCode(SchemaReflectionMessage)]
     public static string Generate(IServiceProvider services, OperationSchemaExportOptions? exportOptions = null) {
         ArgumentNullException.ThrowIfNull(services);
-        var registry = services.GetService<HandlerDispatcher>()
+        var registry = services.GetService<OperationDispatcher>()
                        ?? throw new InvalidOperationException(
-                           "The host registered no HandlerDispatcher: compose it with builder.AddElarion().");
+                           "The host registered no OperationDispatcher: compose it with builder.AddElarion().");
         var options = exportOptions ?? new OperationSchemaExportOptions();
         options = options with {
             ClientCapabilities = options.ClientCapabilities ?? services.GetService<ClientCapabilityManifest>(),
@@ -84,7 +84,7 @@ public static class OperationSchemaExporter {
     }
 
     // Each handler registers its HandlerMetadata keyed by its request type; a hand-wired route has none.
-    private static Dictionary<Type, Type>? ResolveHandlerTypes(HandlerDispatcher registry, IServiceProvider services) {
+    private static Dictionary<Type, Type>? ResolveHandlerTypes(OperationDispatcher registry, IServiceProvider services) {
         if (services is not IKeyedServiceProvider keyed) return null;
 
         var handlerTypes = new Dictionary<Type, Type>();
@@ -96,8 +96,8 @@ public static class OperationSchemaExporter {
     }
 
     /// <summary>
-    /// Generates the schema from the operations of the host's <see cref="HandlerDispatcher"/> that are on the operation
-    /// wire (<see cref="HandlerTransports.Rpc"/>).
+    /// Generates the schema from the operations of the host's <see cref="OperationDispatcher"/> that are on the operation
+    /// wire (<see cref="OperationTransports.Rpc"/>).
     /// </summary>
     /// <param name="registry">The host's frozen dispatcher.</param>
     /// <param name="jsonOptions">Optional serializer options (used for type info resolution).</param>
@@ -106,15 +106,15 @@ public static class OperationSchemaExporter {
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
     [RequiresDynamicCode(SchemaReflectionMessage)]
     public static string Generate(
-        HandlerDispatcher registry,
+        OperationDispatcher registry,
         JsonSerializerOptions? jsonOptions = null,
         OperationSchemaExportOptions? exportOptions = null) {
         ArgumentNullException.ThrowIfNull(registry);
         var options = CreateSchemaOptions(jsonOptions);
         var module = exportOptions?.Module;
-        IReadOnlyList<HandlerRoute> methods;
+        IReadOnlyList<OperationRoute> methods;
         try {
-            methods = registry.RoutesFor(HandlerTransports.Rpc)
+            methods = registry.RoutesFor(OperationTransports.Rpc)
                 .Where(route => module is null || string.Equals(route.Client?.Module, module, StringComparison.Ordinal))
                 .OrderBy(static route => route.Name, StringComparer.Ordinal)
                 .ToList();
@@ -214,10 +214,10 @@ public static class OperationSchemaExporter {
     }
 
     /// <summary>
-    /// Builds the <c>endpoints</c> block (ADR-0219): per <c>[HttpEndpoint]</c> handler that is not an operation, by its
-    /// client name, the verb and route it is served at, its params with where each member travels, its answer, and the
+    /// Builds the <c>endpoints</c> block (ADR-0219): per <c>[HttpEndpoint]</c> operation carried by its route alone, by
+    /// its client name, the verb and route it is served at, its params with where each member travels, its answer, and the
     /// members a method has too (errors, requirements, tags). <see langword="null"/> when there is none, which keeps
-    /// the schema of a host without such handlers byte-identical.
+    /// the schema of a host without such operations byte-identical.
     /// </summary>
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
     [RequiresDynamicCode(SchemaReflectionMessage)]
@@ -326,7 +326,7 @@ public static class OperationSchemaExporter {
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
     [RequiresDynamicCode(SchemaReflectionMessage)]
     private static JsonObject? BuildPresetsNode(
-        HandlerRoute route, Type handlerType, JsonNode requestSchema, JsonSerializerOptions valueOptions) {
+        OperationRoute route, Type handlerType, JsonNode requestSchema, JsonSerializerOptions valueOptions) {
         var fields = handlerType
             .GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
             .Select(static field => (Field: field, Preset: field.GetCustomAttribute<RequestPresetAttribute>()))
@@ -357,7 +357,7 @@ public static class OperationSchemaExporter {
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
     [RequiresDynamicCode(SchemaReflectionMessage)]
     private static JsonObject PresetNode(
-        HandlerRoute route, string name, object value, JsonTypeInfo typeInfo, HashSet<string> required) {
+        OperationRoute route, string name, object value, JsonTypeInfo typeInfo, HashSet<string> required) {
         if (JsonSerializer.SerializeToNode(value, typeInfo) is not JsonObject written)
             throw new InvalidOperationException(
                 $"Cannot export request preset '{name}' of method '{route.Name}': its request does not serialize as an object.");
@@ -528,7 +528,7 @@ public static class OperationSchemaExporter {
     /// </remarks>
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
     [RequiresDynamicCode(SchemaReflectionMessage)]
-    private static void NarrowDecisionAnswers(JsonNode requestSchema, HandlerRoute route, JsonSerializerOptions options) {
+    private static void NarrowDecisionAnswers(JsonNode requestSchema, OperationRoute route, JsonSerializerOptions options) {
         if (route.Errors is not { Count: > 0 } errors || !typeof(IDecidingRequest).IsAssignableFrom(route.RequestType))
             return;
 
@@ -589,7 +589,7 @@ public static class OperationSchemaExporter {
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
     [RequiresDynamicCode(SchemaReflectionMessage)]
     private static JsonObject? BuildRequiresNode(
-        HandlerClientMetadata? client, Type requestType, JsonSerializerOptions options) {
+        OperationClientMetadata? client, Type requestType, JsonSerializerOptions options) {
         if (client is null) return null;
         if (client.AllowAnonymous) return new JsonObject { ["anonymous"] = true };
 
@@ -661,7 +661,7 @@ public static class OperationSchemaExporter {
     }
 
     /// <summary>Builds a method's <c>tags</c> object in ordinal key order, or <see langword="null"/> when it has none.</summary>
-    private static JsonArray? BuildResourcesNode(HandlerRoute route, Type handlerType) {
+    private static JsonArray? BuildResourcesNode(OperationRoute route, Type handlerType) {
         var isQuery = typeof(IQuery).IsAssignableFrom(route.RequestType);
         var (declared, includeNameResource) = isQuery
             ? handlerType.GetCustomAttribute<ReadsAttribute>(false) is { } reads
@@ -687,7 +687,7 @@ public static class OperationSchemaExporter {
         return node;
     }
 
-    private static JsonObject? BuildTagsNode(HandlerClientMetadata? client) {
+    private static JsonObject? BuildTagsNode(OperationClientMetadata? client) {
         if (client is not { Tags.Count: > 0 }) return null;
 
         var node = new JsonObject();
@@ -708,7 +708,9 @@ public static class OperationSchemaExporter {
     /// <summary>
     /// Builds the <c>events</c> block — each declared client-event topic with its payload schema (ADR-0043),
     /// in deterministic ordinal topic order — or <see langword="null"/> when no topics were supplied, keeping
-    /// event-free schemas byte-identical.
+    /// event-free schemas byte-identical. One module's schema holds the topics that module owns
+    /// (<see cref="ClientEventTopicManifestEntry.Module"/>), whatever their names; a topic registered without a module
+    /// appears only in the whole schema.
     /// </summary>
     [RequiresUnreferencedCode(SchemaReflectionMessage)]
     [RequiresDynamicCode(SchemaReflectionMessage)]
@@ -716,8 +718,14 @@ public static class OperationSchemaExporter {
         OperationSchemaExportOptions? exportOptions, JsonSerializerOptions options) {
         if (exportOptions?.ClientEventTopics is not { Topics.Count: > 0 } manifest) return null;
 
+        var topics = manifest.Topics
+            .Where(t => exportOptions.Module is not { } module || string.Equals(t.Module, module, StringComparison.Ordinal))
+            .OrderBy(static t => t.Name, StringComparer.Ordinal)
+            .ToList();
+        if (topics.Count == 0) return null;
+
         var events = new JsonObject();
-        foreach (var topic in manifest.Topics.OrderBy(static t => t.Name, StringComparer.Ordinal))
+        foreach (var topic in topics)
             events[topic.Name] = new JsonObject {
                 ["payload"] = BuildSchemaNode(
                     topic.EventType, options, SchemaDirection.Response, InjectReflectedResponseAnnotations)

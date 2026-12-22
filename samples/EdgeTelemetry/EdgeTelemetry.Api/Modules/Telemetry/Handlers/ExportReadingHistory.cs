@@ -6,8 +6,10 @@ namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 /// <summary>
 /// A finite, cold export of a device metric's history. Unlike the buffered history query, rows stay on the
 /// database reader until the SSE response consumes them — the session's connection stays open for the whole
-/// enumeration and is released when the request scope ends.
+/// enumeration and is released when the request scope ends. A stream operation: the host maps it, and a caller needs its
+/// permission.
 /// </summary>
+[Operation]
 public sealed class ExportReadingHistory(ISqlSession db)
     : IStreamHandler<ExportReadingHistory.Query, ReadingRow> {
     public sealed record Query(string DeviceId, string Metric, int Limit) : IQuery;

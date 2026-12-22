@@ -5,7 +5,7 @@ using Notebook.Text;
 namespace Notebook.Api.Modules.Comments.Handlers;
 
 /// <summary>Counts one more reaction of a kind on a comment; an unknown comment is <c>404</c>.</summary>
-[Handler("comments.react")]
+[Operation("comments.react")]
 [HttpEndpoint("comments/reactions")]
 [AllowAnonymous]
 public sealed class ReactToComment(CommentStore comments) : IHandler<ReactToComment.Command, Result<Comment>> {

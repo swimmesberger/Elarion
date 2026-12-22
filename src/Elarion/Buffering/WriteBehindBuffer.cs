@@ -1,3 +1,5 @@
+using Elarion.Threading;
+
 namespace Elarion.Buffering;
 
 /// <summary>
@@ -22,6 +24,11 @@ namespace Elarion.Buffering;
 /// instead of stacking calls. Background flush failures go to the optional <c>onFlushError</c> callback
 /// (supply it to log/count — without it they are swallowed, by the loss-tolerance contract); an explicit
 /// <see cref="FlushAsync"/> rethrows to its caller instead.
+/// </para>
+/// <para>
+/// <b>The flush runs as the application.</b> The delegate writes every producer's samples, so a handler it sends
+/// through <c>IHandlerSender</c> runs as the application's whoever created the buffer or added the item that triggered
+/// it (ADR-0246), and the interval timer does not capture the creator's execution context (spec 0086, FR-042).
 /// </para>
 /// <para>
 /// <b>Shutdown flushes.</b> <see cref="DisposeAsync"/> stops the timer, flushes the remaining tail
@@ -73,9 +80,10 @@ public sealed class WriteBehindBuffer<T> : IAsyncDisposable {
         _capacity = capacity;
         _flushInterval = options.FlushInterval;
         if (_flushInterval != Timeout.InfiniteTimeSpan)
-            _timer = options.TimeProvider.CreateTimer(
+            // The timer is the buffer's own: it must not run in the context of whatever code created the buffer.
+            _timer = OwnFlow.Start((Buffer: this, options.TimeProvider), static start => start.TimeProvider.CreateTimer(
                 static state => ((WriteBehindBuffer<T>)state!).OnIntervalElapsed(),
-                this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                start.Buffer, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan));
     }
 
     /// <summary>Currently buffered (unflushed) items.</summary>

@@ -55,18 +55,18 @@ The dedicated attributes that remain, `[GenerateDbSets]` (the application's `DbC
 | `ModuleServiceRegistrationGenerator` | Every assembly that references Elarion | `Add{ServiceName}Service()` and `Add{ModuleName}Services()` extension methods, and the assembly's `ElarionAssemblyServices.Register`, which registers every `[Service]` under no module and the assembly's resilience policies, and which the host's composition calls for every referenced assembly. See [Services](/docs/concepts/services#kernel-services). |
 | `ContractSetRegistrationGenerator` | `[GenerateContractSetRegistration(typeof(TContract))]` on a host-authored `static partial IServiceCollection` extension method (each declaration is its own opt-in) | The method's implementation, composing every implementation of the contract in the declaring assembly via `TryAddEnumerable` — pulled unconditionally by the host, never module-gated. See [Services](/docs/concepts/services#module-services-vs-contract-sets). |
 | `ValidationResolverGenerator` | Every assembly that references Elarion and `Elarion.Validation` | A per-module `IValidatableInfoResolver` for the module handlers' annotated request types (constant-constructed attribute arrays — no runtime attribute reflection), registered through the module's gated `ConfigureDefaultServices`. See [Validation](/docs/concepts/validation). |
-| `SchedulerRegistrationGenerator` | Every assembly that references Elarion | Per-module `Add{Module}ScheduledJobs()` registering descriptors and job types. |
+| `NodeTimerGenerator` | Every assembly that references Elarion | Per-module `Add{Module}NodeTimers()` registering a descriptor per `[NodeTimer]` method. A `[Job]` and its `[Schedule]` are registered by `HandlerRegistrationGenerator`, with their handler. See [Schedules and node timers](/docs/capabilities/schedules-and-timers). |
 | `EventConsumerRegistrationGenerator` | Every assembly that references Elarion | Per-module `Add{Module}EventConsumers()` registering each `[ConsumeEvent]` consumer (handler or `[Service]` method) plus its `EventSubscriptionDescriptor`. See [Events](/docs/capabilities/events). |
 | `ResiliencePolicyRegistrationGenerator` | Every assembly that references Elarion | Policy name, typed `Reference`, and the registration of every policy, filled into the assembly's `ElarionAssemblyServices` (the partial `AddResiliencePolicies`), so the host registers them without a call. |
 | `ActorRegistrationGenerator` | Every assembly that references Elarion | Typed actor facades and each module's `Add{Module}Actors()` registration hook. See [Actors](/docs/concepts/actors). |
 | `AuthorizationPolicyRegistrationGenerator` | Every assembly that references Elarion | Per-module registration for named `[AuthorizationPolicy]` implementations. See [Authorization](/docs/concepts/authorization). |
 | `ClientEventRegistrationGenerator` | Every assembly that references Elarion | Per-module topic catalog/registration from `IClientEvent` contracts and their subscribe-time requirements. See [Client events](/docs/capabilities/events/client-events). |
-| `PermissionCatalogGenerator` | Every assembly that references Elarion | The typed `ElarionPermissions` catalog harvested from handler permission and role requirements. |
+| `PermissionCatalogGenerator` | Every assembly that references Elarion | The typed `ElarionPermissions` catalog harvested from the operations' own permissions and their permission and role requirements. |
 | `VariantCatalogGenerator` | Every assembly that references Elarion | The typed `ElarionVariants` catalog, grouped by module and switch. See [Feature flags](/docs/concepts/feature-flags). |
 | `FeatureFlagGenerator` | Every assembly that references Elarion | The typed `ElarionFeatureFlags` registry and per-module flag registration. See [Feature flags](/docs/concepts/feature-flags). |
 | `SettingDefinitionGenerator` | Every assembly that references Elarion | The `[SettingDefinitions]` property implementations and the aggregated `ElarionSettingDefinitions.All`. See [Settings](/docs/concepts/settings). |
 | `PortManifestGenerator` | Every assembly that references Elarion | The `Elarion.Manifest.Port.v1` manifest entries of its `[RequiredPort]` and `[ExtensionPoint]` interfaces. See [Cross-module communication](/docs/concepts/cross-module-communication#required-ports-and-extension-points). |
-| `ElarionManifestGenerator` | Any project containing `[AppModule]`, `[ModuleEndpoints]`, `[HttpEndpoint]`, `[Handler]`, `[ResourceFilter]`, `[RequirePermission]`, `[RequireRole]`, `[FeatureVariant]`, `[ConfigurationVariant]`, `[FeatureFlag]`, `[BackendFeatureFlag]`, or `[SettingDefinitions]` | Internal assembly metadata manifests consumed by host-side generators for referenced modules and transport handlers. |
+| `ElarionManifestGenerator` | Any project containing `[AppModule]`, `[ModuleEndpoints]`, `[HttpEndpoint]`, `[Operation]`, `[ResourceFilter]`, `[RequirePermission]`, `[RequireRole]`, `[FeatureVariant]`, `[ConfigurationVariant]`, `[FeatureFlag]`, `[BackendFeatureFlag]`, or `[SettingDefinitions]` | Internal assembly metadata manifests consumed by host-side generators for referenced modules and transport handlers. |
 | `AppModuleDiscoveryGenerator` | The application assembly (an executable that is no test project, or `ElarionBootstrapper=true`) → the fixed-name `ElarionBootstrapper` static | The host's `builder.AddElarion(…)` entry (internal, in `Microsoft.Extensions.Hosting`) and the composition it calls: every module, the assembly services and package defaults of every reference, the ports, the dispatcher and the routes `app.MapElarion()` maps. Public on the bootstrapper: `IsModuleEnabled(configuration, name)` and `GetAllModuleNames()`. The single transport-wiring path for `[HttpEndpoint]`, the operation wire, and MCP. See [Hosting](/docs/capabilities/hosting) and [HTTP endpoints](/docs/capabilities/transports/http-endpoints). |
 | EF Core `DbSet` generator | `[GenerateDbSets]` on the concrete partial `DbContext` class (entities supplied by `[EntityConfiguration]` classes) | `DbSet<T>` members and entity configuration application via direct `ApplyConfiguration<T>` calls. See [Entity Framework Core](/docs/capabilities/entity-framework). |
 
@@ -76,16 +76,16 @@ remains deterministic and AOT-friendly.
 Projects that contain modules or transport handlers emit compact compile-time manifests as assembly metadata.
 Host-side map/bootstrapper generators read those manifests from referenced assemblies instead of recursively
 scanning referenced symbols. This makes the manifest the compile-time contract for cross-assembly discovery:
-generators that create `[AppModule]`, `[HttpEndpoint]`, or `[Handler]` types must also emit matching Elarion
+generators that create `[AppModule]`, `[HttpEndpoint]`, or `[Operation]` types must also emit matching Elarion
 manifest metadata for those generated types. Hosts still read `[AppModule]` declarations in their own compilation
 directly because source generators cannot consume another generator's same-compilation output.
 
 A host wires every transport through its bootstrapper, which emits **module-scoped, gated** mapping: the routes
 `app.MapElarion()` maps and the dispatcher `builder.AddElarion(…)` builds hold each enabled module's generated
-`[HttpEndpoint]` routes and its `[Handler]` operations respectively (always-on modules always; the modules the host
+`[HttpEndpoint]` routes and its `[Operation]` operations respectively (always-on modules always; the modules the host
 names in `[assembly: SwitchableModules]` gated by `Modules:{Name}:Enabled`). The dispatcher is the one operation
 registry that the operation wire and the MCP adapter both resolve, each serving only the operations
-flagged for its surface. A handler picks its dispatcher surfaces with `[Handler(Transports = ...)]`. Modules
+flagged for its surface. A handler picks its dispatcher surfaces with `[Operation(Transports = ...)]`. Modules
 are the only path — a host with no modules declares a single core `[AppModule]` (which maps unconditionally). See
 [Hosting](/docs/capabilities/hosting), [MCP server](/docs/capabilities/transports/mcp), and
 [HTTP endpoints](/docs/capabilities/transports/http-endpoints).

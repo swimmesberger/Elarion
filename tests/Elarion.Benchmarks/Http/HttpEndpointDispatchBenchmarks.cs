@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using BenchmarkDotNet.Attributes;
 using Elarion.Abstractions;
 using Elarion.AspNetCore;
+using Elarion.Pipeline;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -44,8 +45,16 @@ public class HttpEndpointDispatchBenchmarks {
     public void Setup() {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
+        // Each operation's handler and its way in, which the routes resolve (spec 0088), as the generator registers an
+        // [AllowAnonymous] singleton operation: the way in has no authorization stage.
         builder.Services.AddSingleton<IHandler<GetQuoteQuery, Result<QuoteResponse>>, GetQuoteHandler>();
+        builder.Services.AddSingleton<IOperation<GetQuoteQuery, Result<QuoteResponse>>>(static sp =>
+            new Operation<GetQuoteQuery, Result<QuoteResponse>>(
+                sp.GetRequiredService<IHandler<GetQuoteQuery, Result<QuoteResponse>>>()));
         builder.Services.AddSingleton<IHandler<CreateOrderCommand, Result<OrderResponse>>, CreateOrderHandler>();
+        builder.Services.AddSingleton<IOperation<CreateOrderCommand, Result<OrderResponse>>>(static sp =>
+            new Operation<CreateOrderCommand, Result<OrderResponse>>(
+                sp.GetRequiredService<IHandler<CreateOrderCommand, Result<OrderResponse>>>()));
         builder.Services.ConfigureHttpJsonOptions(options =>
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, HttpDispatchJsonContext.Default));
 
@@ -56,12 +65,12 @@ public class HttpEndpointDispatchBenchmarks {
         // intercepts because they are hand-written in THIS compilation.
         app.MapGet("/rdg/quotes/{symbol}", static async (
                 [AsParameters] GetQuoteQuery request,
-                [FromServices] IHandler<GetQuoteQuery, Result<QuoteResponse>> handler,
+                [FromServices] IOperation<GetQuoteQuery, Result<QuoteResponse>> handler,
                 CancellationToken ct) =>
             ElarionHttpResults.ToResult(await handler.HandleAsync(request, ct)));
         app.MapPost("/rdg/orders", static async (
                 CreateOrderCommand request,
-                [FromServices] IHandler<CreateOrderCommand, Result<OrderResponse>> handler,
+                [FromServices] IOperation<CreateOrderCommand, Result<OrderResponse>> handler,
                 CancellationToken ct) =>
             ElarionHttpResults.ToResult(await handler.HandleAsync(request, ct)));
 
@@ -76,7 +85,7 @@ public class HttpEndpointDispatchBenchmarks {
             }
             var __request = new GetQuoteQuery(@symbol!);
             var __handler = __context.RequestServices
-                .GetRequiredService<IHandler<GetQuoteQuery, Result<QuoteResponse>>>();
+                .GetRequiredService<IOperation<GetQuoteQuery, Result<QuoteResponse>>>();
             var __result = ElarionHttpResults.ToResult(
                 await __handler.HandleAsync(__request, __context.RequestAborted));
             await __result.ExecuteAsync(__context);
@@ -90,7 +99,7 @@ public class HttpEndpointDispatchBenchmarks {
             }
             var __request = __bodyResult.Value!;
             var __handler = __context.RequestServices
-                .GetRequiredService<IHandler<CreateOrderCommand, Result<OrderResponse>>>();
+                .GetRequiredService<IOperation<CreateOrderCommand, Result<OrderResponse>>>();
             var __result = ElarionHttpResults.ToResult(
                 await __handler.HandleAsync(__request, __context.RequestAborted));
             await __result.ExecuteAsync(__context);

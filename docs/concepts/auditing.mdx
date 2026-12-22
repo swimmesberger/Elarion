@@ -61,7 +61,7 @@ The minimum is one attribute — the record writes itself, no `IAuditScope`, not
 the operation's resource as its type:
 
 ```csharp
-[Handler("properties.update")]
+[Operation("properties.update")]
 [Auditable]                            // records the resource type "properties"
 public sealed class UpdatePropertyHandler(AppDbContext db)
     : IHandler<UpdatePropertyCommand, Result<PropertyResponse>> {
@@ -79,7 +79,7 @@ inject `IAuditScope`, call `SetResourceId` with the id, and mark the entity `[Au
 the `"properties"` the operation's permission (`properties.update`) starts with:
 
 ```csharp
-[Handler("properties.update")]   // requires the permission properties.update
+[Operation("properties.update")]   // requires the permission properties.update
 [Auditable]                      // the type is "properties"; SetResourceId below adds the id
 public sealed class UpdatePropertyHandler(AppDbContext db, IAuditScope audit)
     : IHandler<UpdatePropertyCommand, Result<PropertyResponse>> {
@@ -119,6 +119,11 @@ builder.AddElarion(elarion => elarion
 builder.Services.AddElarionAuditChangeCapture<AppDbContext>();   // only with [Audited] EF Core entities
 ```
 
+A module that a package ships cannot know whether its host keeps a trail. Its handlers declare
+`[Auditable(RequiresTrail = false)]`: they are recorded in a host with a trail and run unrecorded in a host without
+one, which starts all the same. The operations of the [Jobs module](/docs/capabilities/operating-jobs#audit-trail) are
+audited this way. An application's own handlers keep the default, so a missing trail does not go unnoticed there.
+
 The trail writes one row of `elarion_audit_log` per audited invocation on the request's SQL session, so in a host
 whose contexts are enlisted in the session the record commits with what the handler wrote through them, and an
 EF-free host gets the same trail. Its table is not part of your EF Core model: it is version 1 of the migration stream
@@ -149,7 +154,7 @@ covers the data.
 data whose disclosure matters, and the rest do not.
 
 ```csharp
-[Handler("patients.get")]
+[Operation("patients.get")]
 [Auditable]
 public sealed class GetPatientHandler(AppDbContext db, IAuditScope audit)
     : IHandler<GetPatientQuery, Result<PatientResponse>> {
@@ -170,6 +175,7 @@ every handler of the module that is not a command is audited, and the one that m
 [ElarionAuditDefaults(Reads = true)]
 public static partial class PatientRecordsModule;
 
+[Operation]
 [Auditable(Enabled = false)]   // discloses nothing: the list of record types
 public sealed class ListRecordTypesHandler : IHandler<…> { … }
 ```
@@ -334,7 +340,7 @@ if (!verification.Intact)
 It finds a sealed record that was changed, removed or added, and a seal that was changed, forged or removed. It also
 answers how many seals and records it checked, how many records are not sealed yet (`UnsealedRecords`; a number that
 keeps growing means sealing does not run) and the newest seal (`Head`). It reads the whole trail, so call it from a
-maintenance operation or a [scheduled job](/docs/capabilities/scheduling), not on a request a user waits for. It is
+maintenance operation or a [job with a schedule](/docs/capabilities/schedules-and-timers), not on a request a user waits for. It is
 scoped: under a store per tenant it verifies the tenant in scope.
 
 ### Retention on a sealed trail

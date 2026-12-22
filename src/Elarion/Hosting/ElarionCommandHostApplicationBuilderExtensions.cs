@@ -33,6 +33,6 @@ public static class ElarionCommandHostApplicationBuilderExtensions {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(args);
         return ElarionCommandLine.RunAsync(builder.Services, builder.Configuration, builder.Environment, args,
-            Console.Out, cancellationToken);
+            Console.Out, Console.Error, cancellationToken);
     }
 }

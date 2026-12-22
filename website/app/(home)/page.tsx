@@ -35,7 +35,7 @@ export default function HomePage() {
 /* ----------------------------------------------------------------- Hero */
 
 const heroHandler = `
-[Handler("clients.get")]
+[Operation("clients.get")]
 [HttpEndpoint("clients/{id}")]
 [RequirePermission("clients", "read")]
 public sealed class GetClient(AppDbContext db)
@@ -74,7 +74,7 @@ function Hero() {
           </h1>
 
           <p className="mt-6 max-w-xl text-lg leading-relaxed text-(--body)">
-            One <Mono>[Handler]</Mono> class becomes an operation at its own URL, a REST endpoint, and an MCP
+            One <Mono>[Operation]</Mono> class becomes an operation at its own URL, a REST endpoint, and an MCP
             tool for AI agents — authorized, validated, and traced by a decorator pipeline that
             Roslyn source generators emit as ordinary C#.{' '}
             <span className="font-medium text-fd-foreground">
@@ -292,7 +292,7 @@ const capabilityGroups: CapabilityGroup[] = [
       {
         name: 'Operations',
         desc: 'One URL per operation, POST /rpc/{name} and QUERY for reads, problem details, build-time schema export.',
-        tag: '[Handler]',
+        tag: '[Operation]',
         href: '/docs/capabilities/transports/operations',
       },
       {
@@ -304,7 +304,7 @@ const capabilityGroups: CapabilityGroup[] = [
       {
         name: 'MCP tools',
         desc: 'The same handlers served to AI agents over Streamable HTTP — one registry, no drift.',
-        tag: 'HandlerTransports.Mcp',
+        tag: 'OperationTransports.Mcp',
         href: '/docs/capabilities/transports/mcp',
       },
       {
@@ -483,14 +483,14 @@ const capabilityGroups: CapabilityGroup[] = [
         href: '/docs/concepts/settings',
       },
       {
-        name: 'Scheduling',
-        desc: 'Source-generated jobs with overlap and misfire policy; ${setting} recurrence reschedules live.',
-        tag: '[ScheduledJob]',
-        href: '/docs/capabilities/scheduling',
+        name: 'Schedules',
+        desc: 'A durable job by the clock, once across all nodes; a ${setting} in the schedule applies live.',
+        tag: '[Schedule]',
+        href: '/docs/capabilities/schedules-and-timers',
       },
       {
         name: 'Telemetry',
-        desc: 'OpenTelemetry-compatible traces and metrics from every transport and the scheduler — on by default.',
+        desc: 'OpenTelemetry-compatible traces and metrics from every transport and every job — on by default.',
         tag: 'ActivitySource',
         href: '/docs/capabilities/telemetry',
       },
@@ -735,7 +735,7 @@ public static partial class SystemModule {
         SystemJsonContext.Default;
 }
 
-[Handler("system.ping")]
+[Operation("system.ping")]
 [HttpEndpoint("ping")]
 public sealed class Ping : IHandler<Ping.Query, Result<Ping.Response>> {
     public sealed record Query : IQuery;

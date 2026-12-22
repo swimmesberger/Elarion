@@ -166,9 +166,13 @@ public sealed class PermissionCeilingTests {
         var authorizer = Authorizer(User(["admin"], ["ledger.read"]));
 
         (await authorizer.AuthorizeAsync(Requirements(anonymous: true), null, Ct)).Should().BeNull();
-        using (ApplicationCall.Begin())
-            (await authorizer.AuthorizeAsync(Requirements(roles: ["admin"]), null, Ct)).Should()
-                .BeNull("the application decided to make the nested call");
+        // A call the application makes in process passes its resource rules alone, marked as such (ADR-0245).
+        var inProcess = Requirements(resources: [new ResourceRequirement(typeof(object), "Ledger", ResourceOperation.Read, 7)])
+            with { InProcess = true };
+        (await authorizer.AuthorizeAsync(inProcess, null, Ct)).Should()
+            .BeNull("the application decided to make the nested call");
+        (await authorizer.AuthorizeAsync(Requirements(roles: ["admin"]), null, Ct))!.Kind.Should()
+            .Be(ErrorKind.Forbidden, "requirements without the mark are a caller's, wherever they are evaluated");
     }
 
     private static FakeCurrentUser User(IReadOnlyList<string> roles, IReadOnlyList<string>? ceiling = null,

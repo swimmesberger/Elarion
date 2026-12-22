@@ -3,30 +3,46 @@ using Microsoft.CodeAnalysis;
 namespace Elarion.Generators;
 
 /// <summary>
-/// The defaults an operation takes from its name (ADR-0141), decided in one place for every generator that needs them:
-/// the handler registration (which attaches the authorization decorator and passes the implicit permission), the stream
-/// registration, the client metadata of the schema, and the permission catalog and manifest. Keeping the rule here means
-/// the permission a pipeline enforces is the permission the catalog lists and the schema exports.
+/// Whether a handler is an operation (spec 0086, FR-001), and the defaults an operation takes from its name (ADR-0141),
+/// decided in one place for every generator and analyzer that needs them: the handler registration (which attaches the
+/// authorization decorator and passes the implicit permission), the
+/// stream registration, the client metadata of the schema, the error contracts, and the permission catalog and manifest.
+/// Keeping the rule here means the permission a pipeline enforces is the permission the catalog lists and the schema
+/// exports, and that a handler without <c>[Operation]</c> has none of them (ADR-0245).
 /// </summary>
 internal static class OperationDefaults {
     public const string AllowAnonymousAttribute = "Elarion.Abstractions.Authorization.AllowAnonymousAttribute";
     public const string RequireAuthenticatedAttribute = "Elarion.Abstractions.Authorization.RequireAuthenticatedAttribute";
+    /// <summary>The metadata name of <c>[Operation]</c>, the one declaration that lets a caller reach a handler.</summary>
+    public const string OperationAttribute = RpcMethodEmission.OperationAttributeMetadataName;
+
     private const string QueryMarker = "Elarion.Abstractions.IQuery";
-    private const string DomainEventMarker = "Elarion.Abstractions.Messaging.IDomainEvent";
-    private const string IntegrationEventMarker = "Elarion.Abstractions.Messaging.IIntegrationEvent";
 
     /// <summary>
     /// The attributes that state who may call an operation. Any one of them replaces the operation's implicit permission;
     /// <c>[RequireResource]</c> does not, since it says which record, not who.
     /// </summary>
-    private static readonly HashSet<string> CallerRequirementAttributes = new(StringComparer.Ordinal) {
+    private static readonly string[] CallerRequirementAttributes = [
         "Elarion.Abstractions.Authorization.RequirePermissionAttribute",
         "Elarion.Abstractions.Authorization.RequirePermissionForAttribute",
         "Elarion.Abstractions.Authorization.RequireRoleAttribute",
         "Elarion.Abstractions.Authorization.RequireClaimAttribute",
         "Elarion.Abstractions.Authorization.RequirePolicyAttribute",
         RequireAuthenticatedAttribute
-    };
+    ];
+
+    /// <summary>
+    /// The attributes that make a statement about the callers of a handler, or offer it to them (ADR-0245, point 3): a
+    /// route, an MCP tool, a requirement of who may call, and <c>[AllowAnonymous]</c>. On a handler without
+    /// <c>[Operation]</c> each one is the build error <c>ELAUTH019</c>; <c>[RequireResource]</c> and
+    /// <c>[HandlerScope]</c> are about the handler's code and are not among them.
+    /// </summary>
+    private static readonly string[] CallerStatementAttributes = [
+        HttpEndpointEmission.HttpEndpointAttributeMetadataName,
+        RpcMethodEmission.McpToolAttributeMetadataName,
+        ..CallerRequirementAttributes,
+        AllowAnonymousAttribute
+    ];
 
     /// <summary>The kind of an operation, by its request: a query reads, anything else writes.</summary>
     public enum Kind {
@@ -50,9 +66,9 @@ internal static class OperationDefaults {
     }
 
     /// <summary>
-    /// The name an operation has: an explicit <c>[Handler("…")]</c> verbatim, else the inferred operation, prefixed with
+    /// The name an operation has: an explicit <c>[Operation("…")]</c> verbatim, else the inferred operation, prefixed with
     /// the camel-cased owning module (<c>invoicing.createInvoice</c>) — the RPC map's rule, so the permission, the audit
-    /// action and the wire name agree. A handler without <c>[Handler]</c> gets the name it would have.
+    /// action and the wire name agree. A handler without <c>[Operation]</c> gets the name it would have.
     /// </summary>
     public static string OperationName(INamedTypeSymbol type, string? moduleName) {
         var explicitName = ExplicitName(type);
@@ -63,10 +79,10 @@ internal static class OperationDefaults {
         return moduleName is null ? operation : $"{RpcMethodEmission.CamelCaseModule(moduleName)}.{operation}";
     }
 
-    /// <summary>The explicit <c>[Handler("…")]</c> name, or <see langword="null"/>.</summary>
+    /// <summary>The explicit <c>[Operation("…")]</c> name, or <see langword="null"/>.</summary>
     public static string? ExplicitName(INamedTypeSymbol type) {
         foreach (var attribute in type.GetAttributes()) {
-            if (attribute.AttributeClass?.ToDisplayString() != RpcMethodEmission.HandlerAttributeMetadataName)
+            if (attribute.AttributeClass?.ToDisplayString() != RpcMethodEmission.OperationAttributeMetadataName)
                 continue;
 
             return attribute.ConstructorArguments.Length > 0 &&
@@ -80,17 +96,40 @@ internal static class OperationDefaults {
 
     /// <summary>Whether the handler or a base type carries <c>[AllowAnonymous]</c>.</summary>
     public static bool IsAnonymous(INamedTypeSymbol type) {
-        return HasInherited(type, static name => name == AllowAnonymousAttribute);
+        return FirstInherited(type, AllowAnonymousAttribute) is not null;
+    }
+
+    /// <summary>
+    /// Whether the handler or stream handler is an operation: it carries <c>[Operation]</c> itself (spec 0086, FR-001).
+    /// The attribute is read where it is declared, as the registration of the transports that route by name reads it, so
+    /// a derived handler is an operation only when it says so. A handler that is no operation has no permission, no
+    /// catalog entry, no schema entry, no client function and no way in (ADR-0246).
+    /// </summary>
+    public static bool IsOperation(INamedTypeSymbol type) {
+        foreach (var attribute in type.GetAttributes())
+            if (attribute.AttributeClass?.ToDisplayString() == OperationAttribute)
+                return true;
+
+        return false;
+    }
+
+    /// <summary>
+    /// The first attribute of <see cref="CallerStatementAttributes"/> the handler carries or inherits, as
+    /// <c>[Name]</c>, or <see langword="null"/>.
+    /// </summary>
+    public static string? CallerStatement(INamedTypeSymbol type) {
+        if (FirstInherited(type, static name => Array.IndexOf(CallerStatementAttributes, name) >= 0)?.AttributeClass is not
+            { } attributeClass)
+            return null;
+
+        return "[" + (attributeClass.Name.EndsWith("Attribute", StringComparison.Ordinal)
+            ? attributeClass.Name.Substring(0, attributeClass.Name.Length - "Attribute".Length)
+            : attributeClass.Name) + "]";
     }
 
     /// <summary>Whether the handler or a base type declares who may call it (see <see cref="CallerRequirementAttributes"/>).</summary>
     public static bool DeclaresCallerRequirement(INamedTypeSymbol type) {
-        return HasInherited(type, static name => CallerRequirementAttributes.Contains(name));
-    }
-
-    /// <summary>Whether the request is an event, so the handler is an event consumer acting for the application.</summary>
-    public static bool IsEventConsumer(ITypeSymbol requestType) {
-        return Implements(requestType, DomainEventMarker) || Implements(requestType, IntegrationEventMarker);
+        return FirstInherited(type, static name => Array.IndexOf(CallerRequirementAttributes, name) >= 0) is not null;
     }
 
     /// <summary>The kind of the operation whose request is <paramref name="requestType"/>.</summary>
@@ -105,21 +144,30 @@ internal static class OperationDefaults {
 
     /// <summary>
     /// Whether the handler takes the implicit requirement: an authenticated caller who holds the permission named like
-    /// the operation. It does unless it is anonymous, declares who may call it, is an event consumer (which acts on
-    /// behalf of the application), or cannot refuse a call (a response that is not a <c>Result</c>, which no transport
-    /// dispatches, so only application code reaches it).
+    /// the operation. Only an operation does (ADR-0245): a handler that is no operation has no permission anywhere. An
+    /// operation does unless it is anonymous, declares who may call it, or cannot refuse a call (a response that is not a
+    /// <c>Result</c>, which is the build error <c>ELRPC002</c>).
     /// </summary>
-    public static bool TakesImplicitRequirement(INamedTypeSymbol type, ITypeSymbol requestType, bool canRefuse) {
-        return canRefuse && !IsEventConsumer(requestType) && !IsAnonymous(type) && !DeclaresCallerRequirement(type);
+    public static bool TakesImplicitRequirement(INamedTypeSymbol type, bool canRefuse) {
+        return canRefuse && IsOperation(type) && !IsAnonymous(type) && !DeclaresCallerRequirement(type);
     }
 
-    private static bool HasInherited(INamedTypeSymbol type, Func<string, bool> match) {
+    /// <summary>
+    /// The first attribute, on the handler or on a base type, nearest first, whose metadata name is
+    /// <paramref name="metadataName"/>, or <see langword="null"/>: how a requirement is read, since the runtime reads
+    /// requirements inherited (<c>GetCustomAttributes(true)</c>).
+    /// </summary>
+    public static AttributeData? FirstInherited(INamedTypeSymbol type, string metadataName) {
+        return FirstInherited(type, name => name == metadataName);
+    }
+
+    private static AttributeData? FirstInherited(INamedTypeSymbol type, Func<string, bool> match) {
         for (var current = type; current is not null; current = current.BaseType)
             foreach (var attribute in current.GetAttributes())
                 if (attribute.AttributeClass?.ToDisplayString() is { } name && match(name))
-                    return true;
+                    return attribute;
 
-        return false;
+        return null;
     }
 
     private static bool Implements(ITypeSymbol type, string interfaceDisplay) {

@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Elarion.Generators;
 
@@ -12,9 +13,10 @@ namespace Elarion.Generators;
 /// <remarks>
 /// <para>
 /// The roots are those of <see cref="JsonMetadataPlanner"/>: the request and response of a handler on a transport (a
-/// <c>[Handler]</c> without <c>Transports = 0</c>), the request and item of a stream handler, an integration or client
-/// event, an actor's state and a <c>[SqlJson]</c> property, of a module of this assembly (by namespace, or the whole
-/// assembly for a <c>[assembly: ModulePart]</c>). A root is checked when it, or a type argument or array element of
+/// <c>[Operation]</c> whose <c>Transports</c> is not <c>OperationTransports.None</c>), the request and item of a stream handler, an integration or client
+/// event, an actor's state, a <c>[SqlJson]</c> property, and a job's saved state at its <c>IJobContext.SaveAsync&lt;T&gt;</c>
+/// or <c>LoadAsync&lt;T&gt;</c> call, of a module of this assembly (by namespace, or the whole assembly for a
+/// <c>[assembly: ModulePart]</c>). A root is checked when it, or a type argument or array element of
 /// it, is declared in this assembly or in the module's <c>[assembly: ModuleContracts]</c> assembly; a framework or
 /// shared-kernel type belongs to another context.
 /// </para>
@@ -60,7 +62,7 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
     /// a module part.</summary>
     public const string ModuleTypeProperty = "ModuleType";
 
-    private const string HandlerAttributeMetadataName = "Elarion.Abstractions.HandlerAttribute";
+    private const string OperationAttributeMetadataName = OperationDefaults.OperationAttribute;
 
     private const string JsonDerivedTypeMetadataName =
         "System.Text.Json.Serialization.JsonDerivedTypeAttribute";
@@ -90,7 +92,7 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
             var jsonContext = compilation.GetTypeByMetadataName(JsonContextDiscovery.JsonSerializerContext);
             var jsonSerializable = compilation.GetTypeByMetadataName(JsonContextDiscovery.JsonSerializableAttribute);
             if (jsonContext is null || jsonSerializable is null
-                || compilation.GetTypeByMetadataName(HandlerAttributeMetadataName) is null)
+                || compilation.GetTypeByMetadataName(OperationAttributeMetadataName) is null)
                 return;
 
             var known = new KnownTypes(
@@ -105,6 +107,11 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
 
             start.RegisterSymbolAction(
                 symbolContext => AnalyzeType(symbolContext, scope), SymbolKind.NamedType);
+
+            // A job's saved state (spec 0082) is named only at a call in a method body.
+            if (compilation.GetTypeByMetadataName(JsonMetadataPlanner.JobContextMetadataName) is not null)
+                start.RegisterOperationAction(
+                    operationContext => AnalyzeJobState(operationContext, scope), OperationKind.Invocation);
         });
     }
 
@@ -116,7 +123,10 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
     private sealed class Scope(
         IReadOnlyList<OwnModule> modules,
         IReadOnlyDictionary<string, INamedTypeSymbol> firstContextByModule,
-        HashSet<ITypeSymbol> covered) {
+        HashSet<ITypeSymbol> covered,
+        JsonMetadataPlanner? planner = null) {
+        private readonly object _gate = new();
+
         public IReadOnlyList<OwnModule> Modules { get; } = modules;
 
         public IReadOnlyDictionary<string, INamedTypeSymbol> FirstContextByModule { get; } = firstContextByModule;
@@ -129,6 +139,25 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
 
         /// <summary>Why Elarion's generator does not describe a root, or null when it does.</summary>
         public Dictionary<ITypeSymbol, string?> Descriptions { get; } = new(SymbolEqualityComparer.Default);
+
+        /// <summary>
+        /// Whether Elarion's generator describes <paramref name="type"/>, and why not: a root found after the scope was
+        /// collected, such as a job's state at a call. The planner is not thread-safe, so the calls take turns.
+        /// </summary>
+        public bool TryDescribe(ITypeSymbol type, out string? reason) {
+            lock (_gate) {
+                if (!Descriptions.TryGetValue(type, out reason)) {
+                    if (planner is null)
+                        return false;
+
+                    reason = planner.Describe(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default),
+                        new HashSet<string>(StringComparer.Ordinal));
+                    Descriptions[type] = reason;
+                }
+
+                return true;
+            }
+        }
 
         public OwnModule? ModuleOf(INamedTypeSymbol type) {
             var ns = JsonContextDiscovery.NamespaceOf(type);
@@ -187,8 +216,9 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
                 }
             }
 
-            var result = new Scope(modules, firstByModule, covered);
-            if (JsonMetadataPlanner.Create(compilation) is not { } planner)
+            var planner = JsonMetadataPlanner.Create(compilation);
+            var result = new Scope(modules, firstByModule, covered, planner);
+            if (planner is null)
                 return result;
 
             // The assembly's own shared metadata covers what the generator leaves out of its modules (ADR-0180); the
@@ -256,11 +286,30 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
         if (!scope.Value.RootsByType.TryGetValue(type, out var roots) || scope.Value.ModuleOf(type) is not { } module)
             return;
 
-        // A handler on no transport (Transports = 0) is dispatched in process only: its types are described when
+        // A handler on no transport (OperationTransports.None) is reached by its type only: its types are described when
         // they can be, and not checked.
         foreach (var root in roots)
             if (root.Checked)
                 Check(context, type, root, module, scope.Value);
+    }
+
+    // Spec 0082: the T of IJobContext.SaveAsync<T> or LoadAsync<T>, a root of the module the call is written in. A T the
+    // build cannot know is ELJOB014's.
+    private static void AnalyzeJobState(OperationAnalysisContext context, Lazy<Scope> scope) {
+        var invocation = (IInvocationOperation)context.Operation;
+        if (JsonMetadataPlanner.JobStateType(invocation.TargetMethod) is not { } state || JsonMetadataPlanner.IsOpen(state))
+            return;
+
+        INamedTypeSymbol? owner = null;
+        for (var symbol = context.ContainingSymbol; symbol is not null && owner is null; symbol = symbol.ContainingSymbol)
+            owner = symbol as INamedTypeSymbol;
+        if (owner is null || scope.Value.ModuleOf(owner) is not { } module)
+            return;
+
+        // Reported at the call, naming the type it is written in.
+        Check(context.Compilation, context.ReportDiagnostic, owner,
+            new JsonMetadataPlanner.Root(state, JsonMetadataPlanner.JobStateRole, owner, true), module, scope.Value,
+            invocation.Syntax.GetLocation());
     }
 
     private static void Check(
@@ -269,10 +318,21 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
         JsonMetadataPlanner.Root root,
         OwnModule module,
         Scope scope) {
+        Check(context.Compilation, context.ReportDiagnostic, owner, root, module, scope, null);
+    }
+
+    private static void Check(
+        Compilation compilation,
+        Action<Diagnostic> report,
+        INamedTypeSymbol owner,
+        JsonMetadataPlanner.Root root,
+        OwnModule module,
+        Scope scope,
+        Location? at) {
         var type = root.Type;
-        if (ContainsTypeParameter(type) || !MentionsModuleType(type, module.Module.Name, context.Compilation)
+        if (ContainsTypeParameter(type) || !MentionsModuleType(type, module.Module.Name, compilation)
             || scope.Covered.Contains(type)
-            || !scope.Descriptions.TryGetValue(type, out var reason) || reason is null)
+            || !scope.TryDescribe(type, out var reason) || reason is null)
             return;
 
         var properties = ImmutableDictionary.CreateBuilder<string, string?>();
@@ -294,9 +354,9 @@ public sealed class JsonContextCoverageAnalyzer : DiagnosticAnalyzer {
             properties[ContextProperty] = ModuleScanner.BuildMetadataName(target);
 
         var site = root.Site;
-        context.ReportDiagnostic(Diagnostic.Create(
+        report(Diagnostic.Create(
             TypeNotInJsonContext,
-            site.Locations.FirstOrDefault(static l => l.IsInSource) ?? owner.Locations[0],
+            at ?? site.Locations.FirstOrDefault(static l => l.IsInSource) ?? owner.Locations[0],
             properties.ToImmutable(),
             site is IPropertySymbol property
                 ? owner.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat) + "." + property.Name

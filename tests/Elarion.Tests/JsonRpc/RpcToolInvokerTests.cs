@@ -7,6 +7,7 @@ using Elarion.Abstractions;
 using Elarion.Abstractions.Dispatch;
 using Elarion.JsonRpc;
 using Elarion.JsonRpc.Mcp;
+using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -59,7 +60,7 @@ public sealed class RpcToolInvokerTests {
         TypeInfoResolver = new DefaultJsonTypeInfoResolver()
     };
 
-    private static (HandlerDispatcher Dispatcher, IServiceProvider Services) Build() {
+    private static (OperationDispatcher Dispatcher, IServiceProvider Services) Build() {
         var dispatcher = new JsonRpcDispatcher(Options)
             .Map<EchoCommand, EchoResponse>("echo")
             .Map<ThrowCommand, EchoResponse>("throw")
@@ -67,8 +68,11 @@ public sealed class RpcToolInvokerTests {
             .Freeze();
         var services = new ServiceCollection()
             .AddScoped<IHandler<EchoCommand, Result<EchoResponse>>, EchoHandler>()
+            .AddWayIn<EchoCommand, Result<EchoResponse>>()
             .AddScoped<IHandler<ThrowCommand, Result<EchoResponse>>, ThrowHandler>()
+            .AddWayIn<ThrowCommand, Result<EchoResponse>>()
             .AddScoped<IHandler<ListQuery, Result<ListResponse>>, ListHandler>()
+            .AddWayIn<ListQuery, Result<ListResponse>>()
             .BuildServiceProvider();
         return (dispatcher.Registry, services);
     }
@@ -83,7 +87,7 @@ public sealed class RpcToolInvokerTests {
 
         // Pass the root provider; the invoker creates its own per-call scope to resolve the scoped handler.
         var result = await RpcToolInvoker.InvokeAsync(
-            dispatcher, HandlerTransports.All, "echo", Args(new { name = "World" }), services, Options,
+            dispatcher, OperationTransports.All, "echo", Args(new { name = "World" }), services, Options,
             ct: TestContext.Current.CancellationToken);
 
         result.IsError.Should().BeFalse();
@@ -98,7 +102,7 @@ public sealed class RpcToolInvokerTests {
         // A tool called with no arguments: the previous Activator.CreateInstance(RequestType) path threw for a
         // positional record (no parameterless constructor). Deserializing "{}" applies the ctor defaults instead.
         var result = await RpcToolInvoker.InvokeAsync(
-            dispatcher, HandlerTransports.All, "list", null, services, Options,
+            dispatcher, OperationTransports.All, "list", null, services, Options,
             ct: TestContext.Current.CancellationToken);
 
         result.IsError.Should().BeFalse();
@@ -112,7 +116,7 @@ public sealed class RpcToolInvokerTests {
         var (dispatcher, services) = Build();
 
         var result = await RpcToolInvoker.InvokeAsync(
-            dispatcher, HandlerTransports.All, "echo", Args(new { name = "missing" }), services, Options,
+            dispatcher, OperationTransports.All, "echo", Args(new { name = "missing" }), services, Options,
             ct: TestContext.Current.CancellationToken);
 
         result.IsError.Should().BeTrue();
@@ -125,7 +129,7 @@ public sealed class RpcToolInvokerTests {
         var (dispatcher, services) = Build();
 
         var result = await RpcToolInvoker.InvokeAsync(
-            dispatcher, HandlerTransports.All, "throw", Args(new { name = "explode" }), services, Options,
+            dispatcher, OperationTransports.All, "throw", Args(new { name = "explode" }), services, Options,
             ct: TestContext.Current.CancellationToken);
 
         result.IsError.Should().BeTrue();
@@ -141,7 +145,7 @@ public sealed class RpcToolInvokerTests {
         cts.Cancel();
 
         var act = async () => await RpcToolInvoker.InvokeAsync(
-            dispatcher, HandlerTransports.All, "throw", Args(new { name = "cancel" }), services, Options,
+            dispatcher, OperationTransports.All, "throw", Args(new { name = "cancel" }), services, Options,
             ct: cts.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
@@ -155,11 +159,12 @@ public sealed class RpcToolInvokerTests {
         var provider = new CapturingLoggerProvider();
         var services = new ServiceCollection()
             .AddScoped<IHandler<ThrowCommand, Result<EchoResponse>>, ThrowHandler>()
+            .AddWayIn<ThrowCommand, Result<EchoResponse>>()
             .AddLogging(logging => logging.AddProvider(provider))
             .BuildServiceProvider();
 
         var result = await RpcToolInvoker.InvokeAsync(
-            dispatcher.Registry, HandlerTransports.All, "throw", Args(new { name = "explode" }), services, Options,
+            dispatcher.Registry, OperationTransports.All, "throw", Args(new { name = "explode" }), services, Options,
             ct: TestContext.Current.CancellationToken);
 
         result.IsError.Should().BeTrue();
@@ -202,7 +207,7 @@ public sealed class RpcToolInvokerTests {
         var (dispatcher, services) = Build();
 
         var result = await RpcToolInvoker.InvokeAsync(
-            dispatcher, HandlerTransports.All, "does.not.exist", null, services, Options,
+            dispatcher, OperationTransports.All, "does.not.exist", null, services, Options,
             ct: TestContext.Current.CancellationToken);
 
         result.IsError.Should().BeTrue();
@@ -225,7 +230,7 @@ public sealed class RpcToolInvokerTests {
         var (dispatcher, services) = Build();
 
         await RpcToolInvoker.InvokeAsync(
-            dispatcher, HandlerTransports.All, "echo", Args(new { name = "World" }), services, Options,
+            dispatcher, OperationTransports.All, "echo", Args(new { name = "World" }), services, Options,
             ct: TestContext.Current.CancellationToken);
 
         var activity = activities.Activities.Should()
@@ -248,7 +253,7 @@ public sealed class RpcToolInvokerTests {
         var (dispatcher, services) = Build();
 
         await RpcToolInvoker.InvokeAsync(
-            dispatcher, HandlerTransports.All, "echo", Args(new { name = "missing" }), services, Options,
+            dispatcher, OperationTransports.All, "echo", Args(new { name = "missing" }), services, Options,
             ct: TestContext.Current.CancellationToken);
 
         var activity = activities.Activities.Should()
@@ -265,7 +270,7 @@ public sealed class RpcToolInvokerTests {
         var (dispatcher, services) = Build();
 
         await RpcToolInvoker.InvokeAsync(
-            dispatcher, HandlerTransports.All, "does.not.exist", null, services, Options,
+            dispatcher, OperationTransports.All, "does.not.exist", null, services, Options,
             ct: TestContext.Current.CancellationToken);
 
         var activity = activities.Activities.Should()

@@ -32,11 +32,11 @@ namespace Elarion.Abstractions.Pipeline;
 /// </remarks>
 /// <example>
 /// <code>
-/// [Handler("settlements.close")]
+/// [Operation("settlements.close")]
 /// [Exclusive("settlement", nameof(Command.SettlementId))]
 /// public sealed class CloseSettlement(ISqlSession sql) : IHandler&lt;CloseSettlement.Command, Result&lt;Unit&gt;&gt; { … }
 ///
-/// [Handler("accounts.transfer")]
+/// [Operation("accounts.transfer")]
 /// [Exclusive("account", nameof(Command.From), nameof(Command.To))]
 /// public sealed class Transfer(ISqlSession sql) : IHandler&lt;Transfer.Command, Result&lt;Unit&gt;&gt; { … }
 /// </code>

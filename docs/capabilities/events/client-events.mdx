@@ -48,7 +48,7 @@ to browsers as a hint afterwards.
 **The happy path**, end to end: declare an `IClientEvent` contract in the module (topic registration is
 generated), project the integration event onto it in a `[ConsumeEvent]` method, map
 `MapElarionClientEvents("/events")`, and let the generated TypeScript client drive cache invalidation.
-Running more than one node? Add the one `AddElarionPostgreSqlClientEvents(...)` line. Each step is below.
+Running more than one node on PostgreSQL? Reference `Elarion.ClientEvents.PostgreSql`. Each step is below.
 
 ## 1. Declare the wire contract
 
@@ -79,13 +79,17 @@ public sealed record InvoiceChanged : IClientEvent {
 
 The generated `Add{Module}ClientEvents` is wired into the module's `ConfigureDefaultServices`, so a
 disabled module's topics simply don't exist. A contract outside every module warns (`ELCEV001`), colliding
-topic names are a compile error (`ELCEV002`), and contracts without an `Elarion.ClientEvents` reference
-warn (`ELCEV003`). The manual path remains for hosts without the bootstrapper or for custom vocabularies:
+topic names are a compile error (`ELCEV002`), contracts without an `Elarion.ClientEvents` reference
+warn (`ELCEV003`), and a per-tenant contract that allows any resource is a compile error (`ELCEV004`). The manual path remains for hosts without the bootstrapper or for custom vocabularies:
 
 ```csharp
 builder.Services.AddElarionClientEvents(events => events
     .AddTopic<InvoiceChanged>("invoicing.invoiceChanged", t => t.RequirePermission("invoices", Verbs.Read)));
 ```
+
+A generated registration names the module that owns its topics (`events.ForModule("Invoicing")`), so the module's
+exported schema and UI package carry exactly its topics, whatever they are called. A topic registered by hand without
+`ForModule` belongs to no module and appears only in the application's whole schema.
 
 Either way, nothing reaches the wire without a declaration — opt-in by enumeration. Publishing an
 unregistered type fails loud; subscribing an unknown topic reads as 404, and a denied topic is
@@ -110,8 +114,51 @@ internal sealed class InvoicingClientProjections(IClientEventPublisher clientEve
 
 The scope is the audience of this publish: `ClientEventScope.Global` (every subscriber of the topic),
 `ClientEventScope.User(id)` (one user), or `ClientEventScope.Resource(key)` (an application-defined group).
-Delivery fans out through bounded per-subscriber buffers that drop oldest on overflow — a slow client loses
-old hints, never stalls delivery to others.
+A [per-tenant topic](#per-tenant-topics) takes `ClientEventScope.Tenant(id)` and `ClientEventScope.NoTenant`
+in place of `Global`. Delivery fans out through bounded per-subscriber buffers that drop oldest on overflow — a
+slow client loses old hints, never stalls delivery to others.
+
+### Per-tenant topics
+
+When the tenants of a host share the application, `Global` reaches every tenant: an event that says "invoice 42
+changed" tells every tenant that the invoice exists. A topic whose events belong to a tenant is declared
+`[PerTenant]`:
+
+```csharp
+[PerTenant, RequirePermission("invoices", Verbs.Read)]
+public sealed record InvoiceChanged : IClientEvent {
+    public required Guid InvoiceId { get; init; }
+}
+
+await clientEvents.PublishAsync(new InvoiceChanged { InvoiceId = id }, ClientEventScope.Tenant(tenantId), ct);
+```
+
+A subscriber of a per-tenant topic observes its own user and its tenant, which the server takes from the request
+that opens the stream, as it takes the user. Nothing the client sends names a tenant.
+
+| Subscriber | Receives what was published for |
+| --- | --- |
+| In tenant A | `Tenant("A")`, and its own user |
+| In no tenant, or in the system scope | `NoTenant`, and its own user |
+| In a host without [multi-tenancy](/docs/capabilities/multi-tenancy) | `NoTenant`, and its own user |
+
+- **Those outside the tenants are told when the publisher says so.** An event for tenant A reaches tenant A only.
+  A module whose operators outside the tenants see every tenant's records publishes for `NoTenant` as well; the
+  [Jobs module](/docs/capabilities/operating-jobs) does.
+- **A publish that names no tenant is refused.** `Global` on a per-tenant topic throws, and so do `Tenant` and
+  `NoTenant` on any other topic: an event nobody can receive is a mistake, not a quiet loss.
+- **A resource works as before:** the application's [subscription authorizer](#4-map-the-endpoint) decides it.
+  `[PerTenant]` together with `[AllowAnyResource]` is a build error (`ELCEV004`), because a routing key that every
+  tenant can name would cross the tenants.
+- **"In no tenant" is whatever the tenant context says.** A signed-in user whose tenant the resolver did not find
+  is in no tenant too, and receives what was published for `NoTenant`, as the Jobs module's operations let such a
+  caller read every job. A host where every user belongs to a tenant refuses a request whose tenant is not found,
+  and keeps the topic's permission for those who may look across tenants.
+- The tenant of a stream is fixed when it opens. A page that changes its tenant opens a new stream.
+
+The options form is `.AddTopic<InvoiceChanged>("invoicing.invoiceChanged", t => t.PerTenant())`. The decision and
+its rejected alternatives are in
+[ADR-0240](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0240-a-client-event-topic-can-be-cut-per-tenant.md).
 
 ## 4. Map the endpoint
 
@@ -192,6 +239,11 @@ public sealed class QuoteSubscriptionObserver(IActorSystem actors) : IClientEven
 }
 ```
 
+An observer is the application's reaction to a subscription the topic's requirements admitted. Its callbacks run as the
+[application](/docs/concepts/authorization#on-whose-behalf-the-application-acts), in a scope of their own, whoever
+subscribed: a handler without `[Operation]` that it sends runs, and an operation it sends is not asked who may call.
+What the subscriber may see is decided by the topic's requirements, before the observer runs.
+
 Callbacks run detached from the subscribe path (a slow observer never delays the stream) on a fresh DI
 scope, on the node holding the subscription — which for actor-fed topics is the producer's node, because
 the recommended topology routes the live prefixes (including the events endpoint) to the actor home.
@@ -233,8 +285,8 @@ separate read, never a delivery receipt. `samples/LiveQuotes` dogfoods the whole
 The schema exporter emits the declared topics as the schema's `events` block, and the
 [TypeScript client generator](/docs/capabilities/transports/typescript-client) turns it into `events-client.ts`: a
 topic-typed subscription client (a typo'd topic is a compile error, payloads are Zod-validated on receipt)
-that multiplexes every subscription over one `EventSource`. With TanStack Query the whole client story is
-invalidation:
+that multiplexes every subscription over one event stream, read with `fetch`. With TanStack Query the whole client
+story is invalidation:
 
 ```ts
 import { createElarionEvents } from './generated/events-client.js'
@@ -250,13 +302,27 @@ events.invoicing.invoiceChanged.subscribe(
 events.$client.onConnected(() => queryClient.invalidateQueries({ queryKey: ['invoices'] }))
 ```
 
-The browser's `EventSource` reconnects a dropped connection by itself, but **gives up for good** when an answer is
-not a 200 event stream — a 401 or a login page after the session expired, a 502 while the server restarts. The
-generated client reopens such a connection after a backoff (1 s, doubling up to 30 s, reset by every
-`elarion.connected`; `reconnectDelay` changes it), and the reopened connection fires `onConnected` like any other.
-Behind an authenticating proxy, pass `eventSource: session.eventSource` from
-[session renewal](/docs/capabilities/pwa#renewing-an-expired-proxy-session), so an expired session is renewed
-instead of retried.
+The client reads the stream with `fetch`, not the browser's `EventSource`, so it can send headers. A stream that
+ends, fails or is refused (a 401 or a login page after the session expired, a 502 while the server restarts) is
+reopened after a backoff: 1 s, doubling up to 30 s, reset by every `elarion.connected`; `reconnectDelay` changes it. A
+reopened stream sends `Last-Event-ID` and fires `onConnected` like any other.
+
+**Signing in.** An application that signs in with a bearer token passes the same `headers` it gives the operation
+client. A function is read again on every connect, so a refreshed token goes along, and the token never lands in the
+URL, where logs and proxies would keep it:
+
+```ts
+const headers = () => ({ Authorization: `Bearer ${getAccessToken()}` })
+const events = createElarionEvents({ url: '/events', headers })
+```
+
+`credentials: 'include'` sends cookies to another origin; `fetch` replaces the platform's. Behind an authenticating
+proxy, pass `fetch: session.fetch` from [session renewal](/docs/capabilities/pwa#renewing-an-expired-proxy-session), so
+an expired session is renewed instead of retried.
+
+**A stream ends when its sign-in does.** The server closes a stream when the token or cookie that opened it expires
+(at least a minute after it opened), and the client reconnects with the credential it holds by then. A sign-in
+without a known end keeps its stream open.
 
 Without the generator, a plain `EventSource` works too: pass the subscription set as the `subscriptions`
 query parameter (a URL-encoded JSON array of `{"topic":"…","resource":"…?"}`) and listen for the topic name
@@ -280,12 +346,17 @@ The guarantee is stated by where the call sits, mirroring how the two event plan
 ## Going multi-node
 
 The in-process broadcaster is single-node correct: an event published on node A does not reach a browser
-connected to node B. The moment you run a second node, add `Elarion.ClientEvents.PostgreSql` — cross-node
-fan-out over PostgreSQL `LISTEN/NOTIFY`, on the database the application already runs (no broker, no Redis):
+connected to node B. The moment you run a second node, reference `Elarion.ClientEvents.PostgreSql` — cross-node
+fan-out over PostgreSQL `LISTEN/NOTIFY`, on the database the application already runs (no broker, no Redis). On a host
+that names PostgreSQL the package registers itself on the host's own data source (under a
+[store per tenant](/docs/capabilities/tenant-stores), the catalog's); the host calls nothing. To change its options,
+call it after `AddElarion`; the last call wins:
 
 ```csharp
-builder.Services.AddElarionPostgreSqlClientEvents(connectionString);
+builder.Services.AddElarionPostgreSqlClientEvents(options => options.ChannelName = "billing_events");
 ```
+
+A host that registered a broadcaster of its own keeps it.
 
 Every publish becomes a `pg_notify` on one channel; every node holds a dedicated `LISTEN` connection and
 hands received envelopes to its own connected browsers. The publishing node receives its own events through

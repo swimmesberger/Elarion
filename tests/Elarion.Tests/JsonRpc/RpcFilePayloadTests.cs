@@ -3,6 +3,7 @@ using System.Text.Json.Serialization.Metadata;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.JsonRpc;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -51,7 +52,9 @@ public sealed class RpcFilePayloadTests {
 
         var services = new ServiceCollection()
             .AddScoped<IHandler<DownloadQuery, Result<ElarionFile>>, DownloadHandler>()
+            .AddWayIn<DownloadQuery, Result<ElarionFile>>()
             .AddScoped<IHandler<UploadCommand, Result<UploadReceipt>>, UploadHandler>()
+            .AddWayIn<UploadCommand, Result<UploadReceipt>>()
             .BuildServiceProvider();
 
         return (dispatcher, services);

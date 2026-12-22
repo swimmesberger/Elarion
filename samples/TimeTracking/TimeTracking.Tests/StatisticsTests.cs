@@ -20,8 +20,9 @@ namespace TimeTracking.Tests;
 /// <summary>
 /// The Statistics module composes other modules' data through their read surfaces (ADR-0171): it reads TimeTracking's
 /// <c>time_tracking.booked_hours</c> as a required source and joins Payroll's <c>payroll.hourly_rates</c> as an optional
-/// one, in SQL, without referencing either module's implementation. The build derives both dependencies, and the host's
-/// database enforces the boundaries with a role per module (ADR-0172). The tests that need the database run against real
+/// one, in SQL, without referencing either module's implementation. The build derives both dependencies, the host's
+/// database gives each module a role (ADR-0172), and a host that runs as Statistics is refused by the database what lies
+/// outside the module (ADR-0248). The tests that need the database run against real
 /// PostgreSQL through the test fixture (they skip without a container runtime).
 /// </summary>
 public sealed class StatisticsTests(TimeTrackingHost host) : IClassFixture<TimeTrackingHost> {
@@ -131,14 +132,26 @@ public sealed class StatisticsTests(TimeTrackingHost host) : IClassFixture<TimeT
     [Fact]
     public async Task TheDatabase_RefusesStatistics_ATableTimeTrackingKeepsPrivate() {
         host.SkipWhenUnavailable();
-        await using var scope = await host.BeginScopeAsync(TimeTrackingHost.Admin, Ct);
-        var session = scope.GetRequiredService<ISqlSession>();
+        await host.ResetAsync(Ct);
+        using (var client = host.CreateClient()) {
+            await RecordAsync(client);
+            (await client.PostAsJsonAsync("/rates", new SetRate.Command("ada", 60), Json.Default.Command, Ct))
+                .StatusCode.Should().Be(HttpStatusCode.OK);
+        }
 
-        // What the build checks in the SQL text it can read (ELMOD020, ELMOD025), the database enforces whatever the
-        // text: Statistics's role reads TimeTracking's surface, not its table.
-        using var code = ModuleCode.Enter(typeof(HoursByProject));
+        // The fixture's host migrated the database and created the roles; this host's connections all start with
+        // Statistics's role. It reads the surfaces of TimeTracking and Payroll, and its own view.
+        await using var statistics = TimeTrackingHost.RunningAs("Statistics", host.Database.ConnectionString);
+        using var statisticsClient = statistics.CreateClient();
+        var report = await statisticsClient.GetFromJsonAsync("/statistics/earnings", Json.Default.EarningsResponse, Ct);
+        report!.People.Should().Equal(new Earnings.PersonEarnings("ada", 4.5m, 60, 270));
+
+        // What the build checks in the SQL text it can read (ELMOD020, ELMOD025), the database refuses whatever the text:
+        // Statistics's role reads TimeTracking's surface, not its table.
+        await using var scope = statistics.Services.CreateAsyncScope();
+        var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
         (await session.QueryValueAsync<long>($"SELECT count(*) FROM time_tracking.booked_hours", Ct))
-            .Should().BeGreaterThanOrEqualTo(0);
+            .Should().BeGreaterThan(0);
         var privateRead = () => session.QueryValueAsync<long>($"SELECT count(*) FROM time_tracking.time_entries", Ct);
         (await privateRead.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be("42501");
     }

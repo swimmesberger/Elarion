@@ -280,7 +280,7 @@ public sealed class BulkCommandPipelineTests(BulkSessionStateFixture fixture) : 
         var interceptor = new SessionStateInterceptor();
         await using var context = fixture.CreateContext(interceptor);
         await context.Database.OpenConnectionAsync(Ct);
-        using var forced = BulkMechanisms.Force(mechanism);
+        using var forced = BulkMechanisms.Force(context, mechanism);
 
         var first = NewTenant();
         var second = NewTenant();
@@ -317,7 +317,7 @@ public sealed class BulkCommandPipelineTests(BulkSessionStateFixture fixture) : 
 
         var interceptor = new SessionStateInterceptor { Tenant = NewTenant() };
         await using var context = fixture.CreateContext(interceptor);
-        using var forced = BulkMechanisms.Force(mechanism);
+        using var forced = BulkMechanisms.Force(context, mechanism);
         var fresh = NewRows(interceptor.Tenant, 2);
         List<BulkTenantRow> incoming = [new() { Id = stored[0].Id, Tenant = interceptor.Tenant, Value = 99 }, .. fresh];
         var act = async () => await context.SessionRows.ExecuteUpsertAsync(incoming, Ct);
@@ -402,10 +402,8 @@ public sealed class BulkCommandPipelineTests(BulkSessionStateFixture fixture) : 
         var interceptor = new SessionStateInterceptor { Tenant = NewTenant(), Actor = "carol" };
         await using var context = fixture.CreateContext(interceptor);
         var rows = NewRows(interceptor.Tenant, 10);
-        using var forced = BulkMechanisms.Force(call.StartsWith("Staged", StringComparison.Ordinal) &&
-                                                call.EndsWith("ReadBack", StringComparison.Ordinal)
-            ? "Staged"
-            : null);
+        var staged = call.StartsWith("Staged", StringComparison.Ordinal) && call.EndsWith("ReadBack", StringComparison.Ordinal);
+        using var forced = BulkMechanisms.Force(context, staged ? "Staged" : null);
         var written = call switch {
             "ArraysInsert" => await context.SessionRows.ExecuteInsertAsync(rows, Ct),
             "ArraysUpsert" => await context.SessionRows.ExecuteUpsertAsync(rows, Ct),

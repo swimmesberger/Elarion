@@ -25,6 +25,10 @@ Run from anywhere: python3 tools/check_repo.py [ROOT]
  10. When the root package.json declares an npm workspace (ADR-0199): every package.json that links a repository
      package with `file:` is a workspace member, no member keeps a package-lock.json of its own, and the root
      package-lock.json resolves every package a member declares to one copy.
+ 11. No C# file under src/ holds ambient state (an AsyncLocal, a ThreadLocal or a [ThreadStatic] field, ADR-0247) other
+     than the values AMBIENT lists, and each of those is directly preceded by a comment that starts with
+     `// Ambient state (ADR-0247):` and names its reason. The source text is read with its comments and string
+     literals blanked, so prose that names AsyncLocal is not ambient state.
 
 Dependency, build-output, worktree, scratch and raw folders (SKIP below) are never entered.
 
@@ -48,6 +52,14 @@ DAY = re.compile(r"^## (\d{4}-\d{2}-\d{2})$", re.M)
 # meta.json `pages` entries that name no file: the rest operator, a separator, a link, an extracted folder.
 META_SYNTAX = re.compile(r"^(\.\.\..*|---.*---|\[.*\]\(.*\))$")
 ADR_STATUS = {"proposed": "draft", "accepted": "stable", "superseded": "deprecated", "deprecated": "deprecated"}
+# The ambient state ADR-0247 keeps: file under the repository root -> the field that holds it. A third needs a decision
+# record that shows the three conditions of ADR-0247 and what was tried instead.
+AMBIENT = {
+    "src/Elarion.Messaging.InMemory/EventDispatchPump.cs": "DeliveryFlow",
+    "src/Elarion.Connections/ClientConnectionRegistry.cs": "CurrentNotification",
+}
+AMBIENT_MARK = "// Ambient state (ADR-0247):"
+AMBIENT_STATE = re.compile(r"\b(?:AsyncLocal|ThreadLocal)\s*<|\[\s*(?:(?:global::)?System\.)?ThreadStatic(?:Attribute)?\s*[\](,]")
 
 
 def frontmatter(path: Path) -> tuple[dict[str, object], str]:
@@ -79,6 +91,46 @@ def walk(root: Path, pattern: str):
         for name in sorted(files):
             if fnmatch.fnmatchcase(name, pattern):
                 yield Path(folder) / name
+
+
+def code_only(text: str) -> str:
+    """C# source with its comments and string and character literals blanked, its line breaks kept."""
+    out: list[str] = []
+    i, n = 0, len(text)
+
+    def blank(end: int) -> None:
+        out.append("".join(c if c == "\n" else " " for c in text[i:end]))
+
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i):
+            end = text.find("\n", i)
+            end = n if end < 0 else end
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+        elif (quote := re.match(r'[$@]*("{3,})', text[i:])) is not None:
+            # A raw string literal ends at the first run of as many quotes as it opened with.
+            end = text.find(quote[1], i + quote.end())
+            end = n if end < 0 else end + len(quote[1])
+        elif (verbatim := re.match(r'(?:\$@|@\$|@)"', text[i:])) is not None:
+            end = i + verbatim.end()
+            while end < n and not (text[end] == '"' and not text.startswith('""', end)):
+                end += 2 if text.startswith('""', end) else 1
+            end += 1
+        elif c == '"' or (c == "$" and text.startswith('$"', i)) or c == "'":
+            close = "'" if c == "'" else '"'
+            end = i + (2 if c == "$" else 1)
+            while end < n and text[end] not in (close, "\n"):
+                end += 2 if text[end] == "\\" else 1
+            end += 1
+        else:
+            out.append(c)
+            i += 1
+            continue
+        blank(min(end, n))
+        i = min(end, n)
+    return "".join(out)
 
 
 def globs(value: object) -> set[str]:
@@ -326,6 +378,38 @@ class Checker:
             if "[NEEDS CLARIFICATION" in body:
                 self.fail(spec, "an approved spec has an open [NEEDS CLARIFICATION]; resolve it or set status: draft")
 
+    def ambient(self) -> None:
+        for source in walk(self.root / "src", "*.cs"):
+            rel = self.rel(source)
+            text = source.read_text(encoding="utf-8")
+            if not AMBIENT_STATE.search(text):
+                continue
+            lines = text.splitlines()
+            code = code_only(text).splitlines()
+            for number, line in enumerate(code, start=1):
+                if not AMBIENT_STATE.search(line):
+                    continue
+                field = AMBIENT.get(rel)
+                # The declaration: its line, and the next one for a [ThreadStatic] that stands on a line of its own.
+                attribute = AMBIENT_STATE.search(line)[0].startswith("[")
+                declaration = line + " " + (code[number] if attribute and number < len(code) else "")
+                if field is None or not re.search(rf"\b{re.escape(field)}\b", declaration):
+                    self.fail(source, f"line {number} holds ambient state (an AsyncLocal, a ThreadLocal or a [ThreadStatic] "
+                                      "field), which ADR-0247 does not keep: pass the value as a parameter, as a field of an "
+                                      "object the code holds or a scoped service; a third value needs a decision record and an "
+                                      "entry in the list of tools/check_repo.py")
+                    continue
+                above = number - 2
+                while above >= 0 and lines[above].lstrip().startswith("[") and "//" not in lines[above]:
+                    above -= 1
+                first = above
+                while first >= 0 and lines[first].lstrip().startswith("//"):
+                    first -= 1
+                comment = lines[first + 1].strip() if first + 1 <= above else ""
+                if not comment.startswith(AMBIENT_MARK) or not comment.removeprefix(AMBIENT_MARK).strip():
+                    self.fail(source, f"line {number}: the ambient state {field} is not directly preceded by a comment that "
+                                      f"starts with `{AMBIENT_MARK}` and names its reason (ADR-0247)")
+
     def inside(self, path: Path) -> bool:
         return path.resolve().is_relative_to(self.root.resolve())
 
@@ -366,7 +450,7 @@ class Checker:
 
     def run(self) -> list[str]:
         for step in (self.routers, self.mirrors, self.skills, self.mcp, self.bundle, self.site, self.decisions, self.specs,
-                     self.workspace):
+                     self.workspace, self.ambient):
             step()
         return self.findings
 
