@@ -11,7 +11,7 @@ public sealed record ListQueues : IQuery;
 
 /// <summary>The queues of the store, by name.</summary>
 public sealed record QueueList {
-    /// <summary>Each queue with its waiting and running jobs, its oldest overdue job, its limits, its priority, its pause and its hold.</summary>
+    /// <summary>Each queue with its waiting and running jobs, its oldest overdue job, its limits, its priority, its weight, its pause and its hold.</summary>
     public required IReadOnlyList<QueueInfo> Queues { get; init; }
 }
 
@@ -52,6 +52,12 @@ public sealed record QueueInfo {
     /// </summary>
     public int Priority { get; init; }
 
+    /// <summary>
+    /// The queue's weight, as the answering node is configured (<c>Elarion:Jobs:Queues:{name}:Weight</c>, spec 0093): the
+    /// queues of one priority share the jobs a node starts in proportion to their weights. 1 unless set.
+    /// </summary>
+    public int Weight { get; init; } = JobQueueOptions.DefaultWeight;
+
     /// <summary>When an operator paused the queue; <see langword="null"/> when it is not paused.</summary>
     public DateTimeOffset? PausedAt { get; init; }
 
@@ -70,12 +76,12 @@ public sealed record QueueInfo {
 
 /// <summary>
 /// Lists the queues of the store the caller works on: every queue a job of the application names, a stored job waits or
-/// runs in, or a pause or a hold names, by name, each with its waiting and running jobs, the due time of its oldest overdue job, its
-/// limits, its priority, its pause and its hold. In a tenant the counts are that tenant's jobs; a pause and a hold are the
-/// store's.
+/// runs in, or a pause or a hold names, by name, each with its waiting and running jobs, the due time of its oldest
+/// overdue job, its limits, its priority, its weight, its pause and its hold. In a tenant the counts are that tenant's
+/// jobs; a pause and a hold are the store's.
 /// </summary>
 [Handler(JobsModule.ListQueues, Transports = JobsModule.Transports)]
-[Description("Lists the job queues with their waiting and running jobs, the due time of the oldest overdue job, their limits, their priority, their pause and until when a job holds them.")]
+[Description("Lists the job queues with their waiting and running jobs, the due time of the oldest overdue job, their limits, their priority, their weight, their pause and until when a job holds them.")]
 internal sealed class ListQueuesHandler(JobQueues queues) : IHandler<ListQueues, Result<QueueList>> {
     /// <inheritdoc />
     public async ValueTask<Result<QueueList>> HandleAsync(ListQueues query, CancellationToken ct) {

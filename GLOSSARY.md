@@ -618,15 +618,21 @@ _Avoid_: background job, scheduled job, local schedule
 
 **Queue**:
 The name a job waits under: the `Queue` of its `[Job]` (`"default"` otherwise), or one of its `OtherQueues` that the
-enqueue names in `JobOptions.Queue`. A queue has limits per node and across nodes and a priority, and an operator can
-pause it: no node starts a job of a paused queue until it is resumed, while enqueues are accepted.
+enqueue names in `JobOptions.Queue`. A queue has limits per node and across nodes, a priority and a weight, and an
+operator can pause it: no node starts a job of a paused queue until it is resumed, while enqueues are accepted.
 _Avoid_: message queue, topic, channel, lane
 
 **Queue priority**:
 A whole number in the configuration of a queue (`Elarion:Jobs:Queues:{name}:Priority`, `0` when unset). A node offers
 its free places to the queue of the highest priority first; a queue below gets what the queues above did not take.
 It belongs to the queue, never to a single job.
-_Avoid_: job priority, weight, share
+_Avoid_: job priority, weight (which shares places among queues of one priority), share
+
+**Queue weight**:
+A whole number in the configuration of a queue (`Elarion:Jobs:Queues:{name}:Weight`, `1` when unset). The queues of one
+priority share the jobs a node starts in proportion to their weights while they have due work; a queue alone takes every
+place. It counts starts, not running time, and belongs to the queue, never to a single job (ADR-0253).
+_Avoid_: share, quota, tier priority, job weight
 
 **Overdue job**:
 A waiting job whose due time has passed. The worker's warning names an overdue job only after a minute, and never one of

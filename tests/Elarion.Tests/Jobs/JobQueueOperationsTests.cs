@@ -142,6 +142,21 @@ public abstract class JobQueueOperationsTests(IJobStoreFixture fixture) : JobSto
     }
 
     [Fact]
+    public async Task Spec0093_FR005_TheList_AnswersEachQueuesWeight_AsTheNodeIsConfigured() {
+        var host = await OperatorHostAsync(configure: static services => {
+            TestJobs.AddTiers(services);
+            services.Configure<JobsOptions>(static options =>
+                options.Queues[TierJob.Premium] = new JobQueueOptions { Weight = 8 });
+        });
+
+        var list = await OkAsync(await CallAsync<ListQueues, QueueList>(host, new ListQueues()));
+
+        var queues = list.Queues.ToDictionary(static queue => queue.Name, static queue => queue.Weight);
+        queues[TierJob.Premium].Should().Be(8);
+        queues[TierJob.Queue].Should().Be(1, "a queue without a weight of its own has 1");
+    }
+
+    [Fact]
     public async Task Spec0084_FR008_APausedTier_HoldsItsJobs_AndTheOtherTierGoesOn_AndTheOtherWayRound() {
         var host = await OperatorHostAsync(running: true, configure: static services => {
             TestJobs.AddTiers(services);

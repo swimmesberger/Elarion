@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Diagnostics;
 using AwesomeAssertions;
 using Elarion.Abstractions;
@@ -218,11 +219,17 @@ public abstract class JobTelemetryTests(IJobStoreFixture fixture) : JobStoreTest
         }
 
         await store.RegisterAsync(TestTimings.Short, Ct);
-        var claim = async () => await store.ClaimAsync([_name], [], catalog, [(queue, 1), ("other", 1)], 2,
-            static other => other == "other" ? throw new InvalidOperationException("The claim fails after it took a job.") : null,
-            TimeProvider.System, static () => 0.5, System.Text.Json.JsonSerializerOptions.Default, TestTimings.Short, null, Ct);
+        // The claim writes its starts in one statement; the one after it is cancelled, so the claim fails with a job taken.
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        string database;
+        await using (var scope = host.CreateScope()) database = DatabaseOf(await scope.Session.GetConnectionAsync(Ct));
+        var failure = new CancelAfterTheStarts(database, stop);
+        var claim = async () => await store.ClaimAsync([_name], [], catalog, [new QueueRoom(queue, 1)], 1, static _ => null,
+            TimeProvider.System, static () => 0.5, System.Text.Json.JsonSerializerOptions.Default, TestTimings.Short, null,
+            stop.Token);
 
-        await claim.Should().ThrowAsync<InvalidOperationException>();
+        using (SqlCommandListeners.Add(failure)) await claim.Should().ThrowAsync<OperationCanceledException>();
+        failure.Started.Should().BeTrue();
         (await host.GetAsync(job.Id)).State.Should().Be(JobState.Waiting, "the claim rolled back");
         Of(meters, "elarion.jobs.started").Should().BeEmpty();
         Of(meters, "elarion.jobs.start_delay").Should().BeEmpty();
@@ -271,6 +278,18 @@ public abstract class JobTelemetryTests(IJobStoreFixture fixture) : JobStoreTest
 
     private List<Activity> Spans(ActivityCollector spans) {
         return spans.Activities.Where(a => Equals(a.GetTag(JobTelemetry.NameTag), _name)).ToList();
+    }
+
+    // Cancels the claim at the statement after the one that wrote its starts, on this test's database only.
+    private sealed class CancelAfterTheStarts(string database, CancellationTokenSource stop) : ISqlCommandListener {
+        public bool Started { get; private set; }
+
+        public void OnCommand(DbCommand command) {
+            if (command.Connection is not { } connection || DatabaseOf(connection) != database) return;
+
+            if (Started) stop.Cancel();
+            else Started = command.CommandText.Contains("attempt = attempt + 1", StringComparison.Ordinal);
+        }
     }
 }
 

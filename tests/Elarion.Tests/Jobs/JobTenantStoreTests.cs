@@ -66,6 +66,52 @@ public sealed class JobTenantStoreTests(SqliteMigrationsFixture fixture) : IClas
     }
 
     [Fact]
+    public async Task Spec0093_FR017_UnderAStorePerTenant_TheSharesHoldInsideEachStore_WhateverTheOtherStoreStarts() {
+        var script = new JobScript();
+        var started = new ConcurrentQueue<(string? Tenant, string Tag)>();
+        script.Default = call => {
+            started.Enqueue((call.Services.GetRequiredService<ITenantContext>().TenantId, call.Command.Tag));
+            return Task.FromResult(Result.Success());
+        };
+        await using var host = TenantHost.Create(services => {
+            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddLogging();
+            JobStoreRegistration.Add(services, StoreHost.Sql, script);
+            TestJobs.AddTiers(services);
+            services.Configure<JobsOptions>(static options => {
+                options.MaxConcurrentJobs = 1;
+                options.Queues[BatchJob.Queue] = new JobQueueOptions { Weight = 3 };
+                options.Queues[TierJob.Premium] = new JobQueueOptions { Weight = 8 };
+            });
+        });
+        await host.MigrateAsync(Ct);
+        string[] tenants = ["acme", "globex"];
+        foreach (var tenant in tenants) {
+            await host.Stores.ProvisionAsync(tenant, cancellationToken: Ct);
+            await using var scope = host.Enter(tenant);
+            var jobs = scope.ServiceProvider.GetRequiredService<IJobs>();
+            for (var index = 0; index < 12; index++) {
+                await jobs.EnqueueAsync(new TierJob("b"), Ct);
+                await jobs.EnqueueAsync(new BatchJob("n"), Ct);
+                await jobs.EnqueueAsync(new TierJob("p"), new JobOptions { Queue = TierJob.Premium }, Ct);
+            }
+        }
+
+        var worker = host.Services.GetRequiredService<JobWorker>();
+        await Wait.UntilAsync(async () => {
+            await worker.PollOnceAsync(Ct);
+            return tenants.All(tenant => Order(tenant).Length >= 12);
+        });
+
+        foreach (var tenant in tenants) Order(tenant)[..12].Should().Be("ppnpppnpppnb", "the store of {0} counts alone", tenant);
+        await Wait.UntilAsync(() => worker.RunningCount == 0);
+
+        string Order(string tenant) {
+            return string.Concat(started.Where(start => start.Tenant == tenant).Select(static start => start.Tag));
+        }
+    }
+
+    [Fact]
     public async Task Spec0092_FR031_AJobOfTheApplicationsOwnStore_IsPostponed_KeptAndHoldsItsQueueThere() {
         var script = new JobScript { Default = static _ => Task.FromResult(Result.Success()) };
         await using var host = TenantHost.Create(services => {

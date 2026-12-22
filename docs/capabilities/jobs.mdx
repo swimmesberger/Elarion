@@ -471,7 +471,8 @@ await jobs.EnqueueAsync(
 
 ### A priority among queues
 
-Without a priority the queues of a node take turns. A priority puts one before another:
+Without a priority the queues of a node take turns, one start each. A priority puts one before another, and a
+[weight](#a-weight-among-the-queues-of-one-priority) gives each a share:
 
 ```json
 {
@@ -488,7 +489,7 @@ Without a priority the queues of a node take turns. A priority puts one before a
 ```
 
 A node offers its free places to the queue of the highest priority first. A queue below gets the places that the
-queues above did not take, because they had no due work, were paused or had reached their limit. With the settings
+queues above did not take, because they had no due work, were paused or held, or had reached their limit. With the settings
 above:
 
 | What waits | Who runs |
@@ -498,7 +499,8 @@ above:
 | Both, more than fit | 6 premium and 2 others |
 
 - **The priority** is a whole number, `0` when none is set; a negative one puts a queue below those that set none.
-  Queues of the same priority take turns, as all queues do without priorities.
+  Queues of the same priority share the starts by their [weights](#a-weight-among-the-queues-of-one-priority), one
+  start each in turn when they set none.
 - **The limit is the share of the others.** `PerNode` on the higher queue is what keeps places for the queues below.
 - **No job is stopped.** A running job of a lower queue finishes; the next free place goes to the higher queue.
 - **Inside a queue** the jobs start in the order of their due times, whatever their customer.
@@ -509,13 +511,66 @@ above:
 <Callout type="warn">
   A queue below another can wait for as long as the one above has due work. With no `PerNode` limit on the higher
   queue and a steady stream of its jobs, the lower queue starts nothing. Give the higher queue a limit below
-  `MaxConcurrentJobs`, or accept that the lower tier only runs when the higher one is idle.
+  `MaxConcurrentJobs`, give both queues the same priority and a
+  [weight](#a-weight-among-the-queues-of-one-priority) each, or accept that the lower tier only runs when the higher
+  one is idle.
 </Callout>
 
-There is no priority per job and no fair share between tenants: a job goes ahead by the queue it waits in. Under a
-[store per tenant](/docs/capabilities/multi-tenancy) a priority orders the queues inside each tenant's store, not the
-tenants among themselves. An application that needs weighted shares between many tenants needs a dedicated job
-engine.
+### A weight among the queues of one priority
+
+A priority says who goes first. A weight says who gets how much: while several queues of one priority have due work,
+a node starts their jobs in proportion to their weights. Three tiers of the same OCR job, whose customers pay for
+different shares:
+
+```json
+{
+  "Elarion": {
+    "Jobs": {
+      "MaxConcurrentJobs": 12,
+      "Queues": {
+        "ocr-premium": { "Weight": 8 },
+        "ocr-normal": { "Weight": 3 },
+        "ocr": { "Weight": 1 }
+      }
+    }
+  }
+}
+```
+
+| What waits | Of 12 jobs the node starts |
+| --- | --- |
+| Documents of all three tiers | 8 premium, 3 normal, 1 basic |
+| Normal and basic | 9 normal, 3 basic |
+| Premium and basic | 10 or 11 premium, 1 or 2 basic: 8 to 1 over time |
+| One tier only | All 12, whichever tier it is |
+
+- **The weight** is a whole number from 1 to 1000, `1` when none is set. Only the ratio counts: `2`, `6` and `16` share
+  as `1`, `3` and `8` do. `0` is refused: a queue served only when the others have no work gets a lower priority, and a
+  node that should run none of its jobs sets `PerNode` to `0`.
+- **No place stands empty and no tier starves.** A tier without work leaves its share to the others, and the lightest
+  tier keeps its share however long the stream of the heaviest one is. The starts are mixed, not in blocks: with these
+  weights basic gets one of any 12 starts in a row.
+- **Nothing is saved up.** A tier that had no work, was paused or held, or was at its limit gets its share from then on, and no
+  run of starts to make up for the time before.
+- **Priority first, limits as ceilings.** Weights share only the places the queues of a higher priority leave. A queue
+  at its `PerNode` or `AcrossNodes` limit takes no place for its weight, and its share goes to the others.
+- **It is a share, not a precedence.** A premium job may wait for a start or two of the other tiers. A job that must
+  start at the next free place needs a higher priority.
+- **Each node shares its own places,** and forgets what it started when it restarts. Nodes that all have work of every
+  tier give the ratio together.
+- **It is configuration, read at every claim,** like the priority. The worker warns at start about a weight for a
+  queue that no job declares. The weights add no statement to a claim.
+
+<Callout type="warn">
+  A weight shares the starts, not the running time. When a premium job takes ten times as long as the others, 8 of
+  12 starts are still premium, but premium jobs hold about 95 % of the places. Divide the weight by how much longer the
+  jobs take (`0.8` against `3` and `1`, so `4`, `15` and `5`), or give the queue a `PerNode` limit.
+</Callout>
+
+There is no priority or weight per job and no fair share between tenants: a job goes ahead by the queue it waits in.
+Under a [store per tenant](/docs/capabilities/multi-tenancy) priorities and weights hold among the queues inside each
+tenant's store, not among the tenants. An application whose customers fall into a few tiers gives each tier a queue;
+one that needs shares between many tenants needs a dedicated job engine.
 
 ### Waking other nodes
 
@@ -812,10 +867,10 @@ public async Task PlacingAnOrder_SendsTheConfirmation() {
 
 - `EnqueuedAsync<TCommand>()` lists the committed jobs of a command, oldest first, whatever their state.
 - `RunDueAsync()` runs the due jobs until none is due, in the order the claim takes them (the queue of the highest
-  priority first, then the due time), through the worker's own claim, pipeline and end, and returns
-  every attempt. A handler's failure does not throw: it is an attempt with an `Error`, and `Postponed` tells a
-  postponed one from a failure. Due is by the host's `TimeProvider`, so a test that moves that clock makes a delayed
-  job, a retry or a postponed job due and ends the hold of a queue.
+  priority first, then the due time; weights change nothing here, where one job runs at a time), through the worker's
+  own claim, pipeline and end, and returns every attempt. A handler's failure does not throw: it is an attempt with an
+  `Error`, and `Postponed` tells a postponed one from a failure. Due is by the host's `TimeProvider`, so a test that
+  moves that clock makes a delayed job, a retry or a postponed job due and ends the hold of a queue.
 - A job enqueued in a test scope is in the scope's transaction, which no worker sees. List it with `scope.Jobs`; to
   run it, let the test commit.
 

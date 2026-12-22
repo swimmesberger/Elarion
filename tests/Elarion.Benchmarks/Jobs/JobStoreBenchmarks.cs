@@ -35,7 +35,7 @@ public class JobStoreBenchmarks {
     private IElarionJsonSerialization _json = null!;
     private readonly string[] _known = ["bench.job"];
     private readonly HashSet<Guid> _owned = [];
-    private readonly (string Queue, int Room)[] _rooms = [("default", 10)];
+    private readonly QueueRoom[] _rooms = [new("default", 10)];
     private int _counter;
 
     [GlobalSetup]

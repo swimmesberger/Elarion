@@ -73,6 +73,7 @@ internal sealed class JobQueues(
                 PerNode = limit?.PerNode,
                 AcrossNodes = limit?.AcrossNodes,
                 Priority = limit?.Priority ?? 0,
+                Weight = limit?.Weight ?? JobQueueOptions.DefaultWeight,
                 PausedAt = queue.Pause?.PausedOnUtc,
                 PauseNote = queue.Pause?.PauseNote,
                 HeldUntil = queue.Hold?.HeldUntil,

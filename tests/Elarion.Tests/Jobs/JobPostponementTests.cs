@@ -373,6 +373,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         held.State.Should().Be(JobState.Waiting);
         held.Postponement.Should().BeNull("only the job that asked is postponed");
         held.DueAt.Should().Be(_clock.GetUtcNow(), "a hold does not move the others' due times");
+        _clock.Advance(TimeSpan.FromMilliseconds(1));
         var enqueued = await host.EnqueueAsync(new ReportJob(Tag()));
         enqueued.Outcome.Should().Be(EnqueueOutcome.Created, "a held queue takes jobs");
 
@@ -623,7 +624,7 @@ public abstract class JobPostponementTests(IJobStoreFixture fixture) : JobStoreT
         });
         var tag = Tag();
         Script.On(tag, static _ => Task.FromResult(Result.Failure(JobError.RetryAfter(FiveMinutes, Busy, holdQueue: true))));
-        await EnqueueInAsync(host, "acme", new ReportJob(tag));
+        await BeforeOthersAsync(EnqueueInAsync(host, "acme", new ReportJob(tag)));
         var globex = await EnqueueInAsync(host, "globex", new ReportJob(Tag()));
 
         (await DrainAsync(host)).Should().ContainSingle();

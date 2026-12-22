@@ -90,7 +90,6 @@ internal sealed class JobWorker : BackgroundService {
     private volatile bool _waitingMissed;
     private Task _renewal = Task.CompletedTask;
     private volatile bool _crashed;
-    private int _queueOffset;
     private int _claims;
     private int _polls;
     private int _waitingReads;
@@ -238,23 +237,25 @@ internal sealed class JobWorker : BackgroundService {
         // Spec 0069, FR-005: a schedule whose configured value the build would have rejected stops the start.
         _schedules.Validate();
         RefuseWithoutOwnTables();
-        WarnUndeclaredPriorities();
+        WarnUndeclaredOrder();
         return base.StartAsync(cancellationToken);
     }
 
-    // Spec 0084: a priority of a queue no job of the build declares orders nothing, which a misspelt name in the
-    // configuration would leave unnoticed. A limit of such a queue is left alone, as before priorities.
-    private void WarnUndeclaredPriorities() {
+    // Specs 0084 and 0093: a priority or a weight of a queue no job of the build declares orders nothing, which a misspelt
+    // name in the configuration would leave unnoticed. A limit of such a queue is left alone, as before priorities.
+    private void WarnUndeclaredOrder() {
         var undeclared = _options.CurrentValue.Queues
-            .Where(queue => queue.Value.Priority != 0 && Array.BinarySearch(_queues, queue.Key, StringComparer.Ordinal) < 0)
+            .Where(queue => (queue.Value.Priority != 0 || queue.Value.Weight != JobQueueOptions.DefaultWeight)
+                            && Array.BinarySearch(_queues, queue.Key, StringComparer.Ordinal) < 0)
             .Select(static queue => $"'{queue.Key}'")
             .Order(StringComparer.Ordinal)
             .ToList();
         if (undeclared.Count == 0) return;
 
         _logger.LogWarning(
-            "The configuration gives the queues {Queues} a priority (Elarion:Jobs:Queues:{{name}}:Priority), but no job of "
-            + "this application declares them, so it orders nothing. The declared queues are {Declared}.",
+            "The configuration gives the queues {Queues} a priority or a weight (Elarion:Jobs:Queues:{{name}}:Priority, "
+            + "Elarion:Jobs:Queues:{{name}}:Weight), but no job of this application declares them, so it orders nothing. The "
+            + "declared queues are {Declared}.",
             string.Join(", ", undeclared), string.Join(", ", _queues.Select(static queue => $"'{queue}'")));
     }
 
@@ -528,7 +529,8 @@ internal sealed class JobWorker : BackgroundService {
     /// <summary>
     /// Runs the due jobs of one store on the caller's behalf, one at a time in the order the claim takes them (the queues'
     /// priorities, then the due times, spec 0084), through the hosted loop's own claim, run and end (FR-049): the drain of
-    /// the test support, on a host whose own worker is off.
+    /// the test support, on a host whose own worker is off. The queues' weights share places among them and change nothing
+    /// here, where one job runs at a time until none is due (spec 0093, FR-019).
     /// Registers a worker row of its own for the drain and removes it before it returns, so the next test finds none.
     /// </summary>
     /// <param name="scopes">The store's scopes.</param>
@@ -574,8 +576,8 @@ internal sealed class JobWorker : BackgroundService {
                 }
 
                 // No schedule step: the drain runs what is due, and only the test's move of the clock starts schedules.
-                var result = await store.ClaimAsync(kind.Known, [], _catalog, [(due.Queue, 1)], 1, static _ => null, _time,
-                        Random.Shared.NextDouble, _json.Options, _timings, null, ct)
+                var result = await store.ClaimAsync(kind.Known, [], _catalog, [new QueueRoom(due.Queue, 1)], 1,
+                        static _ => null, _time, Random.Shared.NextDouble, _json.Options, _timings, null, ct)
                     .ConfigureAwait(false);
                 if (!result.Registered)
                     throw new InvalidOperationException(
@@ -664,17 +666,14 @@ internal sealed class JobWorker : BackgroundService {
         // Every store's runs: the limits are the node's (spec 0070).
         var running = _runs.Values.ToList();
         var total = Math.Max(0, options.MaxConcurrentJobs - running.Count);
-        var offset = Interlocked.Increment(ref _queueOffset);
-        // Spec 0084: the queues in the order of their priorities, read at every claim as the limits are; the claim offers
-        // each the places the queues before it did not take, so a queue below gets only what those above left.
-        var queues = Ordered(kind.Queues, options.Queues, offset);
-        var rooms = new List<(string Queue, int Room)>(queues.Length);
-        foreach (var queue in queues) {
-            var perNode = options.Queues.TryGetValue(queue, out var limits) && limits.PerNode is { } limit
-                ? limit
-                : int.MaxValue;
+        // Specs 0084 and 0093: the priorities and the weights, read at every claim as the limits are. A queue without room
+        // stays in the list, so that its turns pass while it is at its limit.
+        var rooms = new List<QueueRoom>(kind.Queues.Length);
+        foreach (var queue in kind.Queues) {
+            options.Queues.TryGetValue(queue, out var limits);
             var inQueue = running.Count(run => run.Job.Queue == queue);
-            rooms.Add((queue, Math.Max(0, Math.Min(perNode - inQueue, total))));
+            var room = Math.Max(0, Math.Min((limits?.PerNode ?? int.MaxValue) - inQueue, total));
+            rooms.Add(new QueueRoom(queue, room, limits?.Priority ?? 0, limits?.Weight ?? JobQueueOptions.DefaultWeight));
         }
 
         var now = _time.GetUtcNow();
@@ -735,46 +734,6 @@ internal sealed class JobWorker : BackgroundService {
         foreach (var job in result.Claimed) Start(store, job);
 
         await WarnUnknownAsync(store, kind, now, ct).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// The order in which a poll offers its places to <paramref name="queues"/> (spec 0084, FR-010 to FR-012, FR-015): by
-    /// priority, highest first; inside each priority a different queue first in every poll, rotated by
-    /// <paramref name="offset"/>, so no queue waits behind another of its priority. Where no queue has a priority other
-    /// than 0 that is the rotation over all queues, as before priorities.
-    /// </summary>
-    /// <param name="queues">The queues of the store, in ordinal order.</param>
-    /// <param name="options">The configured queues, by name.</param>
-    /// <param name="offset">The poll's number.</param>
-    internal static string[] Ordered(string[] queues, IReadOnlyDictionary<string, JobQueueOptions> options, int offset) {
-        var ordered = new string[queues.Length];
-        if (queues.Length == 0) return ordered;
-
-        var priorities = new int[queues.Length];
-        var distinct = false;
-        for (var index = 0; index < queues.Length; index++) {
-            priorities[index] = options.TryGetValue(queues[index], out var queue) ? queue.Priority : 0;
-            distinct |= priorities[index] != priorities[0];
-        }
-
-        if (!distinct) {
-            Rotate(queues, ordered, 0, offset);
-            return ordered;
-        }
-
-        var next = 0;
-        foreach (var priority in priorities.Distinct().OrderDescending()) {
-            var group = queues.Where((_, index) => priorities[index] == priority).ToArray();
-            Rotate(group, ordered, next, offset);
-            next += group.Length;
-        }
-
-        return ordered;
-
-        static void Rotate(string[] group, string[] into, int at, int offset) {
-            for (var index = 0; index < group.Length; index++)
-                into[at + index] = group[(int)((uint)(index + offset) % (uint)group.Length)];
-        }
     }
 
     // The schedules whose time is due, decided on this node's copy of the rows and, when one is, on the rows as they are

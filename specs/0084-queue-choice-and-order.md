@@ -114,10 +114,13 @@ premium tier is busy.
 - **FR-011**: A queue of a higher priority MUST NOT take more places than its limits allow; the places it may not take
   MUST go to the queues below.
 - **FR-012**: Queues of the same priority MUST take turns, so that none waits behind another, as before this change.
+  *Replaced by [spec 0093](0093-queue-weights.md), FR-006 and FR-012: they share the starts by their weights, and take
+  turns by start instead of by poll when none is set.*
 - **FR-013**: A job that runs MUST NOT be stopped or delayed for a job of a higher priority.
 - **FR-014**: Inside a queue the jobs MUST start in the order of their due times, as before this change.
 - **FR-015**: A host that sets no priority MUST behave as before this change, and a priority MUST NOT add a statement
-  to what a claim sends per queue.
+  to what a claim sends per queue. *Since [spec 0093](0093-queue-weights.md), queues of one priority take turns by start
+  instead of by poll, also on a host that sets no priority, and the free places of one claim are split among them.*
 - **FR-016**: `jobs.queues.list` MUST answer each queue's priority as the answering node is configured.
 
 ### Documentation
