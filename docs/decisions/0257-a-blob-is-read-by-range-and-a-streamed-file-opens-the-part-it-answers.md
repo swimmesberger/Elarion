@@ -2,7 +2,7 @@
 type: Architecture Decision Record
 title: "ADR-0257: A blob is read by range, and a streamed file opens the part it answers"
 description: "IBlobStore has one read method that takes the part to open, settled alike by every store; ElarionStreamedFile.FromRanges is a file whose content is opened by range after the answer is decided, so ranges, If-Range, preconditions and HEAD work for content that is not seekable; several ranges in one request are answered with the whole file."
-generated: { by: claude-code/claude-opus-5-6, at: 2026-12-21T22:23:00Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T09:06:00Z }
 status: draft
 ---
 # ADR-0257: A blob is read by range, and a streamed file opens the part it answers
@@ -50,7 +50,8 @@ negative value is refused when the options are built. `BlobDownload.Metadata` al
 The method is required, without a default implementation. The two-argument `OpenReadAsync(blobRef, ct)` is now an
 extension method, so calling code compiles unchanged; an application with a store of its own adds the parameter.
 
-- **PostgreSQL** reads the rows that hold the part, on both read paths.
+- **PostgreSQL** finds the rows that hold the part and cuts the first and the last of them in the server, on both read
+  paths. It reads only the TOAST chunks it needs and sends only the part's bytes.
 - **Azure** sends one ranged download for a part and keeps the SDK's seekable stream for a whole blob. Both are bound to
   the version whose metadata was read (`If-Match`); when the blob is saved again in between, the store reads both again,
   three times at most, as the PostgreSQL store does.
@@ -93,17 +94,26 @@ checks, and the response opens no content. The OpenAPI document of `AddElarionOp
 
 ## Measurement
 
-The repository's benchmark reads 1 MiB at offset 300 MiB of a 512 MiB blob in rows of 1 MiB, on PostgreSQL 17.12 in a
-container (`-- blob-store "<connection>" --part range`, plans logged with `auto_explain`):
+The repository's benchmark (`-- blob-store "<connection>" --part range`) reads parts of a 512 MiB blob in rows of 1 MiB.
+The first version of this change sent the whole rows that hold a part. Measuring small parts showed what that costs, and
+the statements now cut the part out in the server. Bytes the server sends, on PostgreSQL 18.7, counted between the store
+and the server:
 
-| Read | Median of five | Content rows read | Pages read |
-| --- | --- | --- | --- |
-| On a connection of its own | 2.2 ms | 1 of 512 | 144 (1.1 MiB) |
-| In a transaction | 1.7 ms | 1 of 512 | 141 (1.1 MiB) |
+| Part | Streaming, whole rows | Streaming, cut | In a transaction, whole rows | In a transaction, cut |
+| --- | --- | --- | --- | --- |
+| 4 KiB from the middle of a row | 1,024.6 KiB | 4.6 KiB | 512.6 KiB | 4.6 KiB |
+| 64 KiB from the middle of a row | 1,024.5 KiB | 64.5 KiB | 512.3 KiB | 64.3 KiB |
+| 4 KiB across two rows | 2,048.5 KiB | 4.5 KiB | 1,026.4 KiB | 4.4 KiB |
+| 1 MiB, one row | 1,024.5 KiB | 1,024.5 KiB | 1,024.3 KiB | 1,024.3 KiB |
+| 16 MiB from the middle of a row | 17,408.9 KiB | 16,384.9 KiB | 16,896.8 KiB | 16,384.8 KiB |
 
-Finding the first row takes three index pages at any offset. The pages were in the shared buffers, so the times show the
-work of the statement and not of a disk. A small part costs at most the row or two that hold it: the store sends a row
-from its start, up to 1 MiB for a part of 1 kB.
+In the server, 4 KiB from the middle of a row now reads 2 pages of content instead of 132. With the pages in memory and
+the server on the same machine, the parts up to 1 MiB took about a millisecond or less in both versions, and the 16 MiB
+3 to 15 ms. The machine was busy with other work, so the times do not rank the versions; bytes and pages do not depend
+on that.
+
+[How PostgreSQL stores a blob and serves a part of it](../research/2026-12-22-how-postgresql-serves-a-part-of-a-blob.md)
+explains the numbers and lists what else the layout could be used for.
 
 ## Consequences
 

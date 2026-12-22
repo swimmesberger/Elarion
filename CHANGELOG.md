@@ -14,8 +14,9 @@ minor releases may include breaking changes.
   `Elarion.Blobs.AspNetCore`, ADR-0257, spec 0096).
   `blobs.OpenReadAsync(blobRef, new BlobReadOptions { Offset = …, Length = … }, ct)` opens the bytes from an offset on,
   up to a length; `BlobDownload.Range` says which ones it holds, and its metadata still describes the whole blob. Every
-  store answers alike at the edges: a part is cut at the end of the blob, and one past the end is empty. Reading 1 MiB
-  from the middle of a 512 MiB blob in PostgreSQL takes about 2 ms and reads 1 of its 512 rows.
+  store answers alike at the edges: a part is cut at the end of the blob, and one past the end is empty. PostgreSQL
+  cuts the part out in the server: reading 4 KiB from the middle of a 512 MiB blob sends 4.6 KiB and reads 2 of its
+  67,584 content pages.
   `blobs.ToStreamedFileAsync(blobRef, ct)` makes a blob the response of an `[HttpEndpoint]` handler or of an endpoint
   the host maps, and `ElarionStreamedFile.FromRanges(open, contentType, length)` does it for any content that can be
   opened at a byte. Such a file answers one `Range` with `206` and opens only that part, an unsatisfiable one with

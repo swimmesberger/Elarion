@@ -178,7 +178,7 @@ internal sealed class PostgreSqlStagedUploadStore(
         else {
             var content = new SessionContentStream(
                 session,
-                BlobContentRows.UploadPieceAt(uploadId, options.Value.ContentRowSize),
+                BlobContentRows.UploadPieceAt(uploadId, options.Value.ContentRowSize, row.Offset),
                 $"staged upload {uploadId}",
                 0,
                 row.Offset);

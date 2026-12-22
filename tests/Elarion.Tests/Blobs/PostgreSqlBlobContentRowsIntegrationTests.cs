@@ -1,5 +1,4 @@
 using System.Data.Common;
-using System.Diagnostics.Metrics;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
@@ -297,32 +296,43 @@ public sealed class PostgreSqlBlobContentRowsIntegrationTests(PostgreSqlSmallRow
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task OpenReadAsync_ASmallRangeOfALargeBlob_ReceivesAFewRows(bool inTransaction) {
-        await using var host = await fixture.CreateHostAsync(
-            StoreHost.Sql,
-            services => services.AddElarionPostgreSqlBlobStore(options => options.ContentRowSize = 1024 * 1024));
-        await using var scope = host.CreateScope();
-        var store = scope.Get<IBlobStore>();
-        const int size = 32 * 1024 * 1024;
-        const int offset = size / 2 - 1000;
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task OpenReadAsync_ASmallRange_ReceivesNothingBesideIt(bool inTransaction, bool acrossTwoRows) {
+        const int rowSize = 1024 * 1024;
+        const int size = 8 * rowSize;
+        const int length = 4096;
+        var offset = acrossTwoRows ? size / 2 - length / 2 : size / 2 + rowSize / 2;
         var content = Random(size, 42);
-        var blobRef = await store.SaveAsync(NewRequest(), new MemoryStream(content), Ct);
+        await using var saving = await fixture.CreateHostAsync(
+            StoreHost.Sql,
+            services => services.AddElarionPostgreSqlBlobStore(options => options.ContentRowSize = rowSize));
+        BlobRef blobRef;
+        await using (var scope = saving.CreateScope())
+            blobRef = await scope.Get<IBlobStore>().SaveAsync(NewRequest(), new MemoryStream(content), Ct);
+
+        await using var traffic = new CountingForwarder(saving.ConnectionString);
+        await using var host = fixture.CreatePeer(
+            saving,
+            services => services.AddElarionPostgreSqlBlobStore(options => options.ContentRowSize = rowSize),
+            traffic);
+        await using var reading = host.CreateScope();
+        var store = reading.Get<IBlobStore>();
         await using var transaction = inTransaction
-            ? await scope.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)
+            ? await reading.UnitOfWork.BeginAsync(UnitOfWorkOptions.Default, Ct)
             : null;
+        // Npgsql loads the database's types on its first connection; that is not part of the read.
+        await store.GetMetadataAsync(blobRef, Ct);
 
-        long received;
-        using (var traffic = new ReceivedBytes(host.ConnectionString)) {
-            await using var download = await store.OpenReadAsync(
-                blobRef, new BlobReadOptions { Offset = offset, Length = 2000 }, Ct);
-            (await ReadInPiecesAsync(download!.Content, 4096)).Should().Equal(content[offset..(offset + 2000)]);
-            received = traffic.Total;
-        }
+        var before = traffic.Received;
+        await using (var download = await store.OpenReadAsync(
+                         blobRef, new BlobReadOptions { Offset = offset, Length = length }, Ct))
+            (await ReadInPiecesAsync(download!.Content, 1000)).Should().Equal(content[offset..(offset + length)]);
 
-        // The part crosses a row boundary, so at most its two rows, and not the 32 MiB of the blob.
-        received.Should().BeInRange(2000, 3 * 1024 * 1024);
+        // The part, the metadata row and what the protocol adds, where a row holds 1 MiB.
+        (traffic.Received - before).Should().BeInRange(length, length + 8 * 1024);
     }
 
     [Theory]
@@ -603,27 +613,33 @@ public sealed class PostgreSqlBlobContentRowsIntegrationTests(PostgreSqlSmallRow
     [InlineData(StoreHost.Sql, false)]
     [InlineData(StoreHost.Sql, true)]
     public async Task OpenReadAsync_Streaming_ClosedEarly_DoesNotReadTheRestOfTheBlob(StoreHost kind, bool synchronously) {
-        await using var host = await fixture.CreateHostAsync(
-            kind, services => services.AddElarionPostgreSqlBlobStore(options => options.ContentRowSize = 1024 * 1024));
-        await using var scope = host.CreateScope();
-        var store = scope.Get<IBlobStore>();
-        const int size = 48 * 1024 * 1024;
-        var blobRef = await store.SaveAsync(NewRequest(), new MemoryStream(Random(size, 35)), Ct);
-
-        long received;
-        using (var traffic = new ReceivedBytes(host.ConnectionString)) {
-            var download = await store.OpenReadAsync(blobRef, Ct);
-            await download!.Content.ReadExactlyAsync(new byte[4096], Ct);
-            // Closing the content is enough: that is all a framework that was handed the stream does.
-            // ReSharper disable once MethodHasAsyncOverload
-            if (synchronously) download.Content.Dispose();
-            else await download.Content.DisposeAsync();
-            await download.DisposeAsync();
-            received = traffic.Total;
+        void Configure(IServiceCollection services) {
+            services.AddElarionPostgreSqlBlobStore(options => options.ContentRowSize = 1024 * 1024);
         }
 
+        await using var saving = await fixture.CreateHostAsync(kind, Configure);
+        const int size = 48 * 1024 * 1024;
+        BlobRef blobRef;
+        await using (var writing = saving.CreateScope())
+            blobRef = await writing.Get<IBlobStore>().SaveAsync(NewRequest(), new MemoryStream(Random(size, 35)), Ct);
+
+        await using var traffic = new CountingForwarder(saving.ConnectionString);
+        await using var host = fixture.CreatePeer(saving, Configure, traffic);
+        await using var scope = host.CreateScope();
+        var store = scope.Get<IBlobStore>();
+        await store.GetMetadataAsync(blobRef, Ct);
+
+        var before = traffic.Received;
+        var download = await store.OpenReadAsync(blobRef, Ct);
+        await download!.Content.ReadExactlyAsync(new byte[4096], Ct);
+        // Closing the content is enough: that is all a framework that was handed the stream does.
+        // ReSharper disable once MethodHasAsyncOverload
+        if (synchronously) download.Content.Dispose();
+        else await download.Content.DisposeAsync();
+        await download.DisposeAsync();
+
         // What was on its way when the read was given up still arrives: socket buffers, not the blob.
-        received.Should().BeInRange(4096, size / 2);
+        (traffic.Received - before).Should().BeInRange(4096, size / 2);
         // The connection went back to the pool in working order.
         (await store.GetContentSha256Async(blobRef, Ct)).Should().NotBeNull();
     }
@@ -811,35 +827,6 @@ public sealed class PostgreSqlBlobContentRowsIntegrationTests(PostgreSqlSmallRow
 
         public override void Write(byte[] buffer, int offset, int count) {
             throw new NotSupportedException();
-        }
-    }
-
-    /// <summary>
-    /// The bytes Npgsql received from one database while this is alive. Its meter tags every measurement with the pool,
-    /// so a database of the test's own keeps other tests' traffic out.
-    /// </summary>
-    internal sealed class ReceivedBytes : IDisposable {
-        private readonly MeterListener _listener = new();
-        private long _total;
-
-        public ReceivedBytes(string connectionString) {
-            var database = "Database=" + new NpgsqlConnectionStringBuilder(connectionString).Database + ";";
-            _listener.InstrumentPublished = (instrument, listener) => {
-                if (instrument is { Meter.Name: "Npgsql", Name: "db.client.operation.npgsql.bytes_read" })
-                    listener.EnableMeasurementEvents(instrument);
-            };
-            _listener.SetMeasurementEventCallback<long>((_, bytes, tags, _) => {
-                foreach (var tag in tags)
-                    if (tag.Value is string pool && (pool + ";").Contains(database, StringComparison.Ordinal))
-                        Interlocked.Add(ref _total, bytes);
-            });
-            _listener.Start();
-        }
-
-        public long Total => Interlocked.Read(ref _total);
-
-        public void Dispose() {
-            _listener.Dispose();
         }
     }
 

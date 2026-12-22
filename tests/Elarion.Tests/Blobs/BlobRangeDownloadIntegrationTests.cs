@@ -75,30 +75,34 @@ public sealed class BlobRangeDownloadIntegrationTests(PostgreSqlBlobStoreFixture
     }
 
     [Fact]
-    public async Task ASmallPartOfALargeBlob_ReadsAFewRows_AndTheOtherAnswersNoContentAtAll() {
-        await using var stored = await fixture.CreateHostAsync(StoreHost.Sql);
-        await using var web = await StartAsync(stored);
+    public async Task ASmallPartOfALargeBlob_ReceivesThatPart_AndTheOtherAnswersNoContentAtAll() {
+        await using var saving = await fixture.CreateHostAsync(StoreHost.Sql);
         var content = Random(32 * MiB, 64);
-        var blobRef = await SaveAsync(stored, content);
+        var blobRef = await SaveAsync(saving, content);
+        await using var traffic = new CountingForwarder(saving.ConnectionString);
+        await using var stored = fixture.CreatePeer(saving, through: traffic);
+        await using var web = await StartAsync(stored);
         const int offset = 16 * MiB - 100;
 
         async Task<(HttpResponseMessage Response, byte[] Body, long Received)> MeasureAsync(
             string method, params (string, string)[] headers) {
-            using var traffic = new ReceivedBytes(stored.ConnectionString);
+            var before = traffic.Received;
             var response = await web.SendAsync(method, "/_elarion/blobs/", blobRef, headers);
             var body = await response.Content.ReadAsByteArrayAsync(Ct);
-            if (body.Length > 0) await ReadEndedAsync(stored);
-            return (response, body, traffic.Total);
+            // Asked on a connection of its own, which is not counted.
+            if (body.Length > 0) await ReadEndedAsync(saving);
+            return (response, body, traffic.Received - before);
         }
 
-        // The part comes last: the server still receives the rest of its row when the client has the part already.
+        // The first request opens connections and loads the database's types.
+        await MeasureAsync("GET", ("Range", "bytes=0-0"));
         var head = await MeasureAsync("HEAD");
         var unchanged = await MeasureAsync("GET", ("If-None-Match", $"\"{Sha256(content)}\""), ("Range", "bytes=0-"));
         var outside = await MeasureAsync("GET", ("Range", $"bytes={content.Length}-"));
         var part = await MeasureAsync("GET", ("Range", $"bytes={offset}-{offset + 999}"));
 
         part.Body.Should().Equal(content[offset..(offset + 1000)]);
-        part.Received.Should().BeInRange(1000, 4 * MiB);
+        part.Received.Should().BeInRange(1000, 16 * 1024);
         head.Response.StatusCode.Should().Be(HttpStatusCode.OK);
         head.Response.Content.Headers.ContentLength.Should().Be(content.Length);
         unchanged.Response.StatusCode.Should().Be(HttpStatusCode.NotModified);
@@ -111,26 +115,24 @@ public sealed class BlobRangeDownloadIntegrationTests(PostgreSqlBlobStoreFixture
     [InlineData(null)]
     [InlineData("bytes=1000000-")]
     public async Task AClientThatLeaves_EndsTheReadOnTheServer(string? range) {
-        await using var stored = await fixture.CreateHostAsync(StoreHost.Sql);
-        await using var web = await StartAsync(stored);
+        await using var saving = await fixture.CreateHostAsync(StoreHost.Sql);
         var content = Random(64 * MiB, 65);
-        var blobRef = await SaveAsync(stored, content);
+        var blobRef = await SaveAsync(saving, content);
+        await using var traffic = new CountingForwarder(saving.ConnectionString);
+        await using var stored = fixture.CreatePeer(saving, through: traffic);
+        await using var web = await StartAsync(stored);
         (string, string)[] headers = range is null ? [] : [("Range", range)];
 
-        long received;
-        using (var traffic = new ReceivedBytes(stored.ConnectionString)) {
-            using (var response = await web.SendAsync("GET", "/_elarion/blobs/", blobRef, headers)) {
-                await using var body = await response.Content.ReadAsStreamAsync(Ct);
-                await body.ReadExactlyAsync(new byte[4096], Ct);
-                // The client takes no more, so the statement stays open behind it.
-                (await RunningReadsAsync(stored)).Should().Be(1);
-            }
-
-            await ReadEndedAsync(stored);
-            received = traffic.Total;
+        using (var response = await web.SendAsync("GET", "/_elarion/blobs/", blobRef, headers)) {
+            await using var body = await response.Content.ReadAsStreamAsync(Ct);
+            await body.ReadExactlyAsync(new byte[4096], Ct);
+            // The client takes no more, so the statement stays open behind it.
+            (await RunningReadsAsync(saving)).Should().Be(1);
         }
 
-        received.Should().BeInRange(4096, content.Length / 2);
+        await ReadEndedAsync(saving);
+
+        traffic.Received.Should().BeInRange(4096, content.Length / 2);
         // The connection went back to the pool in working order.
         var again = await web.SendAsync("GET", "/_elarion/blobs/", blobRef, ("Range", "bytes=-5"));
         (await again.Content.ReadAsByteArrayAsync(Ct)).Should().Equal(content[^5..]);

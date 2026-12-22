@@ -22,6 +22,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Counts what the database server sends, as the blob store tests do. -->
+    <Compile Include="../Elarion.Tests/Infrastructure/CountingForwarder.cs" Link="Blobs/CountingForwarder.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="BenchmarkDotNet"/>
     <!-- Transitive security pin; see Directory.Packages.props. -->
     <!-- Cross-platform profiling (opt-in via the "profiler DT" CLI switch, macOS-friendly): auto-downloads

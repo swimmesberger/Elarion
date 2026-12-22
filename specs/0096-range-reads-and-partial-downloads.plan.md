@@ -2,7 +2,7 @@
 type: Plan
 title: "Plan 0096: range reads and partial downloads"
 description: "Which types change for range reads of blobs and partial downloads over HTTP, and which test covers each requirement of spec 0096."
-generated: { by: claude-code/claude-opus-5-6, at: 2026-12-21T22:23:00Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T09:06:00Z }
 status: draft
 ---
 # Plan 0096: range reads and partial downloads
@@ -33,13 +33,13 @@ PostgreSQL.
 | Requirement | Tests |
 |---|---|
 | FR-001 | `OpenReadAsync_ARange_ReadsOnlyThoseBytes_OnBothPaths` (PostgreSQL), `OpenReadAsync_ARange_ReadsThoseBytes` (Azure), `OpenReadAsync_ARangeOfABlobSavedInTheSameUnitOfWork_ReadsItsOwnBytes` |
-| FR-002 | `OpenReadAsync_ASmallRangeOfALargeBlob_ReceivesAFewRows`, `OpenReadAsync_ARange_AsksTheServiceForThoseBytesOnly`, `AClientThatLeaves_EndsTheReadOnTheServer` |
+| FR-002 | `OpenReadAsync_ASmallRange_ReceivesNothingBesideIt`, `OpenReadAsync_ARange_AsksTheServiceForThoseBytesOnly`, `AClientThatLeaves_EndsTheReadOnTheServer` |
 | FR-003 | `Within_CutsThePartAtTheEndOfTheBlob`, `OpenReadAsync_AnEmptyBlob_HasEveryRange_AndNoBytes`, `OpenReadAsync_AnEmptyOrMissingBlob_HasNoRangeToFailOn`, the store tests of FR-001 |
 | FR-004 | `ANegativeOffsetOrLength_IsRefused` |
 | FR-005 | the store tests of FR-001, `Range_IsTheWholeBlob_UnlessAPartIsStated` |
 | FR-006 | `OpenReadAsync_BlobChangesBetweenItsMetadataAndItsContent_ReadsBothAgain` and `OpenReadAsync_BlobChangesOnEveryAttempt_FailsAfterThree` (both stores) |
 | FR-007 | the existing store tests, whose calls did not change |
-| FR-008 | `OneRange_IsAnsweredWith206_AndOnlyThatPartIsOpened`, `ASmallPartOfALargeBlob_ReadsAFewRows_AndTheOtherAnswersNoContentAtAll`, `AnEmptyFile_IsAnsweredWithoutOpeningIt` |
+| FR-008 | `OneRange_IsAnsweredWith206_AndOnlyThatPartIsOpened`, `ASmallPartOfALargeBlob_ReceivesThatPart_AndTheOtherAnswersNoContentAtAll`, `AnEmptyFile_IsAnsweredWithoutOpeningIt` |
 | FR-009 | `ToStreamedFileAsync_StatesWhatTheStoreKnows_AndOpensOnlyWhatIsAskedFor`, `ToStreamedFile_ABlobGoneOrReplacedSinceItsMetadata_IsRefused` |
 | FR-010 | `OneRange_IsAnsweredWith206_AndOnlyThatPartIsOpened`, `ADownloadThatBrokeOff_IsResumedToTheExactFile` |
 | FR-011 | `ARangeOutsideTheFile_IsAnsweredWith416_AndNothingIsOpened` |
@@ -52,4 +52,5 @@ PostgreSQL.
 | FR-018 | `Download_ItsRulesHoldForEveryFormOfTheRequest` |
 | FR-019 | the received bytes in the tests of FR-002; the NativeAOT publish of the samples in CI |
 | SC-001 | the `blob-store` benchmark (`--part range`), in the ADR |
-| SC-002 | `ADownloadThatBrokeOff_IsResumedToTheExactFile` |
+| SC-002 | `OpenReadAsync_ASmallRange_ReceivesNothingBesideIt` |
+| SC-003 | `ADownloadThatBrokeOff_IsResumedToTheExactFile` |

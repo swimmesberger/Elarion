@@ -174,7 +174,9 @@ internal sealed class PostgreSqlBlobStore(
     }
 
     /// <inheritdoc />
-    /// <remarks>Only the rows that hold the part are read, found by their offset on the index.</remarks>
+    /// <remarks>
+    /// The rows that hold the part are found by their offset on the index, and the server sends only the part's bytes.
+    /// </remarks>
     public async Task<BlobDownload?> OpenReadAsync(
         BlobRef blobRef,
         BlobReadOptions options,
@@ -196,7 +198,8 @@ internal sealed class PostgreSqlBlobStore(
                     ToMetadata(metadata),
                     new SessionContentStream(
                         session,
-                        BlobContentRows.BlobPieceAt(metadata, storeOptions.Value.ContentRowSize),
+                        BlobContentRows.BlobPieceAt(
+                            metadata, storeOptions.Value.ContentRowSize, range.Offset + range.Length),
                         $"blob {metadata.Id}",
                         range.Offset,
                         range.Offset + range.Length),

@@ -229,7 +229,8 @@ The store keeps content in rows of at most `ContentRowSize` bytes, 1 MiB by defa
 ([ADR-0254](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0254-postgresql-blob-content-is-stored-in-rows-of-a-fixed-size.md)).
 About one row is in memory at a time, in your process and in the database server, whatever the blob's size, and a blob
 is not held to PostgreSQL's 1 GiB limit on one value. The same holds for a blob an earlier release stored in one value,
-unless PostgreSQL stored that value compressed: such a blob is read whole until it is saved again.
+unless PostgreSQL stored that value compressed: the server unpacks such a value from its start for every read, until the
+blob is saved again.
 
 - **Writes** cut the source into rows as they read it, one `INSERT` per row. Any stream works, seekable or not, with or
   without a length, and the [content hash](#content-hash) is computed on the way. A blob that is replaced keeps its old
@@ -365,7 +366,7 @@ await foreach (var line in ReadLinesAsync(download.Content, ct)) {
 ### Reading a part of a blob
 
 `BlobReadOptions` names the part: how many bytes to leave out at the start, and how many to read at most. The store finds
-the first byte without reading what comes before it, and sends no more than one unit of its storage besides the part:
+the first byte without reading what comes before it, and sends only the part:
 
 ```csharp
 // The last 64 KiB of an archive, where its index is.
@@ -385,8 +386,11 @@ await using var tail = await blobs.OpenReadAsync(
 | A negative offset or length | `ArgumentOutOfRangeException`, when the options are created |
 
 The metadata and the bytes of one download belong to the same version. Two downloads may not: when you put a file
-together from several reads, compare `Metadata.ContentSha256`. The PostgreSQL store reads the
-[content rows](#content-io) that hold the part; the Azure store asks the service for the part alone.
+together from several reads, compare `Metadata.ContentSha256`. The PostgreSQL store finds the
+[content rows](#content-io) that hold the part, and the server cuts the part out of them: a 4 KiB read sends 4 KiB, not a
+row of 1 MiB. The Azure store asks the service for the part alone.
+[How PostgreSQL stores a blob and serves a part of it](https://github.com/swimmesberger/Elarion/blob/main/docs/research/2026-12-22-how-postgresql-serves-a-part-of-a-blob.md)
+follows such a read down to the pages, with a diagram.
 
 Use `GetMetadataAsync` when you only need filename, content type, or size for a listing. Use
 `DeleteAsync` when the owning record is removed and the blob should not be retained.

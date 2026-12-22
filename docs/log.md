@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-22
+
+* **Creation**: [How PostgreSQL stores a blob and serves a part of it](research/2026-12-22-how-postgresql-serves-a-part-of-a-blob.md), a research note that follows one range read down to the TOAST pages, with a diagram, page counts and ideas for later; the proposed [ADR-0257](decisions/0257-a-blob-is-read-by-range-and-a-streamed-file-opens-the-part-it-answers.md) and the draft [spec 0096](../specs/0096-range-reads-and-partial-downloads.md) now say that a store sends only the part, after a 4 KiB read turned out to fetch a whole row
+
 ## 2026-12-21
 
 * **Creation**: [ADR-0257](decisions/0257-a-blob-is-read-by-range-and-a-streamed-file-opens-the-part-it-answers.md), proposed, which amends [ADR-0098](decisions/0098-streamed-files-for-http-only-endpoints.md) and takes up the proposal of [ADR-0254](decisions/0254-postgresql-blob-content-is-stored-in-rows-of-a-fixed-size.md) in another shape: a blob is read by range through one options parameter, a streamed file opens the part it answers, and several ranges in one request are answered with the whole file; with [spec 0096](../specs/0096-range-reads-and-partial-downloads.md), a draft, and its plan

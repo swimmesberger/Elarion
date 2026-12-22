@@ -2,7 +2,7 @@
 type: Specification
 title: "Spec 0096: range reads and partial downloads"
 description: "What an application gets when a part of a blob can be read from any store without the rest, and when file downloads over HTTP answer Range, If-Range, If-None-Match and HEAD requests as RFC 9110 describes them."
-generated: { by: claude-code/claude-opus-5-6, at: 2026-12-21T22:23:00Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T09:06:00Z }
 status: draft
 ---
 # Spec 0096: range reads and partial downloads
@@ -84,8 +84,8 @@ opening only that part, and never joins parts of two versions of a file. Who may
 ## Requirements
 
 - FR-001: Every blob store MUST open a part of a blob by offset and optional length, and MUST NOT read the bytes before
-  the part to get to it.
-- FR-002: A store MUST NOT send the bytes after the part, beyond what one unit of its storage or transport holds.
+  the part to get to it. A value that an earlier release left compressed in PostgreSQL is the exception.
+- FR-002: A store MUST NOT send content bytes outside the part.
 - FR-003: A part MUST end at the end of the blob when it reaches past it, and MUST be empty, not a failure, when it
   starts at or past the end, has length zero, or the blob is empty.
 - FR-004: A negative offset or length MUST be refused.
@@ -117,7 +117,8 @@ opening only that part, and never joins parts of two versions of a file. Who may
 ## Success criteria
 
 - SC-001: Reading 1 MiB from the middle of a 512 MiB blob makes the storage read less than 4 MiB.
-- SC-002: A client that resumes a download at any byte receives, together with what it had, the exact file.
+- SC-002: Reading 4 KiB of a large blob makes the store receive less than 16 KiB.
+- SC-003: A client that resumes a download at any byte receives, together with what it had, the exact file.
 
 ## Out of scope
 

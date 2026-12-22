@@ -76,8 +76,8 @@ internal abstract class ContentReadStream(long start, long end) : Stream {
 /// <remarks>
 /// <para>
 /// The opener has read the first row already, to learn whether the statement's guard let any through. The stream checks
-/// the pieces as it goes: the first starts at or before the first byte asked for, each next one where the one before it
-/// ended, and together they reach the last byte asked for. A gap, or fewer bytes than the metadata states, fails the read
+/// the pieces as it goes: the first starts at the first byte asked for, each next one where the one before it ended, and
+/// together they end at the last byte asked for. A gap, or fewer bytes than the metadata states, fails the read
 /// with an <see cref="IOException"/> instead of ending it early.
 /// </para>
 /// <para>
@@ -93,10 +93,8 @@ internal sealed class RowReaderContentStream(
     long end) : ContentReadStream(start, end) {
     private bool _first = true;
     private Stream? _piece;
-    private long _piecePosition;
     private bool _finished;
     private bool _closed;
-    private byte[]? _skip;
 
     protected override async ValueTask<int> ReadCoreAsync(
         Memory<byte> buffer,
@@ -113,31 +111,16 @@ internal sealed class RowReaderContentStream(
 
             if (_piece is null) await NextPieceAsync(async, cancellationToken).ConfigureAwait(false);
 
-            // Bytes of the first piece before the range: the server sends whole pieces.
-            while (_piecePosition < NextByte) {
-                _skip ??= new byte[8192];
-                var toSkip = (int)Math.Min(_skip.Length, NextByte - _piecePosition);
-                var skipped = async
-                    ? await _piece!.ReadAsync(_skip.AsMemory(0, toSkip), cancellationToken).ConfigureAwait(false)
-                    : _piece!.Read(_skip, 0, toSkip);
-                if (skipped == 0) break;
-
-                _piecePosition += skipped;
-            }
-
             var wanted = (int)Math.Min(buffer.Length, End - NextByte);
-            var read = _piecePosition < NextByte
-                ? 0
-                : async
-                    ? await _piece!.ReadAsync(buffer[..wanted], cancellationToken).ConfigureAwait(false)
-                    : _piece!.Read(buffer.Span[..wanted]);
+            var read = async
+                ? await _piece!.ReadAsync(buffer[..wanted], cancellationToken).ConfigureAwait(false)
+                : _piece!.Read(buffer.Span[..wanted]);
             if (read == 0) {
                 await DisposePieceAsync(async).ConfigureAwait(false);
                 continue;
             }
 
             NextByte += read;
-            _piecePosition += read;
             return read;
         }
     }
@@ -146,13 +129,9 @@ internal sealed class RowReaderContentStream(
         if (!_first && !(async ? await reader.ReadAsync(cancellationToken).ConfigureAwait(false) : reader.Read()))
             throw BlobContentRows.Changed($"blob {blobId}", NextByte);
 
-        var offset = reader.GetInt64(0);
-        // The first piece holds the first byte asked for; every next one starts where the one before it ended.
-        if (_first ? offset > NextByte : offset != _piecePosition)
-            throw BlobContentRows.Changed($"blob {blobId}", NextByte);
+        if (reader.GetInt64(0) != NextByte) throw BlobContentRows.Changed($"blob {blobId}", NextByte);
 
         _first = false;
-        _piecePosition = offset;
         _piece = async ? await reader.GetStreamAsync(1, cancellationToken).ConfigureAwait(false) : reader.GetStream(1);
     }
 
