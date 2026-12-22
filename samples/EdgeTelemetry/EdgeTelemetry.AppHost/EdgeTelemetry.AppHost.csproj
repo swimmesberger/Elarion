@@ -24,8 +24,9 @@
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting.AppHost"/>
     <PackageReference Include="Aspire.Hosting.PostgreSQL"/>
-    <!-- Transitive security pin; see Directory.Packages.props. -->
+    <!-- Transitive security pins; see Directory.Packages.props. -->
     <PackageReference Include="MessagePack"/>
+    <PackageReference Include="YamlDotNet"/>
   </ItemGroup>
 
   <ItemGroup>
