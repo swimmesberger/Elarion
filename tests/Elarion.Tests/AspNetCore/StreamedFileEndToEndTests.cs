@@ -95,6 +95,16 @@ public sealed class StreamedFileEndToEndTests {
                     new MemoryStream(new byte[10]), "application/octet-stream") with {
                     Length = 11
                 },
+                // Seekable content that states a validator: the author says the bytes are the same on the next request.
+                "seekable" => ElarionStreamedFile.FromStream(
+                    new MemoryStream("0123456789"u8.ToArray()), "text/plain") with {
+                    EntityTag = "digits"
+                },
+                // Seekable content handed over in the middle: the file starts at the stream's position.
+                "seekable-from-3" => ElarionStreamedFile.FromStream(
+                    new MemoryStream("0123456789"u8.ToArray()) { Position = 3 }, "text/plain") with {
+                    EntityTag = "digits-from-3"
+                },
                 _ => AppError.NotFound("No such export.")
             };
             return ValueTask.FromResult(result);
@@ -351,6 +361,80 @@ public sealed class StreamedFileEndToEndTests {
         body.EnsureComplete();
     }
 
+    [Fact]
+    public async Task SeekableFile_AnswersARange() {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await StartAsync(ct);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/exports/seekable");
+        request.Headers.Range = new RangeHeaderValue(2, 4);
+
+        var response = await host.Client.SendAsync(request, ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.PartialContent);
+        response.Content.Headers.ContentRange!.ToString().Should().Be("bytes 2-4/10");
+        response.Content.Headers.ContentLength.Should().Be(3);
+        (await response.Content.ReadAsStringAsync(ct)).Should().Be("234");
+    }
+
+    [Theory]
+    [InlineData("stored", 11L)]
+    [InlineData("sized", 100_000L)]
+    [InlineData("zip", null)]
+    [InlineData("broken", null)]
+    public async Task AHead_AnswersTheHeaders_AndWritesNoContent(string kind, long? length) {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await StartAsync(ct);
+        using var request = new HttpRequestMessage(HttpMethod.Head, $"/exports/{kind}");
+
+        // The content of "broken" fails after its first bytes: a HEAD must never get there.
+        var response = await host.Client.SendAsync(request, ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentLength.Should().Be(length);
+        response.Content.Headers.ContentDisposition!.DispositionType.Should().Be("attachment");
+        (await response.Content.ReadAsByteArrayAsync(ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SeekableFile_WithoutAVersion_OffersNoRanges() {
+        // The handler runs again for each request, and nobody said that it answers the same bytes.
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await StartAsync(ct);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/exports/inline");
+        request.Headers.Range = new RangeHeaderValue(1, 1);
+
+        var response = await host.Client.SendAsync(request, ct);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.AcceptRanges.Should().BeEmpty();
+        response.Content.Headers.ContentLength.Should().Be(3);
+        (await response.Content.ReadAsByteArrayAsync(ct)).Should().Equal(1, 2, 3);
+    }
+
+    [Fact]
+    public async Task SeekableFile_ARangeCountsFromTheStreamsPosition() {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await StartAsync(ct);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/exports/seekable-from-3");
+        request.Headers.Range = new RangeHeaderValue(1, 2);
+
+        var response = await host.Client.SendAsync(request, ct);
+
+        response.Content.Headers.ContentRange!.ToString().Should().Be("bytes 1-2/7");
+        (await response.Content.ReadAsStringAsync(ct)).Should().Be("45");
+    }
+
+    [Fact]
+    public async Task SeekableFile_StartsAtTheStreamsPosition() {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await StartAsync(ct);
+
+        var response = await host.Client.GetAsync("/exports/seekable-from-3", ct);
+
+        response.Content.Headers.ContentLength.Should().Be(7);
+        (await response.Content.ReadAsStringAsync(ct)).Should().Be("3456789");
+    }
+
     private sealed class ForwardOnlyStream(byte[] content) : Stream {
         private readonly MemoryStream _inner = new(content);
 
@@ -399,7 +483,7 @@ public sealed class StreamedFileEndToEndTests {
 
         var app = builder.Build();
         // Mirrors the registration AppModuleDiscoveryGenerator emits for a Result<ElarionStreamedFile> handler.
-        app.MapGet("/exports/{kind}",
+        app.MapMethods("/exports/{kind}", new[] { "GET", "HEAD" },
                 (RequestDelegate)(static async __context => {
                     var __errors = default(ElarionHttpBindingErrors);
                     var @kind = ElarionHttpEndpointBinder.RouteString(__context, "Kind", required: true,

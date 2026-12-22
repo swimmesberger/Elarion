@@ -1,5 +1,6 @@
 using Elarion.Abstractions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
@@ -30,82 +31,107 @@ internal sealed class ElarionFileHttpResult(IResult inner) : IResult {
 }
 
 /// <summary>
-/// An <see cref="ElarionStreamedFile"/> response. ASP.NET's stream results write the content and answer conditional
-/// requests (<c>If-None-Match</c>, <c>If-Modified-Since</c>); this adds the disposition, caching and sniffing headers,
-/// ties the file's lifetime to the response, and aborts the connection when the content fails mid-stream. A deferred
-/// file is opened first, and a refusal it answers is sent as the ordinary problem response.
+/// An <see cref="ElarionStreamedFile"/> response: the file's headers, the answer its request asks for
+/// (<see cref="FileRequestDecision"/>: the whole file, one range of it, or no content), and the content. The file's
+/// lifetime is tied to the response, and the connection is aborted when the content fails mid-stream. A deferred file is
+/// opened first, and a ranged file's content once the answer is decided; a refusal of either is sent as the ordinary
+/// problem response.
 /// </summary>
 internal sealed class ElarionStreamedFileHttpResult(ElarionStreamedFile file) : IResult {
     /// <summary>The largest run of synchronous writes a writer's body holds before the next asynchronous write.</summary>
     internal const int SynchronousWriteLimit = 1024 * 1024;
+
+    private const int CopyBufferSize = 64 * 1024;
 
     public ElarionStreamedFile File => file;
 
     public async Task ExecuteAsync(HttpContext httpContext) {
         ArgumentNullException.ThrowIfNull(httpContext);
         httpContext.Response.RegisterForDisposeAsync(file);
-        if (!file.IsDeferred) {
-            await ServeAsync(httpContext, file).ConfigureAwait(false);
-            return;
-        }
-
-        Result<ElarionStreamedFile> opened;
         try {
-            opened = await file.OpenAsync(httpContext.RequestAborted).ConfigureAwait(false);
+            if (!file.IsDeferred) {
+                await ServeAsync(httpContext, file).ConfigureAwait(false);
+                return;
+            }
+
+            var opened = await file.OpenAsync(httpContext.RequestAborted).ConfigureAwait(false);
+            if (!opened.IsSuccess) {
+                // Nothing is written yet, so the refusal is an ordinary failure: its status, ProblemDetails and error code.
+                await ElarionHttpResults.ToProblem(opened.Error).ExecuteAsync(httpContext).ConfigureAwait(false);
+                return;
+            }
+
+            httpContext.Response.RegisterForDisposeAsync(opened.Value);
+            await ServeAsync(httpContext, opened.Value).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (httpContext.RequestAborted.IsCancellationRequested) {
-            return;
+            // The client went away: a normal end of a download, not a failure.
         }
-
-        if (!opened.IsSuccess) {
-            // Nothing is written yet, so the refusal is an ordinary failure: its status, ProblemDetails and error code.
-            await ElarionHttpResults.ToProblem(opened.Error).ExecuteAsync(httpContext).ConfigureAwait(false);
-            return;
-        }
-
-        httpContext.Response.RegisterForDisposeAsync(opened.Value);
-        await ServeAsync(httpContext, opened.Value).ConfigureAwait(false);
     }
 
     private static async Task ServeAsync(HttpContext httpContext, ElarionStreamedFile file) {
-        var headers = httpContext.Response.Headers;
-        ElarionFileResponseHeaders.ForbidSniffing(httpContext.Response);
-        var disposition = new ContentDispositionHeaderValue(
-            file.Disposition == FileDisposition.Inline ? "inline" : "attachment");
-        // SetHttpFileName sends the name as UTF-8 (filename*) with a sanitized ASCII fallback (filename).
-        if (file.FileName is { Length: > 0 } fileName) disposition.SetHttpFileName(fileName);
-        headers.ContentDisposition = disposition.ToString();
-        if (file.CacheControl is { } cacheControl) headers.CacheControl = cacheControl;
+        var response = httpContext.Response;
+        ElarionFileResponseHeaders.ForbidSniffing(response);
+
+        var seekable = file.Content is { CanSeek: true } stream ? stream : null;
+        var length = file.Length;
+        if (seekable is not null) {
+            // A seekable stream states its own length, counted from where it stands; a stated length must agree with it.
+            var rest = seekable.Length - seekable.Position;
+            if (length is { } stated && stated != rest)
+                throw new InvalidOperationException(
+                    $"The streamed file {file.FileName} states a length of {stated} bytes, but its content holds {rest}.");
+
+            length = rest;
+        }
 
         var entityTag = file.EntityTag is { } tag ? new EntityTagHeaderValue($"\"{tag}\"") : null;
-        var cancellationToken = httpContext.RequestAborted;
-        // The file name is null on purpose: the disposition above is the file's own (inline or attachment), which the
-        // ASP.NET results would overwrite with an attachment.
-        IResult inner;
-        if (file.Content is { CanSeek: true } seekable) {
-            // A seekable stream states its own length (and serves ranges); a stated length must agree with it.
-            if (file.Length is { } length && length != seekable.Length - seekable.Position)
-                throw new InvalidOperationException(
-                    $"The streamed file {file.FileName} states a length of {length} bytes, but its content holds " +
-                    $"{seekable.Length - seekable.Position}.");
+        // Every request opens a seekable stream anew, so its author must say that the bytes are the same as last time
+        // before a client may join two answers. The author of a ranged file says so by offering it.
+        var statesVersion = entityTag is not null || file.LastModified is not null;
+        var offersRanges = file.IsRanged || (seekable is not null && statesVersion);
+        var decision = FileRequestDecision.Decide(
+            httpContext.Request, entityTag, file.LastModified, offersRanges ? length : null);
 
-            inner = TypedResults.Stream(seekable, file.ContentType, null, file.LastModified, entityTag);
+        if (decision.StatusCode is not (StatusCodes.Status200OK or StatusCodes.Status206PartialContent)) {
+            StateWithoutContent(response, file, entityTag, decision.StatusCode, length);
+            return;
         }
-        else {
-            // A forward-only stream or a writer: the stated length is sent with the body, never on a 304, which
-            // writes none, and checked against the bytes written.
-            inner = TypedResults.Stream(
-                body => WriteAsync(httpContext.Response, file, body, cancellationToken),
-                file.ContentType, null, file.LastModified, entityTag);
+
+        var range = decision.StatusCode == StatusCodes.Status206PartialContent
+            ? decision.Range
+            : new ByteRange { Offset = 0, Length = length ?? 0 };
+        var sendsContent = !HttpMethods.IsHead(httpContext.Request.Method);
+
+        // Opened before any header of the file is set, so a refusal is an ordinary failure without them.
+        var content = file;
+        if (file.IsRanged && sendsContent && range.Length > 0) {
+            var opened = await file.OpenRangeAsync(range, httpContext.RequestAborted).ConfigureAwait(false);
+            if (!opened.IsSuccess) {
+                await ElarionHttpResults.ToProblem(opened.Error).ExecuteAsync(httpContext).ConfigureAwait(false);
+                return;
+            }
+
+            content = opened.Value;
+            response.RegisterForDisposeAsync(content);
         }
+
+        StateContent(response, file, entityTag, decision, length, offersRanges);
+        if (!sendsContent || (length is not null && range.Length == 0)) return;
 
         try {
-            await inner.ExecuteAsync(httpContext).ConfigureAwait(false);
+            if (seekable is null) {
+                await WriteAsync(content, response.Body, length is null ? null : range.Length, httpContext.RequestAborted)
+                    .ConfigureAwait(false);
+                return;
+            }
+
+            if (range.Offset > 0) seekable.Seek(range.Offset, SeekOrigin.Current);
+            await StreamCopyOperation
+                .CopyToAsync(seekable, response.Body, range.Length, CopyBufferSize, httpContext.RequestAborted)
+                .ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
-            // The client went away: a normal end of a download, not a failure.
-        }
-        catch (Exception exception) when (httpContext.Response.HasStarted) {
+        catch (Exception exception) when (response.HasStarted && !httpContext.RequestAborted.IsCancellationRequested) {
             // The status and part of the file are sent; completing the response would present a truncated file as a
             // complete one. Aborting makes the failure visible to the client.
             httpContext.RequestServices.GetService<ILoggerFactory>()
@@ -116,19 +142,78 @@ internal sealed class ElarionStreamedFileHttpResult(ElarionStreamedFile file) : 
         }
     }
 
-    private static async Task WriteAsync(
+    // A 304 repeats what a cache needs to go on using what it has (RFC 9110, section 15.4.5). A 412 or 416 says which
+    // version the server holds, and is not cached under the file's own rules.
+    private static void StateWithoutContent(
         HttpResponse response,
         ElarionStreamedFile file,
-        Stream body,
-        CancellationToken cancellationToken) {
-        LengthCheckingStream? counted = null;
-        if (file.Length is { } length) {
-            response.ContentLength = length;
-            body = counted = new LengthCheckingStream(body, length);
+        EntityTagHeaderValue? entityTag,
+        int statusCode,
+        long? length) {
+        response.StatusCode = statusCode;
+        StateVersion(response, file, entityTag);
+        if (statusCode == StatusCodes.Status304NotModified) {
+            StateCaching(response, file);
+            return;
         }
 
+        response.ContentLength = 0;
+        if (statusCode != StatusCodes.Status416RangeNotSatisfiable) return;
+
+        response.Headers.AcceptRanges = "bytes";
+        response.Headers.ContentRange = new ContentRangeHeaderValue(length!.Value).ToString();
+    }
+
+    private static void StateContent(
+        HttpResponse response,
+        ElarionStreamedFile file,
+        EntityTagHeaderValue? entityTag,
+        FileRequestDecision decision,
+        long? length,
+        bool offersRanges) {
+        var headers = response.Headers;
+        StateVersion(response, file, entityTag);
+        StateCaching(response, file);
+        response.ContentType = file.ContentType;
+        var disposition = new ContentDispositionHeaderValue(
+            file.Disposition == FileDisposition.Inline ? "inline" : "attachment");
+        // SetHttpFileName sends the name as UTF-8 (filename*) with a sanitized ASCII fallback (filename).
+        if (file.FileName is { Length: > 0 } fileName) disposition.SetHttpFileName(fileName);
+        headers.ContentDisposition = disposition.ToString();
+        if (offersRanges) headers.AcceptRanges = "bytes";
+
+        if (decision.StatusCode != StatusCodes.Status206PartialContent) {
+            response.ContentLength = length;
+            return;
+        }
+
+        var range = decision.Range;
+        response.StatusCode = StatusCodes.Status206PartialContent;
+        response.ContentLength = range.Length;
+        headers.ContentRange = new ContentRangeHeaderValue(
+            range.Offset, range.Offset + range.Length - 1, length!.Value).ToString();
+    }
+
+    private static void StateVersion(HttpResponse response, ElarionStreamedFile file, EntityTagHeaderValue? entityTag) {
+        if (entityTag is not null) response.Headers.ETag = entityTag.ToString();
+        if (file.LastModified is { } lastModified) response.Headers.LastModified = HeaderUtilities.FormatDate(lastModified);
+    }
+
+    private static void StateCaching(HttpResponse response, ElarionStreamedFile file) {
+        if (file.CacheControl is { } cacheControl) response.Headers.CacheControl = cacheControl;
+    }
+
+    // A forward-only stream or a writer. A known length is checked against the bytes written.
+    private static async Task WriteAsync(
+        ElarionStreamedFile file,
+        Stream body,
+        long? length,
+        CancellationToken cancellationToken) {
+        LengthCheckingStream? counted = null;
+        if (length is { } expected) body = counted = new LengthCheckingStream(body, expected);
+
         if (file.Content is { } content) {
-            // A forward-only stream: copied asynchronously, so it needs no tolerance for synchronous writes.
+            // Copied asynchronously, so it needs no tolerance for synchronous writes.
             await content.CopyToAsync(body, cancellationToken).ConfigureAwait(false);
         }
         else {
@@ -142,7 +227,7 @@ internal sealed class ElarionStreamedFileHttpResult(ElarionStreamedFile file) : 
 }
 
 /// <summary>
-/// The response body of a streamed file that states its <see cref="ElarionStreamedFile.Length"/>: counts what is
+/// The response body of a streamed file whose length, or whose part's length, is stated: counts what is
 /// written and fails as soon as the content writes past the stated length, or, at the end, when it wrote fewer bytes.
 /// Either failure comes after the first byte, so the response aborts instead of sending a file of the wrong size.
 /// </summary>

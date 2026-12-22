@@ -564,6 +564,40 @@ public sealed partial class ElarionOpenApiEndToEndTests {
         }
     }
 
+    [Fact]
+    public async Task AStreamedFile_IsDescribedUnderGetAlone_AndAHeadOfItsOwnIsKept() {
+        var ct = TestContext.Current.CancellationToken;
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        builder.Services.ConfigureElarionJson(o => o.TypeInfoResolvers.Add(OpenApiTestJsonContext.Default));
+        builder.Services.AddElarionOpenApi();
+        await using var app = builder.Build();
+        var shape = ((ApiShape_GetExport_Signature)ApiShape_GetExport).Method;
+        RequestDelegate never = static _ => Task.CompletedTask;
+        // As the generator maps a Result<ElarionStreamedFile> handler: one endpoint for both methods.
+        app.MapMethods("/files/{kind}", new[] { "GET", "HEAD" }, never)
+            .WithName("Sample.Files.GetFile").WithMetadata(shape);
+        app.MapGet("/own/{kind}", never).WithName("Sample.Own.GetOwn").WithMetadata(shape);
+        app.MapMethods("/own/{kind}", new[] { "HEAD" }, never).WithName("Sample.Own.ProbeOwn").WithMetadata(shape);
+        app.MapOpenApi();
+        await app.StartAsync(ct);
+        using var client = new HttpClient {
+            BaseAddress = new Uri(app.Services.GetRequiredService<IServer>()
+                .Features.Get<IServerAddressesFeature>()!.Addresses.First())
+        };
+
+        using var document = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json", ct));
+
+        var paths = document.RootElement.GetProperty("paths");
+        var file = paths.GetProperty("/files/{kind}");
+        file.TryGetProperty("head", out _).Should().BeFalse();
+        file.GetProperty("get").GetProperty("operationId").GetString().Should().Be("GetFile");
+        var own = paths.GetProperty("/own/{kind}");
+        own.GetProperty("get").GetProperty("operationId").GetString().Should().Be("GetOwn");
+        own.GetProperty("head").GetProperty("operationId").GetString().Should().Be("ProbeOwn");
+    }
+
     private static JsonElement ResolveSchema(JsonElement document, JsonElement schema) {
         if (!schema.TryGetProperty("$ref", out var reference)) return schema;
 

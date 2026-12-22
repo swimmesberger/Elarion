@@ -22,7 +22,7 @@ internal static class BlobContentRows {
     public const long ReplacementOffset = long.MinValue / 2;
 
     // A value PostgreSQL stored compressed: only content from before ADR-0254 can be. Neither function reads the value.
-    // Cutting such a value decompresses it from its start for every piece, so it is read whole instead.
+    // Every cut of such a value decompresses it from its start, so it is cut once, to the part, and not into pieces.
     private const string IsCompressed = "pg_column_size(r.content) < octet_length(r.content)";
 
     /// <summary>The session's connection as an Npgsql one, opened when it is closed.</summary>
@@ -194,9 +194,10 @@ internal static class BlobContentRows {
 
     /// <summary>
     /// The statement of a streaming read on a connection of its own: the bytes from <paramref name="start"/> to
-    /// <paramref name="end"/> as pieces in offset order, from the piece that holds <paramref name="start"/> on. A row of
-    /// at most <paramref name="pieceSize"/> bytes is one piece; a longer one, content from before ADR-0254 or of a larger
-    /// row size, is cut by the server, which then reads only the piece it sends. It returns no row unless the blob still
+    /// <paramref name="end"/> as pieces in offset order, and no byte beside them. A row of at most
+    /// <paramref name="pieceSize"/> bytes is one piece; a longer one, content from before ADR-0254 or of a larger row
+    /// size, is cut into several. The server cuts the first and the last piece to the part, and reads of a row only the
+    /// TOAST chunks that hold what it sends. It returns no row unless the blob still
     /// has the size and hash of <paramref name="blob"/>, the metadata the download carries, so a blob saved again between
     /// the metadata read and this statement is noticed instead of served under the old metadata.
     /// </summary>
@@ -214,9 +215,11 @@ internal static class BlobContentRows {
         // The pieces are laid out and ordered on the row headers alone; the outer query cuts one value per row it sends.
         command.CommandText =
             $"""
-             SELECT p.byte_offset + p.piece, substring(p.content FROM p.piece + 1 FOR p.length)
+             SELECT p.byte_offset + p.first, substring(p.content FROM p.first + 1 FOR p.past - p.first)
              FROM (
-                 SELECT r.byte_offset, r.content, r.length, piece
+                 SELECT r.byte_offset, r.content,
+                        greatest(piece, $4 - r.byte_offset)::int AS first,
+                        least(piece + r.length, $5 - r.byte_offset)::int AS past
                  FROM (
                      SELECT r.byte_offset, r.content,
                             CASE WHEN {IsCompressed} THEN octet_length(r.content) ELSE $6 END AS length
@@ -241,12 +244,13 @@ internal static class BlobContentRows {
 
     /// <summary>
     /// The statement a session read runs per piece: at most <paramref name="pieceSize"/> bytes of <paramref name="blob"/>
-    /// from byte <c>$4</c> to the end of the row that holds it, under the same metadata guard as
-    /// <see cref="CreateRangeCommand"/>.
+    /// from byte <c>$4</c> to the end of the row that holds it, or to <paramref name="end"/>, under the same metadata
+    /// guard as <see cref="CreateRangeCommand"/>.
     /// </summary>
     public static Func<NpgsqlConnection, NpgsqlTransaction?, long, NpgsqlCommand> BlobPieceAt(
         StoredBlob blob,
-        int pieceSize) {
+        int pieceSize,
+        long end) {
         return (connection, transaction, position) => {
             var command = connection.CreateCommand();
             command.Transaction = transaction;
@@ -259,21 +263,24 @@ internal static class BlobContentRows {
                  ORDER BY c.byte_offset DESC LIMIT 1
                  """,
                 "$4",
-                "$5");
+                "$5",
+                "$6");
             AddGuard(command, blob);
             command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = position });
             command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = pieceSize });
+            command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = end });
             return command;
         };
     }
 
     /// <summary>
     /// The statement a session read of a staged upload's rows runs per piece: at most <paramref name="pieceSize"/> bytes
-    /// from byte <c>$2</c> on.
+    /// from byte <c>$2</c> on, up to <paramref name="end"/>.
     /// </summary>
     public static Func<NpgsqlConnection, NpgsqlTransaction?, long, NpgsqlCommand> UploadPieceAt(
         string uploadId,
-        int pieceSize) {
+        int pieceSize,
+        long end) {
         return (connection, transaction, position) => {
             var command = connection.CreateCommand();
             command.Transaction = transaction;
@@ -284,20 +291,23 @@ internal static class BlobContentRows {
                  ORDER BY byte_offset DESC LIMIT 1
                  """,
                 "$2",
-                "$3");
+                "$3",
+                "$4");
             command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = uploadId });
             command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = position });
             command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = pieceSize });
+            command.Parameters.Add(new NpgsqlParameter<long> { TypedValue = end });
             return command;
         };
     }
 
-    // The bytes of the one row `row` selects from `position` on: a piece, or the rest of a compressed value. No row when
-    // the row ends before the position.
-    private static string PieceOf(string row, string position, string pieceSize) {
+    // The bytes of the one row `row` selects from `position` on: a piece, or all of a compressed value, and in both cases
+    // nothing past `end`. No row when the row ends before the position.
+    private static string PieceOf(string row, string position, string pieceSize, string end) {
         return $"""
                 SELECT substring(r.content FROM ({position} - r.byte_offset)::int + 1
-                                 FOR CASE WHEN {IsCompressed} THEN octet_length(r.content) ELSE {pieceSize} END)
+                                 FOR least(CASE WHEN {IsCompressed} THEN octet_length(r.content) ELSE {pieceSize} END,
+                                           {end} - {position})::int)
                 FROM ({row}) AS r
                 WHERE r.byte_offset + octet_length(r.content) > {position}
                 """;

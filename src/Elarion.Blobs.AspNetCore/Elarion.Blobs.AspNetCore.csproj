@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Elarion.Abstractions\Elarion.Abstractions.csproj"/>
+    <ProjectReference Include="..\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
     <ProjectReference Include="..\Elarion.Blobs\Elarion.Blobs.csproj"/>
   </ItemGroup>
 

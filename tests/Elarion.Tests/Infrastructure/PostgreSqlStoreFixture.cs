@@ -93,10 +93,14 @@ public abstract class PostgreSqlStoreFixture : IAsyncLifetime {
 
     /// <summary>
     /// Another node of <paramref name="host"/>'s deployment: a host of the same kind with services of its own on the
-    /// same, already migrated database. The caller disposes it.
+    /// same, already migrated database, reached directly or <paramref name="through"/> a forwarder that counts its
+    /// traffic. The caller disposes it.
     /// </summary>
-    public StoreTestHost CreatePeer(StoreTestHost host, Action<IServiceCollection>? configure = null) {
-        return new StoreTestHost(host.Kind, host.ConnectionString, services => {
+    public StoreTestHost CreatePeer(
+        StoreTestHost host,
+        Action<IServiceCollection>? configure = null,
+        CountingForwarder? through = null) {
+        return new StoreTestHost(host.Kind, through?.ConnectionString ?? host.ConnectionString, services => {
             AddStore(services);
             configure?.Invoke(services);
         });

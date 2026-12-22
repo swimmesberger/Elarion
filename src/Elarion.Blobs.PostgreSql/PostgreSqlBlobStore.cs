@@ -1,6 +1,7 @@
 using System.Data;
 using System.Data.Common;
 using System.Security.Cryptography;
+using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Sql;
 using Microsoft.Extensions.Logging;
@@ -26,7 +27,7 @@ namespace Elarion.Blobs.PostgreSql;
 /// together or not at all, and a write that fails leaves the blob stored before as it was.
 /// </para>
 /// <para>
-/// Reads <b>stream</b>. Outside a transaction, <see cref="OpenReadAsync(BlobRef, CancellationToken)"/> opens a
+/// Reads <b>stream</b>. Outside a transaction, <see cref="OpenReadAsync"/> opens a
 /// connection of its own from the data source the scope's <see cref="ISqlDatabase"/> hands out (the session's own, so
 /// the same database, pool and type mapping) and reads the rows of one statement through
 /// <see cref="CommandBehavior.SequentialAccess"/>, with the reader, command and connection owned by the returned
@@ -40,7 +41,7 @@ internal sealed class PostgreSqlBlobStore(
     ISqlSession session,
     IUnitOfWork unitOfWork,
     ISqlDatabase database,
-    IOptions<PostgreSqlBlobStoreOptions> options,
+    IOptions<PostgreSqlBlobStoreOptions> storeOptions,
     ILogger<PostgreSqlBlobStore> logger,
     TimeProvider timeProvider) : IBlobStore, IBlobLifecycle {
     private const int Pending = (int)BlobLifecycleState.Pending;
@@ -95,7 +96,7 @@ internal sealed class PostgreSqlBlobStore(
                 startOffset,
                 content,
                 expectedLength,
-                options.Value.ContentRowSize,
+                storeOptions.Value.ContentRowSize,
                 sha256,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -173,30 +174,21 @@ internal sealed class PostgreSqlBlobStore(
     }
 
     /// <inheritdoc />
-    public Task<BlobDownload?> OpenReadAsync(BlobRef blobRef, CancellationToken cancellationToken) {
-        return OpenReadAsync(blobRef, 0, null, cancellationToken);
-    }
-
-    /// <summary>
-    /// Opens <paramref name="length"/> bytes of a blob from <paramref name="offset"/> on, or the rest of it when
-    /// <paramref name="length"/> is <see langword="null"/>; a range past the end is cut at the end. Only the rows that
-    /// hold the range are read, found by their offset on the index.
-    /// </summary>
-    internal async Task<BlobDownload?> OpenReadAsync(
+    /// <remarks>
+    /// The rows that hold the part are found by their offset on the index, and the server sends only the part's bytes.
+    /// </remarks>
+    public async Task<BlobDownload?> OpenReadAsync(
         BlobRef blobRef,
-        long offset,
-        long? length,
+        BlobReadOptions options,
         CancellationToken cancellationToken) {
         ValidateBlobRef(blobRef);
-        ArgumentOutOfRangeException.ThrowIfNegative(offset);
-        if (length is long count) ArgumentOutOfRangeException.ThrowIfNegative(count, nameof(length));
+        ArgumentNullException.ThrowIfNull(options);
 
         for (var attempt = 1; ; attempt++) {
             var metadata = await FindAsync(blobRef.Value, cancellationToken).ConfigureAwait(false);
             if (metadata is null) return null;
 
-            var start = Math.Min(offset, metadata.Size);
-            var end = length is long wanted && wanted < metadata.Size - start ? start + wanted : metadata.Size;
+            var range = options.Within(metadata.Size);
 
             // A read inside an open transaction must see the transaction's own writes, and only the session's
             // connection does; a reader left open on it would block every other statement of the scope, so the read
@@ -206,19 +198,21 @@ internal sealed class PostgreSqlBlobStore(
                     ToMetadata(metadata),
                     new SessionContentStream(
                         session,
-                        BlobContentRows.BlobPieceAt(metadata, options.Value.ContentRowSize),
+                        BlobContentRows.BlobPieceAt(
+                            metadata, storeOptions.Value.ContentRowSize, range.Offset + range.Length),
                         $"blob {metadata.Id}",
-                        start,
-                        end));
+                        range.Offset,
+                        range.Offset + range.Length),
+                    range);
 
-            // Nothing to read (an empty blob, or a range at its end): no statement, no connection.
-            if (start >= end) return new BlobDownload(ToMetadata(metadata), new MemoryStream([], false));
+            // Nothing to read (an empty blob, or a part without bytes): no statement, no connection.
+            if (range.Length == 0) return new BlobDownload(ToMetadata(metadata), new MemoryStream([], false), range);
 
-            var download = await OpenStreamingReadAsync(metadata, start, end, cancellationToken).ConfigureAwait(false);
+            var download = await OpenStreamingReadAsync(metadata, range, cancellationToken).ConfigureAwait(false);
             if (download is not null) return download;
 
             // The blob was saved again or deleted between its metadata and its content: read both again.
-            if (attempt == OpenAttempts) throw BlobContentRows.Changed($"blob {blobRef.Value}", start);
+            if (attempt == OpenAttempts) throw BlobContentRows.Changed($"blob {blobRef.Value}", range.Offset);
         }
     }
 
@@ -227,9 +221,10 @@ internal sealed class PostgreSqlBlobStore(
     // changed since its metadata was read.
     private async Task<BlobDownload?> OpenStreamingReadAsync(
         StoredBlob metadata,
-        long start,
-        long end,
+        ByteRange range,
         CancellationToken cancellationToken) {
+        var start = range.Offset;
+        var end = range.Offset + range.Length;
         var connection = (NpgsqlConnection)await database.GetDataSource().OpenConnectionAsync(cancellationToken)
             .ConfigureAwait(false);
         NpgsqlCommand? command = null;
@@ -237,16 +232,17 @@ internal sealed class PostgreSqlBlobStore(
         var transferred = false;
         try {
             command = BlobContentRows.CreateRangeCommand(
-                connection, metadata, options.Value.ContentRowSize, start, end);
+                connection, metadata, storeOptions.Value.ContentRowSize, start, end);
             reader = await command
                 .ExecuteReaderAsync(CommandBehavior.SequentialAccess, cancellationToken)
                 .ConfigureAwait(false);
-            // The range starts with a row, unless the guard refused the statement.
+            // The part starts with a row, unless the guard refused the statement.
             if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return null;
 
             var download = new BlobDownload(
                 ToMetadata(metadata),
                 new RowReaderContentStream(command, reader, metadata.Id, start, end),
+                range,
                 new StreamingReadResources(connection, command, reader));
             transferred = true;
 

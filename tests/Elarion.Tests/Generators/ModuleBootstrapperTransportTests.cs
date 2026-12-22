@@ -1118,8 +1118,9 @@ public sealed class ModuleBootstrapperTransportTests {
 
         var generated = RunGenerator(modulesSource, out var compilationWithGenerated);
 
-        // Streamed to the body after the pipeline, and advertised as binary like the in-memory file tier.
-        generated.Should().Contain("app.MapGet(\"files/{id}/content\",");
+        // Streamed to the body after the pipeline, and advertised as binary like the in-memory file tier. HEAD reaches the
+        // same endpoint, with its checks, and answers the headers alone.
+        generated.Should().Contain("app.MapMethods(\"files/{id}/content\", new[] { \"GET\", \"HEAD\" },");
         generated.Should().Contain("global::Elarion.AspNetCore.ElarionHttpResults.ToStreamedFileResult(");
         generated.Should().Contain(
             ".WithMetadata(new global::Microsoft.AspNetCore.Http.ProducesResponseTypeMetadata(200, null, new[] { \"application/octet-stream\" }))");

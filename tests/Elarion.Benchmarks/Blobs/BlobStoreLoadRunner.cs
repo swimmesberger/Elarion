@@ -5,6 +5,7 @@ using Elarion.Abstractions.Pipeline;
 using Elarion.Blobs;
 using Elarion.Blobs.PostgreSql;
 using Elarion.Migrations;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -236,8 +237,10 @@ public static class BlobStoreLoadRunner {
         await CleanAsync(connectionString);
     }
 
-    // 1 MiB at offset 300 MiB of a 512 MiB blob, median of five, on both read paths.
+    // Parts of a 512 MiB blob on both read paths: a whole row, and small parts from the middle of one, where what the
+    // server sends beside the part shows.
     private static async Task RangeAsync(string connectionString, int rowSize) {
+        const int repeats = 51;
         await using var host = BuildHost(connectionString, rowSize);
         BlobRef blobRef;
         await using (var scope = host.CreateAsyncScope()) {
@@ -245,33 +248,54 @@ public static class BlobStoreLoadRunner {
                 .SaveAsync(Request("range"), new GeneratedStream(512 * MiB, 7), CancellationToken.None);
         }
 
-        async Task<double> MedianAsync(bool inTransaction) {
-            var times = new List<double>();
-            for (var i = 0; i < 6; i++) {
-                await using var scope = host.CreateAsyncScope();
-                var store = (PostgreSqlBlobStore)scope.ServiceProvider.GetRequiredService<IBlobStore>();
-                await using var transaction = inTransaction
-                    ? await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
-                        .BeginAsync(UnitOfWorkOptions.Default, CancellationToken.None)
-                    : null;
-                // The metadata read opens the session's connection first, so the timing covers the range alone.
-                await store.GetMetadataAsync(blobRef, CancellationToken.None);
-                var watch = Stopwatch.StartNew();
-                await using (var download = await store.OpenReadAsync(blobRef, 300 * MiB, MiB, CancellationToken.None)) {
-                    await download!.Content.CopyToAsync(Stream.Null);
-                }
+        // The times come from a direct connection, the bytes from one read of a second host behind the forwarder.
+        await using var forwarder = new CountingForwarder(connectionString);
+        await using var counted = BuildHost(forwarder.ConnectionString, rowSize);
 
-                watch.Stop();
-                if (i > 0) times.Add(watch.Elapsed.TotalMilliseconds);
+        async Task<(double Milliseconds, long Received)> ReadPartAsync(
+            ServiceProvider services, BlobReadOptions part, bool inTransaction) {
+            await using var scope = services.CreateAsyncScope();
+            var store = scope.ServiceProvider.GetRequiredService<IBlobStore>();
+            await using var transaction = inTransaction
+                ? await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+                    .BeginAsync(UnitOfWorkOptions.Default, CancellationToken.None)
+                : null;
+            // The metadata read opens the session's connection first, so the timing covers the range alone.
+            await store.GetMetadataAsync(blobRef, CancellationToken.None);
+            var before = forwarder.Received;
+            var watch = Stopwatch.StartNew();
+            await using (var download = await store.OpenReadAsync(blobRef, part, CancellationToken.None)) {
+                await download!.Content.CopyToAsync(Stream.Null);
             }
 
+            return (watch.Elapsed.TotalMilliseconds, forwarder.Received - before);
+        }
+
+        async Task<string> MeasureAsync(BlobReadOptions part, bool inTransaction) {
+            var times = new List<double>();
+            // The first read opens connections and warms the server's buffers; it does not count.
+            await ReadPartAsync(host, part, inTransaction);
+            for (var i = 0; i < repeats; i++) times.Add((await ReadPartAsync(host, part, inTransaction)).Milliseconds);
+
             times.Sort();
-            return times[times.Count / 2];
+            await ReadPartAsync(counted, part, inTransaction);
+            var (_, received) = await ReadPartAsync(counted, part, inTransaction);
+            return $"{times[times.Count / 2]:F2} ms | {received / 1024.0:N1} KiB";
         }
 
         Console.WriteLine();
-        Console.WriteLine("Range read, 1 MiB at offset 300 MiB of a 512 MiB blob, median of five");
-        Console.WriteLine($"| Streaming | {await MedianAsync(false):F2} ms | In a transaction | {await MedianAsync(true):F2} ms |");
+        Console.WriteLine($"Range reads of a 512 MiB blob, median of {repeats}, with the bytes received from the server");
+        Console.WriteLine("| Part | Streaming | Received | In a transaction | Received |");
+        Console.WriteLine("|---|---|---|---|---|");
+        foreach (var (name, part) in new (string, BlobReadOptions)[] {
+                     ("4 KiB from the middle of a row", new() { Offset = 300 * MiB + rowSize / 2, Length = 4096 }),
+                     ("64 KiB from the middle of a row", new() { Offset = 300 * MiB + rowSize / 2, Length = 65536 }),
+                     ("4 KiB across two rows", new() { Offset = 300 * MiB - 2048, Length = 4096 }),
+                     ("1 MiB, one row", new() { Offset = 300 * MiB, Length = MiB }),
+                     ("16 MiB from the middle of a row", new() { Offset = 300 * MiB + rowSize / 2, Length = 16 * MiB })
+                 })
+            Console.WriteLine($"| {name} | {await MeasureAsync(part, false)} | {await MeasureAsync(part, true)} |");
+
         await CleanAsync(connectionString);
     }
 

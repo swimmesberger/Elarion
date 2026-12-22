@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
+using Elarion.Abstractions;
 
 namespace Elarion.Blobs;
 
@@ -60,6 +61,88 @@ public static class BlobStoreExtensions {
             ? request with { ContentLength = stream.Length }
             : request;
         return SaveAndDisposeAsync(store, hinted, stream, cancellationToken);
+    }
+
+    /// <summary>
+    /// Opens a whole stored blob for streaming reads. <see cref="IBlobStore.OpenReadAsync"/> opens a part of one.
+    /// </summary>
+    /// <returns>
+    /// A disposable <see cref="BlobDownload"/> carrying the metadata and an open content stream, or
+    /// <c>null</c> when the blob does not exist. The caller must dispose the result.
+    /// </returns>
+    public static Task<BlobDownload?> OpenReadAsync(
+        this IBlobStore store,
+        BlobRef blobRef,
+        CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(store);
+
+        return store.OpenReadAsync(blobRef, BlobReadOptions.Whole, cancellationToken);
+    }
+
+    /// <summary>
+    /// A stored blob as the streamed file of an HTTP response, which opens only what an answer sends: the whole blob, the
+    /// range a client asked for, or nothing for a <c>HEAD</c> request or a client that has the file already.
+    /// </summary>
+    /// <remarks>
+    /// Reads the metadata now, so a missing blob can still be answered as one, and opens the content when the response is
+    /// written, after the handler's unit of work. See <see cref="ToStreamedFile"/> for what the file states.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// var file = await blobs.ToStreamedFileAsync(document.Blob, ct);
+    /// if (file is null) return AppError.NotFound("No such document.");
+    /// return file with { FileName = document.FileName, CacheControl = "private, max-age=3600" };
+    /// </code>
+    /// </example>
+    /// <returns>The file, or <c>null</c> when the blob does not exist.</returns>
+    public static async Task<ElarionStreamedFile?> ToStreamedFileAsync(
+        this IBlobStore store,
+        BlobRef blobRef,
+        CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(store);
+
+        var metadata = await store.GetMetadataAsync(blobRef, cancellationToken).ConfigureAwait(false);
+        return metadata is null ? null : store.ToStreamedFile(metadata);
+    }
+
+    /// <summary>
+    /// The blob <paramref name="metadata"/> describes as the streamed file of an HTTP response, for a caller that has read
+    /// the metadata already, for example to check who owns the blob.
+    /// </summary>
+    /// <remarks>
+    /// The file states the blob's content type, its size and, when the store recorded one, its hash
+    /// (<see cref="BlobMetadata.ContentSha256"/>) as the entity tag. It states no modification time, because
+    /// <see cref="BlobMetadata.CreatedAt"/> does not change with the content in every store, and no file name, because a
+    /// storage name may hold more than the client should see: set <see cref="ElarionStreamedFile.FileName"/>. When the
+    /// content is opened, a blob that is gone answers <c>404</c>, and one whose content was replaced since the metadata was
+    /// read answers <c>409</c> with <see cref="ErrorCodes.ConcurrencyConflict"/>, so the headers never describe another
+    /// version than the bytes.
+    /// </remarks>
+    public static ElarionStreamedFile ToStreamedFile(this IBlobStore store, BlobMetadata metadata) {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(metadata);
+
+        return ElarionStreamedFile.FromRanges(
+            async (range, cancellationToken) => {
+                var download = await store.OpenReadAsync(
+                        new BlobRef { Value = metadata.Id },
+                        new BlobReadOptions { Offset = range.Offset, Length = range.Length },
+                        cancellationToken)
+                    .ConfigureAwait(false);
+                if (download is null) return AppError.NotFound("The file no longer exists.");
+
+                if (download.Metadata.Size == metadata.Size
+                    && download.Metadata.ContentSha256 == metadata.ContentSha256)
+                    return ElarionStreamedFile.FromStream(download.Content, metadata.ContentType, download);
+
+                await download.DisposeAsync().ConfigureAwait(false);
+                return AppError.Conflict(
+                    "The file was replaced while it was opened. Request it again.", ErrorCodes.ConcurrencyConflict);
+            },
+            metadata.ContentType,
+            metadata.Size) with {
+            EntityTag = metadata.ContentSha256
+        };
     }
 
     /// <summary>

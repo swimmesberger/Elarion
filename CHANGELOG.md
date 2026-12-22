@@ -9,6 +9,22 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A part of a blob is read without the rest, and file downloads can be resumed** (`Elarion.Abstractions`,
+  `Elarion.Blobs`, `Elarion.Blobs.PostgreSql`, `Elarion.Blobs.Azure`, `Elarion.AspNetCore`,
+  `Elarion.Blobs.AspNetCore`, ADR-0257, spec 0096).
+  `blobs.OpenReadAsync(blobRef, new BlobReadOptions { Offset = …, Length = … }, ct)` opens the bytes from an offset on,
+  up to a length; `BlobDownload.Range` says which ones it holds, and its metadata still describes the whole blob. Every
+  store answers alike at the edges: a part is cut at the end of the blob, and one past the end is empty. PostgreSQL
+  cuts the part out in the server: reading 4 KiB from the middle of a 512 MiB blob sends 4.6 KiB and reads 2 of its
+  67,584 content pages.
+  `blobs.ToStreamedFileAsync(blobRef, ct)` makes a blob the response of an `[HttpEndpoint]` handler or of an endpoint
+  the host maps, and `ElarionStreamedFile.FromRanges(open, contentType, length)` does it for any content that can be
+  opened at a byte. Such a file answers one `Range` with `206` and opens only that part, an unsatisfiable one with
+  `416`, `If-None-Match` with `304`, and the whole file with `Content-Length`, `Accept-Ranges` and the blob's SHA-256 as
+  its `ETag`. `If-Range` gives the rest only of exactly the version the client has. Several ranges in one request are
+  answered with the whole file. `MapElarionBlobDownloads()` answers the same way, after the same ownership checks. See
+  [Reading a part of a blob](https://elarion.wimmesberger.dev/docs/capabilities/blob-storage#reading-a-part-of-a-blob)
+  and [Ranges and resumed downloads](https://elarion.wimmesberger.dev/docs/capabilities/transports/http-endpoints#ranges-and-resumed-downloads).
 - **`Result.Success(value)` infers the result type, so a stream handler returns its sequence without naming it**
   (`Elarion.Abstractions`). `Result.Success(Rows(ct))` is `Result<IAsyncEnumerable<Row>>`. C# applies no user-defined
   conversion from an interface type, so `return Rows(ct);` does not compile, and a handler wrote
@@ -1285,6 +1301,16 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **BREAKING: `IBlobStore.OpenReadAsync` takes the part to open** (`Elarion.Blobs`, ADR-0257, spec 0096). Code that calls
+  `OpenReadAsync(blobRef, ct)` compiles unchanged: it is now an extension method that opens the whole blob. A store of
+  your own, or a test double, implements `OpenReadAsync(BlobRef, BlobReadOptions, CancellationToken)`: settle the part
+  with `options.Within(size)`, open only those bytes, and pass the range to the new constructor of `BlobDownload`. A
+  mocking library must set up that method, not the extension.
+- **`HEAD` answers on every `[HttpEndpoint]` `GET` handler that returns `ElarionStreamedFile`, and on the blob download
+  endpoint** (`Elarion.Generators`, `Elarion.AspNetCore.OpenApi`, `Elarion.Blobs.AspNetCore`, ADR-0257). It was a `405`.
+  The handler runs with all its checks, and no content is sent; a ranged file does not even open it. If you mapped
+  `HEAD` on such a route yourself, remove that endpoint: the two are ambiguous. The document of `AddElarionOpenApi`
+  describes the `GET` alone; a plain `AddOpenApi` shows both.
 - **BREAKING: the PostgreSQL blob store keeps content in rows of a fixed size, so a blob may be larger than 1 GiB and
   the database server holds about one row per read or write** (`Elarion.Blobs.PostgreSql`, ADR-0254, spec 0095).
   **Stop every node of the release before, then start this one.** The migration changes the tables, and the two releases
@@ -1305,8 +1331,8 @@ minor releases may include breaking changes.
   and renames `blob_contents.data` to `content`; it also runs on tables an EF Core model created and on tables a
   publication publishes. An old blob is read in pieces too, unless PostgreSQL had stored it compressed; then it is read
   whole until it is saved again. Version 2 of `Elarion.Blobs.StagedUploads` moves the bytes of uploads in progress into
-  rows and drops `staged_uploads.data`; that stream now runs after `Elarion.Blobs`. The interfaces are unchanged. SQL of
-  your own that reads `blob_contents` must read the rows of a blob in `byte_offset` order.
+  rows and drops `staged_uploads.data`; that stream now runs after `Elarion.Blobs`. This change leaves the interfaces as
+  they are. SQL of your own that reads `blob_contents` must read the rows of a blob in `byte_offset` order.
   See [Content I/O](https://elarion.wimmesberger.dev/docs/capabilities/blob-storage#content-io).
 - **BREAKING: an app password has an owner that is a person or a service account** (`Elarion.AppPasswords`,
   `Elarion.AppPasswords.PostgreSql`, `Elarion.AppPasswords.AspNetCore`, ADR-0256, spec 0094). Calls of `IAppPasswords` with
@@ -2027,6 +2053,13 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A streamed file from a seekable stream answers ranges, and starts where the stream stands** (`Elarion.AspNetCore`).
+  A `Range` request got the whole file. It now gets the part when the file states an `EntityTag` or `LastModified`. A
+  stream handed over at a later position than its start announced the length of the whole stream, so the download broke
+  off; it now announces what is left.
+- **An Azure blob saved again while it is opened no longer mixes two versions** (`Elarion.Blobs.Azure`). The content was
+  opened without checking that it belongs to the metadata read before. The store now reads both again, three times at
+  most, and then fails with an `IOException`.
 - **Leaving `QueryUnbufferedAsync` early no longer reads the rest of the result** (`Elarion.Sql`). A `break`, a `Take`
   or an exception disposed the reader, and Npgsql then read every row that was left before the call returned: 1.3 s
   after 10 of 3,000,000 rows. Outside a transaction the enumeration now cancels the command first, so the server stops

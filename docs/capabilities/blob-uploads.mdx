@@ -410,7 +410,7 @@ is never committed is garbage-collected after its TTL.
 The read side is the owner-scoped streaming download endpoint:
 
 ```csharp
-app.MapElarionBlobDownloads().RequireAuthorization();   // GET {prefix}/{blobId}; requires AddElarionBlobUploads
+app.MapElarionBlobDownloads().RequireAuthorization();   // GET, HEAD {prefix}/{blobId}; requires AddElarionBlobUploads
 ```
 
 `GET /{blobId}` streams the blob with its content type and leaf file name (`Content-Disposition:
@@ -418,6 +418,10 @@ attachment`), applying the same exact-owner, fail-closed check as cancel — a m
 unowned, committed, or someone else's blob is `404`, so ownership is never leaked. Once a handler commits a blob to
 a record, the record's own (authorized) download path serves it; the uploader cannot keep reading it here after
 losing access to the record.
+
+A client can [resume a broken download or read a part of the file](/docs/capabilities/transports/http-endpoints#ranges-and-resumed-downloads),
+and `HEAD` answers the size and the entity tag without the content. The check of the owner comes first for each of these
+requests.
 
 **Import (large upload → processing handler):**
 
