@@ -2,7 +2,7 @@
 type: Research note
 title: "How PostgreSQL stores a blob and serves a part of it"
 description: "What happens inside PostgreSQL between a byte range of a blob and the pages it reads: content rows, TOAST pointers, chunks of 1,996 bytes, four to a page, and the slice fetch behind substring; with a diagram, page counts on the store's own tables, and which of these details could make the blob store faster later."
-generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T09:06:00Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T09:13:00Z }
 status: draft
 stale_after: 2027-12-31
 sources:
@@ -13,6 +13,7 @@ sources:
   - https://github.com/postgres/postgres/blob/7f00ee890f5d87c1d3c2b96891b863a8fa06c2a6/src/backend/access/heap/heaptoast.c#L639-L804
   - https://github.com/postgres/postgres/blob/7f00ee890f5d87c1d3c2b96891b863a8fa06c2a6/src/backend/access/common/detoast.c#L214-L340
   - https://github.com/postgres/postgres/blob/7f00ee890f5d87c1d3c2b96891b863a8fa06c2a6/src/include/access/heaptoast.h#L71-L89
+  - https://github.com/postgres/postgres/blob/7f00ee890f5d87c1d3c2b96891b863a8fa06c2a6/src/include/varatt.h#L18-L39
 ---
 # How PostgreSQL stores a blob and serves a part of it
 
@@ -78,8 +79,8 @@ Blue is read, grey is not. Chunk 3 lies on the page that is read, but nothing co
    file. The content statement compares both again, so it never serves bytes of another version.
 2. **The content row.** The index on `(blob_id, byte_offset)` finds the row that holds the first byte: the greatest offset
    not above it. The content is not in that row. The row has about 100 bytes, and 18 of them are a **TOAST pointer**: the
-   length of the value and the number it has in the TOAST table. PostgreSQL moves a value out of the row when the row
-   would pass about 2 kB.
+   length of the value and the number it has in the TOAST table ([below](#what-the-toast-pointer-holds)). PostgreSQL
+   moves a value out of the row when the row would pass about 2 kB.
 3. **The chunks.** The TOAST table is an ordinary table that PostgreSQL keeps for the large values of another one. It has
    three columns, `chunk_id`, `chunk_seq` and `chunk_data`, and an index on the first two. A chunk holds 1,996 bytes, a
    size chosen so that four of them fill a page.
@@ -89,6 +90,33 @@ Blue is read, grey is not. Chunk 3 lies on the page that is read, but nothing co
    It copies the wanted bytes of each into the result, and only the result goes to the client.
 
 So a range costs a few index pages, one page for the row, and one page per 7,984 bytes of content.
+
+## What the TOAST pointer holds
+
+When PostgreSQL moves a value out of a row, it leaves 18 bytes in its place, in the row of `blob_contents` itself
+([`varatt_external`](https://github.com/postgres/postgres/blob/7f00ee890f5d87c1d3c2b96891b863a8fa06c2a6/src/include/varatt.h#L18-L39)):
+
+| Field | Size | Holds | For a row of 1 MiB |
+|---|---|---|---|
+| header | 2 bytes | the mark that this is a pointer and not the value | |
+| `va_rawsize` | 4 bytes | the size of the original value, with 4 bytes for its length header | 1,048,580 |
+| `va_extinfo` | 4 bytes | the size as stored in the TOAST table, and the compression method | 1,048,576 |
+| `va_valueid` | 4 bytes | the number of the value: the `chunk_id` of its chunks | for example 20767 |
+| `va_toastrelid` | 4 bytes | the TOAST table it is in | |
+
+Two functions answer from these fields alone:
+
+- `octet_length(content)` is `va_rawsize` without the 4 bytes: the size of the content.
+- `pg_column_size(content)` is the size in `va_extinfo`: what the value takes in storage, not counting what chunks and
+  pages add.
+
+The page with the row is read anyway, so asking for the sizes reads nothing more. The store uses that to notice a
+compressed value before it cuts one: `pg_column_size(content) < octet_length(content)`. PostgreSQL decides it by the same
+comparison ([`VARATT_EXTERNAL_IS_COMPRESSED`](https://github.com/postgres/postgres/blob/7f00ee890f5d87c1d3c2b96891b863a8fa06c2a6/src/include/varatt.h#L348-L357)).
+
+- A value small enough to stay in its row has no pointer. A header of 1 or 4 bytes before its bytes holds the length.
+- `length` on `text` is not free. It counts characters, and in UTF-8 PostgreSQL has to read the whole text for that.
+- The pointer knows its own row only. The size of the whole file is `stored_blobs.size`.
 
 ## What it costs
 
@@ -117,8 +145,8 @@ Storage follows from the same layout. A row of 1 MiB takes 526 chunks on 132 pag
 - **The setting does not change a value that is already compressed.** Copying such a value into an `EXTERNAL` column with
   `INSERT ... SELECT` leaves it compressed (*measured*). Content the store saves comes from the client and is never
   compressed; content from before ADR-0254 can be.
-- **Asking for the length is free.** `octet_length` and `pg_column_size` read the pointer and no chunk (*measured*). The
-  store's statement lays out its pieces with them before it touches content.
+- **Asking for the length is free.** `octet_length` and `pg_column_size` read the [pointer](#what-the-toast-pointer-holds)
+  and no chunk (*measured*). The store's statement lays out its pieces with them before it touches content.
 - **Moving a row is free, copying is not.** An `UPDATE` that leaves the value alone keeps the pointer. For 64 rows of 1 MiB
   it wrote 52 kB to the log (*measured*). Completing an upload and replacing a blob rely on this.
 - **Bytes and text differ.** `substring` on `text` counts characters. In UTF-8 it cannot calculate where one starts, so
