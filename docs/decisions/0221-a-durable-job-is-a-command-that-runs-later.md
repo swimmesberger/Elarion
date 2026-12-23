@@ -137,9 +137,9 @@ Two experiments with plain SQL on one machine; neither is a load test.
   belongs in a `[NoTransaction]` handler; the worker warns.
 - A dead worker's jobs start again after about a minute, not at once.
 - A job enqueued on another node's behalf waits up to one polling interval.
-- The claim is serial. At the tier Elarion targets this is enough: one database starts 1,800 to 1,950 jobs per second,
-  however many nodes there are ([plan 0068](../../specs/0068-durable-jobs.plan.md), "What the figures say"), and an
-  application beyond it needs a dedicated engine.
+- The claim is serial. At the tier Elarion targets this is enough: with ten nodes one database starts 2,700 to 3,200
+  jobs per second ([plan 0068](../../specs/0068-durable-jobs.plan.md), "With the cheaper claim"), and an application
+  beyond it needs a dedicated engine.
 - The command is stored as JSON for as long as the job is kept. Its members are a stored contract: a waiting job of an
   older version must still be readable.
 

@@ -91,6 +91,16 @@ and `Replace` first update a job that waits under a former name, in one statemen
 write lock: sweep, then per queue with room take due rows of known names whose key is not running, one per key, with
 `FOR UPDATE SKIP LOCKED`, and set worker, attempt and start. The unique index on running keys is the second line.
 
+- **The claim does what the poll's read found.** That read says which reasons hold: a due job, a worker or a lost job to
+  sweep, a running job of this worker that no run owns, a cancel request. The claim leaves out the statements of the
+  others. The read is outside the lock, so a reason can become true right after it; the next poll reads again, under
+  constant load too, and a poll follows every run that ends. A claim made without the read does everything: one because
+  the renewal is due, one for a schedule, and the claims of `DrainAsync` and `StartDueSchedulesAsync`.
+- **One statement takes the lock and renews the worker** on PostgreSQL. A claim for due jobs of one queue then waits
+  four times for the database: lock and renewal, due rows, start, commit.
+- **The room is counted once the lock is held.** Runs that end while the claim waits for its turn leave places it can
+  fill, so a busy worker takes ten jobs per claim, without a delay that holds a job back.
+
 **Lease** (FR-033 to FR-037). Renewed every 10 seconds for 30. The sweep marks an expired worker as suspected and,
 when 10 seconds later the mark still stands, moves its jobs by their rules. A renewal clears the mark. The renewal and
 the poll also bring back `cancel_requested` for the worker's own jobs.
@@ -136,6 +146,10 @@ changes, with the two-step migration: payload becomes command, job class becomes
 - `Jobs/JobLeaseTests`: the two experiments of the ADR, first of all: repeatable read and serializable handlers finish
   while the lease is renewed; a transaction longer than the lease does not cause a takeover; a dead worker does
   (FR-033 to FR-036).
+- `Jobs/JobClaimReasonsTests`: each reason of the poll's read on its own; what a claim left out is found by the next
+  read; under constant load a dead worker's job moves in two steps within the timings, a job without a run runs again
+  and a cancel request stops its run; a claim made without the read does everything; eight claims at once start no job
+  twice.
 - `Jobs/JobCrashTests`: stop a worker before the claim, in the handler, before and after the commit; the random run of
   SC-003; on PostgreSQL a lost job whose move an open command holds, for each of the three locks, for many jobs at once
   and through the worker's loop.
@@ -174,6 +188,102 @@ the last completion. After the drain, 1,000 jobs are enqueued at 100 per second 
 from the enqueue's return to the handler's first line is the start delay. The outbox drains the same number of
 integration events with one consumer through `OutboxDeliveryService`, default `OutboxOptions`.
 
+### With the cheaper claim, 2026-12-22
+
+The claim was changed as **Claim** above describes, to meet the bar of
+[ADR-0232](../docs/decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md), open question 2: with
+ten nodes and handlers that do nothing, no fewer deliveries than the outbox delivers at one node.
+
+Same computer and database settings as in the table of 2026-12-18 below, but other conditions: Podman 6.2, a round trip
+of 0.16 to 0.2 ms, 10,000 jobs per drain (2,000 in the rows with 1 ms and in those of the outbox with 5 ms), and a
+machine that other programs used too. So the former and the new claim ran in turns, one run after the other, and each
+run was checked for a quiet machine (disk below 400 transfers per second, processor more than 62 % idle) right before
+and right after it. The table has the runs that were quiet at both checks, lowest to highest, whatever their result; a row with
+**†** has none, and shows the runs that were quiet before. The former claim is slower here than on 2026-12-18 at ten
+nodes, so compare within this table and not across the two.
+
+| Arm | Work | Nodes | Claim | Runs | Per second | Per claim |
+| --- | --- | ---: | --- | ---: | ---: | ---: |
+| Job, transactional | none | 1 | former | 6 | 1,152 to 1,440 | 5.0 |
+| | | | new | 5 | 2,256 to 2,372 | 9.8 to 10.0 |
+| Job, transactional | none | 3 | former | 1 | 1,759 | 5.0 |
+| | | | new | 2 | 2,460 to 3,914 | 9.9 |
+| Job, transactional | none | 10 | former | 4 | 1,165 to 1,397 | 5.0 |
+| | | | new | 4 | 2,721 to 3,102 | 9.9 to 10.0 |
+| Job, `[NoTransaction]` | none | 1 | former | 6 | 1,287 to 1,577 | 5.0 |
+| | | | new | 5 | 2,445 to 2,613 | 9.9 to 10.0 |
+| Job, `[NoTransaction]` | none | 3 | former | 1 | 1,881 | 5.0 |
+| | | | new | 2 | 3,602 to 4,451 | 9.9 to 10.0 |
+| Job, `[NoTransaction]` | none | 10 | former | 4 | 1,180 to 1,415 | 5.0 |
+| | | | new | 4 | 2,805 to 3,249 | 9.9 to 10.0 |
+| Outbox, one consumer | none | 1 | | 4 | 2,553 to 2,865 | 98.0 to 99.0 |
+| Outbox, inbox, transaction | none | 1 | | 4 | 663 to 744 | 98.0 to 100.0 |
+| Job, transactional | 1 ms | 1 | new | 1 | 1,804 | 5.2 |
+| Outbox, one consumer | 1 ms | 1 | | 1 | 361 | 100.0 |
+| Outbox, inbox, transaction | 1 ms | 1 | | 1 | 241 | 90.9 |
+| Job, transactional | 5 ms | 1 | former | 3 † | 340 to 712 | 3.2 to 3.6 |
+| | | | new | 3 | 905 to 1,016 | 6.2 to 6.8 |
+| Job, transactional | 5 ms | 3 | former | 1 | 1,739 | 5.0 |
+| | | | new | 2 | 2,475 to 2,747 | 5.4 to 5.7 |
+| Job, transactional | 5 ms | 10 | former | 2 | 1,240 to 1,245 | 5.0 |
+| | | | new | 2 | 2,023 to 2,907 | 9.9 |
+| Job, `[NoTransaction]` | 5 ms | 1 | former | 3 † | 397 to 842 | 3.2 to 3.6 |
+| | | | new | 3 | 919 to 933 | 9.3 to 9.7 |
+| Job, `[NoTransaction]` | 5 ms | 3 | former | 1 | 1,857 | 4.9 |
+| | | | new | 2 | 2,273 to 2,685 | 7.3 to 8.3 |
+| Job, `[NoTransaction]` | 5 ms | 10 | former | 2 | 1,575 to 1,634 | 5.0 |
+| | | | new | 2 | 2,881 to 2,937 | 9.9 |
+| Outbox, one consumer | 5 ms | 1 | | 1 | 125 | 90.9 |
+| Outbox, inbox, transaction | 5 ms | 1 | | 1 | 88 | 90.9 |
+
+The arm "Outbox, inbox, transaction" is new: a consumer in the handler form behind the inbox stage, which owns the
+consumer's transaction, on the PostgreSQL inbox. It has the guarantees of a transactional job.
+
+The delay from an enqueue to the start of the run, in milliseconds, on an idle queue at 100 jobs per second. The first
+four rows are from runs of their own with 1,000 jobs each, two or three that were quiet at both checks, the last one from
+the runs above with 300:
+
+| Arm | Work | Nodes | Former claim, p50 | p99 | New claim, p50 | p99 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Job, transactional | none | 1 | 3.5 to 3.7 | 5.9 to 48.1 | 2.6 to 3.1 | 8.7 to 17.0 |
+| Job, transactional | none | 10 | 3.8 to 3.9 | 14.0 to 27.0 | 2.8 to 3.1 | 6.0 to 11.3 |
+| Job, `[NoTransaction]` | none | 1 | 3.1 to 3.2 | 7.1 to 9.1 | 2.3 to 2.8 | 7.0 to 13.0 |
+| Job, `[NoTransaction]` | none | 10 | 3.4 to 3.6 | 16.7 to 16.8 | 2.3 to 3.0 | 6.5 to 6.8 |
+| Both | 5 ms | 10 | 5.8 to 6.6 | 9.0 to 12.0 | 6.4 to 7.2 | 17.4 to 40.0 |
+
+What the figures say:
+
+- **The bar is met, by a small margin.** With ten nodes and handlers that do nothing the job store delivers 2,721 to
+  3,102 per second (transactional; median 2,750) and 2,805 to 3,249 (`[NoTransaction]`; median 2,960), the outbox at one
+  node 2,553 to 2,865 (median 2,660). The medians are 3 % and 11 % above the outbox's, but the ranges overlap: the
+  slowest quiet run of a job arm is below the fastest one of the outbox. Of the runs that were quiet before but not
+  after, one `[NoTransaction]` run (2,457) was below every run of the outbox. Every quiet run is above the 2,514 to 2,593
+  the outbox delivered on 2026-12-18.
+- **At ten nodes the new claim delivers about 2.2 times as much as the former, at one node about 1.7 times.** Two
+  steps did it, told apart in an earlier series at ten nodes: leaving out what the read did not find and joining lock and
+  renewal made each claim shorter, still at five jobs (1,197 to 1,377 before, 1,530 to 2,097 after, transactional);
+  counting the room under the lock then made it ten jobs per claim.
+- **Like for like, a transactional job delivers about three times as much as the outbox at one node** (2,256 to 2,372
+  against 663 to 744) with a consumer that does nothing, 7 times with 1 ms of work and 11 times with 5 ms. There is no
+  duration at which the two are equal. The bare outbox, without inbox and transaction, is ahead of a transactional job
+  only when the consumer does nothing; with 1 ms of work it is at a fifth.
+- **More nodes still do not raise the ceiling.** From three nodes to ten the rate of the former claim fell in this series,
+  and with the new one it falls for a `[NoTransaction]` job that does nothing (3,602 to 4,451 against 2,805 to 3,249);
+  in the other rows the ranges overlap or it stays about level. Three nodes have one or two quiet runs, so this is a
+  hint and no result.
+- **A job on an idle queue starts up to a millisecond sooner** when handlers do nothing. In the runs with 5 ms of work
+  at ten nodes it started later than with the former claim, above all in the slowest cases. Those are two runs per claim
+  with 300 jobs each, right after a drain; why is not found.
+- **About half of the time a claim holds the lock is still round trips.** Sampled at ten nodes, about 55 % of it was
+  waiting for the client's next statement and 15 % for the commit's flush. Joining the read of the due rows with their
+  start would save one more round trip. It is not done: it would be a second form of that statement, for a claim that
+  serves one queue, and the bar is met without it. Committing the claim with `synchronous_commit` off is not done either:
+  after a crash of the database a job with `OnInterrupted.Fail` could start twice.
+
+### The former claim, 2026-12-18
+
+What this table says of the job store holds for the claim as it was then. Its outbox rows still hold.
+
 Measured on 2026-12-18: Apple M4 Pro (14 cores, 48 GB), macOS 26.5.2, .NET 11 with server GC; PostgreSQL 17.12
 (`postgres:17-alpine`) in a Podman 6.0.2 machine with 7 CPUs and 8 GiB, `fsync`, `full_page_writes` and
 `synchronous_commit` on; one statement and its answer take 0.26 ms. No other load on the machine. Three runs of each
@@ -200,7 +310,7 @@ row, lowest to highest:
 | Outbox, one consumer | 5 ms | 3 | 379 to 381 | 503 to 505 | 99.0 to 99.4 | 700 to 887 | 1,004 to 1,013 |
 | Outbox, one consumer | 5 ms | 10 | 1,379 to 1,386 | 518 to 520 | 96.2 to 96.5 | 710 to 815 | 1,003 to 1,008 |
 
-What the figures say:
+What the figures said:
 
 - **A claim takes five jobs on average when runs are short, not one and not ten.** Each run that ends wakes the worker,
   so the next claim starts while the jobs of the last one still count as running, and the room is ten less those: two
@@ -221,8 +331,8 @@ What the figures say:
 
 The conditions limit what follows from this. The nodes share one process and its cores, and the database runs in a
 virtual machine on the same computer: the figures compare the arms and are no capacity of a deployment. The outbox
-consumer is the bare descriptor, without inbox and without transaction, which favours the outbox. Where the two arms
-are equal at one node, between a consumer that does nothing and one that waits 5 ms, is not measured.
+consumer is the bare descriptor, without inbox and without transaction, which favours the outbox; the measurement of
+2026-12-22 has the arm with both.
 
 ## Open for the build
 

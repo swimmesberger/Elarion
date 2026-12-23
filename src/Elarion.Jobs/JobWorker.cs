@@ -281,7 +281,7 @@ internal sealed class JobWorker : BackgroundService {
 
         await store.RegisterAsync(_timings, ct).ConfigureAwait(false);
         try {
-            var result = await store.ClaimAsync(kind.Known, [], _catalog, [], 0, static _ => null, _time,
+            var result = await store.ClaimAsync(kind.Known, [], _catalog, static () => new NodeRoom([], 0), static _ => null, _time,
                     Random.Shared.NextDouble, _json.Options, _timings, due, ct)
                 .ConfigureAwait(false);
             if (result.Schedules is { Errors: [var (name, error), ..] })
@@ -576,7 +576,7 @@ internal sealed class JobWorker : BackgroundService {
                 }
 
                 // No schedule step: the drain runs what is due, and only the test's move of the clock starts schedules.
-                var result = await store.ClaimAsync(kind.Known, [], _catalog, [new QueueRoom(due.Queue, 1)], 1,
+                var result = await store.ClaimAsync(kind.Known, [], _catalog, () => new NodeRoom([new QueueRoom(due.Queue, 1)], 1),
                         static _ => null, _time, Random.Shared.NextDouble, _json.Options, _timings, null, ct)
                     .ConfigureAwait(false);
                 if (!result.Registered)
@@ -663,19 +663,7 @@ internal sealed class JobWorker : BackgroundService {
         if (!store.IsRegistered) await store.RegisterAsync(_timings, ct).ConfigureAwait(false);
 
         var options = _options.CurrentValue;
-        // Every store's runs: the limits are the node's (spec 0070).
         var running = _runs.Values.ToList();
-        var total = Math.Max(0, options.MaxConcurrentJobs - running.Count);
-        // Specs 0084 and 0093: the priorities and the weights, read at every claim as the limits are. A queue without room
-        // stays in the list, so that its turns pass while it is at its limit.
-        var rooms = new List<QueueRoom>(kind.Queues.Length);
-        foreach (var queue in kind.Queues) {
-            options.Queues.TryGetValue(queue, out var limits);
-            var inQueue = running.Count(run => run.Job.Queue == queue);
-            var room = Math.Max(0, Math.Min((limits?.PerNode ?? int.MaxValue) - inQueue, total));
-            rooms.Add(new QueueRoom(queue, room, limits?.Priority ?? 0, limits?.Weight ?? JobQueueOptions.DefaultWeight));
-        }
-
         var now = _time.GetUtcNow();
         Interlocked.Increment(ref _polls);
         store.CountPoll();
@@ -683,24 +671,26 @@ internal sealed class JobWorker : BackgroundService {
         // among them has no run, and the claim moves it (FR-033).
         var owned = running.Where(run => ReferenceEquals(run.Store, store)).Select(static run => run.Job.Id).ToHashSet();
         // An idle poll reads only: the claim's write transaction opens when the read finds work, or when the lease is due
-        // for renewal, so the claim's renewal still gets past a long SQLite transaction first (FR-036).
-        var queuesWithRoom = rooms.Where(static room => room.Room > 0).Select(static room => room.Queue).ToList();
+        // for renewal, so the claim's renewal still gets past a long SQLite transaction first (FR-036). A claim that the
+        // read asked for does what the read found; one for a schedule or the renewal was made without it and does everything.
+        var queuesWithRoom = Room(kind, options, running).Queues.Where(static room => room.Room > 0).Select(static room => room.Queue).ToList();
         // A schedule's time that is due by this node's copy of the rows makes the claim, which handles it under its lock;
         // while none is, the schedules send no statement (spec 0069).
         var schedules = await DueSchedulesAsync(store, now, ct).ConfigureAwait(false);
-        if (schedules is null
-            && !store.RenewalDue(_timings)
-            && !await store.HasWorkAsync(kind.Known, queuesWithRoom, owned, now, ct).ConfigureAwait(false)) {
-            if (running.Any(run => ReferenceEquals(run.Store, store)))
+        var reasons = schedules is null && !store.RenewalDue(_timings)
+            ? await store.HasWorkAsync(kind.Known, queuesWithRoom, owned, now, ct).ConfigureAwait(false)
+            : ClaimReasons.All;
+        if ((reasons & ~ClaimReasons.Cancels) == ClaimReasons.None) {
+            if (reasons.HasFlag(ClaimReasons.Cancels))
                 StopForRequests(await store.ReadCancelRequestsAsync(ct).ConfigureAwait(false));
             await WarnUnknownAsync(store, kind, now, ct).ConfigureAwait(false);
             return;
         }
 
         var result = await store.ClaimAsync(
-                kind.Known, owned, _catalog, rooms, total,
+                kind.Known, owned, _catalog, () => Room(kind, options, _runs.Values.ToList()),
                 queue => options.Queues.TryGetValue(queue, out var limits) ? limits.AcrossNodes : null,
-                _time, Random.Shared.NextDouble, _json.Options, _timings, schedules, ct)
+                _time, Random.Shared.NextDouble, _json.Options, _timings, schedules, ct, reasons)
             .ConfigureAwait(false);
         Interlocked.Increment(ref _claims);
         if (result.Schedules is { } scheduled) Scheduled(store, scheduled, now);
@@ -734,6 +724,21 @@ internal sealed class JobWorker : BackgroundService {
         foreach (var job in result.Claimed) Start(store, job);
 
         await WarnUnknownAsync(store, kind, now, ct).ConfigureAwait(false);
+    }
+
+    // What this node may start while `running` run, those of every store: the limits are the node's (spec 0070). The
+    // priorities and the weights are read at every claim as the limits are (specs 0084 and 0093).
+    private static NodeRoom Room(JobStoreKind kind, JobsOptions options, List<JobRunState> running) {
+        var places = Math.Max(0, options.MaxConcurrentJobs - running.Count);
+        var queues = new List<QueueRoom>(kind.Queues.Length);
+        foreach (var queue in kind.Queues) {
+            options.Queues.TryGetValue(queue, out var limits);
+            var inQueue = running.Count(run => run.Job.Queue == queue);
+            var room = Math.Max(0, Math.Min((limits?.PerNode ?? int.MaxValue) - inQueue, places));
+            queues.Add(new QueueRoom(queue, room, limits?.Priority ?? 0, limits?.Weight ?? JobQueueOptions.DefaultWeight));
+        }
+
+        return new NodeRoom(queues, places);
     }
 
     // The schedules whose time is due, decided on this node's copy of the rows and, when one is, on the rows as they are

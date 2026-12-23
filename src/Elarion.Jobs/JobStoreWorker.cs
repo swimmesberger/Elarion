@@ -244,20 +244,22 @@ internal sealed class JobStoreWorker(
     private static readonly SqlStatement QueueColumn = SqlStatement.Verbatim("j.queue");
 
     /// <summary>
-    /// The read of an idle poll (ADR-0221): one statement outside a write transaction that says whether a claim has
-    /// anything to do. It answers yes for a due waiting job of a known name, in a queue that has room on this node and is
-    /// neither paused (spec 0082) nor held (spec 0092), whose key does not run; for a worker row whose lease expired or
-    /// that is suspected, this worker's own included; for a
-    /// running job of a known name whose worker row is gone; for a running job of this worker that none of its runs owns.
-    /// It is a hint only: the claim decides again under its lock, and nothing of exclusion, limits or takeover rests on
-    /// it.
+    /// The read of a poll (ADR-0221): one statement outside a write transaction that says what a claim has to do.
+    /// <see cref="ClaimReasons.Due"/> for a due waiting job of a known name, in a queue that has room on this node and is
+    /// neither paused (spec 0082) nor held (spec 0092), whose key does not run; <see cref="ClaimReasons.Sweep"/> for a
+    /// worker row whose lease expired or that is suspected, this worker's own included, and for a running job of a known
+    /// name whose worker row is gone; <see cref="ClaimReasons.Unowned"/> for a running job of this worker that none of its
+    /// runs owns; <see cref="ClaimReasons.Cancels"/> for one that someone asked to stop.
+    /// It is a hint only: the claim decides again under its lock, and nothing of exclusion or limits rests on it. A claim
+    /// leaves out the statements of a reason that did not hold. What becomes true after the read is found by the next
+    /// poll's, because every poll that claims on this hint made the read first, whatever load it is under.
     /// </summary>
     /// <param name="known">The names and former names this application knows.</param>
     /// <param name="queuesWithRoom">The queues in which this node may start a job now; empty when it may start none.</param>
     /// <param name="owned">The jobs this worker's runs own, taken before the read.</param>
     /// <param name="now">The application's clock, for due times.</param>
     /// <param name="ct">Cancels the read.</param>
-    public async Task<bool> HasWorkAsync(IReadOnlyCollection<string> known, IReadOnlyCollection<string> queuesWithRoom,
+    public async Task<ClaimReasons> HasWorkAsync(IReadOnlyCollection<string> known, IReadOnlyCollection<string> queuesWithRoom,
         IReadOnlyCollection<Guid> owned, DateTimeOffset now, CancellationToken ct) {
         var workerId = WorkerId;
         await using var scope = Scopes.CreateAsyncScope();
@@ -269,7 +271,7 @@ internal sealed class JobStoreWorker(
         var reasons = await session.QueryValueAsync<long>(
                 $"""
                  SELECT
-                   (SELECT count(*) FROM (
+                   {(int)ClaimReasons.Due} * (SELECT count(*) FROM (
                        SELECT 1 FROM {Tables.Jobs} j
                        WHERE j.state = {JobStates.Waiting} AND j.queue IN {queues} AND j.due_on_utc <= {now}
                          AND j.name IN {known} AND {queuesWithRoom.Count > 0}
@@ -277,23 +279,25 @@ internal sealed class JobStoreWorker(
                          AND (j.job_key IS NULL OR NOT EXISTS (
                              SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
                        LIMIT 1) due)
-                 + (SELECT count(*) FROM (
-                       SELECT 1 FROM {Tables.Workers}
-                       WHERE lease_until < {clock} OR suspected_on IS NOT NULL
-                       LIMIT 1) expired)
-                 + (SELECT count(*) FROM (
-                       SELECT 1 FROM {Tables.Jobs} o
-                       WHERE o.state = {JobStates.Running} AND o.name IN {known}
-                         AND NOT EXISTS (SELECT 1 FROM {Tables.Workers} w WHERE w.id = o.worker_id)
-                       LIMIT 1) lost)
-                 + (SELECT count(*) FROM (
+                 + {(int)ClaimReasons.Sweep} * (SELECT count(*) FROM (
+                       SELECT 1 WHERE EXISTS (
+                               SELECT 1 FROM {Tables.Workers} WHERE lease_until < {clock} OR suspected_on IS NOT NULL)
+                         OR EXISTS (
+                               SELECT 1 FROM {Tables.Jobs} o
+                               WHERE o.state = {JobStates.Running} AND o.name IN {known}
+                                 AND NOT EXISTS (SELECT 1 FROM {Tables.Workers} w WHERE w.id = o.worker_id))) sweep)
+                 + {(int)ClaimReasons.Unowned} * (SELECT count(*) FROM (
                        SELECT 1 FROM {Tables.Jobs} m
                        WHERE m.worker_id = {workerId} AND m.state = {JobStates.Running} AND m.id NOT IN {runs}
                        LIMIT 1) unowned)
+                 + {(int)ClaimReasons.Cancels} * (SELECT count(*) FROM (
+                       SELECT 1 FROM {Tables.Jobs} c
+                       WHERE c.worker_id = {workerId} AND c.state = {JobStates.Running} AND c.cancel_requested = {true}
+                       LIMIT 1) cancels)
                  """,
                 ct)
             .ConfigureAwait(false);
-        return reasons > 0;
+        return (ClaimReasons)reasons;
     }
 
     /// <summary>The jobs of this worker that someone asked to stop, read outside a write transaction.</summary>
@@ -317,8 +321,9 @@ internal sealed class JobStoreWorker(
     /// <summary>
     /// One claim (FR-018 to FR-020, FR-024, FR-025, FR-033): under the claim's lock (PostgreSQL's advisory transaction
     /// lock, SQLite's write lock), renew this worker's lease, move the running jobs of this worker that none of its runs
-    /// owns, sweep, then give each free place to the queue whose turn it is (specs 0084 and 0093) and take there, unless it
-    /// is paused, the due jobs of known names whose key does not run, one per key, in the order of their due times.
+    /// owns and sweep, each only if <paramref name="reasons"/> names it, then give each free place to the queue whose turn
+    /// it is (specs 0084 and 0093) and take there, unless it is paused, the due jobs of known names whose key does not run,
+    /// one per key, in the order of their due times.
     /// </summary>
     /// <remarks>
     /// A running job of this worker without a run is one whose end could not be written while the database was away, or
@@ -330,10 +335,11 @@ internal sealed class JobStoreWorker(
     /// <param name="known">The names and former names this application knows.</param>
     /// <param name="owned">The jobs this worker's runs own, taken before the claim.</param>
     /// <param name="catalog">The jobs, for the rules a sweep moves a lost job by.</param>
-    /// <param name="rooms">
-    /// The queues, with how many of each this node may start now, given every limit of the node, their priorities and weights.
+    /// <param name="room">
+    /// Answers what this node may start now, given every limit of the node. Asked once the claim holds its lock: runs that
+    /// end while the claim waits for the claims of other nodes leave places it can fill, so a claim under contention takes
+    /// more jobs, and the store needs fewer claims for them.
     /// </param>
-    /// <param name="total">How many jobs this node may start now, across queues.</param>
     /// <param name="acrossNodes">The limit across nodes of a queue, or <see langword="null"/>.</param>
     /// <param name="time">The application's clock, for due times.</param>
     /// <param name="random">The jitter.</param>
@@ -344,36 +350,44 @@ internal sealed class JobStoreWorker(
     /// knows; <see langword="null"/> for a claim in which no time is due, which then sends no statement more.
     /// </param>
     /// <param name="ct">Cancels the claim.</param>
+    /// <param name="reasons">
+    /// What <see cref="HasWorkAsync"/> found for this claim. Every reason for a claim made without that read, which then
+    /// does everything.
+    /// </param>
     /// <returns>The claimed jobs, the moves the sweep made, and whether the worker is still registered.</returns>
     public async Task<ClaimResult> ClaimAsync(
         IReadOnlyCollection<string> known,
         IReadOnlyCollection<Guid> owned,
         JobCatalog catalog,
-        IReadOnlyList<QueueRoom> rooms,
-        int total,
+        Func<NodeRoom> room,
         Func<string, int?> acrossNodes,
         TimeProvider time,
         Func<double> random,
         JsonSerializerOptions json,
         JobTimings timings,
         ScheduleClaim? schedules,
-        CancellationToken ct) {
+        CancellationToken ct,
+        ClaimReasons reasons = ClaimReasons.All) {
         var workerId = WorkerId;
         var stamp = Stopwatch.GetTimestamp();
         await using var scope = Scopes.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<ISqlDatabase>();
         await using var tx = await database.BeginTransactionAsync(ct).ConfigureAwait(false);
-        if (Provider == StoreProvider.PostgreSql)
-            await tx.ExecuteAsync($"SELECT pg_advisory_xact_lock(hashtextextended({Tables.ClaimLock}, 0))", ct)
-                .ConfigureAwait(false);
-
         // The claim holds the lock, so its own worker is alive: it renews here too, which on SQLite is the renewal that
-        // got past a long transaction first.
+        // got past a long transaction first. On PostgreSQL the renewal's statement takes the lock, which saves the claims
+        // of every node a round trip: the lease clock is read once the lock is held, since it is computed from the joined
+        // row; a worker row that is gone ends the claim, whether the lock was taken or not; and every later statement takes
+        // a snapshot of its own (read committed), so it sees what the claims before this one committed.
+        var (takeLock, fromLock) = Provider == StoreProvider.PostgreSql
+            ? (new SqlStatement(
+                    $"WITH claim AS MATERIALIZED (SELECT pg_advisory_xact_lock(hashtextextended({Tables.ClaimLock}, 0))) "),
+                SqlStatement.Verbatim("FROM claim "))
+            : (SqlStatement.Empty, SqlStatement.Empty);
         var renewed = await tx.ExecuteAsync(
                 $"""
-                 UPDATE {Tables.Workers}
+                 {takeLock}UPDATE {Tables.Workers}
                  SET lease_until = {JobStatements.LeaseClock(Provider, timings.LeaseDuration)}, suspected_on = NULL
-                 WHERE id = {workerId}
+                 {fromLock}WHERE id = {workerId}
                  """,
                 ct)
             .ConfigureAwait(false);
@@ -385,13 +399,15 @@ internal sealed class JobStoreWorker(
         // The application's clock once the claim holds its lock: a job that ended before is seen as ended, and starts
         // no earlier than that.
         var now = time.GetUtcNow();
-        var unowned = await tx.QueryAsync<JobRow>(
-                $"""
-                 SELECT {JobStatements.Columns} FROM {Tables.Jobs}
-                 WHERE worker_id = {workerId} AND state = {JobStates.Running}
-                 """,
-                ct)
-            .ConfigureAwait(false);
+        var unowned = !reasons.HasFlag(ClaimReasons.Unowned)
+            ? []
+            : await tx.QueryAsync<JobRow>(
+                    $"""
+                     SELECT {JobStatements.Columns} FROM {Tables.Jobs}
+                     WHERE worker_id = {workerId} AND state = {JobStates.Running}
+                     """,
+                    ct)
+                .ConfigureAwait(false);
         unowned.RemoveAll(job => owned.Contains(job.Id));
         var unmovable = new List<(Guid JobId, string Name, Exception Error)>();
         // The ends the moves wrote, for the metrics once the claim committed; only while someone records them.
@@ -400,19 +416,23 @@ internal sealed class JobStoreWorker(
         var waits = Provider == StoreProvider.PostgreSql ? new MoveWaits(tx) : null;
         var unownedHeld = await MoveAsync(tx, unowned, catalog, now, random, json, unmovable, written, waits, ct)
             .ConfigureAwait(false);
-        var (moved, lostHeld) = await SweepAsync(tx, known, catalog, workerId, now, random, json, timings, unmovable,
-                written, waits, ct)
-            .ConfigureAwait(false);
+        var (moved, lostHeld) = !reasons.HasFlag(ClaimReasons.Sweep)
+            ? (0, 0)
+            : await SweepAsync(tx, known, catalog, workerId, now, random, json, timings, unmovable, written, waits, ct)
+                .ConfigureAwait(false);
         // Before the due jobs are looked for, so a job a schedule enqueues starts in this claim.
         var scheduled = schedules is { Schedules.Count: > 0 }
             ? await ScheduleStep.RunAsync(tx, Provider, Tables, Key, schedules.Schedules, schedules.Knows, json, now, waits, ct)
                 .ConfigureAwait(false)
             : null;
 
+        var (rooms, places) = room();
         var turns = _shares.Begin(rooms);
-        var claimed = await StartDueAsync(tx, turns, total, acrossNodes, known, workerId, now, ct).ConfigureAwait(false);
+        var claimed = await StartDueAsync(tx, turns, places, acrossNodes, known, workerId, now, ct).ConfigureAwait(false);
 
-        var cancels = await CancelRequestsAsync(tx, workerId, ct).ConfigureAwait(false);
+        var cancels = reasons.HasFlag(ClaimReasons.Cancels)
+            ? await CancelRequestsAsync(tx, workerId, ct).ConfigureAwait(false)
+            : [];
         // Without the stopping token: a claim that commits must answer its jobs, so the shutdown waits for them or lets
         // them go; one cancelled during its commit could have taken jobs that no run owns.
         await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
@@ -856,6 +876,28 @@ internal sealed class JobStoreWorker(
         await session.ExecuteAsync($"DELETE FROM {Tables.QueueHolds} WHERE held_until < {now}", ct).ConfigureAwait(false);
         return purged;
     }
+}
+
+/// <summary>What a claim has to do, as the read of a poll found it (<see cref="JobStoreWorker.HasWorkAsync"/>).</summary>
+[Flags]
+internal enum ClaimReasons {
+    /// <summary>Nothing: the poll makes no claim.</summary>
+    None = 0,
+
+    /// <summary>A job is due that this node has room for.</summary>
+    Due = 1,
+
+    /// <summary>A worker's lease expired or is suspected, or a running job has no worker any more.</summary>
+    Sweep = 2,
+
+    /// <summary>A job runs under this worker that none of its runs owns.</summary>
+    Unowned = 4,
+
+    /// <summary>Someone asked a job that runs under this worker to stop. No reason for a claim: a poll reads the requests alone.</summary>
+    Cancels = 8,
+
+    /// <summary>Everything: a claim made without the read.</summary>
+    All = Due | Sweep | Unowned | Cancels
 }
 
 /// <summary>What one claim did.</summary>

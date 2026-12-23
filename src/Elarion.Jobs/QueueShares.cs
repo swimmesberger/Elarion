@@ -8,6 +8,14 @@ namespace Elarion.Jobs;
 internal readonly record struct QueueRoom(
     string Queue, int Room, int Priority = 0, int Weight = JobQueueOptions.DefaultWeight);
 
+/// <summary>What a node may start at one moment, given its limits and what it runs.</summary>
+/// <param name="Queues">
+/// Its queues with their room, priority and weight. One without room stays in the list, so that its turns pass while it is
+/// at its limit.
+/// </param>
+/// <param name="Places">How many jobs it may start, across queues.</param>
+internal sealed record NodeRoom(IReadOnlyList<QueueRoom> Queues, int Places);
+
 /// <summary>
 /// How the queues of one store share the jobs this node starts there (ADR-0253): by priority, and among the queues of one
 /// priority in proportion to their weights, by stride scheduling.

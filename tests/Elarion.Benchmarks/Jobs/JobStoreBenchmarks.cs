@@ -115,7 +115,7 @@ public class JobStoreBenchmarks {
 
     [Benchmark]
     public async Task<int> ClaimTenOf100000Waiting() {
-        var result = await _worker.ClaimAsync(_known, _owned, _catalog, _rooms, 10, static _ => null, TimeProvider.System,
+        var result = await _worker.ClaimAsync(_known, _owned, _catalog, () => new NodeRoom(_rooms, 10), static _ => null, TimeProvider.System,
             Random.Shared.NextDouble, _json.Options, JobTimings.Default, null, CancellationToken.None);
         return result.Claimed.Count;
     }

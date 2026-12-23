@@ -206,7 +206,8 @@ public abstract class JobStoreTestBase(IJobStoreFixture fixture) : IAsyncDisposa
         var catalog = host.Services.GetRequiredService<Elarion.Jobs.JobCatalog>();
         string[] known = [.. catalog.All.SelectMany(static job => job.Aliases.Prepend(job.Name))];
         var json = host.Services.GetRequiredService<Elarion.Abstractions.Serialization.IElarionJsonSerialization>().Options;
-        return await store.ClaimAsync(known, [], catalog, [new Elarion.Jobs.QueueRoom("default", 100)], 100, static _ => null,
+        return await store.ClaimAsync(known, [], catalog, static () => new Elarion.Jobs.NodeRoom([new Elarion.Jobs.QueueRoom("default", 100)], 100),
+                static _ => null,
                 host.Services.GetRequiredService<TimeProvider>(), Random.Shared.NextDouble, json, TestTimings.Short,
                 schedules, Ct)
             .WaitAsync(TimeSpan.FromSeconds(20), Ct);
