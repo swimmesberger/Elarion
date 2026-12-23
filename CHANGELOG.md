@@ -1614,6 +1614,16 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **Device keys rest encrypted** (`Elarion.Devices.PostgreSql`, spec 0101, ADR-0262) **[BREAKING]**:
+  `elarion_device_keys` holds each device's HMAC key as a protected value bound to its device id, so a dump or a backup
+  signs in as no device. The host needs an `IColumnProtector`, in Development too, or it does not start: reference
+  `Elarion.DataProtection`, call `AddElarionColumnProtection()` and persist the key ring, or register a protector of your
+  own. Version 2 of the stream `Elarion.Devices` adds the column `protected_key`; the host then encrypts the keys an earlier
+  version stored in the clear when it starts, and no device is paired again. Backups taken before still contain those
+  keys: pair a device again to replace one. During a rolling deployment a node of the earlier version cannot verify a
+  device whose key is already encrypted, and going back to it has the same effect. Losing the key ring now means pairing
+  every device again. A stored key that does not open makes `HmacChallengeVerifier.VerifyAsync` throw
+  `ColumnProtectionException`. See [How device keys rest](docs/capabilities/devices.mdx).
 - **Who calls is decided by what code resolves** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`,
   `Elarion.AspNetCore`, `Elarion.WebPush.AspNetCore`, `Elarion.WebDav`, `Elarion.Testing`, `Elarion.Testing.Sql`,
   `Elarion.Jobs`, `Elarion.Workflows`, `Elarion.DurableObjects`, `Elarion.Sql.Tenancy`, spec 0088, ADR-0246, ADR-0247)

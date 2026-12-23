@@ -21,15 +21,23 @@ builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));   // the
 builder.Services.AddElarionMigrations();                      // creates the tables (stream Elarion.Devices)
 // One call registers the whole chain: pairing service, HMAC verifier, durable stores.
 builder.Services.AddElarionPostgreSqlDeviceIdentity();
+// Device keys rest encrypted: Elarion.DataProtection protects them with the application's key ring.
+builder.Services.AddElarionColumnProtection();
+builder.Services.AddDataProtection()
+    .SetApplicationName("gateway")
+    .PersistKeysToFileSystem(new DirectoryInfo("/var/lib/gateway/keys"));
 ```
+
+Without an `IColumnProtector` the host does not start, in Development either. A protector of your own (a KMS or a vault)
+works in place of `AddElarionColumnProtection()`.
 
 The stores (`Elarion.Devices.PostgreSql`) are written once against the SQL session
 ([ADR-0145](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0145-framework-stores-are-written-once-against-the-sql-session.md)),
 so an EF Core host and an EF-free host wire them the same way, and they are no part of your `DbContext`. Each call
 runs on a session of its own, outside the request's unit of work: a key is read during a connection handshake, and
-provisioning a device commits on its own. Their tables, `elarion_device_keys` and `elarion_device_pairing_codes`, are
-version 1 of the migration stream `Elarion.Devices` (history `elarion_devices_schema_history`); a database whose EF
-Core model created them keeps them and their rows. They run on PostgreSQL only: a reissue holds a transaction-scoped
+provisioning a device commits on its own. Their tables, `elarion_device_keys` and `elarion_device_pairing_codes`, come
+from the migration stream `Elarion.Devices` (history `elarion_devices_schema_history`); a database whose EF Core model
+created them keeps them and their rows. They run on PostgreSQL only: a reissue holds a transaction-scoped
 advisory lock per device.
 
 Tests and single-node demos can use the volatile stores instead — an explicit opt-in, never a
@@ -132,6 +140,30 @@ never be replayed. Unknown device ids pay the same MAC computation as known ones
 not leak which ids exist. `HmacChallengeVerifier.ComputeResponse(key, nonce)` is the device-side
 half, handy for simulators (`Elarion.Connections.Simulation`) and tests.
 
+A stored key that does not open is not an unknown device: `VerifyAsync` throws `ColumnProtectionException` and nobody is
+signed in. See [How device keys rest](#how-device-keys-rest).
+
+## How device keys rest
+
+The server recomputes the device's MAC, so it needs the key itself and cannot store a hash. The database holds each key
+as a [protected value](/docs/capabilities/protected-columns), encrypted through the host's `IColumnProtector` and bound to
+its device id
+([ADR-0262](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0262-device-keys-are-encrypted-at-rest.md)).
+A dump, a backup or a replica signs in as no device, as long as the key ring rests elsewhere or is encrypted; [where the
+key ring rests](/docs/capabilities/protected-columns#where-the-key-ring-rests) has the rules, and a host composed with
+`AddElarion` is held to them at start.
+
+- **Back up the key ring.** Without it every device has to be paired again. The host starts with a key ring that does not
+  open the keys, and logs an error with their number.
+- **Keys from before.** Earlier versions stored the keys in the clear. The host encrypts them when it starts, after its
+  migrations, and no device is paired again. It logs how many. Backups taken before still contain those keys, and the
+  keys still work: pair a device again to replace a key that may have been read.
+- **During a rolling deployment** a node of the earlier version cannot verify a device whose key is already encrypted: the
+  handshake fails, and the device gets in when it reaches a new node. Open connections stay. Going back to the
+  earlier version has the same effect for every device.
+- **A revoked or retired key of the key ring** still opens the device keys; they are encrypted again under the current one
+  when the host starts, or when the device next connects.
+
 ## The device principal
 
 `VerifyAsync` returns a `ClaimsPrincipal` with a stable shape — authentication type
@@ -140,6 +172,5 @@ device-initiated dispatches flow through `ICurrentUser`, `[RequirePermission]`, 
 unchanged. `DevicePrincipal.Create(deviceId, extraClaims)` adds permission claims for devices that
 issue commands; `DevicePrincipal.IsDevice(...)` / `GetDeviceId(...)` recognize it later.
 
-One documented trade-off: keys are raw symmetric material (the server recomputes MACs), the
-self-hosted posture. An id is never the only gate — pair the device principal with the same
-authorization attributes any caller faces, fail-closed.
+One trade-off remains: the keys are symmetric, so the running server can compute what a device computes. An id is
+never the only gate — pair the device principal with the same authorization attributes any caller faces, fail-closed.

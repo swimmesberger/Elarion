@@ -414,7 +414,9 @@ pre-assigned at issue; redeem atomically mints the per-device key; codes stored 
 `HMAC-SHA256(key, nonce)` → `VerifyAsync(deviceId, nonce, mac)` returns the device `ClaimsPrincipal`
 (constant-time; null = reject) → build the ticket with `PrincipalId = deviceId`. The redeem endpoint is
 app-owned and must be rate-limited; sweep expired codes with a `[Job]` that has a `[Schedule]` and calls
-`IPairingCodeStore.DeleteExpiredAsync`.
+`IPairingCodeStore.DeleteExpiredAsync`. Device keys rest encrypted: reference `Elarion.DataProtection` and call
+`AddElarionColumnProtection()` with a persisted key ring (or register your own `IColumnProtector`), or the host does not
+start; a lost key ring means pairing every device again.
 
 Don't hand-roll Basic auth for calendar apps or feed links — `Elarion.AppPasswords` owns app passwords (ADR-0111):
 `AddElarionPostgreSqlAppPasswords(section)` (`Elarion.AppPasswords.PostgreSql`, on the SQL session; its table comes from its own migration stream), your own

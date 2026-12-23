@@ -4,6 +4,7 @@ using Elarion.Devices.PostgreSql;
 using Elarion.Migrations;
 using Elarion.Sql.PostgreSql;
 using Elarion.Sql.Sqlite;
+using Elarion.Tests.Protection;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Xunit;
@@ -12,7 +13,7 @@ namespace Elarion.Tests.Migrations;
 
 /// <summary>
 /// The device identity stores' migration stream (ADR-0143, ADR-0145): <c>elarion_device_keys</c> and
-/// <c>elarion_device_pairing_codes</c> are version 1 of <c>Elarion.Devices</c>, recorded in a history of its own; a
+/// <c>elarion_device_pairing_codes</c> are the stream <c>Elarion.Devices</c>, recorded in a history of its own; a
 /// database whose EF Core model created the tables keeps them and their rows. Docker-gated; each test gets a database
 /// of its own.
 /// </summary>
@@ -32,6 +33,7 @@ public sealed class PostgreSqlDeviceIdentityMigrationStreamTests(PostgreSqlMigra
         services.AddElarionPostgreSql(connectionString);
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
         services.AddElarionPostgreSqlDeviceIdentity();
+        services.AddSingleton(ProtectionTestKeys.Ephemeral());
         return services.BuildServiceProvider();
     }
 
@@ -43,21 +45,22 @@ public sealed class PostgreSqlDeviceIdentityMigrationStreamTests(PostgreSqlMigra
     }
 
     [Fact]
-    public async Task FreshDatabase_CreatesTheTables_AndRecordsVersion1InItsOwnHistory() {
+    public async Task FreshDatabase_CreatesTheTables_AndRecordsItsVersionsInItsOwnHistory() {
         var connectionString = await CreateDatabaseAsync();
         await using var host = BuildHost(connectionString);
 
         var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
         applied.Select(result => (result.Step.Stream, result.Step.Version, result.Outcome))
-            .Should().Equal(("Elarion.Devices", "1", MigrationOutcome.Applied));
+            .Should().Equal(("Elarion.Devices", "1", MigrationOutcome.Applied),
+                ("Elarion.Devices", "2", MigrationOutcome.Applied));
         (await ScalarAsync<long>(connectionString,
                 "SELECT count(*) FROM information_schema.tables "
                 + "WHERE table_name IN ('elarion_device_keys', 'elarion_device_pairing_codes')"))
             .Should().Be(2);
         (await ScalarAsync<string>(connectionString,
-                "SELECT string_agg(version, ',') FROM elarion_devices_schema_history"))
-            .Should().Be("1");
+                "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_devices_schema_history"))
+            .Should().Be("1,2");
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_schema_history")).Should().Be(0);
     }
 
@@ -101,7 +104,7 @@ public sealed class PostgreSqlDeviceIdentityMigrationStreamTests(PostgreSqlMigra
         }
 
         await using var host = BuildHost(connectionString);
-        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().ContainSingle();
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(2);
 
         // No second copy of an index the EF Core model created.
         (await ScalarAsync<long>(connectionString,

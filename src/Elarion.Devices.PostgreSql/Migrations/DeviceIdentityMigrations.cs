@@ -63,3 +63,31 @@ internal sealed class DeviceIdentityTablesMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 2 of the device identity stream (ADR-0262): <c>elarion_device_keys</c> gets <c>protected_key</c>, the key
+/// encrypted at rest, and <c>key</c> may be empty. It converts no row: encrypting needs the host's protector, whose key
+/// ring may not be readable before the plan has run. <see cref="DeviceKeyProtectionStart"/> converts them afterwards.
+/// </summary>
+/// <remarks>A node of an older version keeps writing <c>key</c> alone, which the constraint allows.</remarks>
+internal sealed class DeviceKeyProtectionMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "2";
+
+    /// <inheritdoc />
+    public string Description => "Add the encrypted device key";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion device identity store");
+        return context.ExecuteSqlAsync(
+            """
+            ALTER TABLE elarion_device_keys ALTER COLUMN key DROP NOT NULL;
+            ALTER TABLE elarion_device_keys ADD COLUMN protected_key text;
+            ALTER TABLE elarion_device_keys ADD CONSTRAINT "CK_elarion_device_keys_key"
+                CHECK (key IS NOT NULL OR protected_key IS NOT NULL);
+            """,
+            cancellationToken);
+    }
+}

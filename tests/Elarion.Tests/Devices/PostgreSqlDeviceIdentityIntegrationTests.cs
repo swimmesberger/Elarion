@@ -1,8 +1,10 @@
 using AwesomeAssertions;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Protection;
 using Elarion.Devices;
 using Elarion.Devices.PostgreSql;
 using Elarion.Tests.Infrastructure;
+using Elarion.Tests.Protection;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -236,7 +238,7 @@ public sealed class PostgreSqlDeviceIdentityIntegrationTests(PostgreSqlDeviceIde
             "SELECT character_maximum_length FROM information_schema.columns "
             + "WHERE table_name = 'elarion_device_keys' AND column_name = 'device_id'");
 
-        keyColumns.Should().Be("created_on_utc,device_id,key");
+        keyColumns.Should().Be("created_on_utc,device_id,key,protected_key");
         codeColumns.Should().Be("code_hash,created_on_utc,device_id,expires_on_utc");
         indexes.Should().Be(
             "IX_elarion_device_pairing_codes_device_id,IX_elarion_device_pairing_codes_expires_on_utc,"
@@ -259,7 +261,11 @@ public sealed class PostgreSqlDeviceIdentityIntegrationTests(PostgreSqlDeviceIde
 
 /// <summary>The device identity stores on the shared store fixture: their tables created by the stores' migration stream.</summary>
 public sealed class PostgreSqlDeviceIdentityFixture : PostgreSqlStoreFixture {
+    // One key ring for every host of the fixture, as the nodes of one deployment share it.
+    private readonly IColumnProtector _protector = ProtectionTestKeys.Ephemeral();
+
     protected override void AddStore(IServiceCollection services) {
         services.AddElarionPostgreSqlDeviceIdentity();
+        services.AddSingleton(_protector);
     }
 }
