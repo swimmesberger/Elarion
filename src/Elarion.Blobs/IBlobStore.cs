@@ -20,6 +20,10 @@ public interface IBlobStore {
     /// </param>
     /// <param name="cancellationToken">Token used to cancel the operation.</param>
     /// <returns>A reference to the stored blob.</returns>
+    /// <exception cref="BlobDigestMismatchException">
+    /// The content does not have the <see cref="BlobUploadRequest.ExpectedContentSha256"/>. Nothing was stored, and a blob
+    /// saved under the same name before is unchanged.
+    /// </exception>
     Task<BlobRef> SaveAsync(BlobUploadRequest request, Stream content, CancellationToken cancellationToken);
 
     /// <summary>
@@ -39,6 +43,43 @@ public interface IBlobStore {
     /// content stream of that range, or <c>null</c> when the blob does not exist. The caller must dispose the result.
     /// </returns>
     Task<BlobDownload?> OpenReadAsync(BlobRef blobRef, BlobReadOptions options, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Copies a blob to another place in this store. The content does not pass through the application.
+    /// </summary>
+    /// <remarks>
+    /// The copy has the content, the content type, the size and the recorded hash of one version of the source, and is
+    /// independent of it afterwards. Its state, expiry and owner are the target's, never the source's. A blob at the
+    /// target is replaced as <see cref="SaveAsync"/> replaces it. When the target is the source itself, the content stays
+    /// and the blob takes the target's state, expiry and owner.
+    /// </remarks>
+    /// <param name="source">Reference to the blob to copy.</param>
+    /// <param name="target">The place of the copy, and its lifecycle and owner.</param>
+    /// <param name="cancellationToken">Token used to cancel the operation.</param>
+    /// <returns>
+    /// A reference to the copy, or <c>null</c> when the source does not exist; the target is then unchanged.
+    /// </returns>
+    /// <exception cref="InvalidOperationException">The target is pending, and a committed blob is stored there.</exception>
+    Task<BlobRef?> CopyAsync(BlobRef source, BlobTarget target, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Moves a blob to another place in this store, or renames it. The content does not pass through the application.
+    /// </summary>
+    /// <remarks>
+    /// The same rules as for <see cref="CopyAsync"/>, but the source is gone afterwards: use the returned reference from
+    /// then on. A store that keeps its content apart from the metadata moves it without writing it again. A store without
+    /// transactions copies the blob and then deletes the source, so a failure in between leaves both. When the target is
+    /// the source itself, the blob stays and takes the target's state, expiry and owner.
+    /// </remarks>
+    /// <param name="source">Reference to the blob to move.</param>
+    /// <param name="target">The new place, and the lifecycle and owner the blob has there.</param>
+    /// <param name="cancellationToken">Token used to cancel the operation.</param>
+    /// <returns>
+    /// A reference to the blob at its new place, or <c>null</c> when the source does not exist; the target is then
+    /// unchanged.
+    /// </returns>
+    /// <exception cref="InvalidOperationException">The target is pending, and a committed blob is stored there.</exception>
+    Task<BlobRef?> MoveAsync(BlobRef source, BlobTarget target, CancellationToken cancellationToken);
 
     /// <summary>
     /// Retrieves metadata without loading the blob content.

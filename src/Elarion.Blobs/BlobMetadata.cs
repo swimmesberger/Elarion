@@ -57,9 +57,10 @@ public sealed record BlobMetadata {
     /// Stores compute it while <see cref="IBlobStore.SaveAsync"/> streams the content, so a caller that needs it — to
     /// find the same file uploaded twice, or as an entity tag — never reads the content a second time. It is
     /// <c>null</c> for a blob stored before its store recorded hashes, for one written past the store (another
-    /// producer of the same Azure container), and for a staged upload that the Azure staged-upload store completes by
-    /// a server-side copy. <see cref="BlobStoreExtensions.GetContentSha256Async"/> answers in every case, reading the
-    /// content only when no hash is recorded.
+    /// producer of the same Azure container), for a staged upload that the Azure staged-upload store completes by
+    /// a server-side copy without an expected digest, and for a copy of any of these.
+    /// <see cref="BlobStoreExtensions.GetContentSha256Async"/> answers in every case, reading the content only when no
+    /// hash is recorded.
     /// </remarks>
     public string? ContentSha256 { get; init; }
 }

@@ -83,6 +83,7 @@ public sealed class PostgreSqlStagedUploadRegistrationTests {
         provider.GetServices<ICodeMigration>().Select(step => step.GetType()).Should()
             .BeEquivalentTo([
                 typeof(StagedUploadTableMigration), typeof(StagedUploadContentRowsMigration),
+                typeof(StagedUploadPlaceMigration),
                 typeof(BlobTablesMigration), typeof(BlobContentRowsMigration)
             ]);
         // The staged-upload steps change blob_contents, so the blob stream runs first.

@@ -37,6 +37,20 @@ public sealed record BlobUploadRequest {
     public long? ContentLength { get; init; }
 
     /// <summary>
+    /// Gets the SHA-256 the content must have, as 64 hexadecimal characters, or <c>null</c> to store any content.
+    /// </summary>
+    /// <remarks>
+    /// A store compares it with the hash it computes while it reads the content, before the blob becomes visible. Other
+    /// content fails the save with a <see cref="BlobDigestMismatchException"/>, and a blob stored under the same name
+    /// before stays as it was.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The value is not 64 hexadecimal characters.</exception>
+    public string? ExpectedContentSha256 {
+        get;
+        init => field = ContentSha256.Normalize(value, nameof(ExpectedContentSha256));
+    }
+
+    /// <summary>
     /// Gets the lifecycle state the blob is created in. Defaults to
     /// <see cref="BlobLifecycleState.Committed"/> so a plain save produces a permanent blob.
     /// </summary>

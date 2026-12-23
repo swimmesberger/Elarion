@@ -22,7 +22,7 @@ direct-upload HTTP transports on top of this storage contract.
 
 | Package | Use it in | Contains |
 | --- | --- | --- |
-| `Elarion.Blobs` | Application code | `IBlobStore`, `BlobRef`, `BlobUploadRequest`, `BlobDownload`, `BlobMetadata`, `BlobContent`, listing (`BlobListRequest`/`BlobListing`), and `BlobStoreExtensions`. No provider dependency. |
+| `Elarion.Blobs` | Application code | `IBlobStore`, `BlobRef`, `BlobUploadRequest`, `BlobTarget`, `BlobDownload`, `BlobMetadata`, `BlobContent`, listing (`BlobListRequest`/`BlobListing`), and `BlobStoreExtensions`. No provider dependency. |
 | `Elarion.Blobs.PostgreSql` | Infrastructure / host | The PostgreSQL store on the SQL session, its DI registration, and the migration streams that create its tables. |
 
 ```xml
@@ -91,6 +91,8 @@ The core `IBlobStore` is intentionally small:
 | `GetMetadataAsync` | Loads metadata without content. |
 | `ExistsAsync` | Checks whether a reference exists. |
 | `DeleteAsync` | Deletes a referenced blob. |
+| `CopyAsync(BlobRef, BlobTarget)` | Copies a blob to another place in the store, without its bytes passing through your application (see [Copying and moving](#copying-and-moving)). |
+| `MoveAsync(BlobRef, BlobTarget)` | Moves or renames a blob the same way. |
 | `ListAsync(BlobListRequest)` | Lists one page of blobs — optionally rolled up into virtual directories by a delimiter (see [Listing](#listing-prefixes-as-virtual-directories)). |
 | `ListContainersAsync` | Lists the containers known to the store. |
 
@@ -127,15 +129,89 @@ Copy the hash into your own entity when you query by it, as above: the store is 
 `stored_blobs` has no index on the column.
 
 `ContentSha256` is `null` for a blob without a recorded hash: one stored before your Elarion version recorded
-them, one written to an Azure container by another producer, and one the Azure staged-upload store completes
-by a server-side copy (the bytes never pass the application). Where one code path must serve every blob, call
-`blobs.GetContentSha256Async(blobRef, ct)`: it answers from the metadata, and reads the content once only when
-nothing is recorded.
+them, one written to an Azure container by another producer, one the Azure staged-upload store completes
+by a server-side copy without an [expected hash](#expecting-a-hash) (the bytes never pass the application), and a copy
+of any of these. Where one code path must serve every blob, call `blobs.GetContentSha256Async(blobRef, ct)`: it answers
+from the metadata, and reads the content once only when nothing is recorded.
 
 | Store | Where the hash lives |
 | --- | --- |
 | PostgreSQL | `stored_blobs.content_sha256`, written in the same transaction as the content. |
 | Azure Blob Storage | the blob metadata `elarion_content_sha256`. A save reads the content in 4 MiB blocks and hashes them on the way: up to one block is one Put Blob, more is staged block by block and committed with the hash. |
+
+### Expecting a hash
+
+When you know the SHA-256 the content must have, because the sender announced it or a catalog names it, state it with
+the save. Content with another hash is refused before anyone can read it:
+
+```csharp
+try {
+    await blobs.SaveAsync(
+        new BlobUploadRequest {
+            Container = "packages",
+            Name = fileName,
+            ContentType = "application/octet-stream",
+            ExpectedContentSha256 = announced
+        },
+        body,
+        ct);
+}
+catch (BlobDigestMismatchException mismatch) {
+    return AppError.BusinessRule($"The file arrived with the SHA-256 {mismatch.Actual}.");
+}
+```
+
+Nothing is stored under the name after a mismatch, and a blob that was there keeps its content and its metadata. In a
+unit of work on the PostgreSQL store, the failed save takes back only what it wrote itself: catch the exception, commit,
+and your other writes are kept. The exception carries both hashes, `Expected` and `Actual`.
+
+The hash is 64 hexadecimal characters without a prefix such as `sha256:`; upper and lower case are the same hash.
+Anything else is an `ArgumentException` when the request is created. The completion of a
+[staged upload](/docs/capabilities/blob-uploads#completing-a-staged-upload-yourself) takes the same property.
+
+## Copying and moving
+
+A store copies or moves a blob itself, also into another container. Your application receives and sends none of the
+bytes:
+
+```csharp
+var copy = await blobs.CopyAsync(
+    source, new BlobTarget { Container = "archive", Name = $"{year}/{fileName}" }, ct);
+if (copy is null) return AppError.NotFound("No such file.");
+```
+
+`MoveAsync` takes the same arguments. The old reference finds nothing afterwards, so store the returned one.
+
+| Taken from the source | Stated by the `BlobTarget` |
+| --- | --- |
+| Content, content type, size and the recorded [hash](#content-hash) (none if the source has none) | `InitialState` (`Committed` by default), `ExpiresAt`, `OwnerId` (`null` by default: no owner) |
+
+The owner and the state are deliberately not carried over. Moving a pending upload to its final place makes it permanent
+without a separate commit, and nobody gets rights on the new blob whom you did not name.
+
+Every store treats the edges alike:
+
+| Case | Answer |
+| --- | --- |
+| The source does not exist | `null`; the target is unchanged |
+| A blob exists at the target | It is replaced, as `SaveAsync` replaces it. Its reference stays valid and finds the new content |
+| A pending blob would replace a committed one | `InvalidOperationException`: the committed blob would become collectable |
+| The target is the source | The content stays. The blob takes the target's state, expiry and owner. `MoveAsync` deletes nothing |
+| The source is saved again meanwhile | The copy holds one of the two versions whole, with that version's hash |
+
+What it costs, and what holds when it fails, depends on the store:
+
+- **PostgreSQL**: both join the unit of work, like a save, and a failure or a cancellation leaves source and target as
+  they were. A move changes only the owner of the [content rows](#content-io): moving 512 MiB took about 10 ms in our
+  measurement. A copy duplicates the rows inside the database, so it takes the time, the storage and the write-ahead log
+  of writing the content: seconds for 512 MiB, depending on the disk. Prefer a move when you do not need the original.
+  When several of your records need the same unchanged file, let them refer to one blob instead of copying it.
+- **Azure Blob Storage**: the service copies the blob, and nothing joins your transaction. Four limits follow. When a copy
+  takes the service longer than the request, readers find an empty blob at the target until it is done. If such a copy
+  fails, the target is left empty, and a blob that was there is lost. A move is a copy and then a deletion, so a failure
+  in between leaves both blobs; move again. And the service replaces a blob only with one of the same type: a completed
+  [staged upload](/docs/capabilities/blob-uploads) (an append blob) cannot replace a blob `SaveAsync` stored (a block
+  blob), or the other way round, so delete the target first.
 
 ## Listing: prefixes as virtual directories
 

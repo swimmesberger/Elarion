@@ -345,6 +345,26 @@ minor releases may include breaking changes.
   answered with the whole file. `MapElarionBlobDownloads()` answers the same way, after the same ownership checks. See
   [Reading a part of a blob](https://elarion.wimmesberger.dev/docs/capabilities/blob-storage#reading-a-part-of-a-blob)
   and [Ranges and resumed downloads](https://elarion.wimmesberger.dev/docs/capabilities/transports/http-endpoints#ranges-and-resumed-downloads).
+- **Content is refused before it is visible when it does not have the hash you expect** (`Elarion.Blobs`,
+  `Elarion.Blobs.PostgreSql`, `Elarion.Blobs.Azure`, ADR-0258, spec 0097). `BlobUploadRequest.ExpectedContentSha256` and
+  `StagedUploadCompletion.ExpectedContentSha256` take the SHA-256 as 64 hexadecimal characters. Other content fails with
+  a `BlobDigestMismatchException` that carries both hashes. Nothing appears under the name, a blob already there stays as
+  it was, also when you catch the exception in your own unit of work and commit, and a staged upload is kept, to be
+  completed with the right hash or deleted. See
+  [Expecting a hash](https://elarion.wimmesberger.dev/docs/capabilities/blob-storage#expecting-a-hash).
+- **A staged upload may get its place when it completes** (`Elarion.Blobs`, `Elarion.Blobs.PostgreSql`,
+  `Elarion.Blobs.Azure`, ADR-0258, spec 0097). `StagedUploadCompletion` has `Container` and `Name`, which count over those
+  of the creation, where both are optional now, and `BlobState`, which makes the blob permanent at once. PostgreSQL writes
+  no content again, whatever the place is. Version 3 of the `Elarion.Blobs.StagedUploads` migration stream runs at the
+  next start and rewrites no row. See
+  [Completing a staged upload yourself](https://elarion.wimmesberger.dev/docs/capabilities/blob-uploads#completing-a-staged-upload-yourself).
+- **`IBlobStore.CopyAsync` and `MoveAsync`: a blob is copied or moved inside its store** (`Elarion.Blobs`,
+  `Elarion.Blobs.PostgreSql`, `Elarion.Blobs.Azure`, ADR-0258, spec 0097), also into another container, without its
+  bytes passing through the application. The content, its type, its size and its recorded hash come along; state, expiry
+  and owner are those the `BlobTarget` states: committed and without an owner unless you say otherwise. In PostgreSQL a
+  move hands the content rows over, so 512 MiB move in about 10 ms, and a copy duplicates them inside the server. Both
+  join the unit of work there. Azure has limits of its own. See
+  [Copying and moving](https://elarion.wimmesberger.dev/docs/capabilities/blob-storage#copying-and-moving).
 - **`Result.Success(value)` infers the result type, so a stream handler returns its sequence without naming it**
   (`Elarion.Abstractions`). `Result.Success(Rows(ct))` is `Result<IAsyncEnumerable<Row>>`. C# applies no user-defined
   conversion from an interface type, so `return Rows(ct);` does not compile, and a handler wrote
@@ -1845,6 +1865,12 @@ minor releases may include breaking changes.
   your own, or a test double, implements `OpenReadAsync(BlobRef, BlobReadOptions, CancellationToken)`: settle the part
   with `options.Within(size)`, open only those bytes, and pass the range to the new constructor of `BlobDownload`. A
   mocking library must set up that method, not the extension.
+- **BREAKING: a blob store or staged-upload store of your own has more to do** (`Elarion.Blobs`, ADR-0258, spec 0097). Code
+  that only calls the stores compiles unchanged. An `IBlobStore` must implement `CopyAsync` and `MoveAsync`, and must call
+  `BlobDigestMismatchException.ThrowIfMismatch(request.ExpectedContentSha256, hash)` before it makes content visible; the
+  compiler does not remind you of the second. An `IStagedUploadStore` gets the place from
+  `completion.PlaceFor(container, name)`, since `StagedUploadCreation.Container` and `Name` may be `null`, stores the blob
+  in `completion.BlobState`, and calls `completion.EnsureRepeats(…)` when the upload is already complete.
 - **`HEAD` answers on every `[HttpEndpoint]` `GET` handler that returns `ElarionStreamedFile`, and on the blob download
   endpoint** (`Elarion.Generators`, `Elarion.AspNetCore.OpenApi`, `Elarion.Blobs.AspNetCore`, ADR-0257). It was a `405`.
   The handler runs with all its checks, and no content is sent; a ranged file does not even open it. If you mapped

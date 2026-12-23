@@ -460,6 +460,14 @@ public sealed class TusEndpointsTests {
             return Task.FromResult<BlobMetadata?>(null);
         }
 
+        public Task<BlobRef?> CopyAsync(BlobRef source, BlobTarget target, CancellationToken cancellationToken) {
+            throw new NotSupportedException();
+        }
+
+        public Task<BlobRef?> MoveAsync(BlobRef source, BlobTarget target, CancellationToken cancellationToken) {
+            throw new NotSupportedException();
+        }
+
         public Task<bool> DeleteAsync(BlobRef blobRef, CancellationToken cancellationToken) {
             return Task.FromResult(_content.Remove(blobRef.Value));
         }
