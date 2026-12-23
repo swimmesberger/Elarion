@@ -8,7 +8,7 @@ status: stable
 
 - Status: Accepted
 - Date: 2026-07-04
-- Amended by: [ADR-0258](0258-a-store-checks-an-expected-digest-and-copies-and-moves-blobs-itself.md) (proposed: a completion may name the place
+- Amended by: [ADR-0258](0258-a-store-checks-an-expected-digest-and-copies-and-moves-blobs-itself.md) (a completion may name the place
   and the state of the blob, and the digest its content must have)
 - Related: [ADR-0015](0015-ef-core-transaction-participation.md) (the PostgreSQL completion transaction),
   [ADR-0017](0017-dependency-light-core.md) (seam in the neutral package, providers opt-in),
