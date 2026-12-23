@@ -144,6 +144,7 @@ public package, grouped by capability, with the reason to add each one.
 | Spreadsheets                | `Elarion.Spreadsheets`                             | `.xlsx` exports and templates, and imports with every row and located problem, from generated record mappings      |
 | Calendars                   | `Elarion.Calendars`                                | `.ics` imports with every item and located problem, recurrence expansion, time zones, and deterministic feeds      |
 | Contacts                    | `Elarion.Contacts`                                 | `.vcf` imports of any vCard version with every contact and located error, and vCard 3.0 or 4.0 exports             |
+| Web UI in the executable    | `Elarion.AspNetCore.WebUi`                         | The built web application inside the host's Native AOT executable: compressed at build time, one file to deploy     |
 | Runtime settings            | `Elarion.Settings`                                 | Database persistence on PostgreSQL or SQLite, configuration reload, and PostgreSQL cross-node notifications         |
 | Testing                     | `Elarion.Testing`                                  | The concurrent test call: a command sent many times at once, every result returned in order                         |
 | SQL test fixture            | `Elarion.Testing.Sql`, `.PostgreSql`               | A migrated database per test worker, the host started on it, a rolled-back scope or a reset per test                 |

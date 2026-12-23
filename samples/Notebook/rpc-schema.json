@@ -1,0 +1,1098 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Elarion operation schema",
+  "prefix": "/rpc",
+  "methods": {
+    "comments.add": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "pageSlug": {
+            "type": "string"
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "blocks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "type"
+                  ],
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "paragraph"
+                        },
+                        "runs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string"
+                              },
+                              "style": {
+                                "type": "string",
+                                "default": "None"
+                              },
+                              "link": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "uri",
+                                "default": null
+                              }
+                            },
+                            "required": [
+                              "text"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "runs"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "heading"
+                        },
+                        "level": {
+                          "type": "integer"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "level",
+                        "text"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "quotation"
+                        },
+                        "runs": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/properties/body/properties/blocks/items/anyOf/0/properties/runs/items"
+                          }
+                        },
+                        "source": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "default": null
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "runs"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "required": [
+              "blocks"
+            ]
+          },
+          "mood": {
+            "enum": [
+              "Like",
+              "Insightful",
+              "Question",
+              null
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "pageSlug",
+          "body"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pageSlug": {
+            "type": "string"
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "blocks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "type"
+                  ],
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "paragraph"
+                        },
+                        "runs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string"
+                              },
+                              "style": {
+                                "type": "string",
+                                "default": "None"
+                              },
+                              "link": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "uri",
+                                "default": null
+                              }
+                            },
+                            "required": [
+                              "text",
+                              "style"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "runs"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "heading"
+                        },
+                        "level": {
+                          "type": "integer"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "level",
+                        "text"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "quotation"
+                        },
+                        "runs": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/properties/body/properties/blocks/items/anyOf/0/properties/runs/items"
+                          }
+                        },
+                        "source": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "default": null
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "runs"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "required": [
+              "blocks"
+            ]
+          },
+          "mood": {
+            "enum": [
+              "Like",
+              "Insightful",
+              "Question",
+              null
+            ]
+          },
+          "reactions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "pageSlug",
+          "body",
+          "reactions"
+        ]
+      },
+      "module": "Comments",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        }
+      },
+      "requires": {
+        "anonymous": true
+      }
+    },
+    "comments.list": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "pageSlug": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pageSlug"
+        ]
+      },
+      "result": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "pageSlug": {
+              "type": "string"
+            },
+            "body": {
+              "type": "object",
+              "properties": {
+                "blocks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "type"
+                    ],
+                    "anyOf": [
+                      {
+                        "properties": {
+                          "type": {
+                            "const": "paragraph"
+                          },
+                          "runs": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "text": {
+                                  "type": "string"
+                                },
+                                "style": {
+                                  "type": "string",
+                                  "default": "None"
+                                },
+                                "link": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "format": "uri",
+                                  "default": null
+                                }
+                              },
+                              "required": [
+                                "text",
+                                "style"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "runs"
+                        ]
+                      },
+                      {
+                        "properties": {
+                          "type": {
+                            "const": "heading"
+                          },
+                          "level": {
+                            "type": "integer"
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "level",
+                          "text"
+                        ]
+                      },
+                      {
+                        "properties": {
+                          "type": {
+                            "const": "quotation"
+                          },
+                          "runs": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/items/properties/body/properties/blocks/items/anyOf/0/properties/runs/items"
+                            }
+                          },
+                          "source": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "default": null
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "runs"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "blocks"
+              ]
+            },
+            "mood": {
+              "enum": [
+                "Like",
+                "Insightful",
+                "Question",
+                null
+              ]
+            },
+            "reactions": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "pageSlug",
+            "body",
+            "reactions"
+          ]
+        }
+      },
+      "module": "Comments",
+      "requires": {
+        "anonymous": true
+      },
+      "readOnly": true
+    },
+    "comments.react": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "commentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reaction": {
+            "enum": [
+              "Like",
+              "Insightful",
+              "Question"
+            ]
+          }
+        },
+        "required": [
+          "commentId",
+          "reaction"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pageSlug": {
+            "type": "string"
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "blocks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "type"
+                  ],
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "paragraph"
+                        },
+                        "runs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string"
+                              },
+                              "style": {
+                                "type": "string",
+                                "default": "None"
+                              },
+                              "link": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "uri",
+                                "default": null
+                              }
+                            },
+                            "required": [
+                              "text",
+                              "style"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "runs"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "heading"
+                        },
+                        "level": {
+                          "type": "integer"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "level",
+                        "text"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "quotation"
+                        },
+                        "runs": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/properties/body/properties/blocks/items/anyOf/0/properties/runs/items"
+                          }
+                        },
+                        "source": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "default": null
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "runs"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "required": [
+              "blocks"
+            ]
+          },
+          "mood": {
+            "enum": [
+              "Like",
+              "Insightful",
+              "Question",
+              null
+            ]
+          },
+          "reactions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "pageSlug",
+          "body",
+          "reactions"
+        ]
+      },
+      "module": "Comments",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        }
+      },
+      "requires": {
+        "anonymous": true
+      }
+    },
+    "elarion.session": {
+      "params": {
+        "type": "object"
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "isAuthenticated": {
+                "type": "boolean"
+              },
+              "roles": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "permissions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "isAuthenticated",
+              "roles",
+              "permissions"
+            ]
+          },
+          "modules": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          },
+          "flags": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          },
+          "variants": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "sections": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "user",
+          "modules",
+          "flags",
+          "variants"
+        ]
+      }
+    },
+    "pages.get": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "blocks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "type"
+                  ],
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "paragraph"
+                        },
+                        "runs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string"
+                              },
+                              "style": {
+                                "type": "string",
+                                "default": "None"
+                              },
+                              "link": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "uri",
+                                "default": null
+                              }
+                            },
+                            "required": [
+                              "text",
+                              "style"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "runs"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "heading"
+                        },
+                        "level": {
+                          "type": "integer"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "level",
+                        "text"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "quotation"
+                        },
+                        "runs": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/properties/body/properties/blocks/items/anyOf/0/properties/runs/items"
+                          }
+                        },
+                        "source": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "default": null
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "runs"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "required": [
+              "blocks"
+            ]
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "body",
+          "revision"
+        ]
+      },
+      "module": "Pages",
+      "requires": {
+        "anonymous": true
+      },
+      "readOnly": true
+    },
+    "pages.save": {
+      "params": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "The page\u0027s title, as its heading shows it.",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "blocks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "type"
+                  ],
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "paragraph"
+                        },
+                        "runs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string"
+                              },
+                              "style": {
+                                "type": "string",
+                                "default": "None"
+                              },
+                              "link": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "uri",
+                                "default": null
+                              }
+                            },
+                            "required": [
+                              "text"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "runs"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "heading"
+                        },
+                        "level": {
+                          "type": "integer"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "level",
+                        "text"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "quotation"
+                        },
+                        "runs": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/properties/body/properties/blocks/items/anyOf/0/properties/runs/items"
+                          }
+                        },
+                        "source": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "default": null
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "runs"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "required": [
+              "blocks"
+            ]
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "body"
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "blocks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "type"
+                  ],
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "paragraph"
+                        },
+                        "runs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string"
+                              },
+                              "style": {
+                                "type": "string",
+                                "default": "None"
+                              },
+                              "link": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "uri",
+                                "default": null
+                              }
+                            },
+                            "required": [
+                              "text",
+                              "style"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "runs"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "heading"
+                        },
+                        "level": {
+                          "type": "integer"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "level",
+                        "text"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "quotation"
+                        },
+                        "runs": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/properties/body/properties/blocks/items/anyOf/0/properties/runs/items"
+                          }
+                        },
+                        "source": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "default": null
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "runs"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "required": [
+              "blocks"
+            ]
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "body",
+          "revision"
+        ]
+      },
+      "module": "Pages",
+      "errors": {
+        "concurrency.conflict": {
+          "kind": "conflict"
+        },
+        "concurrency.contended": {
+          "kind": "conflict"
+        },
+        "concurrency.locked": {
+          "kind": "conflict"
+        },
+        "validation": {
+          "kind": "validation",
+          "data": {
+            "type": "object",
+            "properties": {
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fieldErrors": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "required": [
+              "errors"
+            ]
+          }
+        }
+      },
+      "requires": {
+        "anonymous": true
+      }
+    }
+  },
+  "capabilities": {
+    "modules": {
+      "Comments": {
+        "features": []
+      },
+      "Pages": {
+        "features": []
+      }
+    }
+  }
+}

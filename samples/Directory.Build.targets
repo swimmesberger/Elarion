@@ -20,6 +20,13 @@
        web application when it names ElarionUiPackagesDirectory. -->
   <Import Project="$(MSBuildThisFileDirectory)../src/Elarion.AspNetCore/buildTransitive/Elarion.AspNetCore.targets"/>
 
+  <!-- And Elarion.AspNetCore.WebUi's, which puts the web UI a host names in ElarionWebUiDirectory into its assembly
+       (ADR-0259). Its tool is built next to it instead of coming from the package. A project that names none is left alone. -->
+  <PropertyGroup>
+    <ElarionWebUiToolPath>$(MSBuildThisFileDirectory)../src/Elarion.AspNetCore.WebUi.Tool/bin/$(Configuration)/net11.0/dotnet-elarion-webui.dll</ElarionWebUiToolPath>
+  </PropertyGroup>
+  <Import Project="$(MSBuildThisFileDirectory)../src/Elarion.AspNetCore.WebUi/buildTransitive/Elarion.AspNetCore.WebUi.targets"/>
+
   <!-- The contracts generator, which writes what a [DeclaredError] type says about itself (ADR-0210). A package consumer
        gets it with Elarion.Abstractions, in every assembly that has that package in its graph, a contract assembly
        included; the samples reference the project, so it is referenced here for all of them. It writes nothing for an

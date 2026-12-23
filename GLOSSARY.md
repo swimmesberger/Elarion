@@ -1569,6 +1569,16 @@ One of shadcn/ui's semantic CSS variables (`--primary`, `--muted`, `--radius`, â
 Elarion owns the names and neutral defaults; the application sets the values.
 _Avoid_: theme variable, brand colour, CSS var
 
+**Web UI**:
+The files the web application's build writes for the browser: the start page, scripts, styles and images. A host carries
+them in its own executable when its project names their folder (`ElarionWebUiDirectory`), or serves them from a folder
+(ADR-0259). It is the application's, unlike a module's UI package, which is input of that build.
+_Avoid_: frontend (the source and the build), static web assets (ASP.NET's), SPA bundle
+
+**Start page**:
+The web UI's `index.html`, which the host also answers for an address the web application resolves in the browser.
+_Avoid_: fallback page, app shell (the PWA package's cached files), root document
+
 ### Packaged modules
 
 **Packaged module**:

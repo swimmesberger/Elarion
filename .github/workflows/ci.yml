@@ -87,7 +87,8 @@ jobs:
     # that schema with the repository's client generator and type-checks against the repository's contribution kit
     # (spec 0051). The elarion-ui-package template's UI package does the same from that schema (spec 0062). Then the
     # module is packed with its built UI package and referenced from a web host, whose build copies the UI package into
-    # a web application that installs and type-checks it (spec 0063).
+    # a web application that installs and type-checks it (spec 0063). Last, Vite builds that web application and the host
+    # embeds the result (spec 0098).
     name: Module template
     needs: dotnet
     runs-on: ubuntu-latest
@@ -274,6 +275,33 @@ jobs:
           npx tsc -p tsconfig.json
           node -e 'import("@contoso/time-tracking").then(m => { if (m.manifest.name !== "TimeTracking") process.exit(1) })'
 
+      - name: Publish the host with the module's UI inside it
+        # ADR-0259, spec 0098: the web application bundles the module's UI package that the host's build copied, and the
+        # host embeds what Vite wrote. The host is cleaned first, so the three commands run in the documented order.
+        run: |
+          cd "${{ runner.temp }}/app"
+          elarion_version=$(ls "${{ runner.temp }}"/feed/Elarion.AspNetCore.[0-9]*.nupkg | sed -E 's/.*Elarion\.AspNetCore\.(.*)\.nupkg/\1/')
+          dotnet add Host package Elarion.AspNetCore.WebUi --version "$elarion_version"
+          sed -i 's#</TargetFramework>#</TargetFramework><ElarionWebUiDirectory>../web/dist</ElarionWebUiDirectory>#' \
+            Host/Contoso.Host.csproj
+          printf '%s\n' 'var app = WebApplication.CreateBuilder(args).Build();' 'app.MapElarionWebUi();' 'app.Run();' > Host/Program.cs
+          echo '<!doctype html><title>Contoso</title><script type="module" src="/src/main.ts"></script>' > web/index.html
+          echo 'import { registry, router } from "./app"; Object.assign(window, { registry, router })' > web/src/main.ts
+          rm -rf Host/bin Host/obj web/.elarion
+
+          dotnet msbuild Host -restore -t:ElarionUiPackages -p:Configuration=Release
+          (cd web && npm install --no-save --legacy-peer-deps vite@^8.3.1 && npx vite build)
+          dotnet publish Host --configuration Release --output published
+          if find published -name '*.js' | grep -q .; then echo "The publish copied scripts beside the host." && exit 1; fi
+
+          (cd published && exec env ASPNETCORE_URLS=http://127.0.0.1:5239 ./Contoso.Host) &
+          host=$!
+          trap 'kill "$host"' EXIT
+          curl -sS --retry 20 --retry-connrefused --retry-delay 1 -o index.html http://127.0.0.1:5239/
+          script=$(grep -o '/assets/[^"]*\.js' index.html)
+          # The name only the module's package holds, in the one script of the application.
+          curl -fsS "http://127.0.0.1:5239$script" | grep -q 'TimeTracking'
+
   aot:
     name: NativeAOT sample
     runs-on: ubuntu-latest
@@ -302,6 +330,18 @@ jobs:
             exit 1
           fi
 
+      - name: Setup Node
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Build the web UI of Notebook
+        # The publish below puts it into the executable (ADR-0259) and fails without it.
+        run: |
+          npm ci
+          npm run build --workspace src/elarion-client-generator --workspace samples/Notebook/Notebook.Web
+
       - name: Publish Notebook with NativeAOT
         # Two modules over a shared kernel marked [assembly: SharedJsonMetadata] (ADR-0180): the formatted text is
         # described once, by the kernel's generated metadata, and both modules read and write it through it.
@@ -317,6 +357,11 @@ jobs:
         # The native binary answers the requests of the sample's tests: the shared JSON metadata works without
         # reflection, through both modules, over the generated endpoints and the operation wire.
         run: samples/Notebook/aot-smoke.sh artifacts/notebook/Notebook.Api
+
+      - name: Serve the web UI from the Notebook binary alone
+        # The binary is copied into an empty folder: every file of the web UI, its caching and validators, the start page
+        # for a route and 404 for what is missing come from the one file (spec 0098).
+        run: samples/Notebook/web-ui-smoke.sh artifacts/notebook/Notebook.Api
 
   npm:
     name: npm

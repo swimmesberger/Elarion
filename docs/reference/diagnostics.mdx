@@ -625,3 +625,11 @@ build time.
 | ELSQL076 | Error | A declared query reads its rows into a type it cannot build as a plain row type: abstract, a tuple, a collection, not accessible, no public constructor, several and none without parameters, a member that is not a single value, no member at all, or two members one column's name would both match (`UserId`, `User_Id`); with a current snapshot, also a member two described result columns both match. | Give the type one public constructor or a parameterless one, make each member a scalar, an enum or a converted type, or declare a record for the rows. |
 | ELSQL077 | Error | A declared query reads its rows into a plain row type, and the schema snapshot describes a result column no member of it reads. | Select only the columns the type reads, or name the column after a member with `AS`. |
 | ELSQL064 | Warning | A row record from a statement has no readable snapshot, a stale one, one that describes no statement yet, or one without its statement's description; it has only the properties it declares, and no mapper if it declares none. Not an error under `TreatWarningsAsErrors`, so that the build `db snapshot` needs succeeds. | Run `db snapshot`. |
+
+## ELWEBUI — Embedded web UI
+
+Raised by the build file of `Elarion.AspNetCore.WebUi`, not by a generator.
+
+| Id | Severity | Meaning |
+| --- | --- | --- |
+| ELWEBUI001 | Error | A project that names its web UI in `ElarionWebUiDirectory` is published, and that folder held no `index.html` when the project was built: the application would run without its web UI. Build the web application first, or remove the property. A plain build only reports it ([embedded web UI](/docs/capabilities/embedded-web-ui)). |

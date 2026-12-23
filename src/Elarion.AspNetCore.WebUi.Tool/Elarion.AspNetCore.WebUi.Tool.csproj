@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>dotnet-elarion-webui</AssemblyName>
+    <RootNamespace>Elarion.AspNetCore.WebUi.Tool</RootNamespace>
+    <Description>Build-time tool that compresses a built web UI into the one file an Elarion host carries.</Description>
+    <IsPackable>false</IsPackable>
+    <UseAppHost>false</UseAppHost>
+    <!-- It loads nothing of the application, so a machine with only a later runtime runs it as well. -->
+    <RollForward>Major</RollForward>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <!-- For the content types, which must be the host's. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\WebUi\**\*.cs" LinkBase="WebUi"/>
+  </ItemGroup>
+
+</Project>

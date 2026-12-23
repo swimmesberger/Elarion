@@ -10,6 +10,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Tests"/>
+    <!-- It answers the files of a web UI by the same decision (ADR-0259). -->
+    <InternalsVisibleTo Include="Elarion.AspNetCore.WebUi"/>
   </ItemGroup>
 
   <ItemGroup>

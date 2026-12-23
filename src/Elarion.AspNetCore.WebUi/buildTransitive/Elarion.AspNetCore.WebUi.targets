@@ -1,0 +1,75 @@
+<Project>
+  <!-- A project that sets ElarionWebUiDirectory to the folder its web application is built into carries that web UI in its
+       assembly, and in its executable when it is published with Native AOT (ADR-0259):
+
+         <ElarionWebUiDirectory>../web/dist</ElarionWebUiDirectory>
+
+       The build compresses the files into one pack in the intermediate folder and embeds it as one resource, which
+       app.MapElarionWebUi() serves. The web application itself is built before, by its own tool; a folder without an
+       index.html is a web application nobody has built yet, which a build only reports and a publish refuses. -->
+  <PropertyGroup>
+    <ElarionWebUiToolPath Condition="'$(ElarionWebUiToolPath)' == ''">$(MSBuildThisFileDirectory)../tools/net11.0/dotnet-elarion-webui.dll</ElarionWebUiToolPath>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(ElarionWebUiDirectory)' != ''">
+    <!-- Without its trailing separator: on Windows "dist\" would escape the closing quote of the argument. -->
+    <_ElarionWebUiDirectory>$([System.IO.Path]::TrimEndingDirectorySeparator($([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(ElarionWebUiDirectory)'))))</_ElarionWebUiDirectory>
+    <_ElarionWebUiIndex>$([MSBuild]::NormalizePath('$(_ElarionWebUiDirectory)', 'index.html'))</_ElarionWebUiIndex>
+  </PropertyGroup>
+
+  <!-- Visual Studio asks this list whether it must build at all. -->
+  <ItemGroup Condition="'$(ElarionWebUiDirectory)' != ''">
+    <UpToDateCheckInput Include="$(_ElarionWebUiDirectory)/**"/>
+  </ItemGroup>
+
+  <Target Name="_ElarionWebUiFiles" Condition="'$(ElarionWebUiDirectory)' != ''">
+    <PropertyGroup>
+      <_ElarionWebUiPack>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'elarion-web-ui.pack'))</_ElarionWebUiPack>
+      <_ElarionWebUiList>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'elarion-web-ui.files'))</_ElarionWebUiList>
+      <_ElarionWebUiHost>$(DOTNET_HOST_PATH)</_ElarionWebUiHost>
+      <_ElarionWebUiHost Condition="'$(_ElarionWebUiHost)' == ''">dotnet</_ElarionWebUiHost>
+    </PropertyGroup>
+    <ItemGroup Condition="Exists('$(_ElarionWebUiIndex)')">
+      <_ElarionWebUiFile Include="$(_ElarionWebUiDirectory)/**"/>
+    </ItemGroup>
+    <MakeDir Directories="$(IntermediateOutputPath)"/>
+    <!-- The list is an input of the pack, so a file that was removed packs again as well. -->
+    <WriteLinesToFile File="$(_ElarionWebUiList)" Lines="$(_ElarionWebUiDirectory);@(_ElarionWebUiFile)" Overwrite="true" WriteOnlyWhenDifferent="true"/>
+    <Delete Files="$(_ElarionWebUiPack)" Condition="'@(_ElarionWebUiFile)' == ''"/>
+    <Message Importance="high"
+             Condition="'@(_ElarionWebUiFile)' == '' and '$(DesignTimeBuild)' != 'true'"
+             Text="ElarionWebUi: $(MSBuildProjectName) is built without its web UI, because $(_ElarionWebUiDirectory) holds no index.html. Build the web application first to serve it from the host; its dev server needs nothing."/>
+  </Target>
+
+  <Target Name="_ElarionWebUiPack"
+          Condition="'$(ElarionWebUiDirectory)' != '' and '$(DesignTimeBuild)' != 'true'"
+          DependsOnTargets="_ElarionWebUiFiles"
+          Inputs="@(_ElarionWebUiFile);$(_ElarionWebUiList);$(ElarionWebUiToolPath)"
+          Outputs="$(_ElarionWebUiPack)">
+    <Exec Condition="'@(_ElarionWebUiFile)' != ''"
+          Command="&quot;$(_ElarionWebUiHost)&quot; &quot;$(ElarionWebUiToolPath)&quot; &quot;$(_ElarionWebUiDirectory)&quot; &quot;$(_ElarionWebUiPack)&quot;"
+          StandardOutputImportance="high"/>
+  </Target>
+
+  <Target Name="ElarionWebUi"
+          Condition="'$(ElarionWebUiDirectory)' != ''"
+          DependsOnTargets="_ElarionWebUiFiles;_ElarionWebUiPack"
+          BeforeTargets="AssignTargetPaths">
+    <ItemGroup Condition="Exists('$(_ElarionWebUiPack)')">
+      <EmbeddedResource Include="$(_ElarionWebUiPack)" LogicalName="Elarion.WebUi.pack" WithCulture="false" Type="Non-Resx" Visible="false"/>
+    </ItemGroup>
+    <ItemGroup>
+      <FileWrites Include="$(_ElarionWebUiList)"/>
+      <FileWrites Include="$(_ElarionWebUiPack)" Condition="Exists('$(_ElarionWebUiPack)')"/>
+    </ItemGroup>
+  </Target>
+
+  <!-- Also with NoBuild: the pack is what the last build embedded, and that build deleted it when there was no web UI. -->
+  <Target Name="_ElarionWebUiCheckPublish"
+          Condition="'$(ElarionWebUiDirectory)' != ''"
+          BeforeTargets="PrepareForPublish">
+    <Error Code="ELWEBUI001"
+           Condition="!Exists('$(IntermediateOutputPath)elarion-web-ui.pack')"
+           Text="$(MSBuildProjectName) would be published without its web UI: $(_ElarionWebUiDirectory) held no index.html when it was built. Build the web application first, or remove ElarionWebUiDirectory to publish without one."/>
+  </Target>
+</Project>

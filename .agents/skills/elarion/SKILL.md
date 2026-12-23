@@ -477,6 +477,14 @@ authenticating proxy (Cloudflare Access, IAP, oauth2-proxy) pass `createSessionR
 operation client and as `fetch` to the generated events client: an expired proxy session then renews with one
 reload instead of failing as a CORS error — don't hand-roll an `X-Requested-With`/reload-on-401 wrapper.
 
+To ship the built web application inside the host, also as one Native AOT executable, add `Elarion.AspNetCore.WebUi`
+([embedded web UI](https://elarion.wimmesberger.dev/docs/capabilities/embedded-web-ui)): set
+`<ElarionWebUiDirectory>../web/dist</ElarionWebUiDirectory>` in the host's project file, call `app.MapElarionWebUi();`,
+and build the web application before the host. It compresses at build time and answers entity tags, caching headers and
+the `index.html` fallback, so write no `UseStaticFiles`, `MapFallbackToFile` or compression plugin beside it. Add the
+paths of your own non-Elarion endpoints to `options.ApiPaths`, and `.AllowAnonymous()` when a fallback policy asks for a
+signed-in user. While you develop, keep the Vite dev server and proxy the operations to the host.
+
 ## Rules that don't change
 
 - **Errors are values, and a handler's own errors are in its type** (ADR-0170). Return `Result<T>`, or

@@ -9,6 +9,14 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A web UI inside the application's executable** (new package `Elarion.AspNetCore.WebUi`, spec 0098, ADR-0259): a host
+  that sets `ElarionWebUiDirectory` to its web application's build output and calls `app.MapElarionWebUi()` carries the
+  files in its assembly, so a Native AOT executable copied alone serves the whole application. The build compresses them
+  with Brotli and gzip once; a request gets the form its `Accept-Encoding` asks for with a strong `ETag` per form, `304`,
+  `HEAD` and ranges. Files below `/assets` are immutable, all others `no-cache`; `ElarionWebUiOptions` changes both. An
+  address a person opens gets `index.html`; a missing script and an unknown address below `/api`, `/rpc`, `/mcp` or
+  `/.well-known` get `404`. A build without the web UI says so and goes on, a publish fails (`ELWEBUI001`). The Notebook
+  sample has a web UI and ships as one file.
 - **The way in to an operation: `IOperation<TRequest, TResponse>`, `IStreamOperation<TRequest, TItem>` and
   `IOperationSender`** (`Elarion.Abstractions`, `Elarion`, `Elarion.Generators`, spec 0088, ADR-0246): the generated
   registration of a handler with `[Operation]` registers it twice, with one lifetime: as `IHandler<,>`

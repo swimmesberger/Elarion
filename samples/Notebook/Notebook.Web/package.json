@@ -1,0 +1,26 @@
+{
+  "name": "notebook-web",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "npm run gen:rpc && vite",
+    "build": "npm run gen:rpc && tsc -p tsconfig.json && vite build",
+    "gen:rpc": "elarion-client-generator --schema ../rpc-schema.json --out src/generated --source-label \"Notebook sample (rpc-schema.json)\""
+  },
+  "dependencies": {
+    "@tanstack/react-router": "^1.171.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@swimmesberger/elarion-client-generator": "file:../../../src/elarion-client-generator",
+    "@types/node": "^25.9.8",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "typescript": "^6.0.3",
+    "vite": "^8.3.1"
+  }
+}
