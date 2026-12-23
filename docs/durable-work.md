@@ -460,9 +460,8 @@ Slices 1 and 2 supersede ADR-0025 and amend ADR-0123 (which names the outbox and
 - **The experiments are small.** The lease was tried with plain SQL on one machine, the suspension with a C# spike.
   Neither ran under load, with several real nodes, or under NativeAOT. Slice 1 starts with both lease tests as real
   tests.
-- **Not measured**: the claim across many tenant stores. The claim under load is measured: one database starts 1,800
-  to 1,950 jobs per second, however many nodes there are ([plan 0068](../specs/0068-durable-jobs.plan.md), "What the
-  figures say").
+- **Not measured**: the claim across many tenant stores. The claim under load is measured: with ten nodes one database
+  starts 2,700 to 3,200 jobs per second ([plan 0068](../specs/0068-durable-jobs.plan.md), "With the cheaper claim").
 - **Work for the whole application under a store per tenant.** Jobs live in the tenants' stores.
   [ADR-0224](decisions/0224-tenancy-builds-on-jobs.md) keeps a job across tenants in the catalog.
 - **Durable objects**: a review ran a model of them with plain SQL, not with Elarion's worker. Whether the class earns

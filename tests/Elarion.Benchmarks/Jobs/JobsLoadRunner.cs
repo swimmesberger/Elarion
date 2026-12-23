@@ -4,9 +4,11 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Results;
 using Elarion.Abstractions.Serialization;
 using Elarion.Jobs;
 using Elarion.Messaging.Outbox;
@@ -37,8 +39,10 @@ namespace Elarion.Benchmarks.Jobs;
 /// The claims are counted without a change to the packages: the job worker counts its claim transactions
 /// (<c>JobWorker.Claims</c>), and the jobs of one claim share their start time in <c>elarion_jobs</c>; the outbox's
 /// store is wrapped at its seam (<c>IOutboxStore</c>). The transactional job runs through the transaction and
-/// job-completion stages as a generated pipeline composes them; the outbox consumer is the bare descriptor, without
-/// inbox or transaction, so the comparison favours the outbox.
+/// job-completion stages as a generated pipeline composes them. The arm <c>Outbox</c> delivers to the bare descriptor,
+/// without inbox or transaction, which favours the outbox; the arm <c>Inbox</c> delivers to a consumer in the handler
+/// form behind the inbox stage, which owns the consumer's transaction, on the PostgreSQL inbox: the guarantees of a
+/// transactional job, so these two compare like for like (ADR-0232, open question 1).
 /// </para>
 /// <para>
 /// The nodes share one process, its thread pool and its cores, and the database runs in the container runtime's
@@ -51,6 +55,7 @@ namespace Elarion.Benchmarks.Jobs;
 ///   dotnet run --project tests/Elarion.Benchmarks -c Release -- jobs-load --repeat 3
 ///   dotnet run --project tests/Elarion.Benchmarks -c Release -- jobs-load --arms Jobs --nodes 1,3 --work 0 --count 10000
 ///       --paced 500 --rate 100 --durable off --timeout 600
+///   dotnet run --project tests/Elarion.Benchmarks -c Release -- jobs-load --arms Transactional,Inbox --nodes 1 --work 0,1,2
 ///   dotnet run --project tests/Elarion.Benchmarks -c Release -- jobs-load --arms Jobs --weights 1,3,8
 /// </code>
 /// <para>
@@ -71,19 +76,19 @@ public static class JobsLoadRunner {
             .ToArray();
         var work = Option(args, "--work", "0,5").Split(',').Select(static n => int.Parse(n, CultureInfo.InvariantCulture))
             .ToArray();
-        var arms = Option(args, "--arms", "Jobs,Outbox").Split(',');
+        // Jobs stands for both kinds of job.
+        var arms = Option(args, "--arms", "Jobs,Outbox,Inbox").Split(',');
         var durable = Option(args, "--durable", "on") != "off";
         var weights = Option(args, "--weights", "").Split(',', StringSplitOptions.RemoveEmptyEntries)
             .Select(static n => int.Parse(n, CultureInfo.InvariantCulture)).ToArray();
 
         var scenarios = new List<Scenario>();
         foreach (var milliseconds in work) {
-            if (arms.Contains("Jobs")) {
+            if (arms.Contains("Jobs") || arms.Contains("Transactional"))
                 scenarios.AddRange(nodes.Select(n => new Scenario(Arm.TransactionalJob, milliseconds, n)));
-                scenarios.AddRange(nodes.Select(n => new Scenario(Arm.NoTransactionJob, milliseconds, n)));
-            }
-
+            if (arms.Contains("Jobs")) scenarios.AddRange(nodes.Select(n => new Scenario(Arm.NoTransactionJob, milliseconds, n)));
             if (arms.Contains("Outbox")) scenarios.AddRange(nodes.Select(n => new Scenario(Arm.Outbox, milliseconds, n)));
+            if (arms.Contains("Inbox")) scenarios.AddRange(nodes.Select(n => new Scenario(Arm.OutboxAndInbox, milliseconds, n)));
         }
 
         var setting = durable ? "on" : "off";
@@ -112,7 +117,7 @@ public static class JobsLoadRunner {
         var results = new List<Measurement>();
         for (var round = 1; round <= repeat; round++) {
             foreach (var scenario in scenarios) {
-                var result = scenario.Arm == Arm.Outbox
+                var result = scenario.Arm is Arm.Outbox or Arm.OutboxAndInbox
                     ? await RunOutboxAsync(connectionString, scenario, count, paced, rate, timeout)
                     : await RunJobsAsync(connectionString, scenario, count, paced, rate, timeout, weights);
                 results.Add(result);
@@ -181,7 +186,7 @@ public static class JobsLoadRunner {
 
     private static async Task<Measurement> RunOutboxAsync(
         string connectionString, Scenario scenario, int count, int paced, int rate, TimeSpan timeout) {
-        await ExecuteAsync(connectionString, "TRUNCATE elarion_outbox_messages");
+        await ExecuteAsync(connectionString, "TRUNCATE elarion_outbox_messages, elarion_idempotency_keys");
         var recorder = new LoadRecorder(count + paced);
         var problems = new ProblemLog();
         var claims = new OutboxClaims();
@@ -201,6 +206,11 @@ public static class JobsLoadRunner {
             await WaitAsync(() => claims.Processed >= count, timeout,
                 () => $"{claims.Processed:N0} of {count:N0} events were marked processed");
             var drain = claims.Snapshot();
+            if (scenario.Arm == Arm.OutboxAndInbox) {
+                var completed = await ScalarAsync<long>(connectionString,
+                    "SELECT count(*) FROM elarion_idempotency_keys WHERE completed");
+                if (completed != count) problems.Add($"{completed:N0} of {count:N0} deliveries have a completed inbox row");
+            }
 
             var delays = await StartDelaysAsync(recorder, count, paced, rate, timeout,
                 sequence => PublishAsync(nodes[sequence % nodes.Length], sequence));
@@ -311,12 +321,36 @@ public static class JobsLoadRunner {
             ConsumerId = "bench-load-consumer",
             EventType = typeof(JobsLoadEvent),
             Plane = EventPlane.Integration,
-            ServiceType = typeof(JobsLoadHandler),
-            InvokeAsync = async (_, @event, _, ct) => {
-                recorder.Started(((JobsLoadEvent)@event).Sequence);
-                if (work > TimeSpan.Zero) await Task.Delay(work, ct);
-            }
+            ServiceType = typeof(JobsLoadConsumer),
+            InvokeAsync = scenario.Arm == Arm.Outbox
+                ? async (_, @event, _, ct) => {
+                    recorder.Started(((JobsLoadEvent)@event).Sequence);
+                    if (work > TimeSpan.Zero) await Task.Delay(work, ct);
+                }
+                // What the generator emits for a consumer in the handler form: a failed one throws, so it is delivered again.
+                : static async (services, @event, _, ct) => {
+                    var result = await services.GetRequiredService<IHandler<JobsLoadEvent, Result<Unit>>>()
+                        .HandleAsync((JobsLoadEvent)@event, ct);
+                    if (ResultInspection.TryGetError(result, out var error)) throw new EventConsumerFailedException(error);
+                }
         });
+        if (scenario.Arm == Arm.OutboxAndInbox) {
+            services.AddElarionPostgreSqlIdempotency();
+            // The inbox stage as the generated pipeline of a consumer composes it: it owns the consumer's transaction, so
+            // the inbox row and what the consumer writes commit together.
+            services.AddScoped<IHandler<JobsLoadEvent, Result<Unit>>>(sp => new IdempotencyDecorator<JobsLoadEvent, Result<Unit>>(
+                new JobsLoadConsumer(recorder, work),
+                sp.GetRequiredService<IUnitOfWork>(),
+                sp.GetRequiredService<IIdempotencyStore>(),
+                sp.GetRequiredService<IIdempotencyKeyAccessor>(),
+                new JobsLoadInboxPolicy(),
+                null,
+                sp.GetRequiredService<IElarionJsonSerialization>().Options,
+                sp.GetServices<IUnitOfWorkFailureTranslator>(),
+                sp.GetServices<IConcurrencyFailureClassifier>(),
+                loggerFactory: sp.GetService<ILoggerFactory>()));
+        }
+
         return services.BuildServiceProvider();
     }
 
@@ -332,6 +366,7 @@ public static class JobsLoadRunner {
     private static async Task MigrateAsync(string connectionString) {
         var services = Node(connectionString, new ProblemLog());
         services.AddElarionOutbox(static options => options.RunDeliveryWorker = false);
+        services.AddElarionPostgreSqlIdempotency();
         services.AddElarionJobs(configure: static options => options.RunWorker = false);
         await using var provider = services.BuildServiceProvider();
         await provider.GetRequiredService<IMigrationRunner>().MigrateAsync();
@@ -459,14 +494,16 @@ public static class JobsLoadRunner {
     private enum Arm {
         TransactionalJob,
         NoTransactionJob,
-        Outbox
+        Outbox,
+        OutboxAndInbox
     }
 
     private sealed record Scenario(Arm Arm, int WorkMilliseconds, int Nodes) {
         public string ArmName => Arm switch {
             Arm.TransactionalJob => "Job, transactional",
             Arm.NoTransactionJob => "Job, [NoTransaction]",
-            _ => "Outbox, one consumer"
+            Arm.Outbox => "Outbox, one consumer",
+            _ => "Outbox, inbox, transaction"
         };
 
         public string WorkName => WorkMilliseconds == 0 ? "none" : $"{WorkMilliseconds} ms";
@@ -488,7 +525,7 @@ public static class JobsLoadRunner {
         public double EmptyClaims => Math.Max(0, Claims - WorkingClaims);
 
         public string ToRow(int round) => string.Create(CultureInfo.InvariantCulture,
-            $"{round}  {Scenario.ArmName,-21} {Scenario.WorkName,-5} {Scenario.Nodes,2} node(s)  {PerSecond,8:N0}/s  "
+            $"{round}  {Scenario.ArmName,-26} {Scenario.WorkName,-5} {Scenario.Nodes,2} node(s)  {PerSecond,8:N0}/s  "
             + $"{Claims,7:N0} claims  {PerClaim,6:N1} per claim  {ShareOfOne,4:P0} of one  largest {LargestClaim,3}  "
             + $"start p50 {StartP50,7:N1} ms  p99 {StartP99,7:N1} ms  (enqueued at {EnqueuedPerSecond:N0}/s)");
     }
@@ -643,6 +680,43 @@ internal sealed class JobsLoadHandler(LoadRecorder recorder, TimeSpan work) : IH
         if (work > TimeSpan.Zero) await Task.Delay(work, ct);
 
         return Result.Success();
+    }
+}
+
+/// <summary>The consumer in the handler form: it does what the job's handler does.</summary>
+internal sealed class JobsLoadConsumer(LoadRecorder recorder, TimeSpan work) : IHandler<JobsLoadEvent, Result<Unit>> {
+    public async ValueTask<Result<Unit>> HandleAsync(JobsLoadEvent request, CancellationToken ct) {
+        recorder.Started(request.Sequence);
+        if (work > TimeSpan.Zero) await Task.Delay(work, ct);
+
+        return Result<Unit>.Success(Unit.Value);
+    }
+}
+
+/// <summary>The inbox policy the generator emits for a consumer (HandlerRegistrationGenerator.Idempotency, ADR-0022).</summary>
+internal sealed class JobsLoadInboxPolicy : IIdempotencyPayloadPolicy<JobsLoadEvent, Result<Unit>> {
+    public IdempotencyScope Scope => IdempotencyScope.Consumer;
+
+    public bool KeyRequired => false;
+
+    public bool Fingerprint => false;
+
+    public IdempotencyConflictBehavior ConflictBehavior => IdempotencyConflictBehavior.WaitThenReplay;
+
+    public IdempotencyFailureStorage StoreFailures => IdempotencyFailureStorage.None;
+
+    public TimeSpan Retention => TimeSpan.FromHours(24);
+
+    public string Owner => "bench-load-consumer";
+
+    public string Serialize(Result<Unit> response, JsonSerializerOptions options) {
+        return JsonSerializer.Serialize(new StoredResult { Ok = response.IsSuccess },
+            ElarionFrameworkJsonContext.Default.StoredResult);
+    }
+
+    // Reached by a delivery of a message whose inbox row is complete only; no failure is stored.
+    public Result<Unit> Deserialize(string payload, JsonSerializerOptions options) {
+        return Result<Unit>.Success(Unit.Value);
     }
 }
 

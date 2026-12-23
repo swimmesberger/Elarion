@@ -804,7 +804,7 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
         var catalog = host.Services.GetRequiredService<JobCatalog>();
         string[] known = [.. catalog.All.SelectMany(static job => job.Aliases.Prepend(job.Name))];
         var json = host.Services.GetRequiredService<Elarion.Abstractions.Serialization.IElarionJsonSerialization>().Options;
-        var result = await store.ClaimAsync(known, [], catalog, [new QueueRoom(queue, 10)], 10, static _ => null,
+        var result = await store.ClaimAsync(known, [], catalog, () => new NodeRoom([new QueueRoom(queue, 10)], 10), static _ => null,
             host.Services.GetRequiredService<TimeProvider>(), Random.Shared.NextDouble, json, TestTimings.Short, null, Ct);
         return result.Claimed;
     }

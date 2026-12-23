@@ -111,11 +111,11 @@ Accepted as the direction. Points 1 to 9 are the design; point 10 says what has 
 
 9. **Events become durable on SQLite**, with the semantics jobs have there.
 
-10. **Not before durable jobs are released, and not before the claim is cheaper.** Measured with the real worker,
-    one database starts 1,800 to 1,950 jobs per second, however many nodes there are, and the application's jobs and
-    all deliveries share that. With a consumer that takes 5 ms the job store delivers more than the outbox at one, three
-    and ten nodes. With a consumer that does nothing the outbox delivers up to six times as much. Building it needs
-    the claim made cheaper (open question 2) and the comparison at one node like for like (open question 1).
+10. **Not before durable jobs are released.** The second condition of this point, a cheaper claim, is met since
+    2026-12-22: with ten nodes and consumers that do nothing, one database starts 2,700 to 3,200 jobs per second, a
+    little more than the outbox delivers at one node (open question 2), and like for like a transactional job delivers
+    about three times as much as the outbox at one node (open question 1). The application's jobs and all deliveries
+    share that ceiling, and more nodes do not raise it.
 
 ## Evidence
 
@@ -145,7 +145,8 @@ guarantee.
 
 The benchmark project got a load mode for this question
 ([pull request 314](https://github.com/swimmesberger/Elarion/pull/314); the figures and their conditions are in the
-section "Load, measured" of the plan of spec 0068). It enqueues 50,000 jobs through `IJobs`, then starts the hosted
+section "Load, measured" of the plan of spec 0068). These are the figures of 2026-12-18, with the claim as it was then;
+the ones of the cheaper claim follow below. It enqueues 50,000 jobs through `IJobs`, then starts the hosted
 worker of one, three and ten service providers on one database with the default options and lets them run the backlog
 to the end. For the outbox it publishes 50,000 events with one consumer and lets the delivery service of as many
 providers deliver them. Three runs of each cell, lowest to highest, on a quiet machine: PostgreSQL 17.12 in a
@@ -193,6 +194,30 @@ What limits them:
 - The nodes share one process and its cores, and the database runs in a virtual machine on the same computer. The
   figures compare the two stores. They are no capacity of a deployment.
 - One consumer per event. With *k* consumers the job store claims *k* times as many rows.
+
+### Measured: the cheaper claim, and like for like
+
+Measured on 2026-12-22 on the same computer, which other programs used too: the former and the new claim ran in turns
+with 10,000 jobs per run, and the table has the four to six runs of each cell that were quiet right before and right
+after, lowest to highest. The conditions and every row are in the plan of spec 0068, section "With the cheaper claim".
+The consumer does nothing:
+
+| Per second | 1 node | 10 nodes |
+|---|---|---|
+| Job, transactional, former claim | 1,152 to 1,440 | 1,165 to 1,397 |
+| Job, transactional, new claim | 2,256 to 2,372 | 2,721 to 3,102 |
+| Job, `[NoTransaction]`, former claim | 1,287 to 1,577 | 1,180 to 1,415 |
+| Job, `[NoTransaction]`, new claim | 2,445 to 2,613 | 2,805 to 3,249 |
+| Outbox, one bare consumer | 2,553 to 2,865 | not measured again |
+| Outbox, inbox and the consumer's transaction | 663 to 744 | not measured |
+
+- **The new claim takes ten jobs instead of five and sends about half the statements.** It leaves out the sweep, the look
+  for jobs without a run and the cancel requests when the poll's read found nothing of them, takes the lock and renews
+  the worker in one statement, and counts the free places once it holds the lock.
+- **The job store at ten nodes passes the outbox at one node by a small margin**: the medians by 3 % (transactional) and
+  11 % (`[NoTransaction]`), while the ranges overlap.
+- **The inbox and the transaction cost the outbox about three quarters of its rate**, because it delivers one event after
+  another and each then has a commit of its own.
 
 ### Measured: the statements replayed
 
@@ -264,10 +289,10 @@ Good:
 
 Bad:
 
-- One claim runs at a time per database. Measured, that is a ceiling of 1,800 to 1,950 starts per second, which the
-  application's jobs and all deliveries share, and which more nodes do not lift. The outbox has no such ceiling: with
-  consumers that do nothing it delivered 11,000 events per second at ten nodes. A backlog of short deliveries, as
-  after an outage, therefore drains more slowly than today unless the claim becomes cheaper (open question 2).
+- One claim runs at a time per database. Measured at ten nodes, that is a ceiling of 2,700 to 3,200 starts per second,
+  which the application's jobs and all deliveries share, and which more nodes do not lift. The outbox has no such
+  ceiling: with bare consumers that do nothing it delivered 11,000 events per second at ten nodes. A backlog of short
+  deliveries, as after an outage, can therefore drain more slowly than today on several nodes.
 - The payload is stored once per consumer. From three consumers on, an event costs more log than today, and from
   four on more row versions.
 - The consumers of an event are fixed when it is published. Today an event without a role is matched to the consumers
@@ -285,24 +310,29 @@ Bad:
 
 Each with what would answer it.
 
-1. **Which store delivers more at one node, like for like?** Answered in part: a real worker takes five jobs per
-   claim, and the rate does not fall with more nodes. Open is the comparison with the same guarantees on both sides:
-   the outbox with the inbox and the consumer's transaction against a transactional job, with the index of version 3,
-   and the duration of a consumer at which the two are equal. One more arm in the load mode answers it. Proposed bar:
-   at one node no fewer deliveries than the outbox, like for like.
-2. **How does the claim become cheaper?** Three ways, in the order of what they cost:
-   - *Fewer round trips.* The claim's statements go to the database one after another. Sent as one batch, or joined
-     into fewer statements, the 2.7 ms shrink for every job, not only for deliveries.
-   - *Fewer claims.* A worker that claims when half of its room is free, instead of at every run that ends, takes ten
-     jobs per claim instead of five.
-   - *A claim of its own for the queue `events`,* without the store-wide lock. The lock is there because a claim
-     decides keys and limits across nodes and sweeps the jobs of lost workers. A delivery has no key, and the room of
-     `events` is per node, so of these only the sweep concerns it, and the ordinary claim does that. This is a second
-     claim path in the job store, so it comes last.
+1. **Which store delivers more at one node, like for like?** Answered on 2026-12-22: the job store. With the same
+   guarantees on both sides, the outbox with the inbox and the consumer's transaction against a transactional job, and
+   with the index of version 3, the job store delivers 2,256 to 2,372 per second and the outbox 663 to 744 when the
+   consumer does nothing; 1,804 against 241 with 1 ms of work and 905 to 1,016 against 88 with 5 ms (the outbox's rows
+   with work, and the job's with 1 ms, are one quiet run each). So there is no duration at which the two are equal, and
+   the bar, at one node no fewer deliveries than the outbox, is met. Against the bare consumer the two are equal somewhere
+   below 1 ms of work. Not measured: like for like at three and ten nodes, where the outbox gains with every node, and
+   several consumers per event.
+2. **How does the claim become cheaper?** Answered on 2026-12-22, with the first two of three ways:
+   - *Fewer round trips: done.* The claim leaves out what the poll's read did not find, and takes the lock and renews the
+     worker in one statement. A claim for one queue waits four times for the database instead of about ten times.
+   - *Fewer claims: done, in another form.* A worker does not wait until half of its room is free, which would hold back
+     a job for a place that is free. It counts its free places once the claim holds the lock; what ended while it waited
+     for the lock is free then, and a claim takes ten jobs instead of five.
+   - *A claim of its own for the queue `events`: not done.* It is a second claim path in the job store without the
+     store-wide lock. The lock is there because a claim decides keys and limits across nodes and sweeps the jobs of lost
+     workers. A delivery has no key, and the room of `events` is per node, so of these only the sweep concerns it, and
+     the ordinary claim does that. It is what is left if the ceiling is ever too low.
 
-   The load mode measures each. Proposed bar: with ten nodes and consumers that do nothing, no fewer deliveries than
-   the outbox delivers at one node. Whether the outbox's rate at ten nodes has to be matched is a decision, not a
-   measurement: nothing in the tier this framework is built for needs 11,000 deliveries per second.
+   The bar, with ten nodes and consumers that do nothing no fewer deliveries than the outbox delivers at one node, is met
+   with a small margin: the medians are 3 % and 11 % above the outbox's, and the ranges overlap. Whether the outbox's
+   rate at ten nodes has to be matched is a decision, not a measurement: nothing in the tier this framework is built for
+   needs 11,000 deliveries per second.
 3. **How much room does the queue `events` get by default,** and is it set like any queue under
    `Elarion:Jobs:Queues`?
 4. **What happens to the outbox rows that wait when a host is upgraded?** Either the host turns them into jobs when it

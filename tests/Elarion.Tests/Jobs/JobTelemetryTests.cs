@@ -224,7 +224,7 @@ public abstract class JobTelemetryTests(IJobStoreFixture fixture) : JobStoreTest
         string database;
         await using (var scope = host.CreateScope()) database = DatabaseOf(await scope.Session.GetConnectionAsync(Ct));
         var failure = new CancelAfterTheStarts(database, stop);
-        var claim = async () => await store.ClaimAsync([_name], [], catalog, [new QueueRoom(queue, 1)], 1, static _ => null,
+        var claim = async () => await store.ClaimAsync([_name], [], catalog, () => new NodeRoom([new QueueRoom(queue, 1)], 1), static _ => null,
             TimeProvider.System, static () => 0.5, System.Text.Json.JsonSerializerOptions.Default, TestTimings.Short, null,
             stop.Token);
 
