@@ -2672,6 +2672,13 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **Many waiting jobs no longer slow the job worker down on PostgreSQL** (`Elarion.Jobs`, spec 0068). The planner
+  charged the read a poll makes before it claims for every waiting job, so above some 12,000 of them the estimate passed
+  `jit_above_cost`, and PostgreSQL compiled the statement at every poll: 30 to 250 ms for a read of a fraction of a
+  millisecond. With ten nodes and handlers that do nothing, 40,000 waiting jobs now drain at 3,950 to 3,982 per second
+  instead of 2,391 to 2,418, the rate of 10,000. The read now looks at one queue after the other, in the order of the
+  due times, and its estimate no longer depends on the backlog. The backlog of a paused or held queue is no longer
+  scanned either. What to do: nothing; an application that set `jit = off` for this may take it back.
 - **`[RequireResource]` on an `[AllowAnonymous]` operation is a build error** (`Elarion.Generators`, spec 0086
   FR-040) **[BREAKING]**. An anonymous operation gets no authorization check, so its resource rule was never evaluated,
   and nothing said so. A resource rule needs a user, so the pair is now `ELAUTH020`, carried or inherited, on a handler

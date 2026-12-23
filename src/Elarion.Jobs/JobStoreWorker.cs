@@ -265,19 +265,12 @@ internal sealed class JobStoreWorker(
         await using var scope = Scopes.CreateAsyncScope();
         var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
         var clock = JobStatements.LeaseClock(Provider, TimeSpan.Zero);
-        // An empty list of queues binds no IN list; a queue name no job has stands in for it.
-        IReadOnlyCollection<string> queues = queuesWithRoom.Count > 0 ? queuesWithRoom : [""];
         IReadOnlyCollection<Guid> runs = owned.Count > 0 ? owned : [Guid.Empty];
         var reasons = await session.QueryValueAsync<long>(
                 $"""
                  SELECT
                    {(int)ClaimReasons.Due} * (SELECT count(*) FROM (
-                       SELECT 1 FROM {Tables.Jobs} j
-                       WHERE j.state = {JobStates.Waiting} AND j.queue IN {queues} AND j.due_on_utc <= {now}
-                         AND j.name IN {known} AND {queuesWithRoom.Count > 0}
-                         {Tables.QueueIsOpen(QueueColumn, now)}
-                         AND (j.job_key IS NULL OR NOT EXISTS (
-                             SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
+                       {AnyDue(queuesWithRoom, known, now)}
                        LIMIT 1) due)
                  + {(int)ClaimReasons.Sweep} * (SELECT count(*) FROM (
                        SELECT 1 WHERE EXISTS (
@@ -298,6 +291,42 @@ internal sealed class JobStoreWorker(
                 ct)
             .ConfigureAwait(false);
         return (ClaimReasons)reasons;
+    }
+
+    // Rows that say whether a job is due that this node may start, for a LIMIT 1 around them.
+    //
+    // On PostgreSQL a read of its own per queue, which walks the index over the waiting jobs from the job due first and
+    // stops at the first that may start; a queue is read only when those before it have none. One read over all queues
+    // cannot do that: the queue is a column there, so the pauses and the holds become anti-joins, for which the planner
+    // expects one row to be left, and it charges the LIMIT 1 for a scan of every waiting job. That estimate passes
+    // jit_above_cost at some 12,000 waiting jobs, and PostgreSQL then compiles the statement at every poll, for 30 to
+    // 250 ms. With the queue as a value both are looked up once, and the estimate does not depend on the backlog.
+    private SqlStatement AnyDue(IReadOnlyCollection<string> queues, IReadOnlyCollection<string> known, DateTimeOffset now) {
+        // An empty list binds no IN list, and there is nothing to look for.
+        if (queues.Count == 0) return SqlStatement.Verbatim("SELECT 1 WHERE 1 = 0");
+        if (Provider != StoreProvider.PostgreSql) return DueIn(new SqlStatement($"j.queue IN {queues}"), QueueColumn);
+
+        var any = SqlStatement.Empty;
+        var union = SqlStatement.Empty;
+        foreach (var queue in queues) {
+            var name = new SqlStatement($"{queue}");
+            var due = DueIn(new SqlStatement($"j.queue = {name}"), name);
+            any = new SqlStatement($"{any}{union}SELECT 1 FROM ({due} ORDER BY j.due_on_utc, j.id LIMIT 1) next");
+            union = SqlStatement.Verbatim(" UNION ALL ");
+        }
+
+        return any;
+
+        SqlStatement DueIn(SqlStatement inQueue, SqlStatement queue) {
+            return new SqlStatement(
+                $"""
+                 SELECT 1 FROM {Tables.Jobs} j
+                 WHERE j.state = {JobStates.Waiting} AND {inQueue} AND j.due_on_utc <= {now} AND j.name IN {known}
+                   {Tables.QueueIsOpen(queue, now)}
+                   AND (j.job_key IS NULL OR NOT EXISTS (
+                       SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
+                 """);
+        }
     }
 
     /// <summary>The jobs of this worker that someone asked to stop, read outside a write transaction.</summary>
