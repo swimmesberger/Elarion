@@ -24,7 +24,8 @@ namespace Elarion.Messaging.Outbox;
 /// those of every held role.
 /// </para>
 /// </remarks>
-internal sealed class OutboxStore(ISqlSession session, OutboxOptions options, TimeProvider timeProvider) : IOutboxStore {
+internal sealed partial class OutboxStore(ISqlSession session, OutboxOptions options, TimeProvider timeProvider)
+    : IOutboxStore {
     private const int PurgeBatchSize = 1_000;
 
     // RETURNING names every column through the updated table's alias: the claim CTE also has an "id".
@@ -86,13 +87,7 @@ internal sealed class OutboxStore(ISqlSession session, OutboxOptions options, Ti
 
     /// <inheritdoc />
     public async ValueTask<bool> ReleaseClaimAsync(Guid groupId, Guid lockId, CancellationToken ct) =>
-        await session.ExecuteAsync(
-                $"""
-                 UPDATE {OutboxMessage.Table} SET lock_id = NULL, locked_until_utc = NULL
-                 WHERE id = {groupId} AND lock_id = {lockId}
-                 """,
-                ct)
-            .ConfigureAwait(false) > 0;
+        await ReleaseAsync(session, groupId, lockId, ct).ConfigureAwait(false) > 0;
 
     /// <inheritdoc />
     public async ValueTask<bool> MarkProcessedAsync(
@@ -100,14 +95,7 @@ internal sealed class OutboxStore(ISqlSession session, OutboxOptions options, Ti
         Guid lockId,
         DateTimeOffset processedOnUtc,
         CancellationToken ct) =>
-        await session.ExecuteAsync(
-                $"""
-                 UPDATE {OutboxMessage.Table}
-                 SET processed_on_utc = {processedOnUtc}, error = NULL, lock_id = NULL, locked_until_utc = NULL
-                 WHERE id = {groupId} AND lock_id = {lockId}
-                 """,
-                ct)
-            .ConfigureAwait(false) > 0;
+        await SetProcessedAsync(session, groupId, lockId, processedOnUtc, ct).ConfigureAwait(false) > 0;
 
     /// <inheritdoc />
     public async ValueTask<bool> MarkFailedAsync(
@@ -116,14 +104,7 @@ internal sealed class OutboxStore(ISqlSession session, OutboxOptions options, Ti
         string error,
         DateTimeOffset retryVisibleAfterUtc,
         CancellationToken ct) =>
-        await session.ExecuteAsync(
-                $"""
-                 UPDATE {OutboxMessage.Table}
-                 SET attempts = attempts + 1, error = {error}, lock_id = NULL, locked_until_utc = {retryVisibleAfterUtc}
-                 WHERE id = {groupId} AND lock_id = {lockId}
-                 """,
-                ct)
-            .ConfigureAwait(false) > 0;
+        await SetFailedAsync(session, groupId, lockId, error, retryVisibleAfterUtc, ct).ConfigureAwait(false) > 0;
 
     /// <inheritdoc />
     public async ValueTask<bool> MarkPermanentlyFailedAsync(
@@ -131,13 +112,7 @@ internal sealed class OutboxStore(ISqlSession session, OutboxOptions options, Ti
         Guid lockId,
         string error,
         CancellationToken ct) =>
-        await session.ExecuteAsync(
-                $"""
-                 UPDATE {OutboxMessage.Table}
-                 SET attempts = {options.MaxDeliveryAttempts}, error = {error}, lock_id = NULL, locked_until_utc = NULL
-                 WHERE id = {groupId} AND lock_id = {lockId}
-                 """,
-                ct)
+        await SetPermanentlyFailedAsync(session, groupId, lockId, options.MaxDeliveryAttempts, error, ct)
             .ConfigureAwait(false) > 0;
 
     /// <inheritdoc />
@@ -145,18 +120,51 @@ internal sealed class OutboxStore(ISqlSession session, OutboxOptions options, Ti
         var purged = 0;
         while (true) {
             // Bounded batches keep each delete short, so the purge never holds many row locks at once.
-            var deleted = await session.ExecuteAsync(
-                    $"""
-                     DELETE FROM {OutboxMessage.Table} WHERE id IN (
-                         SELECT id FROM {OutboxMessage.Table}
-                         WHERE processed_on_utc IS NOT NULL AND processed_on_utc < {olderThanUtc}
-                         ORDER BY processed_on_utc, id
-                         LIMIT {PurgeBatchSize})
-                     """,
-                    ct)
-                .ConfigureAwait(false);
+            var deleted = await DeleteProcessedAsync(session, olderThanUtc, PurgeBatchSize, ct).ConfigureAwait(false);
             purged += deleted;
             if (deleted < PurgeBatchSize) return purged;
         }
     }
+
+    [SqlQuery("""
+        UPDATE elarion_outbox_messages SET lock_id = NULL, locked_until_utc = NULL
+        WHERE id = @groupId AND lock_id = @lockId
+        """)]
+    private static partial Task<int> ReleaseAsync(
+        ISqlStatementSession db, Guid groupId, Guid lockId, CancellationToken ct);
+
+    [SqlQuery("""
+        UPDATE elarion_outbox_messages
+        SET processed_on_utc = @processedOnUtc, error = NULL, lock_id = NULL, locked_until_utc = NULL
+        WHERE id = @groupId AND lock_id = @lockId
+        """)]
+    private static partial Task<int> SetProcessedAsync(
+        ISqlStatementSession db, Guid groupId, Guid lockId, DateTimeOffset processedOnUtc, CancellationToken ct);
+
+    [SqlQuery("""
+        UPDATE elarion_outbox_messages
+        SET attempts = attempts + 1, error = @error, lock_id = NULL, locked_until_utc = @retryVisibleAfterUtc
+        WHERE id = @groupId AND lock_id = @lockId
+        """)]
+    private static partial Task<int> SetFailedAsync(
+        ISqlStatementSession db, Guid groupId, Guid lockId, string error, DateTimeOffset retryVisibleAfterUtc,
+        CancellationToken ct);
+
+    [SqlQuery("""
+        UPDATE elarion_outbox_messages
+        SET attempts = @maxAttempts, error = @error, lock_id = NULL, locked_until_utc = NULL
+        WHERE id = @groupId AND lock_id = @lockId
+        """)]
+    private static partial Task<int> SetPermanentlyFailedAsync(
+        ISqlStatementSession db, Guid groupId, Guid lockId, int maxAttempts, string error, CancellationToken ct);
+
+    [SqlQuery("""
+        DELETE FROM elarion_outbox_messages WHERE id IN (
+            SELECT id FROM elarion_outbox_messages
+            WHERE processed_on_utc IS NOT NULL AND processed_on_utc < @olderThanUtc
+            ORDER BY processed_on_utc, id
+            LIMIT @batchSize)
+        """)]
+    private static partial Task<int> DeleteProcessedAsync(
+        ISqlStatementSession db, DateTimeOffset olderThanUtc, int batchSize, CancellationToken ct);
 }

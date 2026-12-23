@@ -213,7 +213,11 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   (only that shape, never inside a string or comment) and every variant described. A collection is one array value,
   `= ANY(@ids)`, without `SqlArray` (spec 0102): the text never follows its length, `IN (@ids)` is a build error, and a
   provider without arrays refuses the query by name whatever the values. A query whose shape varies with the
-  request otherwise stays an interpolated statement.
+  request otherwise stays an interpolated statement. The rule holds for the framework's own stores too. A store
+  statement stays interpolated when it splices a fragment (a provider's clause, a row lock, one of two sets of tables:
+  `Elarion.Jobs`, `Elarion.Workflows`), and a store uses the provider's command where it needs the driver (streamed
+  blob content, `LISTEN`). A package has no schema snapshot, so nothing checks a store's declared query when the
+  project builds: each one needs a PostgreSQL test that runs it and asserts the columns it writes.
 - The migration core is database-neutral and roll-forward only. A provider is a new package, not a dialect
   configuration flag; keep no-transaction behavior explicit and fail closed on an unresolved migration.
 
