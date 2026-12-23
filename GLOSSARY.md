@@ -652,6 +652,17 @@ enqueue names in `JobOptions.Queue`. A queue has limits per node and across node
 operator can pause it: no node starts a job of a paused queue until it is resumed, while enqueues are accepted.
 _Avoid_: message queue, topic, channel, lane
 
+**Shared claim**:
+A worker's claim of due jobs that runs beside the claims of other nodes, used for a queue without job keys and without
+a limit across nodes. An **exclusive claim** runs alone in its store, because it checks a key or such a limit (ADR-0260,
+not built yet).
+_Avoid_: lock-free claim (it takes the store's lock, shared), parallel claim
+
+**Blocked job**:
+A job that waits behind an earlier one of its key under strict order and is not due until that one ends (ADR-0260, not
+built yet).
+_Avoid_: pending job, stuck job, queued job
+
 **Queue priority**:
 A whole number in the configuration of a queue (`Elarion:Jobs:Queues:{name}:Priority`, `0` when unset). A node offers
 its free places to the queue of the highest priority first; a queue below gets what the queues above did not take.

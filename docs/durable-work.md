@@ -222,7 +222,9 @@ would no longer commit with the caller's data.
 - **One due-time column** is delay, retry time and wake-up. A partial index covers waiting rows only.
 - **The claim** is one short transaction: return the jobs of dead workers, then take due rows whose name this node
   knows, whose key is free and whose queue has room. It runs under one advisory lock, so limits and keys are exact; a
-  unique index on the key of running rows is the second line. At ten nodes one claim at a time is enough.
+  unique index on the key of running rows is the second line. One claim runs at a time per store today;
+  [ADR-0260](decisions/0260-the-job-store-is-the-queue-and-its-claim-stops-waiting-for-the-store.md) lets claims of queues
+  without keys and limits across nodes run side by side, and is not built yet.
   "Whose name this node knows" is what makes a rolling deployment safe.
 - **The lease belongs to the worker process, not to the job.** A worker has a random id and one row it renews every
   ten seconds; a job names its worker and its attempt number. Every later write checks that attempt, so a worker that

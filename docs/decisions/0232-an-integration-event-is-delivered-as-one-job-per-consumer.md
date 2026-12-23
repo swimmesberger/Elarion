@@ -14,6 +14,8 @@ status: stable
   [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md) (durable jobs),
   [ADR-0225](0225-the-job-row-is-the-one-durable-wake-up.md) (the job row is the one durable wake-up),
   [ADR-0231](0231-a-durable-object-is-a-class-whose-calls-are-transactions.md) (durable objects)
+- Amended by, once built: [ADR-0260](0260-the-job-store-is-the-queue-and-its-claim-stops-waiting-for-the-store.md)
+  (open question 2: a claim that shares the store's lock; open question 4: the old worker drains for one release)
 
 Once built, this record amends ADR-0022 (which consumers need the inbox) and ADR-0145 (the outbox store); until then
 both hold as they are.
