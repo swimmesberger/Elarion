@@ -96,6 +96,9 @@ write lock: sweep, then per queue with room take due rows of known names whose k
   others. The read is outside the lock, so a reason can become true right after it; the next poll reads again, under
   constant load too, and a poll follows every run that ends. A claim made without the read does everything: one because
   the renewal is due, one for a schedule, and the claims of `DrainAsync` and `StartDueSchedulesAsync`.
+- **On PostgreSQL that read looks for a due job per queue**, in the order of the index over the waiting jobs, so its
+  estimate does not grow with them ([measured](#the-polls-read-with-many-waiting-jobs-2026-12-23)). SQLite keeps one read
+  over all queues.
 - **One statement takes the lock and renews the worker** on PostgreSQL. A claim for due jobs of one queue then waits
   four times for the database: lock and renewal, due rows, start, commit.
 - **The room is counted once the lock is held.** Runs that end while the claim waits for its turn leave places it can
@@ -149,7 +152,8 @@ changes, with the two-step migration: payload becomes command, job class becomes
 - `Jobs/JobClaimReasonsTests`: each reason of the poll's read on its own; what a claim left out is found by the next
   read; under constant load a dead worker's job moves in two steps within the timings, a job without a run runs again
   and a cancel request stops its run; a claim made without the read does everything; eight claims at once start no job
-  twice.
+  twice. The read finds a due job in any of several queues, past a pause, a hold and a running key; on PostgreSQL its
+  estimate stays small with 20,000 waiting jobs, with and without keys, a paused and a held queue.
 - `Jobs/JobCrashTests`: stop a worker before the claim, in the handler, before and after the commit; the random run of
   SC-003; on PostgreSQL a lost job whose move an open command holds, for each of the three locks, for many jobs at once
   and through the worker's loop.
@@ -187,6 +191,50 @@ runs, then starts the hosted `JobWorker` of 1, 3 and 10 service providers on one
 the last completion. After the drain, 1,000 jobs are enqueued at 100 per second through the nodes in turn, and the time
 from the enqueue's return to the handler's first line is the start delay. The outbox drains the same number of
 integration events with one consumer through `OutboxDeliveryService`, default `OutboxOptions`.
+
+### The poll's read with many waiting jobs, 2026-12-23
+
+The read a poll makes before it claims was one search over all queues with room. There the pauses and the holds are
+anti-joins on the queue; the planner expects one row to be left after them, so it charged the `LIMIT 1` for a scan of
+every waiting job. Above some 12,000 waiting jobs the estimate passed `jit_above_cost` (100,000), and PostgreSQL compiled
+the statement at every poll. The benchmarks above used 10,000 jobs per drain and could not show it. Now the read has a
+search per queue, as the claim has: the queue is a value, its pause and its hold are looked up once, and the index over
+the waiting jobs is read from the job due first.
+
+`EXPLAIN (ANALYZE)` of the due part alone, on PostgreSQL 17 with three queues and 100 running jobs, one run each:
+
+| Waiting jobs | Case | Former cost | Former ms | New cost | New ms |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 40,000 | keys | 168,563 | 27.2 | 37 | 0.14 |
+| 1,000,000 | no keys | 4,186,842 | 130.3 | 32 | 0.27 |
+| 1,000,000 | keys | 4,185,757 | 155.7 | 37 | 0.15 |
+| 1,000,000 | keys, first queue held | 4,185,757 | 114.3 | 37 | 0.26 |
+| 1,000,000 | keys, every queue paused | 4,185,757 | 512.9 | 37 | 0.13 |
+| 1,000,000 | keys, none due | 823 | 0.06 | 44 | 0.11 |
+
+With 48 queues of which only the last has jobs the new search took 1.9 to 5.2 ms at a cost of 45.
+
+`jobs-load --arms Transactional --nodes 10 --work 0 --paced 20 --timeout 60` with `--count` as in the table (one queue, no
+keys): the computer of the tables below, Podman 6.0.2, a round trip of 0.18 ms. The arms ran in turns, three
+runs each, with the processor at least 77 % idle right before and after every run and the disk below 400 transfers per
+second, but for two of the former read with 10,000 jobs (**†**):
+
+| Waiting jobs | Read | Per second | Start p50 ms |
+| ---: | --- | ---: | ---: |
+| 10,000 | former † | 3,016 to 3,224 | 6.4 to 7.6 |
+| 10,000 | new | 3,713 to 3,857 | 2.2 to 2.6 |
+| 40,000 | former | 2,391 to 2,418 | 8.2 to 9.5 |
+| 40,000 | former, `jit = off` | 3,685 to 3,849 | 4.6 to 4.7 |
+| 40,000 | new | 3,950 to 3,982 | 2.3 to 2.6 |
+
+- **The rate no longer falls with the backlog.** An earlier series of the same day, on a busier machine, had the former
+  read at 2,895 per second with 10,000 waiting jobs and at 1,001 to 1,266 with 40,000.
+- **The other statements of the worker do not have the problem.** With 1,000,000 waiting jobs the claim's read of a
+  queue costs 370, and the sweep, the starts, the counts of running jobs and the purge less than 50 each. Two read every
+  waiting job because they must, below the threshold at that size (27,586 and 25,479): the look for unknown names, every
+  five minutes, and the count for `elarion.jobs.waiting`, every 15 seconds while someone records it.
+- **Running the statement with `jit` off was rejected.** It costs a statement or a transaction per poll, or a setting on
+  the application's connections, and it leaves the scan of a paused queue's backlog.
 
 ### With the cheaper claim, 2026-12-22
 

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using AwesomeAssertions;
 using Xunit;
 
@@ -73,6 +74,32 @@ public sealed class WebUiBuildTests : IDisposable {
         (await RunHostAsync()).Should().Contain("/ 404 This application was built without its web UI.");
     }
 
+    // "dotnet run" expands the items of a group whose condition is false as well: a pattern below an unset folder names every
+    // file on the drive, which MSBuild refuses (MSB5029). A build does not notice.
+    [Theory]
+    [InlineData(null, "/ 404 This application was built without its web UI.")]
+    [InlineData("../web/dist/", "/ 200 <title>One</title>")]
+    public async Task DotnetRun_StartsTheHost_WithAndWithoutAWebUiDirectory(string? webUiDirectory, string answer) {
+        await CreateHostAsync(webUiDirectory: webUiDirectory);
+        await WriteAsync(Path.Combine(Dist, "index.html"), "<title>One</title>");
+        await WriteAsync(Path.Combine(Dist, "assets", "app.js"), "shell();");
+
+        var build = await DotnetAsync("build", "--nologo", "-c", Configuration, "-warnaserror");
+        build.ExitCode.Should().Be(0, build.Output);
+
+        var run = await DotnetAsync("run", "-c", Configuration, "--no-build");
+        run.ExitCode.Should().Be(0, run.Output);
+        run.Output.Should().Contain(answer).And.NotContain("MSB5029");
+
+        // What Visual Studio compares before it builds at all.
+        var inputs = await DotnetAsync("msbuild", "-nologo", $"-p:Configuration={Configuration}", "-getItem:UpToDateCheckInput");
+        inputs.ExitCode.Should().Be(0, inputs.Output);
+        using var items = JsonDocument.Parse(inputs.Output);
+        items.RootElement.GetProperty("Items").GetProperty("UpToDateCheckInput").EnumerateArray()
+            .Select(item => Path.GetFileName(item.GetProperty("Identity").GetString()))
+            .Should().BeEquivalentTo(webUiDirectory is null ? [] : new[] { "index.html", "app.js" });
+    }
+
     // The host supplies the UI package a module carries in its NuGet package (ADR-0215), and takes the web application
     // that bundles it back in: copy, build the web application, publish.
     [Fact]
@@ -142,7 +169,8 @@ public sealed class WebUiBuildTests : IDisposable {
         pack.ExitCode.Should().Be(0, pack.Output);
     }
 
-    private async Task CreateHostAsync(string properties = "", string items = "", string imports = "") {
+    private async Task CreateHostAsync(string properties = "", string items = "", string imports = "",
+        string? webUiDirectory = "../web/dist/") {
         var repository = RepositoryRoot();
         var package = Path.Combine(repository, "src", "Elarion.AspNetCore.WebUi");
         await WriteAsync(Path.Combine(HostFolder, "Host.csproj"),
@@ -151,7 +179,7 @@ public sealed class WebUiBuildTests : IDisposable {
                <PropertyGroup>
                  <TargetFramework>net11.0</TargetFramework>
                  <ImplicitUsings>enable</ImplicitUsings>
-                 <ElarionWebUiDirectory>../web/dist/</ElarionWebUiDirectory>
+                 {(webUiDirectory is null ? "" : $"<ElarionWebUiDirectory>{webUiDirectory}</ElarionWebUiDirectory>")}
                  <ElarionWebUiToolPath>{Path.Combine(repository, "src", "Elarion.AspNetCore.WebUi.Tool", "bin", Configuration, "net11.0", "dotnet-elarion-webui.dll")}</ElarionWebUiToolPath>
                  {properties}
                </PropertyGroup>

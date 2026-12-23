@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Data.Common;
+using System.Globalization;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
@@ -57,6 +58,83 @@ public abstract class JobClaimReasonsTests(IJobStoreFixture fixture) : JobStoreT
         await host.EnqueueAsync(new PlainJob(Tag()));
         await ClaimAsAsync(host, (await host.EnqueueAsync(new PlainJob(Tag()))).Id, store.WorkerId);
         (await ReasonsAsync(host, store)).Should().Be(ClaimReasons.Due | ClaimReasons.Sweep | ClaimReasons.Unowned);
+    }
+
+    [Fact]
+    public async Task TheRead_FindsADueJob_InAnyQueueThatMayStartOne() {
+        var host = await HostAsync();
+        var store = await StoreAsync(host);
+        string[] queues = ["default", "reports", "mail"];
+        (await DueAsync()).Should().BeFalse();
+
+        await WaitingAsync(host, "default", 3);
+        (await DueAsync()).Should().BeTrue();
+        (await DueAsync("reports", "mail")).Should().BeFalse("no job waits in the queues with room");
+
+        await PauseAsync(host, "default");
+        (await DueAsync()).Should().BeFalse("the queue is paused");
+
+        await WaitingAsync(host, "reports", 3);
+        (await DueAsync()).Should().BeTrue("a later queue has a due job");
+        await HoldAsync(host, "reports");
+        (await DueAsync()).Should().BeFalse("the queue is held");
+
+        // Every job of the queue has the key of one that runs, but the last.
+        await WaitingAsync(host, "mail", 3, key: "busy");
+        var running = await host.EnqueueAsync(new PlainJob(Tag()));
+        await ClaimAsAsync(host, running.Id, store.WorkerId);
+        await host.ExecuteAsync($"UPDATE elarion_jobs SET job_key = {"busy"} WHERE id = {running.Id}");
+        (await DueAsync()).Should().BeFalse("a job of the key runs");
+        await WaitingAsync(host, "mail", 1, key: "free");
+        (await DueAsync()).Should().BeTrue("a later job of the queue has another key");
+
+        await host.ExecuteAsync($"UPDATE elarion_jobs SET due_on_utc = {DateTimeOffset.UtcNow.AddHours(1)} WHERE state = {"waiting"}");
+        (await DueAsync("mail")).Should().BeFalse("nothing is due yet");
+        await host.ExecuteAsync($"UPDATE elarion_job_queue_holds SET held_until = {DateTimeOffset.UtcNow.AddHours(-1)}");
+        await WaitingAsync(host, "reports", 1);
+        (await DueAsync()).Should().BeTrue("the hold is over");
+
+        async Task<bool> DueAsync(params string[] room) {
+            var reasons = await store.HasWorkAsync(Known(host), room.Length > 0 ? room : queues, [], DateTimeOffset.UtcNow, Ct);
+            return reasons.HasFlag(ClaimReasons.Due);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task TheRead_CostsTheSame_HoweverManyJobsWait(bool keyed, bool closed) {
+        Assert.SkipUnless(IsPostgreSql, "The estimate and the JIT compilation are PostgreSQL's.");
+        // An estimate that grew with the waiting jobs passed jit_above_cost (100,000) at some 12,000 of them, and
+        // PostgreSQL compiled the statement at every poll (30 to 250 ms). It charged about 4 to 8 per waiting job.
+        const int waiting = 20_000;
+        const double limit = 1_000;
+        string[] queues = ["default", "reports", "mail"];
+        var host = await HostAsync();
+        var store = await StoreAsync(host);
+        await host.ExecuteAsync(
+            $"""
+             INSERT INTO elarion_jobs (id, name, queue, job_key, command, state, single_waiting, due_on_utc, attempt,
+                                       failures, losses, cancel_requested, enqueued_on_utc)
+             SELECT gen_random_uuid(), 'test.plain', ({SqlArray.Of(queues)})[1 + i % 3],
+                    CASE WHEN {keyed} THEN 'key' || i END, {"{}"}, 'waiting', false, now() - make_interval(secs => i), 0,
+                    0, 0, false, now()
+             FROM generate_series(1, {waiting}) i
+             """);
+        if (closed) {
+            await PauseAsync(host, "default");
+            await HoldAsync(host, "reports");
+        }
+
+        await host.ExecuteAsync($"ANALYZE elarion_jobs");
+
+        var plan = await PlanAsync(host, () => store.HasWorkAsync(Known(host), queues, [], DateTimeOffset.UtcNow, Ct));
+
+        plan.Cost.Should().BeLessThan(limit, plan.Text);
+        plan.Text.Should().NotContain("Seq Scan on elarion_jobs j", "the due jobs are read in the order of their index")
+            .And.NotContain("JIT:");
     }
 
     [Fact]
@@ -320,6 +398,42 @@ public abstract class JobClaimReasonsTests(IJobStoreFixture fixture) : JobStoreT
             host.Services.GetRequiredService<IElarionJsonSerialization>().Options, HintedOnly, null, Ct, reasons);
     }
 
+    // Jobs that wait in `queue`, due now.
+    private static async Task WaitingAsync(JobTestHost host, string queue, int count, string? key = null) {
+        for (var index = 0; index < count; index++) {
+            var job = await host.EnqueueAsync(new PlainJob(Tag()));
+            await host.ExecuteAsync($"UPDATE elarion_jobs SET queue = {queue}, job_key = {key} WHERE id = {job.Id}");
+        }
+    }
+
+    private static Task PauseAsync(JobTestHost host, string queue) {
+        return host.ExecuteAsync(
+            $"INSERT INTO elarion_job_queue_pauses (queue, paused_on_utc) VALUES ({queue}, {DateTimeOffset.UtcNow})");
+    }
+
+    private static Task HoldAsync(JobTestHost host, string queue) {
+        return host.ExecuteAsync(
+            $"INSERT INTO elarion_job_queue_holds (queue, held_until) VALUES ({queue}, {DateTimeOffset.UtcNow.AddHours(1)})");
+    }
+
+    // PostgreSQL's plan for the one statement `work` sends, with its parameters.
+    private static async Task<(double Cost, string Text)> PlanAsync(JobTestHost host, Func<Task> work) {
+        await using var scope = host.CreateScope();
+        var connection = await scope.Session.GetConnectionAsync(Ct);
+        var sent = new Statements(DatabaseOf(connection));
+        using (SqlCommandListeners.Add(sent)) await work();
+        await using var explain = connection.CreateCommand();
+        explain.CommandText = "EXPLAIN " + sent.Texts.Should().ContainSingle().Which;
+        foreach (var parameter in sent.Parameters.Single()) explain.Parameters.Add(parameter);
+        var lines = new List<string>();
+        await using (var reader = await explain.ExecuteReaderAsync(Ct))
+            while (await reader.ReadAsync(Ct))
+                lines.Add(reader.GetString(0));
+        // The first line is the whole statement: "Result  (cost=<startup>..<total> rows=...".
+        var cost = lines[0].Split("..")[1].Split(' ')[0];
+        return (double.Parse(cost, CultureInfo.InvariantCulture), string.Join(Environment.NewLine, lines));
+    }
+
     // The statements `work` sends to the host's database.
     private static async Task<IReadOnlyCollection<string>> StatementsAsync(JobTestHost host, Func<Task> work) {
         string database;
@@ -332,8 +446,14 @@ public abstract class JobClaimReasonsTests(IJobStoreFixture fixture) : JobStoreT
     private sealed class Statements(string database) : ISqlCommandListener {
         public ConcurrentQueue<string> Texts { get; } = new();
 
+        // Copies: a parameter belongs to one command.
+        public ConcurrentQueue<object[]> Parameters { get; } = new();
+
         public void OnCommand(DbCommand command) {
-            if (command.Connection is { } connection && DatabaseOf(connection) == database) Texts.Enqueue(command.CommandText);
+            if (command.Connection is not { } connection || DatabaseOf(connection) != database) return;
+
+            Texts.Enqueue(command.CommandText);
+            Parameters.Enqueue([.. command.Parameters.OfType<ICloneable>().Select(static parameter => parameter.Clone())]);
         }
     }
 }
