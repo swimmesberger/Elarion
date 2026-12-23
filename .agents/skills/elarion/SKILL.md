@@ -623,11 +623,14 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   one) or `T?` (one or none) of a SQL record, a single value (`Task<long>` over `SELECT count(*)`, `Task<OrderId>` over
   `INSERT … RETURNING id`) or the handler's own response type, read by column name; the rows changed as `int`; or no
   result (`Task`). Don't write a SQL record only to copy it into a response. The build checks the text and the answer
-  against the snapshot like any statement (`ELSQL069`–`ELSQL077`). An
+  against the snapshot like any statement (`ELSQL069`–`ELSQL078`). An
   optional filter is declared too, as `(@author IS NULL OR author = @author)` with a nullable parameter: the generator
   writes one text per combination, each planned with its index; don't interpolate it, and don't write it another way.
+  On PostgreSQL a list of values is declared as well: take `IReadOnlyList<OrderId> ids` and write `id = ANY(@ids)`
+  (`<> ALL(@ids)` to exclude, `unnest(@ids, @names)` to write rows), never `IN (@ids)` (`ELSQL078`) and without
+  `SqlArray.Of`, which is for interpolated statements; a nullable collection makes an optional filter.
   Write the columns out; there is no `{T.Select}` in a declared query. Interpolate (`db.QueryAsync<T>($"… {value}")`)
-  an `IN` list, a sort a request names, filters over more than five parameters, or a stream.
+  an `IN` list on SQLite, a sort a request names, filters over more than five parameters, or a stream.
 - **On the SQL tier, answer a unique violation as a declared error, never by catching the exception.** Map the
   constraint or unique index on the record, `[SqlUnique("ux_clients_email", typeof(ClientEmailTaken))]`, where
   `ClientEmailTaken` is a `[DeclaredError]` whose members are named like the record's properties; then

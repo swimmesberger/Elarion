@@ -117,6 +117,11 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
         var missing = await client.GetAsync("/devices/edge-9/latest?metric=temperature", Ct);
         missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
 
+        // Latest per device of several: one array parameter, a device without a reading is simply missing.
+        var latestOfDevices = await client.GetFromJsonAsync(
+            "/readings/latest?metric=temperature&deviceIds=edge-2&deviceIds=edge-9&deviceIds=edge-1", Json<List<ReadingRow>>(), Ct);
+        latestOfDevices!.Select(reading => (reading.DeviceId, reading.Value)).Should().Equal(("edge-1", 23.0), ("edge-2", 19.0));
+
         // History, newest first, limit honored.
         var history = await client.GetFromJsonAsync(
             "/devices/edge-1/history?metric=temperature&limit=1", Json<List<ReadingRow>>(), Ct);

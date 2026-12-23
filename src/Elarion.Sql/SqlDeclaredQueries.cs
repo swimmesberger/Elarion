@@ -38,6 +38,52 @@ public static class SqlDeclaredQueries {
     }
 
     /// <summary>
+    /// Refuses a provider without array parameters (spec 0102), before the connection is opened and whatever the values
+    /// are: an allow-list of PostgreSQL through Npgsql, like <see cref="SqlArray"/>'s.
+    /// </summary>
+    /// <param name="connection">The session's connection.</param>
+    /// <param name="query">The declared query, as its type and its method.</param>
+    /// <param name="parameter">Its array parameter.</param>
+    /// <exception cref="NotSupportedException">The provider binds no array.</exception>
+    public static void RequireArrayParameters(DbConnection connection, string query, string parameter) {
+        if (SqlProviderDetection.IsNpgsql(connection)) return;
+
+        throw new NotSupportedException(
+            $"The declared query '{query}' binds the array parameter '{parameter}', but the ADO.NET provider behind "
+            + $"'{connection.GetType().FullName}' has no array parameters (they are supported on PostgreSQL through "
+            + "Npgsql). Write it as an interpolated statement with an IN list instead: 'WHERE id IN {ids}'.");
+    }
+
+    /// <summary>
+    /// The array an array parameter binds (spec 0102), its elements bound as they are: a <c>T[]</c> by reference, any
+    /// other collection copied once.
+    /// </summary>
+    /// <param name="values">The collection, or <see langword="null"/>, which binds NULL.</param>
+    public static object ArrayValue<T>(IReadOnlyCollection<T>? values) {
+        return values switch {
+            null => DBNull.Value,
+            T[] array => array,
+            _ => values.ToArray()
+        };
+    }
+
+    /// <summary>
+    /// The array an array parameter binds (spec 0102), each element converted as a column of its type binds it.
+    /// </summary>
+    /// <param name="values">The collection, or <see langword="null"/>, which binds NULL.</param>
+    /// <param name="convert">The value the provider binds for an element.</param>
+    public static object ArrayValue<T, TProvider>(IReadOnlyCollection<T>? values, Converter<T, TProvider> convert) {
+        if (values is null) return DBNull.Value;
+        if (values is T[] array) return Array.ConvertAll(array, convert);
+
+        var converted = new TProvider[values.Count];
+        var next = 0;
+        foreach (var value in values) converted[next++] = convert(value);
+
+        return converted;
+    }
+
+    /// <summary>
     /// Shows the bound command to the <see cref="SqlCommandListeners">listeners</see> as written: a positional command is
     /// given the named text and its parameters their names while they look, and its own form back afterwards.
     /// </summary>

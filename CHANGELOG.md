@@ -9,6 +9,14 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Array parameters in declared queries** (`Elarion.Sql`, spec 0102, ADR-0194): a `[SqlQuery]` method takes a `T[]`,
+  `List<T>`, `IReadOnlyList<T>` or `IReadOnlyCollection<T>` and binds it as one PostgreSQL array, for `id = ANY(@ids)`,
+  `status <> ALL(@statuses)`, `@>`, `<@`, `&&` and `unnest(@ids, @names)`. Elements bind as single values do (typed ids,
+  enums, instants, nulls of a nullable element type), the text and the prepared statement stay the same whatever the
+  length, and the query is described and checked like any declared query. A nullable collection makes an optional filter,
+  `(@ids IS NULL OR id = ANY(@ids))`. `IN (@ids)` is the new build error `ELSQL078`, which names what to write. SQLite
+  refuses such a query with `NotSupportedException`. An interpolated `= ANY({SqlArray.Of(ids)})` with a fixed text can
+  move to a declared query.
 - **A web UI inside the application's executable** (new package `Elarion.AspNetCore.WebUi`, spec 0098, ADR-0259): a host
   that sets `ElarionWebUiDirectory` to its web application's build output and calls `app.MapElarionWebUi()` carries the
   files in its assembly, so a Native AOT executable copied alone serves the whole application. The build compresses them
