@@ -328,6 +328,10 @@ statements, and the batches of the garbage collectors, therefore ignore the comm
 the cancellation token you pass ends them. A token without a deadline also lets such a statement wait as long as another
 transaction holds the blob. Every other statement keeps the timeout.
 
+The garbage collectors delete a batch in parts of up to 64 MiB of content, each in a transaction of its own, so many
+large expired blobs or uploads do not make one long transaction. A sweep that is stopped or fails keeps what it already
+deleted. A single blob is always deleted in one transaction, however large it is.
+
 The row size is an option of the registration. The default suits every blob size; a different setting changes only
 how new content is cut, and rows of any size read alike:
 
