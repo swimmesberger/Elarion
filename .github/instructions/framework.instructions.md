@@ -210,7 +210,9 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   repository. The generator fixes both texts at build time and binds each parameter as a binder binds a column of its
   type; a declared query is a described statement like any fixed text. An optional filter, `(@p IS NULL OR …)` over a
   nullable parameter, folds into one query variant per combination at build time (spec 0044); keep the fold exact
-  (only that shape, never inside a string or comment) and every variant described. A query whose shape varies with the
+  (only that shape, never inside a string or comment) and every variant described. A collection is one array value,
+  `= ANY(@ids)`, without `SqlArray` (spec 0102): the text never follows its length, `IN (@ids)` is a build error, and a
+  provider without arrays refuses the query by name whatever the values. A query whose shape varies with the
   request otherwise stays an interpolated statement.
 - The migration core is database-neutral and roll-forward only. A provider is a new package, not a dialect
   configuration flag; keep no-transaction behavior explicit and fail closed on an unresolved migration.

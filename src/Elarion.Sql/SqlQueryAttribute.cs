@@ -12,7 +12,7 @@ namespace Elarion.Sql;
 /// The method is <c>static partial</c> in a <c>partial</c> type, kept in the handler that runs it, or in its module
 /// when several handlers run it; no interface, no repository. Its first parameter is the session
 /// (<see cref="ISqlStatementSession"/>), its last may be a <see cref="CancellationToken"/>, and every other parameter is
-/// one value a placeholder names. It answers <c>Task&lt;List&lt;T&gt;&gt;</c> (every row), <c>Task&lt;T?&gt;</c> (one
+/// named by a placeholder: one value, or a collection bound as one array. It answers <c>Task&lt;List&lt;T&gt;&gt;</c> (every row), <c>Task&lt;T?&gt;</c> (one
 /// row or <see langword="null"/>; more than one throws) or <c>Task&lt;int&gt;</c> (the rows changed), or the same as
 /// <see cref="ValueTask{TResult}"/>, where <c>T</c> is a <see cref="SqlRecordAttribute">[SqlRecord]</see>.
 /// </para>
@@ -21,6 +21,14 @@ namespace Elarion.Sql;
 /// against the description (<c>ELSQL037</c>–<c>ELSQL041</c>). A placeholder without a parameter, or a parameter no
 /// placeholder names, is <c>ELSQL069</c>; a method the generator cannot implement is <c>ELSQL070</c>; positional
 /// placeholders or two statements are <c>ELSQL071</c>.
+/// </para>
+/// <para>
+/// A parameter of type <c>T[]</c>, <see cref="List{T}"/>, <see cref="IReadOnlyList{T}"/> or
+/// <see cref="IReadOnlyCollection{T}"/> is bound as one PostgreSQL array (spec 0102), its elements as single values are:
+/// <c>id = ANY(@ids)</c>, <c>status &lt;&gt; ALL(@statuses)</c>, <c>unnest(@ids)</c>. An empty collection is an empty
+/// array, and a nullable one makes an optional filter. The text never follows its length, so <c>IN (@ids)</c> is
+/// <c>ELSQL078</c>. A provider without array parameters throws <see cref="NotSupportedException"/> when the query is
+/// called.
 /// </para>
 /// <para>
 /// An optional filter, a parenthesised group <c>(@p IS NULL OR condition)</c> where <c>p</c> is a nullable parameter, is

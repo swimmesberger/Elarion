@@ -995,6 +995,50 @@
       ]
     },
     {
+      "text": "SELECT DISTINCT ON (device_id) device_id, metric, recorded_at, value, meta FROM readings\nWHERE metric = @p0 AND device_id = ANY(@p1)\nORDER BY device_id, recorded_at DESC",
+      "parameters": [
+        "text",
+        "_text"
+      ],
+      "columns": [
+        {
+          "name": "device_id",
+          "type": "text",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "device_id"
+        },
+        {
+          "name": "metric",
+          "type": "text",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "metric"
+        },
+        {
+          "name": "recorded_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "recorded_at"
+        },
+        {
+          "name": "value",
+          "type": "float8",
+          "nullable": false,
+          "table": "public.readings",
+          "column": "value"
+        },
+        {
+          "name": "meta",
+          "type": "jsonb",
+          "nullable": true,
+          "table": "public.readings",
+          "column": "meta"
+        }
+      ]
+    },
+    {
       "text": "SELECT device_id, metric, recorded_at, value, meta FROM readings\nWHERE device_id = @p0 AND metric = @p1\nORDER BY recorded_at",
       "parameters": [
         "text",

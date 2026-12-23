@@ -365,8 +365,9 @@ public sealed partial class ListOpenOrders(ISqlSession db)
 
 - **The method.** `static partial` in a `partial` type, of any accessibility. Its first parameter is the session
   (`ISqlStatementSession` or a type that implements it), its last may be a `CancellationToken`, and every other
-  parameter is one value: a scalar, an enum or a type with a
-  [converter](#converters-strongly-typed-ids-and-value-objects-of-one-value), nullable or not. It answers `Task` or
+  parameter is one value (a scalar, an enum or a type with a
+  [converter](#converters-strongly-typed-ids-and-value-objects-of-one-value), nullable or not) or a collection of such
+  values, bound as [one array](#arrays-in-a-declared-query). It answers `Task` or
   `ValueTask`; what of follows what its statement returns ([What a declared query answers](#what-a-declared-query-answers)).
 - **The placeholders.** `@name` binds the parameter spelled exactly so; a name used twice binds once. A placeholder
   without a parameter, or a parameter no placeholder names, is `ELSQL069`. An `@` inside a string, a quoted name, a
@@ -487,15 +488,59 @@ set and `title` null runs `WHERE (TRUE) AND (author = @author)`, which the datab
 - **Limits.** At most five parameters with optional filters, 32 variants: more is the warning `ELSQL072`, and the query
   runs as one text. `[SqlQuery(sql, FoldOptionalFilters = false)]` runs a query as one text on purpose.
 
-**Which form to write.** A query whose text is fixed, optional filters included, is declared: its text is decided
-once, checked against the snapshot as written, bound without composing anything per call, and readable on its own.
-Interpolate when the shape changes with the request beyond a filter (a sort a request names, an `IN` list, filters
-over more than five parameters), or when it streams rows.
+#### Arrays in a declared query
+
+On PostgreSQL a declared query takes a collection and binds it as one **array value**
+([spec 0102](https://github.com/swimmesberger/Elarion/blob/main/specs/0102-sql-declared-query-arrays.md)), for
+`= ANY(@ids)`, `<> ALL(@ids)`, the array operators `@>`, `<@`, `&&`, and `unnest(@ids)`:
+
+```csharp
+[SqlQuery("SELECT id, customer_id, status, total, created_at FROM orders WHERE id = ANY(@ids) ORDER BY id")]
+private static partial Task<List<OrderRow>> OfIdsAsync(
+    ISqlStatementSession db, IReadOnlyList<OrderId> ids, CancellationToken ct);
+
+// One row per position of the arrays; a null element is NULL.
+[SqlQuery("""
+    INSERT INTO shipments (order_id, shipped_at)
+    SELECT order_id, shipped_at FROM unnest(@orderIds, @shippedAt) AS given (order_id, shipped_at)
+    """)]
+private static partial Task<int> ShipAllAsync(
+    ISqlStatementSession db, IReadOnlyList<OrderId> orderIds, DateTimeOffset?[] shippedAt, CancellationToken ct);
+```
+
+- **The parameter.** `T[]`, `List<T>`, `IReadOnlyList<T>` or `IReadOnlyCollection<T>` (a `HashSet<T>` or an
+  `ImmutableArray<T>` is passed as one of these), with no `SqlArray` around it. `T` is what a single parameter may be,
+  and each element binds as a single value does: a typed id through its converter, an enum as its storage, a
+  `DateTimeOffset` as its UTC instant. `byte[]` stays one binary value. Any other collection, and elements that are
+  records, collections, `char`, `uint` or a type only PostgreSQL has, are `ELSQL070`.
+- **Fixed text.** The text and the prepared statement are the same whatever the length, and the query is described and
+  checked like any other. A `T[]` whose elements need no conversion is bound as it is, so leave it unmodified until the
+  query has run; any other collection is copied once.
+- **Empty.** An empty collection is an empty array: `= ANY` matches nothing, `<> ALL` matches everything.
+- **Null.** A nullable collection makes an [optional filter](#optional-filters): `(@ids IS NULL OR id = ANY(@ids))` is
+  left out when `ids` is null, and applies when it is empty. A `null` passed for a non-nullable collection throws
+  `ArgumentNullException`. A null element needs a nullable element type (`int?[]`, `List<string?>`). Beware of it in an
+  exclusion: `<> ALL` over an array that holds NULL is never true, so the query answers no row.
+- **Not an `IN` list.** `IN (@ids)` is `ELSQL078`: the text is fixed, so no list can grow in it. Write `= ANY(@ids)`, or
+  `<> ALL(@ids)` for `NOT IN`; both also hold for an empty collection, which `IN` cannot express.
+- **PostgreSQL only.** On another provider the call throws `NotSupportedException` naming the query, before anything
+  runs and whatever the values. There, interpolate `IN {ids}`.
+- **A null array in one text.** With `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]` a null array is sent with
+  its type. An assembly without it cannot name an array type; a folded filter never sends the null, but a query that runs
+  as one text (`FoldOptionalFilters = false`, or `ELSQL072`) then casts the test, `@ids::uuid[] IS NULL`, or PostgreSQL
+  answers *could not determine data type of parameter*.
+
+**Which form to write.** A query whose text is fixed, optional filters and arrays included, is declared: its text is
+decided once, checked against the snapshot as written, bound without composing anything per call, and readable on its
+own. Interpolate when the shape changes with the request beyond a filter (a sort a request names, an `IN` list, filters
+over more than five parameters), or when it streams rows. On PostgreSQL a list of values is no reason to interpolate:
+write `= ANY(@ids)`.
 
 ### Array parameters
 
-Where SQL expects a single **array value** rather than a list — PostgreSQL's `= ANY(…)`, `<> ALL(…)`,
-and the array operators `@>`, `<@`, `&&` — wrap the collection in `SqlArray.Of(…)`:
+In an interpolated statement a collection becomes an `IN` list. Where SQL expects a single **array value** instead —
+PostgreSQL's `= ANY(…)`, `<> ALL(…)`, and the array operators `@>`, `<@`, `&&` — wrap the collection in
+`SqlArray.Of(…)` (a [declared query](#arrays-in-a-declared-query) takes the collection itself):
 
 ```csharp
 long[] ids = [1, 2, 3];

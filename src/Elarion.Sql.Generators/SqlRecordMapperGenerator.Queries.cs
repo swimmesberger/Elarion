@@ -13,7 +13,8 @@ namespace Elarion.Sql.Generators;
 /// Declared queries (ADR-0194, spec 0043): plain SQL with <c>@name</c> placeholders in <c>[SqlQuery]</c> on a
 /// <c>static partial</c> method, whose body this writes. The SQL is lexed here, once, into the text as written and the
 /// text with <c>$n</c> numbered by first appearance; the body binds each placeholder's parameter once, in that order,
-/// with the conversion an interpolated statement applies, and reads the rows by the record's mapping. A declared query
+/// with the conversion an interpolated statement applies, and reads the rows by the record's mapping. A parameter is one
+/// value, or a collection bound as one array value (spec 0102). A declared query
 /// is a fixed-text statement for the descriptions and their checks (ADR-0159) and for the tenant check (ADR-0190).
 /// <para>
 /// What it answers follows what its statement returns (ADR-0197, spec 0047): rows into a SQL record, a single value or a
@@ -82,6 +83,15 @@ public sealed partial class SqlRecordMapperGenerator {
         DiagnosticSeverity.Error,
         true);
 
+    private static readonly DiagnosticDescriptor QueryArrayInList = new(
+        "ELSQL078",
+        "A declared query's array parameter stands where a list of values is expected",
+        "The declared query '{0}' binds '@{1}' as one array value, which '{2}' takes for a single value of its list; write "
+        + "'{3}'",
+        "Elarion.Sql",
+        DiagnosticSeverity.Error,
+        true);
+
     /// <summary>What a declared query's statement returns, read from its text (spec 0047, FR-001).</summary>
     private enum QueryStatementKind {
         ReturnsRows,
@@ -137,9 +147,26 @@ public sealed partial class SqlRecordMapperGenerator {
 
     /// <summary>A parameter of the method, and what a value parameter binds as.</summary>
     private sealed record QueryParameterModel(string Name, string TypeFqn, QueryParameterRole Role, bool IsThis) {
-        // A value parameter, mapped as a column of its type is: what it binds as, and the type it is sent with.
+        // A parameter that binds one value, mapped as a column of its type is: what it binds as, and the type it is sent
+        // with. Null for an array parameter.
         public ColumnModel? Column { get; init; }
+
+        // An array parameter (spec 0102). Null for one value.
+        public QueryArrayModel? Array { get; init; }
+
+        // Declared with 'params', which the implementing declaration repeats.
+        public bool IsParams { get; init; }
+
+        // Whether the value may be null, which an optional filter tests (spec 0044).
+        public bool IsNullable => Array is { } array ? array.IsNullable : Column is { IsNullable: true };
     }
+
+    /// <summary>
+    /// An array parameter: a collection bound as one array value. Its element is mapped as a column of the element's
+    /// type is; <paramref name="ElementFqn"/> is that type with its nullability, <paramref name="IsNullable"/> whether
+    /// the collection itself may be null.
+    /// </summary>
+    private sealed record QueryArrayModel(ColumnModel Element, string ElementFqn, bool IsNullable);
 
     /// <summary>The method of a declared query, its SQL in both forms, and what is wrong with it.</summary>
     private sealed record DeclaredQueryModel(
@@ -285,12 +312,18 @@ public sealed partial class SqlRecordMapperGenerator {
                 continue;
             }
 
-            var column = ReadQueryValue(parameter, rules, location);
-            if (column is null)
-                Unsupported($"takes '{parameter.Name}' of type '{parameter.Type.ToDisplayString()}', which is not one value "
-                            + "a column binds: a scalar, an enum or a type with a SQL converter");
+            var column = ReadQueryValue(parameter.Type, parameter.Name, rules, location);
+            string? refusal = null;
+            var array = column is null ? ReadQueryArray(parameter, rules, location, out refusal) : null;
+            if (column is null && array is null)
+                Unsupported($"takes '{parameter.Name}' of type '{parameter.Type.ToDisplayString()}', "
+                            + (refusal ?? "which is neither one value a column binds (a scalar, an enum or a type with a "
+                                + "SQL converter) nor an array of them (T[], List<T>, IReadOnlyList<T> or "
+                                + "IReadOnlyCollection<T>)"));
             parameters.Add(new QueryParameterModel(parameter.Name, typeFqn, QueryParameterRole.Value, false) {
-                Column = column
+                Column = column,
+                Array = array,
+                IsParams = parameter.IsParams
             });
         }
 
@@ -313,6 +346,12 @@ public sealed partial class SqlRecordMapperGenerator {
                 if (!lexed.Placeholders.Contains(value))
                     diagnostics.Add(DiagnosticInfo.Create(QueryPlaceholderMismatch, location,
                         $"The parameter '{value}' of '{label}' is named by no placeholder of its SQL"));
+
+            var arrays = new HashSet<string>(parameters.Where(static p => p.Array is not null).Select(static p => p.Name),
+                StringComparer.Ordinal);
+            foreach (var (name, negated) in FindArraysInLists(sql, arrays))
+                diagnostics.Add(DiagnosticInfo.Create(QueryArrayInList, location, label, name,
+                    negated ? "NOT IN" : "IN", negated ? $"<> ALL(@{name})" : $"= ANY(@{name})"));
         }
 
         // The answer follows what the statement returns (ADR-0197): rows are read into the answer, the rows changed are an
@@ -616,14 +655,103 @@ public sealed partial class SqlRecordMapperGenerator {
     }
 
     /// <summary>
-    /// A parameter mapped as a column of its type would be (scalar, enum, converted; no array, no JSON), or null when no
-    /// column could hold it. The record diagnostics of the mapping are dropped: the method reports ELSQL070 instead.
+    /// A type mapped as a column of it would be (scalar, enum, converted; no array, no JSON), or null when no column
+    /// could hold it. The record diagnostics of the mapping are dropped: the method reports ELSQL070 instead.
     /// </summary>
-    private static ColumnModel? ReadQueryValue(IParameterSymbol parameter, TypeRules rules, LocationInfo location) {
+    private static ColumnModel? ReadQueryValue(ITypeSymbol type, string name, TypeRules rules, LocationInfo location) {
         var ignored = ImmutableArray.CreateBuilder<DiagnosticInfo>();
-        var column = MapValue(parameter.Type, parameter.Name, parameter.Name, parameter.Name, parameter.Name, location,
-            PropertyAttributes.None(), "", rules, ignored, allowArray: false, allowJson: false);
+        var column = MapValue(type, name, name, name, name, location, PropertyAttributes.None(), "", rules, ignored,
+            allowArray: false, allowJson: false);
         return ignored.Count > 0 ? null : column;
+    }
+
+    /// <summary>
+    /// A parameter bound as one array value (spec 0102): a collection whose elements are values a column binds. Null
+    /// when it is no such collection, with <paramref name="refusal"/> when it is one that cannot be bound.
+    /// </summary>
+    private static QueryArrayModel? ReadQueryArray(IParameterSymbol parameter, TypeRules rules, LocationInfo location,
+        out string? refusal) {
+        refusal = null;
+        if (parameter.Type.ToDisplayString() == "Elarion.Sql.SqlArray") {
+            refusal = "which does not name its element type; take the collection itself, which a declared query binds as "
+                      + "one array";
+            return null;
+        }
+
+        if (QueryArrayElement(parameter.Type) is not { } elementType) return null;
+
+        var element = ReadQueryValue(elementType, parameter.Name, rules, location);
+        if (element is null) {
+            refusal = $"whose elements of type '{elementType.ToDisplayString()}' are not values a column binds: a "
+                      + "scalar, an enum or a type with a SQL converter";
+            return null;
+        }
+
+        // A provider binds byte[] as one binary value and char[] as text, never as an array of them, and infers no array
+        // type for uint. The types only PostgreSQL has are no array column's elements either (spec 0017).
+        var single = elementType is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+            ? nullable.TypeArguments[0]
+            : elementType;
+        if (element.ReadTypeFqn is "byte" or "char" or "uint"
+            || (element.Kind == ColumnKind.Scalar && TryMapScalar(single) is null)) {
+            refusal = element.ReadTypeFqn == "byte"
+                ? "whose elements are bound as bytes, which make one binary value; take a byte[] for that, or widen the elements to short"
+                : $"whose elements are bound as '{element.ReadTypeFqn.Replace("global::", "")}', which no array parameter holds";
+            return null;
+        }
+
+        return new QueryArrayModel(element, elementType.ToDisplayString(PropertyTypeFormat),
+            parameter.Type.NullableAnnotation != NullableAnnotation.NotAnnotated);
+    }
+
+    /// <summary>The element type of a collection an array parameter takes, or null for another type.</summary>
+    private static ITypeSymbol? QueryArrayElement(ITypeSymbol type) {
+        if (type is IArrayTypeSymbol { Rank: 1 } array) return array.ElementType;
+
+        return type is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } generic
+               && generic.OriginalDefinition.ToDisplayString() is "System.Collections.Generic.List<T>"
+                   or "System.Collections.Generic.IReadOnlyList<T>" or "System.Collections.Generic.IReadOnlyCollection<T>"
+            ? generic.TypeArguments[0]
+            : null;
+    }
+
+    /// <summary>
+    /// The array parameters of <paramref name="sql"/> written as the list of an <c>IN</c> or as an item of it
+    /// (<c>IN (@ids)</c>, <c>IN @ids</c>), where the database expects values of the element's type, each with whether it
+    /// is a <c>NOT IN</c>. Only a placeholder standing alone is one: <c>IN (SELECT unnest(@ids))</c> is not.
+    /// </summary>
+    private static List<(string Name, bool Negated)> FindArraysInLists(string sql, ISet<string> arrays) {
+        var found = new List<(string Name, bool Negated)>();
+        if (arrays.Count == 0) return found;
+
+        var tokens = TokenizeSql(sql);
+        for (var t = 0; t + 1 < tokens.Count; t++) {
+            if (!IsKeyword(tokens[t], "IN")) continue;
+
+            var negated = t > 0 && IsKeyword(tokens[t - 1], "NOT");
+            if (tokens[t + 1].Kind == SqlTokenKind.Placeholder) {
+                Add(tokens[t + 1].Text, negated);
+                continue;
+            }
+
+            if (tokens[t + 1].Kind != SqlTokenKind.Open) continue;
+
+            var depth = 0;
+            for (var i = t + 1; i < tokens.Count; i++) {
+                if (tokens[i].Kind == SqlTokenKind.Open) depth++;
+                else if (tokens[i].Kind == SqlTokenKind.Close && --depth == 0) break;
+                else if (depth == 1 && tokens[i].Kind == SqlTokenKind.Placeholder && i + 1 < tokens.Count
+                         && tokens[i - 1].Kind is SqlTokenKind.Open or SqlTokenKind.Comma
+                         && tokens[i + 1].Kind is SqlTokenKind.Close or SqlTokenKind.Comma)
+                    Add(tokens[i].Text, negated);
+            }
+        }
+
+        return found;
+
+        void Add(string name, bool negated) {
+            if (arrays.Contains(name) && !found.Contains((name, negated))) found.Add((name, negated));
+        }
     }
 
     /// <summary>A declared query's SQL, lexed: its placeholders, its positional text, or why it cannot be one.</summary>
@@ -851,7 +979,7 @@ public sealed partial class SqlRecordMapperGenerator {
             indent += "    ";
         }
 
-        var signature = string.Join(", ", query.Parameters.Select(static p => (p.IsThis ? "this " : "") + p.TypeFqn + " " + Escape(p.Name)));
+        var signature = string.Join(", ", query.Parameters.Select(static p => (p.IsThis ? "this " : p.IsParams ? "params " : "") + p.TypeFqn + " " + Escape(p.Name)));
         var accessibility = query.Accessibility.Length > 0 ? query.Accessibility + " " : "";
         var body = query.Variants.Count > 0
             ? VariantQueryBody(query, accessibility, signature, session, cancellation)
@@ -880,7 +1008,7 @@ public sealed partial class SqlRecordMapperGenerator {
                           {{accessibility}}static async partial {{query.ReturnTypeFqn}} {{query.Name}}({{signature}}) {
                               const string __named = {{SourceLiterals.String(query.NamedText)}};
                               const string __positional = {{SourceLiterals.String(query.PositionalText)}};
-                              var __connection = await {{Escape(session)}}.GetConnectionAsync({{cancellation}}).ConfigureAwait(false);
+                              var __connection = await {{Escape(session)}}.GetConnectionAsync({{cancellation}}).ConfigureAwait(false);{{RequireArrays(query)}}
                               var __wasClosed = await global::Elarion.Sql.SqlDeclaredQueries.OpenAsync(__connection, {{cancellation}}).ConfigureAwait(false);
                               try {
                                   var __command = global::Elarion.Sql.SqlDeclaredQueries.CreateCommand(
@@ -896,17 +1024,14 @@ public sealed partial class SqlRecordMapperGenerator {
         var index = 0;
         foreach (var placeholder in query.Placeholders) {
             var parameter = query.Parameters.First(p => p.Role == QueryParameterRole.Value && p.Name == placeholder);
-            var column = parameter.Column!;
             var value = QueryValue(query, parameter);
             body.AppendLine($$"""
 
                                       __parameter = __command.CreateParameter();
                                       if (!__isPositional) __parameter.ParameterName = {{SourceLiterals.String("@" + placeholder)}};
                               """);
-            if (NpgsqlParameterType(column, query.Provider, "__npgsql" + index) is { } assignment)
-                body.AppendLine($"                if (__parameter is global::Npgsql.NpgsqlParameter __npgsql{index}) {assignment}");
-            else if (NullDbType(column) is { } dbType)
-                body.AppendLine($"                if ({Escape(placeholder)} is null) __parameter.DbType = global::System.Data.DbType.{dbType};");
+            if (QueryParameterType(query, parameter, Escape(placeholder), "__npgsql" + index) is { } type)
+                body.AppendLine("                " + type);
             body.AppendLine($"                __parameter.Value = {value};");
             body.AppendLine("                __command.Parameters.Add(__parameter);");
             index++;
@@ -1011,9 +1136,86 @@ public sealed partial class SqlRecordMapperGenerator {
 
     /// <summary>The value a parameter binds, as an interpolated statement binds it.</summary>
     private static string QueryValue(DeclaredQueryModel query, QueryParameterModel parameter) {
+        if (parameter.Array is { } array) return ArrayParameterValue(array, parameter.Name);
+
         return parameter.Column!.Kind == ColumnKind.EnumText
             ? $"(object?)global::Elarion.Sql.SqlValueConversions.ToProvider<{parameter.TypeFqn}>({Escape(parameter.Name)}) ?? global::System.DBNull.Value"
             : BindExpression(parameter.Column, Escape(parameter.Name));
+    }
+
+    /// <summary>
+    /// The array an array parameter binds (spec 0102): each element as a column of its type binds, a null element as
+    /// NULL. A <c>T[]</c> whose elements need no conversion is bound by reference, like <c>SqlArray.Of</c> does.
+    /// </summary>
+    private static string ArrayParameterValue(QueryArrayModel array, string name) {
+        const string queries = "global::Elarion.Sql.SqlDeclaredQueries.";
+        var element = array.Element;
+        var value = array.IsNullable
+            ? Escape(name)
+            : $"{Escape(name)} ?? throw new global::System.ArgumentNullException({SourceLiterals.String(name)})";
+        var convert = ToProvider(element, element is { IsNullable: true, IsValueType: true } ? "__element.Value" : "__element");
+        if (ToProvider(element, "__element") == "__element") return $"{queries}ArrayValue<{array.ElementFqn}>({value})";
+
+        var provider = element.IsNullable ? element.ReadTypeFqn + "?" : element.ReadTypeFqn;
+        if (element.IsNullable) convert = $"__element is null ? ({provider})null : {convert}";
+        return $"{queries}ArrayValue<{array.ElementFqn}, {provider}>({value}, static __element => {convert})";
+    }
+
+    /// <summary>The statement that sets the type a parameter needs beyond its value, or null when it needs none.</summary>
+    private static string? QueryParameterType(DeclaredQueryModel query, QueryParameterModel parameter, string value, string npgsql) {
+        if (parameter.Array is { } array) {
+            // A null collection is sent as a null of its array type, so that one prepared statement serves both. Only
+            // Npgsql's own parameter names an array type; an assembly that does not know Npgsql sends it untyped, and a
+            // statement that tests it before any use that gives it a type casts it ('@ids::uuid[] IS NULL').
+            return array.IsNullable && query.Provider == SqlProviderKind.Npgsql && NullNpgsqlDbType(array.Element) is { } elementType
+                ? $"if ({value} is null && __parameter is global::Npgsql.NpgsqlParameter {npgsql}) {npgsql}.NpgsqlDbType = "
+                  + $"global::NpgsqlTypes.NpgsqlDbType.Array | global::NpgsqlTypes.NpgsqlDbType.{elementType};"
+                : null;
+        }
+
+        var column = parameter.Column!;
+        if (NpgsqlParameterType(column, query.Provider, npgsql) is { } assignment)
+            return $"if (__parameter is global::Npgsql.NpgsqlParameter {npgsql}) {assignment}";
+
+        return NullDbType(column) is { } dbType
+            ? $"if ({value} is null) __parameter.DbType = global::System.Data.DbType.{dbType};"
+            : null;
+    }
+
+    /// <summary>
+    /// The <c>NpgsqlDbType</c> Npgsql infers for a value of the element's provider type, or null where it depends on the
+    /// value (a <see cref="System.DateTime"/>'s kind).
+    /// </summary>
+    private static string? NullNpgsqlDbType(ColumnModel element) {
+        return element.ReadTypeFqn switch {
+            "global::System.Guid" => "Uuid",
+            "string" => "Text",
+            "int" => "Integer",
+            "long" => "Bigint",
+            "short" => "Smallint",
+            "bool" => "Boolean",
+            "decimal" => "Numeric",
+            "double" => "Double",
+            "float" => "Real",
+            "global::System.DateTimeOffset" => "TimestampTz",
+            "global::System.DateOnly" => "Date",
+            "global::System.TimeOnly" => "Time",
+            "global::System.TimeSpan" => "Interval",
+            "byte[]" => "Bytea",
+            _ => null
+        };
+    }
+
+    /// <summary>
+    /// The line that refuses a provider without array parameters, before the connection is opened; empty when the query
+    /// has none. It stands at the end of the line that gets the connection.
+    /// </summary>
+    private static string RequireArrays(DeclaredQueryModel query) {
+        var array = query.Parameters.FirstOrDefault(static p => p.Array is not null);
+        return array is null
+            ? ""
+            : "\n    global::Elarion.Sql.SqlDeclaredQueries.RequireArrayParameters(__connection, "
+              + $"{SourceLiterals.String(query.Label)}, {SourceLiterals.String(array.Name)});";
     }
 
     /// <summary>
@@ -1033,7 +1235,7 @@ public sealed partial class SqlRecordMapperGenerator {
         body.AppendLine($$"""
                           /// <summary>The declared query (ADR-0194), run as the query variant its values choose (spec 0044).</summary>
                           {{accessibility}}static async partial {{query.ReturnTypeFqn}} {{query.Name}}({{signature}}) {
-                              var __connection = await {{Escape(session)}}.GetConnectionAsync({{cancellation}}).ConfigureAwait(false);
+                              var __connection = await {{Escape(session)}}.GetConnectionAsync({{cancellation}}).ConfigureAwait(false);{{RequireArrays(query)}}
                               var __wasClosed = await global::Elarion.Sql.SqlDeclaredQueries.OpenAsync(__connection, {{cancellation}}).ConfigureAwait(false);
                               try {
                                   var __command = __Command(__connection, {{Escape(session)}}{{arguments}});
@@ -1098,17 +1300,14 @@ public sealed partial class SqlRecordMapperGenerator {
         // A binder per parameter, as the one-text body binds each placeholder.
         for (var i = 0; i < values.Count; i++) {
             var parameter = values[i];
-            var column = parameter.Column!;
             body.AppendLine();
             body.AppendLine($$"""
                                   static global::System.Data.Common.DbParameter __Bind{{i}}(global::System.Data.Common.DbCommand __into, bool __byPosition, {{parameter.TypeFqn}} __typed, object? __value) {
                                       var __parameter = __into.CreateParameter();
                                       if (!__byPosition) __parameter.ParameterName = {{SourceLiterals.String("@" + parameter.Name)}};
                               """);
-            if (NpgsqlParameterType(column, query.Provider, "__npgsql") is { } assignment)
-                body.AppendLine($"        if (__parameter is global::Npgsql.NpgsqlParameter __npgsql) {assignment}");
-            else if (NullDbType(column) is { } dbType)
-                body.AppendLine($"        if (__typed is null) __parameter.DbType = global::System.Data.DbType.{dbType};");
+            if (QueryParameterType(query, parameter, "__typed", "__npgsql") is { } type)
+                body.AppendLine("        " + type);
             body.AppendLine("""
                                     __parameter.Value = __value;
                                     return __parameter;

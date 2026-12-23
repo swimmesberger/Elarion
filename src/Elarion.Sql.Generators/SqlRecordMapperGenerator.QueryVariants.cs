@@ -116,6 +116,10 @@ public sealed partial class SqlRecordMapperGenerator {
         return tokens;
     }
 
+    private static bool IsKeyword(SqlToken token, string keyword) {
+        return token.Kind == SqlTokenKind.Word && string.Equals(token.Text, keyword, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>
     /// The optional filters of <paramref name="sql"/>: groups whose first code tokens are <c>@p IS NULL OR</c>, with
     /// <c>p</c> in <paramref name="nullable"/>, that hold one item (no comma at their own depth) and a condition after
@@ -166,10 +170,6 @@ public sealed partial class SqlRecordMapperGenerator {
         }
 
         return (filters, notFolded);
-
-        static bool IsKeyword(SqlToken token, string keyword) {
-            return token.Kind == SqlTokenKind.Word && string.Equals(token.Text, keyword, StringComparison.OrdinalIgnoreCase);
-        }
 
         static bool HasCommaAtDepthZero(List<SqlToken> tokens, int first, int last) {
             var depth = 0;
@@ -234,7 +234,7 @@ public sealed partial class SqlRecordMapperGenerator {
         if (!fold) return (EquatableArray<string>.Empty, EquatableArray<QueryVariantModel>.Empty);
 
         var nullable = new HashSet<string>(parameters
-            .Where(static p => p.Role == QueryParameterRole.Value && p.Column is { IsNullable: true })
+            .Where(static p => p is { Role: QueryParameterRole.Value, IsNullable: true })
             .Select(static p => p.Name), StringComparer.Ordinal);
         var (filters, notFolded) = FindOptionalFilters(sql, nullable);
         foreach (var name in notFolded)

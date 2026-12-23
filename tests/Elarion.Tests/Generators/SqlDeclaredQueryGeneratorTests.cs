@@ -120,7 +120,7 @@ public sealed partial class SqlDeclaredQueryGeneratorTests {
     [InlineData("private static partial List<Device> QueryAsync(ISqlStatementSession db, string id);", "[SqlRecord]")]
     [InlineData("private static partial IAsyncEnumerable<Device> QueryAsync(ISqlStatementSession db, string id);", "[SqlRecord]")]
     [InlineData("private static partial Task<List<Device?>> QueryAsync(ISqlStatementSession db, string id);", "a row is never null")]
-    [InlineData("private static partial Task<List<Device>> QueryAsync(ISqlStatementSession db, List<int> id);", "'id'")]
+    [InlineData("private static partial Task<List<Device>> QueryAsync(ISqlStatementSession db, IEnumerable<int> id);", "'id'")]
     [InlineData("private static partial Task<List<Device>> QueryAsync(ISqlStatementSession db, ref string id);", "by reference")]
     public void AMethodTheGeneratorCannotWrite_IsELSQL070(string method, string expected) {
         var result = Generate(Handler(
