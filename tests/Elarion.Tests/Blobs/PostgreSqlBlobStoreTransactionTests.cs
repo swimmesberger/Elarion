@@ -134,7 +134,7 @@ public sealed class PostgreSqlBlobStoreTransactionTests(PostgreSqlBlobStoreFixtu
         var session = await verify.Get<IStagedUploadStore>().GetAsync(uploadId, Ct);
         session!.BlobRef.Should().BeNull();
         session.Offset.Should().Be(3);
-        (await ExistsByNameAsync(host, NewRequest(creation.Container, creation.Name))).Should().BeFalse();
+        (await ExistsByNameAsync(host, NewRequest(creation.Container, creation.Name!))).Should().BeFalse();
     }
 
     private static async Task<BlobRef> SeedAsync(StoreTestHost host, BlobUploadRequest? request = null) {

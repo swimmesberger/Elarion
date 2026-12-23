@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-23
+
+* **Creation**: the proposed [ADR-0258](decisions/0258-a-store-checks-an-expected-digest-and-copies-and-moves-blobs-itself.md) and the draft [spec 0097](../specs/0097-checked-uploads-and-blob-copies.md): a store checks an expected SHA-256, takes the place of a staged upload at its completion, and copies and moves blobs itself; [ADR-0035](decisions/0035-protocol-neutral-staged-upload-seam.md) and [ADR-0099](decisions/0099-blob-stores-record-a-content-sha256.md) name it as an amendment
+
 ## 2026-12-22
 
 * **Update**: [ADR-0065](decisions/0065-self-typed-request-markers-and-bound-connection-invoker.md) is amended: a plain command is sent without its response through the senders and the test scope, and `ELREQ004` reports one whose handler answers a value

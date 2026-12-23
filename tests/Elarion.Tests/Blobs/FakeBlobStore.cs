@@ -49,6 +49,14 @@ internal sealed class FakeBlobStore : IBlobStore {
         return Task.FromResult(_blobs.TryGetValue(blobRef.Value, out var entry) ? entry.Metadata : null);
     }
 
+    public Task<BlobRef?> CopyAsync(BlobRef source, BlobTarget target, CancellationToken cancellationToken) {
+        throw new NotSupportedException();
+    }
+
+    public Task<BlobRef?> MoveAsync(BlobRef source, BlobTarget target, CancellationToken cancellationToken) {
+        throw new NotSupportedException();
+    }
+
     public Task<bool> DeleteAsync(BlobRef blobRef, CancellationToken cancellationToken) {
         return Task.FromResult(_blobs.Remove(blobRef.Value));
     }

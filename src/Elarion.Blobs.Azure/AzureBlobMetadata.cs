@@ -61,6 +61,24 @@ internal static class AzureBlobMetadata {
         return value.ToString(CultureInfo.InvariantCulture);
     }
 
+    /// <summary>The metadata of a stored blob with this lifecycle, owner and, when it is known, hash.</summary>
+    public static Dictionary<string, string> OfBlob(
+        BlobLifecycleState state,
+        DateTimeOffset? expiresAt,
+        string? ownerId,
+        string? contentSha256) {
+        var metadata = new Dictionary<string, string>(StringComparer.Ordinal) {
+            [StateKey] = state == BlobLifecycleState.Pending ? PendingState : CommittedState
+        };
+        // Expiry is only retained for pending blobs so a committed blob is never accidentally reclaimed.
+        if (state == BlobLifecycleState.Pending && expiresAt is { } expiry)
+            metadata[ExpiresAtKey] = FormatInstant(expiry);
+        if (ownerId is not null) metadata[OwnerKey] = Encode(ownerId);
+        if (contentSha256 is not null) metadata[ContentSha256Key] = contentSha256;
+
+        return metadata;
+    }
+
     public static string? ContentSha256Of(IDictionary<string, string> metadata) {
         return metadata.TryGetValue(ContentSha256Key, out var value) ? value : null;
     }

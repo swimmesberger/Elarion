@@ -22,9 +22,10 @@ namespace Elarion.Blobs.PostgreSql;
 /// a time.
 /// </para>
 /// <para>
-/// Completion hands the rows to the blob with one <c>UPDATE</c> of their owner, which leaves their stored bytes where
-/// they are, and reads them back once for the SHA-256. When the registered <see cref="IBlobStore"/> is not the
-/// PostgreSQL store, completion streams the rows into it through <see cref="IBlobStore.SaveAsync"/> instead.
+/// Completion reads the rows back once for the SHA-256 and hands them to the blob with one <c>UPDATE</c> of their owner,
+/// which leaves their stored bytes where they are, whatever place the completion names (ADR-0258). When the registered
+/// <see cref="IBlobStore"/> is not the PostgreSQL store, completion streams the rows into it through
+/// <see cref="IBlobStore.SaveAsync"/> instead.
 /// </para>
 /// </remarks>
 internal sealed class PostgreSqlStagedUploadStore(
@@ -155,24 +156,31 @@ internal sealed class PostgreSqlStagedUploadStore(
 
         if (row is null) throw new StagedUploadConflictException($"Upload session '{uploadId}' does not exist.");
 
-        if (row.BlobId is not null) return Map(row);
+        if (row.BlobId is not null) {
+            completion.EnsureRepeats(uploadId, row.Container!, row.Name!, row.ContentSha256);
+            return Map(row);
+        }
 
         if (row.Length is long declared && row.Offset != declared)
             throw new StagedUploadConflictException(
                 $"Upload session '{uploadId}' declares {declared} bytes but received {row.Offset}.");
 
+        var (container, name) = completion.PlaceFor(row.Container, row.Name);
         var request = new BlobUploadRequest {
-            Container = row.Container,
-            Name = row.Name,
+            Container = container,
+            Name = name,
             ContentType = row.ContentType,
             ContentLength = row.Offset,
-            InitialState = BlobLifecycleState.Pending,
+            ExpectedContentSha256 = completion.ExpectedContentSha256,
+            InitialState = completion.BlobState,
             ExpiresAt = completion.BlobExpiresAt,
             OwnerId = row.OwnerId
         };
         BlobRef blobRef;
+        string? contentSha256;
         if (blobStore is PostgreSqlBlobStore postgreSql) {
-            blobRef = await postgreSql.AdoptStagedContentAsync(request, uploadId, row.Offset, cancellationToken)
+            (blobRef, contentSha256) = await postgreSql
+                .AdoptStagedContentAsync(request, uploadId, row.Offset, cancellationToken)
                 .ConfigureAwait(false);
         }
         else {
@@ -186,6 +194,7 @@ internal sealed class PostgreSqlStagedUploadStore(
                 blobRef = await blobStore.SaveAsync(request, content, cancellationToken).ConfigureAwait(false);
             }
 
+            contentSha256 = completion.ExpectedContentSha256;
             // The content now lives in the other store.
             await session.ExecuteAsync(
                     $"DELETE FROM {BlobContentRow.Table} WHERE upload_id = {uploadId}",
@@ -193,13 +202,14 @@ internal sealed class PostgreSqlStagedUploadStore(
                 .ConfigureAwait(false);
         }
 
-        // Mark complete, seal a deferred length at the received byte count, and stamp the completed-retention
-        // deadline. The session holds no rows any more: they belong to the blob.
+        // Mark complete where the blob went, seal a deferred length at the received byte count, and stamp the
+        // completed-retention deadline. The session holds no rows any more: they belong to the blob.
         var sessionExpiresAt = completion.SessionExpiresAt;
         var affected = await session.ExecuteAsync(
                 $"""
                  UPDATE {StagedUploadRow.Table}
-                 SET blob_id = {blobRef.Value}, length = {row.Offset}, expires_at = {sessionExpiresAt}
+                 SET blob_id = {blobRef.Value}, length = {row.Offset}, expires_at = {sessionExpiresAt},
+                     container = {container}, name = {name}, content_sha256 = {contentSha256}
                  WHERE id = {uploadId} AND blob_id IS NULL AND upload_offset = {row.Offset}
                  """,
                 cancellationToken)

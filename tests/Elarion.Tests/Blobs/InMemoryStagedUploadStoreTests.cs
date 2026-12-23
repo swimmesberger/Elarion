@@ -210,6 +210,67 @@ public sealed class InMemoryStagedUploadStoreTests {
         await act.Should().ThrowAsync<StagedUploadConflictException>();
     }
 
+    [Fact]
+    public async Task CompleteAsync_NamesPlaceStateAndDigest_ThatTheCreationLeftOpen() {
+        var ct = TestContext.Current.CancellationToken;
+        var (store, blobStore) = CreateStore();
+        var created = await store.CreateAsync(NewCreation(3) with { Container = null, Name = null }, ct);
+        await store.AppendAsync(created.Id, 0, new MemoryStream([1, 2, 3]), ct);
+        var nowhere = () => store.CompleteAsync(created.Id, NewCompletion(), ct);
+        await nowhere.Should().ThrowAsync<ArgumentException>();
+
+        var completed = await store.CompleteAsync(
+            created.Id,
+            NewCompletion() with {
+                Container = "final", Name = "place", BlobState = BlobLifecycleState.Committed,
+                ExpectedContentSha256 = BlobTestContent.Sha256([1, 2, 3])
+            },
+            ct);
+
+        blobStore.LastRequest!.Container.Should().Be("final");
+        blobStore.LastRequest.Name.Should().Be("place");
+        blobStore.LastRequest.InitialState.Should().Be(BlobLifecycleState.Committed);
+        blobStore.Content(completed.BlobRef!.Value.Value).Should().Equal([1, 2, 3]);
+    }
+
+    [Fact]
+    public async Task CompleteAsync_WithAnotherDigest_KeepsTheUpload_WhichCompletesWithTheRightOne() {
+        var ct = TestContext.Current.CancellationToken;
+        var (store, blobStore) = CreateStore();
+        var created = await store.CreateAsync(NewCreation(null), ct);
+        await store.AppendAsync(created.Id, 0, new MemoryStream([1, 2, 3]), ct);
+        var completion = NewCompletion() with { ExpectedContentSha256 = new string('a', 64) };
+
+        var complete = () => store.CompleteAsync(created.Id, completion, ct);
+        await complete.Should().ThrowAsync<BlobDigestMismatchException>();
+        var kept = await store.GetAsync(created.Id, ct);
+        kept!.IsComplete.Should().BeFalse();
+        kept.Offset.Should().Be(3);
+
+        var right = completion with { ExpectedContentSha256 = BlobTestContent.Sha256([1, 2, 3]) };
+        var completed = await store.CompleteAsync(created.Id, right, ct);
+        blobStore.Content(completed.BlobRef!.Value.Value).Should().Equal([1, 2, 3]);
+
+        // Repeated, it confirms what the first completion did and nothing else.
+        (await store.CompleteAsync(created.Id, right, ct)).BlobRef.Should().Be(completed.BlobRef);
+        await complete.Should().ThrowAsync<BlobDigestMismatchException>();
+        var elsewhere = () => store.CompleteAsync(created.Id, right with { Name = "other" }, ct);
+        await elsewhere.Should().ThrowAsync<StagedUploadConflictException>();
+    }
+
+    [Fact]
+    public async Task CompleteAsync_RepeatedWithADigestNobodyChecked_IsAConflict() {
+        var ct = TestContext.Current.CancellationToken;
+        var (store, _) = CreateStore();
+        var created = await store.CreateAsync(NewCreation(0), ct);
+        await store.CompleteAsync(created.Id, NewCompletion(), ct);
+
+        var repeated = () => store.CompleteAsync(
+            created.Id, NewCompletion() with { ExpectedContentSha256 = BlobTestContent.Sha256([]) }, ct);
+
+        await repeated.Should().ThrowAsync<StagedUploadConflictException>();
+    }
+
     private static (InMemoryStagedUploadStore Store, RecordingBlobStore BlobStore) CreateStore() {
         var blobStore = new RecordingBlobStore();
         var services = new ServiceCollection();
@@ -351,6 +412,8 @@ public sealed class InMemoryStagedUploadStoreTests {
             LastRequest = request;
             using var buffer = new MemoryStream();
             await content.CopyToAsync(buffer, cancellationToken);
+            BlobDigestMismatchException.ThrowIfMismatch(
+                request.ExpectedContentSha256, BlobTestContent.Sha256(buffer.ToArray()));
             var id = Guid.NewGuid().ToString();
             _content[id] = buffer.ToArray();
             return new BlobRef { Value = id };
@@ -358,6 +421,14 @@ public sealed class InMemoryStagedUploadStoreTests {
 
         public Task<BlobMetadata?> GetMetadataAsync(BlobRef blobRef, CancellationToken cancellationToken) {
             return Task.FromResult<BlobMetadata?>(null);
+        }
+
+        public Task<BlobRef?> CopyAsync(BlobRef source, BlobTarget target, CancellationToken cancellationToken) {
+            throw new NotSupportedException();
+        }
+
+        public Task<BlobRef?> MoveAsync(BlobRef source, BlobTarget target, CancellationToken cancellationToken) {
+            throw new NotSupportedException();
         }
 
         public Task<bool> DeleteAsync(BlobRef blobRef, CancellationToken cancellationToken) {

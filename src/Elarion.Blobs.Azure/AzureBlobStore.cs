@@ -33,7 +33,8 @@ namespace Elarion.Blobs.Azure;
 /// A save reads the content in 4 MiB blocks and hashes them on the way, so the content's SHA-256
 /// (<see cref="BlobMetadata.ContentSha256"/>) is written with the blob, in <c>elarion_content_sha256</c>: content up to
 /// one block is one Put Blob, larger content is staged block by block and committed with the hash. A blob that
-/// <see cref="AzureStagedUploadStore"/> completes by a server-side copy has no recorded hash.
+/// <see cref="AzureStagedUploadStore"/> completes by a server-side copy has a recorded hash only when the completion was
+/// held to one.
 /// </para>
 /// </remarks>
 public sealed class AzureBlobStore(
@@ -44,6 +45,9 @@ public sealed class AzureBlobStore(
 
     // How often a read opens again when the blob was overwritten between its metadata and its content.
     private const int OpenAttempts = 3;
+
+    // How often a copy starts again when its source or its target was overwritten after the store looked at it.
+    private const int CopyAttempts = 3;
 
     private readonly ConcurrentDictionary<string, byte> _ensuredContainers = new(StringComparer.Ordinal);
 
@@ -57,22 +61,15 @@ public sealed class AzureBlobStore(
 
         var container = await EnsureContainerAsync(request.Container, cancellationToken);
 
-        var metadata = new Dictionary<string, string>(StringComparer.Ordinal) {
-            [AzureBlobMetadata.StateKey] = request.InitialState == BlobLifecycleState.Pending
-                ? AzureBlobMetadata.PendingState
-                : AzureBlobMetadata.CommittedState
-        };
-        // Expiry is only retained for pending blobs so a committed blob is never accidentally reclaimed.
-        if (request.InitialState == BlobLifecycleState.Pending && request.ExpiresAt is { } expiresAt)
-            metadata[AzureBlobMetadata.ExpiresAtKey] = AzureBlobMetadata.FormatInstant(expiresAt);
-
-        if (request.OwnerId is { } ownerId) metadata[AzureBlobMetadata.OwnerKey] = AzureBlobMetadata.Encode(ownerId);
+        // The hash joins them once the content has been read.
+        var metadata = AzureBlobMetadata.OfBlob(request.InitialState, request.ExpiresAt, request.OwnerId, null);
 
         await UploadHashedAsync(
             container.GetBlockBlobClient(request.Name),
             content,
             new BlobHttpHeaders { ContentType = request.ContentType },
             metadata,
+            request.ExpectedContentSha256,
             cancellationToken);
 
         var location = new AzureBlobLocation(request.Container, request.Name);
@@ -88,13 +85,16 @@ public sealed class AzureBlobStore(
     /// <summary>
     /// Writes <paramref name="content"/> in blocks of <see cref="BlockSize"/>, hashing each block as it is read, so the
     /// content's SHA-256 is part of the metadata the final request writes: one Put Blob for content that fits a block,
-    /// otherwise staged blocks and a block-list commit. Memory stays at one block, whatever the content's size.
+    /// otherwise staged blocks and a block-list commit. Memory stays at one block, whatever the content's size. Content
+    /// without the expected hash never reaches that final request, so the blob stored before stays as it was; the service
+    /// drops blocks that nobody commits after a week.
     /// </summary>
     private static async Task UploadHashedAsync(
         BlockBlobClient blob,
         Stream content,
         BlobHttpHeaders headers,
         Dictionary<string, string> metadata,
+        string? expectedSha256,
         CancellationToken cancellationToken) {
         using var sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = ArrayPool<byte>.Shared.Rent(BlockSize);
@@ -102,7 +102,7 @@ public sealed class AzureBlobStore(
             var read = await content.ReadAtLeastAsync(buffer.AsMemory(0, BlockSize), BlockSize, false, cancellationToken);
             sha256.AppendData(buffer, 0, read);
             if (read < BlockSize) {
-                metadata[AzureBlobMetadata.ContentSha256Key] = Convert.ToHexStringLower(sha256.GetHashAndReset());
+                RecordHash();
                 await blob.UploadAsync(
                     new MemoryStream(buffer, 0, read, false),
                     new BlobUploadOptions { HttpHeaders = headers, Metadata = metadata },
@@ -125,7 +125,7 @@ public sealed class AzureBlobStore(
                 sha256.AppendData(buffer, 0, read);
             }
 
-            metadata[AzureBlobMetadata.ContentSha256Key] = Convert.ToHexStringLower(sha256.GetHashAndReset());
+            RecordHash();
             await blob.CommitBlockListAsync(
                 blockIds,
                 new CommitBlockListOptions { HttpHeaders = headers, Metadata = metadata },
@@ -134,6 +134,116 @@ public sealed class AzureBlobStore(
         finally {
             ArrayPool<byte>.Shared.Return(buffer);
         }
+
+        void RecordHash() {
+            var hash = Convert.ToHexStringLower(sha256.GetHashAndReset());
+            BlobDigestMismatchException.ThrowIfMismatch(expectedSha256, hash);
+            metadata[AzureBlobMetadata.ContentSha256Key] = hash;
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The service copies the blob. It reads one version of the source, or the store starts again. When the service
+    /// takes longer than the request, readers find an empty blob at the target until it is done, and a copy that fails
+    /// then leaves an empty one: a blob replaced this way is not brought back. The service replaces a blob only with one
+    /// of the same type, so a copy of a completed staged upload (an append blob) does not replace a saved blob (a block
+    /// blob), or the other way round; delete the target first.
+    /// </remarks>
+    public async Task<BlobRef?> CopyAsync(BlobRef source, BlobTarget target, CancellationToken cancellationToken) {
+        var copy = await CopyBlobAsync(source, target, cancellationToken);
+        if (copy is null) return null;
+
+        logger.LogInformation(
+            "Blob copied: {Source} to {Container}/{Name}", source.Value, target.Container, target.Name);
+        return copy.Value.Target;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// A copy, with its limits, and then the deletion of the source in the version that was copied. When the deletion
+    /// fails, both blobs are there; move again. A blob saved at the source in between stays there.
+    /// </remarks>
+    public async Task<BlobRef?> MoveAsync(BlobRef source, BlobTarget target, CancellationToken cancellationToken) {
+        var copy = await CopyBlobAsync(source, target, cancellationToken);
+        if (copy is not { } moved) return null;
+
+        if (moved.Target != source)
+            try {
+                await ClientOf(AzureBlobLocation.Parse(source)).DeleteIfExistsAsync(
+                    conditions: new BlobRequestConditions { IfMatch = moved.SourceVersion },
+                    cancellationToken: cancellationToken);
+            }
+            catch (RequestFailedException ex) when (ex.Status == 412) {
+                // Saved anew since it was copied: that is another blob, and not the one that was moved.
+            }
+
+        logger.LogInformation(
+            "Blob moved: {Source} to {Container}/{Name}", source.Value, target.Container, target.Name);
+        return moved.Target;
+    }
+
+    private async Task<(BlobRef Target, ETag SourceVersion)?> CopyBlobAsync(
+        BlobRef source,
+        BlobTarget target,
+        CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentException.ThrowIfNullOrWhiteSpace(target.Container, nameof(target));
+        ArgumentException.ThrowIfNullOrWhiteSpace(target.Name, nameof(target));
+        var sourceLocation = AzureBlobLocation.Parse(source);
+        var targetLocation = new AzureBlobLocation(target.Container, target.Name);
+        var sourceBlob = ClientOf(sourceLocation);
+        var targetBlob = ClientOf(targetLocation);
+
+        for (var attempt = 1;; attempt++) {
+            BlobProperties properties;
+            try {
+                properties = await sourceBlob.GetPropertiesAsync(cancellationToken: cancellationToken);
+            }
+            catch (RequestFailedException ex) when (ex.Status == 404) {
+                return null;
+            }
+
+            var metadata = AzureBlobMetadata.OfBlob(
+                target.InitialState,
+                target.ExpiresAt,
+                target.OwnerId,
+                AzureBlobMetadata.ContentSha256Of(properties.Metadata));
+            var sourceVersion = new BlobRequestConditions { IfMatch = properties.ETag };
+            try {
+                if (sourceLocation == targetLocation) {
+                    if (target.InitialState == BlobLifecycleState.Pending)
+                        AzureBlobReplacement.ThrowIfCommitted(sourceBlob, properties);
+                    await sourceBlob.SetMetadataAsync(metadata, sourceVersion, cancellationToken);
+                }
+                else {
+                    await EnsureContainerAsync(target.Container, cancellationToken);
+                    var copy = await targetBlob.StartCopyFromUriAsync(
+                        sourceBlob.Uri,
+                        new BlobCopyFromUriOptions {
+                            Metadata = metadata,
+                            SourceConditions = sourceVersion,
+                            DestinationConditions = await AzureBlobReplacement.ConditionsAsync(
+                                targetBlob, target.InitialState, cancellationToken)
+                        },
+                        cancellationToken);
+                    await copy.WaitForCompletionAsync(cancellationToken);
+                }
+
+                return (targetLocation.ToBlobRef(), properties.ETag);
+            }
+            catch (RequestFailedException ex) when (ex.Status is 404 or 412 && attempt < CopyAttempts) {
+                // The source or the target changed since it was looked at: look again.
+            }
+            catch (RequestFailedException ex) when (ex.Status == 412) {
+                throw new IOException(
+                    $"Blob {source.Value} or its target kept changing while it was copied; copy it again.", ex);
+            }
+        }
+    }
+
+    private BlobClient ClientOf(AzureBlobLocation location) {
+        return client.GetBlobContainerClient(location.Container).GetBlobClient(location.Name);
     }
 
     /// <inheritdoc />

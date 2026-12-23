@@ -97,13 +97,20 @@ public sealed class InMemoryStagedUploadStore(IServiceScopeFactory scopeFactory)
         try {
             ThrowIfDeleted(entry, uploadId);
             var upload = entry.Upload;
-            if (upload.IsComplete) return upload;
+            if (upload.IsComplete) {
+                completion.EnsureRepeats(uploadId, entry.Container!, entry.Name!, entry.ContentSha256);
+                return upload;
+            }
 
             if (upload.Length is long declared && upload.Offset != declared)
                 throw new StagedUploadConflictException(
                     $"Upload session '{uploadId}' declares {declared} bytes but received {upload.Offset}.");
 
-            var blobRef = await SaveBlobAsync(entry, upload, completion.BlobExpiresAt, cancellationToken);
+            var (container, name) = completion.PlaceFor(entry.Container, entry.Name);
+            var blobRef = await SaveBlobAsync(entry, upload, container, name, completion, cancellationToken);
+            entry.Container = container;
+            entry.Name = name;
+            entry.ContentSha256 = completion.ExpectedContentSha256;
             upload = upload with {
                 // A deferred length seals at the received byte count.
                 Length = upload.Offset,
@@ -166,7 +173,9 @@ public sealed class InMemoryStagedUploadStore(IServiceScopeFactory scopeFactory)
     private async Task<BlobRef> SaveBlobAsync(
         Entry entry,
         StagedUpload upload,
-        DateTimeOffset? blobExpiresAt,
+        string container,
+        string name,
+        StagedUploadCompletion completion,
         CancellationToken cancellationToken) {
         entry.Buffer.Position = 0;
 
@@ -176,12 +185,13 @@ public sealed class InMemoryStagedUploadStore(IServiceScopeFactory scopeFactory)
         var blobStore = scope.ServiceProvider.GetRequiredService<IBlobStore>();
         var blobRef = await blobStore.SaveAsync(
             new BlobUploadRequest {
-                Container = entry.Container,
-                Name = entry.Name,
+                Container = container,
+                Name = name,
                 ContentType = upload.ContentType,
                 ContentLength = upload.Offset,
-                InitialState = BlobLifecycleState.Pending,
-                ExpiresAt = blobExpiresAt,
+                ExpectedContentSha256 = completion.ExpectedContentSha256,
+                InitialState = completion.BlobState,
+                ExpiresAt = completion.BlobExpiresAt,
                 OwnerId = upload.OwnerId
             },
             entry.Buffer,
@@ -212,10 +222,14 @@ public sealed class InMemoryStagedUploadStore(IServiceScopeFactory scopeFactory)
         return total;
     }
 
-    private sealed class Entry(string container, string name, StagedUpload upload) {
-        public string Container { get; } = container;
+    private sealed class Entry(string? container, string? name, StagedUpload upload) {
+        /// <summary>Where the blob goes: as created, then as completed.</summary>
+        public string? Container { get; set; } = container;
 
-        public string Name { get; } = name;
+        public string? Name { get; set; } = name;
+
+        /// <summary>The digest the completion confirmed; the blob store recorded any other with the blob.</summary>
+        public string? ContentSha256 { get; set; }
 
         public StagedUpload Upload { get; set; } = upload;
 

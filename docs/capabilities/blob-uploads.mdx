@@ -165,7 +165,7 @@ store's `blob_contents` table, owned by the session. An append inserts rows only
 matches, so a stale or concurrent `PATCH` fails with a conflict even partway through a chunk. Each row commits as it is
 written, so an append that breaks off keeps its finished rows and the client resumes from them. Completion hands the
 rows to a pending blob without copying them, records its size and [content hash](/docs/capabilities/blob-storage#content-hash),
-and marks the session complete. That is one transaction on the scope's SQL session: the caller's unit of work when one
+and marks the session complete, whatever place the [completion names](#completing-a-staged-upload-yourself). That is one transaction on the scope's SQL session: the caller's unit of work when one
 is open, otherwise one the store opens. A completed
 session row is retained for `ResumableBlobUploadOptions.CompletedSessionRetention` (default 1 hour) so a client `HEAD`
 can still fetch the reference, then reclaimed; the session collector applies a
@@ -175,7 +175,8 @@ collector.
 Prefer Azure Blob Storage? `AddElarionAzureStagedUploads(connectionString)` stages each session as an
 **append blob** — the offset guard is Azure's server-side `If-Append-Position-Equal` precondition, and
 completion is a server-side copy into the final pending blob, so bytes never round-trip through the
-application. The matching `AzureBlobStore` serves reads and the commit lifecycle over blob metadata
+application, unless the completion states an expected hash: the service computes no SHA-256, so the store then reads the
+staged bytes once. The matching `AzureBlobStore` serves reads and the commit lifecycle over blob metadata
 (commit takes effect immediately rather than joining a caller transaction — the documented delta from the
 PostgreSQL tier).
 </Callout>
@@ -185,6 +186,49 @@ Cross-origin frontends must expose the reference header via CORS:
 header starts with the host's [public base URL](/docs/capabilities/hosting#the-public-base-url) when one is known;
 otherwise it is built from the request, so behind a reverse proxy either set `PublicBaseUrl` or enable
 `UseForwardedHeaders`, or it shows the internal scheme and host.
+
+#### Completing a staged upload yourself
+
+The tus endpoints name the blob when an upload starts and complete it when the last byte arrives. A protocol of your own
+over `IStagedUploadStore` may learn more at the end: the hash of the whole, and the place the file belongs. Both can be
+stated with the completion, and the content is checked before the blob appears:
+
+```csharp
+// The place is not known yet, so none is named.
+var upload = await staging.CreateAsync(
+    new StagedUploadCreation {
+        Length = null, ContentType = "application/octet-stream", ExpiresAt = clock.GetUtcNow().AddHours(24)
+    },
+    ct);
+
+// … AppendAsync for each part, then:
+var completed = await staging.CompleteAsync(
+    upload.Id,
+    new StagedUploadCompletion {
+        Container = "layers",
+        Name = $"sha256/{digest}",
+        ExpectedContentSha256 = digest,
+        BlobState = BlobLifecycleState.Committed,
+        SessionExpiresAt = clock.GetUtcNow().AddHours(1)
+    },
+    ct);
+```
+
+- **Place.** `Container` and `Name` may be given at creation, at completion, or one at each; the completion's value
+  counts. A completion that ends up without one of them is an `ArgumentException`. On the PostgreSQL store the place makes
+  no difference to the cost: the staged rows are handed over, not written again.
+- **State.** The blob is `Pending` unless `BlobState` says `Committed`, which makes it permanent at once. Use that for a
+  final place: a pending blob is refused with an `InvalidOperationException` where a committed one is stored, because the
+  committed one would become collectable.
+- **Hash.** Other content than `ExpectedContentSha256` fails with a `BlobDigestMismatchException`. No blob appears, and one
+  already at the place stays as it was.
+- **After a failed completion the upload is kept**, with all its bytes, until it expires. Complete it again if the hash was
+  wrong. If the content is wrong, delete the upload and start again: appending cannot repair it.
+- **Repeating a completion** answers the first result when it names the same place and hash, or none. Another hash is a
+  `BlobDigestMismatchException`, and another place a `StagedUploadConflictException`, as is a hash when the first
+  completion stated none and the store did not compute one.
+
+To check who may complete an upload, compare `StagedUpload.OwnerId` with the caller first, as the tus endpoints do.
 
 ### Direct upload — minimal endpoint
 

@@ -445,7 +445,7 @@ public sealed class PostgreSqlBlobContentRowsIntegrationTests(PostgreSqlSmallRow
         var staging = scope.Get<IStagedUploadStore>();
         var creation = PostgreSqlStagedUploadStoreIntegrationTests.NewCreation(2000);
         var existing = await scope.Get<IBlobStore>().SaveAsync(
-            NewRequest(creation.Container, creation.Name) with {
+            NewRequest(creation.Container, creation.Name!) with {
                 InitialState = BlobLifecycleState.Pending, ExpiresAt = DateTimeOffset.UtcNow.AddHours(1)
             },
             new MemoryStream(Random(5000, 16)),
@@ -716,14 +716,14 @@ public sealed class PostgreSqlBlobContentRowsIntegrationTests(PostgreSqlSmallRow
         var creation = PostgreSqlStagedUploadStoreIntegrationTests.NewCreation(3000);
         var original = Random(2000, 39);
         var existing = await scope.Get<IBlobStore>().SaveAsync(
-            NewRequest(creation.Container, creation.Name) with {
+            NewRequest(creation.Container, creation.Name!) with {
                 InitialState = BlobLifecycleState.Pending, ExpiresAt = DateTimeOffset.UtcNow.AddHours(1)
             },
             new MemoryStream(original),
             Ct);
         var upload = await staging.CreateAsync(creation, Ct);
         await staging.AppendAsync(upload.Id, 0, new MemoryStream(Random(3000, 40)), Ct);
-        // A row lost behind the store's back: completion notices only after it has replaced the existing blob's rows.
+        // A row lost behind the store's back: completion notices when it reads the rows back.
         await host.ScalarAsync<long>(
             "WITH lost AS (DELETE FROM blob_contents WHERE upload_id = $1 AND byte_offset = 2048 RETURNING id) " +
             "SELECT count(*) FROM lost", upload.Id);
@@ -754,7 +754,7 @@ public sealed class PostgreSqlBlobContentRowsIntegrationTests(PostgreSqlSmallRow
         return rows;
     }
 
-    private static async Task<long[]> RowIdsAsync(StoreTestHost host, string column, string owner) {
+    internal static async Task<long[]> RowIdsAsync(StoreTestHost host, string column, string owner) {
         return await host.ScalarAsync<long[]>(
             $"SELECT array_agg(id ORDER BY byte_offset) FROM blob_contents WHERE {column} = $1", owner);
     }

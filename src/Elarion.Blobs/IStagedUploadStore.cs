@@ -2,7 +2,8 @@ namespace Elarion.Blobs;
 
 /// <summary>
 /// Stages a resumable upload: bytes accumulate across any number of offset-guarded appends and, on
-/// explicit completion, become a single <see cref="BlobLifecycleState.Pending"/> blob.
+/// explicit completion, become a single blob, <see cref="BlobLifecycleState.Pending"/> unless the completion says
+/// otherwise.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -45,13 +46,27 @@ public interface IStagedUploadStore {
     Task<StagedUpload> AppendAsync(string uploadId, long offset, Stream chunk, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Seals the staged bytes into a <see cref="BlobLifecycleState.Pending"/> blob and returns the
-    /// session with <see cref="StagedUpload.BlobRef"/> set. Idempotent: completing an already-completed
+    /// Seals the staged bytes into a blob and returns the session with <see cref="StagedUpload.BlobRef"/> set. The blob
+    /// is <see cref="BlobLifecycleState.Pending"/> unless <see cref="StagedUploadCompletion.BlobState"/> says otherwise,
+    /// and lies where the completion, or else the creation, names it. Idempotent: completing an already-completed
     /// session returns it unchanged, so a caller that crashed after the last append can retry.
     /// </summary>
+    /// <remarks>
+    /// A completion that fails changes nothing: no blob appears, a blob already at the place stays as it was, and the
+    /// session keeps its bytes until it is completed, deleted or expires. An upload cannot be corrected by appending, so
+    /// after a <see cref="BlobDigestMismatchException"/> delete the session unless the digest was wrong.
+    /// </remarks>
     /// <exception cref="StagedUploadConflictException">
     /// Thrown when the session does not exist, or declares a length the received bytes do not reach
-    /// (a premature completion).
+    /// (a premature completion), or is already complete in another place than <paramref name="completion"/> names, or
+    /// without the digest it asks to confirm.
+    /// </exception>
+    /// <exception cref="BlobDigestMismatchException">
+    /// Thrown when the received bytes do not have the <see cref="StagedUploadCompletion.ExpectedContentSha256"/>.
+    /// </exception>
+    /// <exception cref="ArgumentException">Thrown when nobody named the blob's container or name.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when the blob would be pending and a committed one is stored at its place.
     /// </exception>
     Task<StagedUpload> CompleteAsync(string uploadId, StagedUploadCompletion completion,
         CancellationToken cancellationToken);

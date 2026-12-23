@@ -2,15 +2,22 @@ namespace Elarion.Blobs;
 
 /// <summary>
 /// Details for creating a staged upload session. The container and storage name are resolved by the
-/// transport (from the owner and its protocol metadata) so the store stays free of naming policy;
+/// transport (from the owner and its protocol metadata), now or at completion, so the store stays free of naming policy;
 /// expiry likewise arrives as an instant, so the store carries no expiry policy of its own.
 /// </summary>
 public sealed record StagedUploadCreation {
-    /// <summary>The blob container the completed upload is stored in.</summary>
-    public required string Container { get; init; }
+    /// <summary>
+    /// The blob container the completed upload is stored in, or <see langword="null"/> when it is known only at the end:
+    /// the completion then names it (<see cref="StagedUploadCompletion.Container"/>).
+    /// </summary>
+    public string? Container { get; init; }
 
-    /// <summary>The collision-safe storage name the completed upload is stored under.</summary>
-    public required string Name { get; init; }
+    /// <summary>
+    /// The storage name the completed upload is stored under, collision-safe unless replacing a blob is meant, or
+    /// <see langword="null"/> when it is known only at the end: the completion then names it
+    /// (<see cref="StagedUploadCompletion.Name"/>).
+    /// </summary>
+    public string? Name { get; init; }
 
     /// <summary>
     /// The declared total size in bytes, or <c>null</c> to defer the length: the upload grows until the
