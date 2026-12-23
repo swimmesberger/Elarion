@@ -176,12 +176,13 @@ public sealed record CancelledJob {
 }
 
 /// <summary>
-/// Cancels a job: a waiting one never runs, a running one is asked to stop and ends as cancelled once its handler stops.
+/// Cancels a job: a waiting one never runs, a running one is asked to stop and ends as cancelled once its handler stops,
+/// and one that failed or was interrupted and blocks the jobs behind it in its ordered key is skipped, so they go on.
 /// What <see cref="IJobs.CancelAsync"/> does, and its outcome.
 /// </summary>
 [Operation(JobsModule.Cancel, Transports = JobsModule.Transports)]
 [Auditable(RequiresTrail = false)]
-[Description("Cancels one durable job: a waiting job never runs, a running one is asked to stop. Answers the outcome.")]
+[Description("Cancels one durable job: a waiting job never runs, a running one is asked to stop, and a failed one that blocks the jobs of its ordered key is skipped. Answers the outcome.")]
 internal sealed class CancelJobHandler(IJobs jobs, IAuditScope audit) : IHandler<CancelJob, Result<CancelledJob>> {
     /// <inheritdoc />
     public async ValueTask<Result<CancelledJob>> HandleAsync(CancelJob command, CancellationToken ct) {
@@ -293,7 +294,10 @@ internal sealed class RetryJobsHandler(JobBrowser browser, IJobs jobs, IAuditSco
     }
 }
 
-/// <summary>Cancels every waiting or running job of a filter.</summary>
+/// <summary>
+/// Cancels every waiting or running job of a filter, and every failed or interrupted one that blocks the jobs of its
+/// ordered key.
+/// </summary>
 public sealed record CancelJobs : ICommand {
     /// <summary>Which jobs, as <c>jobs.list</c> takes it; at least one part set.</summary>
     [Description("Which jobs, as jobs.list takes it; at least one part must be set.")]
@@ -314,7 +318,7 @@ public sealed record CancelJobs : ICommand {
 
 /// <summary>What <c>jobs.cancelMany</c> did: how many jobs it cancelled, and how many it did not, by outcome.</summary>
 public sealed record CancelledJobs {
-    /// <summary>The waiting jobs that now never run (<see cref="JobCancelOutcome.Cancelled"/>).</summary>
+    /// <summary>The waiting jobs, and the failed ones that blocked others, that now never run (<see cref="JobCancelOutcome.Cancelled"/>).</summary>
     public required int Cancelled { get; init; }
 
     /// <summary>The running jobs that were asked to stop; each ends as cancelled once its handler stops.</summary>
@@ -344,8 +348,8 @@ public sealed record CancelledJobs {
 
 /// <summary>
 /// Cancels every waiting or running job of a filter, newest first, each on its own and at most
-/// <see cref="JobsModule.MaxJobsPerChange"/> in one call: a waiting job never runs, a running one is asked to stop. An
-/// empty filter is refused, so no call cancels every job by mistake.
+/// <see cref="JobsModule.MaxJobsPerChange"/> in one call: a waiting job never runs, a running one is asked to stop, and a
+/// failed or interrupted one that blocks the jobs behind it in its ordered key is skipped. An empty filter is refused, so no call cancels every job by mistake.
 /// </summary>
 /// <remarks>
 /// It runs without a transaction of its own: each job is changed as <see cref="IJobs.CancelAsync"/> changes it alone.
@@ -353,7 +357,7 @@ public sealed record CancelledJobs {
 [Operation(JobsModule.CancelMany, Transports = JobsModule.Transports)]
 [NoTransaction]
 [Auditable(RequiresTrail = false)]
-[Description("Cancels every waiting or running durable job that matches a filter, at most 1000 in one call, and counts the outcomes.")]
+[Description("Cancels every waiting or running durable job that matches a filter, and every failed one that blocks the jobs of its ordered key, at most 1000 in one call, and counts the outcomes.")]
 [ProducesError(JobsErrors.EmptyFilter, ErrorKind.Validation)]
 [ProducesError(JobsErrors.MalformedCursor, ErrorKind.Validation)]
 internal sealed class CancelJobsHandler(JobBrowser browser, IJobs jobs, IAuditScope audit)
@@ -364,7 +368,7 @@ internal sealed class CancelJobsHandler(JobBrowser browser, IJobs jobs, IAuditSc
 
         command.Filter.AddTo(audit);
         var (ids, more) = await browser.MatchingAsync(command.Filter, JobBrowser.Cancellable, after,
-                JobsModule.MaxJobsPerChange, ct)
+                JobsModule.MaxJobsPerChange, ct, JobBrowser.CancellableOnly)
             .ConfigureAwait(false);
         if (command.CountOnly) {
             ChangeByFilter.RecordCount(audit, ids.Count, more);

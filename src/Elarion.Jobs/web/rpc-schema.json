@@ -246,6 +246,12 @@
               "queue": {
                 "type": "string"
               },
+              "role": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "state": {
                 "enum": [
                   "Waiting",
@@ -267,6 +273,12 @@
               "dueAt": {
                 "type": "string",
                 "format": "date-time"
+              },
+              "blocked": {
+                "type": "boolean"
+              },
+              "holdsKey": {
+                "type": "boolean"
               },
               "startedAt": {
                 "type": [
@@ -401,7 +413,9 @@
               "state",
               "attempts",
               "enqueuedAt",
-              "dueAt"
+              "dueAt",
+              "blocked",
+              "holdsKey"
             ]
           },
           "command": true,
@@ -555,6 +569,12 @@
                 "queue": {
                   "type": "string"
                 },
+                "role": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "state": {
                   "enum": [
                     "Waiting",
@@ -576,6 +596,12 @@
                 "dueAt": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "blocked": {
+                  "type": "boolean"
+                },
+                "holdsKey": {
+                  "type": "boolean"
                 },
                 "startedAt": {
                   "type": [
@@ -710,7 +736,9 @@
                 "state",
                 "attempts",
                 "enqueuedAt",
-                "dueAt"
+                "dueAt",
+                "blocked",
+                "holdsKey"
               ]
             }
           },
@@ -1399,7 +1427,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "description": "The name of the schedule\u0027s job, its current or a former one."
+            "description": "The name of the schedule's job, its current or a former one."
           },
           "note": {
             "type": [
@@ -1524,7 +1552,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "description": "The name of the schedule\u0027s job, its current or a former one."
+            "description": "The name of the schedule's job, its current or a former one."
           }
         },
         "required": [
@@ -1642,7 +1670,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "description": "The name of the schedule\u0027s job, its current or a former one."
+            "description": "The name of the schedule's job, its current or a former one."
           }
         },
         "required": [

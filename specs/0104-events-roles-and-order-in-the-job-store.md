@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0104: events, roles and order in the job store"
 description: "An integration event is delivered as one durable job per consumer, which takes effect once in the consumer's own transaction and fails, waits and is run again alone; a job can be bound to a role, so that only the process that holds the role runs it; the jobs of a key can run strictly in the order they were enqueued; and the transactional outbox goes."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-23T08:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0104: events, roles and order in the job store
 
@@ -139,7 +139,7 @@ public sealed class SyncOrder : IHandler<SyncOrder.Command> { … }           //
 - **FR-012**: A job of a role nobody holds MUST NOT keep another job from starting.
 - **FR-013**: The delivery to a consumer that names a role MUST be bound to the role resolved when the event is
   published.
-- **FR-014**: Reading a job MUST tell its role.
+- **FR-014**: Reading a job MUST tell its role, and the operator page MUST show it.
 
 ### Order
 
@@ -152,7 +152,8 @@ public sealed class SyncOrder : IHandler<SyncOrder.Command> { … }           //
 - **FR-024**: The end of a job MUST free the next one of its key in the same transaction. A job that no job holds back
   any more MUST be freed at the latest a minute later, whatever the isolation levels of the transactions involved.
 - **FR-025**: A job behind another of its key MUST be told apart from one that waits for its time, with the time it was
-  enqueued for, and MUST NOT count as overdue.
+  enqueued for, and MUST NOT count as overdue. The failed or interrupted job that blocks its key MUST be told apart from
+  one that does not.
 - **FR-026**: A job that keeps its place MUST NOT be purged.
 - **FR-027**: The build MUST refuse an ordered key on a job that keeps, replaces or merges a waiting job.
 - **FR-028**: Keys without a declared order MUST behave and cost as before.

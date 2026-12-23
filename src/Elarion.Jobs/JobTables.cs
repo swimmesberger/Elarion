@@ -126,7 +126,8 @@ internal sealed class JobTables {
             $"""
              INSERT INTO {Jobs} (id, name, job_key, queue, command, state, single_waiting, due_on_utc, attempt,
                  failures, losses, worker_id, cancel_requested, enqueued_on_utc, started_on_utc, ended_on_utc, error,
-                 trace_parent, enqueued_by, tenant_id, planned_for, schedule_name, parent_id, role)
+                 trace_parent, enqueued_by, tenant_id, planned_for, schedule_name, parent_id, role, order_no,
+                 order_continues)
              VALUES {values}
              """);
     }
@@ -137,7 +138,7 @@ internal sealed class JobTables {
              ({row.Id}, {row.Name}, {row.JobKey}, {row.Queue}, {row.Command}, {row.State}, {row.SingleWaiting},
                  {row.DueOnUtc}, 0, 0, 0, NULL, {false}, {row.EnqueuedOnUtc}, NULL, NULL, NULL, {row.TraceParent},
                  {row.EnqueuedBy}, {row.TenantId}, {row.PlannedFor}, {row.ScheduleName}, {row.ParentId},
-                 {row.Role})
+                 {row.Role}, {row.OrderNo}, {row.OrderContinues})
              """);
     }
 }

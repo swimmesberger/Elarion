@@ -33,8 +33,18 @@ internal sealed class JobBrowser(ISqlSession session, ISqlDatabase database, Job
     /// <summary>The states a retry changes: <see cref="IJobs.RetryAsync"/> refuses every other.</summary>
     public static readonly string[] Retryable = [JobStates.Failed, JobStates.Interrupted, JobStates.Cancelled];
 
-    /// <summary>The states a cancel changes: <see cref="IJobs.CancelAsync"/> answers every other as already ended.</summary>
-    public static readonly string[] Cancellable = [JobStates.Waiting, JobStates.Running];
+    /// <summary>
+    /// The states a cancel changes: <see cref="IJobs.CancelAsync"/> answers every other as already ended, and of a failed or
+    /// interrupted job every one that does not hold up the jobs behind it (<see cref="CancellableOnly"/>).
+    /// </summary>
+    public static readonly string[] Cancellable =
+        [JobStates.Waiting, JobStates.Running, JobStates.Failed, JobStates.Interrupted];
+
+    /// <summary>
+    /// Of the <see cref="Cancellable"/> states' jobs those a cancel changes, as more of a <c>WHERE</c> (spec 0104, FR-025).
+    /// </summary>
+    public static readonly SqlStatement CancellableOnly = SqlStatement.Verbatim(
+        " AND (state NOT IN ('failed', 'interrupted') OR order_no > 0)");
 
     /// <summary>One page of the jobs that match <paramref name="filter"/>, newest first.</summary>
     /// <exception cref="Elarion.Paging.MalformedCursorException">The request's cursor is not one of this list.</exception>
@@ -64,17 +74,17 @@ internal sealed class JobBrowser(ISqlSession session, ISqlDatabase database, Job
 
     /// <summary>
     /// The ids of at most <paramref name="limit"/> jobs that match <paramref name="filter"/> and are in one of
-    /// <paramref name="states"/>, newest first, after <paramref name="after"/> when it is set; and whether more match.
+    /// <paramref name="states"/> and meet <paramref name="only"/>, newest first, after <paramref name="after"/> when it is set; and whether more match.
     /// </summary>
     public async Task<(IReadOnlyList<Guid> Ids, bool More)> MatchingAsync(JobFilter filter, string[] states, Guid? after,
-        int limit, CancellationToken ct) {
+        int limit, CancellationToken ct, SqlStatement? only = null) {
         var tenant = TenantLabel.Read(services);
         await using var store = JobStores.OpenForCaller(services, session, database);
         var seek = after is { } last ? new SqlStatement($" AND id < {last}") : SqlStatement.Empty;
         var ids = await store.Session.QueryValuesAsync<Guid>(
                 $"""
                  SELECT id FROM {store.Tables.Jobs}
-                 WHERE {Matching(filter, tenant, states)}{seek}
+                 WHERE {Matching(filter, tenant, states)}{only ?? SqlStatement.Empty}{seek}
                  ORDER BY id DESC
                  LIMIT {limit + 1}
                  """,

@@ -80,6 +80,12 @@ internal sealed class SqlJobRun : IJobCompletion, IJobRunStore, IDisposable {
     /// <summary>When the handler's transaction marked the job done, or <see langword="null"/>.</summary>
     public DateTimeOffset? CompletedAt { get; private set; }
 
+    /// <summary>
+    /// Whether the transaction that marked the job done may have left the next job of its ordered key blocked
+    /// (<see cref="JobOrder.MayMiss"/>).
+    /// </summary>
+    public bool MayHaveMissedOrder { get; private set; }
+
     /// <summary>The run's latest progress report, written or held back, or <see langword="null"/>.</summary>
     public JobProgressValue? LatestProgress => _progress.Latest;
 
@@ -89,7 +95,11 @@ internal sealed class SqlJobRun : IJobCompletion, IJobRunStore, IDisposable {
         var completed = await JobStatements.SucceedAsync(_session, _tables, _jobId, _workerId, _attempt, now, ct,
                 _progress.Unwritten, answer)
             .ConfigureAwait(false);
-        if (completed) CompletedAt = now;
+        if (completed) {
+            CompletedAt = now;
+            MayHaveMissedOrder = JobOrder.MayMiss(_provider, _session.CurrentTransaction);
+        }
+
         return completed;
     }
 

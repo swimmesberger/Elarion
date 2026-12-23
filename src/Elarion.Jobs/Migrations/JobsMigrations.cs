@@ -611,3 +611,184 @@ internal sealed class JobRoleMigration : ICodeMigration {
         };
     }
 }
+
+/// <summary>
+/// Version 10 of the job stream (spec 0104): the order of a key. On <c>elarion_jobs</c> the job's place among the jobs of
+/// its key (<c>order_no</c>), whether a final failure gives the place up (<c>order_continues</c>), and the due time of a job
+/// that another one of its key blocks (<c>blocked_due_on_utc</c>), with the triggers that hand the places out and on.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>The place.</b> <c>order_no</c> is null for a job whose key has no order. A statement that wants a place writes zero:
+/// the insert of a new job, and the retry of one that gave its place up. The trigger <c>…_take_place</c> gives it the next
+/// number, and blocks it when another job of the key holds a place: its due time moves to <c>blocked_due_on_utc</c>, and
+/// <c>due_on_utc</c> becomes the store's "not due" (<see cref="JobStatements.NotDue"/>), so no claim, poll or count of
+/// overdue jobs sees it, and none of them has a condition more. A job that gave its place up keeps the number negated.
+/// </para>
+/// <para>
+/// <b>Handing it on.</b> <c>…_give_place</c> fires in the statement that ends a job, whichever path ends it: the worker's
+/// end, the completion in the handler's transaction, a cancel, the move of a lost run. It takes the place away, and
+/// <c>…_free_next</c>, after the statement, makes the first job of the key due if it is blocked. The end and the start of
+/// the next one so commit or roll back together, and no crash falls between them.
+/// </para>
+/// <para>
+/// <b>PostgreSQL.</b> Both take a transaction-scoped advisory lock of the key first, so two enqueues of one key commit in
+/// the order of their numbers, and an enqueue and the end of the job before it see each other. The functions are volatile,
+/// so each of their statements reads what committed while they waited for the lock. A transaction above read committed
+/// keeps its old snapshot: its enqueue is always blocked, and its end may miss a job that came meanwhile. The worker frees
+/// such a job (<see cref="JobOrder"/>). The next job's row is skipped when it is locked: a cancel that holds it waits for
+/// the key's lock itself, and frees the one after it. The numbers come from a sequence, since such a snapshot
+/// cannot tell the highest one.
+/// </para>
+/// <para>
+/// <b>SQLite</b> has one writer, so no lock and no old snapshot; its triggers change the row after the statement, and the
+/// number is one more than the highest place held in the key.
+/// </para>
+/// <para>
+/// The columns are nullable or have a constant default, so no row is rewritten and a node of an earlier build inserts jobs
+/// without a place. The index holds only the jobs with a place, so other jobs cost nothing in it.
+/// </para>
+/// </remarks>
+internal sealed class JobOrderMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "10";
+
+    /// <inheritdoc />
+    public string Description => "Add the order of the jobs of a key";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(Sql(context, "elarion_jobs"), cancellationToken);
+    }
+
+    /// <summary>The columns, the index and the triggers on <paramref name="jobs"/> on the database of <paramref name="context"/>.</summary>
+    internal static string Sql(MigrationStepContext context, string jobs) {
+        return StoreDatabase.PostgreSqlOrSqlite(context.Connection, JobsMigrations.StoreName) switch {
+            StoreProvider.PostgreSql => PostgreSql(jobs),
+            _ => Sqlite(jobs)
+        };
+    }
+
+    // The functions name the table they fire on, so they work in any schema.
+    private static string PostgreSql(string jobs) {
+        return $"""
+                ALTER TABLE {jobs} ADD COLUMN IF NOT EXISTS order_no bigint;
+                ALTER TABLE {jobs} ADD COLUMN IF NOT EXISTS order_continues boolean NOT NULL DEFAULT false;
+                ALTER TABLE {jobs} ADD COLUMN IF NOT EXISTS blocked_due_on_utc timestamp with time zone;
+                CREATE SEQUENCE IF NOT EXISTS {jobs}_order_seq;
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_{jobs}_order ON {jobs} (job_key, order_no) WHERE order_no > 0;
+
+                CREATE OR REPLACE FUNCTION {jobs}_take_place() RETURNS trigger LANGUAGE plpgsql VOLATILE AS $take$
+                DECLARE
+                    blocked boolean;
+                BEGIN
+                    PERFORM pg_advisory_xact_lock(
+                        hashtextextended(TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME || '.order:' || NEW.job_key, 0));
+                    NEW.order_no := nextval(format('%I.%I', TG_TABLE_SCHEMA, TG_TABLE_NAME || '_order_seq')::regclass);
+                    blocked := current_setting('transaction_isolation') NOT IN ('read committed', 'read uncommitted');
+                    IF NOT blocked THEN
+                        EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.%I WHERE job_key = $1 AND order_no > 0)',
+                            TG_TABLE_SCHEMA, TG_TABLE_NAME)
+                            INTO blocked USING NEW.job_key;
+                    END IF;
+                    IF blocked THEN
+                        NEW.blocked_due_on_utc := NEW.due_on_utc;
+                        NEW.due_on_utc := '{NotDue}';
+                    END IF;
+                    RETURN NEW;
+                END
+                $take$;
+
+                CREATE OR REPLACE FUNCTION {jobs}_give_place() RETURNS trigger LANGUAGE plpgsql VOLATILE AS $give$
+                BEGIN
+                    PERFORM pg_advisory_xact_lock(
+                        hashtextextended(TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME || '.order:' || NEW.job_key, 0));
+                    NEW.order_no := -OLD.order_no;
+                    NEW.due_on_utc := coalesce(NEW.blocked_due_on_utc, NEW.due_on_utc);
+                    NEW.blocked_due_on_utc := NULL;
+                    RETURN NEW;
+                END
+                $give$;
+
+                CREATE OR REPLACE FUNCTION {jobs}_free_next() RETURNS trigger LANGUAGE plpgsql VOLATILE AS $free$
+                BEGIN
+                    EXECUTE format(
+                        'UPDATE %1$I.%2$I SET due_on_utc = blocked_due_on_utc, blocked_due_on_utc = NULL '
+                        'WHERE blocked_due_on_utc IS NOT NULL AND id = ('
+                        '    SELECT id FROM %1$I.%2$I WHERE id = ('
+                        '        SELECT id FROM %1$I.%2$I WHERE job_key = $1 AND order_no > 0 ORDER BY order_no LIMIT 1)'
+                        '    FOR NO KEY UPDATE SKIP LOCKED)',
+                        TG_TABLE_SCHEMA, TG_TABLE_NAME)
+                        USING NEW.job_key;
+                    RETURN NULL;
+                END
+                $free$;
+
+                DROP TRIGGER IF EXISTS tr_{jobs}_take_place_insert ON {jobs};
+                CREATE TRIGGER tr_{jobs}_take_place_insert BEFORE INSERT ON {jobs} FOR EACH ROW
+                    WHEN (NEW.order_no = 0) EXECUTE FUNCTION {jobs}_take_place();
+                DROP TRIGGER IF EXISTS tr_{jobs}_take_place ON {jobs};
+                CREATE TRIGGER tr_{jobs}_take_place BEFORE UPDATE OF order_no ON {jobs} FOR EACH ROW
+                    WHEN (NEW.order_no = 0) EXECUTE FUNCTION {jobs}_take_place();
+                DROP TRIGGER IF EXISTS tr_{jobs}_give_place ON {jobs};
+                CREATE TRIGGER tr_{jobs}_give_place BEFORE UPDATE OF state ON {jobs} FOR EACH ROW
+                    WHEN ({GivesUp}) EXECUTE FUNCTION {jobs}_give_place();
+                DROP TRIGGER IF EXISTS tr_{jobs}_free_next ON {jobs};
+                CREATE TRIGGER tr_{jobs}_free_next AFTER UPDATE OF state ON {jobs} FOR EACH ROW
+                    WHEN (OLD.order_no > 0 AND NEW.order_no < 0) EXECUTE FUNCTION {jobs}_free_next();
+                """;
+    }
+
+    private static string Sqlite(string jobs) {
+        // The place and the blocking of the row that asked for a place: the same after an insert and after a retry.
+        var take = $"""
+                    UPDATE "{jobs}" SET
+                        "blocked_due_on_utc" = CASE WHEN {Held(jobs)} THEN "due_on_utc" END,
+                        "due_on_utc" = CASE WHEN {Held(jobs)} THEN '{NotDue}:00' ELSE "due_on_utc" END,
+                        "order_no" = (SELECT coalesce(max(p."order_no"), 0) + 1 FROM "{jobs}" p
+                                      WHERE p."job_key" = NEW."job_key" AND p."order_no" > 0)
+                    WHERE "id" = NEW."id";
+                    """;
+        // SQLite has no IF NOT EXISTS for a column; the history runs the step once.
+        return $"""
+                ALTER TABLE "{jobs}" ADD COLUMN "order_no" INTEGER NULL;
+                ALTER TABLE "{jobs}" ADD COLUMN "order_continues" INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE "{jobs}" ADD COLUMN "blocked_due_on_utc" TEXT NULL;
+                CREATE UNIQUE INDEX IF NOT EXISTS "ux_{jobs}_order" ON "{jobs}" ("job_key", "order_no") WHERE "order_no" > 0;
+                CREATE TRIGGER IF NOT EXISTS "tr_{jobs}_take_place_insert" AFTER INSERT ON "{jobs}"
+                WHEN NEW."order_no" = 0
+                BEGIN
+                    {take}
+                END;
+                CREATE TRIGGER IF NOT EXISTS "tr_{jobs}_take_place" AFTER UPDATE OF "order_no" ON "{jobs}"
+                WHEN NEW."order_no" = 0
+                BEGIN
+                    {take}
+                END;
+                CREATE TRIGGER IF NOT EXISTS "tr_{jobs}_give_place" AFTER UPDATE OF "state" ON "{jobs}"
+                WHEN {GivesUp}
+                BEGIN
+                    UPDATE "{jobs}" SET "order_no" = -OLD."order_no",
+                        "due_on_utc" = coalesce("blocked_due_on_utc", "due_on_utc"), "blocked_due_on_utc" = NULL
+                    WHERE "id" = NEW."id";
+                    UPDATE "{jobs}" SET "due_on_utc" = "blocked_due_on_utc", "blocked_due_on_utc" = NULL
+                    WHERE "blocked_due_on_utc" IS NOT NULL AND "id" = (
+                        SELECT p."id" FROM "{jobs}" p WHERE p."job_key" = NEW."job_key" AND p."order_no" > 0
+                        ORDER BY p."order_no" LIMIT 1);
+                END;
+                """;
+
+        static string Held(string jobs) {
+            return $"""EXISTS (SELECT 1 FROM "{jobs}" p WHERE p."job_key" = NEW."job_key" AND p."order_no" > 0)""";
+        }
+    }
+
+    // When a job with a place gives it up, for both databases: its end, but a final failure only where the key goes on.
+    private const string GivesUp =
+        "OLD.order_no > 0 AND (NEW.state IN ('succeeded', 'cancelled', 'superseded') "
+        + "OR (NEW.state IN ('failed', 'interrupted') AND NEW.order_continues))";
+
+    // JobStatements.NotDue as PostgreSQL reads it; with the minutes of the offset as the driver writes it on SQLite.
+    private const string NotDue = "9999-01-01 00:00:00+00";
+}

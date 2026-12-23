@@ -61,6 +61,10 @@ namespace Elarion.Benchmarks.Jobs;
 /// <c>--events-per-node</c> sets how many a node delivers at once.
 /// </para>
 /// <para>
+/// The arm <c>Ordered</c> enqueues transactional jobs whose keys run in order (spec 0104, SC-002), spread over
+/// <c>--keys</c> keys (100 unless set), and reports every job that started before the one before it in its key ended.
+/// </para>
+/// <para>
 /// With <c>--open-transaction</c> another connection holds a transaction with a snapshot open while the jobs drain, as a
 /// report or a forgotten session does: PostgreSQL then keeps the index entries of every job started since (ADR-0260).
 /// </para>
@@ -86,6 +90,7 @@ public static class JobsLoadRunner {
 
         var openTransaction = args.Contains("--open-transaction");
         var eventsPerNode = Number(args, "--events-per-node", 0);
+        var keys = Number(args, "--keys", 100);
 
         var scenarios = new List<Scenario>();
         foreach (var milliseconds in work) {
@@ -93,6 +98,7 @@ public static class JobsLoadRunner {
                 scenarios.AddRange(nodes.Select(n => new Scenario(Arm.TransactionalJob, milliseconds, n)));
             if (arms.Contains("Jobs")) scenarios.AddRange(nodes.Select(n => new Scenario(Arm.NoTransactionJob, milliseconds, n)));
             if (arms.Contains("Events")) scenarios.AddRange(nodes.Select(n => new Scenario(Arm.Event, milliseconds, n)));
+            if (arms.Contains("Ordered")) scenarios.AddRange(nodes.Select(n => new Scenario(Arm.OrderedJob, milliseconds, n, keys)));
         }
 
         var setting = durable ? "on" : "off";
@@ -177,6 +183,8 @@ public static class JobsLoadRunner {
             var claims = workers.Sum(static worker => (long)worker.Claims);
             var drain = await DrainOfJobsAsync(connectionString);
             await beside.CloseAsync();
+            if (scenario.Arm == Arm.OrderedJob && await OutOfOrderAsync(connectionString) is > 0 and var early)
+                problems.Add($"{early:N0} job(s) started before the one before them in their key ended");
             for (var index = 0; index < weights.Length; index++) {
                 var starts = await ScalarAsync<long>(connectionString,
                     $"SELECT count(*) FROM (SELECT queue FROM elarion_jobs ORDER BY started_on_utc LIMIT {count / 4}) s "
@@ -239,7 +247,8 @@ public static class JobsLoadRunner {
     private static ServiceProvider JobNode(
         string connectionString, Scenario scenario, LoadRecorder recorder, ProblemLog problems, bool runWorker,
         int[] weights, int eventsPerNode) {
-        var transactional = scenario.Arm == Arm.TransactionalJob;
+        var transactional = scenario.Arm != Arm.NoTransactionJob;
+        var keys = scenario.Keys;
         var work = TimeSpan.FromMilliseconds(scenario.WorkMilliseconds);
         var services = Node(connectionString, problems);
         // The default options, but for the node that only enqueues the backlog.
@@ -261,6 +270,10 @@ public static class JobsLoadRunner {
             CommandType = typeof(JobsLoadCommand),
             RunsInTransaction = transactional,
             Queue = QueueOf(0),
+            Key = scenario.Arm == Arm.OrderedJob
+                ? command => string.Create(CultureInfo.InvariantCulture, $"load:{((JobsLoadCommand)command).Sequence % keys}")
+                : null,
+            InOrder = scenario.Arm == Arm.OrderedJob,
             OtherQueues = [.. weights.Skip(1).Select(static (_, index) => QueueOf(index + 1))],
             Serialize = static (command, _) => JsonSerializer.Serialize((JobsLoadCommand)command,
                 JobsLoadJsonContext.Default.JobsLoadCommand),
@@ -350,6 +363,17 @@ public static class JobsLoadRunner {
         return new JobDrain(
             reader.GetDateTime(1) - reader.GetDateTime(0), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4),
             reader.GetInt64(5));
+    }
+
+    // By the places the store gave: a job's start, and the end of the job before it in its key.
+    private static Task<long> OutOfOrderAsync(string connectionString) {
+        return ScalarAsync<long>(connectionString,
+            """
+            SELECT count(*) FROM (
+                SELECT started_on_utc, lag(ended_on_utc) OVER (PARTITION BY job_key ORDER BY abs(order_no)) AS before
+                FROM elarion_jobs) o
+            WHERE started_on_utc < before
+            """);
     }
 
     private static async Task<string> ServerAsync(string connectionString) {
@@ -455,13 +479,15 @@ public static class JobsLoadRunner {
     private enum Arm {
         TransactionalJob,
         NoTransactionJob,
-        Event
+        Event,
+        OrderedJob
     }
 
-    private sealed record Scenario(Arm Arm, int WorkMilliseconds, int Nodes) {
+    private sealed record Scenario(Arm Arm, int WorkMilliseconds, int Nodes, int Keys = 1) {
         public string ArmName => Arm switch {
             Arm.TransactionalJob => "Job, transactional",
             Arm.NoTransactionJob => "Job, [NoTransaction]",
+            Arm.OrderedJob => $"Job, {Keys} ordered keys",
             _ => "Event, transactional"
         };
 

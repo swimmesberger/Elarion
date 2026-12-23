@@ -24,7 +24,7 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
 | `jobs.list` | Lists the jobs that match a filter, newest first, a page at a time. | yes |
 | `jobs.get` | Answers one job, with its stored command and its saved state. | yes |
 | `jobs.retry` | Lets a failed, interrupted or cancelled job wait again, due now. | |
-| `jobs.cancel` | Cancels a waiting job, or asks a running one to stop. | |
+| `jobs.cancel` | Cancels a waiting job, asks a running one to stop, or skips a failed one that blocks its ordered key. | |
 | `jobs.retryMany` | Retries every job that matches a filter. | |
 | `jobs.cancelMany` | Cancels every job that matches a filter. | |
 | `jobs.queues.list` | Lists the queues with their waiting and running jobs, their limits, their pause and their hold. | yes |
@@ -70,13 +70,16 @@ builder.AddElarion(elarion => elarion.UseAuthorization(grants => grants
 | `endedFrom`, `endedBefore` | The jobs that ended from a time on and before a time. |
 
 - **The answer** holds each job as [`JobInfo`](/docs/capabilities/jobs#following-cancelling-and-retrying) describes
-  it: id, name, key, queue, state, attempts, times, last error, postponement and latest
+  it: id, name, key, queue, role, state, attempts, times, last error, postponement and latest
   [progress](/docs/capabilities/jobs#long-jobs-progress-and-saved-state). States, outcomes and error kinds are written by
   their names, such as `"state": "Failed"`.
 - **A job that waits for a busy service** is `Waiting` and has `"postponement": { "waits": true, … }`: how often it was
   [postponed](/docs/capabilities/jobs#when-another-system-is-busy) (`count`), for how long in all (`total`, such as
   `"02:30:00"`), its limit (`limit`, empty when the answering node does not know the job) and the service's reason. It
   has not failed, so `lastError` does not name it. `waits` is false once the job runs again; the counts stay.
+- **A job behind another one of its [ordered key](/docs/capabilities/jobs#jobs-of-a-key-in-order)** is `Waiting` and has
+  `"blocked": true`. The failed or interrupted job that stands in the way has `"holdsKey": true`: retry it, or cancel it
+  to skip it.
 - **Paging** is by cursor, as in every [keyset page](/docs/capabilities/pagination): `size` is 20 by default and at
   most 100, and `after` takes the `endCursor` of the page before. The first page of a large table is as fast as that
   of a small one.
@@ -100,8 +103,9 @@ failed: `jobs.retryMany` with the name `invoices.sendEmail`, the state `Failed` 
 - **The answer counts by outcome:** `jobs.retryMany` answers how many jobs were `retried`, were `notRetryable`, had
   a newer job waiting (`newerWaits`) or were gone meanwhile (`notFound`). `jobs.cancelMany` answers `cancelled`,
   `stopRequested`, `alreadyEnded` and `notFound`.
-- **Only the jobs a change can act on are visited:** failed, interrupted and cancelled jobs for a retry, waiting and
-  running jobs for a cancel. A filter with another state matches nothing.
+- **Only the jobs a change can act on are visited:** failed, interrupted and cancelled jobs for a retry; waiting and
+  running jobs, and failed or interrupted ones that block an ordered key, for a cancel. The others of a filter are left
+  out.
 - **A call looks at up to 1,000 jobs.** When more match, the answer says `more` and carries `next`. Call again with
   the same filter and `next` as `after`, so the call goes on after the jobs it has looked at.
 - **Each job commits on its own.** A call that is cut off has changed the jobs it reached, and the next call changes

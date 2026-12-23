@@ -86,6 +86,18 @@ public sealed record JobDescriptor {
     public Func<object, string>? Key { get; init; }
 
     /// <summary>
+    /// Whether the jobs of one key run in the order in which their enqueues committed (<see cref="JobKeyAttribute.InOrder"/>).
+    /// Needs a <see cref="Key"/> and <see cref="WhenWaiting.Add"/>.
+    /// </summary>
+    public bool InOrder { get; init; }
+
+    /// <summary>
+    /// Whether the jobs behind one that failed for good go on (<see cref="JobKeyAttribute.ContinueAfterFailure"/>). Only
+    /// with <see cref="InOrder"/>.
+    /// </summary>
+    public bool ContinueAfterFailure { get; init; }
+
+    /// <summary>
     /// The scope of the job's <see cref="JobKeyAttribute"/> when it names a member: what the key of a value given to
     /// <see cref="IJobs.FindWaitingAsync{TCommand}(string, CancellationToken)"/> and
     /// <see cref="IJobs.CancelWaitingAsync{TCommand}(string, CancellationToken)"/> is made of, with

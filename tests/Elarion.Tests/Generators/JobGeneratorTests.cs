@@ -198,6 +198,28 @@ public sealed class JobGeneratorTests {
             .And.Contain($"return {expression};");
     }
 
+    [Fact]
+    public void Spec0104_FR020_AnOrderedKey_IsCarriedIntoTheDescriptor() {
+        Generated(Run(Handler("[Job(\"stacks.deploy\"), JobKey(\"stack\", nameof(Deploy.StackId), InOrder = true)]"))).Should()
+            .Contain("InOrder = true,").And.NotContain("ContinueAfterFailure");
+        Generated(Run(Handler("[Job(\"stacks.deploy\"), JobKey(\"stack\", InOrder = true, ContinueAfterFailure = true)]"))).Should()
+            .Contain("InOrder = true,").And.Contain("ContinueAfterFailure = true,");
+        Generated(Run(Handler("[Job(\"stacks.deploy\"), JobKey(\"stack\")]"))).Should().NotContain("InOrder");
+    }
+
+    [Theory]
+    [InlineData("[Job(\"x\", WhenWaiting = WhenWaiting.Keep), JobKey(\"stack\", InOrder = true)]", "WhenWaiting.Keep")]
+    [InlineData("[Job(\"x\", WhenWaiting = WhenWaiting.Replace), JobKey(\"stack\", InOrder = true)]", "WhenWaiting.Keep")]
+    [InlineData("[Job(\"x\"), JobKey(\"stack\", ContinueAfterFailure = true)]", "add InOrder = true")]
+    public void Spec0104_FR027_AnOrderThatCannotHold_IsReported(string attributes, string says) {
+        var result = Run(Handler(attributes), expectErrors: true);
+
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Id.Should().Be("ELJOB006");
+        diagnostic.GetMessage().Should().Contain(says);
+        Generated(result).Should().NotContain("__JobDescriptor");
+    }
+
     [Theory]
     [InlineData("Sync")]
     [InlineData("Hidden")]

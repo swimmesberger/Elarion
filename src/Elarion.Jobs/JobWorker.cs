@@ -84,6 +84,7 @@ internal sealed class JobWorker : BackgroundService {
     private readonly List<string> _policyGaps = [];
     private readonly string[] _known;
     private readonly string[] _queues;
+    private readonly bool _ordered;
     private readonly CancellationTokenSource _renewalStop = new();
     private readonly CancellationTokenSource _crash = new();
     private readonly Func<IServiceScopeFactory, CancellationToken, Task> _poll;
@@ -139,6 +140,7 @@ internal sealed class JobWorker : BackgroundService {
         _known = catalog.All.SelectMany(static job => job.Aliases.Prepend(job.Name)).Distinct(StringComparer.Ordinal)
             .ToArray();
         _queues = DeclaredQueues.All(catalog.All);
+        _ordered = catalog.All.Any(static job => job.InOrder);
         _knownSet = new HashSet<string>(_known, StringComparer.Ordinal);
         _knows = _knownSet.Contains;
         _main = new JobStoreKind(catalog.All, storeLoop is null ? null : false);
@@ -570,7 +572,11 @@ internal sealed class JobWorker : BackgroundService {
                 var next = await store.NextDueAsync(kind.Known, _time.GetUtcNow(),
                         queue => queues.TryGetValue(queue, out var options) ? options.Priority : 0, ct)
                     .ConfigureAwait(false);
-                if (next is not { } due) return reports;
+                if (next is not { } due) {
+                    if (_ordered && await store.FreeBlockedAsync(ct).ConfigureAwait(false) > 0) continue;
+
+                    return reports;
+                }
 
                 if (reports.Count >= maxRuns) {
                     var name = _catalog.TryGetByName(due.Name, out var descriptor) ? descriptor.Name : due.Name;
@@ -673,6 +679,8 @@ internal sealed class JobWorker : BackgroundService {
         var now = _time.GetUtcNow();
         Interlocked.Increment(ref _polls);
         store.CountPoll();
+        if (_ordered) await store.FreeBlockedWhenDueAsync(_wakeUp.OrderMisses, _timings, ct).ConfigureAwait(false);
+
         // The jobs this store's runs own, taken before the read and the claim: a running job of this worker that is not
         // among them has no run, and the claim moves it (FR-033).
         var owned = running.Where(run => ReferenceEquals(run.Store, store)).Select(static run => run.Job.Id).ToHashSet();
@@ -1066,6 +1074,8 @@ internal sealed class JobWorker : BackgroundService {
 
             completedInTransaction = jobRun.CompletedInTransaction;
             completedAt = store.CompletedAt;
+            // The end of the run wakes the worker (RunAsync), whose next poll then frees the next job of the key.
+            if (descriptor.InOrder && completedInTransaction && store.MayHaveMissedOrder) _wakeUp.OrderMissed();
             failsForGood = jobRun.FailsForGood;
             endsCancelled = jobRun.EndsCancelled;
             wait = jobRun.Wait;

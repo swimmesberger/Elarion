@@ -292,6 +292,12 @@ internal sealed record JobTimings {
     /// </summary>
     public TimeSpan WaitingRefresh { get; init; } = TimeSpan.FromSeconds(15);
 
+    /// <summary>
+    /// How often a worker whose application declares an ordered key looks for a first job of a key that is still blocked
+    /// (<see cref="JobOrder.FreeBlockedAsync"/>): what a transaction above read committed on another node can leave.
+    /// </summary>
+    public TimeSpan OrderCheckInterval { get; init; } = TimeSpan.FromSeconds(15);
+
     /// <summary>The defaults.</summary>
     public static readonly JobTimings Default = new();
 }

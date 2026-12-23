@@ -60,7 +60,15 @@ function JobDetails({details}: { readonly details: Details }) {
         <Item label="jobs.detail.name">{job.name}</Item>
         <Item label="jobs.detail.key">{job.key ?? labels.t("jobs.none")}</Item>
         <Item label="jobs.detail.queue">{job.queue}</Item>
-        <Item label="jobs.detail.state"><StateBadge job={job}/></Item>
+        {job.role !== null && job.role !== undefined && <Item label="jobs.detail.role">{job.role}</Item>}
+        <Item label="jobs.detail.state">
+          <div className="flex flex-col items-start gap-1">
+            <StateBadge job={job}/>
+            {(job.blocked || job.holdsKey) && (
+              <span className="text-muted-foreground">{labels.t(job.blocked ? "jobs.detail.blocked" : "jobs.detail.holdsKey")}</span>
+            )}
+          </div>
+        </Item>
         <Item label="jobs.detail.attempts">{labels.formatNumber(job.attempts)}</Item>
         <Item label="jobs.detail.enqueuedAt">{time(job.enqueuedAt)}</Item>
         <Item label="jobs.detail.dueAt">{time(job.dueAt)}</Item>

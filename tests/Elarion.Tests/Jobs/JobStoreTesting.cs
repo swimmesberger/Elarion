@@ -411,6 +411,15 @@ public sealed record DeferredJob(string Tag) : ITestJob;
 
 public sealed record KeyedJob(string Tag, string Key) : ITestJob;
 
+/// <summary>A job whose key runs in order (spec 0104); a final failure holds the key up.</summary>
+public sealed record OrderedJob(string Tag, string Key) : ITestJob;
+
+/// <summary>As <see cref="OrderedJob"/>, but the key goes on after a final failure.</summary>
+public sealed record OrderedPastFailuresJob(string Tag, string Key) : ITestJob;
+
+/// <summary>A job of <see cref="OrderedJob"/>'s keys whose transaction reads one snapshot.</summary>
+public sealed record OrderedSerializableJob(string Tag, string Key) : ITestJob;
+
 public sealed record KeepJob(string Tag, string Key) : ITestJob;
 
 public sealed record SingleJob(string Tag) : ITestJob;
@@ -526,6 +535,9 @@ public sealed record AcrossScheduledJob(string Tag) : ITestJob {
 [JsonSerializable(typeof(NoTransactionRetryJob))]
 [JsonSerializable(typeof(DeferredJob))]
 [JsonSerializable(typeof(KeyedJob))]
+[JsonSerializable(typeof(OrderedJob))]
+[JsonSerializable(typeof(OrderedPastFailuresJob))]
+[JsonSerializable(typeof(OrderedSerializableJob))]
 [JsonSerializable(typeof(KeepJob))]
 [JsonSerializable(typeof(SingleJob))]
 [JsonSerializable(typeof(ReplaceJob))]
@@ -656,6 +668,23 @@ internal static class TestJobs {
         Add<BatchJob>(services, "test.batch", static d => d with {
             Queue = BatchJob.Queue, RetryPolicy = JobStoreRegistration.QuickRetry
         }, transactional: false);
+    }
+
+    /// <summary>
+    /// The jobs whose keys run in order (spec 0104). Only for the tests of the order: a worker that knows one makes a
+    /// statement more, which the tests that count statements would count.
+    /// </summary>
+    public static void AddOrdered(IServiceCollection services) {
+        Add<OrderedJob>(services, "test.ordered", static d => d with {
+            Key = static c => "ordered:" + ((OrderedJob)c).Key, InOrder = true, RetryPolicy = JobStoreRegistration.QuickRetry
+        }, isolation: IsolationLevel.ReadUncommitted);
+        Add<OrderedPastFailuresJob>(services, "test.ordered-past-failures", static d => d with {
+            Key = static c => "past:" + ((OrderedPastFailuresJob)c).Key, InOrder = true, ContinueAfterFailure = true
+        }, isolation: IsolationLevel.ReadUncommitted);
+        Add<OrderedSerializableJob>(services, "test.ordered-serializable", static d => d with {
+            Key = static c => "ordered:" + ((OrderedSerializableJob)c).Key, InOrder = true,
+            RetryPolicy = JobStoreRegistration.QuickRetry
+        }, isolation: IsolationLevel.Serializable);
     }
 
     /// <summary>

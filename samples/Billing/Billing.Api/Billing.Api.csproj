@@ -22,7 +22,6 @@
     <!-- Client events: the stream the Jobs page follows (jobs.changed), and their fan-out across nodes over the database. -->
     <ProjectReference Include="..\..\..\src\Elarion.ClientEvents.AspNetCore\Elarion.ClientEvents.AspNetCore.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.ClientEvents.PostgreSql\Elarion.ClientEvents.PostgreSql.csproj"/>
-    <ProjectReference Include="..\..\..\src\Elarion.Idempotency.PostgreSql\Elarion.Idempotency.PostgreSql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.Caching\Elarion.Caching.csproj"/>

@@ -51,6 +51,11 @@
           "kind": "code",
           "version": "9",
           "name": "JobRoleMigration"
+        },
+        {
+          "kind": "code",
+          "version": "10",
+          "name": "JobOrderMigration"
         }
       ]
     },
@@ -605,6 +610,22 @@
           "name": "role",
           "type": "varchar",
           "nullable": true
+        },
+        {
+          "name": "order_no",
+          "type": "int8",
+          "nullable": true
+        },
+        {
+          "name": "order_continues",
+          "type": "bool",
+          "nullable": false,
+          "default": "false"
+        },
+        {
+          "name": "blocked_due_on_utc",
+          "type": "timestamptz",
+          "nullable": true
         }
       ],
       "primaryKey": [
@@ -617,6 +638,14 @@
             "id"
           ],
           "primary": true
+        },
+        {
+          "name": "ux_elarion_jobs_order",
+          "columns": [
+            "job_key",
+            "order_no"
+          ],
+          "partial": true
         },
         {
           "name": "ux_elarion_jobs_running_key",

@@ -33,6 +33,8 @@ internal sealed class JobStoreWorker(
     private long _lastRenewed = Stopwatch.GetTimestamp();
     private volatile bool _renewalFailed;
     private DateTimeOffset _lastUnknownCheck = DateTimeOffset.MinValue;
+    private long? _lastOrderCheck;
+    private int _orderMisses;
     private readonly Lock _registration = new();
     // Spec 0093: whose turn it is among the queues of one priority, by the jobs this node started in this store.
     private readonly QueueShares _shares = new();
@@ -152,6 +154,29 @@ internal sealed class JobStoreWorker(
 
         _lastUnknownCheck = now;
         return true;
+    }
+
+    /// <summary>
+    /// Frees the first jobs of ordered keys that are still blocked (<see cref="JobOrder.FreeBlockedAsync"/>) when it is
+    /// time: at the first poll, after a transaction of this node that may have left one
+    /// (<see cref="JobWakeUp.OrderMisses"/>), and by the interval, for those of other nodes. By the process's clock, not
+    /// the application's, which a test may move.
+    /// </summary>
+    public async Task FreeBlockedWhenDueAsync(int misses, JobTimings timings, CancellationToken ct) {
+        if (_lastOrderCheck is { } last && misses == _orderMisses
+                                        && Stopwatch.GetElapsedTime(last) < timings.OrderCheckInterval)
+            return;
+
+        await FreeBlockedAsync(ct).ConfigureAwait(false);
+        _lastOrderCheck = Stopwatch.GetTimestamp();
+        _orderMisses = misses;
+    }
+
+    /// <inheritdoc cref="JobOrder.FreeBlockedAsync" />
+    public async Task<int> FreeBlockedAsync(CancellationToken ct) {
+        await using var scope = Scopes.CreateAsyncScope();
+        return await JobOrder.FreeBlockedAsync(scope.ServiceProvider.GetRequiredService<ISqlSession>(), Provider, Tables, ct)
+            .ConfigureAwait(false);
     }
 
     /// <summary>Inserts the worker's row, with a new id, holding the lease.</summary>
@@ -1122,7 +1147,8 @@ internal sealed class JobStoreWorker(
                          WHERE ended_on_utc IS NOT NULL
                            AND ((state IN {shortLived} AND ended_on_utc < {shortBefore}
                                  AND NOT (state = {JobStates.Succeeded} AND schedule_name IS NOT NULL))
-                             OR (state IN {longLived} AND ended_on_utc < {longBefore}))
+                             OR (state IN {longLived} AND ended_on_utc < {longBefore}
+                                 AND (order_no IS NULL OR order_no < 0)))
                          ORDER BY ended_on_utc
                          LIMIT {batch})
                      """,

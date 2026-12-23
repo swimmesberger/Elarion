@@ -24,7 +24,7 @@ public sealed partial class HandlerRegistrationGenerator {
 
     // A job as the generator emits it: its declared names and rules, the expression that builds the key's text from
     // `request` (null without [JobKey]), the scope and the value type a key of a value is made of (null without a key
-    // member, spec 0073), whether its command merges, whether it runs in a transaction of its own, and whether it is a job
+    // member, spec 0073), whether the jobs of a key run in order and go on after a failure (spec 0104), whether its command merges, whether it runs in a transaction of its own, and whether it is a job
     // of the whole application ([AcrossTenants], spec 0070).
     internal sealed record JobInfo(
         string Name,
@@ -38,6 +38,8 @@ public sealed partial class HandlerRegistrationGenerator {
         string? KeyExpression,
         string? KeyScope,
         string? KeyValueType,
+        bool InOrder,
+        bool ContinueAfterFailure,
         bool Merges,
         bool RunsInTransaction,
         bool OwnStore,
@@ -255,10 +257,13 @@ public sealed partial class HandlerRegistrationGenerator {
         string? keyExpression = null;
         string? keyScope = null;
         string? keyValueType = null;
+        var inOrder = false;
+        var continueAfterFailure = false;
         if (key is not null) {
             keyExpression = ParseJobKey(key, classDecl, requestType, handlerFqn, diagnostics, out keyScope,
                 out keyValueType);
             valid &= keyExpression is not null;
+            valid &= ParseOrder(key, whenWaiting, classDecl, handlerFqn, diagnostics, out inOrder, out continueAfterFailure);
         }
 
         var merges = whenWaiting == WhenWaitingMerge;
@@ -292,7 +297,7 @@ public sealed partial class HandlerRegistrationGenerator {
         otherQueues.Remove(queue);
         return new JobInfo(
             name!, aliases.ToImmutableArray(), queue, otherQueues.ToImmutableArray(), retry, maxPostponed, whenWaiting, onInterrupted, keyExpression, keyScope,
-            keyValueType, merges,
+            keyValueType, inOrder, continueAfterFailure, merges,
             hasTransaction, acrossTenants is not null, scheduled, LocationInfo.From(location));
     }
 
@@ -380,6 +385,42 @@ public sealed partial class HandlerRegistrationGenerator {
         keyScope = scope;
         keyValueType = WaitingKeyType(memberType);
         return "string.Concat(" + FormatStringLiteral(scope + ":") + ", " + text + ")";
+    }
+
+    // Spec 0104, FR-020, FR-027: the order of a key. A job that is kept, replaced or merged has no one place in it.
+    private static bool ParseOrder(
+        AttributeData key,
+        int whenWaiting,
+        ClassDeclarationSyntax classDecl,
+        string handlerFqn,
+        ImmutableArray<DiagnosticInfo>.Builder diagnostics,
+        out bool inOrder,
+        out bool continueAfterFailure) {
+        inOrder = false;
+        continueAfterFailure = false;
+        foreach (var named in key.NamedArguments)
+            switch (named.Key) {
+                case "InOrder":
+                    inOrder = named.Value.Value is true;
+                    break;
+                case "ContinueAfterFailure":
+                    continueAfterFailure = named.Value.Value is true;
+                    break;
+            }
+
+        var problem = inOrder && whenWaiting != 0
+            ? "InOrder runs every job of the key in the order of its enqueues, and WhenWaiting.Keep, Replace and Merge keep "
+              + "one waiting job in place of several; remove WhenWaiting from [Job], or InOrder"
+            : continueAfterFailure && !inOrder
+                ? "ContinueAfterFailure says what the jobs behind a failed one do, and without InOrder no job is behind "
+                  + "another; add InOrder = true, or remove it"
+                : null;
+        if (problem is null)
+            return true;
+
+        diagnostics.Add(DiagnosticInfo.Create(
+            JobKeyDescriptor, AttributeLocation(key, classDecl), handlerFqn, KeyScope(key), problem));
+        return false;
     }
 
     /// <summary>
@@ -584,6 +625,10 @@ public sealed partial class HandlerRegistrationGenerator {
         // A schedule's job without [JobKey] has its name as its key, so two of its runs never run at once (FR-013).
         else if (job.Schedule is not null)
             sb.AppendLine($"        Key = static _ => {FormatStringLiteral(job.Name)},");
+        if (job.InOrder)
+            sb.AppendLine("        InOrder = true,");
+        if (job.ContinueAfterFailure)
+            sb.AppendLine("        ContinueAfterFailure = true,");
         if (job.KeyScope is not null && job.KeyValueType is not null) {
             sb.AppendLine($"        KeyScope = {FormatStringLiteral(job.KeyScope)},");
             sb.AppendLine($"        KeyValueType = typeof({job.KeyValueType}),");

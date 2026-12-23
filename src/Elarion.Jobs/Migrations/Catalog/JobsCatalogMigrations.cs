@@ -299,3 +299,21 @@ internal sealed class JobsCatalogRoleMigration : ICodeMigration {
         return context.ExecuteSqlAsync(JobRoleMigration.Sql(context, "elarion_catalog_jobs"), cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 8 of the catalog's job stream (spec 0104): the order of a key for the jobs of the application's own store, as
+/// version 10 of the job stream adds it in every other store (<see cref="JobOrderMigration"/> says why).
+/// </summary>
+internal sealed class JobsCatalogOrderMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "8";
+
+    /// <inheritdoc />
+    public string Description => "Add the order of the jobs of a key of the application's own store";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(JobOrderMigration.Sql(context, "elarion_catalog_jobs"), cancellationToken);
+    }
+}

@@ -107,6 +107,8 @@ internal sealed class SqlJobs(
         await using var store = JobStores.Open(services, session, database, descriptor.OwnStore, descriptor);
         if (options.OnceKey is { } onceKey) {
             var once = await EnqueueOnceAsync(store, row, descriptor, command, onceKey, ct).ConfigureAwait(false);
+            if (once.Outcome != EnqueueOutcome.AlreadyEnqueued && descriptor.InOrder)
+                await OrderChangedAsync(store, ct).ConfigureAwait(false);
             if (once.Outcome != EnqueueOutcome.AlreadyEnqueued) EnqueuedAfterCommit(store, row.Queue, row.DueOnUtc, row.Role);
             if (once.Outcome == EnqueueOutcome.Created) ChangedAfterCommit(store, JobChange.Of(row, store.Key));
             return once;
@@ -117,6 +119,7 @@ internal sealed class SqlJobs(
             WhenWaiting.Merge => await MergeAsync(store, row, descriptor, command, ct).ConfigureAwait(false),
             _ => await InsertAsync(store, row, ct).ConfigureAwait(false)
         };
+        if (descriptor.InOrder) await OrderChangedAsync(store, ct).ConfigureAwait(false);
         EnqueuedAfterCommit(store, row.Queue, row.DueOnUtc, row.Role);
         // Spec 0082, FR-028: a new job. A job that was kept, replaced or merged into waited and still waits.
         if (enqueued.Outcome == EnqueueOutcome.Created) ChangedAfterCommit(store, JobChange.Of(row, store.Key));
@@ -136,14 +139,22 @@ internal sealed class SqlJobs(
         var tenant = TenantLabel.Read(services);
         var ofCaller = TenantLabel.Matches(tenant);
         await using var store = OpenForCaller();
+        // Also a failed or interrupted job that holds its place in an ordered key: skipped, so the next one goes on.
         var cancelled = await store.Session.ExecuteAsync(
                 $"""
                  UPDATE {store.Tables.Jobs} SET state = {JobStates.Cancelled}, ended_on_utc = {now}
-                 WHERE id = {id} AND state = {JobStates.Waiting}{ofCaller}
+                 WHERE id = {id} AND (state = {JobStates.Waiting}
+                   OR (state IN ({JobStates.Failed}, {JobStates.Interrupted}) AND order_no > 0)){ofCaller}
                  """,
                 ct)
             .ConfigureAwait(false);
         if (cancelled == 1) {
+            // The next job of an ordered key may be due now, which only the store knows.
+            if (catalog.All.Any(static job => job.InOrder)) {
+                await OrderChangedAsync(store, ct).ConfigureAwait(false);
+                WakeAfterCommit(store.Session, store.Services, wakeUp);
+            }
+
             await CancelledAsync(store, id, ct).ConfigureAwait(false);
             return JobCancelOutcome.Cancelled;
         }
@@ -197,6 +208,7 @@ internal sealed class SqlJobs(
                  UPDATE {store.Tables.Jobs}
                  SET state = {JobStates.Waiting}, due_on_utc = {now}, failures = 0, losses = 0, error = NULL,
                      ended_on_utc = NULL, cancel_requested = {false}, worker_id = NULL, name = {waitsAs},
+                     order_no = CASE WHEN order_no < 0 THEN {JobOrder.AskForPlace} ELSE order_no END,
                      {JobStatements.ClearPostponement}
                  WHERE id = {id} AND state = {row.State}
                  """,
@@ -206,6 +218,7 @@ internal sealed class SqlJobs(
 
         if (updated == 0) return JobRetryOutcome.NotRetryable;
 
+        if (row.OrderNo is not null) await OrderChangedAsync(store, ct).ConfigureAwait(false);
         // Due now, as a new job: the same wake-up.
         EnqueuedAfterCommit(store, row.Queue, now, row.Role);
         ChangedAfterCommit(store, JobChange.Of(row, store.Key) with {
@@ -386,7 +399,10 @@ internal sealed class SqlJobs(
             TenantId = tenantId,
             PlannedFor = plannedFor,
             ScheduleName = scheduleName,
-            Role = role
+            Role = role,
+            // The table's trigger gives the place, under the key's lock (spec 0104).
+            OrderNo = descriptor.InOrder ? JobOrder.AskForPlace : null,
+            OrderContinues = descriptor.ContinueAfterFailure
         };
     }
 
@@ -738,6 +754,17 @@ internal sealed class SqlJobs(
                 JobTelemetry.RecordWritten(name, queue, JobStates.Cancelled, failedAttempt: false, endCount);
                 return ValueTask.CompletedTask;
             });
+    }
+
+    // A job of an ordered key was enqueued, retried or cancelled: when the caller's transaction reads an old snapshot, the
+    // worker looks for a first job that stayed blocked, once the transaction committed.
+    private async ValueTask OrderChangedAsync(JobStoreCall store, CancellationToken ct) {
+        if (store.Session.CurrentTransaction is not { } transaction) return;
+
+        var provider = await JobStatements.ProviderOfAsync(store.Session, ct).ConfigureAwait(false);
+        if (JobOrder.MayMiss(provider, transaction)
+            && store.Services.GetService(typeof(ISqlSessionEnlistment)) is ISqlSessionEnlistment enlistment)
+            ((JobsCommitted)store.Services.GetService(typeof(JobsCommitted))!).AddOrderMiss(enlistment);
     }
 
     /// <summary>

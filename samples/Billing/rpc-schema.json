@@ -1251,6 +1251,12 @@
               "queue": {
                 "type": "string"
               },
+              "role": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "state": {
                 "enum": [
                   "Waiting",
@@ -1272,6 +1278,12 @@
               "dueAt": {
                 "type": "string",
                 "format": "date-time"
+              },
+              "blocked": {
+                "type": "boolean"
+              },
+              "holdsKey": {
+                "type": "boolean"
               },
               "startedAt": {
                 "type": [
@@ -1406,7 +1418,9 @@
               "state",
               "attempts",
               "enqueuedAt",
-              "dueAt"
+              "dueAt",
+              "blocked",
+              "holdsKey"
             ]
           },
           "command": true,
@@ -1560,6 +1574,12 @@
                 "queue": {
                   "type": "string"
                 },
+                "role": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "state": {
                   "enum": [
                     "Waiting",
@@ -1581,6 +1601,12 @@
                 "dueAt": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "blocked": {
+                  "type": "boolean"
+                },
+                "holdsKey": {
+                  "type": "boolean"
                 },
                 "startedAt": {
                   "type": [
@@ -1715,7 +1741,9 @@
                 "state",
                 "attempts",
                 "enqueuedAt",
-                "dueAt"
+                "dueAt",
+                "blocked",
+                "holdsKey"
               ]
             }
           },
