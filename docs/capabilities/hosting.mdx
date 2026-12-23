@@ -177,6 +177,8 @@ When the host starts, as its first hosted service and before any other touches i
   the directory of its tenants' files on SQLite, or the migration plan (`AddElarionMigrations`), which makes and
   migrates every tenant's store;
 - a web host that serves HTTP and never called `app.MapElarion()`;
+- the durable [device identity](/docs/capabilities/devices#how-device-keys-rest) stores without an `IColumnProtector` to
+  encrypt the device keys with;
 - any other gap a package's start check finds.
 
 Three rules hold for every default, and the checks enforce them:

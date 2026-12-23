@@ -796,6 +796,27 @@ whether to write it again under the current key. `Elarion.DataProtection` implem
 ring secret settings use, under a root purpose of its own.
 _Avoid_: column encryptor, cipher, setting value protector (the settings seam)
 
+**Key ring**:
+The keys ASP.NET Core Data Protection encrypts with, and their revocations. It protects secret settings, protected
+columns, device keys, the VAPID private key and sign-in cookies. Whoever loses it loses them (ADR-0227).
+_Avoid_: key store, keychain, DataProtection keys
+
+**Master key**:
+The one secret an application keeps outside its database: 32 random bytes, made by the application's own command, under
+which the key ring in the database is encrypted. While it is being changed, a host also holds the previous master key
+(ADR-0261, proposed).
+_Avoid_: root key, passphrase, password, encryption key
+
+**Master key id**:
+The name of a master key, derived from it one way. It stands beside each entry of the key ring and in messages, and
+says nothing about the key (ADR-0261, proposed).
+_Avoid_: fingerprint, key hash
+
+**Device key**:
+The symmetric key a paired device proves itself with: made when the device redeems its pairing code, held by the device
+and by the server, and replaced by pairing again. It signs a challenge and never travels after pairing (ADR-0054).
+_Avoid_: device secret, device token, API key
+
 **SQL record**:
 A `partial` type marked `[SqlRecord]`, one row of a table or view: the SQL tier's generator writes its mapper and,
 when a property is marked `[SqlKey]`, its key statements, at build time and without reflection (ADR-0058, ADR-0137).

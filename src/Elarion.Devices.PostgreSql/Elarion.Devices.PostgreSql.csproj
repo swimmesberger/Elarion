@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>Durable device identity stores for Elarion on the SQL session (ADR-0054, ADR-0145): the per-device key table and the single-use pairing-code table (atomic DELETE … RETURNING claim, per-device reissue lock) on the PostgreSQL database the application already runs, with or without EF Core, shipped as a migration stream of its own.</Description>
+    <Description>Durable device identity stores for Elarion on the SQL session (ADR-0054, ADR-0145): the per-device key table (each key encrypted at rest through the host's IColumnProtector) and the single-use pairing-code table (atomic DELETE … RETURNING claim, per-device reissue lock) on the PostgreSQL database the application already runs, with or without EF Core, shipped as a migration stream of its own.</Description>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
