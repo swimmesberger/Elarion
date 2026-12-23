@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0097: checked uploads and copies inside a blob store"
 description: "What an application gets when a save and the completion of a staged upload can be held to an expected SHA-256, a staged upload can get its container and name when it completes, and a blob can be copied or moved inside its store without its bytes passing through the application."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-23T16:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0097: checked uploads and copies inside a blob store
 

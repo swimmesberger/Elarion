@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0258: A store checks an expected digest, and copies and moves blobs itself"
 description: "A save and the completion of a staged upload can state the SHA-256 their content must have, and other content is refused before it is visible; a staged upload may get its container and name when it completes; IBlobStore gains CopyAsync and MoveAsync, which carry over the content and its hash but never the state or the owner. In PostgreSQL a move hands the content rows over and a copy duplicates them; the hash of a staged upload is still read back once at completion."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-23T17:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0258: A store checks an expected digest, and copies and moves blobs itself
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-23
 - Amends: [ADR-0035](0035-protocol-neutral-staged-upload-seam.md) (the staged-upload seam: the place, the
   state and the expected digest at completion), [ADR-0099](0099-blob-stores-record-a-content-sha256.md) (the recorded

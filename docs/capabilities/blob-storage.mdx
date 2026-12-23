@@ -323,6 +323,11 @@ blob is saved again.
   a handler writes its content after the commit. If the blob is deleted or saved again while it is read, the read
   fails with an `IOException` instead of mixing two versions. Open it again.
 
+Deleting a blob, replacing its content, copying it and handing its rows over take longer the larger the blob is. These
+statements, and the batches of the garbage collectors, therefore ignore the command timeout of your connection string;
+the cancellation token you pass ends them. A token without a deadline also lets such a statement wait as long as another
+transaction holds the blob. Every other statement keeps the timeout.
+
 The row size is an option of the registration. The default suits every blob size; a different setting changes only
 how new content is cut, and rows of any size read alike:
 

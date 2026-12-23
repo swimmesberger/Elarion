@@ -39,6 +39,26 @@ internal static class BlobContentRows {
     }
 
     /// <summary>
+    /// Runs a statement whose duration grows with the content it deletes or hands over, also by the cascade from a blob or
+    /// a staged upload, in the transaction the session has open. It answers only when it is done, which for much content
+    /// outlasts any timeout meant for a query, so it has none; the caller's token ends it.
+    /// </summary>
+    /// <returns>The number of rows the statement itself affected, without the cascade.</returns>
+    public static async Task<int> ExecuteOnContentAsync(
+        this ISqlSession session,
+        SqlInterpolatedStringHandler sql,
+        CancellationToken cancellationToken) {
+        var statement = new SqlStatement(sql);
+        var connection = await session.GetNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = statement.CreateCommand(connection);
+        await using (command.ConfigureAwait(false)) {
+            command.Transaction = session.CurrentTransaction;
+            command.CommandTimeout = 0;
+            return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
     /// Cuts <paramref name="content"/> into rows of at most <paramref name="rowSize"/> bytes and hands each to
     /// <paramref name="writeRow"/> with the number of bytes before it. One row is in memory at a time, in a pooled
     /// buffer; the source is never disposed.

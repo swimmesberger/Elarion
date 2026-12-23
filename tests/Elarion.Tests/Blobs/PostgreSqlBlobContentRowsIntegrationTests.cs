@@ -905,6 +905,11 @@ public sealed class PostgreSqlSmallRowBlobStoreFixture : PostgreSqlStoreFixture 
     public const int RowSize = 1024;
 
     protected override void AddStore(IServiceCollection services) {
+        AddStoreTo(services);
+    }
+
+    /// <summary>The registration of this fixture's hosts, for a host with a connection string of its own.</summary>
+    public void AddStoreTo(IServiceCollection services) {
         services.AddElarionPostgreSqlBlobStore(options => options.ContentRowSize = RowSize);
         services.AddElarionPostgreSqlStagedUploads();
     }

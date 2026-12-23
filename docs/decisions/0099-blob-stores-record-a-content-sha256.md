@@ -8,7 +8,7 @@ status: draft
 
 - Status: Proposed
 - Date: 2026-11-21
-- Amended by: [ADR-0258](0258-a-store-checks-an-expected-digest-and-copies-and-moves-blobs-itself.md) (proposed: a caller may state the hash it
+- Amended by: [ADR-0258](0258-a-store-checks-an-expected-digest-and-copies-and-moves-blobs-itself.md) (a caller may state the hash it
   expects, and an Azure staged upload completed with one records it)
 - Related: [ADR-0035](0035-protocol-neutral-staged-upload-seam.md) (staged uploads),
   [ADR-0041](0041-blob-streaming-connections-clone-the-context-connection.md) (streaming reads),

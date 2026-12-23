@@ -196,7 +196,7 @@ internal sealed class PostgreSqlStagedUploadStore(
 
             contentSha256 = completion.ExpectedContentSha256;
             // The content now lives in the other store.
-            await session.ExecuteAsync(
+            await session.ExecuteOnContentAsync(
                     $"DELETE FROM {BlobContentRow.Table} WHERE upload_id = {uploadId}",
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -226,7 +226,8 @@ internal sealed class PostgreSqlStagedUploadStore(
     /// <inheritdoc />
     public async Task DeleteAsync(string uploadId, CancellationToken cancellationToken) {
         // The rows it holds go with it: blob_contents references staged_uploads with ON DELETE CASCADE.
-        await session.ExecuteAsync($"DELETE FROM {StagedUploadRow.Table} WHERE id = {uploadId}", cancellationToken)
+        await session
+            .ExecuteOnContentAsync($"DELETE FROM {StagedUploadRow.Table} WHERE id = {uploadId}", cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -240,7 +241,7 @@ internal sealed class PostgreSqlStagedUploadStore(
         // completed one past its completed-retention window (completion stamps expires_at), so completed rows do not
         // grow the staging table without bound. A completed row still lives long enough for a status probe to fetch
         // its blob reference.
-        return await session.ExecuteAsync(
+        return await session.ExecuteOnContentAsync(
                 $"""
                  DELETE FROM {StagedUploadRow.Table}
                  WHERE id IN (
