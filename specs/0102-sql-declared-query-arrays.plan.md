@@ -3,7 +3,7 @@ type: Plan
 title: "Plan 0102: array parameters in declared queries"
 description: "How spec 0102 is built: the declared-query generator maps a collection's element as a column of its type and emits one bind of an array through two helpers of SqlDeclaredQueries, a check of the provider before the connection is opened, the type of a null array where the assembly declares Npgsql, and ELSQL078 from the SQL's tokens; which test covers each requirement, and the allocations measured against the interpolated statement."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-23T20:00:00Z }
-status: draft
+status: stable
 ---
 # Plan 0102: array parameters in declared queries
 
@@ -13,7 +13,7 @@ and [plan 0044](0044-sql-query-variants.plan.md). The decision and its rejected 
 
 ## State
 
-Implemented on a branch (2026-12-23); the spec awaits approval. Decisions taken in the implementation, revisable:
+Implemented on a branch (2026-12-23); the spec is approved. Decisions taken in the implementation, revisable:
 
 - **The parameter types.** The four are the array itself and the three types handler requests and rows use; a `HashSet<T>`,
   an `ImmutableArray<T>` or a collection expression converts to one of them at the call. `IEnumerable<T>` is refused: it

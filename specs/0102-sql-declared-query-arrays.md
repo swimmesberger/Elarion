@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0102: array parameters in declared queries"
 description: "What a developer on the SQL tier gets from array parameters in declared queries: a [SqlQuery] method takes a T[], List<T>, IReadOnlyList<T> or IReadOnlyCollection<T> and binds it as one PostgreSQL array value for = ANY(@ids), <> ALL(@ids), the array operators and unnest(@ids), with its elements bound as a column of their type; an empty array, a null element and a null array each have one meaning, a null array is an optional filter, IN (@ids) is a build error that names = ANY(@ids), and a database without array parameters refuses the query by name."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-23T20:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0102: array parameters in declared queries
 
