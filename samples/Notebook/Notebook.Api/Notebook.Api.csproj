@@ -4,6 +4,9 @@
     <Description>Notebook sample — two modules that share a kernel of formatted-text types, described once by the shared JSON metadata of the kernel's assembly (ADR-0180), in an application published with NativeAOT.</Description>
     <PublishAot>true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- The web UI travels inside the executable (ADR-0259). It is built first, by `npm run build` in Notebook.Web; without
+         it the build goes on and says so, and a publish fails. -->
+    <ElarionWebUiDirectory>../Notebook.Web/dist</ElarionWebUiDirectory>
   </PropertyGroup>
 
   <!-- Deliberately small: no database, no authentication, two modules that keep their pages and comments in memory. What
@@ -12,6 +15,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Elarion\Elarion.csproj"/>
     <ProjectReference Include="..\..\..\src\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.AspNetCore.WebUi\Elarion.AspNetCore.WebUi.csproj"/>
     <ProjectReference Include="..\Notebook.Text\Notebook.Text.csproj"/>
   </ItemGroup>
 

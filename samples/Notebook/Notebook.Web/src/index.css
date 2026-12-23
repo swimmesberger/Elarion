@@ -1,0 +1,13 @@
+:root { color: #1d2b2c; background: #f6f8f7; font: 16px/1.6 system-ui, sans-serif; }
+body { margin: 0; }
+header { padding: 0.75rem 1.5rem; background: #2f5d62; }
+header a { color: #fff; font-weight: 600; text-decoration: none; }
+main { max-width: 42rem; margin: 2rem auto; padding: 0 1.5rem; }
+form { display: grid; gap: 0.75rem; justify-items: start; }
+label { display: grid; gap: 0.25rem; width: 100%; font-size: 0.875rem; }
+input, textarea { box-sizing: border-box; width: 100%; padding: 0.5rem; border: 1px solid #a9bcb9; border-radius: 4px; font: inherit; }
+button { padding: 0.5rem 1rem; border: 0; border-radius: 4px; color: #fff; background: #2f5d62; font: inherit; cursor: pointer; }
+[role="alert"] { color: #a3261b; }
+[data-style*="Bold"] { font-weight: 700; }
+[data-style*="Italic"] { font-style: italic; }
+[data-style*="Code"] { font-family: ui-monospace, monospace; }

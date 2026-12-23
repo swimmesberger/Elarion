@@ -22,6 +22,9 @@ app.UseElarion();
 // The generated endpoints of the handlers' [HttpEndpoint]s, the operations at /rpc/{operation}, and the session.
 app.MapElarion();
 
+// The web UI of Notebook.Web, from inside this executable (ADR-0259): what no route above matches.
+app.MapElarionWebUi();
+
 await app.RunAsync();
 
 // Exposes the entry point to WebApplicationFactory-based tests.

@@ -302,6 +302,18 @@ jobs:
             exit 1
           fi
 
+      - name: Setup Node
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Build the web UI of Notebook
+        # The publish below puts it into the executable (ADR-0259) and fails without it.
+        run: |
+          npm ci
+          npm run build --workspace src/elarion-client-generator --workspace samples/Notebook/Notebook.Web
+
       - name: Publish Notebook with NativeAOT
         # Two modules over a shared kernel marked [assembly: SharedJsonMetadata] (ADR-0180): the formatted text is
         # described once, by the kernel's generated metadata, and both modules read and write it through it.
@@ -317,6 +329,11 @@ jobs:
         # The native binary answers the requests of the sample's tests: the shared JSON metadata works without
         # reflection, through both modules, over the generated endpoints and the operation wire.
         run: samples/Notebook/aot-smoke.sh artifacts/notebook/Notebook.Api
+
+      - name: Serve the web UI from the Notebook binary alone
+        # The binary is copied into an empty folder: every file of the web UI, its caching and validators, the start page
+        # for a route and 404 for what is missing come from the one file (spec 0098).
+        run: samples/Notebook/web-ui-smoke.sh artifacts/notebook/Notebook.Api
 
   npm:
     name: npm
