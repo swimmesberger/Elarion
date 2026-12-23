@@ -114,6 +114,38 @@ app.MapGroup("/admin").MapElarionWebUi();
 
 The paths in the options are paths below that prefix.
 
+## With modules that bring their own UI
+
+Modules are put together when the web application is built, before the host embeds anything. The bundle holds the code
+of every module's [UI package](/docs/concepts/frontend-modules/packaged-ui-modules), and the host embeds that bundle; the
+UI packages themselves are neither embedded nor published. An application module's UI package needs nothing more: it is a
+member of the npm workspace.
+
+A **packaged module** carries its UI package in its NuGet package, and the host's build copies it into the web
+application. So the host comes first and last: copy, build the web application, publish.
+
+```bash
+dotnet msbuild MyApp.Api -restore -t:ElarionUiPackages
+```
+
+```bash
+cd MyApp.Web && npm ci && npm run build
+```
+
+```bash
+dotnet publish MyApp.Api --configuration Release --runtime linux-x64
+```
+
+Three things follow from a bundle that is built once:
+
+- **Run all three after a module changes.** The publish checks that a built web UI exists, not that it is current. A
+  newer version of the module's package, published without building the web application again, serves the old pages over
+  the new operations.
+- **A switched-off module's code is still in the bundle.** The session's capabilities hide its pages, and the host
+  refuses its operations; the script itself is public to whoever may load the web UI.
+- **Keep endpoints and pages apart.** A module's `[HttpEndpoint]` at `GET /clients/{id}` wins over its page mounted at
+  the same address, so reloading that page would show the endpoint's answer.
+
 ## While you develop
 
 Nothing changes: run the web application's dev server, with hot reload, and let it pass requests for the operations on
@@ -143,8 +175,6 @@ app.MapElarionWebUi(options => {
 - One web UI per assembly. A second one, below another prefix, lives in another project of the solution that sets
   `ElarionWebUiDirectory`; name its assembly in `options.Assembly`.
 - The host serves static files only; it renders nothing.
-- A module's [UI package](/docs/concepts/frontend-modules/packaged-ui-modules) is input of the web application's build,
-  not a file to serve, and is not embedded.
 
 The sample [`samples/Notebook`](https://github.com/swimmesberger/Elarion/tree/main/samples/Notebook) publishes a React
 application inside a Native AOT executable, and its CI job runs that executable from an empty folder. Why it is built

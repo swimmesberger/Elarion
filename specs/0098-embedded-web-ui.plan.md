@@ -51,7 +51,7 @@ runs and publishes a host with the SDK. `web-ui-smoke.sh` runs the Native AOT ex
 | FR-020 | `WithoutABuiltWebUi_TheBuildGoesOn_TheHostSaysSo_AndAPublishFails` |
 | FR-021 | `AFolder_IsReadAnewForEachRequest_WithTheSameRules` |
 | FR-022 | `ABuiltWebUi_IsInTheAssembly_AndIsPackedAgainOnlyWhenItChanged` |
-| FR-023 | only the folder `ElarionWebUiDirectory` names is read; `ABuiltWebUi_IsInTheAssembly_AndIsPackedAgainOnlyWhenItChanged` |
+| FR-023 | `APackagedModulesUi_ReachesTheHostInTheWebApplicationsOutput_WhenItIsCopiedFirst`, and the `Module template` job in CI with a real module package and Vite |
 | FR-024 | the Notebook host's Native AOT publish in CI, which treats warnings as errors |
 
 SC-001 is `web-ui-smoke.sh`; SC-002 and SC-003 are measured in the research note, SC-003 also by

@@ -6,7 +6,7 @@ namespace Elarion.Tests.AspNetCore;
 
 /// <summary>
 /// What a project gets from <c>ElarionWebUiDirectory</c> (spec 0098): a host is built, run and published by the SDK, with
-/// the package's build file. The host asks itself for three paths, prints the answers and ends.
+/// the package's build file. The host asks itself for a few paths, prints the answers and ends.
 /// </summary>
 public sealed class WebUiBuildTests : IDisposable {
 #if DEBUG
@@ -73,11 +73,76 @@ public sealed class WebUiBuildTests : IDisposable {
         (await RunHostAsync()).Should().Contain("/ 404 This application was built without its web UI.");
     }
 
+    // The host supplies the UI package a module carries in its NuGet package (ADR-0215), and takes the web application
+    // that bundles it back in: copy, build the web application, publish.
+    [Fact]
+    public async Task APackagedModulesUi_ReachesTheHostInTheWebApplicationsOutput_WhenItIsCopiedFirst() {
+        await PackModuleAsync();
+        await CreateHostAsync(
+            """
+            <ElarionUiPackagesDirectory>../web/.elarion/ui-packages/</ElarionUiPackagesDirectory>
+            <RestoreSources>$(MSBuildProjectDirectory)/../feed</RestoreSources>
+            <RestorePackagesPath>$(MSBuildProjectDirectory)/../packages</RestorePackagesPath>
+            """,
+            """<PackageReference Include="Fixture.Sample" Version="1.4.0"/>""",
+            $"""<Import Project="{Path.Combine(RepositoryRoot(), "src", "Elarion.AspNetCore", "buildTransitive", "Elarion.AspNetCore.targets")}"/>""");
+
+        // Before the web application was ever built: the copy asks for no web UI and packs none.
+        var copy = await DotnetAsync("msbuild", "-nologo", "-restore", "-t:ElarionUiPackages", $"-p:Configuration={Configuration}");
+        copy.ExitCode.Should().Be(0, copy.Output);
+        copy.Output.Should().NotContain("ElarionWebUi:");
+        File.Exists(PackFile).Should().BeFalse();
+
+        // What the web application's bundler does: the module's code becomes part of a file of the application's own.
+        var module = Path.Combine(_root, "web", ".elarion", "ui-packages", "Fixture.Sample", "dist", "index.js");
+        await WriteAsync(Path.Combine(Dist, "index.html"), "<title>Shell</title>");
+        await WriteAsync(Path.Combine(Dist, "assets", "app.js"), "shell();" + await File.ReadAllTextAsync(module, Ct));
+
+        var published = Path.Combine(_root, "published");
+        var publish = await DotnetAsync("publish", "--nologo", "-c", Configuration, "-p:PublishAot=false", "-warnaserror", "-o", published);
+        publish.ExitCode.Should().Be(0, publish.Output);
+        publish.Output.Should().Contain("ElarionWebUi: 2 files");
+        Directory.EnumerateFiles(published, "*.js", SearchOption.AllDirectories).Should().BeEmpty();
+
+        var run = await DotnetAsync(Path.Combine(published, "Host.dll"));
+        run.ExitCode.Should().Be(0, run.Output);
+        run.Output.Should().Contain("/ 200 <title>Shell</title>")
+            .And.Contain("/assets/app.js 200 shell();export const manifest = 'Sample'")
+            .And.Contain("/_content/Fixture.Sample/elarion-ui/dist/index.js 404");
+    }
+
     public void Dispose() {
         Directory.Delete(_root, true);
     }
 
-    private async Task CreateHostAsync() {
+    // A module's library and its built UI package, packed into the feed the host restores from.
+    private async Task PackModuleAsync() {
+        var library = Path.Combine(_root, "module", "Fixture.Sample");
+        await WriteAsync(Path.Combine(library, "Fixture.Sample.csproj"),
+            $"""
+             <Project Sdk="Microsoft.NET.Sdk">
+               <Sdk Name="Microsoft.NET.Sdk.StaticWebAssets"/>
+               <PropertyGroup>
+                 <TargetFramework>net11.0</TargetFramework>
+                 <Version>1.4.0</Version>
+               </PropertyGroup>
+               <ItemGroup>
+                 <ElarionUiPackage Include="../web/package.json"/>
+               </ItemGroup>
+               <Import Project="{Path.Combine(RepositoryRoot(), "src", "Elarion", "buildTransitive", "Elarion.targets")}"/>
+             </Project>
+             """);
+        await WriteAsync(Path.Combine(library, "Module.cs"), "namespace Fixture.Sample; public static class Module { }");
+        await WriteAsync(Path.Combine(_root, "module", "web", "package.json"),
+            """{ "name": "@fixture/sample", "type": "module", "elarion": { "module": "Sample" }, "exports": "./dist/index.js" }""");
+        await WriteAsync(Path.Combine(_root, "module", "web", "rpc-schema.json"), "{}");
+        await WriteAsync(Path.Combine(_root, "module", "web", "dist", "index.js"), "export const manifest = 'Sample'");
+
+        var pack = await DotnetAsync("pack", library, "--nologo", "-c", Configuration, "-o", Path.Combine(_root, "feed"));
+        pack.ExitCode.Should().Be(0, pack.Output);
+    }
+
+    private async Task CreateHostAsync(string properties = "", string items = "", string imports = "") {
         var repository = RepositoryRoot();
         var package = Path.Combine(repository, "src", "Elarion.AspNetCore.WebUi");
         await WriteAsync(Path.Combine(HostFolder, "Host.csproj"),
@@ -88,12 +153,15 @@ public sealed class WebUiBuildTests : IDisposable {
                  <ImplicitUsings>enable</ImplicitUsings>
                  <ElarionWebUiDirectory>../web/dist/</ElarionWebUiDirectory>
                  <ElarionWebUiToolPath>{Path.Combine(repository, "src", "Elarion.AspNetCore.WebUi.Tool", "bin", Configuration, "net11.0", "dotnet-elarion-webui.dll")}</ElarionWebUiToolPath>
+                 {properties}
                </PropertyGroup>
                <ItemGroup>
                  <Reference Include="{Path.Combine(package, "bin", Configuration, "net11.0", "Elarion.AspNetCore.WebUi.dll")}"/>
                  <Reference Include="{Path.Combine(package, "bin", Configuration, "net11.0", "Elarion.AspNetCore.dll")}"/>
                  <Reference Include="{Path.Combine(package, "bin", Configuration, "net11.0", "Elarion.Abstractions.dll")}"/>
+                 {items}
                </ItemGroup>
+               {imports}
                <Import Project="{Path.Combine(package, "buildTransitive", "Elarion.AspNetCore.WebUi.targets")}"/>
              </Project>
              """);
@@ -109,7 +177,9 @@ public sealed class WebUiBuildTests : IDisposable {
             app.MapElarionWebUi();
             await app.StartAsync();
             using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
-            foreach (var path in new[] { "/", "/old.txt", "/healthz" }) {
+            foreach (var path in new[] {
+                "/", "/old.txt", "/healthz", "/assets/app.js", "/_content/Fixture.Sample/elarion-ui/dist/index.js"
+            }) {
                 var response = await client.GetAsync(path);
                 Console.WriteLine($"{path} {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
             }
@@ -128,6 +198,7 @@ public sealed class WebUiBuildTests : IDisposable {
     }
 
     private async Task<(int ExitCode, string Output)> DotnetAsync(params string[] arguments) {
+        Directory.CreateDirectory(HostFolder);
         var start = new ProcessStartInfo("dotnet", arguments) {
             WorkingDirectory = HostFolder, RedirectStandardOutput = true, RedirectStandardError = true
         };

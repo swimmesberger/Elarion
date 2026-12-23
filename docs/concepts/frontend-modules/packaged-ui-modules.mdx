@@ -248,7 +248,9 @@ its TypeScript `references` nor generates its client.
 
 - **Build the host before the web application installs.** The copy is made by the host's build, so `dotnet build`
   comes before `npm ci`. A pipeline that builds the web application first copies without building:
-  `dotnet msbuild MyApp.Api -restore -t:ElarionUiPackages`.
+  `dotnet msbuild MyApp.Api -restore -t:ElarionUiPackages`. A host that
+  [embeds the web UI](/docs/capabilities/embedded-web-ui#with-modules-that-bring-their-own-ui) needs this order, because
+  its publish takes the built web application in.
 - **The folder belongs to the build.** The build deletes files the referenced packages no longer carry, so a
   dependency on a module the host no longer references fails npm's install. It marks the folder as its own with a
   file, `.elarion-ui-packages`, and refuses, deleting nothing, a folder that holds files it did not copy: name a folder
