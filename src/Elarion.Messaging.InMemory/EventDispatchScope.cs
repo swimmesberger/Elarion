@@ -7,7 +7,7 @@ namespace Elarion.Messaging.InMemory;
 /// <summary>
 /// Scoped buffer that holds integration events while the transaction they were published in is open, then hands them
 /// to the <see cref="EventDispatchPump"/> once it commits. An event published outside any transaction is handed over at
-/// once: the writes before it have committed, as the outbox writes its row at once.
+/// once: the writes before it have committed, as the job store writes its jobs at once.
 /// </summary>
 /// <remarks>
 /// <para>

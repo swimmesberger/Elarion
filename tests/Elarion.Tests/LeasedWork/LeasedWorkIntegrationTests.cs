@@ -8,7 +8,7 @@ using Xunit;
 namespace Elarion.Tests.LeasedWork;
 
 /// <summary>
-/// The ADR-0073 leased-work-row invariants against real PostgreSQL, on a delivery table that is not the outbox. Time
+/// The ADR-0073 leased-work-row invariants against real PostgreSQL, on a delivery table of the test's own. Time
 /// is passed explicitly (<see cref="LeasedWorkClaim{TRow}.NowUtc"/>), so lease expiry and retry backoff are exact
 /// without waiting.
 /// </summary>

@@ -20,7 +20,7 @@ internal static class EveryStore {
     /// <param name="scopeFactory">The application's scope factory.</param>
     /// <param name="work">The unit of work, given the store's scope factory.</param>
     /// <param name="logger">The worker's logger.</param>
-    /// <param name="what">What failed, as the log names it ("Outbox delivery cycle").</param>
+    /// <param name="what">What failed, as the log names it ("Idempotency key purge").</param>
     /// <param name="cancellationToken">Stops the work.</param>
     public static async Task RunAsync(
         IStoreLoop? stores,

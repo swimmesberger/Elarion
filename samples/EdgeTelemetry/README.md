@@ -174,8 +174,8 @@ curl "localhost:5217/devices/edge-1/readings?metric=temperature&size=50&after=<e
   `TelemetryJsonContext` lists the two generic page envelopes the generator does not describe.
   `ProvisioningRow` declares nothing: `[SqlRecord("device_provisioning", FromSchema = true)]` takes its properties
   and its key from the table in the schema snapshot.
-- **`elarion-sql-schema.json`** — the schema snapshot (ADR-0150): every table the plan creates, the outbox's and the
-  idempotency store's streams included, written by `dotnet run -- db snapshot` on a throwaway database. The build
+- **`elarion-sql-schema.json`** — the schema snapshot (ADR-0150): every table the plan creates, the job store's
+  stream included, written by `dotnet run -- db snapshot` on a throwaway database. The build
   checks every `[SqlRecord]` against it (a wrong column or type is a compile error) and generates `ProvisioningRow`
   from it. After a new script, run `db snapshot` against a TimescaleDB server and commit both files;
   `dotnet run -- db status` tells a database's state, and `dotnet run -- migration add <Name>` names the next

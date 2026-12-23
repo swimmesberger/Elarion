@@ -15,7 +15,7 @@ namespace Elarion.Auditing.EntityFrameworkCore;
 /// <see cref="OnSavedChanges"/> so store-generated keys are final. Values are invariant-formatted strings.
 /// </summary>
 /// <remarks>
-/// Capture is opt-in per entity on purpose (fail-closed PII stance, and it keeps framework tables — outbox,
+/// Capture is opt-in per entity on purpose (fail-closed PII stance, and it keeps framework tables — jobs,
 /// idempotency, the audit log itself — out of capture; see ADR-0045). Writes that bypass the change tracker
 /// (<c>ExecuteUpdate</c>/<c>ExecuteDelete</c>/raw SQL) are invisible here — the handler records those through
 /// <see cref="IAuditScope.AddChange"/>.

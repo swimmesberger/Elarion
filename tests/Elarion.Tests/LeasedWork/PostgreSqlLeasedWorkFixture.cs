@@ -9,7 +9,7 @@ namespace Elarion.Tests.LeasedWork;
 
 /// <summary>
 /// Starts a disposable PostgreSQL container for the leased-work-row integration tests and creates the schema once.
-/// Skips (never fails) when Docker is unavailable, mirroring the outbox fixture.
+/// Skips (never fails) when Docker is unavailable.
 /// </summary>
 public sealed class PostgreSqlLeasedWorkFixture : IAsyncLifetime {
     private PostgreSqlContainer? _container;
@@ -51,7 +51,7 @@ public sealed class PostgreSqlLeasedWorkFixture : IAsyncLifetime {
 }
 
 /// <summary>
-/// A queue-shaped table deliberately unlike the outbox: an outbound delivery with a deadline, a terminal state, an
+/// A queue-shaped table deliberately unlike the job store's: an outbound delivery with a deadline, a terminal state, an
 /// attempt counted at claim time, and a producer-side withdraw — the second design input ADR-0073 waited for.
 /// </summary>
 public sealed class TestDelivery : ILeasedWorkRow {

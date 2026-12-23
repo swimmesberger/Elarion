@@ -868,7 +868,7 @@ public sealed class EventConsumerRegistrationGeneratorTests {
             .Single(static d => d.EventType.Name == "Touched");
         var @event = Activator.CreateInstance(assembly.GetType("Sample.Events.Touched")!, 1)!;
 
-        // The delivery has no user, as the outbox's and the in-memory bus's have none.
+        // The delivery has no user, as the job worker's and the in-memory bus's have none.
         await using (var scope = provider.CreateAsyncScope())
             await descriptor.InvokeAsync!(scope.ServiceProvider, @event, new TestEventContext(@event),
                 TestContext.Current.CancellationToken);

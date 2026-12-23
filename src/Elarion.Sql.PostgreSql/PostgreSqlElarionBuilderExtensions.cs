@@ -15,7 +15,7 @@ public static class PostgreSqlElarionBuilderExtensions {
     /// <summary>
     /// Names the host's database: PostgreSQL, at <paramref name="connectionString"/>. Registers the data source and the
     /// scoped SQL session that is the unit of work of every request (ADR-0142), and every referenced package whose
-    /// store lives in the database registers it on this one (the outbox, idempotency, the audit trail, the handler
+    /// store lives in the database registers it on this one (the jobs, idempotency, the audit trail, the handler
     /// cache, actor snapshots). Nothing opens a connection before the first request.
     /// </summary>
     /// <param name="elarion">The composition.</param>
@@ -57,7 +57,7 @@ public static class PostgreSqlElarionBuilderExtensions {
     /// is the tenant catalog, the database that belongs to no tenant; each tenant's store is a database of its own on
     /// the same server, <c>{catalog}_{tenantId}</c>. The scope's SQL session is its tenant's store and the unit of work
     /// commits there; <c>ISqlCatalogSession</c> is the catalog. Every referenced package whose store belongs to a tenant
-    /// (the outbox, idempotency, the audit trail, actor snapshots) registers it on the tenant's store; the stores that
+    /// (the jobs, idempotency, the audit trail, actor snapshots) registers it on the tenant's store; the stores that
     /// belong to no tenant (role leases, app passwords, device identity) open the catalog. The handler
     /// cache keeps no second level in the catalog. The host also calls <c>AddElarionMigrations</c>: the plan makes and
     /// migrates every tenant's store. Nothing opens a connection before the first request.

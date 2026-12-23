@@ -11,7 +11,7 @@ namespace Elarion.Messaging.InMemory;
 /// pump can reuse it without reflecting over the erased message type. <paramref name="TraceParent"/>
 /// carries the publisher's trace context across the commit boundary so the after-commit consumer
 /// span stays parented to the publishing operation. <paramref name="TenantId"/> is the tenant the publisher's
-/// scope was in, so the consumers run in a scope inside the same tenant, as the outbox delivers (ADR-0166).
+/// scope was in, so the consumers run in a scope inside the same tenant, as the job store delivers (ADR-0166).
 /// </remarks>
 internal readonly record struct EventEnvelope(
     object Event,

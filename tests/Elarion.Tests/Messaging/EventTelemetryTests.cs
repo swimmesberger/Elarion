@@ -1,15 +1,11 @@
 using System.Diagnostics;
-using System.Text.Json;
 using AwesomeAssertions;
 using Elarion.Abstractions.Messaging;
 using Elarion.Messaging;
 using Elarion.Messaging.InMemory;
-using Elarion.Messaging.Outbox;
 using Elarion.Tests.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Elarion.Tests.Messaging;
@@ -98,129 +94,6 @@ public sealed class EventTelemetryTests {
         consume.ParentSpanId.Should().Be(publisherActivity.SpanId);
         consume.GetTag("messaging.event.plane").Should().Be("integration");
         consume.GetTag("messaging.correlation_id").Should().NotBeNull();
-    }
-
-    [Fact]
-    public async Task OutboxPublish_PersistsTraceParent() {
-        var store = new FakeOutboxStore();
-        var bus = new OutboxIntegrationEventBus(
-            store,
-            new OutboxConsumerCatalog([Subscriber<OutboxTestEvent>(EventPlane.Integration)]),
-            EmptyProvider.Instance,
-            new OutboxOptions(),
-            OutboxTestJson.Instance,
-            TimeProvider.System);
-
-        using var publisherActivity = new Activity("command").Start();
-        await bus.PublishAsync(new OutboxTestEvent(1, "a"), TestContext.Current.CancellationToken);
-
-        store.Appended.Should().ContainSingle().Which.TraceParent.Should().Be(publisherActivity.Id);
-    }
-
-    [Fact]
-    public async Task OutboxDelivery_ConsumeSpan_IsParentedToPersistedTraceAndRecordsMetrics() {
-        using var activities = new ActivityCollector(EventTelemetry.ActivitySourceName);
-        using var meters = new MeterCollector(EventTelemetry.MeterName);
-
-        using var publisherActivity = new Activity("command").Start();
-        var correlationId = Guid.NewGuid();
-        var messageId = Guid.NewGuid();
-        var message = new OutboxMessage {
-            Id = messageId,
-            MessageId = messageId,
-            OccurredOnUtc = DateTimeOffset.UnixEpoch,
-            EventType = typeof(OutboxTestEvent).FullName!,
-            Payload = JsonSerializer.Serialize(new OutboxTestEvent(1, "a"), OutboxTestJson.Instance.Options),
-            CorrelationId = correlationId,
-            TraceParent = publisherActivity.Id
-        };
-        publisherActivity.Stop();
-
-        var store = new FakeOutboxStore();
-        store.Pending.Enqueue([message]);
-        await RunDeliveryUntilSignaledAsync(store, (_, _, _, _) => ValueTask.CompletedTask);
-
-        // The collector listens globally on the shared source; scope to this test's correlation id so
-        // parallel test classes delivering the same event type cannot leak a second consume activity in.
-        var consume = activities.Activities.Should()
-            .ContainSingle(activity => activity.OperationName == $"consume {typeof(OutboxTestEvent).FullName}" &&
-                                       Equals(activity.GetTag("messaging.correlation_id"), correlationId)).Subject;
-        consume.TraceId.Should().Be(publisherActivity.TraceId);
-        consume.ParentSpanId.Should().Be(publisherActivity.SpanId);
-        consume.GetTag("messaging.outbox.attempt").Should().Be(1);
-
-        meters.Measurements.Should().Contain(m =>
-            m.InstrumentName == "messaging.delivery.count" &&
-            m.HasTag("messaging.event.type", typeof(OutboxTestEvent).FullName) &&
-            m.HasTag("messaging.delivery.outcome", "delivered"));
-        meters.Measurements.Should().Contain(m =>
-            m.InstrumentName == "messaging.consumer.invocation.count" &&
-            m.HasTag("messaging.event.type", nameof(OutboxTestEvent)) &&
-            m.HasTag("messaging.consumer.outcome", "ok"));
-    }
-
-    [Fact]
-    public async Task OutboxDelivery_FailedConsumer_RecordsFailedOutcome() {
-        using var activities = new ActivityCollector(EventTelemetry.ActivitySourceName);
-        using var meters = new MeterCollector(EventTelemetry.MeterName);
-
-        var correlationId = Guid.NewGuid();
-        var store = new FakeOutboxStore();
-        var messageId = Guid.NewGuid();
-        store.Pending.Enqueue([
-            new OutboxMessage {
-                Id = messageId,
-                MessageId = messageId,
-                OccurredOnUtc = DateTimeOffset.UnixEpoch,
-                EventType = typeof(OutboxTestEvent).FullName!,
-                Payload = JsonSerializer.Serialize(new OutboxTestEvent(1, "a"), OutboxTestJson.Instance.Options),
-                CorrelationId = correlationId
-            }
-        ]);
-        await RunDeliveryUntilSignaledAsync(store, (_, _, _, _) => throw new InvalidOperationException("boom"));
-
-        // Scoped to this test's correlation id — see OutboxDelivery_ConsumeSpan for why.
-        var consume = activities.Activities.Should()
-            .ContainSingle(activity => activity.OperationName == $"consume {typeof(OutboxTestEvent).FullName}" &&
-                                       Equals(activity.GetTag("messaging.correlation_id"), correlationId)).Subject;
-        consume.Status.Should().Be(ActivityStatusCode.Error);
-
-        meters.Measurements.Should().Contain(m =>
-            m.InstrumentName == "messaging.delivery.count" &&
-            m.HasTag("messaging.event.type", typeof(OutboxTestEvent).FullName) &&
-            m.HasTag("messaging.delivery.outcome", "failed"));
-    }
-
-    private static async Task RunDeliveryUntilSignaledAsync(FakeOutboxStore store,
-        EventSubscriberInvokeDelegate consumer) {
-        var services = new ServiceCollection();
-        services.AddSingleton<IOutboxStore>(store);
-        await using var provider = services.BuildServiceProvider();
-
-        var dispatcher = new OutboxEventDispatcher(
-            new OutboxConsumerCatalog([
-                new EventSubscriptionDescriptor {
-                    ConsumerId = "telemetry-consumer",
-                    EventType = typeof(OutboxTestEvent),
-                    Plane = EventPlane.Integration,
-                    ServiceType = typeof(object),
-                    InvokeAsync = consumer
-                }
-            ]),
-            new OutboxOptions(),
-            OutboxTestJson.Instance,
-            NullLogger<OutboxEventDispatcher>.Instance);
-
-        var service = new OutboxDeliveryService(
-            provider.GetRequiredService<IServiceScopeFactory>(),
-            dispatcher,
-            new OutboxOptions { PollingInterval = TimeSpan.FromMilliseconds(20) },
-            new FakeTimeProvider(),
-            NullLogger<OutboxDeliveryService>.Instance);
-
-        await service.StartAsync(TestContext.Current.CancellationToken);
-        await store.Signal.Task.WaitAsync(WaitTimeout, TestContext.Current.CancellationToken);
-        await service.StopAsync(TestContext.Current.CancellationToken);
     }
 
     private static ServiceProvider BuildProvider(params EventSubscriptionDescriptor[] descriptors) {

@@ -25,8 +25,8 @@ public sealed class MarketFeedOptions {
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Ticks are in-process facade calls, deliberately not integration events.</b> The outbox writes
-/// every event to the database — exactly the per-tick write load this design exists to avoid — and adds
+/// <b>Ticks are in-process facade calls, deliberately not integration events.</b> The job store
+/// writes every event to the database — exactly the per-tick write load this design exists to avoid — and adds
 /// delivery latency. Integration events are for durable business facts; a market tick is neither. The
 /// feed and the actors are pinned to the same instance by module gating, so the call is always local.
 /// </para>

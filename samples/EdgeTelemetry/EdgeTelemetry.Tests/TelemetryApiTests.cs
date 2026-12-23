@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using AwesomeAssertions;
 using EdgeTelemetry.Api.Modules.Telemetry;
+using EdgeTelemetry.Api.Modules.Telemetry.Events;
 using EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 using EdgeTelemetry.Api.Modules.Telemetry.Objects;
 using Elarion.Abstractions;
@@ -203,7 +204,7 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
         register.StatusCode.Should().Be(HttpStatusCode.OK);
         var registered = await register.Content.ReadAsStringAsync(Ct);
         registered.Should().Contain("\"kind\":\"Gateway\"").And.Contain("\"version\":1");
-        await DeviceRegistered_IsDeliveredThroughTheOutbox("edge-7", "Roof sensor");
+        await DeviceRegistered_IsDeliveredAsAJob("edge-7", "Roof sensor");
 
         var renamed = await client.PostAsJsonAsync(
             "/devices/rename", new RenameDevice.Command("edge-7", "Roof sensor (north)", 1),
@@ -236,9 +237,9 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
         statuses.Where(status => status != HttpStatusCode.OK).Should().AllBeEquivalentTo(HttpStatusCode.Conflict);
     }
 
-    // Part of the test above: the registration published DeviceRegistered to the outbox in its transaction, with no EF
-    // Core in the host; the outbox worker delivers it after commit and the consumer queues the device.
-    private async Task DeviceRegistered_IsDeliveredThroughTheOutbox(string deviceId, string name) {
+    // Part of the test above: the registration published DeviceRegistered in its transaction, with no EF Core in
+    // the host; the job worker delivers it after commit and the consumer queues the device.
+    private async Task DeviceRegistered_IsDeliveredAsAJob(string deviceId, string name) {
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (true) {
             await using (var scope = host.Services.CreateAsyncScope()) {
@@ -248,13 +249,13 @@ public sealed class TelemetryApiTests(TelemetryHost host) : IClassFixture<Teleme
                 if (queued is not null) {
                     queued.Should().Be(name);
                     (await db.QueryValueAsync<long>(
-                            $"SELECT count(*) FROM elarion_outbox_messages WHERE processed_on_utc IS NOT NULL", Ct))
+                            $"SELECT count(*) FROM elarion_jobs WHERE name = {"events." + typeof(ProvisionDevice).FullName} AND state = 'succeeded'", Ct))
                         .Should().BeGreaterThanOrEqualTo(1);
                     return;
                 }
             }
 
-            DateTime.UtcNow.Should().BeBefore(deadline, "the outbox worker delivers the event within seconds");
+            DateTime.UtcNow.Should().BeBefore(deadline, "the job worker delivers the event within seconds");
             await Task.Delay(100, Ct);
         }
     }

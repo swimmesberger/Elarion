@@ -78,7 +78,7 @@ internal sealed class TenantLoop(
 /// The loop across stores of a store per tenant (ADR-0164): the framework's background work runs once in every tenant
 /// store this node serves, <see cref="TenantStoreOptions.BackgroundConcurrency"/> at a time, with a scope factory whose
 /// scopes are inside the tenant. The tenants come from the node's copy of the catalog, not from a catalog read, because
-/// a worker such as the outbox's delivery asks every second; a tenant this node does not serve (not active, or its store
+/// a worker may ask as often as every second; a tenant this node does not serve (not active, or its store
 /// behind this node's plan) is left out, as a request for it would be refused.
 /// </summary>
 internal sealed class TenantStoreLoop(

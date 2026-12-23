@@ -4,8 +4,8 @@ namespace Elarion.Abstractions.Messaging;
 public static class EventContextExtensions {
     /// <summary>
     /// Returns <paramref name="context"/> as an <see cref="IEventContext{TEvent}"/>: the context itself when the bus
-    /// created it typed, otherwise a typed view over it. A bus that knows the event type only at runtime — the outbox
-    /// delivering a stored message — creates an untyped context, and the generated consumer registration calls this
+    /// created it typed, otherwise a typed view over it. A bus that knows the event type only at runtime — the job store
+    /// delivering a stored event — creates an untyped context, and the generated consumer registration calls this
     /// for a consumer that declares an <see cref="IEventContext{TEvent}"/> parameter, so no bus needs reflection to
     /// build a typed context.
     /// </summary>

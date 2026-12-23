@@ -45,8 +45,8 @@ dotnet run --project samples/LiveQuotes/LiveQuotes.Api
   sink, so the stream is self-converging — "last known value + everything since", reconnects included —
   and skipping unwatched publishes is safe.
 - **`MarketFeedService`** — the one file a real system would change: replace the random walk with the
-  proprietary TCP/vendor client. Note what it does *not* do: publish integration events. The outbox is
-  a database write per event — market ticks are neither durable nor business facts.
+  proprietary TCP/vendor client. Note what it does *not* do: publish integration events. The job
+  store writes a row per event and consumer — market ticks are neither durable nor business facts.
 - **`GetQuote`/`ListQuotes`** — the pull path reads through the facade (mailbox-serialized with the
   feed). Queries and pushes carry the same `Quote` shape.
 - **`/quotes/{symbol}/stream`** — the **ordered tier** (ADR-0052) next to the conflated hints: the actor

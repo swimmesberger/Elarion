@@ -13,6 +13,8 @@
     <ProjectReference Include="..\..\src\Acme.TimeTracking\Acme.TimeTracking.csproj"/>
     <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Sql.PostgreSql\Elarion.Sql.PostgreSql.csproj"/>
     <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
+    <!-- The event bus an application brings: the job store, which delivers the module's TimeBooked. -->
+    <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Jobs\Elarion.Jobs.csproj"/>
     <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Testing.PostgreSql\Elarion.Testing.PostgreSql.csproj"/>
     <PackageReference Include="xunit.v3.mtp-v2"/>
     <!-- The generic host the reference host builds. -->

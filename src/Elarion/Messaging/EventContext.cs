@@ -14,7 +14,7 @@ internal sealed class EventContext<TEvent>(TEvent message, Guid correlationId, E
     public Guid CorrelationId { get; } = correlationId;
 
     // Null on the domain plane (inline dispatch, no message); the in-memory integration bus assigns one per
-    // publish so consumers and the inbox see the same stable id shape as the outbox tier.
+    // publish so consumers and the inbox see the same stable id shape as the job store's.
     public Guid? MessageId { get; } = messageId;
 
     public EventPlane Plane { get; } = plane;

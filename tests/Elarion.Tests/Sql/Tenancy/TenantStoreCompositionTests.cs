@@ -3,6 +3,7 @@ using Elarion.Abstractions.Auditing;
 using Elarion.Abstractions.Caching;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Idempotency;
+using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Actors;
 using Elarion.Actors.PostgreSql;
@@ -11,7 +12,7 @@ using Elarion.Caching;
 using Elarion.Caching.PostgreSql;
 using Elarion.Hosting;
 using Elarion.Idempotency.PostgreSql;
-using Elarion.Messaging.Outbox;
+using Elarion.Jobs;
 using Elarion.Migrations;
 using Elarion.Settings;
 using Elarion.Settings.DataProtection;
@@ -98,7 +99,7 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
             .Should().NotBeSameAs(scope.ServiceProvider.GetRequiredService<ISqlSession>());
     }
 
-    // ADR-0160's table: the outbox, idempotency keys and the audit trail are the tenant's, actor snapshots the catalog's
+    // ADR-0160's table: the jobs, idempotency keys and the audit trail are the tenant's, actor snapshots the catalog's
     // (ADR-0166); the cache's second level is no store of either, and its one table would put tenants' results in the
     // catalog.
     [Theory]
@@ -116,7 +117,7 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
                 Use(e, ElarionCapability.Auditing);
                 Use(e, ElarionCapability.Idempotency);
                 Use(e, ElarionCapability.Transactions);
-                OutboxPackageDefaults.Register(e);
+                JobsPackageDefaults.Register(e);
                 PostgreSqlIdempotencyPackageDefaults.Register(e);
                 PostgreSqlAuditingPackageDefaults.Register(e);
                 PostgreSqlActorsPackageDefaults.Register(e);
@@ -130,7 +131,7 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
         host.Services.GetService<IActorSnapshotStore>().Should().NotBeNull();
         await using (var scope = host.Services.CreateAsyncScope()) {
             scope.ServiceProvider.GetService<IHandlerCache>().Should().NotBeNull();
-            scope.ServiceProvider.GetService<IOutboxStore>().Should().NotBeNull();
+            scope.ServiceProvider.GetService<IIntegrationEventBus>().Should().NotBeNull();
             scope.ServiceProvider.GetService<IIdempotencyStore>().Should().NotBeNull();
             scope.ServiceProvider.GetService<IAuditTrail>().Should().NotBeNull();
         }
@@ -139,15 +140,15 @@ public sealed class TenantStoreCompositionTests(SqliteMigrationsFixture fixture)
             .Where(static stream => stream.Name.StartsWith("Elarion.", StringComparison.Ordinal))
             .ToDictionary(static stream => stream.Name, static stream => stream.Store);
         streams.Should().Contain(new Dictionary<string, MigrationStore> {
-            ["Elarion.Outbox"] = MigrationStore.Tenant,
+            ["Elarion.Jobs"] = MigrationStore.Tenant,
             ["Elarion.Idempotency"] = MigrationStore.Tenant,
             ["Elarion.Auditing"] = MigrationStore.Tenant,
             ["Elarion.Actors"] = MigrationStore.Catalog
         });
         if (tenantStores) {
             streams.Where(static stream => stream.Value == MigrationStore.Catalog).Select(static stream => stream.Key)
-                .Should().BeEquivalentTo(["Elarion.Tenancy", "Elarion.Actors"],
-                    "only the tenant catalog and the actor snapshots belong to no tenant here");
+                .Should().BeEquivalentTo(["Elarion.Tenancy", "Elarion.Actors", "Elarion.Jobs.Catalog"],
+                    "only the tenant catalog, the actor snapshots and the jobs of the whole application belong to no tenant here");
             builder.Services.Should().NotContain(static d => d.ServiceType == typeof(IDistributedCache),
                 "a tenant's cached results do not belong in the catalog");
         }

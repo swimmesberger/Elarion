@@ -18,12 +18,12 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// Registers the in-memory integration-event (Plane B) tier, commit-gated by the unit of work.
 /// </summary>
 /// <remarks>
-/// This is the simple, best-effort sibling of the transactional outbox: an integration event published in a transaction
+/// This is the simple, best-effort alternative to the delivery by the job store (<c>Elarion.Jobs</c>): an integration event published in a transaction
 /// is held per scope, handed to an in-process delivery pump after the commit and discarded on rollback; one published
-/// outside a transaction is handed over at once, as the outbox writes its row at once. The buffer takes part in the
+/// outside a transaction is handed over at once, as the job store writes its jobs at once. The buffer takes part in the
 /// scope's SQL session, so this works with or without EF Core; the EF Core interceptor adds the transactions a context
-/// runs itself, off the session. Events handed over but undelivered at process exit are lost; use the outbox for
-/// at-least-once durability.
+/// runs itself, off the session. Events handed over but undelivered at process exit are lost; use the job
+/// store for durable delivery.
 /// </remarks>
 public static class InMemoryEventBusServiceCollectionExtensions {
     /// <summary>
