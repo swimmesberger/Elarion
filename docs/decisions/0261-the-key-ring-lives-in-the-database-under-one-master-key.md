@@ -162,7 +162,7 @@ adds the package, deploys, and removes the old calls in a later release. This is
 | Database login | outside | not kept: a new server gets a new one |
 | Credentials of other systems (a model endpoint's key, the agent runtime's token, SMTP, an identity provider, Azure storage) | configuration, or a secret setting | cannot be derived, because others issue them. As a secret setting they are in the dump; in configuration they are replaced at their issuer |
 | App passwords, API tokens, pairing codes, user passwords | in the database, as hashes | nothing to do |
-| Device keys (ADR-0054) | in the database, in the clear | not a secret outside, but every dump exposes them; a change of its own |
+| Device keys (ADR-0054) | in the database, in the clear | not a secret outside, but every dump exposes them; [ADR-0262](0262-device-keys-are-encrypted-at-rest.md) encrypts them with the key ring |
 
 So a host that does not seal its audit trail has one secret to keep. For one that does, the sealing key could join, but
 **not derived from the master key**: seals must verify for years, and the master key must be replaceable at any time. The

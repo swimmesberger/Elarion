@@ -798,7 +798,7 @@ _Avoid_: column encryptor, cipher, setting value protector (the settings seam)
 
 **Key ring**:
 The keys ASP.NET Core Data Protection encrypts with, and their revocations. It protects secret settings, protected
-columns, the VAPID private key and sign-in cookies. Whoever loses it loses them (ADR-0227).
+columns, device keys, the VAPID private key and sign-in cookies. Whoever loses it loses them (ADR-0227).
 _Avoid_: key store, keychain, DataProtection keys
 
 **Master key**:
@@ -811,6 +811,11 @@ _Avoid_: root key, passphrase, password, encryption key
 The name of a master key, derived from it one way. It stands beside each entry of the key ring and in messages, and
 says nothing about the key (ADR-0261, proposed).
 _Avoid_: fingerprint, key hash
+
+**Device key**:
+The symmetric key a paired device proves itself with: made when the device redeems its pairing code, held by the device
+and by the server, and replaced by pairing again. It signs a challenge and never travels after pairing (ADR-0054).
+_Avoid_: device secret, device token, API key
 
 **SQL record**:
 A `partial` type marked `[SqlRecord]`, one row of a table or view: the SQL tier's generator writes its mapper and,

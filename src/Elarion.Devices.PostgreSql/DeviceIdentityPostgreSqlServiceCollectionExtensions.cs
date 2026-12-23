@@ -5,6 +5,7 @@ using Elarion.Devices.PostgreSql.Migrations;
 using Elarion.Migrations;
 using Elarion.Sql.Stores;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 
 // A registration extension lives in the namespace of the type it extends (ADR-0189).
 // ReSharper disable once CheckNamespace
@@ -22,6 +23,12 @@ public static class DeviceIdentityPostgreSqlServiceCollectionExtensions {
     /// The host registers its PostgreSQL database for the SQL session (<c>AddElarionPostgreSql</c>), with or without EF
     /// Core contexts on it, and runs the migration plan (<c>AddElarionMigrations</c>). The stores work on a session of
     /// their own per call, outside the request's unit of work.
+    /// <para>
+    /// Device keys are stored encrypted (ADR-0262), so the host also registers an <c>IColumnProtector</c>:
+    /// <c>AddElarionColumnProtection()</c> from <c>Elarion.DataProtection</c>, or its own. Without one it does not start.
+    /// Register the migration plan before this call: keys a version before ADR-0262 stored in the clear are encrypted
+    /// when the host starts, after the plan has run.
+    /// </para>
     /// </remarks>
     /// <param name="services">The service collection.</param>
     /// <param name="configure">Optional provisioning defaults (code length, alphabet, lifetime, key size).</param>
@@ -39,6 +46,8 @@ public static class DeviceIdentityPostgreSqlServiceCollectionExtensions {
 
         StoreDatabase.AddStream(services, DeviceIdentityMigrations.Stream);
         services.AddCodeMigration<DeviceIdentityTablesMigration>();
+        services.AddCodeMigration<DeviceKeyProtectionMigration>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, DeviceKeyProtectionStart>());
         return services;
     }
 }

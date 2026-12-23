@@ -12,8 +12,17 @@ internal sealed partial record DeviceKeyRow {
     [SqlKey]
     public required string DeviceId { get; init; }
 
-    /// <summary>The device's HMAC key.</summary>
-    public required byte[] Key { get; init; }
+    /// <summary>
+    /// The device's HMAC key in the clear: only in a row a version before ADR-0262 wrote. When it is set beside
+    /// <see cref="ProtectedKey"/>, an older node stored it later, so it is the current key.
+    /// </summary>
+    public byte[]? Key { get; init; }
+
+    /// <summary>
+    /// The device's HMAC key as the text of a protected value (ADR-0262). The text and not a <c>ProtectedValue</c>: the
+    /// mapper would refuse to read a damaged one, and with it every other row of the same statement.
+    /// </summary>
+    public string? ProtectedKey { get; init; }
 
     /// <summary>When the key was written.</summary>
     public required DateTimeOffset CreatedOnUtc { get; init; }
