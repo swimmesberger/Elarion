@@ -381,7 +381,9 @@ The worker decides what the **service worker's** cache holds; the HTTP cache nee
 | `/`, `index.html`, `/offline.html` | `no-cache` | The shell must revalidate so a deploy reaches installed apps. |
 | `/manifest.webmanifest`, icons | `no-cache` | A changed name or icon reaches installed apps; serve the manifest as `application/manifest+json`. |
 
-An ASP.NET Core host serving the built app from `wwwroot`:
+A host that carries the web UI in its own executable with
+[`Elarion.AspNetCore.WebUi`](/docs/capabilities/embedded-web-ui) sends exactly these headers, compressed files and entity
+tags without any of the code below. An ASP.NET Core host serving the built app from `wwwroot` writes them itself:
 
 ```csharp
 var staticFiles = new StaticFileOptions {

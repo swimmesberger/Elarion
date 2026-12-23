@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Serves an application's built web UI from inside its own assembly or Native AOT executable: the build compresses the files into one resource, and the host maps them with entity tags, caching rules and an application-route fallback (ADR-0259).</Description>
+    <PackageTags>elarion;spa;vite;static-files;native-aot;single-file;aspnetcore;dotnet</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- For the decision over conditional and range requests every file of the framework is answered with (ADR-0257). -->
+    <ProjectReference Include="..\Elarion.AspNetCore\Elarion.AspNetCore.csproj"/>
+    <!-- Built with the package and packed below; Private="false" keeps its files out of an application that references
+         this project. -->
+    <ProjectReference Include="..\Elarion.AspNetCore.WebUi.Tool\Elarion.AspNetCore.WebUi.Tool.csproj"
+                      ReferenceOutputAssembly="false"
+                      Private="false"
+                      PrivateAssets="all"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Elarion.Tests"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\WebUi\**\*.cs" LinkBase="WebUi"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="buildTransitive/Elarion.AspNetCore.WebUi.targets" Pack="true" PackagePath="buildTransitive/"/>
+    <!-- The tool that packs the web UI while the application is built. -->
+    <None Include="..\Elarion.AspNetCore.WebUi.Tool\bin\$(Configuration)\net11.0\dotnet-elarion-webui.*"
+          Pack="true"
+          PackagePath="tools/net11.0/"
+          Visible="false"/>
+  </ItemGroup>
+
+</Project>

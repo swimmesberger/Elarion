@@ -1,0 +1,152 @@
+---
+title: Embedded web UI
+description: Ship the web application inside the host's own assembly or Native AOT executable, so that one file is the whole application — compressed at build time, with entity tags, the caching rules content-hashed assets need, and a start-page fallback that still answers 404 for what is missing.
+---
+
+A host that serves a single-page application usually needs a `wwwroot` folder beside its executable and some code that
+decides which file gets which `Cache-Control`. With `Elarion.AspNetCore.WebUi` the web UI travels inside the
+application: a project setting names the folder the web application is built into, one line maps it, and a Native AOT
+executable copied alone to a server serves everything.
+
+```bash
+dotnet add package Elarion.AspNetCore.WebUi
+```
+
+```xml title="Host.csproj"
+<PropertyGroup>
+  <PublishAot>true</PublishAot>
+  <ElarionWebUiDirectory>../web/dist</ElarionWebUiDirectory>
+</PropertyGroup>
+```
+
+```csharp title="Program.cs"
+app.MapElarion();
+app.MapElarionWebUi();
+```
+
+Build the web application first, then the host:
+
+```bash
+npm run build --prefix web
+dotnet publish Host --configuration Release --runtime linux-x64
+```
+
+It works for any ASP.NET Core application and any tool that writes static files with an `index.html`; the defaults fit
+Vite. Name a folder outside the host's `wwwroot`, or the publish also copies the files beside the executable.
+
+## What the build does
+
+`dotnet build` compresses each script, style sheet, HTML, JSON, SVG and other text file with Brotli and gzip, computes
+the entity tags, and embeds all files as one resource. It does so only when a file of the web UI changed. A request
+never compresses anything, and the web application's build needs no compression plugin.
+
+Files and folders whose name starts with a dot are left out (`.vite`, `.DS_Store`), except `.well-known`. Everything
+else in the folder is served, source maps included: a build that writes them publishes them.
+
+The host reads only a small index into memory. The files stay in the executable, which the operating system maps and
+loads page by page as they are asked for, so they take no room in the managed heap. Expect the executable to grow by the
+size of the build output plus its compressed forms.
+
+## What a request gets
+
+| Request | Answer |
+| --- | --- |
+| A file | The file: Brotli, gzip or as it was built, by `Accept-Encoding`, with a strong `ETag` for each form and `Vary: Accept-Encoding` |
+| The same with `If-None-Match` | `304` while the file is unchanged |
+| `/`, or an address a person opens or reloads, such as `/orders/42` | The start page (`index.html`) |
+| A missing script, style sheet or image, or a `fetch` of an unknown address | `404` |
+| An unknown address below `/api`, `/rpc`, `/mcp` or `/.well-known`, or a missing file below `/assets` | `404`, also when it is opened in the browser |
+| Any other method on an unknown address | `404` |
+
+`HEAD` and byte ranges work as for the framework's [other files](/docs/capabilities/transports/http-endpoints).
+
+The start page is for a person: a browser that opens an address asks for `text/html`, and what a page loads never does.
+So a missing script is a real `404` instead of HTML the browser fails to run, and a route may contain a dot
+(`/packages/chart.js`). A health check or a script that calls such a route without `Accept: text/html` gets `404`; `/`
+answers every client.
+
+**The application's endpoints win.** `MapElarionWebUi` maps one endpoint with the last order, so it may stand anywhere
+among the others. An endpoint at `GET /orders/{id}` hides a route of the web application at the same address, so keep
+the two apart, for example with the operations below `/rpc`. One difference to a host without a web UI: a wrong method
+on an endpoint's address is answered with `404` instead of `405`, as with any fallback endpoint.
+
+## Caching
+
+| Path | `Cache-Control` |
+| --- | --- |
+| `/assets/*`, where Vite writes files with a content hash in their name | `public, max-age=31536000, immutable` |
+| Everything else: the start page, `/sw.js`, the web app manifest, icons | `no-cache`: the browser keeps the file and asks before using it, which costs one `304` |
+
+These are the rules an [installable app](/docs/capabilities/pwa#caching-headers-on-the-host) needs. Change them, and
+what counts as an asset or an API path, in the options:
+
+```csharp
+app.MapElarionWebUi(options => {
+    options.CacheControl = path => path.StartsWith("/fonts/") ? "public, max-age=86400" : null;   // null keeps the default
+    options.AssetPaths.Add("/static");
+    options.ApiPaths.Add("/webhooks");
+});
+```
+
+<Callout type="warn">
+Vite copies the files of its `public` folder without a hash. Do not put any into `public/assets`: they would be served
+as immutable, and a browser that has one never asks for a newer one.
+</Callout>
+
+## Who may load it
+
+`MapElarionWebUi` returns a convention builder. In an application whose authorization has a fallback policy, the web UI
+needs a signed-in user like every other endpoint. When it holds the sign-in page, open it; the operations check their
+callers themselves:
+
+```csharp
+app.MapElarionWebUi().AllowAnonymous();
+```
+
+## Below a prefix
+
+Map the web UI into a route group, or run the application below a path base, and build the web application for the same
+base (`base: "/admin/"` in Vite), because the build writes it into `index.html`:
+
+```csharp
+app.MapGroup("/admin").MapElarionWebUi();
+```
+
+The paths in the options are paths below that prefix.
+
+## While you develop
+
+Nothing changes: run the web application's dev server, with hot reload, and let it pass requests for the operations on
+to the host.
+
+```ts title="vite.config.ts"
+export default defineConfig({
+  server: {proxy: {"/rpc": "http://localhost:5230"}},
+})
+```
+
+A host whose web application was never built still builds and runs. The build says so, the log has a warning, and the
+browser shows what to do. `dotnet publish` fails instead (`ELWEBUI001`), because an application published without its
+web UI is a mistake.
+
+To see the built web UI on the host while you change it, for example to try a service worker with `vite build --watch`,
+serve from the folder. It is read anew for each request and not compressed:
+
+```csharp
+app.MapElarionWebUi(options => {
+    if (app.Environment.IsDevelopment()) options.Directory = "../web/dist";   // from the content root
+});
+```
+
+## Limits
+
+- One web UI per assembly. A second one, below another prefix, lives in another project of the solution that sets
+  `ElarionWebUiDirectory`; name its assembly in `options.Assembly`.
+- The host serves static files only; it renders nothing.
+- A module's [UI package](/docs/concepts/frontend-modules/packaged-ui-modules) is input of the web application's build,
+  not a file to serve, and is not embedded.
+
+The sample [`samples/Notebook`](https://github.com/swimmesberger/Elarion/tree/main/samples/Notebook) publishes a React
+application inside a Native AOT executable, and its CI job runs that executable from an empty folder. Why it is built
+this way, with the measurements:
+[ADR-0259](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0259-the-web-ui-is-one-resource-inside-the-application.md).

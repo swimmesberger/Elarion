@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-23
+
+* **Creation**: [Serving a web UI from a Native AOT executable](research/2026-12-23-serving-a-web-ui-from-a-native-aot-executable.md), a research note with the size, start, memory and CPU of each way to carry a web UI; the proposed [ADR-0259](decisions/0259-the-web-ui-is-one-resource-inside-the-application.md) and [spec 0098](../specs/0098-embedded-web-ui.md) take one resource with precompressed files, served by `Elarion.AspNetCore.WebUi`; the glossary gains *web UI* and *start page*
+
 ## 2026-12-22
 
 * **Update**: [ADR-0065](decisions/0065-self-typed-request-markers-and-bound-connection-invoker.md) is amended: a plain command is sent without its response through the senders and the test scope, and `ELREQ004` reports one whose handler answers a value

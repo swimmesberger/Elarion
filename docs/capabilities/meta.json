@@ -24,6 +24,7 @@
     "agents",
     "devices",
     "web-push",
+    "embedded-web-ui",
     "pwa",
     "data-rate-shaping",
     "entity-framework",
