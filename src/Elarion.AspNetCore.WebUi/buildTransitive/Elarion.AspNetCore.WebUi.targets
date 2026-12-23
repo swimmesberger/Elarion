@@ -15,11 +15,14 @@
     <!-- Without its trailing separator: on Windows "dist\" would escape the closing quote of the argument. -->
     <_ElarionWebUiDirectory>$([System.IO.Path]::TrimEndingDirectorySeparator($([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(ElarionWebUiDirectory)'))))</_ElarionWebUiDirectory>
     <_ElarionWebUiIndex>$([MSBuild]::NormalizePath('$(_ElarionWebUiDirectory)', 'index.html'))</_ElarionWebUiIndex>
+    <_ElarionWebUiPattern>$(_ElarionWebUiDirectory)/**</_ElarionWebUiPattern>
   </PropertyGroup>
 
-  <!-- Visual Studio asks this list whether it must build at all. -->
+  <!-- Visual Studio asks this list whether it must build at all. The pattern is a property of its own, empty without a web
+       UI: "dotnet run" and the IDEs also expand the items of a group whose condition is false, and "$(empty)/**" would name
+       every file on the drive, which MSBuild refuses (MSB5029). -->
   <ItemGroup Condition="'$(ElarionWebUiDirectory)' != ''">
-    <UpToDateCheckInput Include="$(_ElarionWebUiDirectory)/**"/>
+    <UpToDateCheckInput Include="$(_ElarionWebUiPattern)"/>
   </ItemGroup>
 
   <Target Name="_ElarionWebUiFiles" Condition="'$(ElarionWebUiDirectory)' != ''">
@@ -30,7 +33,7 @@
       <_ElarionWebUiHost Condition="'$(_ElarionWebUiHost)' == ''">dotnet</_ElarionWebUiHost>
     </PropertyGroup>
     <ItemGroup Condition="Exists('$(_ElarionWebUiIndex)')">
-      <_ElarionWebUiFile Include="$(_ElarionWebUiDirectory)/**"/>
+      <_ElarionWebUiFile Include="$(_ElarionWebUiPattern)"/>
     </ItemGroup>
     <MakeDir Directories="$(IntermediateOutputPath)"/>
     <!-- The list is an input of the pack, so a file that was removed packs again as well. -->
