@@ -57,6 +57,23 @@ public sealed class SqliteDeclaredQueryTests : SqlDeclaredQueryTests, IDisposabl
             string.Join("\n", plan));
     }
 
+    [Fact]
+    public async Task AnArrayParameter_IsRefusedByName_WhateverItsValue_BeforeAnythingRuns() {
+        // Spec 0102: SQLite has no array value.
+        var listener = new TextListener();
+        await using var session = NewSession();
+        using (SqlCommandListeners.Add(listener)) {
+            var some = () => KeyOrderArrayQueries.InArrayAsync(session, [Guid.CreateVersion7()], Ct);
+            var none = () => KeyOrderArrayQueries.SearchAsync(session, "someone", null, Ct);
+
+            await some.Should().ThrowAsync<NotSupportedException>()
+                .WithMessage("*'KeyOrderArrayQueries.InArrayAsync'*'ids'*Microsoft.Data.Sqlite*IN {ids}*");
+            await none.Should().ThrowAsync<NotSupportedException>().WithMessage("*'statuses'*");
+        }
+
+        listener.Text.Should().NotContain("ANY(");
+    }
+
     private sealed class TextListener : ISqlCommandListener {
         public string Text { get; private set; } = "";
 

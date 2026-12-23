@@ -13,6 +13,9 @@ namespace Elarion.Benchmarks.SqlMapping;
 // grouped with ToLookup, the way a handler groups them. The locked find runs on a second connection in a transaction
 // held for the whole run, so the locks are re-taken on rows that transaction already holds.
 //
+// The declared queries (spec 0102) bind the same arrays from a fixed text: their gate is fewer allocations than the
+// interpolated statement with SqlArray.Of, for ids bound as they are and for typed ids, which are converted.
+//
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- --filter "*RelatedRows*"
 [MemoryDiagnoser]
 [SimpleJob(warmupCount: 3, iterationCount: 10)]
@@ -29,6 +32,7 @@ public class PostgreSqlSqlRelatedRowsBenchmarks {
     private NpgsqlTransaction _lockingTransaction = null!;
     private ISqlSession _locking = null!;
     private Guid[] _ids = null!;
+    private BenchParentId[] _typedIds = null!;
     private BenchParentRow[] _parents = null!;
 
     [GlobalSetup]
@@ -68,6 +72,7 @@ public class PostgreSqlSqlRelatedRowsBenchmarks {
         }
 
         _ids = [.. _parents.Select(static parent => parent.Id)];
+        _typedIds = [.. _ids.Select(static id => new BenchParentId(id))];
 
         _lockingConnection = new NpgsqlConnection(_container.GetConnectionString());
         _lockingConnection.Open();
@@ -107,6 +112,25 @@ public class PostgreSqlSqlRelatedRowsBenchmarks {
     [BenchmarkCategory("FindMany")]
     public async Task<List<BenchParentRow>> FindManyByKeys() {
         return await _db.FindManyAsync(BenchParentRow.ByKeys(_ids));
+    }
+
+    [Benchmark]
+    [BenchmarkCategory("FindMany")]
+    public async Task<List<BenchParentRow>> FindManyDeclared() {
+        return await BenchParentQueries.OfIdsAsync(_db, _ids, CancellationToken.None);
+    }
+
+    [Benchmark(Baseline = true)]
+    [BenchmarkCategory("FindManyTyped")]
+    public async Task<List<BenchParentRow>> FindManyTypedHandWritten() {
+        return await _db.QueryAsync<BenchParentRow>(
+            $"{BenchParentRow.Select} WHERE id = ANY({SqlArray.Of(_typedIds)}) ORDER BY id");
+    }
+
+    [Benchmark]
+    [BenchmarkCategory("FindManyTyped")]
+    public async Task<List<BenchParentRow>> FindManyTypedDeclared() {
+        return await BenchParentQueries.OfTypedIdsAsync(_db, _typedIds, CancellationToken.None);
     }
 
     [Benchmark(Baseline = true)]
@@ -161,4 +185,22 @@ public sealed partial record BenchChildRow {
     [SqlForeignKey(typeof(BenchParentRow))] public required Guid ParentId { get; init; }
 
     public required string Name { get; init; }
+}
+
+/// <summary>A typed id of the parent row, bound as the <see cref="Guid"/> it wraps.</summary>
+public readonly record struct BenchParentId(Guid Value) : ISqlConverter<BenchParentId, Guid> {
+    public static Guid ToProvider(BenchParentId value) => value.Value;
+
+    public static BenchParentId FromProvider(Guid value) => new(value);
+}
+
+/// <summary>The declared queries with an array parameter of the related-rows benchmarks (spec 0102).</summary>
+public static partial class BenchParentQueries {
+    private const string OfIds = "SELECT id, name FROM related_parents WHERE id = ANY(@ids) ORDER BY id";
+
+    [SqlQuery(OfIds)]
+    public static partial Task<List<BenchParentRow>> OfIdsAsync(ISqlStatementSession db, Guid[] ids, CancellationToken ct);
+
+    [SqlQuery(OfIds)]
+    public static partial Task<List<BenchParentRow>> OfTypedIdsAsync(ISqlStatementSession db, BenchParentId[] ids, CancellationToken ct);
 }

@@ -152,7 +152,8 @@ An application on PostgreSQL with a current schema snapshot that describes state
 - Other guards: `@p IS NOT NULL AND`, a `bool` parameter (`@flag OR`), `coalesce(@p, column)`, `@p IS NULL` after
   the group's first token.
 - Folding optional filters in interpolated statements.
-- Lists of values for `IN`, array parameters, paging and row locks.
+- Lists of values for `IN`, paging and row locks. Array parameters came with
+  [spec 0102](0102-sql-declared-query-arrays.md), which folds an optional filter over one as well.
 - More than five parameters with optional filters in one query.
 
 ## Decisions
