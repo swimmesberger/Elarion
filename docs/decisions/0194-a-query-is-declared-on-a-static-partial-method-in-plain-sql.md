@@ -1,18 +1,21 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0194: A query is declared on a static partial method in plain SQL"
-description: "Besides the interpolated statement, a hand-written query can be declared: plain SQL with @name placeholders in [SqlQuery] on a static partial method, kept in the handler that runs it, whose body the generator writes with the text fixed at build time in its provider's forms, parameters bound by type and rows read into an existing SQL record; it is described and checked like a fixed-text statement. An optional filter written (@p IS NULL OR …) is folded at build time into one query variant per combination of nulls. Call-site interception, interpolation holes in the attribute, repository interfaces with derived queries, .sql files, directives in comments and one text for every filter combination are rejected."
+description: "Besides the interpolated statement, a hand-written query can be declared: plain SQL with @name placeholders in [SqlQuery] on a static partial method, kept in the handler that runs it, whose body the generator writes with the text fixed at build time in its provider's forms, parameters bound by type and rows read into an existing SQL record; it is described and checked like a fixed-text statement. An optional filter written (@p IS NULL OR …) is folded at build time into one query variant per combination of nulls. A collection binds as one array value (= ANY(@ids)), without a wrapper. Call-site interception, interpolation holes in the attribute, repository interfaces with derived queries, .sql files, directives in comments, one text for every filter combination and an IN list expanded at run time are rejected."
 status: draft
 ---
 # ADR-0194: A query is declared on a static partial method in plain SQL
 
 - Status: Proposed
-- Date: 2026-12-11, amended 2026-12-12 (optional filters, point 6; table and column names)
+- Date: 2026-12-11, amended 2026-12-12 (optional filters, point 6; table and column names) and 2026-12-23 (array
+  parameters, point 7)
 - Related: [ADR-0193](0193-the-sql-tier-runs-each-statement-in-its-providers-fastest-form.md) (the provider forms a
   declared query is generated in), [ADR-0159](0159-fixed-text-statements-are-described-in-the-schema-snapshot.md)
   (the descriptions it is checked against), [ADR-0058](0058-aot-sql-row-mapping.md) (no query DSL, SQL stays
   hand-written), [ADR-0006](0006-incremental-source-generator-conventions.md) (the generator conventions),
-  [ADR-0190](0190-the-sql-tier-scopes-rows-per-tenant.md) (`ELSQL068`), [spec 0043](../../specs/0043-sql-declared-queries.md)
+  [ADR-0190](0190-the-sql-tier-scopes-rows-per-tenant.md) (`ELSQL068`),
+  [ADR-0077](0077-sql-array-parameters.md) (array parameters of interpolated statements),
+  [spec 0043](../../specs/0043-sql-declared-queries.md), [spec 0102](../../specs/0102-sql-declared-query-arrays.md)
 
 ## Context
 
@@ -58,10 +61,19 @@ A query can be declared as well as interpolated.
    One text for every combination is planned badly: SQLite scans the table on every call, and PostgreSQL keeps a
    full-scan generic plan once unfiltered calls made it look as cheap (spec 0044). Past five parameters the query
    runs as one text with a warning (`ELSQL072`), and `FoldOptionalFilters = false` opts a query out.
+7. **A collection binds as one array value.** A parameter of type `T[]`, `List<T>`, `IReadOnlyList<T>` or
+   `IReadOnlyCollection<T>` is one PostgreSQL array, its elements bound as a column of their type, for `= ANY(@ids)`,
+   `<> ALL(@ids)`, the array operators and `unnest(@ids)`. It takes no wrapper: ADR-0077 wraps the collection of an
+   interpolated statement because a collection hole already means an `IN` list there, and a text fixed at build time has
+   no such list, so a collection has one meaning. An empty collection is an empty array, a null one is NULL and so an
+   optional filter that is left out, and a null passed for a non-nullable one throws. `IN (@ids)` is the error
+   `ELSQL078`, which names `= ANY(@ids)`. A provider without array parameters refuses the query by name before the
+   connection is opened, whatever the values.
 
 The first step covers one value per parameter and existing records as row types (spec 0043); the second, optional
-filters (spec 0044). Lists of values, sorting, paging and row types written from the description extend the same declaration later; until
-then they stay on interpolated statements, which remain the tier's way to compose a statement at run time.
+filters (spec 0044); a later one, array parameters (spec 0102). Sorting, paging and row types written from the
+description extend the same declaration later; until then they stay on interpolated statements, which remain the tier's
+way to compose a statement at run time.
 
 ## Consequences
 
@@ -113,3 +125,19 @@ then they stay on interpolated statements, which remain the tier's way to compos
   interpolation hole rejected above.
 - **Predicates derived from nullable parameters named like columns.** It hides the SQL, like a derived query, and
   covers equality only.
+- **An `IN` list that follows the collection (`IN (@ids)` expanded at run time).** The text would no longer be fixed:
+  one statement per length to describe, prepare and plan, and an empty collection has no valid list. An interpolated
+  statement keeps it.
+- **Requiring `SqlArray` as the parameter's type.** One spelling for both forms, but the wrapper resolves an ambiguity a
+  declared query does not have, hides the element type from the generator, which then cannot check or convert the
+  elements when the project builds, and makes every caller wrap.
+- **Accepting `IEnumerable<T>`.** It has no count, may run a query of its own or answer differently the second time, and
+  says nothing about being read once per call. A caller writes `[.. values]`.
+- **Emulating arrays on SQLite (`json_each` over a JSON text).** The SQL would have to change with the provider
+  (`= ANY` is not SQLite's), against point 2, for a database that must not shape the feature (ADR-0226).
+- **Reporting an array parameter when a SQLite application builds.** A declared query does not know the provider it will
+  run on; a module may serve both. The refusal at run time does not depend on the values, so the first run finds it.
+- **Typing a null array everywhere.** ADO.NET has no provider-neutral name for an array type, so only an assembly that
+  declares Npgsql types it. Elsewhere a folded filter never sends the null, and a query run as one text casts it where
+  PostgreSQL cannot infer the type (`@ids::uuid[] IS NULL`); reading Npgsql's types by reflection was not worth that
+  case.

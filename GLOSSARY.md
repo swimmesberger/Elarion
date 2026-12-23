@@ -1459,10 +1459,17 @@ against it (`ELSQL037`–`ELSQL041`, ADR-0159). A paging call's statement is des
 call runs, its page read checked against the record the page reads (ADR-0168).
 _Avoid_: prepared query, checked query, typed query, query metadata
 
+**Array parameter**:
+A parameter of a SQL statement that carries a whole collection as one PostgreSQL array value, for `= ANY`, `<> ALL`,
+the array operators and `unnest`; the statement's text does not depend on its length. A declared query's parameter of a
+collection type is one (spec 0102); an interpolated statement wraps the collection in `SqlArray.Of` (ADR-0077), because
+a bare collection there becomes an `IN` list of single values.
+_Avoid_: list parameter, table-valued parameter, collection binding, bulk parameter
+
 **Declared query**:
 A hand-written SQL statement declared as plain SQL with `@name` placeholders in `[SqlQuery]` on a `static partial`
 method, kept in the handler that runs it, whose body the generator writes: its text fixed at build time, its
-parameters bound by type, and what it answers following what its statement returns: rows read into a SQL record, a
+parameters bound by type, a collection as an array parameter, and what it answers following what its statement returns: rows read into a SQL record, a
 single value or a plain row type, the rows changed as `int`, or nothing. It is a fixed-text statement for the
 descriptions and their checks (ADR-0194, ADR-0197, spec 0043, spec 0047). Not a repository method: no interface, no query derived from a
 name.

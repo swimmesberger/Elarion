@@ -164,7 +164,8 @@ A record `ProjectRow` marked `[SqlTenantScoped]` over the table `projects`.
 
 ## Out of scope
 
-- A list of values for `IN`, an array parameter, and a flattened value object as a parameter.
+- A list of values for `IN` and a flattened value object as a parameter. An array parameter came with
+  [spec 0102](0102-sql-declared-query-arrays.md).
 - Optional filters, sorting, paging, row locks and any other part chosen when the query runs.
 - Row types written from the statement's description, a scalar answer other than the row count, and streaming rows
   (`IAsyncEnumerable<T>`).

@@ -9,6 +9,14 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Array parameters in declared queries** (`Elarion.Sql`, spec 0102, ADR-0194): a `[SqlQuery]` method takes a `T[]`,
+  `List<T>`, `IReadOnlyList<T>` or `IReadOnlyCollection<T>` and binds it as one PostgreSQL array, for `id = ANY(@ids)`,
+  `status <> ALL(@statuses)`, `@>`, `<@`, `&&` and `unnest(@ids, @names)`. Elements bind as single values do (typed ids,
+  enums, instants, nulls of a nullable element type), the text and the prepared statement stay the same whatever the
+  length, and the query is described and checked like any declared query. A nullable collection makes an optional filter,
+  `(@ids IS NULL OR id = ANY(@ids))`. `IN (@ids)` is the new build error `ELSQL078`, which names what to write. SQLite
+  refuses such a query with `NotSupportedException`. An interpolated `= ANY({SqlArray.Of(ids)})` with a fixed text can
+  move to a declared query.
 - **A web UI inside the application's executable** (new package `Elarion.AspNetCore.WebUi`, spec 0098, ADR-0259): a host
   that sets `ElarionWebUiDirectory` to its web application's build output and calls `app.MapElarionWebUi()` carries the
   files in its assembly, so a Native AOT executable copied alone serves the whole application. The build compresses them
@@ -2682,6 +2690,13 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **Many waiting jobs no longer slow the job worker down on PostgreSQL** (`Elarion.Jobs`, spec 0068). The planner
+  charged the read a poll makes before it claims for every waiting job, so above some 12,000 of them the estimate passed
+  `jit_above_cost`, and PostgreSQL compiled the statement at every poll: 30 to 250 ms for a read of a fraction of a
+  millisecond. With ten nodes and handlers that do nothing, 40,000 waiting jobs now drain at 3,950 to 3,982 per second
+  instead of 2,391 to 2,418, the rate of 10,000. The read now looks at one queue after the other, in the order of the
+  due times, and its estimate no longer depends on the backlog. The backlog of a paused or held queue is no longer
+  scanned either. What to do: nothing; an application that set `jit = off` for this may take it back.
 - **Collecting many large expired blobs or uploads no longer runs in one long transaction** (`Elarion.Blobs.PostgreSql`). A
   garbage collection batch, 500 blobs or 200 uploads by default, was one statement, so a sweep that was stopped lost all
   its work. A batch is now deleted in parts of up to 64 MiB of content, each in its own transaction, and what a part
@@ -2692,13 +2707,6 @@ minor releases may include breaking changes.
   in one batch stopped the garbage collection of expired blobs and uploads at every sweep. They have no timeout now, as a
   copy already had none, and the caller's cancellation token ends them. Without a deadline on that token, such a statement
   also waits as long as another transaction holds the blob. Every other statement keeps the timeout.
-- **Many waiting jobs no longer slow the job worker down on PostgreSQL** (`Elarion.Jobs`, spec 0068). The planner
-  charged the read a poll makes before it claims for every waiting job, so above some 12,000 of them the estimate passed
-  `jit_above_cost`, and PostgreSQL compiled the statement at every poll: 30 to 250 ms for a read of a fraction of a
-  millisecond. With ten nodes and handlers that do nothing, 40,000 waiting jobs now drain at 3,950 to 3,982 per second
-  instead of 2,391 to 2,418, the rate of 10,000. The read now looks at one queue after the other, in the order of the
-  due times, and its estimate no longer depends on the backlog. The backlog of a paused or held queue is no longer
-  scanned either. What to do: nothing; an application that set `jit = off` for this may take it back.
 - **`[RequireResource]` on an `[AllowAnonymous]` operation is a build error** (`Elarion.Generators`, spec 0086
   FR-040) **[BREAKING]**. An anonymous operation gets no authorization check, so its resource rule was never evaluated,
   and nothing said so. A resource rule needs a user, so the pair is now `ELAUTH020`, carried or inherited, on a handler
