@@ -103,12 +103,12 @@ internal sealed class PostgreSqlBlobStore(
             .ConfigureAwait(false);
 
         if (replaces) {
-            await session.ExecuteAsync(
+            await session.ExecuteOnContentAsync(
                     $"DELETE FROM {BlobContentRow.Table} WHERE blob_id = {blobId} AND byte_offset >= 0",
                     cancellationToken)
                 .ConfigureAwait(false);
             // Changes the rows' offset only, so their stored bytes stay where they were written.
-            await session.ExecuteAsync(
+            await session.ExecuteOnContentAsync(
                     $"UPDATE {BlobContentRow.Table} SET byte_offset = byte_offset - {startOffset} WHERE blob_id = {blobId}",
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -161,7 +161,7 @@ internal sealed class PostgreSqlBlobStore(
 
         var (blobId, replaces) = await UpsertMetadataAsync(request, cancellationToken).ConfigureAwait(false);
         if (replaces) await DeleteContentAsync(blobId, cancellationToken).ConfigureAwait(false);
-        await session.ExecuteAsync(
+        await session.ExecuteOnContentAsync(
                 $"UPDATE {BlobContentRow.Table} SET blob_id = {blobId}, upload_id = NULL WHERE upload_id = {uploadId}",
                 cancellationToken)
             .ConfigureAwait(false);
@@ -179,7 +179,8 @@ internal sealed class PostgreSqlBlobStore(
     }
 
     private async Task DeleteContentAsync(string blobId, CancellationToken cancellationToken) {
-        await session.ExecuteAsync($"DELETE FROM {BlobContentRow.Table} WHERE blob_id = {blobId}", cancellationToken)
+        await session
+            .ExecuteOnContentAsync($"DELETE FROM {BlobContentRow.Table} WHERE blob_id = {blobId}", cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -267,7 +268,7 @@ internal sealed class PostgreSqlBlobStore(
         if (blobId == sourceId) return new BlobRef { Value = blobId };
 
         if (replaces) await DeleteContentAsync(blobId, cancellationToken).ConfigureAwait(false);
-        await session.ExecuteAsync(
+        await session.ExecuteOnContentAsync(
                 $"UPDATE {BlobContentRow.Table} SET blob_id = {blobId} WHERE blob_id = {sourceId}", cancellationToken)
             .ConfigureAwait(false);
         await RecordContentAsync(blobId, source.Size, source.ContentSha256, cancellationToken).ConfigureAwait(false);
@@ -404,7 +405,7 @@ internal sealed class PostgreSqlBlobStore(
 
         // The content rows go with it: blob_contents references stored_blobs with ON DELETE CASCADE.
         var deleted = await session
-            .ExecuteAsync($"DELETE FROM {StoredBlob.Table} WHERE id = {blobRef.Value}", cancellationToken)
+            .ExecuteOnContentAsync($"DELETE FROM {StoredBlob.Table} WHERE id = {blobRef.Value}", cancellationToken)
             .ConfigureAwait(false);
         if (deleted == 0) return false;
 
@@ -566,7 +567,7 @@ internal sealed class PostgreSqlBlobStore(
         // A bounded, set-based delete; the collector runs it on a scope of its own, so it commits independently of any
         // caller's transaction. The scan rides the partial index, and the outer predicate re-checks the pending state,
         // so a blob committed between the scan and the delete is left alone. Content rows go with the cascade.
-        var deleted = await session.ExecuteAsync(
+        var deleted = await session.ExecuteOnContentAsync(
                 $"""
                  DELETE FROM {StoredBlob.Table}
                  WHERE id IN (

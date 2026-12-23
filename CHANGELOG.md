@@ -2672,6 +2672,12 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **Deleting or replacing a very large PostgreSQL blob no longer fails after 30 seconds** (`Elarion.Blobs.PostgreSql`). The
+  statements that delete content or hand it over take longer the more there is, but ran under the command timeout of the
+  connection string, 30 seconds by default. A large blob could then not be deleted or replaced, and several medium ones
+  in one batch stopped the garbage collection of expired blobs and uploads at every sweep. They have no timeout now, as a
+  copy already had none, and the caller's cancellation token ends them. Without a deadline on that token, such a statement
+  also waits as long as another transaction holds the blob. Every other statement keeps the timeout.
 - **`[RequireResource]` on an `[AllowAnonymous]` operation is a build error** (`Elarion.Generators`, spec 0086
   FR-040) **[BREAKING]**. An anonymous operation gets no authorization check, so its resource rule was never evaluated,
   and nothing said so. A resource rule needs a user, so the pair is now `ELAUTH020`, carried or inherited, on a handler
