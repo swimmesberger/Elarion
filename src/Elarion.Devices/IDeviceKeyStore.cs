@@ -3,9 +3,10 @@ namespace Elarion.Devices;
 /// <summary>
 /// Durable per-device symmetric key material: device id → key. The write side is owned by
 /// provisioning (<see cref="IDevicePairingService.RedeemAsync"/> mints and stores the key); the
-/// read side is the connect-time authenticator (<see cref="HmacChallengeVerifier"/>). Key material
-/// is raw symmetric bytes — the self-hosted trade-off is that the server can recompute MACs, which
-/// is accepted and documented (ADR-0054).
+/// read side is the connect-time authenticator (<see cref="HmacChallengeVerifier"/>). The contract hands
+/// out the raw symmetric bytes, because the server recomputes the device's MAC (ADR-0054); how a store
+/// keeps them is its own matter, and the durable store of <c>Elarion.Devices.PostgreSql</c> keeps them
+/// encrypted (ADR-0262).
 /// </summary>
 public interface IDeviceKeyStore {
     /// <summary>The key for <paramref name="deviceId"/>, or <see langword="null"/> when the device is unknown.</summary>
