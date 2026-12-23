@@ -144,17 +144,51 @@ public sealed class ElarionHostRequirementsTests {
             .Which.Reason.Should().Be("types that protect columns: GatewayDbContext, UpstreamSecrets");
     }
 
+    [Fact]
+    public void Spec0104_FR008_AConsumerNeedsNoInbox_WhereTheJobStoreDelivers_AndOneWhereAnotherBusDoes() {
+        // The host names a SQL database, so no in-memory store stands in.
+        var consumes = (IElarionBuilder elarion) => Use(elarion, ElarionCapability.EventConsumers, "ProjectInvoice");
+        var jobs = Compose(elarion => {
+            consumes(elarion);
+            elarion.Services.AddElarionJobs();
+        }, sql: true);
+        var memory = Compose(elarion => {
+            consumes(elarion);
+            elarion.Services.AddElarionJobs();
+            elarion.Services.AddElarionInMemoryEventBus();
+        }, sql: true);
+        var none = Compose(consumes, sql: true);
+
+        var requirement = Requirement(jobs);
+        requirement.IsProvided.Should().BeTrue();
+        requirement.Reason.Should().Be("handlers that consume an integration event: ProjectInvoice");
+        requirement.Implementations.Should().Equal("JobIntegrationEventBus");
+        Requirement(memory).Implementations.Should().NotContain("JobIntegrationEventBus");
+        Requirement(none).IsProvided.Should().BeFalse();
+        var act = () => none.Build();
+        act.Should().Throw<InvalidOperationException>().WithMessage(
+            "*Handler ProjectInvoice of module Items consumes an integration event, and no IIdempotencyStore is registered: reference Elarion.Jobs*");
+
+        static ElarionHostRequirement Requirement(HostApplicationBuilder builder) {
+            return ElarionHostRequirements.Of(builder.Services, "Items")
+                .Single(static r => r.Capability == ElarionCapability.EventConsumers);
+        }
+    }
+
     // What a module's generated registration records for a handler that uses a capability.
     private static void Use(IElarionBuilder elarion, ElarionCapability capability, string handler) {
         elarion.Services.AddSingleton(new ElarionCapabilityUse { Capability = capability, Module = "Items", Handler = handler });
     }
 
-    private static HostApplicationBuilder Compose(Action<IElarionBuilder> compose) {
+    private static HostApplicationBuilder Compose(Action<IElarionBuilder> compose, bool sql = false) {
         var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings {
             EnvironmentName = Environments.Production
         });
         builder.Services.AddLogging();
-        ElarionComposition.Compose(builder, static elarion => elarion.UseInMemory(), compose, static (services, validate) =>
+        ElarionComposition.Compose(builder, elarion => {
+            if (!sql) elarion.UseInMemory();
+            else elarion.UseDatabase(new ElarionDatabase { Kind = ElarionDatabaseKind.PostgreSql, ConnectionString = "Host=unused" });
+        }, compose, static (services, validate) =>
             services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validate, ValidateOnBuild = validate }));
         return builder;
     }

@@ -63,9 +63,9 @@ internal sealed class JobWorker : BackgroundService {
     // The work of packages on the job store, done in each store with the purge (IJobStoreUpkeep).
     private readonly IJobStoreUpkeep[] _upkeeps;
     private readonly HashSet<string> _knownSet;
-
     // Spec 0104: the roles this process holds, whose jobs it runs beside those of no role.
     private readonly JobRoles _roles;
+
     /// <summary>
     /// Whether this worker is the test support's drain (spec 0068, FR-049): its runs tell a workflow run to replay its
     /// method a second time after each advance and fail the test when the steps differ (spec 0083, FR-041).
@@ -119,8 +119,8 @@ internal sealed class JobWorker : BackgroundService {
         IJobEndCount? endCount = null,
         IRoleLeaseRegistry? roles = null) {
         _scopes = scopes;
-        _endCount = endCount;
         _roles = new JobRoles(roles);
+        _endCount = endCount;
         _upkeeps = upkeeps is null ? [] : [.. upkeeps];
         _catalog = catalog;
         _options = options;
@@ -198,13 +198,14 @@ internal sealed class JobWorker : BackgroundService {
         var running = 0;
         var inQueue = 0;
         foreach (var run in _runs.Values) {
-            running++;
+            if (run.Job.Queue != EventJobs.Queue) running++;
             if (run.Job.Queue == queue) inQueue++;
         }
 
-        if (running >= options.MaxConcurrentJobs) return false;
+        // The deliveries of events have places of their own (spec 0104, FR-005).
+        if (queue != EventJobs.Queue && running >= options.MaxConcurrentJobs) return false;
 
-        return !options.Queues.TryGetValue(queue, out var limits) || limits.PerNode is not { } perNode || inQueue < perNode;
+        return options.PerNodeOf(queue) is not { } perNode || inQueue < perNode;
     }
 
     /// <summary>A hint of another node arrived: wakes the worker for the store it names if it has a place for its queue.</summary>
@@ -678,7 +679,9 @@ internal sealed class JobWorker : BackgroundService {
         // An idle poll reads only: the claim's write transaction opens when the read finds work, or when the lease is due
         // for renewal, so the claim's renewal still gets past a long SQLite transaction first (FR-036). A claim that the
         // read asked for does what the read found; one for a schedule or the renewal was made without it and does everything.
-        var queuesWithRoom = Room(kind, options, running).Queues.Where(static room => room.Room > 0).Select(static room => room.Queue).ToList();
+        var free = Room(kind, options, running);
+        var queuesWithRoom = free.Queues.Append(free.Events.GetValueOrDefault()).Where(static room => room.Room > 0)
+            .Select(static room => room.Queue).ToList();
         // A schedule's time that is due by this node's copy of the rows makes the claim, which handles it under its lock;
         // while none is, the schedules send no statement (spec 0069).
         var schedules = await DueSchedulesAsync(store, now, ct).ConfigureAwait(false);
@@ -734,16 +737,22 @@ internal sealed class JobWorker : BackgroundService {
     // What this node may start while `running` run, those of every store: the limits are the node's (spec 0070). The
     // priorities and the weights are read at every claim as the limits are (specs 0084 and 0093).
     private static NodeRoom Room(JobStoreKind kind, JobsOptions options, List<JobRunState> running) {
-        var places = Math.Max(0, options.MaxConcurrentJobs - running.Count);
+        var places = Math.Max(0, options.MaxConcurrentJobs - running.Count(static run => run.Job.Queue != EventJobs.Queue));
         var queues = new List<QueueRoom>(kind.Queues.Length);
+        QueueRoom? events = null;
         foreach (var queue in kind.Queues) {
             options.Queues.TryGetValue(queue, out var limits);
-            var inQueue = running.Count(run => run.Job.Queue == queue);
-            var room = Math.Max(0, Math.Min((limits?.PerNode ?? int.MaxValue) - inQueue, places));
+            var left = Math.Max(0, (options.PerNodeOf(queue) ?? int.MaxValue) - running.Count(run => run.Job.Queue == queue));
+            if (queue == EventJobs.Queue) {
+                events = new QueueRoom(queue, left);
+                continue;
+            }
+
+            var room = Math.Min(left, places);
             queues.Add(new QueueRoom(queue, room, limits?.Priority ?? 0, limits?.Weight ?? JobQueueOptions.DefaultWeight));
         }
 
-        return new NodeRoom(queues, places);
+        return new NodeRoom(queues, places) { Events = events };
     }
 
     // The schedules whose time is due, decided on this node's copy of the rows and, when one is, on the rows as they are
@@ -974,16 +983,6 @@ internal sealed class JobWorker : BackgroundService {
     // Runs the attempt and writes its end: the attempt's outcome, or null when no end committed.
     private async Task<string?> AttemptAsync(JobRunState run) {
         var job = run.Job;
-        var descriptor = run.Descriptor;
-        var policy = _policies.TryGetValue(descriptor.Name, out var named) ? named : JobRetryPolicy.Default;
-        using var timeout = policy.Timeout is { } limit
-            ? TimeProvider.System.CreateTimer(static state => ((JobRunState)state!).Stop(StopReason.Timeout), run, limit,
-                Timeout.InfiniteTimeSpan)
-            : null;
-
-        AppError? error;
-        Exception? thrown = null;
-        bool completedInTransaction;
         // Spec 0104, FR-010 and FR-011: the role may have moved since the claim. Its new holder takes the job, which
         // counts no failure and keeps its due time, so its place in the queue.
         if (!_roles.MayRun(job.Role)) {
@@ -994,6 +993,16 @@ internal sealed class JobWorker : BackgroundService {
             }, failedAttempt: false).ConfigureAwait(false);
         }
 
+        var descriptor = run.Descriptor;
+        var policy = _policies.TryGetValue(descriptor.Name, out var named) ? named : JobRetryPolicy.Default;
+        using var timeout = policy.Timeout is { } limit
+            ? TimeProvider.System.CreateTimer(static state => ((JobRunState)state!).Stop(StopReason.Timeout), run, limit,
+                Timeout.InfiniteTimeSpan)
+            : null;
+
+        AppError? error;
+        Exception? thrown = null;
+        bool completedInTransaction;
         DateTimeOffset? completedAt;
         var failsForGood = false;
         var endsCancelled = false;

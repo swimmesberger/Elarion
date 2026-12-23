@@ -34,6 +34,12 @@ public sealed record JobDescriptor {
     /// <summary>The command the job runs; a class that implements <see cref="ICommand"/>.</summary>
     public required Type CommandType { get; init; }
 
+    /// <summary>
+    /// The integration event whose delivery to one consumer the job is; <see langword="null"/> for a job a caller
+    /// enqueues. Such a job is made by a publish only: <see cref="HandlerType"/> is the consumer, and no command names it.
+    /// </summary>
+    public Type? EventType { get; init; }
+
     /// <summary>The queue the job waits in when its enqueue names none.</summary>
     public string Queue { get; init; } = JobAttribute.DefaultQueue;
 

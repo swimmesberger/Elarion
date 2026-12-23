@@ -528,7 +528,9 @@ public sealed partial class HandlerRegistrationGenerator {
     // The completion stage (ADR-0221): directly inside the transaction stage, so a repeated run of the transaction
     // (ADR-0147) repeats it; attached when the host registers the job context, which the composition entry does.
     private static void AppendJobCompletionDecorator(StringBuilder sb, HandlerInfo handler, string indent) {
-        if (handler.Job is not { RunsInTransaction: true })
+        // An integration-event consumer is a job too where the job store delivers events (spec 0104).
+        if (handler.Job is not { RunsInTransaction: true } && handler.EventConsumerKey is null
+            && handler.Idempotent?.Owner is null)
             return;
 
         sb.AppendLine(

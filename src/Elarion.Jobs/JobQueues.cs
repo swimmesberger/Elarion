@@ -70,7 +70,7 @@ internal sealed class JobQueues(
                 Waiting = (int)queue.Count.Waiting,
                 Running = (int)queue.Count.Running,
                 OldestOverdueAt = queue.Count.OldestOverdue,
-                PerNode = limit?.PerNode,
+                PerNode = options.CurrentValue.PerNodeOf(queue.Name),
                 AcrossNodes = limit?.AcrossNodes,
                 Priority = limit?.Priority ?? 0,
                 Weight = limit?.Weight ?? JobQueueOptions.DefaultWeight,

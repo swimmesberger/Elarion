@@ -158,7 +158,9 @@ public static class InMemoryEventBusServiceCollectionExtensions {
             ServiceDescriptor.Singleton<IHostedService, EventDispatchPump>(sp =>
                 sp.GetRequiredService<EventDispatchPump>()));
         services.TryAddScoped<EventDispatchScope>();
-        services.TryAddScoped<IIntegrationEventBus, InMemoryIntegrationEventBus>();
+        // The host names this bus, so it takes the place of the job store's, which a host with Elarion.Jobs has by default,
+        // whichever was registered first.
+        services.Replace(ServiceDescriptor.Scoped<IIntegrationEventBus, InMemoryIntegrationEventBus>());
         services.TryAddEnumerable(
             ServiceDescriptor.Scoped<IInterceptor, EventDispatchTransactionInterceptor>());
         return services;

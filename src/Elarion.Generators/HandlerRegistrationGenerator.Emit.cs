@@ -428,30 +428,32 @@ public sealed partial class HandlerRegistrationGenerator {
     // The transaction stage (ADR-0146): a command's unit of work, attached when the host registers one (the SQL session
     // of AddElarionPostgreSql or AddElarionSqlite). It answers the concurrency failures that end it (ADR-0138).
     private static void AppendTransactionDecorator(StringBuilder sb, HandlerInfo handler) {
-        if (!handler.HasTransaction)
-            return;
+        if (handler.HasTransaction)
+            AppendTransactionStage(sb, handler, "                ");
+    }
 
+    private static void AppendTransactionStage(StringBuilder sb, HandlerInfo handler, string indent) {
         sb.AppendLine(
-            "                if (sp.GetService<global::Elarion.Abstractions.Pipeline.IUnitOfWork>() is { } __unitOfWork)");
-        sb.AppendLine("                {");
+            $"{indent}if (sp.GetService<global::Elarion.Abstractions.Pipeline.IUnitOfWork>() is {{ }} __unitOfWork)");
+        sb.AppendLine($"{indent}{{");
         // The completion stage of a job (ADR-0221) sits directly inside the transaction stage.
-        AppendJobCompletionDecorator(sb, handler, "                    ");
+        AppendJobCompletionDecorator(sb, handler, indent + "    ");
         sb.AppendLine(
-            $"                    handler = new global::Elarion.Pipeline.TransactionDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
-        sb.AppendLine("                        handler,");
-        sb.AppendLine("                        __unitOfWork,");
+            $"{indent}    handler = new global::Elarion.Pipeline.TransactionDecorator<{handler.RequestFqn}, {handler.ResponseFqn}>(");
+        sb.AppendLine($"{indent}        handler,");
+        sb.AppendLine($"{indent}        __unitOfWork,");
         sb.AppendLine(
-            "                        sp.GetServices<global::Elarion.Abstractions.Pipeline.IUnitOfWorkFailureTranslator>(),");
+            $"{indent}        sp.GetServices<global::Elarion.Abstractions.Pipeline.IUnitOfWorkFailureTranslator>(),");
         sb.AppendLine(
-            "                        sp.GetServices<global::Elarion.Abstractions.Pipeline.IConcurrencyFailureClassifier>(),");
-        sb.AppendLine("                        __handlerMetadata,");
-        sb.AppendLine("                        sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>(),");
+            $"{indent}        sp.GetServices<global::Elarion.Abstractions.Pipeline.IConcurrencyFailureClassifier>(),");
+        sb.AppendLine($"{indent}        __handlerMetadata,");
+        sb.AppendLine($"{indent}        sp.GetService<global::Microsoft.Extensions.Logging.ILoggerFactory>(),");
         // [Transaction] as a constant, and the host's defaults (ADR-0147).
-        sb.AppendLine($"                        {TransactionDeclarationExpression(handler.Transaction)},");
-        sb.AppendLine("                        sp.GetService<global::Elarion.Pipeline.TransactionOptions>(),");
-        sb.AppendLine($"                        {AfterCommitWorkArgument(handler)});");
-        AppendPipelineStep(sb, "                    ", "global::Elarion.Pipeline.TransactionDecorator<,>", true);
-        sb.AppendLine("                }");
+        sb.AppendLine($"{indent}        {TransactionDeclarationExpression(handler.Transaction)},");
+        sb.AppendLine($"{indent}        sp.GetService<global::Elarion.Pipeline.TransactionOptions>(),");
+        sb.AppendLine($"{indent}        {AfterCommitWorkArgument(handler)});");
+        AppendPipelineStep(sb, indent + "    ", "global::Elarion.Pipeline.TransactionDecorator<,>", true);
+        sb.AppendLine($"{indent}}}");
     }
 
     // Records one attached decorator into the resolved-pipeline collector (null after the first resolution).
@@ -479,8 +481,8 @@ public sealed partial class HandlerRegistrationGenerator {
         if (handler.Idempotent is null)
             return;
 
-        // The synthesized inbox (Owner != null, ADR-0022) attaches softly: the delivery tiers register the
-        // idempotency building blocks (AddElarionOutbox / the in-memory bus call AddElarionIdempotency), but a
+        // The synthesized inbox (Owner != null, ADR-0022) attaches softly: the in-memory bus registers the
+        // idempotency building blocks (it calls AddElarionIdempotency), but a
         // host resolving a consumer without them — a unit test, a hand-rolled dispatcher — must degrade to the
         // un-deduped pipeline rather than fail resolution. A delivery scope also has no caller, so ICurrentUser is
         // soft-resolved (the Consumer scope never consults it). Explicit [Idempotent] keeps hard resolution: its
@@ -488,8 +490,15 @@ public sealed partial class HandlerRegistrationGenerator {
         var isInbox = handler.Idempotent.Owner is not null;
         var indent = "                ";
         if (isInbox) {
+            // Spec 0104, FR-003: where the delivery is a job, the job's own row says what was done. The consumer runs in the
+            // transaction that ends its job, or, with [NoTransaction], in none, and the worker writes the end after it.
             sb.AppendLine(
-                $"{indent}if (sp.GetService<global::Elarion.Abstractions.Idempotency.IIdempotencyStore>() is {{ }} __inboxStore)");
+                $"{indent}if (sp.GetService<global::Elarion.Abstractions.Jobs.IJobContext>() is {{ IsJob: true }})");
+            sb.AppendLine($"{indent}{{");
+            if (!handler.HasNoTransaction) AppendTransactionStage(sb, handler, indent + "    ");
+            sb.AppendLine($"{indent}}}");
+            sb.AppendLine(
+                $"{indent}else if (sp.GetService<global::Elarion.Abstractions.Idempotency.IIdempotencyStore>() is {{ }} __inboxStore)");
             sb.AppendLine($"{indent}{{");
             indent += "    ";
         }

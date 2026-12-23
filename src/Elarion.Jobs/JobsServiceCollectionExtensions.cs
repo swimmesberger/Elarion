@@ -1,5 +1,6 @@
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Serialization;
 using Elarion.Abstractions.Substitution;
@@ -20,7 +21,8 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class JobsServiceCollectionExtensions {
     /// <summary>
     /// Registers <see cref="IJobs"/> on the scope's SQL session, the job worker, and the migration stream that creates
-    /// the job tables. A host with a SQL database that references <c>Elarion.Jobs</c> gets this from the composition entry.
+    /// the job tables, and the <see cref="IIntegrationEventBus"/> that delivers an integration event as one job per consumer
+    /// unless the host registered another. A host with a SQL database that references <c>Elarion.Jobs</c> gets this from the composition entry.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="configuration">
@@ -65,6 +67,11 @@ public static class JobsServiceCollectionExtensions {
         // client events or without the Jobs module's topic (FR-045).
         services.TryAddSingleton<JobChangeFeed>();
         services.TryAddScoped<IJobs, SqlJobs>();
+        // Spec 0104: an integration event is delivered as one job per consumer, unless the host registered another bus.
+        services.TryAddSingleton<EventJobs>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobDescriptorSource, EventJobs>(
+            static sp => sp.GetRequiredService<EventJobs>()));
+        services.TryAddScoped<IIntegrationEventBus, JobIntegrationEventBus>();
         // jobs status describes a store's schedules as ISchedules lists them, from rows it read itself.
         services.TryAddScoped<SqlSchedules>();
         services.TryAddScoped<ISchedules>(static sp => sp.GetRequiredService<SqlSchedules>());
@@ -89,6 +96,7 @@ public static class JobsServiceCollectionExtensions {
             services.AddCodeMigration<JobProgressMigration>();
             services.AddCodeMigration<JobParentMigration>();
             services.AddCodeMigration<JobPostponementMigration>();
+            services.AddCodeMigration<JobRoleMigration>();
         }
 
         // Spec 0070, FR-009: a host that keeps a store per tenant (its loop across stores is registered by now, as the
@@ -96,7 +104,6 @@ public static class JobsServiceCollectionExtensions {
         // their own. A host with one database registers nothing more.
         if (services.Any(static d => d.ServiceType == typeof(IStoreLoop))
             && services.All(static d => d.ServiceType != typeof(JobsOwnStoreTables))) {
-            services.AddCodeMigration<JobRoleMigration>();
             services.AddSingleton<JobsOwnStoreTables>();
             StoreDatabase.AddStream(services, JobsCatalogMigrations.Stream);
             services.AddCodeMigration<JobsCatalogTablesMigration>();
@@ -105,6 +112,7 @@ public static class JobsServiceCollectionExtensions {
             services.AddCodeMigration<JobsCatalogProgressMigration>();
             services.AddCodeMigration<JobsCatalogParentMigration>();
             services.AddCodeMigration<JobsCatalogPostponementMigration>();
+            services.AddCodeMigration<JobsCatalogRoleMigration>();
         }
 
         // jobs status on the application's command line (spec 0082): what waits, and what the build does not know.
@@ -112,7 +120,6 @@ public static class JobsServiceCollectionExtensions {
             services.AddSingleton<IElarionCommand>(JobCommands.Instance);
 
         // Read once: whether this node runs jobs is decided when the host starts.
-            services.AddCodeMigration<JobsCatalogRoleMigration>();
         var initial = new JobsOptions();
         configure?.Invoke(initial);
         if (section is not null) initial.ReadFrom(section);

@@ -1,5 +1,6 @@
 using System.Text;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
@@ -177,7 +178,10 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         int Order,
         string? KeyExpression, // "request.OrderId" for a keyed actor; null for a singleton
         EquatableArray<string> CallArguments, // the facade call args in declared order ("request"/"cancellationToken")
-        string RelayClassName);
+        string RelayClassName,
+        // The name and former names its deliveries are stored under (spec 0104).
+        string Name,
+        EquatableArray<string> Aliases);
 
     private sealed record ActorInfo(
         string ActorTypeFqn,
@@ -561,13 +565,17 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
                 : "request")
             .ToEquatableArray();
 
+        var (name, aliases) = EventConsumerNames.Read(consumeAttribute, $"{typeDisplay}.{method.Name}", true,
+            method.Locations.FirstOrDefault(), diagnostics.Add);
         return new ActorConsumerInfo(
             method.Name,
             eventType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             GetIntNamedArgument(consumeAttribute, "Order", 0),
             keyExpression,
             callArguments,
-            $"{actorName}_{method.Name}_EventRelay");
+            $"{actorName}_{method.Name}_EventRelay",
+            name,
+            aliases);
     }
 
     // Resolves the "request.{Property}" key accessor: an explicit [ActorKey] wins, else the event's single
@@ -986,7 +994,11 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
             ScopeValue: 0,
             // A relay is an event consumer and no operation: its delivery resolves its handler, and it has no way in, so no
             // caller reaches it (ADR-0246).
-            EquatableArray<DiagnosticInfo>.Empty);
+            Diagnostics: EquatableArray<DiagnosticInfo>.Empty,
+            // The delivery's end is not written in a transaction: one open around the actor's turn would hold a connection
+            // for its length and commit nothing of what the actor did.
+            HasNoTransaction: true);
+
     }
 
     // Wires a relay into the module's Add{Module}Actors: register its decorated pipeline, then the integration
@@ -1004,7 +1016,11 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         sb.AppendLine($"            EventType = typeof({consumer.EventTypeFqn}),");
         sb.AppendLine("            Plane = global::Elarion.Abstractions.Messaging.EventPlane.Integration,");
         sb.AppendLine($"            ServiceType = typeof({interfaceFqn}),");
+        sb.AppendLine($"            ConsumerType = typeof({actor.ActorTypeFqn}),");
         sb.AppendLine($"            Order = {consumer.Order},");
+        sb.AppendLine($"            Name = {SymbolDisplay.FormatLiteral(consumer.Name, true)},");
+        if (consumer.Aliases.Count > 0)
+            sb.AppendLine($"            Aliases = [{string.Join(", ", consumer.Aliases.Select(static alias => SymbolDisplay.FormatLiteral(alias, true)))}],");
         if (actor.Placement == "SingleHome") {
             sb.AppendLine("            ResolveDeliveryRole = static (serviceProvider, _) =>");
             sb.AppendLine(

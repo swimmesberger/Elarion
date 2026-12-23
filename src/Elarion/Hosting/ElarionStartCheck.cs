@@ -1,6 +1,7 @@
 using Elarion.Abstractions.Dispatch;
 using Elarion.Abstractions.Hosting;
 using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Workflows;
 using Elarion.Jobs;
 using Elarion.Modules;
@@ -103,6 +104,15 @@ internal sealed class ElarionStartCheck(
             .Distinct()
             .ToList();
         gaps.AddRange(WorkflowConflicts(jobs, workflows));
+        // Where the job store delivers the events, a consumer's deliveries are jobs stored under its name (spec 0104, FR-006).
+        if (ElarionHostRequirements.JobEventBus(services) is not null)
+            gaps.AddRange(ConsumerConflicts(jobs, workflows, services
+                .Where(static descriptor => !descriptor.IsKeyedService)
+                .Select(static descriptor => descriptor.ImplementationInstance)
+                .OfType<EventSubscriptionDescriptor>()
+                .Where(static subscription => subscription.Plane == EventPlane.Integration)
+                .Distinct()
+                .ToList()));
 
         return gaps;
     }
@@ -145,6 +155,40 @@ internal sealed class ElarionStartCheck(
 
                 taken[name] = describe;
             }
+        }
+
+        return conflicts;
+    }
+
+    private static List<string> ConsumerConflicts(List<JobDescriptor> jobs, List<WorkflowDescriptor> workflows,
+        List<EventSubscriptionDescriptor> consumers) {
+        var conflicts = new List<string>();
+        if (consumers.Count == 0) return conflicts;
+
+        var taken = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var job in jobs)
+            foreach (var name in job.Aliases.Prepend(job.Name))
+                taken.TryAdd(name, $"job '{job.Name}' ({job.HandlerType.Name} of module {job.Module})");
+        foreach (var workflow in workflows)
+            foreach (var name in workflow.Aliases.Prepend(workflow.Name))
+                taken.TryAdd(name, $"workflow '{workflow.Name}' ({workflow.WorkflowType.Name} of module {workflow.Module})");
+
+        foreach (var consumer in consumers) {
+            var type = consumer.ConsumerType ?? consumer.ServiceType;
+            if (string.IsNullOrWhiteSpace(consumer.Name)) {
+                conflicts.Add(
+                    $"The consumer {type.Name} of the integration event {consumer.EventType.Name} has no name its deliveries "
+                    + "could be stored under. The build names every [ConsumeEvent]; set the Name of a subscription written by hand.");
+                continue;
+            }
+
+            var describe = $"event consumer '{consumer.Name}' ({type.Name} of module {consumer.Module})";
+            foreach (var name in consumer.Aliases.Prepend(consumer.Name).Distinct(StringComparer.Ordinal))
+                if (!taken.TryAdd(name, describe))
+                    conflicts.Add(
+                        $"The {describe} and the {taken[name]} share the name '{name}': the deliveries of an event are jobs "
+                        + "stored under their consumer's name, so a stored one would run with either. Rename one, and list a "
+                        + "former name in the Aliases of one of them only.");
         }
 
         return conflicts;

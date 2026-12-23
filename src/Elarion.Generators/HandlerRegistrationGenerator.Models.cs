@@ -121,7 +121,10 @@ public sealed partial class HandlerRegistrationGenerator {
         // The handler carries [Operation] (ADR-0245): a caller may reach it, so it is registered a second time as its way
         // in, IOperation<TReq, TResp>, whose authorization stage checks who may call (ADR-0246). A handler that is no
         // operation has no way in. An event consumer is never an operation (ELAUTH022).
-        bool IsOperation = false
+        bool IsOperation = false,
+        // [NoTransaction]: an integration-event consumer whose delivery is a job then runs without a transaction, and the
+        // worker writes its end (spec 0104). Every other handler says it with HasTransaction.
+        bool HasNoTransaction = false
     );
 
     // One in-compilation [Service(Scope = …)] fact: a contract (or implementation) FQN and its declared scope.

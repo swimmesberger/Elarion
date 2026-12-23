@@ -114,12 +114,27 @@ internal sealed class JobTables {
 
     /// <summary>The insert of <paramref name="row"/>, for a statement that goes on (<c>ON CONFLICT</c>).</summary>
     public SqlStatement Insert(JobRow row) {
+        return Insert([row]);
+    }
+
+    /// <summary>The insert of all <paramref name="rows"/> in one statement: the deliveries of one event.</summary>
+    public SqlStatement Insert(IReadOnlyList<JobRow> rows) {
+        var values = Values(rows[0]);
+        for (var index = 1; index < rows.Count; index++) values += new SqlStatement($", {Values(rows[index])}");
+
         return new SqlStatement(
             $"""
              INSERT INTO {Jobs} (id, name, job_key, queue, command, state, single_waiting, due_on_utc, attempt,
                  failures, losses, worker_id, cancel_requested, enqueued_on_utc, started_on_utc, ended_on_utc, error,
                  trace_parent, enqueued_by, tenant_id, planned_for, schedule_name, parent_id, role)
-             VALUES ({row.Id}, {row.Name}, {row.JobKey}, {row.Queue}, {row.Command}, {row.State}, {row.SingleWaiting},
+             VALUES {values}
+             """);
+    }
+
+    private static SqlStatement Values(JobRow row) {
+        return new SqlStatement(
+            $"""
+             ({row.Id}, {row.Name}, {row.JobKey}, {row.Queue}, {row.Command}, {row.State}, {row.SingleWaiting},
                  {row.DueOnUtc}, 0, 0, 0, NULL, {false}, {row.EnqueuedOnUtc}, NULL, NULL, NULL, {row.TraceParent},
                  {row.EnqueuedBy}, {row.TenantId}, {row.PlannedFor}, {row.ScheduleName}, {row.ParentId},
                  {row.Role})

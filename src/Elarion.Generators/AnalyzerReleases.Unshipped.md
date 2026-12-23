@@ -38,6 +38,8 @@
  ELEVT003   | Elarion.Generators                 | Warning  | Event consumer is not in any module
  ELEVT005   | Elarion.Generators                 | Error    | Invalid handler-form event consumer
  ELEVT006   | Elarion.Generators                 | Error    | Event consumers have the same durable identity
+ ELEVT007   | Elarion.Generators                 | Warning  | A setting of an event consumer has no effect
+ ELEVT008   | Elarion.Generators                 | Error    | The name of an event consumer cannot be used
  ELMCP003   | Elarion.Mcp                        | Warning  | MCP customization is ignored when MCP does not carry the operation
  ELHTTP001  | Elarion.Http                       | Warning  | HTTP endpoint handler has no resolvable request/response shape
  ELHTTP002  | Elarion.Http                       | Warning  | Duplicate HTTP endpoint route

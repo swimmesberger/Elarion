@@ -64,6 +64,10 @@ namespace Elarion.Benchmarks.Jobs;
 /// run prints how the first quarter of the starts, in which every queue has work, was shared.
 /// </para>
 /// <para>
+/// The arm <c>Events</c> publishes an event with one consumer, whose transaction ends its delivery (spec 0104);
+/// <c>--events-per-node</c> sets how many a node delivers at once.
+/// </para>
+/// <para>
 /// With <c>--open-transaction</c> another connection holds a transaction with a snapshot open while the jobs drain, as a
 /// report or a forgotten session does: PostgreSQL then keeps the index entries of every job started since (ADR-0260).
 /// </para>
@@ -88,12 +92,14 @@ public static class JobsLoadRunner {
             .Select(static n => int.Parse(n, CultureInfo.InvariantCulture)).ToArray();
 
         var openTransaction = args.Contains("--open-transaction");
+        var eventsPerNode = Number(args, "--events-per-node", 0);
 
         var scenarios = new List<Scenario>();
         foreach (var milliseconds in work) {
             if (arms.Contains("Jobs") || arms.Contains("Transactional"))
                 scenarios.AddRange(nodes.Select(n => new Scenario(Arm.TransactionalJob, milliseconds, n)));
             if (arms.Contains("Jobs")) scenarios.AddRange(nodes.Select(n => new Scenario(Arm.NoTransactionJob, milliseconds, n)));
+            if (arms.Contains("Events")) scenarios.AddRange(nodes.Select(n => new Scenario(Arm.Event, milliseconds, n)));
             if (arms.Contains("Outbox")) scenarios.AddRange(nodes.Select(n => new Scenario(Arm.Outbox, milliseconds, n)));
             if (arms.Contains("Inbox")) scenarios.AddRange(nodes.Select(n => new Scenario(Arm.OutboxAndInbox, milliseconds, n)));
         }
@@ -126,7 +132,7 @@ public static class JobsLoadRunner {
             foreach (var scenario in scenarios) {
                 var result = scenario.Arm is Arm.Outbox or Arm.OutboxAndInbox
                     ? await RunOutboxAsync(connectionString, scenario, count, paced, rate, timeout)
-                    : await RunJobsAsync(connectionString, scenario, count, paced, rate, timeout, weights, openTransaction);
+                    : await RunJobsAsync(connectionString, scenario, count, paced, rate, timeout, weights, openTransaction, eventsPerNode);
                 results.Add(result);
                 Console.WriteLine(result.ToRow(round));
                 foreach (var line in result.Problems) Console.WriteLine("    ! " + line);
@@ -140,16 +146,21 @@ public static class JobsLoadRunner {
 
     private static async Task<Measurement> RunJobsAsync(
         string connectionString, Scenario scenario, int count, int paced, int rate, TimeSpan timeout, int[] weights,
-        bool openTransaction) {
+        bool openTransaction, int eventsPerNode) {
         await ExecuteAsync(connectionString, "TRUNCATE elarion_jobs, elarion_job_workers CASCADE");
         var recorder = new LoadRecorder(count + paced);
         var problems = new ProblemLog();
-        await using var enqueuer = JobNode(connectionString, scenario, recorder, problems, runWorker: false, weights);
+        await using var enqueuer = JobNode(connectionString, scenario, recorder, problems, runWorker: false, weights, eventsPerNode);
         var nodes = Enumerable.Range(0, scenario.Nodes)
-            .Select(_ => JobNode(connectionString, scenario, recorder, problems, runWorker: true, weights)).ToArray();
+            .Select(_ => JobNode(connectionString, scenario, recorder, problems, runWorker: true, weights, eventsPerNode)).ToArray();
         try {
             var enqueueStarted = Stopwatch.GetTimestamp();
             await Parallel.ForAsync(0, count, new ParallelOptions { MaxDegreeOfParallelism = Enqueuers }, async (sequence, ct) => {
+                if (scenario.Arm == Arm.Event) {
+                    await PublishAsync(enqueuer, sequence);
+                    return;
+                }
+
                 await using var scope = enqueuer.CreateAsyncScope();
                 await scope.ServiceProvider.GetRequiredService<IJobs>().EnqueueAsync(new JobsLoadCommand(sequence),
                     new JobOptions { Queue = weights.Length == 0 ? null : QueueOf(sequence % weights.Length) }, ct);
@@ -186,6 +197,11 @@ public static class JobsLoadRunner {
             }
 
             var delays = await StartDelaysAsync(recorder, count, paced, rate, timeout, async sequence => {
+                if (scenario.Arm == Arm.Event) {
+                    await PublishAsync(nodes[sequence % nodes.Length], sequence);
+                    return;
+                }
+
                 await using var scope = nodes[sequence % nodes.Length].CreateAsyncScope();
                 await scope.ServiceProvider.GetRequiredService<IJobs>().EnqueueAsync(new JobsLoadCommand(sequence));
             });
@@ -274,7 +290,7 @@ public static class JobsLoadRunner {
 
     private static ServiceProvider JobNode(
         string connectionString, Scenario scenario, LoadRecorder recorder, ProblemLog problems, bool runWorker,
-        int[] weights) {
+        int[] weights, int eventsPerNode) {
         var transactional = scenario.Arm == Arm.TransactionalJob;
         var work = TimeSpan.FromMilliseconds(scenario.WorkMilliseconds);
         var services = Node(connectionString, problems);
@@ -283,7 +299,13 @@ public static class JobsLoadRunner {
             options.RunWorker = runWorker;
             for (var index = 0; index < weights.Length; index++)
                 options.Queues[QueueOf(index)] = new JobQueueOptions { Weight = weights[index] };
+            if (eventsPerNode > 0) options.Queues["events"] = new JobQueueOptions { PerNode = eventsPerNode };
         });
+        if (scenario.Arm == Arm.Event) {
+            AddEventConsumer(services, recorder, work);
+            return services.BuildServiceProvider();
+        }
+
         services.AddSingleton(new JobDescriptor {
             Name = "bench.load",
             Module = "Bench",
@@ -316,6 +338,30 @@ public static class JobsLoadRunner {
                 loggerFactory: sp.GetService<ILoggerFactory>());
         });
         return services.BuildServiceProvider();
+    }
+
+    // A consumer in the handler form as the build registers it: its pipeline runs it in the transaction that ends the
+    // delivery's job.
+    private static void AddEventConsumer(ServiceCollection services, LoadRecorder recorder, TimeSpan work) {
+        services.AddSingleton(new EventSubscriptionDescriptor {
+            ConsumerId = "bench-load-consumer",
+            Name = "bench.loadConsumer",
+            RunsInTransaction = true,
+            EventType = typeof(JobsLoadEvent),
+            Plane = EventPlane.Integration,
+            ServiceType = typeof(JobsLoadConsumer),
+            InvokeAsync = static async (services, @event, _, ct) => {
+                var result = await services.GetRequiredService<IHandler<JobsLoadEvent, Result<Unit>>>()
+                    .HandleAsync((JobsLoadEvent)@event, ct);
+                if (ResultInspection.TryGetError(result, out var error)) throw new EventConsumerFailedException(error);
+            }
+        });
+        services.AddScoped<IHandler<JobsLoadEvent, Result<Unit>>>(sp => new TransactionDecorator<JobsLoadEvent, Result<Unit>>(
+            new JobCompletionDecorator<JobsLoadEvent, Result<Unit>>(new JobsLoadConsumer(recorder, work), sp.GetService<IJobContext>()),
+            sp.GetRequiredService<IUnitOfWork>(),
+            sp.GetServices<IUnitOfWorkFailureTranslator>(),
+            sp.GetServices<IConcurrencyFailureClassifier>(),
+            loggerFactory: sp.GetService<ILoggerFactory>()));
     }
 
     // The first is the default queue, so a run without weights is the run it always was.
@@ -511,6 +557,7 @@ public static class JobsLoadRunner {
     private enum Arm {
         TransactionalJob,
         NoTransactionJob,
+        Event,
         Outbox,
         OutboxAndInbox
     }
@@ -519,6 +566,7 @@ public static class JobsLoadRunner {
         public string ArmName => Arm switch {
             Arm.TransactionalJob => "Job, transactional",
             Arm.NoTransactionJob => "Job, [NoTransaction]",
+            Arm.Event => "Event, transactional",
             Arm.Outbox => "Outbox, one consumer",
             _ => "Outbox, inbox, transaction"
         };

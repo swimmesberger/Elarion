@@ -532,10 +532,10 @@ internal sealed class JobStoreWorker(
                 .ConfigureAwait(false)
             : null;
 
-        var (rooms, places) = room();
-        var turns = _shares.Begin(rooms);
+        var free = room();
+        var turns = _shares.Begin(free.Queues);
         var read = new Dictionary<string, DueJobs>(StringComparer.Ordinal);
-        var claimed = await StartDueAsync(tx, turns, places, acrossNodes, known, shared, read, workerId, now, ct)
+        var claimed = await StartDueAsync(tx, turns, free, acrossNodes, known, shared, read, workerId, now, ct)
             .ConfigureAwait(false);
 
         var cancels = reasons.HasFlag(ClaimReasons.Cancels)
@@ -612,9 +612,9 @@ internal sealed class JobStoreWorker(
         var workerId = WorkerId;
         await using var session = await database.OpenSessionAsync(ct).ConfigureAwait(false);
         var connection = await session.GetConnectionAsync(ct).ConfigureAwait(false);
-        var (rooms, places) = room();
-        var turns = _shares.Begin(rooms);
-        var limit = Math.Min(places, rooms.FirstOrDefault(candidate => candidate.Queue == queue).Room);
+        var free = room();
+        var turns = _shares.Begin(free.Queues);
+        var limit = free.RoomOf(queue);
         var from = StartOf(queue);
         var now = time.GetUtcNow();
         await using var batch = connection.CreateBatchToRun(
@@ -657,7 +657,7 @@ internal sealed class JobStoreWorker(
             ? byDue
             : left.Id.CompareTo(right.Id));
         // The turns as a claim over all queues would have given them: the others have no due job.
-        for (var taken = 0; taken < places && turns.Next() is { } next;) {
+        for (var taken = 0; taken < free.Places && turns.Next() is { } next;) {
             if (next.Queue == queue && taken < claimed.Count) {
                 turns.Started(queue);
                 taken++;
@@ -715,20 +715,20 @@ internal sealed class JobStoreWorker(
     // turns ask nothing, and a queue whose turn does not come is not read (spec 0093, FR-018). A shared claim passes over the
     // queues its poll's read found no due job in: one of them could need the lock alone.
     private async Task<List<JobRow>> StartDueAsync(
-        ISqlTransaction tx, QueueShares.Turns turns, int places, Func<string, int?> acrossNodes,
+        ISqlTransaction tx, QueueShares.Turns turns, NodeRoom free, Func<string, int?> acrossNodes,
         IReadOnlyCollection<string> known, IReadOnlyList<DueQueue>? shared, Dictionary<string, DueJobs> due, Guid workerId,
         DateTimeOffset now, CancellationToken ct) {
         // Across the queues: two jobs of one key may wait in two of them, and nothing here is written before the end.
         var keys = new HashSet<string>(StringComparer.Ordinal);
         var ids = new List<Guid>();
-        while (ids.Count < places && turns.Next() is { } next) {
+        while (ids.Count < free.Places && turns.Next() is { } next) {
             if (shared is not null && !shared.Any(queue => queue.Queue == next.Queue)) {
                 turns.PassOver(next.Queue);
                 continue;
             }
 
             if (!due.TryGetValue(next.Queue, out var jobs))
-                due[next.Queue] = jobs = await ReadDueAsync(tx, next.Queue, Math.Min(next.Room, places - ids.Count),
+                due[next.Queue] = jobs = await ReadDueAsync(tx, next.Queue, Math.Min(next.Room, free.Places - ids.Count),
                         acrossNodes, known, keys, shared is not null, now, ct)
                     .ConfigureAwait(false);
 
@@ -739,6 +739,14 @@ internal sealed class JobStoreWorker(
             else {
                 turns.PassOver(next.Queue);
             }
+        }
+
+        // The deliveries of events, in places of their own.
+        if (free.Events is { Room: > 0 } events && (shared is null || shared.Any(queue => queue.Queue == events.Queue))) {
+            var jobs = await ReadDueAsync(tx, events.Queue, events.Room, acrossNodes, known, keys, shared is not null, now, ct)
+                .ConfigureAwait(false);
+            due[events.Queue] = jobs;
+            while (jobs.Next(keys) is { } id) ids.Add(id);
         }
 
         if (ids.Count == 0) return [];
