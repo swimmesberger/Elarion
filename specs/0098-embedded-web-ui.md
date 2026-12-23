@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0098: a web UI inside the application's executable"
 description: "A host names its built web UI in the project file and maps it with one line; the build compresses the files and puts them into the application, which serves them with validators, caching and an application-route fallback, also as one Native AOT executable with no file beside it."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-23T15:10:00Z }
-status: draft
+status: stable
 ---
 # Spec 0098: a web UI inside the application's executable
 

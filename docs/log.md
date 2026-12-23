@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+* **Update**: accepted [ADR-0259](decisions/0259-the-web-ui-is-one-resource-inside-the-application.md) and approved [spec 0098](../specs/0098-embedded-web-ui.md)
 * **Creation**: [Serving a web UI from a Native AOT executable](research/2026-12-23-serving-a-web-ui-from-a-native-aot-executable.md), a research note with the size, start, memory and CPU of each way to carry a web UI; the proposed [ADR-0259](decisions/0259-the-web-ui-is-one-resource-inside-the-application.md) and [spec 0098](../specs/0098-embedded-web-ui.md) take one resource with precompressed files, served by `Elarion.AspNetCore.WebUi`; the glossary gains *web UI* and *start page*
 
 ## 2026-12-22

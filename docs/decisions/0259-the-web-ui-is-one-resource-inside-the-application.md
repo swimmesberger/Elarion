@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0259: The web UI is one resource inside the application"
 description: "A host embeds its built web UI as one resource, a pack of an index and every file in its precompressed forms, written while the host is built; the opt-in package Elarion.AspNetCore.WebUi serves it straight from the mapped executable with one last-ordered endpoint, which gives the start page only to a request that asks for HTML."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-23T16:45:00Z }
-status: draft
+status: stable
 ---
 # ADR-0259: The web UI is one resource inside the application
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-23
 - Related: [ADR-0215](0215-a-packaged-module-carries-its-ui-package-in-its-nuget-package.md) (a module's UI package is
   input of the web application's build),
