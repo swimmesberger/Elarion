@@ -78,7 +78,9 @@ public interface IStagedUploadStore {
     /// Deletes sessions whose expiry is before <paramref name="olderThanUtc"/>, up to
     /// <paramref name="batchSize"/>. Returns the number deleted. (Garbage-collection entry point:
     /// reaps both incomplete sessions past their upload expiry and completed sessions past the
-    /// retention stamped by <see cref="StagedUploadCompletion.SessionExpiresAt"/>.)
+    /// retention stamped by <see cref="StagedUploadCompletion.SessionExpiresAt"/>.) A backend may delete a batch in
+    /// several steps that each last on their own: when the call is cancelled or fails, the sessions already deleted stay
+    /// deleted.
     /// </summary>
     Task<int> DeleteExpiredAsync(DateTimeOffset olderThanUtc, int batchSize, CancellationToken cancellationToken);
 }

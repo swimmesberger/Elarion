@@ -41,7 +41,8 @@ public interface IBlobLifecycle {
     /// <remarks>
     /// This is the garbage-collection entry point. It is committed independently of any caller
     /// transaction and deletes only rows still pending, so it never reclaims a blob committed
-    /// concurrently. Blob content is removed by the backend's cascade.
+    /// concurrently. Blob content is removed by the backend's cascade. A backend may delete a batch in several steps that
+    /// each last on their own: when the call is cancelled or fails, the blobs already deleted stay deleted.
     /// </remarks>
     Task<int> DeleteExpiredPendingAsync(DateTimeOffset olderThanUtc, int batchSize,
         CancellationToken cancellationToken);

@@ -2697,6 +2697,10 @@ minor releases may include breaking changes.
   instead of 2,391 to 2,418, the rate of 10,000. The read now looks at one queue after the other, in the order of the
   due times, and its estimate no longer depends on the backlog. The backlog of a paused or held queue is no longer
   scanned either. What to do: nothing; an application that set `jit = off` for this may take it back.
+- **Collecting many large expired blobs or uploads no longer runs in one long transaction** (`Elarion.Blobs.PostgreSql`). A
+  garbage collection batch, 500 blobs or 200 uploads by default, was one statement, so a sweep that was stopped lost all
+  its work. A batch is now deleted in parts of up to 64 MiB of content, each in its own transaction, and what a part
+  deleted stays deleted. Batches of small blobs still take one transaction, and `BatchSize` means what it did.
 - **Deleting or replacing a very large PostgreSQL blob no longer fails after 30 seconds** (`Elarion.Blobs.PostgreSql`). The
   statements that delete content or hand it over take longer the more there is, but ran under the command timeout of the
   connection string, 30 seconds by default. A large blob could then not be deleted or replaced, and several medium ones

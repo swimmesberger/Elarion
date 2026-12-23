@@ -240,18 +240,21 @@ internal sealed class PostgreSqlStagedUploadStore(
         // expiry (the "abort incomplete multipart upload" analog), with the rows it holds by the cascade, and a
         // completed one past its completed-retention window (completion stamps expires_at), so completed rows do not
         // grow the staging table without bound. A completed row still lives long enough for a status probe to fetch
-        // its blob reference.
-        return await session.ExecuteOnContentAsync(
+        // its blob reference; it holds no content, which went to the blob.
+        var batch = await session.QueryAsync<ExpiredContentRow>(
                 $"""
-                 DELETE FROM {StagedUploadRow.Table}
-                 WHERE id IN (
-                     SELECT id FROM {StagedUploadRow.Table}
-                     WHERE expires_at < {olderThanUtc}
-                     ORDER BY expires_at
-                     LIMIT {batchSize})
-                   AND expires_at < {olderThanUtc}
+                 SELECT id, CASE WHEN blob_id IS NULL THEN upload_offset ELSE 0 END AS size FROM {StagedUploadRow.Table}
+                 WHERE expires_at < {olderThanUtc}
+                 ORDER BY expires_at
+                 LIMIT {batchSize}
                  """,
                 cancellationToken)
+            .ConfigureAwait(false);
+        return await ExpiredContent.DeleteInPartsAsync(
+                batch,
+                ids => session.ExecuteOnContentAsync(
+                    $"DELETE FROM {StagedUploadRow.Table} WHERE id = ANY({ids}) AND expires_at < {olderThanUtc}",
+                    cancellationToken))
             .ConfigureAwait(false);
     }
 

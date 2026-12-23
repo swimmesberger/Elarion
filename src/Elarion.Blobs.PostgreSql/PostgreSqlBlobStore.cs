@@ -564,20 +564,27 @@ internal sealed class PostgreSqlBlobStore(
         CancellationToken cancellationToken) {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
 
-        // A bounded, set-based delete; the collector runs it on a scope of its own, so it commits independently of any
-        // caller's transaction. The scan rides the partial index, and the outer predicate re-checks the pending state,
-        // so a blob committed between the scan and the delete is left alone. Content rows go with the cascade.
-        var deleted = await session.ExecuteOnContentAsync(
+        // The collector runs this on a scope of its own, so each part commits on its own, independently of any caller's
+        // transaction. The scan rides the partial index, and each delete checks the pending state and the expiry again,
+        // so a blob committed after the scan is left alone. Content rows go with the cascade.
+        var batch = await session.QueryAsync<ExpiredContentRow>(
                 $"""
-                 DELETE FROM {StoredBlob.Table}
-                 WHERE id IN (
-                     SELECT id FROM {StoredBlob.Table}
-                     WHERE state = {Pending} AND expires_at IS NOT NULL AND expires_at < {olderThanUtc}
-                     ORDER BY expires_at
-                     LIMIT {batchSize})
-                   AND state = {Pending} AND expires_at IS NOT NULL AND expires_at < {olderThanUtc}
+                 SELECT id, size FROM {StoredBlob.Table}
+                 WHERE state = {Pending} AND expires_at IS NOT NULL AND expires_at < {olderThanUtc}
+                 ORDER BY expires_at
+                 LIMIT {batchSize}
                  """,
                 cancellationToken)
+            .ConfigureAwait(false);
+        var deleted = await ExpiredContent.DeleteInPartsAsync(
+                batch,
+                ids => session.ExecuteOnContentAsync(
+                    $"""
+                     DELETE FROM {StoredBlob.Table}
+                     WHERE id = ANY({ids})
+                       AND state = {Pending} AND expires_at IS NOT NULL AND expires_at < {olderThanUtc}
+                     """,
+                    cancellationToken))
             .ConfigureAwait(false);
 
         if (deleted > 0) logger.LogInformation("Garbage collected {Count} expired pending blob(s).", deleted);
