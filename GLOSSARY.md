@@ -1161,8 +1161,9 @@ many times on one connection is a query per row (ADR-0154).
 _Avoid_: query counter, N+1 detector, SQL log
 
 **Staged upload**:
-A blob written in parts through the protocol-neutral staged-upload seam and temporary (pending) until the
-caller's transaction commits it.
+A blob written in parts through the protocol-neutral staged-upload seam. Completing it stores the blob, at a place named
+when it was created or only then, temporary (pending) until the caller's transaction commits it unless the completion
+asks for a committed one (ADR-0258).
 _Avoid_: multipart upload, tus upload (one protocol over the seam), temp file
 
 **Content row**:

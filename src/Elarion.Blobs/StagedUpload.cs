@@ -35,7 +35,7 @@ public sealed record StagedUpload {
     public required DateTimeOffset ExpiresAt { get; init; }
 
     /// <summary>
-    /// The reference to the produced (pending) blob once the upload has completed, or <c>null</c> while
+    /// The reference to the produced blob once the upload has completed, or <c>null</c> while
     /// it is still in progress. This is the handle a client passes when creating the owning entity.
     /// </summary>
     public BlobRef? BlobRef { get; init; }

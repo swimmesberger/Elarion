@@ -96,3 +96,30 @@ internal sealed class StagedUploadContentRowsMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 3 of the staged-upload stream (ADR-0258): an upload may get its container and name when it completes, so both
+/// may be missing until then, and a completed session records the SHA-256 of its content (<c>content_sha256</c>), which a
+/// repeated completion is checked against. Changes no row.
+/// </summary>
+internal sealed class StagedUploadPlaceMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "3";
+
+    /// <inheritdoc />
+    public string Description => "Let a staged upload get its place at completion";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, StagedUploadMigrations.StoreName, BlobMigrations.Reason);
+        return context.ExecuteSqlAsync(
+            """
+            ALTER TABLE staged_uploads
+                ALTER COLUMN container DROP NOT NULL,
+                ALTER COLUMN name DROP NOT NULL,
+                ADD COLUMN content_sha256 character varying(64);
+            """,
+            cancellationToken);
+    }
+}

@@ -77,7 +77,8 @@ public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrations
             ("Elarion.Blobs", "1", MigrationOutcome.Applied),
             ("Elarion.Blobs", "2", MigrationOutcome.Applied),
             ("Elarion.Blobs.StagedUploads", "1", MigrationOutcome.Applied),
-            ("Elarion.Blobs.StagedUploads", "2", MigrationOutcome.Applied));
+            ("Elarion.Blobs.StagedUploads", "2", MigrationOutcome.Applied),
+            ("Elarion.Blobs.StagedUploads", "3", MigrationOutcome.Applied));
         foreach (var table in new[] { "stored_blobs", "blob_contents", "staged_uploads" })
             (await ScalarAsync<long>(connectionString,
                     $"SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = '{table}'"))
@@ -90,7 +91,7 @@ public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrations
             .Should().Be("1,2");
         (await ScalarAsync<string>(connectionString,
                 "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_staged_uploads_schema_history"))
-            .Should().Be("1,2");
+            .Should().Be("1,2,3");
         // The content rows keep their bytes uncompressed and out of line.
         (await ScalarAsync<char>(connectionString,
                 """
@@ -152,7 +153,7 @@ public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrations
         await using var host = BuildHost(connectionString);
         var applied = await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
 
-        applied.Should().HaveCount(4);
+        applied.Should().HaveCount(5);
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM stored_blobs")).Should().Be(1);
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM staged_uploads")).Should().Be(1);
         foreach (var index in Indexes)
@@ -222,7 +223,8 @@ public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrations
         await using var host = BuildHost(connectionString, 64 * 1024);
         (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct))
             .Select(result => (result.Step.Stream, result.Step.Version)).Should().Equal(
-                ("Elarion.Blobs", "2"), ("Elarion.Blobs.StagedUploads", "2"));
+                ("Elarion.Blobs", "2"), ("Elarion.Blobs.StagedUploads", "2"),
+                ("Elarion.Blobs.StagedUploads", "3"));
 
         // No content was copied: the TOAST table is the same file, no larger. The old values are rows at offset 0.
         (await ScalarAsync<long>(connectionString, $"SELECT pg_relation_filenode(({toast}))::bigint"))
@@ -319,7 +321,7 @@ public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrations
         await ExecuteAsync(connectionString, "CREATE PUBLICATION replicated FOR ALL TABLES");
 
         await using var host = BuildHost(connectionString);
-        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(2);
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(3);
 
         await using var scope = host.CreateAsyncScope();
         (await scope.ServiceProvider.GetRequiredService<IBlobStore>()
@@ -345,7 +347,7 @@ public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrations
         await InsertVersion1BlobAsync(connectionString, "legacy-blob", [1, 2, 3]);
 
         await using var host = BuildHost(connectionString);
-        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(4);
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Should().HaveCount(5);
 
         await using var scope = host.CreateAsyncScope();
         var blobs = scope.ServiceProvider.GetRequiredService<IBlobStore>();
@@ -354,6 +356,56 @@ public sealed class PostgreSqlBlobStoreMigrationStreamTests(PostgreSqlMigrations
         var content = PostgreSqlBlobContentRowsIntegrationTests.Random(1_500_000, 24);
         var blobRef = await blobs.SaveAsync(BlobTestContent.NewRequest(), new MemoryStream(content), Ct);
         (await blobs.ReadAllBytesAsync(blobRef, Ct)).Should().Equal(content);
+    }
+
+    [Fact]
+    public async Task Version3_KeepsUploadsInProgressAndCompletedOnes_AndLetsNewOnesOpenWithoutAPlace() {
+        var connectionString = await CreateDatabaseAsync();
+        await MigrateToVersion1Async(connectionString);
+        await using (var versionTwo = BuildHost(connectionString)) {
+            await versionTwo.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+        }
+
+        // Back to what the release before ADR-0258 left: version 2 of the stream and rows it wrote.
+        await ExecuteAsync(connectionString,
+            """
+            DELETE FROM elarion_staged_uploads_schema_history WHERE version = '3';
+            ALTER TABLE staged_uploads DROP COLUMN content_sha256, ALTER COLUMN container SET NOT NULL,
+                ALTER COLUMN name SET NOT NULL;
+            INSERT INTO stored_blobs (id, container, name, content_type, size, created_at, state)
+                VALUES ('done-blob', 'legacy', 'done.bin', 'application/octet-stream', 0, now(), 1);
+            INSERT INTO staged_uploads (id, container, name, length, upload_offset, content_type, expires_at, created_at,
+                                        blob_id)
+                VALUES ('open-upload', 'legacy', 'open.bin', 3, 3, 'application/octet-stream',
+                        now() + interval '1 day', now(), NULL),
+                       ('done-upload', 'legacy', 'done.bin', 0, 0, 'application/octet-stream',
+                        now() + interval '1 day', now(), 'done-blob');
+            INSERT INTO blob_contents (upload_id, byte_offset, content) VALUES ('open-upload', 0, '\x010203');
+            """);
+
+        await using var host = BuildHost(connectionString);
+        (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct))
+            .Select(result => (result.Step.Stream, result.Step.Version)).Should()
+            .Equal(("Elarion.Blobs.StagedUploads", "3"));
+
+        await using var scope = host.CreateAsyncScope();
+        var staging = scope.ServiceProvider.GetRequiredService<IStagedUploadStore>();
+        var blobs = scope.ServiceProvider.GetRequiredService<IBlobStore>();
+        var completion = new StagedUploadCompletion { SessionExpiresAt = DateTimeOffset.UtcNow.AddHours(1) };
+        var opened = await staging.CompleteAsync("open-upload", completion, Ct);
+        (await blobs.ReadAllBytesAsync(opened.BlobRef!.Value, Ct)).Should().Equal([1, 2, 3]);
+        (await blobs.GetMetadataAsync(opened.BlobRef.Value, Ct))!.Name.Should().Be("open.bin");
+        (await staging.CompleteAsync("done-upload", completion, Ct)).BlobRef!.Value.Value.Should().Be("done-blob");
+
+        var placeless = await staging.CreateAsync(
+            new StagedUploadCreation {
+                ContentType = "application/octet-stream", Length = 0, ExpiresAt = DateTimeOffset.UtcNow.AddHours(1)
+            },
+            Ct);
+        (await staging.GetAsync(placeless.Id, Ct)).Should().NotBeNull();
+        (await ScalarAsync<long>(connectionString,
+                "SELECT count(*) FROM staged_uploads WHERE container IS NULL AND name IS NULL"))
+            .Should().Be(1);
     }
 
     // What the release before ADR-0254 runs to read and to save content; a node of it may still be up when a new one

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
@@ -25,9 +26,13 @@ namespace Elarion.Blobs.Azure;
 /// application), stamping the pending-lifecycle metadata that <see cref="AzureBlobStore"/> understands.
 /// The staging blob is then recreated empty with a completion marker, dropping the staged bytes
 /// immediately while the session stays queryable until its retention deadline. Completion is idempotent;
-/// a crash between copy and marker is healed by the retry re-running the (overwriting) copy. Because the bytes never
-/// pass the application, the completed blob has no recorded SHA-256 (<see cref="BlobMetadata.ContentSha256"/> is
-/// <c>null</c>); <see cref="BlobStoreExtensions.GetContentSha256Async"/> computes it with one read.
+/// a crash between copy and marker is healed by the retry re-running the (overwriting) copy, so retry with the same
+/// place. A completion with an <see cref="StagedUploadCompletion.ExpectedContentSha256"/> reads the staged bytes once
+/// through the application first, because the service computes no SHA-256, and records it with the blob. Without one the
+/// bytes never pass the application and the completed blob has no recorded hash (<see cref="BlobMetadata.ContentSha256"/>
+/// is <c>null</c>); <see cref="BlobStoreExtensions.GetContentSha256Async"/> computes it with one read. The service
+/// replaces a blob only with one of the same type, so a completion does not replace a blob
+/// <see cref="AzureBlobStore.SaveAsync"/> stored: delete that first.
 /// </para>
 /// <para>
 /// Limits inherited from append blobs: at most 50,000 blocks per session (appends are split into
@@ -43,18 +48,19 @@ public sealed class AzureStagedUploadStore(
     /// <inheritdoc />
     public async Task<StagedUpload> CreateAsync(StagedUploadCreation creation, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(creation);
-        ArgumentException.ThrowIfNullOrWhiteSpace(creation.Container, nameof(creation));
-        ArgumentException.ThrowIfNullOrWhiteSpace(creation.Name, nameof(creation));
         ArgumentException.ThrowIfNullOrWhiteSpace(creation.ContentType, nameof(creation));
 
         await EnsureStagingContainerAsync(cancellationToken);
 
         var id = Guid.CreateVersion7().ToString("N");
         var metadata = new Dictionary<string, string>(StringComparer.Ordinal) {
-            [AzureBlobMetadata.ContainerKey] = AzureBlobMetadata.Encode(creation.Container),
-            [AzureBlobMetadata.NameKey] = AzureBlobMetadata.Encode(creation.Name),
             [AzureBlobMetadata.ExpiresAtKey] = AzureBlobMetadata.FormatInstant(creation.ExpiresAt)
         };
+        if (creation.Container is { } createdContainer)
+            metadata[AzureBlobMetadata.ContainerKey] = AzureBlobMetadata.Encode(createdContainer);
+
+        if (creation.Name is { } createdName) metadata[AzureBlobMetadata.NameKey] = AzureBlobMetadata.Encode(createdName);
+
         if (creation.Length is { } declared)
             metadata[AzureBlobMetadata.LengthKey] = AzureBlobMetadata.FormatLong(declared);
 
@@ -163,7 +169,12 @@ public sealed class AzureStagedUploadStore(
             throw new StagedUploadConflictException($"Upload session '{uploadId}' does not exist.");
         }
 
-        if (properties.Metadata.ContainsKey(AzureBlobMetadata.BlobRefKey)) return Map(uploadId, properties);
+        if (AzureBlobMetadata.Decode(properties.Metadata, AzureBlobMetadata.BlobRefKey) is { } completedRef) {
+            var completed = AzureBlobLocation.Parse(new BlobRef { Value = completedRef });
+            completion.EnsureRepeats(
+                uploadId, completed.Container, completed.Name, AzureBlobMetadata.ContentSha256Of(properties.Metadata));
+            return Map(uploadId, properties);
+        }
 
         var received = properties.ContentLength;
         if (AzureBlobMetadata.ParseLong(properties.Metadata, AzureBlobMetadata.LengthKey) is { } declared
@@ -171,24 +182,23 @@ public sealed class AzureStagedUploadStore(
             throw new StagedUploadConflictException(
                 $"Upload session '{uploadId}' declares {declared} bytes but received {received}.");
 
-        var container = AzureBlobMetadata.Decode(properties.Metadata, AzureBlobMetadata.ContainerKey)
-                        ?? throw new InvalidOperationException(
-                            $"Upload session '{uploadId}' carries no target container.");
-        var name = AzureBlobMetadata.Decode(properties.Metadata, AzureBlobMetadata.NameKey)
-                   ?? throw new InvalidOperationException($"Upload session '{uploadId}' carries no target name.");
+        var (container, name) = completion.PlaceFor(
+            AzureBlobMetadata.Decode(properties.Metadata, AzureBlobMetadata.ContainerKey),
+            AzureBlobMetadata.Decode(properties.Metadata, AzureBlobMetadata.NameKey));
         var ownerId = AzureBlobMetadata.Decode(properties.Metadata, AzureBlobMetadata.OwnerKey);
         var location = new AzureBlobLocation(container, name);
 
-        // Server-side copy to the final location, stamping the pending-lifecycle metadata in the same
-        // operation (copy carries the source's content type). The copy overwrites, so a completion retry
-        // after a crash converges on the same target.
-        var targetMetadata = new Dictionary<string, string>(StringComparer.Ordinal) {
-            [AzureBlobMetadata.StateKey] = AzureBlobMetadata.PendingState
-        };
-        if (completion.BlobExpiresAt is { } blobExpiresAt)
-            targetMetadata[AzureBlobMetadata.ExpiresAtKey] = AzureBlobMetadata.FormatInstant(blobExpiresAt);
+        // The service computes no SHA-256, so an expected one takes a read of the staged bytes. They are the ones
+        // copied below: both are bound to the version read above.
+        if (completion.ExpectedContentSha256 is { } expected)
+            BlobDigestMismatchException.ThrowIfMismatch(
+                expected, await HashAsync(blob, uploadId, properties.ETag, cancellationToken));
 
-        if (ownerId is not null) targetMetadata[AzureBlobMetadata.OwnerKey] = AzureBlobMetadata.Encode(ownerId);
+        // Server-side copy to the final location, stamping the lifecycle metadata in the same operation (copy
+        // carries the source's content type). The copy overwrites, so a completion retry after a crash converges on
+        // the same target, unless a pending blob would replace a committed one.
+        var targetMetadata = AzureBlobMetadata.OfBlob(
+            completion.BlobState, completion.BlobExpiresAt, ownerId, completion.ExpectedContentSha256);
 
         // Both completion legs are guarded on the staging blob's ETag from the snapshot read above: the
         // copy rejects a source that changed (a deferred-length append landing after the read would
@@ -198,19 +208,23 @@ public sealed class AzureStagedUploadStore(
         // converges from a fresh snapshot.
         var targetContainer = client.GetBlobContainerClient(container);
         await targetContainer.CreateIfNotExistsAsync(cancellationToken: cancellationToken);
+        var target = targetContainer.GetBlobClient(name);
+        var targetConditions =
+            await AzureBlobReplacement.ConditionsAsync(target, completion.BlobState, cancellationToken);
         try {
-            var copy = await targetContainer.GetBlobClient(name).StartCopyFromUriAsync(
+            var copy = await target.StartCopyFromUriAsync(
                 blob.Uri,
                 new BlobCopyFromUriOptions {
                     Metadata = targetMetadata,
-                    SourceConditions = new BlobRequestConditions { IfMatch = properties.ETag }
+                    SourceConditions = new BlobRequestConditions { IfMatch = properties.ETag },
+                    DestinationConditions = targetConditions
                 },
                 cancellationToken);
             await copy.WaitForCompletionAsync(cancellationToken);
         }
         catch (RequestFailedException ex) when (ex.Status is 404 or 412) {
             throw new StagedUploadConflictException(
-                $"Upload session '{uploadId}' changed concurrently while completing.");
+                $"Upload session '{uploadId}' or the blob at its place changed concurrently while completing.");
         }
 
         // Recreate the staging blob empty with the completion marker: the staged bytes are dropped
@@ -222,6 +236,9 @@ public sealed class AzureStagedUploadStore(
             [AzureBlobMetadata.BlobRefKey] = AzureBlobMetadata.Encode(location.ToBlobRef().Value),
             [AzureBlobMetadata.ExpiresAtKey] = AzureBlobMetadata.FormatInstant(completion.SessionExpiresAt)
         };
+        if (completion.ExpectedContentSha256 is { } confirmed)
+            completedMetadata[AzureBlobMetadata.ContentSha256Key] = confirmed;
+
         try {
             await blob.CreateAsync(
                 new AppendBlobCreateOptions {
@@ -232,7 +249,7 @@ public sealed class AzureStagedUploadStore(
                 cancellationToken);
         }
         catch (RequestFailedException ex) when (ex.Status is 404 or 412) {
-            // The already-copied target stays pending and is reclaimed by garbage collection unless a
+            // The already-copied target stays; a pending one is reclaimed by garbage collection unless a
             // successful retry converges on it.
             throw new StagedUploadConflictException(
                 $"Upload session '{uploadId}' changed concurrently while completing.");
@@ -297,6 +314,25 @@ public sealed class AzureStagedUploadStore(
         }
 
         return deleted;
+    }
+
+    // One read of the staged bytes, a buffer at a time, bound to the version the completion works on.
+    private static async Task<string> HashAsync(
+        AppendBlobClient blob,
+        string uploadId,
+        ETag version,
+        CancellationToken cancellationToken) {
+        try {
+            var content = await blob.DownloadStreamingAsync(
+                new BlobDownloadOptions { Conditions = new BlobRequestConditions { IfMatch = version } },
+                cancellationToken);
+            await using var stream = content.Value.Content;
+            return Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, cancellationToken));
+        }
+        catch (RequestFailedException ex) when (ex.Status is 404 or 412) {
+            throw new StagedUploadConflictException(
+                $"Upload session '{uploadId}' changed concurrently while completing.");
+        }
     }
 
     private AppendBlobClient StagingBlob(string uploadId) {

@@ -9,7 +9,8 @@ namespace Elarion.Blobs.PostgreSql;
 
 /// <summary>
 /// The statements on the content rows of <c>blob_contents</c> (ADR-0254): a write that cuts a stream of unknown length
-/// into rows and hashes it on the way, the row queries the two read streams run, and the hash of a blob's rows.
+/// into rows and hashes it on the way, the copy inside the server, the row queries the two read streams run, and the hash
+/// of a staged upload's rows.
 /// </summary>
 internal static class BlobContentRows {
     /// <summary>The table, as the statements name it.</summary>
@@ -146,14 +147,63 @@ internal static class BlobContentRows {
     }
 
     /// <summary>
-    /// Reads the rows of <paramref name="blobId"/> in one statement on <paramref name="connection"/> and returns their
-    /// total length and SHA-256, checking that each row starts where the one before it ended. The reader closes before
-    /// the call returns, so it may run on the session's connection.
+    /// Duplicates the rows of <paramref name="sourceId"/> for <paramref name="targetId"/>, which has a metadata row and no
+    /// content, and gives it the source's content type, size and hash. One statement, so all of it comes from one version
+    /// of the source, also while another transaction saves that anew. The server copies one row after another; a row
+    /// longer than <paramref name="rowSize"/>, content from before ADR-0254 or of a larger setting, is cut on the way
+    /// unless PostgreSQL stored it compressed.
     /// </summary>
-    public static async Task<(long Length, string Sha256)> HashAsync(
+    public static async Task CopyAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction? transaction,
-        string blobId,
+        string sourceId,
+        string targetId,
+        int rowSize,
+        CancellationToken cancellationToken) {
+        var command = connection.CreateCommand();
+        await using (command.ConfigureAwait(false)) {
+            command.Transaction = transaction;
+            // It answers when the last row is written, which for a large blob outlasts any timeout meant for a query; the
+            // caller's token ends it.
+            command.CommandTimeout = 0;
+            command.CommandText =
+                $"""
+                 WITH source AS (
+                     SELECT content_type, size, content_sha256 FROM {StoredBlobSqlMapper.TableName} WHERE id = $1),
+                 copied AS (
+                     INSERT INTO {Table} (blob_id, byte_offset, content)
+                     SELECT $2, r.byte_offset + piece,
+                            CASE WHEN octet_length(r.content) <= r.length THEN r.content
+                                 ELSE substring(r.content FROM piece + 1 FOR r.length) END
+                     FROM (
+                         SELECT r.byte_offset, r.content,
+                                CASE WHEN {IsCompressed} THEN octet_length(r.content) ELSE $3 END AS length
+                         FROM {Table} AS r WHERE r.blob_id = $1
+                         ORDER BY r.byte_offset
+                     ) AS r
+                     CROSS JOIN LATERAL generate_series(0, octet_length(r.content) - 1, r.length) AS piece)
+                 UPDATE {StoredBlobSqlMapper.TableName} AS target
+                 SET content_type = source.content_type, size = source.size, content_sha256 = source.content_sha256
+                 FROM source WHERE target.id = $2
+                 """;
+            command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = sourceId });
+            command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = targetId });
+            command.Parameters.Add(new NpgsqlParameter<int> { TypedValue = rowSize });
+            if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 0)
+                // Unreachable while the caller's lock on the source holds.
+                throw new InvalidOperationException($"Blob {sourceId} was deleted while it was copied.");
+        }
+    }
+
+    /// <summary>
+    /// Reads the rows staged upload <paramref name="uploadId"/> holds in one statement on <paramref name="connection"/>
+    /// and returns their total length and SHA-256, checking that each row starts where the one before it ended. The
+    /// reader closes before the call returns, so it may run on the session's connection.
+    /// </summary>
+    public static async Task<(long Length, string Sha256)> HashUploadAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction? transaction,
+        string uploadId,
         CancellationToken cancellationToken) {
         using var sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = ArrayPool<byte>.Shared.Rent(81920);
@@ -161,8 +211,9 @@ internal static class BlobContentRows {
             var command = connection.CreateCommand();
             await using (command.ConfigureAwait(false)) {
                 command.Transaction = transaction;
-                command.CommandText = $"SELECT byte_offset, content FROM {Table} WHERE blob_id = $1 ORDER BY byte_offset";
-                command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = blobId });
+                command.CommandText =
+                    $"SELECT byte_offset, content FROM {Table} WHERE upload_id = $1 ORDER BY byte_offset";
+                command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = uploadId });
                 var reader = await command
                     .ExecuteReaderAsync(CommandBehavior.SequentialAccess, cancellationToken)
                     .ConfigureAwait(false);
@@ -171,7 +222,7 @@ internal static class BlobContentRows {
                     while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) {
                         if (reader.GetInt64(0) != length)
                             throw new InvalidOperationException(
-                                $"The content rows of blob {blobId} are not contiguous at byte {length}.");
+                                $"The content rows of staged upload {uploadId} are not contiguous at byte {length}.");
 
                         var row = await reader.GetStreamAsync(1, cancellationToken).ConfigureAwait(false);
                         await using (row.ConfigureAwait(false)) {

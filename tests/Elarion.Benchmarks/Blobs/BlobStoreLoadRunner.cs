@@ -15,7 +15,8 @@ namespace Elarion.Benchmarks.Blobs;
 /// The PostgreSQL blob store's content rows (ADR-0254) under large blobs, through the store as an application uses it:
 /// save and read throughput, the peak memory of the database server process that serves one save or read (also of a
 /// blob a release before kept in one value), a staged
-/// upload's appends and completion, and a range read. Not BenchmarkDotNet: one pass over sizes too large to repeat.
+/// upload's appends and completion, a copy and a move beside the ways an application had before them (ADR-0258), and a
+/// range read. Not BenchmarkDotNet: one pass over sizes too large to repeat.
 /// <para>
 /// It needs a PostgreSQL server on this machine, because the memory figures sample the resident set size of the
 /// server's backend processes with <c>ps</c>, and an empty database it may create tables in. On macOS the resident set
@@ -29,7 +30,7 @@ namespace Elarion.Benchmarks.Blobs;
 ///       --part memory --sizes 16,256,768
 ///   dotnet run --project tests/Elarion.Benchmarks -c Release -- blob-store "&lt;connection string&gt;" --part throughput \
 ///       --sizes 16,256,768 --counts 8,2,1 --row-size 1048576
-///   parts: memory, one-value, throughput, staged, range, all
+///   parts: memory, one-value, throughput, staged, copy, range, all
 /// </code>
 /// </summary>
 public static class BlobStoreLoadRunner {
@@ -64,7 +65,8 @@ public static class BlobStoreLoadRunner {
         if (part is "memory" or "all") await MemoryAsync(connectionString, rowSize, sizes);
         if (part is "one-value" or "all") await OneValueAsync(connectionString, rowSize);
         if (part is "throughput" or "all") await ThroughputAsync(connectionString, rowSize, sizes, counts);
-        if (part is "staged" or "all") await StagedAsync(connectionString, rowSize);
+        if (part is "staged" or "all") await StagedAsync(connectionString, rowSize, sizes);
+        if (part is "copy" or "all") await CopyAsync(connectionString, rowSize, sizes);
         if (part is "range" or "all") await RangeAsync(connectionString, rowSize);
         return 0;
     }
@@ -189,52 +191,106 @@ public static class BlobStoreLoadRunner {
         }
     }
 
-    // 256 MiB in 4 MiB appends, as a tus client sends it, then the completion that hands the rows to the blob.
-    private static async Task StagedAsync(string connectionString, int rowSize) {
+    // Uploads in 4 MiB appends, as a tus client sends them, then the completion that hands the rows to the blob. The
+    // completion reads the bytes once to hash them, without sending them to the application.
+    private static async Task StagedAsync(string connectionString, int rowSize, long[] sizes) {
         await using var host = BuildHost(connectionString, rowSize);
-        const long total = 256 * MiB;
         const long chunk = 4 * MiB;
-        string uploadId;
-        await using (var scope = host.CreateAsyncScope()) {
-            uploadId = (await scope.ServiceProvider.GetRequiredService<IStagedUploadStore>().CreateAsync(
-                new StagedUploadCreation {
-                    Container = "bench",
-                    Name = $"staged-{Guid.CreateVersion7():N}",
-                    Length = total,
-                    ContentType = "application/octet-stream",
-                    ExpiresAt = DateTimeOffset.UtcNow.AddHours(1)
-                },
-                CancellationToken.None)).Id;
-        }
-
-        var walBefore = await WalAsync(connectionString);
-        var appends = Stopwatch.StartNew();
-        for (long offset = 0; offset < total; offset += chunk) {
-            await using var scope = host.CreateAsyncScope();
-            await scope.ServiceProvider.GetRequiredService<IStagedUploadStore>()
-                .AppendAsync(uploadId, offset, new GeneratedStream(chunk, (int)(offset / chunk)), CancellationToken.None);
-        }
-
-        appends.Stop();
-        var walAfterAppends = await WalAsync(connectionString);
-        var completion = Stopwatch.StartNew();
-        await using (var scope = host.CreateAsyncScope()) {
-            await scope.ServiceProvider.GetRequiredService<IStagedUploadStore>().CompleteAsync(
-                uploadId,
-                new StagedUploadCompletion {
-                    SessionExpiresAt = DateTimeOffset.UtcNow.AddHours(1), BlobExpiresAt = DateTimeOffset.UtcNow.AddHours(1)
-                },
-                CancellationToken.None);
-        }
-
-        completion.Stop();
-        var walAfterCompletion = await WalAsync(connectionString);
         Console.WriteLine();
-        Console.WriteLine("Staged upload, 256 MiB in 64 appends of 4 MiB");
-        Console.WriteLine($"| Appends | {appends.Elapsed.TotalSeconds:F2} s | {(walAfterAppends - walBefore) / MiB} MiB of WAL |");
-        Console.WriteLine($"| Completion (hand-over and hash) | {completion.Elapsed.TotalSeconds:F2} s | " +
-                          $"{(walAfterCompletion - walAfterAppends) / 1024} KiB of WAL |");
-        await CleanAsync(connectionString);
+        Console.WriteLine("Staged upload in appends of 4 MiB; the completion hands the rows over and hashes them");
+        Console.WriteLine("| Size | Appends | WAL | Completion | WAL |");
+        Console.WriteLine("|---|---|---|---|---|");
+        foreach (var size in sizes) {
+            var total = size * MiB;
+            string uploadId;
+            await using (var scope = host.CreateAsyncScope()) {
+                uploadId = (await scope.ServiceProvider.GetRequiredService<IStagedUploadStore>().CreateAsync(
+                    new StagedUploadCreation {
+                        Container = "bench",
+                        Name = $"staged-{Guid.CreateVersion7():N}",
+                        Length = total,
+                        ContentType = "application/octet-stream",
+                        ExpiresAt = DateTimeOffset.UtcNow.AddHours(1)
+                    },
+                    CancellationToken.None)).Id;
+            }
+
+            var appends = await MeasureAsync(connectionString, async () => {
+                for (long offset = 0; offset < total; offset += chunk) {
+                    await using var scope = host.CreateAsyncScope();
+                    await scope.ServiceProvider.GetRequiredService<IStagedUploadStore>().AppendAsync(
+                        uploadId, offset, new GeneratedStream(chunk, (int)(offset / chunk)), CancellationToken.None);
+                }
+            });
+            var completion = await MeasureAsync(connectionString, async () => {
+                await using var scope = host.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<IStagedUploadStore>().CompleteAsync(
+                    uploadId,
+                    new StagedUploadCompletion {
+                        SessionExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+                        BlobExpiresAt = DateTimeOffset.UtcNow.AddHours(1)
+                    },
+                    CancellationToken.None);
+            });
+            Console.WriteLine($"| {size} MiB | {appends.Seconds:F2} s | {appends.Wal / MiB} MiB | " +
+                              $"{completion.Seconds:F2} s | {completion.Wal / 1024} KiB |");
+            await CleanAsync(connectionString);
+        }
+    }
+
+    // A copy and a move inside the store, beside the copy through the application (read one blob, save it as another) and
+    // the copy plus delete a move replaces. The peak memory is that of the backend that serves the copy.
+    private static async Task CopyAsync(string connectionString, int rowSize, long[] sizes) {
+        var unpooled = new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString;
+        await using var host = BuildHost(unpooled, rowSize);
+        Console.WriteLine();
+        Console.WriteLine("Copy and move");
+        Console.WriteLine("| Size | Through the application | Copy | WAL | Backend memory | Copy, then delete | Move | WAL |");
+        Console.WriteLine("|---|---|---|---|---|---|---|---|");
+        foreach (var size in sizes) {
+            BlobRef source;
+            await using (var scope = host.CreateAsyncScope()) {
+                source = await scope.ServiceProvider.GetRequiredService<IBlobStore>().SaveAsync(
+                    Request($"copy-{size}"), new GeneratedStream(size * MiB, 3), CancellationToken.None);
+            }
+
+            var through = await MeasureStoreAsync(async store => {
+                await using var download = await store.OpenReadAsync(source, CancellationToken.None);
+                await store.SaveAsync(Request("through"), download!.Content, CancellationToken.None);
+            });
+            (double Seconds, long Wal) copy = default;
+            BlobRef? copied = null;
+            var memory = await PeakAsync(unpooled, async () => copy = await MeasureStoreAsync(async store =>
+                copied = await store.CopyAsync(source, Target("copied"), CancellationToken.None)));
+            var copyAndDelete = await MeasureStoreAsync(async store => {
+                await store.CopyAsync(source, Target("copied-then-deleted"), CancellationToken.None);
+                await store.DeleteAsync(source, CancellationToken.None);
+            });
+            var move = await MeasureStoreAsync(store =>
+                store.MoveAsync(copied!.Value, Target("moved"), CancellationToken.None));
+            Console.WriteLine(
+                $"| {size} MiB | {through.Seconds:F2} s | {copy.Seconds:F2} s | {copy.Wal / MiB} MiB | {memory / MiB} MiB | " +
+                $"{copyAndDelete.Seconds:F2} s | {move.Seconds * 1000:F1} ms | {move.Wal / 1024} KiB |");
+            await CleanAsync(unpooled);
+        }
+
+        async Task<(double Seconds, long Wal)> MeasureStoreAsync(Func<IBlobStore, Task> operation) {
+            await using var scope = host.CreateAsyncScope();
+            var store = scope.ServiceProvider.GetRequiredService<IBlobStore>();
+            return await MeasureAsync(unpooled, () => operation(store));
+        }
+
+        static BlobTarget Target(string name) {
+            return new BlobTarget { Container = "bench", Name = name };
+        }
+    }
+
+    private static async Task<(double Seconds, long Wal)> MeasureAsync(string connectionString, Func<Task> operation) {
+        var before = await WalAsync(connectionString);
+        var watch = Stopwatch.StartNew();
+        await operation();
+        watch.Stop();
+        return (watch.Elapsed.TotalSeconds, await WalAsync(connectionString) - before);
     }
 
     // Parts of a 512 MiB blob on both read paths: a whole row, and small parts from the middle of one, where what the
