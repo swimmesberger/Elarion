@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Messaging;
 
@@ -76,6 +77,9 @@ internal sealed class EventJobs : IJobDescriptorSource {
         var started = Stopwatch.GetTimestamp();
         AppError? error = null;
         var outcome = "exception";
+        // A consumer in the handler form has no event context: it reads the message's id where an operation reads the key
+        // its caller sent, to pass it on to a system that recognises a repeated call.
+        (services.GetService(typeof(IIdempotencyKeySeed)) as IIdempotencyKeySeed)?.Seed(delivery.MessageId.ToString("N"));
         try {
             await subscription.InvokeAsync!(services, delivery.Event, new EventDeliveryContext(delivery), ct)
                 .ConfigureAwait(false);

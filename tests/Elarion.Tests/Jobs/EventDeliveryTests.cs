@@ -3,6 +3,7 @@ using System.Diagnostics;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Coordination;
+using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.MultiTenancy;
@@ -214,6 +215,26 @@ public abstract class EventDeliveryTests(IJobStoreFixture fixture) : JobStoreTes
         // The deliveries of the other consumers store the same command, ids included.
         (await DeliveriesAsync(node)).Select(static row => row.Command).Distinct().Should().ContainSingle()
             .Which.Should().Contain(contexts[0].MessageId!.Value.ToString());
+    }
+
+    [Fact]
+    public async Task Spec0104_FR004_AConsumerInTheHandlerForm_ReadsTheMessageIdAsItsIdempotencyKey() {
+        var node = await RunningHostAsync(configure: services => {
+            Module(services);
+            services.AddElarionIdempotency();
+        });
+        var keys = new ConcurrentBag<string?>();
+        _script.Behavior = call => {
+            keys.Add(call.Services.GetRequiredService<IIdempotencyKeyAccessor>().TryGetKey(out var key) ? key : null);
+            return Task.FromResult(Result.Success());
+        };
+
+        var tag = Tag();
+        await PublishAsync(node, new OrderPlaced(tag, 1));
+        await EndedAsync(node, 3);
+
+        var messageId = _script.CallsOf(tag).Select(static call => call.Context?.MessageId).First(static id => id is not null);
+        keys.Should().HaveCount(3).And.AllBe(messageId!.Value.ToString("N"));
     }
 
     [Fact]

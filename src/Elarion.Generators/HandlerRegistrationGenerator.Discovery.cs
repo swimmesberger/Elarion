@@ -255,7 +255,7 @@ public sealed partial class HandlerRegistrationGenerator {
         // [Transaction] (ADR-0147): what the command declares about its unit of work, for whichever stage owns it.
         var transaction = ParseTransaction(
             classDecl, classSymbol, handlerFqn, hasTransaction, idempotencyOwnsUnit, HasExclusive(classSymbol),
-            diagnostics);
+            idempotent?.Owner is not null, diagnostics);
         // [Exclusive] (ADR-0156): the advisory locks the exclusive stage takes inside the unit of work.
         var exclusive = ParseExclusive(
             classDecl, classSymbol, requestType, handlerFqn, hasTransaction || idempotencyOwnsUnit, isEventConsumer,

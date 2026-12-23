@@ -1,15 +1,19 @@
 namespace Elarion.Abstractions.Messaging;
 
 /// <summary>
-/// Declares that duplicate deliveries of the event are acceptable to this consumer, opting it out of the
-/// default-on inbox (ADR-0022). The consumer-side mirror of
+/// Declares that duplicate deliveries of the event are acceptable to this consumer, opting it out of the inbox a bus
+/// without a record of its own needs (ADR-0022). The consumer-side mirror of
 /// <see cref="Elarion.Abstractions.Authorization.AllowAnonymousAttribute"/>: a positive declaration that switches
 /// off a default guard.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Integration delivery is at-least-once, so every handler-form consumer whose request is an
-/// <see cref="IIntegrationEvent"/> is deduplicated by default: the generator attaches an
+/// Where the job store delivers the event (<c>Elarion.Jobs</c>), the attribute changes nothing: the consumer runs in the
+/// transaction that ends its delivery, so its database work happens once and there is no inbox (ADR-0232).
+/// </para>
+/// <para>
+/// On another bus, in memory or a broker's, a message can arrive twice, so every handler-form consumer whose request is
+/// an <see cref="IIntegrationEvent"/> is deduplicated by default: the generator attaches an
 /// <c>IdempotencyDecorator&lt;TRequest, TResponse&gt;</c> keyed per
 /// <c>(consumer, message id)</c>, claimed inside the consumer's own transaction, so a redelivery replays the
 /// recorded success instead of re-running the effect.

@@ -171,7 +171,7 @@ public sealed class ActorRegistrationGenerator : IIncrementalGenerator {
         string WorkItemClassName);
 
     // A [ConsumeEvent] method on an actor (ADR-0046): the generator emits a handler-form relay that
-    // deduplicates the integration event through the inbox and calls this facade method by the resolved key.
+    // calls this facade method by the resolved key; its delivery is recorded as every consumer's is.
     private sealed record ActorConsumerInfo(
         string MethodName,
         string EventTypeFqn,

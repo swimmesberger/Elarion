@@ -26,8 +26,8 @@ public interface IEventContext {
     /// dispatches inline in the publisher's transaction and has no message.
     /// </summary>
     /// <remarks>
-    /// This is the deduplication key (ADR-0022): the inbox claims it per consumer, and a consumer calling a
-    /// downstream system that dedups on a caller-supplied key (a payment API's idempotency key, for example)
+    /// This is the deduplication key (ADR-0022): where a bus needs an inbox, the inbox claims it per consumer, and a
+    /// consumer calling a downstream system that dedups on a caller-supplied key (a payment API's idempotency key, for example)
     /// should pass this value so a redelivery collapses at the recipient too.
     /// </remarks>
     Guid? MessageId { get; }
