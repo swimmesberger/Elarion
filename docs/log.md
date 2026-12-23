@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+* **Update**: [ADR-0260](decisions/0260-the-job-store-is-the-queue-and-its-claim-stops-waiting-for-the-store.md) is built up to its step 3: a claim chooses the mode of its lock by the job due first instead of by the declared keys, and the real worker gains 1.5 times at ten nodes, below its bar of twice; the figures are in the [plan of spec 0068](../specs/0068-durable-jobs.plan.md), and [Durable work](durable-work.md) names the new ceiling
 * **Update**: accepted [ADR-0260](decisions/0260-the-job-store-is-the-queue-and-its-claim-stops-waiting-for-the-store.md), which is not built yet; [ADR-0221](decisions/0221-a-durable-job-is-a-command-that-runs-later.md) and [ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md) name what it amends, the names of jobs stay, and the [glossary](../GLOSSARY.md) gains *shared claim*, *exclusive claim* and *blocked job*
 * **Creation**: the proposed [ADR-0260](decisions/0260-the-job-store-is-the-queue-and-its-claim-stops-waiting-for-the-store.md), which rejects a queue core below the job store after measuring one and proposes a claim that shares the store's lock where a queue has neither keys nor a limit across nodes, and the research note it rests on, [Queues inside PostgreSQL](research/2026-12-23-queues-inside-postgresql.md)
 * **Update**: approved [spec 0102](../specs/0102-sql-declared-query-arrays.md) and its plan; [ADR-0194](decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md) stays proposed

@@ -36,6 +36,9 @@ internal sealed class JobStoreWorker(
     private readonly Lock _registration = new();
     // Spec 0093: whose turn it is among the queues of one priority, by the jobs this node started in this store.
     private readonly QueueShares _shares = new();
+    // ADR-0260: where the last shared claim of a queue found work, and the queues in which a job with a key was seen.
+    private readonly Dictionary<string, QueueStart> _starts = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _keyedQueues = new(StringComparer.Ordinal);
 
     /// <summary>The tenant of the store, or empty on a host with one database.</summary>
     public string Key { get; } = key;
@@ -253,25 +256,43 @@ internal sealed class JobStoreWorker(
     /// It is a hint only: the claim decides again under its lock, and nothing of exclusion or limits rests on it. A claim
     /// leaves out the statements of a reason that did not hold. What becomes true after the read is found by the next
     /// poll's, because every poll that claims on this hint made the read first, whatever load it is under.
+    /// On PostgreSQL it also says which queues have a due job and whether the one due first has a key, from which the claim
+    /// chooses how it takes its lock (ADR-0260).
     /// </summary>
     /// <param name="known">The names and former names this application knows.</param>
     /// <param name="queuesWithRoom">The queues in which this node may start a job now; empty when it may start none.</param>
     /// <param name="owned">The jobs this worker's runs own, taken before the read.</param>
     /// <param name="now">The application's clock, for due times.</param>
     /// <param name="ct">Cancels the read.</param>
-    public async Task<ClaimReasons> HasWorkAsync(IReadOnlyCollection<string> known, IReadOnlyCollection<string> queuesWithRoom,
+    public async Task<PollRead> HasWorkAsync(IReadOnlyCollection<string> known, IReadOnlyCollection<string> queuesWithRoom,
+        IReadOnlyCollection<Guid> owned, DateTimeOffset now, CancellationToken ct) {
+        var started = queuesWithRoom.Where(queue => StartOf(queue) is not null).ToList();
+        var read = await ReadWorkAsync(known, queuesWithRoom, owned, now, ct).ConfigureAwait(false);
+        foreach (var due in read.Due)
+            if (due.Keyed) _keyedQueues.Add(due.Queue);
+
+        // Nothing is due from where the last claim found work on: what is due before that is looked for from the beginning,
+        // at once when there is nothing else to do.
+        var over = started.Where(queue => !read.Due.Any(due => due.Queue == queue)).ToList();
+        foreach (var queue in over) _starts.Remove(queue);
+
+        return over.Count > 0 && read.Due.Count == 0
+            ? await ReadWorkAsync(known, queuesWithRoom, owned, now, ct).ConfigureAwait(false)
+            : read;
+    }
+
+    private async Task<PollRead> ReadWorkAsync(IReadOnlyCollection<string> known, IReadOnlyCollection<string> queuesWithRoom,
         IReadOnlyCollection<Guid> owned, DateTimeOffset now, CancellationToken ct) {
         var workerId = WorkerId;
         await using var scope = Scopes.CreateAsyncScope();
         var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
         var clock = JobStatements.LeaseClock(Provider, TimeSpan.Zero);
         IReadOnlyCollection<Guid> runs = owned.Count > 0 ? owned : [Guid.Empty];
-        var reasons = await session.QueryValueAsync<long>(
+        var (anyDue, dueQueues) = DueReads(queuesWithRoom, known, now);
+        var rows = await session.QueryAsync<PollRow>(
                 $"""
                  SELECT
-                   {(int)ClaimReasons.Due} * (SELECT count(*) FROM (
-                       {AnyDue(queuesWithRoom, known, now)}
-                       LIMIT 1) due)
+                   {(int)ClaimReasons.Due} * (SELECT count(*) FROM ({anyDue} LIMIT 1) due)
                  + {(int)ClaimReasons.Sweep} * (SELECT count(*) FROM (
                        SELECT 1 WHERE EXISTS (
                                SELECT 1 FROM {Tables.Workers} WHERE lease_until < {clock} OR suspected_on IS NOT NULL)
@@ -286,47 +307,101 @@ internal sealed class JobStoreWorker(
                  + {(int)ClaimReasons.Cancels} * (SELECT count(*) FROM (
                        SELECT 1 FROM {Tables.Jobs} c
                        WHERE c.worker_id = {workerId} AND c.state = {JobStates.Running} AND c.cancel_requested = {true}
-                       LIMIT 1) cancels)
+                       LIMIT 1) cancels) AS reasons,
+                   CAST(NULL AS text) AS queue, {false} AS keyed{dueQueues}
                  """,
                 ct)
             .ConfigureAwait(false);
-        return (ClaimReasons)reasons;
-    }
-
-    // Rows that say whether a job is due that this node may start, for a LIMIT 1 around them.
-    //
-    // On PostgreSQL a read of its own per queue, which walks the index over the waiting jobs from the job due first and
-    // stops at the first that may start; a queue is read only when those before it have none. One read over all queues
-    // cannot do that: the queue is a column there, so the pauses and the holds become anti-joins, for which the planner
-    // expects one row to be left, and it charges the LIMIT 1 for a scan of every waiting job. That estimate passes
-    // jit_above_cost at some 12,000 waiting jobs, and PostgreSQL then compiles the statement at every poll, for 30 to
-    // 250 ms. With the queue as a value both are looked up once, and the estimate does not depend on the backlog.
-    private SqlStatement AnyDue(IReadOnlyCollection<string> queues, IReadOnlyCollection<string> known, DateTimeOffset now) {
-        // An empty list binds no IN list, and there is nothing to look for.
-        if (queues.Count == 0) return SqlStatement.Verbatim("SELECT 1 WHERE 1 = 0");
-        if (Provider != StoreProvider.PostgreSql) return DueIn(new SqlStatement($"j.queue IN {queues}"), QueueColumn);
-
-        var any = SqlStatement.Empty;
-        var union = SqlStatement.Empty;
-        foreach (var queue in queues) {
-            var name = new SqlStatement($"{queue}");
-            var due = DueIn(new SqlStatement($"j.queue = {name}"), name);
-            any = new SqlStatement($"{any}{union}SELECT 1 FROM ({due} ORDER BY j.due_on_utc, j.id LIMIT 1) next");
-            union = SqlStatement.Verbatim(" UNION ALL ");
+        // One row without a queue, and one per queue with a due job.
+        var reasons = ClaimReasons.None;
+        var due = new List<DueQueue>();
+        foreach (var row in rows) {
+            reasons |= (ClaimReasons)row.Reasons;
+            if (row.Queue is { } queue) due.Add(new DueQueue(queue, row.Keyed));
         }
 
-        return any;
+        return new PollRead(reasons, due);
+    }
+
+    // The due jobs of the read, in the form each database reads them best.
+    //
+    // On PostgreSQL a row per queue with a due job, from a read of its own per queue, which walks the index over the
+    // waiting jobs from the job due first and stops at the first that may start. One read over all queues cannot do that:
+    // the queue is a column there, so the pauses and the holds become anti-joins, for which the planner expects one row to
+    // be left, and it charges a LIMIT 1 for a scan of every waiting job. That estimate passes jit_above_cost at some
+    // 12,000 waiting jobs, and PostgreSQL then compiles the statement at every poll, for 30 to 250 ms. With the queue as a
+    // value both are looked up once, and the estimate does not depend on the backlog.
+    //
+    // On SQLite one read over all queues, and only whether it finds a job: its claims have one form.
+    private (SqlStatement AnyDue, SqlStatement DueQueues) DueReads(IReadOnlyCollection<string> queues,
+        IReadOnlyCollection<string> known, DateTimeOffset now) {
+        // An empty list binds no IN list, and there is nothing to look for.
+        var none = SqlStatement.Verbatim("SELECT 1 WHERE 1 = 0");
+        if (queues.Count == 0) return (none, SqlStatement.Empty);
+        if (Provider != StoreProvider.PostgreSql)
+            return (new SqlStatement($"SELECT 1 {DueIn(new SqlStatement($"j.queue IN {queues}"), QueueColumn)}"),
+                SqlStatement.Empty);
+
+        var due = SqlStatement.Empty;
+        foreach (var queue in queues) {
+            var name = new SqlStatement($"{queue}");
+            due = new SqlStatement(
+                $"""
+                 {due}
+                 UNION ALL SELECT {(int)ClaimReasons.Due}, {name}, next.keyed FROM (
+                     SELECT j.job_key IS NOT NULL AS keyed
+                     {DueIn(new SqlStatement($"j.queue = {name}{From(queue)}"), name)}
+                     ORDER BY j.due_on_utc, j.id
+                     LIMIT 1) next
+                 """);
+        }
+
+        return (none, due);
 
         SqlStatement DueIn(SqlStatement inQueue, SqlStatement queue) {
             return new SqlStatement(
                 $"""
-                 SELECT 1 FROM {Tables.Jobs} j
+                 FROM {Tables.Jobs} j
                  WHERE j.state = {JobStates.Waiting} AND {inQueue} AND j.due_on_utc <= {now} AND j.name IN {known}
                    {Tables.QueueIsOpen(queue, now)}
                    AND (j.job_key IS NULL OR NOT EXISTS (
                        SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
                  """);
         }
+    }
+
+    // Where the last shared claim of a queue found work (ADR-0260). While a transaction is open anywhere in the database,
+    // PostgreSQL keeps the index entries of every job started since, and a look from the beginning walks over all of them
+    // each time. So a look starts at the job due first in the last claim, and once in a while from the beginning, for a job
+    // whose enqueue committed late or whose claim rolled back. Never in a queue with job keys: a job passed over because its
+    // key ran is due earlier than the jobs taken after it.
+    private readonly record struct QueueStart(DateTimeOffset DueOnUtc, long FromTheBeginning);
+
+    /// <summary>How long looks of a queue start where its last claim found work before one starts from the beginning.</summary>
+    internal static readonly TimeSpan LookFromTheBeginning = TimeSpan.FromSeconds(1);
+
+    private DateTimeOffset? StartOf(string queue) {
+        return _starts.TryGetValue(queue, out var start)
+               && Stopwatch.GetElapsedTime(start.FromTheBeginning) < LookFromTheBeginning
+            ? start.DueOnUtc
+            : null;
+    }
+
+    private SqlStatement From(string queue) {
+        return StartOf(queue) is { } from ? new SqlStatement($" AND j.due_on_utc >= {from}") : SqlStatement.Empty;
+    }
+
+    // Once a shared claim committed: the next look of the queue starts at the job due first in it, unless the claim ran out
+    // of due jobs, since then only a look from the beginning can find more.
+    private void KeepStart(string queue, DateTimeOffset? from, IEnumerable<JobRow> started, bool ranOut, JobCatalog catalog) {
+        var first = started.Where(job => job.Queue == queue).Select(static job => (DateTimeOffset?)job.DueOnUtc).Min();
+        if (ranOut || first is not { } due || _keyedQueues.Contains(queue)
+            || catalog.All.Any(job => job.Key is not null && (job.Queue == queue || job.OtherQueues.Contains(queue)))) {
+            _starts.Remove(queue);
+            return;
+        }
+
+        _starts[queue] = new QueueStart(due, from is null ? Stopwatch.GetTimestamp() : _starts[queue].FromTheBeginning);
     }
 
     /// <summary>The jobs of this worker that someone asked to stop, read outside a write transaction.</summary>
@@ -383,6 +458,10 @@ internal sealed class JobStoreWorker(
     /// What <see cref="HasWorkAsync"/> found for this claim. Every reason for a claim made without that read, which then
     /// does everything.
     /// </param>
+    /// <param name="due">
+    /// The queues that read found a due job in, on PostgreSQL. A claim for them alone shares its lock with the claims of
+    /// other nodes when none of them needs a check across nodes (<see cref="MayShare"/>).
+    /// </param>
     /// <returns>The claimed jobs, the moves the sweep made, and whether the worker is still registered.</returns>
     public async Task<ClaimResult> ClaimAsync(
         IReadOnlyCollection<string> known,
@@ -396,30 +475,19 @@ internal sealed class JobStoreWorker(
         JobTimings timings,
         ScheduleClaim? schedules,
         CancellationToken ct,
-        ClaimReasons reasons = ClaimReasons.All) {
+        ClaimReasons reasons = ClaimReasons.All,
+        IReadOnlyList<DueQueue>? due = null) {
         var workerId = WorkerId;
         var stamp = Stopwatch.GetTimestamp();
+        var shared = schedules is null && MayShare(reasons, due, acrossNodes) ? due : null;
         await using var scope = Scopes.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<ISqlDatabase>();
+        if (shared is [var only] && reasons == ClaimReasons.Due)
+            return await ClaimQueueAsync(database, only.Queue, known, catalog, room, time, timings, stamp, ct)
+                .ConfigureAwait(false);
+
         await using var tx = await database.BeginTransactionAsync(ct).ConfigureAwait(false);
-        // The claim holds the lock, so its own worker is alive: it renews here too, which on SQLite is the renewal that
-        // got past a long transaction first. On PostgreSQL the renewal's statement takes the lock, which saves the claims
-        // of every node a round trip: the lease clock is read once the lock is held, since it is computed from the joined
-        // row; a worker row that is gone ends the claim, whether the lock was taken or not; and every later statement takes
-        // a snapshot of its own (read committed), so it sees what the claims before this one committed.
-        var (takeLock, fromLock) = Provider == StoreProvider.PostgreSql
-            ? (new SqlStatement(
-                    $"WITH claim AS MATERIALIZED (SELECT pg_advisory_xact_lock(hashtextextended({Tables.ClaimLock}, 0))) "),
-                SqlStatement.Verbatim("FROM claim "))
-            : (SqlStatement.Empty, SqlStatement.Empty);
-        var renewed = await tx.ExecuteAsync(
-                $"""
-                 {takeLock}UPDATE {Tables.Workers}
-                 SET lease_until = {JobStatements.LeaseClock(Provider, timings.LeaseDuration)}, suspected_on = NULL
-                 {fromLock}WHERE id = {workerId}
-                 """,
-                ct)
-            .ConfigureAwait(false);
+        var renewed = await tx.ExecuteAsync(LockAndRenew(workerId, timings, shared is not null), ct).ConfigureAwait(false);
         if (renewed == 0) {
             await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
             return new ClaimResult { WorkerId = workerId, Registered = false };
@@ -457,7 +525,9 @@ internal sealed class JobStoreWorker(
 
         var (rooms, places) = room();
         var turns = _shares.Begin(rooms);
-        var claimed = await StartDueAsync(tx, turns, places, acrossNodes, known, workerId, now, ct).ConfigureAwait(false);
+        var read = new Dictionary<string, DueJobs>(StringComparer.Ordinal);
+        var claimed = await StartDueAsync(tx, turns, places, acrossNodes, known, shared, read, workerId, now, ct)
+            .ConfigureAwait(false);
 
         var cancels = reasons.HasFlag(ClaimReasons.Cancels)
             ? await CancelRequestsAsync(tx, workerId, ct).ConfigureAwait(false)
@@ -465,30 +535,10 @@ internal sealed class JobStoreWorker(
         // Without the stopping token: a claim that commits must answer its jobs, so the shutdown waits for them or lets
         // them go; one cancelled during its commit could have taken jobs that no run owns.
         await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
-        _shares.Keep(turns);
-        // Counted once the claim committed: a claim that rolled back started and ended nothing.
-        if (JobTelemetry.Started.Enabled || JobTelemetry.StartDelay.Enabled)
-            foreach (var job in claimed)
-                JobTelemetry.RecordStarted(JobTelemetry.NameOf(catalog, job.Name), job.Queue, now - job.DueOnUtc);
-        if (written is not null && JobTelemetry.EndsCounted(endCount))
-            foreach (var (job, state) in written)
-                JobTelemetry.RecordWritten(JobTelemetry.NameOf(catalog, job.Name), job.Queue, state, failedAttempt: false,
-                    endCount);
-        // Spec 0082, FR-028: the jobs this claim started, moved and enqueued, once it committed.
-        if (Changes is { } changes) {
-            foreach (var job in claimed) changes.Changed(JobChange.Of(job, Key));
-            foreach (var (job, state) in written!)
-                changes.Changed(JobChange.Ended(job, state, Key, now, catalog.TryGetByName(job.Name, out var descriptor)
-                    ? descriptor.Name
-                    : job.Name, null));
-            if (scheduled is not null)
-                foreach (var change in scheduled.Changes)
-                    changes.Changed(change);
-        }
-        Renewed(workerId, stamp);
-        lock (_registration)
-            if (WorkerId == workerId)
-                LeaseLapsed = false;
+        if (shared is not null)
+            foreach (var (queue, jobs) in read)
+                KeepStart(queue, jobs.From, claimed, jobs.RanOut, catalog);
+        Committed(workerId, stamp, turns, claimed, written, scheduled, catalog, now);
         return new ClaimResult {
             WorkerId = workerId, Registered = true, Claimed = claimed, Moved = moved,
             Unowned = unowned.Count - unownedHeld, Held = unownedHeld + lostHeld, CancelRequests = cancels,
@@ -496,20 +546,181 @@ internal sealed class JobStoreWorker(
         };
     }
 
+    /// <summary>
+    /// Whether a claim may take its lock shared (ADR-0260): it has nothing to do but to start due jobs, and the queues they
+    /// wait in have no limit across nodes and a job without a key due first. Such claims run side by side, and
+    /// <c>FOR UPDATE SKIP LOCKED</c> gives them different jobs. What has to be alone takes the lock exclusively: a job with a
+    /// key and a limit across nodes, which are checked against what every node runs, the moves of lost runs and the
+    /// schedules; a pause and a hold do too, so no claim that began before one starts a job of its queue after it.
+    /// </summary>
+    /// <remarks>
+    /// A shared claim starts no job with a key. It passes over one that is due, which the next read of a poll then finds
+    /// first in its queue, so that claim takes the lock exclusively and starts it.
+    /// </remarks>
+    private bool MayShare(ClaimReasons reasons, IReadOnlyList<DueQueue>? due, Func<string, int?> acrossNodes) {
+        return Provider == StoreProvider.PostgreSql && due is { Count: > 0 }
+               && (reasons & ~(ClaimReasons.Due | ClaimReasons.Cancels)) == ClaimReasons.None
+               && due.All(queue => !queue.Keyed && acrossNodes(queue.Queue) is null);
+    }
+
+    // The claim holds the lock, so its own worker is alive: it renews here too, which on SQLite is the renewal that
+    // got past a long transaction first. On PostgreSQL the renewal's statement takes the lock, which saves the claims
+    // of every node a round trip: the lease clock is read once the lock is held, since it is computed from the joined
+    // row; a worker row that is gone ends the claim, whether the lock was taken or not; and every later statement takes
+    // a snapshot of its own (read committed), so it sees what the claims before this one committed.
+    private SqlStatement LockAndRenew(Guid workerId, JobTimings timings, bool shared) {
+        var (takeLock, fromLock) = Provider == StoreProvider.PostgreSql
+            ? (new SqlStatement(
+                    $"WITH claim AS MATERIALIZED (SELECT {LockFunction(shared)}(hashtextextended({Tables.ClaimLock}, 0))) "),
+                SqlStatement.Verbatim("FROM claim "))
+            : (SqlStatement.Empty, SqlStatement.Empty);
+        return new SqlStatement(
+            $"""
+             {takeLock}UPDATE {Tables.Workers}
+             SET lease_until = {JobStatements.LeaseClock(Provider, timings.LeaseDuration)}, suspected_on = NULL
+             {fromLock}WHERE id = {workerId}
+             """);
+    }
+
+    private static SqlStatement LockFunction(bool shared) {
+        return shared
+            ? SqlStatement.Verbatim("pg_advisory_xact_lock_shared")
+            : SqlStatement.Verbatim("pg_advisory_xact_lock");
+    }
+
+    /// <summary>
+    /// The shared claim of the one queue that has due jobs, in one round trip (ADR-0260): the lock with the renewal, the
+    /// jobs, and the commit.
+    /// </summary>
+    /// <remarks>
+    /// The transaction is the batch's own text, since a driver's commit is a round trip more, and names its isolation
+    /// level as the driver's would: under read committed each statement has a snapshot of its own, so the look for jobs
+    /// sees every pause and hold that committed before the claim got its lock. The room is counted before the lock is held;
+    /// a shared claim hardly waits for it.
+    /// </remarks>
+    private async Task<ClaimResult> ClaimQueueAsync(ISqlDatabase database, string queue, IReadOnlyCollection<string> known,
+        JobCatalog catalog, Func<NodeRoom> room, TimeProvider time, JobTimings timings, long stamp, CancellationToken ct) {
+        var workerId = WorkerId;
+        await using var session = await database.OpenSessionAsync(ct).ConfigureAwait(false);
+        var connection = await session.GetConnectionAsync(ct).ConfigureAwait(false);
+        var (rooms, places) = room();
+        var turns = _shares.Begin(rooms);
+        var limit = Math.Min(places, rooms.FirstOrDefault(candidate => candidate.Queue == queue).Room);
+        var from = StartOf(queue);
+        var now = time.GetUtcNow();
+        await using var batch = connection.CreateBatchToRun(
+            SqlStatement.Verbatim("BEGIN ISOLATION LEVEL READ COMMITTED"),
+            new SqlStatement($"{LockAndRenew(workerId, timings, shared: true)} RETURNING id"),
+            // The ids as an array: a join could make the planner read the whole table for a few rows.
+            new SqlStatement(
+                $"""
+                 UPDATE {Tables.Jobs}
+                 {Started(workerId, now)}
+                 WHERE id = ANY(ARRAY(
+                         SELECT j.id FROM {Tables.Jobs} j
+                         WHERE j.state = {JobStates.Waiting} AND j.queue = {queue}{From(queue)} AND j.due_on_utc <= {now}
+                           AND j.name IN {known}
+                           {Tables.QueueIsOpen(new SqlStatement($"{queue}"), now)}
+                           AND j.job_key IS NULL
+                         ORDER BY j.due_on_utc, j.id
+                         LIMIT {limit}{JobStatements.ForUpdate(Provider, skipLocked: true)}))
+                   AND EXISTS (SELECT 1 FROM {Tables.Workers} w WHERE w.id = {workerId})
+                 RETURNING {JobStatements.Columns}
+                 """),
+            SqlStatement.Verbatim("COMMIT"));
+        // Without the stopping token from here on, as a claim's commit: the batch commits on the server, and one cancelled
+        // on its way could have taken jobs that no run owns.
+        ct.ThrowIfCancellationRequested();
+        bool renewed;
+        List<JobRow> claimed;
+        await using (var reader = await batch.ExecuteReaderAsync(CancellationToken.None).ConfigureAwait(false)) {
+            renewed = await reader.ReadAsync(CancellationToken.None).ConfigureAwait(false);
+            await reader.NextResultAsync(CancellationToken.None).ConfigureAwait(false);
+            claimed = await JobRow.SqlMapper.ReadAllAsync(reader, CancellationToken.None).ConfigureAwait(false);
+            // To the end, so an error of the commit is thrown here.
+            while (await reader.NextResultAsync(CancellationToken.None).ConfigureAwait(false)) { }
+        }
+
+        if (!renewed) return new ClaimResult { WorkerId = workerId, Registered = false };
+
+        // RETURNING keeps no order.
+        claimed.Sort(static (left, right) => left.DueOnUtc.CompareTo(right.DueOnUtc) is not 0 and var byDue
+            ? byDue
+            : left.Id.CompareTo(right.Id));
+        // The turns as a claim over all queues would have given them: the others have no due job.
+        for (var taken = 0; taken < places && turns.Next() is { } next;) {
+            if (next.Queue == queue && taken < claimed.Count) {
+                turns.Started(queue);
+                taken++;
+            }
+            else {
+                turns.PassOver(next.Queue);
+            }
+        }
+
+        KeepStart(queue, from, claimed, ranOut: claimed.Count < limit, catalog);
+        Committed(workerId, stamp, turns, claimed, null, null, catalog, now);
+        return new ClaimResult { WorkerId = workerId, Registered = true, Claimed = claimed };
+    }
+
+    // What a claim does once it committed: one that rolled back started, ended and told nothing.
+    private void Committed(Guid workerId, long stamp, QueueShares.Turns turns, IReadOnlyList<JobRow> claimed,
+        List<(JobRow Job, string State)>? written, ScheduleStepResult? scheduled, JobCatalog catalog, DateTimeOffset now) {
+        _shares.Keep(turns);
+        if (JobTelemetry.Started.Enabled || JobTelemetry.StartDelay.Enabled)
+            foreach (var job in claimed)
+                JobTelemetry.RecordStarted(JobTelemetry.NameOf(catalog, job.Name), job.Queue, now - job.DueOnUtc);
+        if (written is not null && JobTelemetry.EndsCounted(endCount))
+            foreach (var (job, state) in written)
+                JobTelemetry.RecordWritten(JobTelemetry.NameOf(catalog, job.Name), job.Queue, state, failedAttempt: false,
+                    endCount);
+        // Spec 0082, FR-028: the jobs this claim started, moved and enqueued.
+        if (Changes is { } changes) {
+            foreach (var job in claimed) changes.Changed(JobChange.Of(job, Key));
+            foreach (var (job, state) in written ?? [])
+                changes.Changed(JobChange.Ended(job, state, Key, now, catalog.TryGetByName(job.Name, out var descriptor)
+                    ? descriptor.Name
+                    : job.Name, null));
+            if (scheduled is not null)
+                foreach (var change in scheduled.Changes)
+                    changes.Changed(change);
+        }
+
+        Renewed(workerId, stamp);
+        lock (_registration)
+            if (WorkerId == workerId)
+                LeaseLapsed = false;
+    }
+
+    // What the start of a job writes to its row.
+    private static SqlStatement Started(Guid workerId, DateTimeOffset now) {
+        return new SqlStatement(
+            $"""
+             SET state = {JobStates.Running}, worker_id = {workerId}, attempt = attempt + 1, started_on_utc = {now},
+                 cancel_requested = {false}, postponed = {false}
+             """);
+    }
+
     // Gives the free places one by one to the queue whose turn it is, and starts the jobs they get in one statement. A
     // queue is read at its first turn, once: the read answers enough candidates for every place that is left, so its later
-    // turns ask nothing, and a queue whose turn does not come is not read (spec 0093, FR-018).
+    // turns ask nothing, and a queue whose turn does not come is not read (spec 0093, FR-018). A shared claim passes over the
+    // queues its poll's read found no due job in: one of them could need the lock alone.
     private async Task<List<JobRow>> StartDueAsync(
         ISqlTransaction tx, QueueShares.Turns turns, int places, Func<string, int?> acrossNodes,
-        IReadOnlyCollection<string> known, Guid workerId, DateTimeOffset now, CancellationToken ct) {
-        var due = new Dictionary<string, DueJobs>(StringComparer.Ordinal);
+        IReadOnlyCollection<string> known, IReadOnlyList<DueQueue>? shared, Dictionary<string, DueJobs> due, Guid workerId,
+        DateTimeOffset now, CancellationToken ct) {
         // Across the queues: two jobs of one key may wait in two of them, and nothing here is written before the end.
         var keys = new HashSet<string>(StringComparer.Ordinal);
         var ids = new List<Guid>();
         while (ids.Count < places && turns.Next() is { } next) {
+            if (shared is not null && !shared.Any(queue => queue.Queue == next.Queue)) {
+                turns.PassOver(next.Queue);
+                continue;
+            }
+
             if (!due.TryGetValue(next.Queue, out var jobs))
                 due[next.Queue] = jobs = await ReadDueAsync(tx, next.Queue, Math.Min(next.Room, places - ids.Count),
-                        acrossNodes, known, keys, now, ct)
+                        acrossNodes, known, keys, shared is not null, now, ct)
                     .ConfigureAwait(false);
 
             if (jobs.Next(keys) is { } id) {
@@ -526,8 +737,7 @@ internal sealed class JobStoreWorker(
         var started = await tx.QueryAsync<JobRow>(
                 $"""
                  UPDATE {Tables.Jobs}
-                 SET state = {JobStates.Running}, worker_id = {workerId}, attempt = attempt + 1, started_on_utc = {now},
-                     cancel_requested = {false}, postponed = {false}
+                 {Started(workerId, now)}
                  WHERE id IN {ids} AND state = {JobStates.Waiting}
                  RETURNING {JobStatements.Columns}
                  """,
@@ -539,7 +749,8 @@ internal sealed class JobStoreWorker(
     }
 
     private async Task<DueJobs> ReadDueAsync(ISqlTransaction tx, string queue, int room, Func<string, int?> acrossNodes,
-        IReadOnlyCollection<string> known, IReadOnlyCollection<string> taken, DateTimeOffset now, CancellationToken ct) {
+        IReadOnlyCollection<string> known, IReadOnlyCollection<string> taken, bool shared, DateTimeOffset now,
+        CancellationToken ct) {
         if (room <= 0) return DueJobs.None;
 
         if (acrossNodes(queue) is { } across) {
@@ -554,29 +765,43 @@ internal sealed class JobStoreWorker(
         // held one (spec 0092) answer none: both are read in this statement, by the primary keys of tables that are empty
         // on almost every host, so they cost the claim no round trip, and they are exact, since a pause and a hold take
         // the claim's lock to commit.
-        var limit = Math.Min(room * 4, 400);
+        // A shared claim starts no job with a key, so it needs none.
+        var limit = shared ? room : Math.Min(room * 4, 400);
+        var from = shared ? StartOf(queue) : null;
         // The jobs of the keys this claim took from other queues run only once it writes its starts. Without this the
         // candidates could all be of such a key, and a place would stay empty although a later job of the queue may start.
         var notTaken = taken.Count == 0 ? SqlStatement.Empty : new SqlStatement($"j.job_key NOT IN {taken} AND ");
+        var mayStart = shared
+            ? SqlStatement.Verbatim("j.job_key IS NULL")
+            : new SqlStatement(
+                $"""
+                 (j.job_key IS NULL OR {notTaken}NOT EXISTS (
+                       SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
+                 """);
         var candidates = await tx.QueryAsync<JobCandidate>(
                 $"""
                  SELECT j.id, j.job_key FROM {Tables.Jobs} j
-                 WHERE j.state = {JobStates.Waiting} AND j.queue = {queue} AND j.due_on_utc <= {now}
-                   AND j.name IN {known}
+                 WHERE j.state = {JobStates.Waiting} AND j.queue = {queue}{(shared ? From(queue) : SqlStatement.Empty)}
+                   AND j.due_on_utc <= {now} AND j.name IN {known}
                    {Tables.QueueIsOpen(new SqlStatement($"{queue}"), now)}
-                   AND (j.job_key IS NULL OR {notTaken}NOT EXISTS (
-                       SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
+                   AND {mayStart}
                  ORDER BY j.due_on_utc, j.id
                  LIMIT {limit}{JobStatements.ForUpdate(Provider, skipLocked: true)}
                  """,
                 ct)
             .ConfigureAwait(false);
-        return new DueJobs(candidates, room);
+        return new DueJobs(candidates, room, limit, from);
     }
 
     // The due jobs of one queue as the claim read them, in the order of their due times, and how many it may still start.
-    private sealed class DueJobs(IReadOnlyList<JobCandidate> candidates, int room) {
-        public static DueJobs None => new([], 0);
+    private sealed class DueJobs(IReadOnlyList<JobCandidate> candidates, int room, int limit, DateTimeOffset? from) {
+        public static DueJobs None => new([], 0, 0, null);
+
+        // Where the read began, or null for the beginning.
+        public DateTimeOffset? From => from;
+
+        // Whether the claim took every due job the read could find.
+        public bool RanOut => _next >= candidates.Count && candidates.Count < limit;
 
         private int _next;
         private int _room = room;
@@ -929,6 +1154,19 @@ internal enum ClaimReasons {
     All = Due | Sweep | Unowned | Cancels
 }
 
+/// <summary>What the read of a poll found (<see cref="JobStoreWorker.HasWorkAsync"/>).</summary>
+/// <param name="Reasons">What a claim has to do.</param>
+/// <param name="Due">On PostgreSQL the queues with a due job; empty on SQLite, whose claims have one form.</param>
+internal sealed record PollRead(ClaimReasons Reasons, IReadOnlyList<DueQueue> Due) {
+    /// <summary>A claim made without the read.</summary>
+    public static readonly PollRead Skipped = new(ClaimReasons.All, []);
+}
+
+/// <summary>A queue with a due job that may start.</summary>
+/// <param name="Queue">The queue.</param>
+/// <param name="Keyed">Whether the job due first has a key, so that only a claim that is alone may start it.</param>
+internal readonly record struct DueQueue(string Queue, bool Keyed);
+
 /// <summary>What one claim did.</summary>
 internal sealed record ClaimResult {
     /// <summary>The worker the claim renewed: every answer of the claim is about it.</summary>
@@ -982,6 +1220,19 @@ internal sealed partial record JobQueueName {
     public required string Name { get; init; }
 
     public required DateTimeOffset DueOnUtc { get; init; }
+}
+
+/// <summary>
+/// A row of the read of a poll: the reasons for a claim, and on PostgreSQL a queue with a due job and whether the one due
+/// first has a key.
+/// </summary>
+[SqlRecord("elarion_jobs")]
+internal sealed partial record PollRow {
+    public required long Reasons { get; init; }
+
+    public string? Queue { get; init; }
+
+    public required bool Keyed { get; init; }
 }
 
 /// <summary>How many jobs of a stored name wait.</summary>

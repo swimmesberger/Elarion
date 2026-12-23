@@ -222,9 +222,10 @@ would no longer commit with the caller's data.
 - **One due-time column** is delay, retry time and wake-up. A partial index covers waiting rows only.
 - **The claim** is one short transaction: return the jobs of dead workers, then take due rows whose name this node
   knows, whose key is free and whose queue has room. It runs under one advisory lock, so limits and keys are exact; a
-  unique index on the key of running rows is the second line. One claim runs at a time per store today;
-  [ADR-0260](decisions/0260-the-job-store-is-the-queue-and-its-claim-stops-waiting-for-the-store.md) lets claims of queues
-  without keys and limits across nodes run side by side, and is not built yet.
+  unique index on the key of running rows is the second line. On PostgreSQL claims of jobs without a key,
+  in queues without a limit across nodes, run side by side
+  ([ADR-0260](decisions/0260-the-job-store-is-the-queue-and-its-claim-stops-waiting-for-the-store.md)); every other claim
+  is alone in its store.
   "Whose name this node knows" is what makes a rolling deployment safe.
 - **The lease belongs to the worker process, not to the job.** A worker has a random id and one row it renews every
   ten seconds; a job names its worker and its attempt number. Every later write checks that attempt, so a worker that
@@ -463,7 +464,8 @@ Slices 1 and 2 supersede ADR-0025 and amend ADR-0123 (which names the outbox and
   Neither ran under load, with several real nodes, or under NativeAOT. Slice 1 starts with both lease tests as real
   tests.
 - **Not measured**: the claim across many tenant stores. The claim under load is measured: with ten nodes one database
-  starts 2,700 to 3,200 jobs per second ([plan 0068](../specs/0068-durable-jobs.plan.md), "With the cheaper claim").
+  starts 5,400 to 5,600 jobs per second ([plan 0068](../specs/0068-durable-jobs.plan.md), "With claims that share the
+  lock").
 - **Work for the whole application under a store per tenant.** Jobs live in the tenants' stores.
   [ADR-0224](decisions/0224-tenancy-builds-on-jobs.md) keeps a job across tenants in the catalog.
 - **Durable objects**: a review ran a model of them with plain SQL, not with Elarion's worker. Whether the class earns

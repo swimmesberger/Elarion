@@ -1,12 +1,13 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0260: The job store is the queue, and its claim stops waiting for the whole store"
-description: "Elarion builds no queue core below its job store: most of what jobs need sits inside the claim, so the core would be the job store under another name, and a leaner table is only a little faster. Instead a claim takes the store's lock shared unless its queue has job keys or a limit across nodes, and goes to the database in one round trip; integration events then move onto jobs as ADR-0232 decided, and strict order per key is an option that frees the next job when the one before it ends."
+description: "Elarion builds no queue core below its job store: most of what jobs need sits inside the claim, so the core would be the job store under another name, and a leaner table is only a little faster. Instead a claim takes the store's lock shared unless a job with a key is due first or a queue has a limit across nodes, and goes to the database in one round trip; integration events then move onto jobs as ADR-0232 decided, and strict order per key is an option that frees the next job when the one before it ends."
 status: stable
 ---
 # ADR-0260: The job store is the queue, and its claim stops waiting for the whole store
 
-- Status: Accepted (2026-12-23, not built; [Migration](#migration) says in which steps)
+- Status: Accepted (2026-12-23); steps 1 to 3 of the [Migration](#migration) are built, and point 3 was changed while
+  building
 - Date: 2026-12-23
 - Related: [ADR-0062](0062-role-affine-routing-and-outbox-delivery.md) (delivery bound to a role),
   [ADR-0073](0073-leased-work-rows.md) (leased work rows),
@@ -14,7 +15,7 @@ status: stable
   [ADR-0226](0226-postgresql-first-sqlite-second.md) (PostgreSQL first),
   [ADR-0232](0232-an-integration-event-is-delivered-as-one-job-per-consumer.md) (events as jobs),
   [ADR-0253](0253-queues-of-one-priority-share-a-node-s-starts-by-their-weights.md) (queue weights)
-- Amends, once its step 2 is built: [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md), point 12 ("one claim runs
+- Amends: [ADR-0221](0221-a-durable-job-is-a-command-that-runs-later.md), point 12 ("one claim runs
   at a time per database"), and ADR-0232, open question 2 (a claim without the store-wide lock)
 
 ## Context
@@ -66,12 +67,18 @@ whole store. Both were built as a throwaway prototype and measured.
 
 3. **A claim takes the store's lock shared, unless it has to be alone.** On PostgreSQL the claim's advisory transaction
    lock gets two modes:
-   - **Shared**, for a queue in which no job this build knows has a `[JobKey]` and which has no limit across nodes. Such
-     claims run side by side; `FOR UPDATE SKIP LOCKED` gives them different jobs. This form takes only rows without a key,
-     so a keyed row that another version of the application wrote is never started without its check.
-   - **Exclusive**, as today, for a queue with keys or a limit across nodes, for the sweep, for moving lost runs and for
-     the schedules. A pause and a hold already take the lock exclusive, so they stay exact: no claim that began before
-     starts a job after they commit.
+   - **Shared**, when the claim only starts due jobs, none of their queues has a limit across nodes, and in each of them
+     the job due first has no key. Such claims run side by side; `FOR UPDATE SKIP LOCKED` gives them different jobs. This
+     form takes only rows without a key and passes over the others.
+   - **Exclusive**, as before, when a job with a key is due first or a queue has a limit across nodes, for the sweep, for
+     moving lost runs and for the schedules. A pause and a hold already take the lock exclusive, so they stay exact: no
+     claim that began before starts a job after they commit.
+
+   The poll's read decides it from the rows: it reports for each queue with a due job whether the first one has a key. A
+   job with a key that a shared claim passed over is then the first one of its queue, so the next claim takes the lock
+   alone and starts it. A rule by the declarations of the build, the first wording of this point, would have made a queue
+   exclusive for one `[JobKey]` in it, and would never have started a keyed row that another version of the application
+   wrote into a queue without keys.
 
    PostgreSQL serves a waiting exclusive request before later shared ones, so claims that share the lock cannot starve
    one that needs it alone.
@@ -89,8 +96,10 @@ whole store. Both were built as a throwaway prototype and measured.
 6. **A shared claim starts where the last one of its queue found work.** An open transaction keeps the index entries of
    every job that was started since, and each claim walks over them again. A worker therefore remembers the oldest due
    time its last claim of a queue took and looks from there. Once a second, and whenever it found less than it had room
-   for, it looks from the beginning, which finds a job that committed late with an older due time. A queue with keys
-   does not do this: a job skipped because its key runs has an older due time than the jobs taken after it.
+   for, it looks from the beginning, which finds a job that committed late with an older due time. When nothing is due from
+   there on, it looks from the beginning at once, so a queue that ran empty delays nothing. A queue with keys, declared by
+   a job of this build or seen in a row, does not do this: a job skipped because its key runs has an older due time than
+   the jobs taken after it.
 
 7. **Lease, fence and end stay as ADR-0221 decided them.** The lease is on the worker's row, every later write names
    worker and attempt, and a transactional handler ends its job in its own commit. A delivery is such a job, so its
@@ -227,8 +236,23 @@ after 10,000 finished jobs and 0.97 ms after 20,000, against 0.16 ms without. Th
 | Lean table, row moved to a history | 1,685 bytes | 4,973 bytes |
 | Lean table, payload stored once | 1,360 bytes | 3,237 bytes |
 
-**Not measured:** nodes on machines of their own, a managed database with a slower commit, large payloads, and the
-shared claim inside the real worker.
+**The real worker with steps 2 and 3**, by the load mode, former and new code in turns on the same machine, three quiet
+runs each, on 2026-12-23 after step 1 ([plan 0068](../../specs/0068-durable-jobs.plan.md), "With claims that share the
+lock"):
+
+| Transactional job | Former claim | New claim |
+|---|---|---|
+| 1 node, no work | 2,435–2,662 | 2,705–2,901 |
+| 10 nodes, no work | 3,643–3,741 | 5,444–5,609 |
+| 10 nodes, 5 ms | 2,857–3,538 | 4,375–4,546 |
+| 10 nodes, no work, beside an open transaction | 2,777–2,893 | 4,373–4,523 |
+| the same without the memory of point 6 | | 3,859–3,882 |
+
+The gain at ten nodes is 1.5 times, not the prototype's two and a half. The lock is no longer what limits: a former claim
+waited 34 ms for it, and with the new one hardly a session waits for it. Sessions now wait for the log to be written
+at the commit of each job's own transaction.
+
+**Not measured:** nodes on machines of their own, a managed database with a slower commit, and large payloads.
 
 ## Migration
 
@@ -239,8 +263,11 @@ Each step ships on its own and is useful without the next:
    job in the order of the index, or it runs with `jit` off. Bar: 40,000 waiting jobs drain at the rate of 10,000.
 2. **The shared lock**, for queues without keys and limits, with the condition on the key, and **the claim in one round
    trip** (points 3 and 4). Bar: at ten nodes with handlers that do nothing, at least twice the rate of today in the load
-   mode, and no lower rate at one node.
-3. **The memory of the last claim** (point 6). Bar: the load mode keeps its rate beside an open transaction.
+   mode, and no lower rate at one node. *Built; the first half of the bar is missed:* 1.5 times the rate at ten nodes,
+   about a tenth more at one.
+3. **The memory of the last claim** (point 6). Bar: the load mode keeps its rate beside an open transaction. *Built; the
+   bar is missed:* the rate falls by a fifth, as the former claim's did, and would fall by three tenths without the
+   memory.
 4. **A role on a job** (ADR-0232, point 7), which the alarms of actors with a home need as well.
 5. **Deliveries as jobs**: the generator emits a job per consumer, the bus on the job store writes them, and the
    queue `events` gets room of its own. The outbox's worker stays for this release and only drains what waits, which
@@ -248,8 +275,7 @@ Each step ships on its own and is useful without the next:
 6. **The outbox package goes**, with its table, options and pages.
 7. **Strict order per key**, when an application needs it, with a spec of its own.
 
-Step 1 is a bug fix with a test of the statement's plan. Steps 2 and 3 need a change to the plan of spec 0068, steps 4 to
-6 the spec that ADR-0232 asks for.
+Step 1 was a bug fix with a test of the statement's plan. Steps 2 and 3 changed the plan of spec 0068; steps 4 to 6 need the spec that ADR-0232 asks for.
 
 ## Consequences
 
@@ -266,10 +292,11 @@ Bad:
 - **The claim has two modes.** A test has to run each pair of them side by side, and the choice of the mode is a rule a
   reader must know. A wrong choice would break a limit across nodes silently; for a key the unique index over running
   keys is the second line.
-- **One keyed job makes its whole queue exclusive.** An application that puts everything into `default` with one
-  `[JobKey]` gains only the round trips there. The page has to say: give keyed jobs a queue of their own when starts per
-  second matter.
-- An exclusive claim still stops the others while it runs.
+- **Jobs with keys keep the ceiling of one claim at a time**, and their claims stop the others while they run. In a queue
+  that mixes both, a claim is exclusive whenever a job with a key is due first. An application that needs many starts per
+  second gives its keyed jobs a queue of their own, which helps the memory of point 6 as well.
+- A shared claim passes over a due job with a key for the jobs behind it, so such a job can start one claim later than its
+  due time says.
 - The database does more work at once. At ten nodes the limit is then its commits, not its lock.
 - A job that commits more than a claim's distance late, with an older due time, starts up to a second later than today
   (point 6).
@@ -333,8 +360,8 @@ a queue, and that stays.
 
 ## Open questions
 
-1. Does the real worker reach the prototype's rates? The prototype has no dependency injection, no pipeline and no
-   serialization. Step 2 answers it in the load mode.
+1. Does the real worker reach the prototype's rates? No, answered on 2026-12-23: 5,444 to 5,609 jobs a second at ten
+   nodes against 7,919 to 8,207. What is left is the commit of each job, not the claim.
 2. The default room of the queue `events` (ADR-0232, open question 3) and its other open questions 5 and 6 stay with the
    spec of that record.
 3. Should a blocked job behind one that failed for good stay blocked by default? Point 8 says yes. An application that

@@ -653,9 +653,9 @@ operator can pause it: no node starts a job of a paused queue until it is resume
 _Avoid_: message queue, topic, channel, lane
 
 **Shared claim**:
-A worker's claim of due jobs that runs beside the claims of other nodes, used for a queue without job keys and without
-a limit across nodes. An **exclusive claim** runs alone in its store, because it checks a key or such a limit (ADR-0260,
-not built yet).
+A worker's claim of due jobs that runs beside the claims of other nodes, used where the jobs due first have no key and
+their queues no limit across nodes. An **exclusive claim** runs alone in its store, because it checks a key or such a
+limit, or does more than start due jobs (ADR-0260).
 _Avoid_: lock-free claim (it takes the store's lock, shared), parallel claim
 
 **Blocked job**:

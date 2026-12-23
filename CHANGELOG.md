@@ -1622,6 +1622,13 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **Nodes take jobs side by side on PostgreSQL** (`Elarion.Jobs`, spec 0068, ADR-0260). A worker's claim no longer waits
+  for the claims of the other nodes, unless a job with a `[JobKey]` is due first or a queue has a limit across nodes, and a
+  claim of one queue is one round trip instead of four. On the machine of the measurements ten nodes with handlers that do
+  nothing start 5,444 to 5,609 jobs per second instead of 3,643 to 3,741, and one node 2,705 to 2,901 instead of 2,435 to
+  2,662. Limits, keys, pauses and holds stay exact. A due job with a key can start one claim after jobs without one that are
+  due later, and a job whose enqueue committed late can start up to a second later. SQLite is unchanged. What to do:
+  nothing; give jobs with a key a queue of their own where many starts per second matter.
 - **Device keys rest encrypted** (`Elarion.Devices.PostgreSql`, spec 0101, ADR-0262) **[BREAKING]**:
   `elarion_device_keys` holds each device's HMAC key as a protected value bound to its device id, so a dump or a backup
   signs in as no device. The host needs an `IColumnProtector`, in Development too, or it does not start: reference

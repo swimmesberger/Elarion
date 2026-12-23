@@ -677,9 +677,9 @@ internal sealed class JobWorker : BackgroundService {
         // A schedule's time that is due by this node's copy of the rows makes the claim, which handles it under its lock;
         // while none is, the schedules send no statement (spec 0069).
         var schedules = await DueSchedulesAsync(store, now, ct).ConfigureAwait(false);
-        var reasons = schedules is null && !store.RenewalDue(_timings)
+        var (reasons, due) = schedules is null && !store.RenewalDue(_timings)
             ? await store.HasWorkAsync(kind.Known, queuesWithRoom, owned, now, ct).ConfigureAwait(false)
-            : ClaimReasons.All;
+            : PollRead.Skipped;
         if ((reasons & ~ClaimReasons.Cancels) == ClaimReasons.None) {
             if (reasons.HasFlag(ClaimReasons.Cancels))
                 StopForRequests(await store.ReadCancelRequestsAsync(ct).ConfigureAwait(false));
@@ -690,7 +690,7 @@ internal sealed class JobWorker : BackgroundService {
         var result = await store.ClaimAsync(
                 kind.Known, owned, _catalog, () => Room(kind, options, _runs.Values.ToList()),
                 queue => options.Queues.TryGetValue(queue, out var limits) ? limits.AcrossNodes : null,
-                _time, Random.Shared.NextDouble, _json.Options, _timings, schedules, ct, reasons)
+                _time, Random.Shared.NextDouble, _json.Options, _timings, schedules, ct, reasons, due)
             .ConfigureAwait(false);
         Interlocked.Increment(ref _claims);
         if (result.Schedules is { } scheduled) Scheduled(store, scheduled, now);

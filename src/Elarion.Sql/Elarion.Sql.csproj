@@ -55,6 +55,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Elarion.Sql.Tenancy"/>
+    <!-- The job worker's claim sends its statements in one round trip (ADR-0260), in the form the tier runs them. -->
+    <InternalsVisibleTo Include="Elarion.Jobs"/>
     <InternalsVisibleTo Include="Elarion.Tests"/>
   </ItemGroup>
 

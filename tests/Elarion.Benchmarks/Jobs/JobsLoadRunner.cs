@@ -37,7 +37,7 @@ namespace Elarion.Benchmarks.Jobs;
 /// </para>
 /// <para>
 /// The claims are counted without a change to the packages: the job worker counts its claim transactions
-/// (<c>JobWorker.Claims</c>), and the jobs of one claim share their start time in <c>elarion_jobs</c>; the outbox's
+/// (<c>JobWorker.Claims</c>), and the jobs of one claim share their worker and start time in <c>elarion_jobs</c>; the outbox's
 /// store is wrapped at its seam (<c>IOutboxStore</c>). The transactional job runs through the transaction and
 /// job-completion stages as a generated pipeline composes them. The arm <c>Outbox</c> delivers to the bare descriptor,
 /// without inbox or transaction, which favours the outbox; the arm <c>Inbox</c> delivers to a consumer in the handler
@@ -57,10 +57,15 @@ namespace Elarion.Benchmarks.Jobs;
 ///       --paced 500 --rate 100 --durable off --timeout 600
 ///   dotnet run --project tests/Elarion.Benchmarks -c Release -- jobs-load --arms Transactional,Inbox --nodes 1 --work 0,1,2
 ///   dotnet run --project tests/Elarion.Benchmarks -c Release -- jobs-load --arms Jobs --weights 1,3,8
+///   dotnet run --project tests/Elarion.Benchmarks -c Release -- jobs-load --arms Transactional --open-transaction
 /// </code>
 /// <para>
 /// With <c>--weights</c> the job declares a queue per weight (spec 0093), the jobs are spread evenly over them, and each
 /// run prints how the first quarter of the starts, in which every queue has work, was shared.
+/// </para>
+/// <para>
+/// With <c>--open-transaction</c> another connection holds a transaction with a snapshot open while the jobs drain, as a
+/// report or a forgotten session does: PostgreSQL then keeps the index entries of every job started since (ADR-0260).
 /// </para>
 /// </summary>
 public static class JobsLoadRunner {
@@ -81,6 +86,8 @@ public static class JobsLoadRunner {
         var durable = Option(args, "--durable", "on") != "off";
         var weights = Option(args, "--weights", "").Split(',', StringSplitOptions.RemoveEmptyEntries)
             .Select(static n => int.Parse(n, CultureInfo.InvariantCulture)).ToArray();
+
+        var openTransaction = args.Contains("--open-transaction");
 
         var scenarios = new List<Scenario>();
         foreach (var milliseconds in work) {
@@ -119,7 +126,7 @@ public static class JobsLoadRunner {
             foreach (var scenario in scenarios) {
                 var result = scenario.Arm is Arm.Outbox or Arm.OutboxAndInbox
                     ? await RunOutboxAsync(connectionString, scenario, count, paced, rate, timeout)
-                    : await RunJobsAsync(connectionString, scenario, count, paced, rate, timeout, weights);
+                    : await RunJobsAsync(connectionString, scenario, count, paced, rate, timeout, weights, openTransaction);
                 results.Add(result);
                 Console.WriteLine(result.ToRow(round));
                 foreach (var line in result.Problems) Console.WriteLine("    ! " + line);
@@ -132,7 +139,8 @@ public static class JobsLoadRunner {
     }
 
     private static async Task<Measurement> RunJobsAsync(
-        string connectionString, Scenario scenario, int count, int paced, int rate, TimeSpan timeout, int[] weights) {
+        string connectionString, Scenario scenario, int count, int paced, int rate, TimeSpan timeout, int[] weights,
+        bool openTransaction) {
         await ExecuteAsync(connectionString, "TRUNCATE elarion_jobs, elarion_job_workers CASCADE");
         var recorder = new LoadRecorder(count + paced);
         var problems = new ProblemLog();
@@ -150,6 +158,14 @@ public static class JobsLoadRunner {
             // The planner's statistics of a table that holds a backlog, as autovacuum gives them to one that has it for long.
             await ExecuteAsync(connectionString, "ANALYZE elarion_jobs");
 
+            await using var beside = new NpgsqlConnection(connectionString);
+            if (openTransaction) {
+                await beside.OpenAsync();
+                await using var open = new NpgsqlCommand(
+                    "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) FROM elarion_job_workers", beside);
+                await open.ExecuteNonQueryAsync();
+            }
+
             var workers = nodes.Select(static node => node.GetRequiredService<JobWorker>()).ToArray();
             await Task.WhenAll(workers.Select(static worker => worker.StartAsync(CancellationToken.None)));
             await WaitAsync(() => recorder.Ran >= count, timeout, () => $"{recorder.Ran:N0} of {count:N0} jobs ran");
@@ -160,6 +176,7 @@ public static class JobsLoadRunner {
                 timeout, () => "jobs that ran did not all end as succeeded");
             var claims = workers.Sum(static worker => (long)worker.Claims);
             var drain = await DrainOfJobsAsync(connectionString);
+            await beside.CloseAsync();
             for (var index = 0; index < weights.Length; index++) {
                 var starts = await ScalarAsync<long>(connectionString,
                     $"SELECT count(*) FROM (SELECT queue FROM elarion_jobs ORDER BY started_on_utc LIMIT {count / 4}) s "
@@ -382,7 +399,7 @@ public static class JobsLoadRunner {
             SELECT (SELECT min(started_on_utc) FROM elarion_jobs), (SELECT max(ended_on_utc) FROM elarion_jobs),
                    (SELECT count(*) FROM elarion_jobs WHERE attempt > 1),
                    count(*), count(*) FILTER (WHERE jobs = 1), coalesce(max(jobs), 0)
-            FROM (SELECT count(*) AS jobs FROM elarion_jobs GROUP BY started_on_utc) claims
+            FROM (SELECT count(*) AS jobs FROM elarion_jobs GROUP BY worker_id, started_on_utc) claims
             """, connection);
         await using var reader = await command.ExecuteReaderAsync();
         await reader.ReadAsync();

@@ -93,6 +93,7 @@ public class JobWaitingCountBenchmarks {
 
     [Benchmark(Baseline = true)]
     public async Task<bool> IdlePollRead() {
-        return await _worker.HasWorkAsync(_known, _queues, _owned, DateTimeOffset.UtcNow, CancellationToken.None) != ClaimReasons.None;
+        return (await _worker.HasWorkAsync(_known, _queues, _owned, DateTimeOffset.UtcNow, CancellationToken.None)).Reasons
+               != ClaimReasons.None;
     }
 }

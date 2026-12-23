@@ -666,7 +666,9 @@ public abstract class QueueChoiceTests(IJobStoreFixture fixture) : JobStoreTestB
         var claim = await StatementsOfAPollAsync(Weighted(places: 12), jobs: 6);
 
         claim.Started.Should().Be(12);
-        (claim.Reads, claim.Updates).Should().Be((claim.Queues, 1), "the places outlast the work, so every queue is asked once");
+        // On PostgreSQL the poll's read names the two queues that have work, and the claim asks no other (ADR-0260).
+        (claim.Reads, claim.Updates).Should().Be((IsPostgreSql ? 2 : claim.Queues, 1),
+            "the places outlast the work, so every queue is asked once");
     }
 
     [Fact]
