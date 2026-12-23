@@ -6,8 +6,8 @@ status: stable
 ---
 # ADR-0260: The job store is the queue, and its claim stops waiting for the whole store
 
-- Status: Accepted (2026-12-23); steps 1 to 3 of the [Migration](#migration) are built, and point 3 was changed while
-  building
+- Status: Accepted (2026-12-23) and built, all seven steps of the [Migration](#migration); points 3 and 8 were changed
+  while building
 - Date: 2026-12-23
 - Related: [ADR-0062](0062-role-affine-routing-and-outbox-delivery.md) (delivery bound to a role),
   [ADR-0073](0073-leased-work-rows.md) (leased work rows),
@@ -105,8 +105,7 @@ whole store. Both were built as a throwaway prototype and measured.
    worker and attempt, and a transactional handler ends its job in its own commit. A delivery is such a job, so its
    consumer needs no inbox.
 
-8. **Strict order per key is an option of the job key, built when an application needs it.** The shape is decided now so
-   that nothing built before stands in its way:
+8. **Strict order per key is an option of the job key** (`InOrder`, [spec 0104](../../specs/0104-events-roles-and-order-in-the-job-store.md)):
    - The enqueue takes a transaction lock on the queue and the key, then writes the row with the next number of a
      sequence. The lock is held until the commit, so the numbers of one key follow the order of its commits. Without it
      they do not (measured below), and neither does a time or a UUIDv7 taken before the commit. Two commands that enqueue
@@ -117,6 +116,15 @@ whole store. Both were built as a throwaway prototype and measured.
    - **A job that fails and waits for its retry blocks those behind it.** One that failed for good keeps them blocked
      until an operator retries or skips it, or the declaration says that the next one goes on.
    - Order needs one attempt at a time and so includes exclusion. `[JobKey]` without it keeps today's meaning.
+   - **The database keeps the order, in triggers.** One gives a new job its place and blocks it when another job of its key
+     holds one; the other gives the place up and frees the next job in the statement that ends a job. The store ends a job
+     in several statements, some of them in the handler's transaction and some for many jobs at once, and each would have had
+     to repeat the rule. As the wake-up of a parent, it holds whichever path ends the job.
+   - **A place is a number on the row**, not the state of the job: a failed job that keeps its place holds a positive one,
+     and one that gave it up the negative, so an operator's view can tell which failed job stands in the way.
+   - **Above read committed a transaction works on an older view**, so an enqueue can block behind a job that has ended, and
+     an end can miss a job enqueued meanwhile. The place is still right, only nobody frees the job. The worker does: at
+     once after such a commit on its own node, and every 15 seconds for the rest.
 
 9. **Events go onto jobs as ADR-0232 decided**, one row per consumer with its own copy of the payload and an optional
    role. The queue `events` has neither keys nor a limit across nodes, so its deliveries use the shared claim, and they
@@ -252,6 +260,22 @@ The gain at ten nodes is 1.5 times, not the prototype's two and a half. The lock
 waited 34 ms for it, and with the new one hardly a session waits for it. Sessions now wait for the log to be written
 at the commit of each job's own transaction.
 
+**The real worker with steps 4 to 7**, by the load mode on the same machine and database, 10,000 messages per run, on
+2026-12-23. The events have one transactional consumer and 20 places per node, two runs; the ordered jobs are
+transactional over 100 keys, one run:
+
+| Per second | 1 node | 10 nodes |
+|---|---|---|
+| Event as a job, takes effect once | 3,628–3,675 | 6,541–6,691 |
+| Outbox with inbox, takes effect once | 700–723 | 1,939–2,261 |
+| Outbox, can run twice | 2,753–2,854 | 9,764–10,549 |
+| Job in order, 100 keys | 2,424 | 3,398 |
+| The same job without a key | 2,751 | 5,554 |
+
+With the ten places a node has by default, one run of 5,000 gave 2,667 events a second at one node and 5,086 at ten. An
+event started 3 ms after its commit in the median and an outbox message 530 ms. No ordered job started before the one
+before it had ended, and an enqueue with an order was as fast as one without (about 8,900 a second).
+
 **Not measured:** nodes on machines of their own, a managed database with a slower commit, and large payloads.
 
 ## Migration
@@ -268,14 +292,16 @@ Each step ships on its own and is useful without the next:
 3. **The memory of the last claim** (point 6). Bar: the load mode keeps its rate beside an open transaction. *Built; the
    bar is missed:* the rate falls by a fifth, as the former claim's did, and would fall by three tenths without the
    memory.
-4. **A role on a job** (ADR-0232, point 7), which the alarms of actors with a home need as well.
+4. **A role on a job** (ADR-0232, point 7), which the alarms of actors with a home need as well. *Built.*
 5. **Deliveries as jobs**: the generator emits a job per consumer, the bus on the job store writes them, and the
-   queue `events` gets room of its own. The outbox's worker stays for this release and only drains what waits, which
-   answers open question 4 of ADR-0232.
-6. **The outbox package goes**, with its table, options and pages.
-7. **Strict order per key**, when an application needs it, with a spec of its own.
+   queue `events` gets room of its own. *Built.* This record first planned to keep the outbox's worker for one release so
+   that it drains what waits. That was dropped: steps 5 and 6 ship together, and the old build drains its own table
+   before the upgrade (ADR-0232, open question 4).
+6. **The outbox package goes**, with its table, options and pages. *Built.*
+7. **Strict order per key.** *Built*, with the steps before it, so that the whole design arrives in one release.
 
-Step 1 was a bug fix with a test of the statement's plan. Steps 2 and 3 changed the plan of spec 0068; steps 4 to 6 need the spec that ADR-0232 asks for.
+Step 1 was a bug fix with a test of the statement's plan. Steps 2 and 3 changed the plan of spec 0068. Steps 4 to 7 are
+[spec 0104](../../specs/0104-events-roles-and-order-in-the-job-store.md) and its plan.
 
 ## Consequences
 
@@ -352,6 +378,9 @@ Bad:
   tier. It is rejected because all of an application's jobs and deliveries share that number, a backlog after an outage
   drains no faster with more nodes, and removing it needs no new table, option or API.
 
+- **Strict order by statements in the worker**, each path that ends a job freeing the next one. It keeps the rule in C#,
+  but every statement that ends a job would have to carry it, and the next one written would forget it.
+
 ## Terms
 
 New in the glossary with this record: **shared claim** and **exclusive claim** for the two modes; **blocked job** for
@@ -362,10 +391,9 @@ a queue, and that stays.
 
 1. Does the real worker reach the prototype's rates? No, answered on 2026-12-23: 5,444 to 5,609 jobs a second at ten
    nodes against 7,919 to 8,207. What is left is the commit of each job, not the claim.
-2. The default room of the queue `events` (ADR-0232, open question 3) and its other open questions 5 and 6 stay with the
-   spec of that record.
-3. Should a blocked job behind one that failed for good stay blocked by default? Point 8 says yes. An application that
-   needs the option should confirm it.
+2. The default room of the queue `events` and the other open questions of ADR-0232 are answered there.
+3. Should a blocked job behind one that failed for good stay blocked by default? Yes, as point 8 says; a key that wants the
+   other declares `ContinueAfterFailure`. The first application that uses the option should confirm it.
 4. Do the names stay? Yes, answered with the acceptance on 2026-12-23. This record keeps `Elarion.Jobs`, `IJobs` and *job*, and changes how the pages describe them. If a
    rename is wanted after all, it belongs before 1.0 and before step 5, which gives the store its second user.
 

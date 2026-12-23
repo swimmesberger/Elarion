@@ -9,6 +9,20 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Jobs of a key in order** (`Elarion.Jobs`, `Elarion.Abstractions`, `Elarion.Generators`, spec 0104, ADR-0260).
+  `[JobKey("order", nameof(Command.OrderId), InOrder = true)]` runs the jobs of one key one after another, in the order in
+  which their enqueues committed; jobs of other keys run beside them. A job keeps its place through its retries. One that
+  failed or was interrupted for good blocks the jobs behind it until it is retried or skipped
+  (`IJobs.CancelAsync`), unless the key declares `ContinueAfterFailure = true`. `JobInfo.Blocked` marks a job that waits
+  behind another one and `JobInfo.HoldsKey` the ended one that stands in the way; the operator page shows both.
+  `jobs.cancel` and `jobs.cancelMany` skip such a job. Two enqueues for one key wait for each other's commit, so keep the
+  enqueuing transaction short. `ELJOB006` also reports `InOrder` beside another `WhenWaiting` than `Add`, and
+  `ContinueAfterFailure` without `InOrder`. The order is version 10 of the migration stream `Elarion.Jobs` and 8 of
+  `Elarion.Jobs.Catalog`; keys without `InOrder` behave as before.
+- **A job bound to a role** (`Elarion.Jobs`, `Elarion.Abstractions`, spec 0104, ADR-0232). `JobOptions.Role` names the
+  role whose holder alone runs the job (`IRoleLease`). While nobody holds the role, the job waits without using up an
+  attempt and without holding up another job; `JobInfo.Role` tells it. It is version 9 of the migration stream
+  `Elarion.Jobs` and 7 of `Elarion.Jobs.Catalog`.
 - **Array parameters in declared queries** (`Elarion.Sql`, spec 0102, ADR-0194): a `[SqlQuery]` method takes a `T[]`,
   `List<T>`, `IReadOnlyList<T>` or `IReadOnlyCollection<T>` and binds it as one PostgreSQL array, for `id = ANY(@ids)`,
   `status <> ALL(@statuses)`, `@>`, `<@`, `&&` and `unnest(@ids, @names)`. Elements bind as single values do (typed ids,
@@ -1622,6 +1636,27 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **Integration events are delivered as durable jobs, one per consumer** (`Elarion.Jobs`, `Elarion.Abstractions`,
+  `Elarion.Generators`, `Elarion.Messaging.InMemory`, spec 0104, ADR-0232) **[BREAKING]**. A host that references
+  `Elarion.Jobs` has a durable `IIntegrationEventBus` without registering one: a publish writes one job per consumer in the
+  caller's transaction. No publisher and no consumer changes its code.
+  - **Each consumer fails, waits and is retried alone,** and by the rules of jobs: an error that a retry cannot heal fails
+    the delivery at once, where the outbox tried every error ten times. A failed delivery is a failed job in the queue
+    `events`, kept for ninety days, shown on the Jobs page and retried there.
+  - **A consumer in the handler form takes effect once** in its own transaction and needs no idempotency store. The method
+    form, `[NoTransaction]` and an actor's method run at least once.
+  - **An event starts milliseconds after its commit** (3 ms in the median) instead of at the next poll of the outbox (about
+    530 ms), and on the machine of the measurements one node delivers 3,628 to 3,675 events per second to a
+    transactional consumer instead of 700 to 723, ten nodes 6,541 to 6,691 instead of 1,939 to 2,261.
+  - **Places of their own:** a node runs ten deliveries at once beside its other jobs;
+    `Elarion:Jobs:Queues:events:PerNode` sets another number.
+  - **Events are durable on SQLite too.**
+  - **`[ConsumeEvent(Name = …, Aliases = …)]`** names a consumer of integration events. A waiting delivery finds its
+    consumer by this name, so name a consumer, or list its former name, before you rename or move its class
+    (`ELEVT008` reports a name that cannot be used).
+  - **What to change:** `Order` on a consumer of integration events has no effect any more, and `ELEVT007` reports it. A
+    host that has the job store and wants its events in memory calls `AddElarionInMemoryEventBus()`; one that called it
+    only for the domain events calls `AddElarionDomainEventBus()`.
 - **Nodes take jobs side by side on PostgreSQL** (`Elarion.Jobs`, spec 0068, ADR-0260). A worker's claim no longer waits
   for the claims of the other nodes, unless a job with a `[JobKey]` is due first or a queue has a limit across nodes, and a
   claim of one queue is one round trip instead of four. On the machine of the measurements ten nodes with handlers that do
@@ -2613,6 +2648,17 @@ minor releases may include breaking changes.
   [Decorator pipelines](https://elarion.wimmesberger.dev/docs/concepts/decorator-pipelines).
 
 ### Removed
+- **BREAKING: the transactional outbox** (`Elarion.Messaging.Outbox`, spec 0104, ADR-0232). The job store delivers
+  integration events now (see Changed). Before the upgrade, stop what publishes, keep the delivery running and wait until
+  `SELECT count(*) FROM elarion_outbox_messages WHERE processed_on_utc IS NULL` answers `0`: a row that is left is
+  delivered by nothing afterwards. Then reference `Elarion.Jobs` in place of `Elarion.Messaging.Outbox` and remove
+  `AddElarionOutbox` with its options and the section `Outbox`. Write instead:
+  - `RunDeliveryWorker = false`: `Elarion:Jobs:RunWorker` set to `false`, or `Elarion:Jobs:Queues:events:PerNode` set to
+    `0` for the deliveries alone.
+  - The attempts and delays of the options: those of jobs.
+  - The instruments `messaging.delivery.count` and `messaging.delivery.duration`: those of the meter `Elarion.Jobs`.
+
+  Drop `elarion_outbox_messages` and `elarion_outbox_schema_history` when no older version runs any more.
 - **BREAKING: `[ScheduledJob]` and the in-memory scheduler** (`Elarion.Abstractions`, `Elarion`,
   `Elarion.Scheduling.PostgreSql`, spec 0069 FR-032 to FR-036, ADR-0221). Recurring work is now one of two things, and
   [Work that runs later](docs/concepts/background-work.mdx) says which: work the application does once, whatever the

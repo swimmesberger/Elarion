@@ -129,9 +129,12 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
 - An event bus is pub/sub. A non-`Unit` result is request/reply and belongs behind a typed handler call,
   not a consumer. Prefer handler-form consumers when the full pipeline is needed; use method-form consumers
   only for lightweight side effects that do not require it.
-- Durable integration delivery needs an outbox. Handler-form integration consumers are inbox-deduped when a
-  durable idempotency store is registered; opting out declares redelivery safe. Method-form consumers and
-  external side effects still need explicit idempotency reasoning around the message id.
+- Durable integration delivery is the job store's: one job per consumer, written in the publisher's transaction
+  (ADR-0232). A handler-form consumer's job ends in the consumer's own transaction, so its database work takes effect
+  once and no inbox runs; `[NoTransaction]`, method-form and actor consumers run at least once. The inbox and
+  `[AllowDuplicates]` matter only on another bus (in-memory, a broker). External side effects still need explicit
+  idempotency reasoning, around the job's id or the message id. A delivery is stored under its consumer's name:
+  renaming a consumer without `Name` or `Aliases` strands the deliveries that wait.
 - All generated event consumers, jobs with their schedules, node timers, and other discovered module content
   remain module-scoped and feature-gated. Do not bypass generated catalog/registration paths to make a consumer
   run in a disabled module.

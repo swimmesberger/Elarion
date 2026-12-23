@@ -8,7 +8,7 @@ and adapters the host uses. Generator-only implementation projects are bundled b
 and are intentionally absent from this list.
 
 Referencing a package is how a host uses it. A package that registers something publishes a default the host's
-`builder.AddElarion(…)` calls: the validator, the handler cache, the resilience runtime, the outbox, the PostgreSQL
+`builder.AddElarion(…)` calls: the validator, the handler cache, the resilience runtime, the job store, the PostgreSQL
 idempotency store, audit trail and actor snapshots, the ASP.NET JSON options and the operation wire, MCP and OpenAPI are
 registered because the package is referenced and, where it matters, because a composed module uses it or the host
 names PostgreSQL. A module that uses a capability whose package is missing refuses the host at start; see
@@ -84,10 +84,10 @@ provider.
 | `Elarion.EntityFrameworkCore.Identity` | A persistence layer needs the web-free Identity model on a plain `DbContext`, the Identity-backed `IPrincipalDirectory` that lets a resource rule list the principals a record is visible to (`AddElarionIdentityPrincipalDirectory`), or the Identity-backed [`IPeopleDirectory`](/docs/capabilities/people-directory) that names people and groups for modules (`AddElarionIdentityPeopleDirectory`). |
 | `Elarion.Authorization.EntityFrameworkCore` | `[RequireResource]` should check a record through the entity's `IQueryAuthorizer<T>` (`AddElarionResourceFilterCheck`, no grants table needed), or a `[ResourceFilter(Shared = true)]` list rule should read the shares in its query (`ApplyElarionResourceGrants()` on the context, `AddElarionResourceGrantFilters<TDbContext>()`). |
 | `Elarion.Authorization.PostgreSql` | Records are shared with users and roles: `AddElarionPostgreSqlResourceGrants()` registers `IResourceGrantStore` and the grants-backed `[RequireResource]` point check on the SQL session, with or without EF Core, and brings `elarion_resource_grants` as the migration stream `Elarion.ResourceGrants` (ADR-0145). NativeAOT-compatible. |
-| `Elarion.Idempotency.PostgreSql` | `[Idempotent]` and event inbox claims need durable PostgreSQL-backed storage in the handler transaction, with or without EF Core: registered by `builder.AddElarion(…)` when the host names PostgreSQL, it writes the keys on the SQL session and brings its table as a migration stream of its own (ADR-0145). NativeAOT-compatible. |
+| `Elarion.Idempotency.PostgreSql` | `[Idempotent]`, or the inbox of a bus other than the job store, needs durable PostgreSQL-backed storage in the handler transaction, with or without EF Core: registered by `builder.AddElarion(…)` when the host names PostgreSQL, it writes the keys on the SQL session and brings its table as a migration stream of its own (ADR-0145). NativeAOT-compatible. |
 | `Elarion.Auditing.PostgreSql` | `[Auditable]` handlers need a durable audit trail: registered by `builder.AddElarion(…)` when a handler is `[Auditable]` and the host names PostgreSQL, it writes one record per invocation on the SQL session, committed with the handler's transaction, with or without EF Core, plus the opt-in retention purge and the opt-in sealing that makes a change to the trail show (`AddElarionAuditSealing`: signed, chained seals and `IAuditTrailVerifier`, ADR-0229); its table `elarion_audit_log` is the migration stream `Elarion.Auditing` (ADR-0145). NativeAOT-compatible. |
 | `Elarion.Auditing.EntityFrameworkCore` | `[Audited]` EF Core entities should add their field-level changes to the audit record: `AddElarionAuditChangeCapture<TDbContext>()` and the additive `IAuditChangeContributor` seam. Stores nothing itself; pair it with a trail such as `Elarion.Auditing.PostgreSql`. |
-| `Elarion.Jobs` | Work must run later and must not get lost: `[Job]` on a command handler, `IJobs.EnqueueAsync` in the caller's transaction, and a worker in every process that runs, retries and takes over jobs. On the SQL session, with or without EF Core, on PostgreSQL and SQLite; `builder.AddElarion(…)` registers it for a host with a SQL database, and its tables are a migration stream of its own, so the host also references `Elarion.Migrations` (ADR-0221). NativeAOT-compatible. |
+| `Elarion.Jobs` | Work must run later and must not get lost: `[Job]` on a command handler, `IJobs.EnqueueAsync` in the caller's transaction, and a worker in every process that runs, retries and takes over jobs. Also when integration events must survive a crash: it is the bus that delivers each event as one job per consumer ([Event backends](/docs/capabilities/events/backends)). On the SQL session, with or without EF Core, on PostgreSQL and SQLite; `builder.AddElarion(…)` registers it for a host with a SQL database, and its tables are a migration stream of its own, so the host also references `Elarion.Migrations` (ADR-0221). NativeAOT-compatible. |
 | `Elarion.Workflows` | A process of several commands must go on after a crash from what it has done: `[Workflow]` on a class whose method sends handlers as named steps, `IWorkflows.StartAsync` in the caller's transaction, each step's answer recorded once and replayed. A run is a job of `Elarion.Jobs`, which it references; two tables in a migration stream of its own, on PostgreSQL and SQLite. |
 | `Elarion.DurableObjects` | A small state per key whose calls must run one at a time across nodes, as part of the caller's transaction, with an alarm: `[DurableObject]` classes reached through `IDurableObjects`, one table in a migration stream of its own, alarms as jobs of `Elarion.Jobs`, which it references. PostgreSQL only: a host on SQLite with a durable object refuses to start. | `Elarion.Abstractions`, `Elarion`, `Elarion.Jobs` |
 | `Elarion.Coordination.PostgreSql` | A coarse named role needs heartbeat leases, holder address advertisement, and fail-closed election, with or without EF Core: `AddElarionPostgreSqlRoleLease(…)` renews on a session of its own, and its table is the migration stream `Elarion.Coordination`. |
@@ -96,8 +96,7 @@ provider.
 
 | Package | Add it when |
 | --- | --- |
-| `Elarion.Messaging.InMemory` | Integration events may be best-effort and process-local while still dispatching after the unit of work commits, on the SQL session with or without EF Core. Depends on `Elarion.Sql`, whose session it takes part in, and on EF Core Relational for a context's own transactions. |
-| `Elarion.Messaging.Outbox` | Integration events must survive crashes and deliver at least once after the business transaction commits. Writes on the SQL session, with or without EF Core, on PostgreSQL; its table is a migration stream of its own, so the host also references `Elarion.Migrations` (ADR-0145). NativeAOT-compatible. |
+| `Elarion.Messaging.InMemory` | Integration events may be best-effort and process-local, in place of the durable delivery by `Elarion.Jobs`, while still dispatching after the unit of work commits, on the SQL session with or without EF Core. Depends on `Elarion.Sql`, whose session it takes part in, and on EF Core Relational for a context's own transactions. |
 | `Elarion.ClientEvents` | Browsers need authorized at-most-once re-query hints, topic registration, subscription lifecycle, and in-process delivery. |
 | `Elarion.ClientEvents.PostgreSql` | Client-event hints must fan out across roughly 1–10 nodes over PostgreSQL `LISTEN/NOTIFY`. |
 | `Elarion.ClientEvents.AspNetCore` | Client events should stream to browsers over authorized Server-Sent Events. |
@@ -105,7 +104,7 @@ provider.
 | `Elarion.WebPush.Sql` | Push subscriptions and the VAPID key pair need durable tables, on the SQL session (PostgreSQL or SQLite), in an EF Core host or an EF-free one. |
 | `Elarion.WebPush.AspNetCore` | The browser package's default transport should call the `MapElarionWebPush` endpoints, which carry the three web push operations the application declares. |
 
-See [events and messaging](/docs/capabilities/events) for domain events, integration events, outbox,
+See [events and messaging](/docs/capabilities/events) for domain events, integration events,
 client events, and ordered streams, and [Web Push](/docs/capabilities/web-push) for notifying users
 whose app is closed.
 
@@ -249,7 +248,7 @@ list of packages left out.
 | Project | Usual starting references |
 | --- | --- |
 | Application/module assembly | `Elarion`; optionally `Elarion.Validation` and provider-neutral capability packages |
-| EF persistence assembly | `Elarion.EntityFrameworkCore` plus the exact EF-backed capability packages it maps (the stores on the SQL session — outbox, idempotency, jobs, the WebDAV collection store — are referenced by the host, not mapped) |
+| EF persistence assembly | `Elarion.EntityFrameworkCore` plus the exact EF-backed capability packages it maps (the stores on the SQL session — idempotency, jobs, the WebDAV collection store — are referenced by the host, not mapped) |
 | EF host running migrations | `Elarion.Migrations` + `Elarion.Migrations.EntityFrameworkCore` + `Elarion.Sql.PostgreSql` (or `.Sqlite`) for the plan's connection and lock |
 | EF-free NativeAOT host (PostgreSQL) | `Elarion.Sql` + `Elarion.Sql.PostgreSql` + `Elarion.Migrations` |
 | EF-free NativeAOT host (SQLite, single-node / edge) | `Elarion.Sql` + `Elarion.Sql.Sqlite` + `Elarion.Migrations` |

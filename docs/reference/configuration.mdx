@@ -78,13 +78,13 @@ database. The worker reads the section again at every claim, so a changed limit 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `Elarion:Jobs:RunWorker` | `true` | Whether this node runs jobs. A node with `false` still enqueues, follows, cancels and retries them. |
-| `Elarion:Jobs:MaxConcurrentJobs` | `10` | How many jobs this node runs at once, across its queues. |
+| `Elarion:Jobs:MaxConcurrentJobs` | `10` | How many jobs this node runs at once, across its queues. The deliveries of integration events, the queue `events`, are not among them: they have places of their own. |
 | `Elarion:Jobs:PollingInterval` | `00:00:01` | How long the worker waits between claims when nothing woke it. A job enqueued on this node wakes it after the commit; one enqueued on another node waits up to this long, unless that node woke this one (`WakeOtherNodes`). |
 | `Elarion:Jobs:WakeOtherNodes` | `true` | PostgreSQL only. Whether a node that commits a due job it cannot start itself tells the other nodes with a `NOTIFY`, and whether a node that runs jobs listens for it on one connection. With `false` jobs are found by polling. See [Waking other nodes](/docs/capabilities/jobs#waking-other-nodes). |
 | `Elarion:Jobs:SucceededRetention` | `7.00:00:00` | How long a job that succeeded, was cancelled or was superseded is kept. |
 | `Elarion:Jobs:FailedRetention` | `90.00:00:00` | How long a job that failed or was interrupted is kept. |
 | `Elarion:Jobs:ShutdownGrace` | `00:00:10` | How long a shutdown waits for the running jobs before it cancels their tokens. |
-| `Elarion:Jobs:Queues:{name}:PerNode` | none | How many jobs of the queue one node runs at once. `0` keeps the node out of the queue. |
+| `Elarion:Jobs:Queues:{name}:PerNode` | none | How many jobs of the queue one node runs at once. `0` keeps the node out of the queue. The queue `events`, in which the [deliveries of integration events](/docs/capabilities/events/backends#places-of-their-own) wait, has `10` unless set. |
 | `Elarion:Jobs:Queues:{name}:AcrossNodes` | none | How many jobs of the queue run at once across all nodes. |
 | `Elarion:Jobs:Queues:{name}:Priority` | `0` | The queue's [priority](/docs/capabilities/jobs#a-priority-among-queues), a whole number that may be negative: a node offers its free places to the highest first. Read at every claim. |
 | `Elarion:Jobs:Queues:{name}:Weight` | `1` | The queue's [weight](/docs/capabilities/jobs#a-weight-among-the-queues-of-one-priority), a whole number from 1 to 1000: the queues of one priority share the jobs a node starts in proportion to their weights. Read at every claim. |
@@ -452,28 +452,6 @@ Complementary to the per-handler `[Idempotent(RetentionHours = …)]`, which set
 retained; `PollingInterval` sets how often the worker sweeps out keys past that retention.
 
 See [Idempotency](/docs/concepts/idempotency).
-
-## Outbox (options, not config)
-
-`AddElarionOutbox(configure => …)` (from `Elarion.Messaging.Outbox`) takes an optional
-`Action<OutboxOptions>` configured in code rather than `appsettings`. `builder.AddElarion(…)` registers the outbox
-without options; to set them, call this **before** `AddElarion`, because the first registration's options hold. It tunes the durable integration-event
-tier and its background delivery worker:
-
-| Option | Default |
-| --- | --- |
-| `RunDeliveryWorker` | `true` (`false` disables claiming only; publishers still require the complete generated consumer catalog for fan-out/role resolution) |
-| `PollingInterval` | `1 second` |
-| `BatchSize` | `100` |
-| `MaxDeliveryAttempts` | `10` |
-| `LeaseDuration` | `2 minutes` |
-| `BaseRetryDelay` | `5 seconds` (exponential backoff base; `Zero` retries on the next poll) |
-| `MaxRetryDelay` | `1 hour` |
-| `RetentionPeriod` | `7 days` (`null` keeps delivered rows forever) |
-| `PurgeInterval` | `1 hour` (how often the worker runs the retention purge) |
-| `SerializerOptions` | `null` (canonical `IElarionJsonSerialization`) |
-
-See [Event backends](/docs/capabilities/events/backends).
 
 ## JSON serialization (options, not config)
 

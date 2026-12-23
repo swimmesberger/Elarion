@@ -109,13 +109,13 @@ The recommended authoritative shape uses the PostgreSQL-backed `"actors"` role l
 ```csharp
 builder.Services.AddElarionMigrations();     // creates elarion_role_leases and elarion_actor_snapshots
 builder.Services.AddElarionPostgreSqlActorHome();
-// The snapshot store and, with Elarion.Messaging.Outbox referenced, the outbox come with the database:
+// The snapshot store and, with Elarion.Jobs referenced, the job store that delivers events come with the database:
 builder.AddElarion(elarion => elarion.UsePostgreSql(connectionString));
 ```
 
 Facade calls on a non-home instance fail with `ActorNotHomedException`; they are never silently
-forwarded. Each generated actor-consumer target group records the `"actors"` target role, so only the
-holder can claim it. HTTP/SSE routes that must execute on the home can use the
+forwarded. The delivery of an event to such an actor is a job bound to the `"actors"` role, so only the
+holder runs it. HTTP/SSE routes that must execute on the home can use the
 [role-holder proxy](/docs/capabilities/coordination). During failover, deliveries wait until a home exists.
 
 ## Fixed virtual-shard placement
@@ -134,8 +134,8 @@ The PostgreSQL recipe creates `actors:partition-0` through `actors:partition-15`
 process may own multiple shards, and a new process can acquire unowned shards after failover. The shard
 is selected by a stable hash of the actor name and canonical key text; the process count is irrelevant.
 There is no rebalancing, activation draining, or transparent actor-call forwarding. Generated
-`[ConsumeEvent]` relays resolve the event's actor key and persist their partition role on that
-consumer's outbox delivery. HTTP can use `UseElarionPartitionHolderProxy` with the same affinity key.
+`[ConsumeEvent]` relays resolve the event's actor key when it is published and bind that consumer's
+delivery to the partition's role. HTTP can use `UseElarionPartitionHolderProxy` with the same affinity key.
 
 If calls must be transparently routed to arbitrary actor homes, keys need partitioned placement, or the
 deployment exceeds roughly ten nodes, replace this runtime with Orleans, Akka.NET, or Proto.Actor rather

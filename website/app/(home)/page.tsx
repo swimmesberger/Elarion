@@ -395,9 +395,9 @@ const capabilityGroups: CapabilityGroup[] = [
         href: '/docs/capabilities/events',
       },
       {
-        name: 'Transactional outbox',
-        desc: 'At-least-once delivery, recorded in the same transaction as your data — or in-memory for dev.',
-        tag: 'Elarion.Messaging.Outbox',
+        name: 'Durable delivery',
+        desc: 'An event becomes one job per consumer, written with your data; each is retried on its own.',
+        tag: 'Elarion.Jobs',
         href: '/docs/capabilities/events/backends',
       },
       {

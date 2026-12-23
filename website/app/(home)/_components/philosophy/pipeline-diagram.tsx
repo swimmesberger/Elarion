@@ -97,7 +97,7 @@ export function PipelineDiagram() {
             </text>
             <path d={`M${x + 88},${Y + 62} C${x + 88},${Y + 138} ${x - 100},${Y + 138} ${x - 150},${Y + 138}`} fill="none" stroke="var(--line)" strokeWidth={1.5} />
             <text x={x - 158} y={Y + 142} fontSize={11} textAnchor="end" fill="var(--color-fd-muted-foreground)">
-              integration events — after commit, via the outbox
+              integration events — after commit, a job per consumer
             </text>
           </g>
         );

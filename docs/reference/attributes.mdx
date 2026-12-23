@@ -457,9 +457,14 @@ See [Durable jobs](/docs/capabilities/jobs).
   - **scope** (`string`): what is worked on; not empty, without `:`, not starting with `elarion.`.
   - **member** (`string?`): the command's member whose value is the key, written with `nameof`; none for one constant
     key. A `string`, `Guid`, integral type or enum, not nullable.
+  - **`InOrder`** (`bool`, `false`): the jobs of one key run in the order in which their enqueues committed, each after
+    the one before it. Only with `WhenWaiting.Add`.
+  - **`ContinueAfterFailure`** (`bool`, `false`): the jobs behind one that failed for good go on without it, instead of
+    waiting until it is retried or skipped. Only with `InOrder`.
 - Only on a `[Job]` handler; anything else is `ELJOB006`.
 
-See [One job per key](/docs/capabilities/jobs#one-job-per-key).
+See [One job per key](/docs/capabilities/jobs#one-job-per-key) and
+[Jobs of a key in order](/docs/capabilities/jobs#jobs-of-a-key-in-order).
 
 ### `[Schedule]`
 
@@ -537,7 +542,9 @@ See [Schedules and node timers](/docs/capabilities/schedules-and-timers) and
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `Order` | `int` (init) | `0` | Relative invocation order among fan-out subscribers of the same event, ascending. Equal orders run in a stable generator-determined sequence. |
+| `Order` | `int` (init) | `0` | Relative invocation order among the consumers of the same **domain** event, ascending. Equal orders run in a stable generator-determined sequence. No effect on an integration event, whose consumers get a delivery each (`ELEVT007`). |
+| `Name` | `string?` (init) | `events.` and the consumer's full type name, with the method's name for a method | The name the job store keeps the deliveries of an **integration** event to this consumer under, in the form of a job's name (`ELEVT008`). No effect on a domain event (`ELEVT007`). |
+| `Aliases` | `string[]` (init) | empty | The names the consumer had before. A stored delivery under one of them runs with this consumer, so a rename leaves none behind. See [The name of a consumer](/docs/capabilities/events/consuming-events#the-name-of-a-consumer). |
 
 See [Consuming events](/docs/capabilities/events/consuming-events) and [Backends](/docs/capabilities/events/backends).
 
@@ -773,16 +780,16 @@ See [Idempotency](/docs/concepts/idempotency).
 ### `[AllowDuplicates]`
 
 - **Package:** `Elarion.Abstractions` (Messaging) · **Applies to:** class (single, not inherited)
-- **Triggers:** declares that **duplicate deliveries are harmless** to this handler-form integration-event consumer, opting it out of the default-on **inbox** (ADR-0022). The inbox attaches automatically to every handler whose request is an `IIntegrationEvent` — a `Consumer`-scoped `IdempotencyDecorator` claiming *(consumer, message id)* inside the consumer's own transaction, so a redelivered message is acknowledged instead of re-run (claims expire after 24 h, well above the outbox retry window). Declare `[AllowDuplicates]` when re-running is safe by construction — the effect is naturally idempotent (a conditional transition/upsert), or the only effect is a call to a downstream keyed on `IEventContext.MessageId` — and the plain transaction decorator returns. The consumer-side mirror of `[AllowAnonymous]`: a positive property declaration switching off a default guard. Inert on non-integration-event handlers (`ELINBX001`); domain-event consumers never have an inbox (exactly-once by atomicity); method-form consumers have no pipeline to attach to.
+- **Triggers:** declares that **duplicate deliveries are harmless** to this handler-form integration-event consumer, opting it out of the default-on **inbox** (ADR-0022), so the plain transaction stage returns. The inbox works where a bus other than the job store delivers the event (the in-memory bus, a broker): a `Consumer`-scoped `IdempotencyDecorator` claims *(consumer, message id)* inside the consumer's own transaction, so a redelivered message is acknowledged instead of re-run (claims expire after 24 h). Where the [job store](/docs/capabilities/events/backends#the-job-store) delivers, the end of the delivery commits with the consumer's writes, no inbox runs, and the attribute changes nothing. Inert on non-integration-event handlers (`ELINBX001`); domain-event consumers never have an inbox (exactly-once by atomicity); method-form consumers have no pipeline to attach to.
 
-See [Handling duplicates](/docs/capabilities/events/consuming-events#handling-duplicates).
+See [The inbox, on another bus](/docs/capabilities/events/consuming-events#the-inbox-on-another-bus).
 
 ## Transactions
 
 ### `[NoTransaction]`
 
 - **Package:** `Elarion.Abstractions` (Pipeline) · **Applies to:** class (single, not inherited)
-- **Triggers:** keeps `TransactionDecorator` off a command handler, so the handler runs without a framework-owned unit of work and nothing holds a connection or a transaction for the whole call — for a command whose work is mostly outside the database (a test mail, a slow external call). The request stays an `ICommand`. Each `SaveChanges` commits on its own; the handler opens a transaction itself around writes that must commit together. No effect on `[Idempotent]` commands or inboxed integration-event consumers, which own their transaction.
+- **Triggers:** keeps `TransactionDecorator` off a command handler, so the handler runs without a framework-owned unit of work and nothing holds a connection or a transaction for the whole call — for a command whose work is mostly outside the database (a test mail, a slow external call). The request stays an `ICommand`. Each `SaveChanges` commits on its own; the handler opens a transaction itself around writes that must commit together. No effect on `[Idempotent]` commands, which own their transaction. On an integration-event consumer the [job store](/docs/capabilities/events/backends#the-job-store) delivers to, it has the same effect as on a command, and the consumer then runs at least once; under the inbox of another bus it has none.
 
 See [Persistence & transactions](/docs/concepts/persistence-and-transactions#commands-without-a-transaction).
 
@@ -790,7 +797,7 @@ See [Persistence & transactions](/docs/concepts/persistence-and-transactions#com
 
 - **Package:** `Elarion.Abstractions` (Pipeline) · **Applies to:** class (single, not inherited)
 - **Triggers:** declares the transaction of a handler that owns its unit of work — a command handler, an
-  `[Idempotent]` command, an inboxed integration-event consumer (ADR-0147). Read at build time; the generator passes it
+  `[Idempotent]` command, an integration-event consumer (ADR-0147). Read at build time; the generator passes it
   to the stage that owns the unit of work.
   - **isolation level** (optional constructor argument, `System.Data.IsolationLevel`): the level the transaction opens
     at instead of the provider's default. The SQL session honors it; the in-memory unit of work ignores it. A nested

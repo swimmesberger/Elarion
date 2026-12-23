@@ -449,7 +449,7 @@ Moving between them is configuration. Moving to or from shared tables is a migra
   catalog as it happens; a view that asks every store on every request does not scale past a handful.
 - **The lifecycle.** Suspend, export and erase are operations on one store: a dump is the export, dropping the
   database or deleting the file is the erasure. This is the level's strongest argument for data protection.
-- **Each framework store says where it lives.** The outbox belongs to the tenant store, since it commits with
+- **Each framework store says where it lives.** The job store with its events belongs to the tenant store, since it commits with
   the data; schedules belong to the catalog. Decision 14 of [Next generation](next-gen.md) writes the stores
   once on the session, which is where this is decided for each.
 
@@ -476,7 +476,7 @@ notification from a tenant's store; a test fixture for a store per tenant; datab
 than one server.
 
 The framework's background work followed the same day ([ADR-0164](decisions/0164-the-framework-s-background-work-runs-in-every-store.md)):
-the workers whose store is in the tenant's store (the outbox's delivery and retention, the idempotency keys' purge, the
+the workers whose store is in the tenant's store (the jobs and the events they deliver, the idempotency keys' purge, the
 audit retention, the blob and staged-upload sweeps, the settings' re-protection) run each unit of their work through
 the loop across stores, `IStoreLoop`. A host with one database registers none, and a worker runs once as before; under
 a store per tenant the work runs in every tenant store the node serves, four at a time, with scopes inside the tenant.
@@ -488,7 +488,7 @@ whose users belong to several tenants: `[SqlTenantScoped]` on a record ends ever
 tenant predicate, stamps an insert and refuses a row of another tenant, refuses a statement without a tenant, and
 warns about a fixed-text statement over a scoped table that never names the tenant column (`ELSQL068`).
 `EnforceTenantRows()` adds forced PostgreSQL row-level security, kept by `db migrate`, for every statement the
-generator did not write. The outbox carries the tenant to its consumers. Not built: a scheduled job fanned out per
+generator did not write. An integration event carries the tenant to its consumers. Not built: a scheduled job fanned out per
 tenant; on SQLite nothing guards a hand-written statement but the build's warning.
 
 ### 2.9 A deleted row has nowhere to go
@@ -722,7 +722,7 @@ showed it, because the one application on the tier uses lower-case names.
   [ADR-0160](decisions/0160-a-store-per-tenant-on-the-sql-tier.md): the catalog records which tenants a login may
   enter, and app passwords and device identity live in the catalog. Where the login itself lives (the Identity
   tables) stays the application's choice, a stream of either set.
-- **The outbox in many stores.** Decided in
+- **The delivery of events in many stores.** Decided for the outbox, and kept by the job store that replaced it, in
   [ADR-0164](decisions/0164-the-framework-s-background-work-runs-in-every-store.md): one polling loop per node, whose
   cycle visits every tenant store the node serves, a few at a time, and drains each. A wake-up by notification, per
   tenant database or through the catalog, stays revisable once the probes or the connections cost too much.

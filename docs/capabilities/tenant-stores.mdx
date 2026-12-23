@@ -114,7 +114,7 @@ The framework's own stores say where they live:
 
 | In the catalog | In each tenant's store |
 |---|---|
-| role leases, app passwords, device identity, the Web Push VAPID key pair, actor snapshots, jobs across tenants and their schedules, the tenant catalog | jobs and their schedules, outbox, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads |
+| role leases, app passwords, device identity, the Web Push VAPID key pair, actor snapshots, jobs across tenants and their schedules, the tenant catalog | jobs and their schedules, integration events, idempotency keys, audit trail, settings, web push subscriptions, resource grants, WebDAV, blobs and staged uploads |
 
 Actor snapshots are the catalog's because an actor has no tenant: one activation per key serves the callers of every
 tenant. A tenant's export and erasure leave them; an actor whose state is one tenant's carries the tenant in its key, and
@@ -228,19 +228,18 @@ its work through the **loop across stores** (`IStoreLoop`): once in every tenant
 
 | Worker | What it does in each tenant store |
 |---|---|
-| Jobs | claims and runs the tenant's jobs, each in a scope inside the tenant, enqueues the jobs of its schedules and purges the ended ones; the same once more on the catalog, for the [jobs across tenants](/docs/capabilities/jobs#jobs-across-tenants) |
-| Outbox delivery | claims and delivers the tenant's messages, each in a scope inside the tenant, so a consumer writes to the store the event was published in; once per `PurgeInterval` it purges the delivered ones |
+| Jobs | claims and runs the tenant's jobs, each in a scope inside the tenant, among them the deliveries of integration events, so a consumer writes to the store the event was published in; enqueues the jobs of its schedules and purges the ended ones; the same once more on the catalog, for the [jobs across tenants](/docs/capabilities/jobs#jobs-across-tenants) |
 | Idempotency keys | purges the expired keys |
 | Audit trail | deletes the records past `AuditRetentionOptions.RetainFor`; with [sealing](/docs/concepts/auditing#sealing-the-trail), seals each tenant's records in a chain of that store |
 | Blobs and staged uploads | deletes the expired pending blobs and upload sessions |
 | Settings | re-protects the secret settings at start |
 
-A tenant whose work fails is logged with its id (`Outbox delivery cycle failed in the store of tenant globex`), and the
+A tenant whose work fails is logged with its id (`The job claim failed in the store of tenant globex`), and the
 other tenants go on; the next cycle tries it again. The tenants are the ones the node serves: active, and with a store
 at the node's plan. The node knows them from its copy of the catalog, so a tenant provisioned on another node is reached
 within `CatalogRefreshInterval`.
 
-The outbox's worker visits every tenant once per `PollingInterval` (one second) and drains each. On PostgreSQL that
+The job worker visits every tenant once per `PollingInterval` (one second). On PostgreSQL that
 keeps one connection per tenant open on each node that runs the worker; see
 [Connections on PostgreSQL](#connections-on-postgresql).
 
@@ -313,10 +312,10 @@ runs often on the server ([per provider](/docs/capabilities/sql-mapping#what-the
 must keep prepared statements (PgBouncer 1.21 or later with `max_prepared_statements` above 0); otherwise add
 `Max Auto Prepare=0` to the connection string.
 
-The outbox's worker uses every tenant's pool once a second, so on each node that runs it every tenant keeps a connection
+The job worker uses every tenant's pool once a second, so on each node that runs it every tenant keeps a connection
 open: a hundred tenants on three nodes are three hundred connections. To hold fewer, raise
-`OutboxOptions.PollingInterval`, run the worker on a few nodes only (`OutboxOptions.RunDeliveryWorker = false` on the
-others, which still publish), or put the pooler in front.
+`Elarion:Jobs:PollingInterval`, run the worker on a few nodes only (`Elarion:Jobs:RunWorker` set to `false` on the
+others, which still enqueue and publish), or put the pooler in front.
 
 ## Tests
 
@@ -335,5 +334,5 @@ servers is beyond the scale tier of one PostgreSQL server; ADR-0166 says what an
 - [Migrations](/docs/capabilities/migrations) — streams, the catalog's and the tenant's sets of steps
 - [SQL mapping](/docs/capabilities/sql-mapping) — the session and the catalog session
 - [ADR-0160: A store per tenant on the SQL tier](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0160-a-store-per-tenant-on-the-sql-tier.md) — the design, the trade-offs and the alternatives rejected
-- [ADR-0164: The framework's background work runs in every store](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0164-the-framework-s-background-work-runs-in-every-store.md) — the loop across stores and the outbox's cadence
+- [ADR-0164: The framework's background work runs in every store](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0164-the-framework-s-background-work-runs-in-every-store.md) — the loop across stores and how often a worker visits them
 - [ADR-0166: The gaps of a store per tenant are closed](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0166-the-gaps-of-a-store-per-tenant-are-closed.md) — actor snapshots in the catalog, and what else a store per tenant now covers

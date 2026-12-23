@@ -37,7 +37,8 @@ Outermost first. Each stage attaches only when its trigger applies; the three sl
     that can fail once a handler cache is registered (it evicts the operation's resources).
 11. [Resilience](/docs/capabilities/resilience) — `[Resilient]`.
 12. [Idempotency](/docs/concepts/idempotency) — `[Idempotent]` commands (owns the unit of work), or the
-    inbox for integration-event consumers.
+    [inbox](/docs/capabilities/events/consuming-events#the-inbox-on-another-bus) of an integration-event consumer on a
+    bus other than the job store.
 13. [Preview](/docs/concepts/previewable-commands) — commands whose request implements `IPreviewableRequest` (owns
     the unit of work of a preview or a fingerprinted commit; a savepoint under idempotency).
 14. [Transaction](#the-transaction-stage) — every command, unless idempotency owns its unit of work or it is
@@ -188,8 +189,8 @@ The generator decides at compile time which handlers get the stage:
 | Command marked `[NoTransaction]` | no — the handler owns its transactions |
 | Query (`IQuery`) | no |
 | Domain-event handler (`IDomainEvent`, inline in the command) | no — rides the publisher's transaction |
-| Integration-event handler (`IIntegrationEvent`, fresh post-commit scope) | no — the default-on inbox (idempotency decorator) owns the unit of work |
-| `[AllowDuplicates]` integration-event handler | yes |
+| Integration-event handler (`IIntegrationEvent`, fresh post-commit scope) | yes, and the delivery ends in it; on a bus other than the job store the default-on inbox (idempotency decorator) owns the unit of work, unless the handler is `[AllowDuplicates]` |
+| Integration-event handler marked `[NoTransaction]`, delivered by the job store | no |
 | `[Idempotent]` command | no — the idempotency decorator owns the unit of work |
 | Previewable command (`IPreviewableRequest`) | yes, nested in the preview decorator's scope (a savepoint), so a preview still rolls it back |
 

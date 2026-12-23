@@ -53,7 +53,7 @@ neither lists nor orders the stages.
 _Avoid_: built-in decorator, default pipeline
 
 **Transaction stage**:
-The pipeline stage that wraps a command, or an `[AllowDuplicates]` integration-event consumer, in one unit of work.
+The pipeline stage that wraps a command, or an integration-event consumer, in one unit of work.
 It stays off for `[NoTransaction]`, and where an outer stage (idempotency, the inbox) already owns the unit of work.
 _Avoid_: transaction decorator (for the stage; `TransactionDecorator` is the class that implements it)
 
@@ -565,7 +565,7 @@ _Avoid_: internal event, in-process event, notification
 
 **Integration event**:
 An event recorded with the caller's unit of work and delivered after commit in an independent scope; the only
-broker-portable plane.
+broker-portable plane. The job store delivers it as one job per consumer (ADR-0232).
 _Avoid_: external event, message (alone), domain event (a different plane)
 
 **Event plane**:
@@ -578,13 +578,14 @@ Code that reacts to an event. The handler form runs the full handler pipeline; t
 lightweight side effect that does not need it. A consumer never returns a reply.
 _Avoid_: subscriber, listener, event handler (which reads as a handler)
 
-**Outbox**:
-The framework store in which integration events are written with the caller's unit of work, from which they are
-delivered durably after commit.
-_Avoid_: message queue, event log, EF Core outbox (it is not part of a `DbContext`)
+**Delivery**:
+One integration event on its way to one consumer. In the job store it is a job of the queue `events`, written with the
+publisher's unit of work, named after its consumer, retried and failed on its own.
+_Avoid_: outbox message, outbox row, dispatch, subscription
 
 **Inbox**:
-The durable idempotency store, a framework store, as it dedupes handler-form integration consumers.
+The idempotency store as it dedupes the handler-form integration consumers of a bus other than the job store (the
+in-memory bus, a broker). A delivery of the job store needs none: its job ends in the consumer's transaction.
 _Avoid_: dedupe table, processed-messages table
 
 **Client event**:
@@ -659,8 +660,8 @@ limit, or does more than start due jobs (ADR-0260).
 _Avoid_: lock-free claim (it takes the store's lock, shared), parallel claim
 
 **Blocked job**:
-A job that waits behind an earlier one of its key under strict order and is not due until that one ends (ADR-0260, not
-built yet).
+A job that waits behind an earlier one of its key, whose jobs run in order (`[JobKey(…, InOrder = true)]`), and is not due
+until that one gives its place up: when it succeeds, is cancelled or is skipped (`JobInfo.Blocked`, ADR-0260).
 _Avoid_: pending job, stuck job, queued job
 
 **Queue priority**:
@@ -911,7 +912,7 @@ directly and repeats it after a crash.
 _Avoid_: fan-out, broadcast, tenant dispatch
 
 **Loop across stores**:
-`IStoreLoop.ForEachStoreAsync`: how a framework background worker (the outbox's delivery, a purge, a sweep) reaches the
+`IStoreLoop.ForEachStoreAsync`: how a framework background worker (the job worker, a purge, a sweep) reaches the
 store its data lives in. A host with one database has none, and the worker runs once; under a store per tenant the work
 runs in every tenant store the node serves, a few at a time, given a scope factory whose scopes are inside the tenant,
 with one result per tenant (ADR-0164). An application's job uses the loop across tenants instead. Its second question,
@@ -933,7 +934,7 @@ that records the purge.
 _Avoid_: audit hash chain, tamper-proof log, audit block, checkpoint
 
 **Framework store**:
-A table-backed store a framework package ships (the outbox, the idempotency keys, the jobs, the audit
+A table-backed store a framework package ships (the idempotency keys, the jobs with the events they deliver, the audit
 trail, the role leases, the actor snapshots, app passwords, device identity, the resource grants, settings, Web Push,
 WebDAV, the PostgreSQL blob and staged-upload stores), written once against the SQL session so it works with or without EF Core,
 its tables a migration stream of its own and nothing of it in the application's `DbContext` (ADR-0145).
@@ -949,7 +950,7 @@ _Avoid_: attach, register (a context with the session), subscribe
 **After-commit work**:
 Best-effort, in-process work a handler enqueues on `IAfterCommit`; it runs once the outermost handler of the scope
 succeeded, so after every unit of work inside it committed, and never on a failure, a preview or an idempotent replay.
-Work that must survive a crash is durable work instead (the outbox, leased work).
+Work that must survive a crash is durable work instead (a job, an integration event, leased work).
 _Avoid_: post-commit hook, on-committed callback, transactional listener
 
 **Bring forward**:

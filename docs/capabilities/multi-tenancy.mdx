@@ -227,7 +227,7 @@ and never names its tenant column; work in the system scope suppresses it on its
 `[SuppressMessage("Elarion.Sql", "ELSQL068", Justification = "…")]`. It warns with `ELSQL067` when a `[SqlUnique]` of a
 scoped record maps a constraint without the tenant column: a value one tenant holds would be taken in every tenant.
 
-An integration event records the tenant it was published in, and the [outbox](/docs/capabilities/events/backends)
+An integration event records the tenant it was published in, and the [job store](/docs/capabilities/events/backends)
 delivers it to its consumers inside that tenant's scope. A [durable job](/docs/capabilities/jobs) runs in the tenant
 that enqueued it. A [scheduled job](/docs/capabilities/schedules-and-timers) on one database runs in no tenant: enter
 each one with `tenant.Scope(id)`, or declare the system scope, as below.

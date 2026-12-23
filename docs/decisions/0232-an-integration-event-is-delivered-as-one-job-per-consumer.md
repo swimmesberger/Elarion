@@ -1,12 +1,12 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0232: An integration event is delivered as one job per consumer"
-description: "On a host with the job store, publishing an integration event writes one job per consumer in the publisher's unit of work and the job store delivers it; the outbox table and its worker go, and these consumers need no inbox. Accepted as the direction, not built: it records what was read, measured and counted, and what is still open."
+description: "On a host with the job store, publishing an integration event writes one job per consumer in the publisher's unit of work and the job store delivers it; the outbox table and its worker go, and these consumers need no inbox. Built on 2026-12-23: it records what was read, measured and counted, and how the open questions were answered."
 status: stable
 ---
 # ADR-0232: An integration event is delivered as one job per consumer
 
-- Status: Accepted (2026-12-19, as the direction; not built, point 10 says what building it needs)
+- Status: Accepted (2026-12-19) and built (2026-12-23, [spec 0104](../../specs/0104-events-roles-and-order-in-the-job-store.md))
 - Date: 2026-12-17
 - Related: [ADR-0022](0022-inbox-idempotent-event-consumers.md) (the inbox),
   [ADR-0145](0145-framework-stores-are-written-once-against-the-sql-session.md) (the outbox on the SQL session),
@@ -15,10 +15,10 @@ status: stable
   [ADR-0225](0225-the-job-row-is-the-one-durable-wake-up.md) (the job row is the one durable wake-up),
   [ADR-0231](0231-a-durable-object-is-a-class-whose-calls-are-transactions.md) (durable objects)
 - Amended by: [ADR-0260](0260-the-job-store-is-the-queue-and-its-claim-stops-waiting-for-the-store.md)
-  (open question 2: claims share the store's lock, built; open question 4: the old worker drains for one release, not built)
-
-Once built, this record amends ADR-0022 (which consumers need the inbox) and ADR-0145 (the outbox store); until then
-both hold as they are.
+  (open question 2: claims share the store's lock)
+- Amends: ADR-0022 (a consumer on the job store needs no inbox), ADR-0145 (the outbox store is gone) and
+  [ADR-0062](0062-role-affine-routing-and-outbox-delivery.md) (a delivery is bound to a role as a job, one per consumer
+  instead of one per target role)
 
 ## Context
 
@@ -76,7 +76,7 @@ This record takes the third way and keeps both concepts in the API.
 
 ## Decision
 
-Accepted as the direction. Points 1 to 9 are the design; point 10 says what has to hold before it is built.
+Points 1 to 9 are the design; point 10 said what had to hold before it was built.
 
 1. **Two concepts stay in the API.** `IJobs` and `[Job]` for an instruction to one handler, `IIntegrationEventBus` and
    `[ConsumeEvent]` for a fact for any number of consumers. There is no common message type. No publisher and no
@@ -107,8 +107,9 @@ Accepted as the direction. Points 1 to 9 are the design; point 10 says what has 
    published, as an outbox row does today. The alarm of an actor with a home needs the same (ADR-0231).
 
 8. **The outbox goes**: the table `elarion_outbox_messages`, its delivery worker, its lease, its retry delay, its purge
-   and the package `Elarion.Messaging.Outbox`. The bus on the job store seeds no idempotency key, so its consumers write
-   no inbox row. The inbox stays for HTTP requests with `[Idempotent]` and for a backend that cannot complete a delivery
+   and the package `Elarion.Messaging.Outbox`. Its consumers write no inbox row: their pipeline has the
+   completion stage in the inbox's place. The message id is still seeded as the idempotency key of the scope, so a
+   consumer that calls another system reads it as before. The inbox stays for HTTP requests with `[Idempotent]` and for a backend that cannot complete a delivery
    in the consumer's transaction: the in-memory bus and a broker, where the mark is an acknowledgement.
 
 9. **Events become durable on SQLite**, with the semantics jobs have there.
@@ -336,13 +337,20 @@ Each with what would answer it.
    rate at ten nodes has to be matched is a decision, not a measurement: nothing in the tier this framework is built for
    needs 11,000 deliveries per second.
 3. **How much room does the queue `events` get by default,** and is it set like any queue under
-   `Elarion:Jobs:Queues`?
+   `Elarion:Jobs:Queues`? Answered: ten on each node, as many as a node has for its other jobs, and `PerNode` of the queue
+   sets another number. With ten, one node delivered 2,667 events a second to a transactional consumer and with twenty
+   3,628 to 3,675.
 4. **What happens to the outbox rows that wait when a host is upgraded?** Either the host turns them into jobs when it
    starts, which needs the consumers and so cannot be a migration step in SQL, or the old delivery worker stays for one
-   release and only drains.
+   release and only drains. Answered: neither. The old build drains its own table before the upgrade, and the changelog
+   gives the query that shows it is empty. A worker for one release would be a second way of delivery to maintain and to
+   take out again.
 5. **Does `[ConsumeEvent]` need a stable name,** as `[Job]` has one, or is the consumer id with the aliases of jobs
-   enough?
-6. **Which roles does a process hold on SQLite,** where there is one node and no role lease in the database?
+   enough? Answered: it can have one, `[ConsumeEvent(Name = …, Aliases = …)]`. Without one the name is made of the
+   consumer id, so a renamed class needs its former name in `Aliases`.
+6. **Which roles does a process hold on SQLite,** where there is one node and no role lease in the database? Answered: those
+   whose lease the host registers (`IRoleLease`), as on PostgreSQL. A host with none holds no role, and a job that names one
+   waits.
 
 ## Rejected alternatives
 

@@ -46,7 +46,7 @@ public sealed class SendInvoiceEmail(ISqlSession db, IInvoiceEmailSender email) 
 | Need | Today |
 |---|---|
 | Recurring work, once per cluster | `[ScheduledJob]` with claims: once, but a run is lost when its process dies, and missed when all nodes are down |
-| React to a fact after the commit | Integration event, outbox, inbox. Sound; stays |
+| React to a fact after the commit | Integration event, outbox, inbox. Since replaced by one job per consumer ([ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md)) |
 | "Do this once, soon or on Friday" | `IJobScheduler`, in memory: lost on a restart, known to one node only |
 | Work of minutes or hours | nothing; the outbox delivers one group at a time per node, under a two-minute lease for the whole batch |
 | Several steps over days | nothing |
@@ -216,7 +216,7 @@ would no longer commit with the caller's data.
 
 ## 4. The machine
 
-- **One package, `Elarion.Jobs`**, on the SQL session and with its own migration stream, like the outbox, for
+- **One package, `Elarion.Jobs`**, on the SQL session and with its own migration stream, for
   **PostgreSQL**, with SQLite following from the first version. Contracts live in `Elarion.Abstractions`. A host that
   composes a job without a database refuses to start. Under a store per tenant the worker visits every store (ADR-0164).
 - **One due-time column** is delay, retry time and wake-up. A partial index covers waiting rows only.
@@ -439,6 +439,7 @@ commits the rest.*
    scanners open links; a module for tasks people claim; strict order per key; encrypted payloads.
 
 Slices 1 and 2 supersede ADR-0025 and amend ADR-0123 (which names the outbox and leased work as the durable ways).
+The outbox itself is gone since [ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md): the job store delivers integration events.
 [Leased work rows](decisions/0073-leased-work-rows.md) stay for tables whose rows are the application's own.
 
 ## 9. Rejected

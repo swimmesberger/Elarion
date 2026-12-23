@@ -30,7 +30,7 @@ Client events are one tier in the event story; pick by *who must see the fact an
 | You need | Reach for |
 | --- | --- |
 | Browsers to refresh within ~a second of a committed change | **Client events** (this page) |
-| A server-side reaction that must not be missed (email, billing, sync) | An [integration event](/docs/capabilities/events) — at-least-once, inboxed |
+| A server-side reaction that must not be missed (email, billing, sync) | An [integration event](/docs/capabilities/events) — durable, retried per consumer |
 | A change that must commit atomically with the command | A [domain event](/docs/capabilities/events) — same transaction |
 | Live progress of one long-running command | Client events, [the ephemeral tier](#progress-the-ephemeral-tier) |
 | One request returns a lazy export, token output, or tail query | [`IStreamHandler`](/docs/capabilities/transports/server-streaming) — a cold request response |
@@ -260,8 +260,8 @@ the element it will eventually not get. So the doctrine splits by what you actua
 - **Latest-wins state** (quotes, presence, progress): carry a monotonic version in the payload and apply
   through one stale-drop guard. After the guard, delivery order is unobservable — this is the payload
   tier's contract, and it holds on every deployment shape.
-- **Every element matters, machine consumer**: integration events on the outbox (durable, at-least-once,
-  inbox-deduped) — not client events.
+- **Every element matters, machine consumer**: integration events in the job store (durable, retried
+  per consumer) — not client events.
 - **Every element matters, browser**: publish the *hint* and let the re-query be the ordered, complete
   read — or, when a single live producer (a homed actor) owns the sequence, use the
   [ordered-streams tier](/docs/capabilities/events/streams) (ADR-0052): a real stream contract with

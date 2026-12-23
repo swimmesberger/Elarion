@@ -1,38 +1,197 @@
 ---
 title: Event backends
-description: Choose between the best-effort in-memory integration bus and the durable transactional outbox on the SQL session, and wire the one you pick.
+description: How the durable job store delivers integration events, one job per consumer, when to take the best-effort in-memory bus instead, and how to wire the one you pick.
 ---
 
 The **domain** plane (`IDomainEventBus`) is always in-memory and inline — there is no backend choice to
 make there. The **integration** plane (`IIntegrationEventBus`) is the only broker-portable plane, and it
-is where you pick a backend. Two ship: a best-effort **in-memory** tier and the durable **transactional
-outbox**, which writes on the SQL session with or without EF Core. (For the plane model itself, see the [events overview](/docs/capabilities/events).)
+is where you pick a backend. Two ship: the durable **job store**, which delivers an event as one
+[job](/docs/capabilities/jobs) per consumer, and a best-effort **in-memory** tier. (For the plane model itself, see the
+[events overview](/docs/capabilities/events).)
 
 ## Choosing a backend
 
 <Callout type="info">
-  **Recommended: the transactional outbox** for anything that must not be lost. The in-memory tier is a
-  best-effort convenience for events you can afford to drop on a crash.
+  **Recommended: the job store.** A host that references `Elarion.Jobs` and names a SQL database has it, without a
+  registration. The in-memory tier is a convenience for events you can afford to drop on a crash, and for a host without
+  a database.
 </Callout>
 
-| | In-memory (`Elarion.Messaging.InMemory`) | Transactional outbox (`Elarion.Messaging.Outbox`) |
+| | Job store (`Elarion.Jobs`) | In-memory (`Elarion.Messaging.InMemory`) |
 | --- | --- | --- |
-| Durability | best-effort; flushed-but-undelivered events are **lost on crash** | **at-least-once**; survives restarts |
-| How it captures | a per-scope buffer flushed after the unit of work commits (at once outside one) | one immutable envelope per distinct target role in the **same transaction** as your data |
-| Delivery | a hosted channel pump (`EventDispatchPump`) | a hosted worker that polls, leases, dispatches, retries (`OutboxDeliveryService`) |
-| Database | none of its own: it follows the SQL session's transaction, with or without EF Core | PostgreSQL on the SQL session, with or without EF Core; its table comes from the migration plan |
-| Use when | events are advisory and loss is acceptable | events drive real side effects that must happen |
+| Durability | survives a crash and a restart | best-effort; events handed over but not delivered are **lost on crash** |
+| How it captures | one job per consumer, written in the **same transaction** as your data | a per-scope buffer flushed after the unit of work commits (at once outside one) |
+| Delivery | the job worker of any node, each consumer on its own | a hosted channel pump in the publishing process (`EventDispatchPump`) |
+| How often a consumer takes effect | database work of a handler once; a method, `[NoTransaction]` and an actor at least once | at most once |
+| A consumer that fails | is retried alone, then kept as a failed job | is logged, not retried |
+| Database | PostgreSQL or SQLite on the SQL session, with or without EF Core; its tables come from the migration plan | none of its own: it follows the SQL session's transaction, with or without EF Core |
+| Use when | events drive real side effects that must happen | events are advisory and loss is acceptable |
 
-Both deliver **at-least-once and unordered** to consumers. Handler-form consumers are deduped by the
-**built-in inbox** by default (a per-consumer claim on the message id, committed with the consumer's own
-writes); method-form and opted-out consumers must absorb duplicates themselves — see
-[Handling duplicates](/docs/capabilities/events/consuming-events#handling-duplicates).
+Neither promises an order: two events, and the consumers of one event, may run in any sequence and side by side.
+
+## The job store
+
+Publishing an integration event writes one job for each of its consumers, on the
+[SQL session](/docs/concepts/persistence-and-transactions) of the publisher's unit of work, so the deliveries commit or
+roll back with the business data. The job worker runs them after the commit. This is the transactional outbox pattern,
+with the table, the worker and the operator's page that durable jobs already have.
+
+<Steps>
+
+<Step>
+
+**Reference `Elarion.Jobs`, name the database, and register the migration plan.** `builder.AddElarion(…)` then registers
+the job store, its worker and the bus. The tables are steps of the store's own
+[migration stream](/docs/capabilities/migrations#module-migration-streams), `Elarion.Jobs`. Register the plan before
+`AddElarion`, so the tables exist before the worker starts:
+
+```csharp title="Program.cs"
+builder.Services.AddElarionMigrations();
+builder.AddElarion(elarion => elarion
+    .UsePostgreSql(connectionString)
+    .UseDbContext<BillingDbContext>((o, connection) => o.UseNpgsql(connection))); // EF hosts only
+```
+
+The `DbContext` maps nothing of it. The consumers need no inbox here, so a host needs `Elarion.Idempotency.PostgreSql`
+only for its `[Idempotent]` commands.
+
+</Step>
+
+<Step>
+
+**Add the domain plane**, when the application publishes domain events. It is wired on its own and leaves the
+integration events with the job store:
+
+```csharp title="Program.cs"
+builder.Services.AddElarionDomainEventBus();
+```
+
+The **consumers** are registered by `builder.AddElarion(…)`, per module and feature-gated (see
+[Module gating](/docs/capabilities/events#module-gating)).
+
+</Step>
+
+</Steps>
+
+<Callout type="info">
+  **Publishing writes the jobs.** `PublishAsync` inserts them on the scope's session at once, all consumers in one
+  statement, inside the unit of work's transaction when one is open — there is no `SaveChanges` to remember:
+
+  ```csharp
+  db.Invoices.Add(invoice);
+  await db.SaveChangesAsync(ct);
+  await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id, client.Email), ct);
+  // the transaction stage commits the invoice and the deliveries together
+  ```
+
+  If the transaction rolls back, the invoice and the event vanish together. Published outside a transaction, the jobs are
+  written immediately.
+</Callout>
+
+**An event nobody consumes writes nothing.** When the application registers no consumer of the event's type, the publish
+writes no job and the command goes on. A packaged module announces its events whether or not the application that
+composes it reacts to them
+([ADR-0195](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0195-an-integration-event-without-a-consumer-is-published-to-no-one.md)).
+
+### Each consumer is a job of its own
+
+The deliveries of one event share nothing but the event, its message id and its correlation id. Each follows the
+[rules of a job](/docs/capabilities/jobs#failures-and-retries) without a policy of its own:
+
+- **A failure is retried alone.** A consumer that throws, answers an internal error or answers a `concurrency.*` conflict
+  waits for its next attempt: ten attempts, with delays that start at ten seconds and double up to one hour. The other
+  consumers are done and do not run again.
+- **An error a retry cannot heal ends the delivery at once.** Any other failed result (not found, validation, a declared
+  error) ends it as `Failed`.
+- **A failed delivery stays visible.** It is a failed job in the queue `events`: an operator reads the error on the
+  [Jobs page](/docs/capabilities/operating-jobs) and runs it again. Delivered events are kept for seven days, failed ones
+  for ninety.
+- **A crash hands the delivery to another node** within two minutes, as for
+  [every job](/docs/capabilities/jobs#crashes-and-shutdown).
+
+How often a consumer's work takes effect depends on its transaction:
+
+| Consumer | Guarantee |
+| --- | --- |
+| Handler form (the default) | The delivery is marked done in the consumer's own transaction, so its **database work takes effect once**. An effect outside the database can repeat when the process dies between the effect and the commit. |
+| Handler form with `[NoTransaction]`, method form, a method of an [actor](/docs/concepts/actors/integrations) | **At least once**: the end of the delivery is written after the consumer returned. |
+
+[Handling duplicates](/docs/capabilities/events/consuming-events#handling-duplicates) says what that means for a
+consumer. A delivery finds its consumer by a stored name, so read
+[The name of a consumer](/docs/capabilities/events/consuming-events#the-name-of-a-consumer) before you rename one.
+
+### Places of their own
+
+Deliveries wait in the queue `events`. Each node runs ten of them at once, in places of their own: they take none of the
+places for other jobs (`MaxConcurrentJobs`), and long jobs never keep an event waiting. `PerNode` of the queue sets
+another number:
+
+```json title="appsettings.json"
+{
+  "Elarion": {
+    "Jobs": {
+      "Queues": { "events": { "PerNode": 20 } }
+    }
+  }
+}
+```
+
+A consumer that works for minutes keeps one of these places for that long. Let it enqueue a
+[job](/docs/concepts/background-work#a-fact-that-leads-to-slow-work) and return.
+
+### Where deliveries run
+
+Every node that runs the job worker delivers events. A node that should only publish sets `Elarion:Jobs:RunWorker` to
+`false`; it then runs no jobs at all. To keep a node out of the deliveries alone, set `PerNode` of the queue `events`
+to `0` there. On PostgreSQL such a node wakes the others after its commit, so the event does not wait for their next poll.
+
+A delivery to an actor with one home or in virtual shards is bound to the [role](/docs/capabilities/coordination) that
+hosts the actor when the event is published. Only the process that holds the role runs it, and while none holds it, the
+delivery waits without using up an attempt. The consumers of the same event without a role run on any node.
+
+A delivery runs inside the [tenant](/docs/capabilities/multi-tenancy) of the publish. Under a
+[store per tenant](/docs/capabilities/tenant-stores) its job is in that tenant's store.
+
+### Tracing across the commit
+
+A delivery is an attempt of a job, so it is a span of the source `Elarion.Jobs` under the trace that published the event,
+also on another node or after a restart, and the [instruments of the jobs](/docs/capabilities/jobs#telemetry) count,
+time and retry it under the consumer's name. The meter `Elarion.Messaging` counts the publish and each call of a consumer.
+See [Telemetry](/docs/capabilities/telemetry).
+
+### Upgrading from the transactional outbox
+
+The package `Elarion.Messaging.Outbox` is gone, and the job store delivers its events. Publishers and consumers stay as
+they are.
+
+1. **Let the outbox run empty before the upgrade.** Stop what publishes, keep the delivery running, and wait until this
+   answers `0`. A row that is left is delivered by nothing afterwards.
+
+   ```sql
+   SELECT count(*) FROM elarion_outbox_messages WHERE processed_on_utc IS NULL;
+   ```
+
+   Groups that used up their attempts stay in the count. Look at them and decide what to do with each.
+2. Reference `Elarion.Jobs` in place of `Elarion.Messaging.Outbox`, and remove the call of `AddElarionOutbox` with its
+   options. `RunDeliveryWorker = false` becomes `Elarion:Jobs:RunWorker` set to `false`.
+3. A host that called `AddElarionInMemoryEventBus()` beside the outbox for the domain plane calls
+   `AddElarionDomainEventBus()` now. The in-memory call would take the integration events too.
+4. Drop the two tables when no older version runs any more:
+
+   ```sql
+   DROP TABLE elarion_outbox_messages;
+   DROP TABLE elarion_outbox_schema_history;
+   ```
 
 ## In-memory integration bus
 
 Register the in-memory tier with `AddElarionInMemoryEventBus()` from `Elarion.Messaging.InMemory`. It wires the
 domain plane (`AddElarionDomainEventBus`) **and** the in-memory integration plane. You write no decorator: the integration
 plane follows the unit of work it is published in.
+
+Naming this bus is a choice against durable events: in a host that also has the job store it takes the place of the job
+store's bus, whichever of the two was registered first. A host that wants the domain plane and keeps its integration
+events durable calls `AddElarionDomainEventBus()` instead.
 
 ```csharp title="Program.cs"
 builder.Services.AddElarionInMemoryEventBus();   // domain plane + in-memory integration plane
@@ -46,7 +205,7 @@ builder.AddElarion(elarion => elarion.UseSqlite(connectionString));
 | --- | --- |
 | inside a unit of work on the [SQL session](/docs/concepts/persistence-and-transactions), with or without an EF Core context on the session | after the session commits; never on rollback |
 | after a savepoint, or in a nested unit of work, that is rolled back | never; events published before the savepoint still go when the transaction commits |
-| outside any transaction | **at once**: the writes before it have committed. The outbox does the same, since it writes its row at once |
+| outside any transaction | **at once**: the writes before it have committed. The job store does the same, since it writes its jobs at once |
 | inside a transaction an EF Core context runs itself, off the session (`AddDbContext`, or `Database.BeginTransaction`) | after that transaction commits, when the context has the package's interceptor (below); never on rollback |
 | on a host without a database (`UseInMemory()`) | at once: that unit of work commits and rolls back nothing |
 
@@ -67,7 +226,7 @@ event with the writes or not at all.
 The publisher's tenant travels with the event. When the publishing scope is inside a tenant
 ([`ITenantContext`](/docs/capabilities/multi-tenancy)), the consumers' scope enters the same tenant. Under a
 [store per tenant](/docs/capabilities/tenant-stores), a consumer therefore reads and writes the store the event was
-published in, as the outbox's delivery does. A system scope is not carried: an event published across every tenant
+published in, as with the job store. A system scope is not carried: an event published across every tenant
 reaches consumers without a tenant.
 
 A configuration overload reads the `EventBus` section and throws on a value that is not a boolean, an integer or a time
@@ -93,208 +252,17 @@ the interceptor, sharing the same `EventSubscriptionRegistry`. Its `<TContext>` 
   transaction that never committed are dropped, and the scope logs a warning naming them. Once a transaction has
   committed, the caller cancelling does not stop its events. If the channel is full, a commit waits for room at most
   `DeliveryChannelWaitTimeout`, and not at all once the host starts stopping. An event that does not fit in that time
-  is dropped with an Error log naming it. Use the outbox when loss is unacceptable.
-</Callout>
-
-## Transactional outbox
-
-The outbox makes integration delivery durable by writing each event as a row in the request's unit of work — the
-[SQL session](/docs/concepts/persistence-and-transactions) — committed atomically with the business data, whether the
-handler wrote that data through the session or through an EF Core context enlisted in it. A background worker
-delivers it after commit. It **replaces** the in-memory integration tier; the domain plane and the generated consumer
-descriptors are registered separately. The outbox keeps its table on **PostgreSQL**.
-
-<Steps>
-
-<Step>
-
-**Reference the package, name the database, and register the migration plan.** With `Elarion.Messaging.Outbox`
-referenced and a SQL database named, `builder.AddElarion(…)` registers the outbox. Its table, `elarion_outbox_messages`,
-is a step of the outbox's own [migration stream](/docs/capabilities/migrations#module-migration-streams),
-`Elarion.Outbox`, which the host's migration plan applies at start. Register the plan before `AddElarion`, so the
-hosted migration service applies it before the delivery worker starts:
-
-```csharp title="Program.cs"
-builder.Services.AddElarionMigrations();
-builder.AddElarion(elarion => elarion
-    .UsePostgreSql(connectionString)
-    .UseDbContext<BillingDbContext>((o, connection) => o.UseNpgsql(connection))); // EF hosts only
-```
-
-The `DbContext` maps nothing of the outbox: no attribute, no `OnModelCreating` call. Integration-event consumers use
-the [inbox](/docs/capabilities/events/consuming-events#handling-duplicates) by default, whose keys live in the
-idempotency store: reference `Elarion.Idempotency.PostgreSql` too, or the host refuses to start and says so.
-
-</Step>
-
-<Step>
-
-**Set its options**, when the defaults do not fit, by calling the package's own registration **before**
-`builder.AddElarion(…)`; the first registration's options are the ones that hold:
-
-```csharp title="Program.cs"
-builder.Services.AddElarionOutbox(o => {
-    // Event payloads use the canonical IElarionJsonSerialization by default (contributed by AddElarion) —
-    // a module's generated JSON metadata covers its events. Set o.SerializerOptions only to override.
-    // o.PollingInterval    = TimeSpan.FromSeconds(1);  // idle poll interval
-    // o.BatchSize          = 100;                       // target groups claimed per poll
-    // o.LeaseDuration      = TimeSpan.FromMinutes(2);   // group lease before another worker may reclaim
-    // o.MaxDeliveryAttempts = 10;                       // attempts before one group is left for inspection
-    // o.BaseRetryDelay     = TimeSpan.FromSeconds(5);   // backoff base: a failed message is invisible for BaseRetryDelay × 2^(attempts-1)
-    // o.MaxRetryDelay      = TimeSpan.FromHours(1);     // ceiling on the exponential retry backoff
-    // o.RetentionPeriod    = TimeSpan.FromDays(7);     // null = keep delivered rows forever
-    // o.RunDeliveryWorker  = true;                      // false = publish-only node; another instance runs delivery
-});
-```
-
-This registers the durable `IIntegrationEventBus`, the hosted delivery worker (skipped when `RunDeliveryWorker` is
-`false` — see [Where the worker runs](#where-the-worker-runs)) and the outbox's migration stream. The bus is
-registered last-wins, so the outbox is authoritative even if an in-memory integration bus was registered for the
-domain plane's sake.
-
-</Step>
-
-<Step>
-
-**The domain plane and the consumers.** The domain plane is always in-memory and inline, wired on its own so only
-the outbox delivers Plane B:
-
-```csharp title="Program.cs"
-builder.Services.AddElarionDomainEventBus(); // domain plane + registry; the outbox is the integration plane
-```
-
-Consumer **descriptors** are registered by `builder.AddElarion(…)`, per module and feature-gated (see
-[Module gating](/docs/capabilities/events#module-gating)). If you only publish integration events you
-don't need the in-memory tier at all — the outbox and the consumer descriptors are enough. Publishing
-requires the descriptors because it resolves consumers into target groups before persistence.
-
-</Step>
-
-</Steps>
-
-<Callout type="info">
-  **Publishing writes the row.** `PublishAsync` inserts the outbox row on the scope's session at once, inside the
-  unit of work's transaction when one is open — there is no `SaveChanges` to remember:
-
-  ```csharp
-  db.Invoices.Add(invoice);
-  await db.SaveChangesAsync(ct);
-  await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id, client.Email), ct);
-  // the transaction decorator commits the invoice and the outbox row together
-  ```
-
-  If the transaction rolls back, both the invoice and the event vanish together — no half-published
-  notifications. Published outside a transaction, the row is written immediately.
-</Callout>
-
-<Callout type="warn">
-  **Moving from the EF Core outbox.** `UseElarionOutbox()`, `[GenerateElarionOutbox]` and
-  `AddElarionOutbox<TDbContext>()` are gone. Remove the attribute or the call from your context, reference the
-  outbox package, name the database in `builder.AddElarion(…)`, call `AddElarionMigrations()`, and, if you keep EF
-  migrations, delete the `DropTable` of
-  `elarion_outbox_messages` (and its index drops) from the next migration EF scaffolds. At the next start the
-  outbox's stream takes the existing table and its rows over (`CREATE TABLE IF NOT EXISTS`). A table you had renamed,
-  moved to another schema or created with PascalCase names (`snakeCase: false`) must be renamed to
-  `elarion_outbox_messages` with the default column names first.
-</Callout>
-
-### How delivery stays safe
-
-The delivery worker claims pending **target-group envelopes** in one statement — `FOR UPDATE SKIP LOCKED` inside an
-`UPDATE … RETURNING` that stamps a lease id and a short `LeaseDuration` — so concurrent workers take disjoint batches
-without waiting on each other. It dispatches each group on an isolated scope, then finalizes and purges. A crashed worker's in-flight group is retried once its lease expires. A group that
-fails past `MaxDeliveryAttempts` is left for inspection and no longer retried. Defaults are tuned for
-low/single-instance deployments — in multi-instance deployments keep `LeaseDuration` comfortably above the
-time to deliver a full `BatchSize` batch.
-
-**Delivery is not atomic with your consumers.** Each handler-form consumer commits its **own**
-transaction; the worker then finalizes the target group — a separate lease-guarded write on the
-worker's connection. A crash between a consumer's commit and group finalize can redeliver consumers in
-that group. The **built-in inbox** absorbs the
-remaining at-least-once window for handler-form consumers by default — each consumer claims
-the message id inside its own transaction, so a redelivery is acknowledged instead of re-run (its claims live in
-the store of `Elarion.Idempotency.PostgreSql`, so they survive restarts) — see
-[Handling duplicates](/docs/capabilities/events/consuming-events#handling-duplicates).
-
-**The common path stays one row.** When an event has no role-routed consumer, publish does not enumerate
-handlers or persist consumer ids: an immutable startup catalog answers that case in O(1). Delivery uses one
-lease, one payload deserialization, one scope, ordered sequential invocation, and one finalize regardless of
-consumer count. Multiple rows and duplicated payloads appear only when one publish genuinely resolves to
-multiple execution targets.
-
-**Finalizing is lease-guarded.** Every finalize — mark delivered, mark failed, or park — is conditioned on
-the finalizing worker still owning the lease it claimed under. If a worker stalls past its lease and another
-worker legitimately reclaims and delivers the message, the stalled worker's late finalize matches zero rows,
-is skipped, and is logged at `Warning` — it can never wipe the new owner's active lease and trigger
-overlapping redelivery. The claim and the guarded finalize follow the rules of the
-[leased work rows](/docs/capabilities/coordination#leased-work-rows) primitive, which an application can
-use for its own queue tables.
-
-**Failures back off.** A failed delivery is made invisible for `BaseRetryDelay × 2^(attempts-1)` (capped at
-`MaxRetryDelay`) via a visibility timeout, so a poison consumer no longer re-enters the front of every claim
-batch at full poll frequency — head-of-line blocking is avoided and retries back off. Set `BaseRetryDelay`
-to `TimeSpan.Zero` to retry on the next poll instead.
-
-**Unresolvable groups are parked, not dropped.** A missing `ConsumerId`, incompatible event-type
-rename, or null payload parks only that target group.
-
-**An event nobody consumes writes nothing.** When the application registers no consumer of a published event's type,
-the publish writes no row and the command goes on: the event is announced to no one. A packaged module announces its
-events whether or not the application that composes it reacts to them
-([ADR-0195](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0195-an-integration-event-without-a-consumer-is-published-to-no-one.md)).
-A consumer without a stable id still fails the publish.
-
-### Where the worker runs
-
-Every publishing instance must register the same generated consumer catalog because publish-time grouping
-stores target roles and, for role-routed events, stable consumer ids. `RunDeliveryWorker = false` is still
-available for a fixed publish-only process, but it disables claiming only; it does not remove the catalog requirement:
-
-```csharp title="Program.cs (web node)"
-builder.Services.AddElarionOutbox(o =>   // before builder.AddElarion(…)
-    o.RunDeliveryWorker = builder.Configuration.GetValue("Outbox:RunDeliveryWorker", true));
-```
-
-```jsonc title="appsettings.json (web node)"
-{ "Outbox": { "RunDeliveryWorker": false } }   // the worker-role instance leaves the default (true)
-```
-
-Role-bound groups are different: every worker may run, but it claims a group only when its
-`TargetRole` is null or appears in the local `IRoleLeaseRegistry` as held. Generated `SingleHome` and
-`VirtualShards` actor consumers populate that role automatically; failover transfers eligibility without
-HTTP forwarding or a global delivery gate. The worker rechecks the live lease immediately before each
-dispatch; if ownership changed after the batch claim, it releases that group without incrementing its
-attempt count or applying backoff so the new holder can claim it immediately.
-
-The envelope table has a **partial index for the claim** over `(occurred_on_utc, id)` where
-`processed_on_utc IS NULL`. The claim orders by these two columns, so the worker reads the oldest eligible groups
-from the index and stops: a claim costs the same with a hundred groups waiting as with a hundred thousand. Groups it
-may not take (a role this process does not hold, a lease another worker holds, all attempts used) are passed over
-on the way. Completed rows awaiting retention purge are absent from the index.
-
-Retention purge starts from the processed-envelope index and deletes eligible groups in bounded batches.
-
-### Tracing across the commit boundary
-
-Each outbox row persists the publisher's W3C `traceparent` (the `trace_parent` column), and delivery
-parents its `consume {event}` span on it — so in your tracing backend the after-commit consumers appear
-inside the trace of the command that published the event, even when delivery happens on another worker
-instance or after a restart. Delivery outcomes are also counted and timed, and failure logs carry the
-message's correlation id. Register `EventTelemetry` to collect the signals — see
-[Telemetry](/docs/capabilities/telemetry).
-
-<Callout type="info">
-  **Serializer options.** `OutboxOptions.SerializerOptions` is `null` by default, so event payloads use the
-  canonical [`IElarionJsonSerialization`](/docs/capabilities/serialization), where each module's generated
-  JSON metadata covers the events it declares, so they are trim/AOT-safe. Set `SerializerOptions` only to serialize the outbox
-  differently from the rest of the app.
+  is dropped with an Error log naming it. Use the job store when loss is unacceptable.
 </Callout>
 
 <Cards>
   <Card title="Consuming events" href="/docs/capabilities/events/consuming-events">
-    The consumer model both backends deliver to, and how to keep consumers idempotent.
+    The consumer model both backends deliver to, how to name a consumer and how to keep it idempotent.
+  </Card>
+  <Card title="Durable jobs" href="/docs/capabilities/jobs">
+    The store that delivers the events: queues, retries, crashes, telemetry and tests.
   </Card>
   <Card title="Serialization" href="/docs/capabilities/serialization">
-    The canonical `IElarionJsonSerialization` the outbox payload serializer uses by default.
+    The canonical `IElarionJsonSerialization` a stored event is written with.
   </Card>
 </Cards>

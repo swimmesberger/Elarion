@@ -5,7 +5,7 @@ description: Feed integration events into actors, stream ordered state out, and 
 
 ## Integration events
 
-Put `[ConsumeEvent]` on a public actor method and the generator emits an inbox-deduped integration-event
+Put `[ConsumeEvent]` on a public actor method and the generator emits an integration-event
 relay that extracts the key and calls the typed facade:
 
 ```csharp
@@ -26,8 +26,10 @@ Only integration events may enter an actor this way (`ELACT010`). Domain events 
 emitting handler's transaction and scope, while an actor has its own scope and schedule. Publish an
 integration event after commit, or call the actor directly after the transaction.
 
-The generated relay composes inbox deduplication before mailbox enqueue. If the actor call fails, outbox
-delivery retries; successful prior delivery remains deduped. Inside the actor, call sibling methods on
+The generated relay is a consumer with a delivery of its own: if the actor call fails, the
+[job store](/docs/capabilities/events/backends#each-consumer-is-a-job-of-its-own) retries this relay alone. The actor's
+turn and the end of the delivery are not one transaction, so a crash between them runs the turn again: delivery is at
+least once, and the actor's method has to stand a repetition. Inside the actor, call sibling methods on
 `this`—calling the same actor through its facade re-enqueues and deadlocks a non-reentrant activation.
 
 Use a hand-written relay when one event fans out to several actors or key derivation is non-trivial.

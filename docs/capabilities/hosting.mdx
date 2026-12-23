@@ -60,7 +60,7 @@ needs no `using`. It composes in this order, once (a second call throws):
    [Services](/docs/concepts/services#kernel-services)).
 4. The operation dispatcher, built once and shared by every transport, with the session operation.
 5. The default of every referenced package, which reads what the modules use and what the host chose: the validator,
-   the handler cache, the resilience runtime, the outbox, the idempotency store, the audit trail, actor snapshots,
+   the handler cache, the resilience runtime, the job store, the idempotency store, the audit trail, actor snapshots,
    the operation wire, MCP, OpenAPI.
 6. The framework's own defaults: the claims current user, authorization, after-commit work, `TimeProvider`, and the
    node timers when a module has one.
@@ -224,7 +224,7 @@ into its README, and the [composition document](#the-composition-document) lists
 ## Migrations and other host calls
 
 Migrations stay a host call. Register `AddElarionMigrations()` before `AddElarion`, so the migration plan starts before
-the outbox worker; hosted services start in registration order. See [Migrations](/docs/capabilities/migrations).
+the job worker; hosted services start in registration order. See [Migrations](/docs/capabilities/migrations).
 
 Everything that is a choice beyond the options above stays a plain registration on `builder.Services`: an
 implementation of a required port, change capture for the audit trail, an alternative store, an options type's

@@ -134,7 +134,7 @@ job), generates the mapping at build time and checks it against a snapshot of th
 database is application logic and yours.
 
 This line is **intent-vs-specifics, not database-vs-no-database** — so infrastructure may still own its own
-persisted state and stay infrastructure. The job store's tables, or Elarion's outbox table, are
+persisted state and stay infrastructure. The job store's tables, with the jobs and the events that wait, are
 *mechanism state*: your domain code reaches them only through a port (`IJobs`, `IIntegrationEventBus`)
 and never queries them as domain. Your **domain model** is application logic; a mechanism's private
 bookkeeping is infrastructure, even when it shares the same database.
