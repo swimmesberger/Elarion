@@ -580,3 +580,34 @@ internal sealed class JobPostponementMigration : ICodeMigration {
         };
     }
 }
+
+/// <summary>
+/// Version 9 of the job stream (spec 0104): on <c>elarion_jobs</c> the role whose holder alone runs the job
+/// (<c>role</c>).
+/// </summary>
+/// <remarks>
+/// Nullable without a default, so no row is rewritten and a node of an earlier build inserts jobs without one. Such a node
+/// does not look at the column and would run a job of any role, so jobs with a role come once every node is upgraded.
+/// </remarks>
+internal sealed class JobRoleMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "9";
+
+    /// <inheritdoc />
+    public string Description => "Add the role of a job";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.ExecuteSqlAsync(Sql(context, "elarion_jobs"), cancellationToken);
+    }
+
+    /// <summary>The column on <paramref name="jobs"/> on the database of <paramref name="context"/>.</summary>
+    internal static string Sql(MigrationStepContext context, string jobs) {
+        return StoreDatabase.PostgreSqlOrSqlite(context.Connection, JobsMigrations.StoreName) switch {
+            StoreProvider.PostgreSql => $"ALTER TABLE {jobs} ADD COLUMN IF NOT EXISTS role character varying(200);",
+            // SQLite has no IF NOT EXISTS for a column; the history runs the step once.
+            _ => $"""ALTER TABLE "{jobs}" ADD COLUMN "role" TEXT NULL;"""
+        };
+    }
+}

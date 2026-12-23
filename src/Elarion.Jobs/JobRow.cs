@@ -120,6 +120,9 @@ internal sealed partial record JobRow {
     /// <summary>What the handler said when it postponed the job last.</summary>
     public string? PostponedReason { get; init; }
 
+    /// <summary>The role whose holder alone runs the job (spec 0104), or <see langword="null"/>.</summary>
+    public string? Role { get; init; }
+
     /// <summary>
     /// The row as <see cref="IJobs.GetAsync"/> answers it; the limit of its postponement is the one the job of
     /// <paramref name="catalog"/> declares.
@@ -130,6 +133,7 @@ internal sealed partial record JobRow {
             Name = Name,
             Key = JobKey,
             Queue = Queue,
+            Role = Role,
             State = JobStates.Parse(State),
             Attempts = Attempt,
             EnqueuedAt = EnqueuedOnUtc,

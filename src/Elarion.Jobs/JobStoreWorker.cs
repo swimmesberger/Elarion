@@ -29,7 +29,7 @@ namespace Elarion.Jobs;
 /// </remarks>
 internal sealed class JobStoreWorker(
     string key, IServiceScopeFactory scopes, StoreProvider provider, JobTables? tables = null,
-    JobChangeFeed? changes = null, IJobEndCount? endCount = null) {
+    JobChangeFeed? changes = null, IJobEndCount? endCount = null, JobRoles? roles = null) {
     private long _lastRenewed = Stopwatch.GetTimestamp();
     private volatile bool _renewalFailed;
     private DateTimeOffset _lastUnknownCheck = DateTimeOffset.MinValue;
@@ -243,13 +243,21 @@ internal sealed class JobStoreWorker(
         }
     }
 
+    // Spec 0104, FR-010: a claim looks past the jobs of a role this node does not hold, as more of a WHERE on j. The roles
+    // are read for each statement; one lost after the claim is seen before the job starts (JobWorker).
+    private SqlStatement RoleIsHeld() {
+        return roles?.Held() is { Count: > 0 } held
+            ? new SqlStatement($" AND (j.role IS NULL OR j.role IN {held})")
+            : SqlStatement.Verbatim(" AND j.role IS NULL");
+    }
+
     // The queue of the row a statement of this class names j.
     private static readonly SqlStatement QueueColumn = SqlStatement.Verbatim("j.queue");
 
     /// <summary>
     /// The read of a poll (ADR-0221): one statement outside a write transaction that says what a claim has to do.
     /// <see cref="ClaimReasons.Due"/> for a due waiting job of a known name, in a queue that has room on this node and is
-    /// neither paused (spec 0082) nor held (spec 0092), whose key does not run; <see cref="ClaimReasons.Sweep"/> for a
+    /// neither paused (spec 0082) nor held (spec 0092), whose key does not run and whose role this node holds (spec 0104); <see cref="ClaimReasons.Sweep"/> for a
     /// worker row whose lease expired or that is suspected, this worker's own included, and for a running job of a known
     /// name whose worker row is gone; <see cref="ClaimReasons.Unowned"/> for a running job of this worker that none of its
     /// runs owns; <see cref="ClaimReasons.Cancels"/> for one that someone asked to stop.
@@ -335,6 +343,7 @@ internal sealed class JobStoreWorker(
     // On SQLite one read over all queues, and only whether it finds a job: its claims have one form.
     private (SqlStatement AnyDue, SqlStatement DueQueues) DueReads(IReadOnlyCollection<string> queues,
         IReadOnlyCollection<string> known, DateTimeOffset now) {
+        var mayRun = RoleIsHeld();
         // An empty list binds no IN list, and there is nothing to look for.
         var none = SqlStatement.Verbatim("SELECT 1 WHERE 1 = 0");
         if (queues.Count == 0) return (none, SqlStatement.Empty);
@@ -363,7 +372,7 @@ internal sealed class JobStoreWorker(
                 $"""
                  FROM {Tables.Jobs} j
                  WHERE j.state = {JobStates.Waiting} AND {inQueue} AND j.due_on_utc <= {now} AND j.name IN {known}
-                   {Tables.QueueIsOpen(queue, now)}
+                   {Tables.QueueIsOpen(queue, now)}{mayRun}
                    AND (j.job_key IS NULL OR NOT EXISTS (
                        SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
                  """);
@@ -620,7 +629,7 @@ internal sealed class JobStoreWorker(
                          SELECT j.id FROM {Tables.Jobs} j
                          WHERE j.state = {JobStates.Waiting} AND j.queue = {queue}{From(queue)} AND j.due_on_utc <= {now}
                            AND j.name IN {known}
-                           {Tables.QueueIsOpen(new SqlStatement($"{queue}"), now)}
+                           {Tables.QueueIsOpen(new SqlStatement($"{queue}"), now)}{RoleIsHeld()}
                            AND j.job_key IS NULL
                          ORDER BY j.due_on_utc, j.id
                          LIMIT {limit}{JobStatements.ForUpdate(Provider, skipLocked: true)}))
@@ -783,7 +792,7 @@ internal sealed class JobStoreWorker(
                  SELECT j.id, j.job_key FROM {Tables.Jobs} j
                  WHERE j.state = {JobStates.Waiting} AND j.queue = {queue}{(shared ? From(queue) : SqlStatement.Empty)}
                    AND j.due_on_utc <= {now} AND j.name IN {known}
-                   {Tables.QueueIsOpen(new SqlStatement($"{queue}"), now)}
+                   {Tables.QueueIsOpen(new SqlStatement($"{queue}"), now)}{RoleIsHeld()}
                    AND {mayStart}
                  ORDER BY j.due_on_utc, j.id
                  LIMIT {limit}{JobStatements.ForUpdate(Provider, skipLocked: true)}
@@ -1032,7 +1041,7 @@ internal sealed class JobStoreWorker(
                             ROW_NUMBER() OVER (PARTITION BY j.queue ORDER BY j.due_on_utc, j.id) AS place
                      FROM {Tables.Jobs} j
                      WHERE j.state = {JobStates.Waiting} AND j.due_on_utc <= {now} AND j.name IN {known}
-                       {Tables.QueueIsOpen(QueueColumn, now)}
+                       {Tables.QueueIsOpen(QueueColumn, now)}{RoleIsHeld()}
                        AND (j.job_key IS NULL OR NOT EXISTS (
                            SELECT 1 FROM {Tables.Jobs} r WHERE r.state = {JobStates.Running} AND r.job_key = j.job_key))
                  ) d

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Diagnostics;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
@@ -63,6 +64,8 @@ internal sealed class JobWorker : BackgroundService {
     private readonly IJobStoreUpkeep[] _upkeeps;
     private readonly HashSet<string> _knownSet;
 
+    // Spec 0104: the roles this process holds, whose jobs it runs beside those of no role.
+    private readonly JobRoles _roles;
     /// <summary>
     /// Whether this worker is the test support's drain (spec 0068, FR-049): its runs tell a workflow run to replay its
     /// method a second time after each advance and fail the test when the steps differ (spec 0083, FR-041).
@@ -113,9 +116,11 @@ internal sealed class JobWorker : BackgroundService {
         JobsOwnStoreTables? ownStoreTables = null,
         JobChangeFeed? changes = null,
         IEnumerable<IJobStoreUpkeep>? upkeeps = null,
-        IJobEndCount? endCount = null) {
+        IJobEndCount? endCount = null,
+        IRoleLeaseRegistry? roles = null) {
         _scopes = scopes;
         _endCount = endCount;
+        _roles = new JobRoles(roles);
         _upkeeps = upkeeps is null ? [] : [.. upkeeps];
         _catalog = catalog;
         _options = options;
@@ -184,10 +189,10 @@ internal sealed class JobWorker : BackgroundService {
 
     /// <summary>
     /// Whether this worker would start a job of <paramref name="queue"/> now: its loop runs, it runs the queue, and it has
-    /// a free place for it (spec 0073, FR-010). Read without a lock; a place that is taken meanwhile costs a poll.
+    /// a free place for it (spec 0073, FR-010), and it holds the job's <paramref name="role"/> if it has one (spec 0104). Read without a lock; a place that is taken meanwhile costs a poll.
     /// </summary>
-    internal bool CanStart(string queue) {
-        if (_crashed || Array.BinarySearch(_queues, queue, StringComparer.Ordinal) < 0) return false;
+    internal bool CanStart(string queue, string? role = null) {
+        if (_crashed || !_roles.MayRun(role) || Array.BinarySearch(_queues, queue, StringComparer.Ordinal) < 0) return false;
 
         var options = _options.CurrentValue;
         var running = 0;
@@ -652,7 +657,7 @@ internal sealed class JobWorker : BackgroundService {
         await using var on = scopes.CreateAsyncScope();
         var provider = await JobStatements.ProviderOfAsync(on.ServiceProvider.GetRequiredService<ISqlSession>(), ct)
             .ConfigureAwait(false);
-        return _stores.GetOrAdd(key, new JobStoreWorker(key, scopes, provider, tables, _changes, _endCount));
+        return _stores.GetOrAdd(key, new JobStoreWorker(key, scopes, provider, tables, _changes, _endCount, _roles));
     }
 
     private async Task PollAsync(IServiceScopeFactory scopes, CancellationToken ct) {
@@ -979,6 +984,16 @@ internal sealed class JobWorker : BackgroundService {
         AppError? error;
         Exception? thrown = null;
         bool completedInTransaction;
+        // Spec 0104, FR-010 and FR-011: the role may have moved since the claim. Its new holder takes the job, which
+        // counts no failure and keeps its due time, so its place in the queue.
+        if (!_roles.MayRun(job.Role)) {
+            _logger.LogDebug("The job {JobId} ({JobName}) waits again: this process no longer holds its role {Role}.",
+                job.Id, job.Name, job.Role);
+            return await WriteEndAsync(run, new JobNext {
+                State = JobStates.Waiting, DueAt = job.DueOnUtc, Failures = job.Failures, Losses = job.Losses
+            }, failedAttempt: false).ConfigureAwait(false);
+        }
+
         DateTimeOffset? completedAt;
         var failsForGood = false;
         var endsCancelled = false;

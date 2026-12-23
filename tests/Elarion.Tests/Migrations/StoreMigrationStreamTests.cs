@@ -123,12 +123,14 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
                 ("Elarion.Jobs", "6", MigrationOutcome.Applied),
                 ("Elarion.Jobs", "7", MigrationOutcome.Applied),
                 ("Elarion.Jobs", "8", MigrationOutcome.Applied),
+                ("Elarion.Jobs", "9", MigrationOutcome.Applied),
                 ("Elarion.Jobs.Catalog", "1", MigrationOutcome.Applied),
                 ("Elarion.Jobs.Catalog", "2", MigrationOutcome.Applied),
                 ("Elarion.Jobs.Catalog", "3", MigrationOutcome.Applied),
                 ("Elarion.Jobs.Catalog", "4", MigrationOutcome.Applied),
                 ("Elarion.Jobs.Catalog", "5", MigrationOutcome.Applied),
-                ("Elarion.Jobs.Catalog", "6", MigrationOutcome.Applied)
+                ("Elarion.Jobs.Catalog", "6", MigrationOutcome.Applied),
+                ("Elarion.Jobs.Catalog", "7", MigrationOutcome.Applied)
             ]);
         foreach (var table in JobTables.Concat(CatalogJobTables))
             (await ScalarAsync<long>(connectionString,
@@ -136,7 +138,7 @@ public sealed class PostgreSqlStoreMigrationStreamTests(PostgreSqlMigrationsFixt
                 .Should().Be(1, table);
         (await ScalarAsync<string>(connectionString,
                 "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_catalog_jobs_schema_history"))
-            .Should().Be("1,2,3,4,5,6");
+            .Should().Be("1,2,3,4,5,6,7");
         // Spec 0082: the progress and the saved state of a job, on the jobs of both kinds of store.
         foreach (var table in new[] { "elarion_jobs", "elarion_catalog_jobs" })
             (await ScalarAsync<long>(connectionString,
@@ -301,10 +303,10 @@ public sealed class SqliteStoreMigrationStreamTests(SqliteMigrationsFixture fixt
             .Select(static result => (result.Step.Stream, result.Step.Version))
             .Should().BeEquivalentTo([
                 ("Elarion.Jobs", "1"), ("Elarion.Jobs", "2"), ("Elarion.Jobs", "3"), ("Elarion.Jobs", "4"),
-                ("Elarion.Jobs", "5"), ("Elarion.Jobs", "6"), ("Elarion.Jobs", "7"), ("Elarion.Jobs", "8"),
+                ("Elarion.Jobs", "5"), ("Elarion.Jobs", "6"), ("Elarion.Jobs", "7"), ("Elarion.Jobs", "8"), ("Elarion.Jobs", "9"),
                 ("Elarion.Jobs.Catalog", "1"),
                 ("Elarion.Jobs.Catalog", "2"), ("Elarion.Jobs.Catalog", "3"), ("Elarion.Jobs.Catalog", "4"),
-                ("Elarion.Jobs.Catalog", "5"), ("Elarion.Jobs.Catalog", "6")
+                ("Elarion.Jobs.Catalog", "5"), ("Elarion.Jobs.Catalog", "6"), ("Elarion.Jobs.Catalog", "7")
             ]);
         await using var connection = new SqliteConnection(catalog);
         await connection.OpenAsync(Ct);

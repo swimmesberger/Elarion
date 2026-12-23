@@ -90,13 +90,14 @@ internal sealed class JobHints(JobWakeUp wakeUp, IOptionsMonitor<JobsOptions> op
 
     /// <summary>
     /// A job of <paramref name="queue"/> in <paramref name="store"/> that waits until <paramref name="due"/> committed:
-    /// wakes this node's worker, and the other nodes' when this one cannot start it.
+    /// wakes this node's worker, and the other nodes' when this one cannot start it, also because it does not hold the
+    /// job's <paramref name="role"/> (spec 0104).
     /// </summary>
-    public void Committed(string store, string queue, DateTimeOffset due) {
+    public void Committed(string store, string queue, DateTimeOffset due, string? role = null) {
         wakeUp.Signal();
         if (hints is null || due > time.GetUtcNow() || !options.CurrentValue.WakeOtherNodes) return;
 
-        if (wakeUp.Worker is { } worker && worker.CanStart(queue)) return;
+        if (wakeUp.Worker is { } worker && worker.CanStart(queue, role)) return;
 
         hints.Send(Channel, Name(store, queue));
         Interlocked.Increment(ref _sent);
@@ -141,7 +142,7 @@ internal sealed class JobHints(JobWakeUp wakeUp, IOptionsMonitor<JobsOptions> op
 /// the session's transaction as a participant, so it works for a handler's unit of work and for one a caller began alike.
 /// </summary>
 internal sealed class JobsCommitted(JobHints hints, JobChangeFeed? changes = null) : ISqlSessionParticipant {
-    private readonly List<(string Store, string Queue, DateTimeOffset Due)> _buffer = [];
+    private readonly List<(string Store, string Queue, DateTimeOffset Due, string? Role)> _buffer = [];
     private readonly List<JobChange> _changes = [];
 
     // The lengths of both buffers when each known savepoint was created, oldest first.
@@ -149,9 +150,10 @@ internal sealed class JobsCommitted(JobHints hints, JobChangeFeed? changes = nul
     private bool _enlisted;
 
     /// <summary>Holds a job until the transaction ends, enlisting in it first.</summary>
-    public void Add(ISqlSessionEnlistment enlistment, string store, string queue, DateTimeOffset due) {
+    public void Add(ISqlSessionEnlistment enlistment, string store, string queue, DateTimeOffset due,
+        string? role = null) {
         Enlist(enlistment);
-        _buffer.Add((store, queue, due));
+        _buffer.Add((store, queue, due, role));
     }
 
     /// <summary>Holds a change of a job until the transaction ends, enlisting in it first.</summary>
@@ -175,7 +177,7 @@ internal sealed class JobsCommitted(JobHints hints, JobChangeFeed? changes = nul
         var told = committed ? _buffer.ToArray() : [];
         var changed = committed && changes is not null ? _changes.ToArray() : [];
         Discard();
-        foreach (var (store, queue, due) in told) hints.Committed(store, queue, due);
+        foreach (var (store, queue, due, role) in told) hints.Committed(store, queue, due, role);
         foreach (var change in changed) changes!.Changed(change);
         return ValueTask.CompletedTask;
     }

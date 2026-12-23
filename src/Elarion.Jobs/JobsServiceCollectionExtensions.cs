@@ -96,6 +96,7 @@ public static class JobsServiceCollectionExtensions {
         // their own. A host with one database registers nothing more.
         if (services.Any(static d => d.ServiceType == typeof(IStoreLoop))
             && services.All(static d => d.ServiceType != typeof(JobsOwnStoreTables))) {
+            services.AddCodeMigration<JobRoleMigration>();
             services.AddSingleton<JobsOwnStoreTables>();
             StoreDatabase.AddStream(services, JobsCatalogMigrations.Stream);
             services.AddCodeMigration<JobsCatalogTablesMigration>();
@@ -111,6 +112,7 @@ public static class JobsServiceCollectionExtensions {
             services.AddSingleton<IElarionCommand>(JobCommands.Instance);
 
         // Read once: whether this node runs jobs is decided when the host starts.
+            services.AddCodeMigration<JobsCatalogRoleMigration>();
         var initial = new JobsOptions();
         configure?.Invoke(initial);
         if (section is not null) initial.ReadFrom(section);

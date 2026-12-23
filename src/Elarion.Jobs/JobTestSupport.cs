@@ -1,3 +1,4 @@
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
 using Elarion.Abstractions.Resilience;
@@ -96,6 +97,7 @@ internal sealed class JobTestSupport(IServiceProvider services) : IJobTestSuppor
             services.GetService<IStoreLoop>(),
             services.GetService<IVariableSource>(),
             ownStoreTables: services.GetService<JobsOwnStoreTables>(),
-            endCount: services.GetService<IJobEndCount>()) { IsTestDrain = true };
+            endCount: services.GetService<IJobEndCount>(),
+            roles: services.GetService<IRoleLeaseRegistry>()) { IsTestDrain = true };
     }
 }

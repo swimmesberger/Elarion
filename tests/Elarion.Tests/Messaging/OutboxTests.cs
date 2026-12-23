@@ -9,6 +9,7 @@ using Elarion.Messaging.Outbox;
 using Elarion.Messaging.Outbox.Migrations;
 using Elarion.Migrations;
 using Elarion.Sql.PostgreSql;
+using Elarion.Tests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -839,16 +840,6 @@ internal sealed class FakeOutboxStore : IOutboxStore {
         Interlocked.Increment(ref _purgeCalls);
         return ValueTask.FromResult(0);
     }
-}
-
-internal sealed class FakeRoleLeaseRegistry(params IRoleLease[] leases) : IRoleLeaseRegistry {
-    public IReadOnlyCollection<IRoleLease> Leases { get; } = leases;
-}
-
-internal sealed class MutableRoleLease : IRoleLease {
-    public required string Role { get; init; }
-    public bool IsHeld { get; set; }
-    public string? CurrentHolder => null;
 }
 
 internal sealed class EmptyProvider : IServiceProvider {

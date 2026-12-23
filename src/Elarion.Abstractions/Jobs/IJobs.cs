@@ -233,6 +233,30 @@ public sealed record JobOptions {
     /// </code>
     /// </example>
     public string? Queue { get; init; }
+
+    /// <summary>
+    /// The role the job belongs to, or <see langword="null"/>, the default, for a job every node may run: only a process
+    /// that holds the role's lease (<see cref="Coordination.IRoleLease"/>) starts it, and while none holds it, the job
+    /// waits. For work that must run beside something only the holder of the role has, such as the connections of a
+    /// gateway.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The process looks at its lease again right before the job starts: when the role moved meanwhile, the job waits
+    /// again and no attempt is used up. A role lost while the job runs does not stop it.
+    /// </para>
+    /// <para>
+    /// The job keeps the role through a retry and a takeover after a crash. When a job of the same key waits,
+    /// <see cref="WhenWaiting.Replace"/> and <see cref="WhenWaiting.Merge"/> give it this role, and
+    /// <see cref="WhenWaiting.Keep"/> leaves it its own.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// await jobs.EnqueueAsync(new PushFirmware.Command { DeviceId = id }, new JobOptions { Role = "gateway" }, ct);
+    /// </code>
+    /// </example>
+    public string? Role { get; init; }
 }
 
 /// <summary>What an enqueue did: the job's id, and whether it created the job or changed one that waited.</summary>
@@ -312,6 +336,12 @@ public sealed record JobInfo {
 
     /// <summary>The queue the job waits in.</summary>
     public required string Queue { get; init; }
+
+    /// <summary>
+    /// The role whose holder alone runs the job (<see cref="JobOptions.Role"/>), or <see langword="null"/> when every node
+    /// may.
+    /// </summary>
+    public string? Role { get; init; }
 
     /// <summary>Where the job stands.</summary>
     public required JobState State { get; init; }
