@@ -229,6 +229,37 @@ public sealed class OutboxStoreIntegrationTests(PostgreSqlOutboxStoreFixture fix
         var row = await LoadAsync(host, delivery.Id);
         row!.Attempts.Should().Be(maxAttempts);
         row.Error.Should().Be("unresolvable");
+        row.LockId.Should().BeNull();
+        row.LockedUntilUtc.Should().BeNull();
+        row.ProcessedOnUtc.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore)]
+    [InlineData(StoreHost.Sql)]
+    public async Task MarkProcessed_AfterAFailedAttempt_StoresTheTime_AndClearsTheErrorAndTheLease(StoreHost kind) {
+        var host = await fixture.GetHostAsync(kind);
+        await using var scope = host.CreateScope();
+        var store = scope.Get<IOutboxStore>();
+        var delivery = await SeedAsync(scope, $"role-{Guid.NewGuid():N}");
+        string[] roles = [delivery.TargetRole!];
+
+        var failedLock = Guid.NewGuid();
+        await store.ClaimPendingAsync(failedLock, DateTimeOffset.UtcNow.AddMinutes(2), 10, roles, Ct);
+        (await store.MarkFailedAsync(delivery.Id, failedLock, "boom", DateTimeOffset.UtcNow.AddMinutes(-1), Ct))
+            .Should().BeTrue();
+        var lockId = Guid.NewGuid();
+        await store.ClaimPendingAsync(lockId, DateTimeOffset.UtcNow.AddMinutes(2), 10, roles, Ct);
+        var processedOnUtc = DateTimeOffset.UtcNow.AddSeconds(-30);
+
+        (await store.MarkProcessedAsync(delivery.Id, lockId, processedOnUtc, Ct)).Should().BeTrue();
+
+        var row = await LoadAsync(host, delivery.Id);
+        row!.ProcessedOnUtc.Should().BeCloseTo(processedOnUtc, TimeSpan.FromMilliseconds(1));
+        row.Attempts.Should().Be(1);
+        row.Error.Should().BeNull();
+        row.LockId.Should().BeNull();
+        row.LockedUntilUtc.Should().BeNull();
     }
 
     [Theory]

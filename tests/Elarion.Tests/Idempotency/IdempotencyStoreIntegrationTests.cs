@@ -126,6 +126,38 @@ public sealed class IdempotencyStoreIntegrationTests(PostgreSqlIdempotencyStoreF
     }
 
     [Theory]
+    [InlineData(StoreHost.EntityFrameworkCore, false)]
+    [InlineData(StoreHost.EntityFrameworkCore, true)]
+    [InlineData(StoreHost.Sql, false)]
+    [InlineData(StoreHost.Sql, true)]
+    public async Task ClaimAndCompletion_StoreEveryColumn_AndTheOutcomeOnce(StoreHost kind, bool isFailure) {
+        var host = await fixture.GetHostAsync(kind);
+        // Every part of the key and the fingerprint differs, so a value bound to the wrong column shows.
+        var key = new IdempotencyStoreKey(
+            "Demo.Operation", IdempotencyScope.CurrentUser, "owner-hash", UniqueKey());
+        await using var scope = host.CreateScope();
+        var store = scope.Get<IIdempotencyStore>();
+
+        (await store.TryBeginAsync(key, "fingerprint", IdempotencyConflictBehavior.Conflict, Ct)).Status
+            .Should().Be(IdempotencyBeginStatus.Began);
+        await store.CompleteAsync(key, "payload", isFailure, TimeSpan.FromHours(2), Ct);
+        // A completed key keeps its first outcome.
+        await store.CompleteAsync(key, "second", !isFailure, TimeSpan.FromHours(9), Ct);
+
+        var row = await scope.Session.FindAsync(
+            IdempotencyKeyRow.ByKey("Demo.Operation", "user", "owner-hash", key.Key), Ct);
+        row.Should().NotBeNull();
+        row!.Fingerprint.Should().Be("fingerprint");
+        row.Completed.Should().BeTrue();
+        row.IsFailure.Should().Be(isFailure);
+        row.Payload.Should().Be("payload");
+        row.Version.Should().Be(2);
+        row.CreatedOnUtc.Should().BeCloseTo(DateTimeOffset.UtcNow, TimeSpan.FromMinutes(1));
+        row.CompletedOnUtc.Should().BeOnOrAfter(row.CreatedOnUtc);
+        (row.ExpiresOnUtc - row.CompletedOnUtc).Should().Be(TimeSpan.FromHours(2));
+    }
+
+    [Theory]
     [InlineData(StoreHost.EntityFrameworkCore)]
     [InlineData(StoreHost.Sql)]
     public async Task ConcurrentDuplicates_ExecuteHandlerExactlyOnce(StoreHost kind) {

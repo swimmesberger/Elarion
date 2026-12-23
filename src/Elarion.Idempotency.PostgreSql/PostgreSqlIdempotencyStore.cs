@@ -16,7 +16,8 @@ namespace Elarion.Idempotency.PostgreSql;
 /// duplicate means "in progress" (409). The unique constraint itself serializes concurrent duplicates across nodes —
 /// no external lock.
 /// </remarks>
-internal sealed class PostgreSqlIdempotencyStore(ISqlSession session, TimeProvider timeProvider) : IIdempotencyStore {
+internal sealed partial class PostgreSqlIdempotencyStore(ISqlSession session, TimeProvider timeProvider)
+    : IIdempotencyStore {
     private const string PostgresLockNotAvailable = "55P03";
 
     /// <inheritdoc />
@@ -30,14 +31,8 @@ internal sealed class PostgreSqlIdempotencyStore(ISqlSession session, TimeProvid
 
         int inserted;
         try {
-            inserted = await session.ExecuteAsync(
-                    $"""
-                     INSERT INTO {IdempotencyKeyRow.Table}
-                         (operation, scope, owner, key, fingerprint, completed, is_failure, created_on_utc, version)
-                     VALUES ({key.Operation}, {scope}, {key.Owner}, {key.Key}, {fingerprint}, false, false, {now}, 1)
-                     ON CONFLICT (operation, scope, owner, key) DO NOTHING
-                     """,
-                    ct)
+            inserted = await InsertPendingAsync(
+                    session, key.Operation, scope, key.Owner, key.Key, fingerprint, now, ct)
                 .ConfigureAwait(false);
         }
         catch (DbException ex) when (ex.SqlState == PostgresLockNotAvailable) {
@@ -50,8 +45,7 @@ internal sealed class PostgreSqlIdempotencyStore(ISqlSession session, TimeProvid
         // handler's business statements — an ordinary hot-row wait inside the handler would otherwise surface
         // as 55P03 (a 500). The claim is done, so revert to the session default for the rest of the transaction.
         if (session.CurrentTransaction is not null)
-            await session.ExecuteAsync(SqlStatement.Verbatim("SET LOCAL lock_timeout TO DEFAULT"), ct)
-                .ConfigureAwait(false);
+            await ResetLockTimeoutAsync(session, ct).ConfigureAwait(false);
 
         if (inserted == 1) return IdempotencyBeginResult.Began();
 
@@ -83,15 +77,8 @@ internal sealed class PostgreSqlIdempotencyStore(ISqlSession session, TimeProvid
         // A permanent key has no expiry; the purge skips rows without one.
         DateTimeOffset? expiresOnUtc = retention == Timeout.InfiniteTimeSpan ? null : now + retention;
 
-        await session.ExecuteAsync(
-                $"""
-                 UPDATE {IdempotencyKeyRow.Table}
-                 SET completed = true, payload = {payload}, is_failure = {isFailure}, completed_on_utc = {now},
-                     expires_on_utc = {expiresOnUtc}, version = version + 1
-                 WHERE operation = {key.Operation} AND scope = {scope} AND owner = {key.Owner} AND key = {key.Key}
-                   AND NOT completed
-                 """,
-                ct)
+        await CompletePendingAsync(
+                session, key.Operation, scope, key.Owner, key.Key, payload, isFailure, now, expiresOnUtc, ct)
             .ConfigureAwait(false);
     }
 
@@ -104,13 +91,37 @@ internal sealed class PostgreSqlIdempotencyStore(ISqlSession session, TimeProvid
 
     /// <inheritdoc />
     public async ValueTask<int> PurgeCompletedAsync(DateTimeOffset olderThanUtc, CancellationToken ct) =>
-        await session.ExecuteAsync(
-                $"""
-                 DELETE FROM {IdempotencyKeyRow.Table}
-                 WHERE completed AND expires_on_utc IS NOT NULL AND expires_on_utc < {olderThanUtc}
-                 """,
-                ct)
-            .ConfigureAwait(false);
+        await DeleteExpiredAsync(session, olderThanUtc, ct).ConfigureAwait(false);
+
+    [SqlQuery("""
+        INSERT INTO elarion_idempotency_keys
+            (operation, scope, owner, key, fingerprint, completed, is_failure, created_on_utc, version)
+        VALUES (@operation, @scope, @owner, @key, @fingerprint, false, false, @now, 1)
+        ON CONFLICT (operation, scope, owner, key) DO NOTHING
+        """)]
+    private static partial Task<int> InsertPendingAsync(
+        ISqlStatementSession db, string operation, string scope, string owner, string key, string fingerprint,
+        DateTimeOffset now, CancellationToken ct);
+
+    [SqlQuery("SET LOCAL lock_timeout TO DEFAULT")]
+    private static partial Task ResetLockTimeoutAsync(ISqlStatementSession db, CancellationToken ct);
+
+    [SqlQuery("""
+        UPDATE elarion_idempotency_keys
+        SET completed = true, payload = @payload, is_failure = @isFailure, completed_on_utc = @now,
+            expires_on_utc = @expiresOnUtc, version = version + 1
+        WHERE operation = @operation AND scope = @scope AND owner = @owner AND key = @key AND NOT completed
+        """)]
+    private static partial Task<int> CompletePendingAsync(
+        ISqlStatementSession db, string operation, string scope, string owner, string key, string payload,
+        bool isFailure, DateTimeOffset now, DateTimeOffset? expiresOnUtc, CancellationToken ct);
+
+    [SqlQuery("""
+        DELETE FROM elarion_idempotency_keys
+        WHERE completed AND expires_on_utc IS NOT NULL AND expires_on_utc < @olderThanUtc
+        """)]
+    private static partial Task<int> DeleteExpiredAsync(
+        ISqlStatementSession db, DateTimeOffset olderThanUtc, CancellationToken ct);
 
     private static string MapScope(IdempotencyScope scope) {
         return scope switch {
