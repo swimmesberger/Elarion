@@ -3,7 +3,6 @@ using Billing.Application.Domain;
 using Billing.Application.Modules.Invoicing.Events;
 using Billing.Application.Modules.Invoicing.Jobs;
 using Elarion.Abstractions;
-using Elarion.Abstractions.Results;
 using Elarion.Sql;
 using Xunit;
 
@@ -33,8 +32,8 @@ public sealed class OverdueReminderJobTests(BillingHost host) : IClassFixture<Bi
         var notYetDue = await InsertInvoiceAsync(db, client, "I-000002", InvoiceStatus.Sent, today.AddDays(1));
         var draft = await InsertInvoiceAsync(db, client, "I-000003", InvoiceStatus.Draft, today.AddDays(-1));
 
-        var run = await TestData.RunJobAsync<OverdueReminderJob.Command, Unit>(
-            scope.GetRequiredService<IHandlerSender>(), new OverdueReminderJob.Command(), Ct);
+        var run = await TestData.RunJobAsync(scope.GetRequiredService<IHandlerSender>(),
+            new OverdueReminderJob.Command(), Ct);
 
         run.IsSuccess.Should().BeTrue();
         (await StatusAsync(db, due)).Should().Be(InvoiceStatus.Overdue);

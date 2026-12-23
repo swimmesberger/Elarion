@@ -4,7 +4,6 @@ using Billing.Application.Modules.Invoicing.Handlers;
 using Billing.Application.Modules.Invoicing.Jobs;
 using Billing.Application.Modules.Invoicing.Objects;
 using Elarion.Abstractions;
-using Elarion.Abstractions.Results;
 using Elarion.Sql;
 using Elarion.Testing.Sql;
 using Xunit;
@@ -84,8 +83,7 @@ public sealed class DunningObjectTests(BillingHost host) : IClassFixture<Billing
     }
 
     // The overdue job, run as its worker runs it (the application's code, which resolves the handler), in the test's scope and transaction.
-    private static Task<Result<Unit>> RunOverdueJobAsync(ElarionTestScope scope) {
-        return TestData.RunJobAsync<OverdueReminderJob.Command, Unit>(
-            scope.GetRequiredService<IHandlerSender>(), new OverdueReminderJob.Command(), Ct);
+    private static Task<Result> RunOverdueJobAsync(ElarionTestScope scope) {
+        return TestData.RunJobAsync(scope.GetRequiredService<IHandlerSender>(), new OverdueReminderJob.Command(), Ct);
     }
 }

@@ -398,8 +398,8 @@ attributes, and validation metadata for `[ValidationRoot]` types. See [Validatio
 
 Consistency checks for the self-typed request markers (`IRequest<TSelf, TResponse>`,
 `ICommand<TSelf, TResponse>`, `IQuery<TSelf, TResponse>`, `IStreamRequest<TSelf, TItem>`) that drive
-inferred dispatch (ADR-0065). Both mistakes compile but would otherwise surface only at runtime — as an
-invalid cast in the inferred dispatch overloads or as failed handler resolution. See
+inferred dispatch (ADR-0065), and for sends of a plain `ICommand`. These mistakes compile but would otherwise surface
+only at runtime — as an invalid cast in the inferred dispatch overloads or as failed handler resolution. See
 [Command vs. query](/docs/concepts/handlers#self-typed-markers-declaring-the-response-type).
 
 | Id | Severity | Meaning | Fix |
@@ -407,6 +407,7 @@ invalid cast in the inferred dispatch overloads or as failed handler resolution.
 | ELREQ001 | Error | A type implements a self-typed marker whose `TSelf` names a different, unrelated type (usually a copy-paste slip); inferred dispatch of this request would throw `InvalidCastException`. | Make the marker name the implementing type itself: `record Query(…) : IQuery<Query, Response>`. |
 | ELREQ002 | Warning | A handler pairs a request with a response that differs from the `TResponse` the request's marker declares, so inferred dispatch resolves a different `IHandler<,>` closure and will not find this handler. | Align the marker's `TResponse` with the handler's `Result<T>` (or vice versa). A deliberate second handler with a different response for the same request stays reachable through the explicit-generic overloads; suppress the warning there. |
 | ELREQ003 | Warning | A stream handler's item type differs from the `TItem` the request's `IStreamRequest<TSelf, TItem>` marker declares, so inferred stream dispatch will not find this handler. | Align the marker's `TItem` with the stream handler's item type (or vice versa). |
+| ELREQ004 | Warning | A plain `ICommand` is sent as a command that answers nothing (`SendAsync(command)` of `IHandlerSender`, `IOperationSender` or the test scope, `StepAsync(name, command)` of a workflow run, or an undo of one), but its handler answers a value. The send looks for a handler of `Unit`, finds none and throws at run time. The handler is looked for in the compilation and in the assembly that declares the command; one behind a module's contract is not seen, and the exception says the same. | Declare the response on the command (`ICommand<Command, Response>`), or name both type arguments of the call. |
 
 ## ELVAR — Variant services
 

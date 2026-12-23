@@ -4,7 +4,6 @@ using Billing.Application.Modules.Invoicing.Handlers;
 using Billing.Application.Modules.Invoicing.Jobs;
 using Billing.Application.Modules.Invoicing.Workflows;
 using Elarion.Abstractions;
-using Elarion.Abstractions.Results;
 using Elarion.Abstractions.Workflows;
 using Elarion.Sql;
 using Microsoft.Extensions.DependencyInjection;
@@ -80,7 +79,7 @@ public sealed class DunningWorkflowTests(BillingHostOnATestClock host) : IClassF
 
         // As a second attempt would, after a crash between the mail and the end of the first.
         for (var attempt = 0; attempt < 2; attempt++)
-            await host.RunInScopeAsync((services, ct) => TestData.RunJobAsync<SendPaymentReminder.Command, Unit>(
+            await host.RunInScopeAsync((services, ct) => TestData.RunJobAsync(
                 services.GetRequiredService<IHandlerSender>(), new SendPaymentReminder.Command(invoice, 1), ct),
                 BillingHost.Admin, Ct);
 
@@ -97,7 +96,7 @@ public sealed class DunningWorkflowTests(BillingHostOnATestClock host) : IClassF
             return await TestData.InsertInvoiceAsync(db, client, number, InvoiceStatus.Sent,
                 DateOnly.FromDateTime(now.UtcDateTime).AddDays(-1), now, ct);
         }, BillingHost.Admin, Ct);
-        var flagged = await host.RunInScopeAsync((services, ct) => TestData.RunJobAsync<OverdueReminderJob.Command, Unit>(
+        var flagged = await host.RunInScopeAsync((services, ct) => TestData.RunJobAsync(
             services.GetRequiredService<IHandlerSender>(), new OverdueReminderJob.Command(), ct), BillingHost.Admin, Ct);
         flagged.IsSuccess.Should().BeTrue();
         return invoice;

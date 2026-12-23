@@ -2,6 +2,7 @@ using System.Data.Common;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Results;
 using Elarion.Migrations;
 using Elarion.Pipeline;
 using Elarion.Sql;
@@ -93,6 +94,19 @@ public abstract class ElarionTestFixtureScenarios {
         (await asACaller.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
             .Contain(nameof(CountNotes)).And.Contain("[Operation]").And.Contain("SendAsApplicationAsync");
         asTheApplication.Value.Should().Be(0);
+    }
+
+    // The way in and the handler of CloseOrders answer different errors, so the answer says which one was sent.
+    [Fact]
+    public async Task ATestScope_SendsAPlainCommand_WithoutTypeArguments() {
+        await using var host = await StartAsync();
+        await using var scope = await host.BeginScopeAsync(cancellationToken: TestToken);
+
+        Result asACaller = await scope.SendAsync(new CloseOrders(), TestToken);
+        Result asTheApplication = await scope.SendAsApplicationAsync(new CloseOrders(), TestToken);
+
+        asACaller.Error.Message.Should().Be("the way in", "SendAsync sends through the way in");
+        asTheApplication.Error.Message.Should().Be("the handler", "SendAsApplicationAsync sends through the handler");
     }
 
     [Fact]
@@ -268,6 +282,8 @@ public abstract class ElarionTestFixtureScenarios {
             services.AddScoped<IOperation<CountOrders, Result<long>>, CountOrdersWayIn>();
             services.AddScoped<IHandler<CountNotes, Result<long>>>(static provider =>
                 new CountNotesHandler(provider.GetRequiredService<ISqlSession>()));
+            services.AddScoped<IHandler<CloseOrders, Result<Unit>>, CloseOrdersHandler>();
+            services.AddScoped<IOperation<CloseOrders, Result<Unit>>, CloseOrdersWayIn>();
             if (redirect) database.Redirect(services);
             _provider = services.BuildServiceProvider();
             return ValueTask.FromResult<IServiceProvider>(_provider);
@@ -300,6 +316,20 @@ public abstract class ElarionTestFixtureScenarios {
     private sealed class CountNotesHandler(ISqlSession session) : IHandler<CountNotes, Result<long>> {
         public async ValueTask<Result<long>> HandleAsync(CountNotes request, CancellationToken ct) {
             return await session.QueryValueAsync<long>($"SELECT count(*) FROM orders", ct);
+        }
+    }
+
+    private sealed record CloseOrders : ICommand;
+
+    private sealed class CloseOrdersHandler : IHandler<CloseOrders> {
+        public ValueTask<Result> HandleAsync(CloseOrders request, CancellationToken ct) {
+            return ValueTask.FromResult<Result>(AppError.Conflict("the handler"));
+        }
+    }
+
+    private sealed class CloseOrdersWayIn : IOperation<CloseOrders, Result<Unit>> {
+        public ValueTask<Result<Unit>> HandleAsync(CloseOrders request, CancellationToken ct) {
+            return ValueTask.FromResult<Result<Unit>>(AppError.Conflict("the way in"));
         }
     }
 

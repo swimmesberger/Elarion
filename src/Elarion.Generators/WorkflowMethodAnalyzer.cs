@@ -43,7 +43,6 @@ public sealed class WorkflowMethodAnalyzer : DiagnosticAnalyzer {
     private const string RunMetadataName = "Elarion.Abstractions.Workflows.IWorkflowRun";
     private const string RunMethodName = "RunAsync";
     private const string StepMethodName = "StepAsync";
-    private const string HandlerMetadataName = "Elarion.Abstractions.IHandler`2";
 
     // As IWorkflowRun.MaxStepNameLength.
     private const int MaxStepNameLength = 128;
@@ -129,7 +128,7 @@ public sealed class WorkflowMethodAnalyzer : DiagnosticAnalyzer {
                 return;
 
             var known = new KnownTypes(compilation, run);
-            var handlers = new Lazy<HandlerIndex>(() => HandlerIndex.Find(compilation), isThreadSafe: true);
+            var handlers = new Lazy<HandlerIndex>(() => HandlerIndex.Find(compilation, compilation.Assembly), isThreadSafe: true);
             start.RegisterSymbolStartAction(symbolStart => StartType(symbolStart, workflow, known, handlers),
                 SymbolKind.NamedType);
         });
@@ -723,51 +722,6 @@ public sealed class WorkflowMethodAnalyzer : DiagnosticAnalyzer {
                     return true;
 
             return false;
-        }
-    }
-
-    // The request types of the handlers declared in this compilation (FR-038).
-    private sealed class HandlerIndex(HashSet<ITypeSymbol> requests, bool hasGenericHandler) {
-        // Whether a step of `request` has no handler the build can see: judged only for a non-generic class or struct
-        // declared in this compilation, and only while no generic handler might take it.
-        public bool Lacks(ITypeSymbol request, IAssemblySymbol assembly) {
-            if (hasGenericHandler) return false;
-            if (request is not INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, IsAbstract: false, IsGenericType: false })
-                return false;
-            if (!SymbolEqualityComparer.Default.Equals(request.ContainingAssembly, assembly)) return false;
-
-            return !requests.Contains(request);
-        }
-
-        public static HandlerIndex Find(Compilation compilation) {
-            var requests = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-            var handler = compilation.GetTypeByMetadataName(HandlerMetadataName);
-            var generic = false;
-            if (handler is not null) Walk(compilation.Assembly.GlobalNamespace, handler, requests, ref generic);
-            return new HandlerIndex(requests, generic);
-        }
-
-        private static void Walk(INamespaceOrTypeSymbol container, INamedTypeSymbol handler, HashSet<ITypeSymbol> requests,
-            ref bool generic) {
-            foreach (var member in container.GetMembers()) {
-                if (member is INamespaceSymbol ns) {
-                    Walk(ns, handler, requests, ref generic);
-                    continue;
-                }
-
-                if (member is not INamedTypeSymbol type) continue;
-
-                if (type.TypeKind == TypeKind.Class && !type.IsAbstract)
-                    foreach (var contract in type.AllInterfaces) {
-                        if (!SymbolEqualityComparer.Default.Equals(contract.OriginalDefinition, handler)) continue;
-
-                        var request = contract.TypeArguments[0];
-                        if (type.IsGenericType || request is ITypeParameterSymbol) generic = true;
-                        else requests.Add(request);
-                    }
-
-                Walk(type, handler, requests, ref generic);
-            }
         }
     }
 }

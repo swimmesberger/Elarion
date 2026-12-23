@@ -39,6 +39,14 @@ public static class ElarionHttpResults {
         return result.IsSuccess ? TypedResults.Ok(result.Value) : ToProblem(result.Error);
     }
 
+    /// <summary>
+    /// Returns <c>204 No Content</c> on success, otherwise a ProblemDetails failure: the answer of a command that answers
+    /// nothing, as <c>IOperationSender.SendAsync(command, ct)</c> returns it for a plain <see cref="ICommand"/>.
+    /// </summary>
+    public static IResult ToResult(Result result) {
+        return result.IsSuccess ? TypedResults.NoContent() : ToProblem(result.Error);
+    }
+
     /// <summary>Returns <c>204 No Content</c> on success, otherwise a ProblemDetails failure. Used when the response type is empty.</summary>
     public static IResult ToNoContentResult<T>(Result<T> result) {
         return result.IsSuccess ? TypedResults.NoContent() : ToProblem(result.Error);

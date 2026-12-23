@@ -707,7 +707,9 @@ reload instead of failing as a CORS error — don't hand-roll an `X-Requested-Wi
   type (`IHandler<TReq, Result<TRes, ClientNotFound>>`) to get the case the handler returned and switch over it; the
   type must be exactly the handler's (`ELRPC034` otherwise, since no other is registered). A request declared with a self-typed marker
   (`Query : IQuery<Query, Response>`) gets fully inferred dispatch — `sender.SendAsync(new Query(id), ct)`
-  with no generic arguments. Cross-module calls go through a
+  with no generic arguments, and so does a plain `ICommand` that answers nothing (`IHandler<Command>`), which answers a
+  `Result`. A plain `ICommand` whose handler answers a value must declare it (`ICommand<Command, Response>`) or be sent
+  with both type arguments: sent alone it throws (`ELREQ004`). Cross-module calls go through a
   `[ModuleContract]` — the analyzer (ELMOD002) flags reaching into another module's internals.
 - **A shared entity can name its writer.** `[WrittenBy("Companies")]` on a shared-kernel entity: other modules read and
   join it, and change it through a `[ModuleContract]` of that module (`ELMOD032`, `ELMOD033` report a write elsewhere,

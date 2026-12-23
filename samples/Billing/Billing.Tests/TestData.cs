@@ -12,9 +12,9 @@ internal static class TestData {
     /// Sends a job's command as the job worker runs it: through the handler, as the application. A job's handler is no
     /// operation, so it has no way in, and no caller reaches it.
     /// </summary>
-    public static async Task<Result<TResponse>> RunJobAsync<TCommand, TResponse>(IHandlerSender sender, TCommand command,
-        CancellationToken ct) where TCommand : notnull {
-        return await sender.SendAsync<TCommand, TResponse>(command, ct);
+    public static async Task<Result> RunJobAsync<TCommand>(IHandlerSender sender, TCommand command, CancellationToken ct)
+        where TCommand : notnull, ICommand {
+        return await sender.SendAsync(command, ct);
     }
 
     public static async Task<Guid> InsertClientAsync(ISqlSession db, string number, ClientTier tier, DateTimeOffset now,

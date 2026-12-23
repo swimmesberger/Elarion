@@ -1,5 +1,7 @@
+using System.Runtime.CompilerServices;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Pipeline;
+using Elarion.Abstractions.Results;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Testing.Sql;
@@ -63,7 +65,8 @@ public sealed class ElarionTestScope : IAsyncDisposable {
         var operation = Services.GetService<IOperation<TRequest, Result<TResponse>>>()
                         ?? throw new InvalidOperationException(
                             $"{typeof(TRequest).Name} has no way in: its handler carries no [Operation], so no caller "
-                            + "reaches it. Send it with SendAsApplicationAsync, as the application does.");
+                            + "reaches it. Send it with SendAsApplicationAsync, as the application does."
+                            + PlainCommandHint.For(typeof(TRequest), typeof(TResponse)));
         return operation.HandleAsync(request, cancellationToken);
     }
 
@@ -77,6 +80,22 @@ public sealed class ElarionTestScope : IAsyncDisposable {
         where TRequest : notnull, IRequest<TRequest, TResponse> {
         ArgumentNullException.ThrowIfNull(request);
         return SendAsync<TRequest, TResponse>((TRequest)request, cancellationToken);
+    }
+
+    /// <summary>
+    /// Sends a plain <see cref="ICommand"/>, a command that answers nothing, to its operation in this scope as a caller;
+    /// the type argument is inferred. See <see cref="SendAsync{TRequest,TResponse}(TRequest,CancellationToken)"/>.
+    /// A command whose handler answers a value declares it (<c>ICommand&lt;TSelf, TResponse&gt;</c>), or is sent with both
+    /// type arguments.
+    /// </summary>
+    /// <typeparam name="TCommand">The command type (inferred).</typeparam>
+    /// <param name="command">The command.</param>
+    /// <param name="cancellationToken">Cancels the handler.</param>
+    [OverloadResolutionPriority(-1)]
+    public async ValueTask<Result> SendAsync<TCommand>(TCommand command, CancellationToken cancellationToken = default)
+        where TCommand : notnull, ICommand {
+        var result = await SendAsync<TCommand, Unit>(command, cancellationToken).ConfigureAwait(false);
+        return result.IsSuccess ? Result.Success() : Result.Failure(result.Error);
     }
 
     /// <summary>
@@ -110,6 +129,21 @@ public sealed class ElarionTestScope : IAsyncDisposable {
         IRequest<TRequest, TResponse> request, CancellationToken cancellationToken = default)
         where TRequest : notnull, IRequest<TRequest, TResponse> {
         return GetRequiredService<IHandlerSender>().SendAsync(request, cancellationToken);
+    }
+
+    /// <summary>
+    /// Sends a plain <see cref="ICommand"/>, a command that answers nothing, to its handler in this scope as the application does;
+    /// the type argument is inferred. See <see cref="SendAsApplicationAsync{TRequest,TResponse}(TRequest,CancellationToken)"/>.
+    /// A command whose handler answers a value declares it (<c>ICommand&lt;TSelf, TResponse&gt;</c>), or is sent with both
+    /// type arguments.
+    /// </summary>
+    /// <typeparam name="TCommand">The command type (inferred).</typeparam>
+    /// <param name="command">The command.</param>
+    /// <param name="cancellationToken">Cancels the handler.</param>
+    [OverloadResolutionPriority(-1)]
+    public ValueTask<Result> SendAsApplicationAsync<TCommand>(TCommand command, CancellationToken cancellationToken = default)
+        where TCommand : notnull, ICommand {
+        return GetRequiredService<IHandlerSender>().SendAsync(command, cancellationToken);
     }
 
     /// <summary>Rolls the transaction back, with everything the scope wrote, and disposes the scope.</summary>

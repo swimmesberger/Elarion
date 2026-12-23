@@ -34,6 +34,15 @@ public sealed class ElarionHttpResultsTests {
     }
 
     [Fact]
+    public void ToResult_OfACommandThatAnswersNothing_Returns204OrTheMappedProblem() {
+        var done = ElarionHttpResults.ToResult(Result.Success());
+        var refused = ElarionHttpResults.ToResult(Result.Failure(AppError.NotFound("missing")));
+
+        done.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(204);
+        refused.Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(404);
+    }
+
+    [Fact]
     public void ToNoContentResult_Success_Returns204() {
         var result = ElarionHttpResults.ToNoContentResult(Result<Payload>.Success(new Payload("ignored")));
 
