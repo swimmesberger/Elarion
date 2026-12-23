@@ -197,13 +197,15 @@ it uses. Add `Elarion.Abstractions` only to contract-only assemblies that cannot
   keys or of a declared `[SqlForeignKey]`'s values (rows and children by keys, ADR-0157), and an archive's own
   `archived_at` in its purge (ADR-0155); any other predicate, a join or a set-based statement stays hand-written. No
   navigation properties or lazy loading: children are a second statement and a grouping. The set-based moves into an archive table take the caller's predicate as written, and the insert from a query (ADR-0250) the caller's query, between the record's column lists. Use real bulk COPY for
-  bulk throughput rather than growing convenience batch APIs into a second bulk subsystem.
+  bulk throughput rather than growing convenience batch APIs into a second bulk subsystem. A statement batch
+  (`db.CreateBatch()`, ADR-0263) is for a handful of different statements that do not need each other's answers, never
+  for many rows of one record.
 - The SQL tier runs each statement in its provider's fastest form (ADR-0193), measured, never assumed. Its texts stay
   named (`@name`) where they are written; tier code executes a command it built through `SqlCommandExecution`
   (`RunReaderAsync`, `RunNonQueryAsync`, `RunScalarAsync`), which sends it to PostgreSQL with positional parameters,
   and reads the rows of its own statements by position (`ReadInColumnOrder`). A tier path that runs a `SqlStatement` as
-  it is uses `CreateCommandToRun`. A generated binder adds its parameters in the order its text names them (what the
-  tenant stamp binds comes last) and declares the type of a null, so no command is reordered and a prepared statement
+  it is uses `CreateCommandToRun`, or `AddToRun` in a batch. A generated binder adds its parameters in the order its
+  text names them (what the tenant stamp binds comes last) and declares the type of a null, so no command is reordered and a prepared statement
   serves nulls too. A new provider brings the same: what its driver does per execution, and the form that avoids it.
 - A statement whose text never changes is a declared query (ADR-0194): plain SQL with `@name` placeholders in
   `[SqlQuery]` on a `static partial` method kept in the handler (or its module), never behind an interface or a

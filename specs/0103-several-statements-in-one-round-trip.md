@@ -139,7 +139,8 @@ return new Response(open.Value, balance.Value, contact.Value);
   its own, of the same type and with the same error code, so that the handling of concurrency failures and of declared
   errors does not change.
 - **FR-015**: After a failed run, `SqlBatch.Failed` MUST be the result of the statement that failed. It MUST be `null`
-  when no single statement failed: a connection lost before any answer, or a constraint checked at the commit.
+  when the error does not tell a single statement: a connection lost before any answer, a constraint checked at the
+  commit, or, on PostgreSQL, a value the driver cannot bind, which fails before anything is sent.
 - **FR-016**: The text a `SqlBatchResult<T>` or an error shows for its statement MUST hold the position and the SQL with
   its placeholders, and MUST NOT hold a bound value.
 - **FR-017**: Cancelling the token MUST cancel the statement that runs and MUST throw `OperationCanceledException`. A

@@ -743,6 +743,57 @@ value type, or filtered with `WHERE … IS NOT NULL` for a reference type. A que
 value declared, read the same way, with its nullability taken from the annotation
 ([What a declared query answers](#what-a-declared-query-answers)).
 
+### Several statements in one round trip
+
+Each call on the session waits for the database before the next one is sent. Statements that do not need each other's
+answers can go together: `CreateBatch()` collects them in a **statement batch**, and `RunAsync` sends them in one round
+trip ([spec 0103](https://github.com/swimmesberger/Elarion/blob/main/specs/0103-several-statements-in-one-round-trip.md),
+[ADR-0263](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md)).
+
+```csharp
+var batch = db.CreateBatch();
+var open = batch.Query<Order>(
+    $"{Order.Select} WHERE customer_id = {id} AND status = {OrderStatus.Open} ORDER BY created_at DESC LIMIT 5");
+var total = batch.QueryValue<long>($"SELECT count(*) FROM {Order.Table} WHERE customer_id = {id}");
+var seen = batch.Execute($"UPDATE {Customer.Table} SET last_seen = {now} WHERE id = {id}");
+await batch.RunAsync(ct);
+
+return new Response(open.Value, total.Value, seen.Value == 1);
+```
+
+`Query`, `QueryFirstOrDefault`, `QuerySingleOrDefault`, `QueryValue`, `QueryValueOrDefault`, `QueryValues` and `Execute`
+take and answer what the session's methods of the same name with `Async` do, each statement with its own type. The answer
+is a `SqlBatchResult<T>`; its `Value` is there once the batch has run and throws before that. Statements can be added
+under a condition or in a loop. A batch runs once, one without statements runs without the database, and one that is
+created and never run does nothing, which the build reports in the simple case (`ELSQL079`).
+
+- **Order.** The statements run in the order they were added, each seeing what the ones before it wrote.
+- **Transaction.** A batch joins the session's open transaction and never ends it. Outside one it is a transaction of its
+  own: when a statement fails in the database, nothing any of them wrote stays. It then runs at the database's default
+  isolation level. At read committed each statement sees what was committed when it began, so two reads are not of one
+  moment; for that, open a transaction at `RepeatableRead` and run the batch in it.
+- **Errors.** `RunAsync` throws the exception the statement throws on its own, so a deadlock, a serialization failure or a
+  violated constraint is handled as before. `batch.Failed` is the result of the statement that failed: compare it with a
+  result you hold, or log it, since its text has the SQL with placeholders and never a value. It is `null` when the
+  error does not tell a statement: a lost connection, a constraint checked at the commit, or on PostgreSQL a value the
+  driver cannot bind, for which nothing is sent.
+- **A read that does not fit.** Two rows for `QuerySingleOrDefault`, or a statement without rows added with a `Query…`
+  method, fails the batch with an error that names the statement. On PostgreSQL this is found after a batch outside a
+  transaction was committed, as for a single `UPDATE … RETURNING`.
+- **Cancellation and time limit.** Cancelling stops the statement that runs; a batch outside a transaction has then
+  written everything or nothing. The connection's command timeout counts for the whole batch, not per statement.
+- **Tenant.** The batch runs on the session's connection, so [the tenant's rows](#rows-per-tenant) and
+  [a store per tenant](/docs/capabilities/tenant-stores) hold as for a single statement.
+
+A batch saves waiting for the network, not work in the database. Do not use it for a statement that needs an earlier
+answer, for many rows of one record (`InsertManyAsync`, `CopyInAsync`), to speed up slow reads (they still run one after
+another, and no result is there before the last), or for `BEGIN` and `COMMIT`. One text per call: two statements separated
+by `;` are refused. The generated statements (by key, `InsertAsync`) and declared queries have no batch form.
+
+On SQLite there is no network to save: the statements run one after another, in the open transaction or in one of the
+batch's own, with the same results and the same `Failed`. Two things differ outside a transaction: a read that does not
+fit takes the batch's writes back too, and a batch waits for another writer even when it only reads.
+
 ### Insert many rows
 
 `InsertManyAsync(rows, sqlSuffix?)` inserts the rows in as few statements as the database allows
@@ -1252,8 +1303,9 @@ public sealed class ListOrders(ISqlSession db) : IHandler<ListOrders.Query, Resu
 ```
 
 `QueryOffsetPageAsync` counts the statement, then reads the page: `SELECT * FROM (…) AS elarion_page ORDER BY
-created_at DESC, id DESC LIMIT @p1 OFFSET @p2`, the count `SELECT count(*) FROM (…) AS elarion_count`. With no
-matching row it skips the second statement. `QueryKeysetPageAsync` reads one row more than the page to know whether
+created_at DESC, id DESC LIMIT @p1 OFFSET @p2`, the count `SELECT count(*) FROM (…) AS elarion_count`. On
+PostgreSQL both are sent [in one round trip](#several-statements-in-one-round-trip); on SQLite an empty list skips the
+second statement. `QueryKeysetPageAsync` reads one row more than the page to know whether
 there is a next one, and seeks past the request's `After` cursor (or before its `Before` cursor) with the sort
 columns' values the cursor carries: `WHERE (created_at, id) < (@p1, @p2)` when every key runs the same way, which an
 index on the filter and the sort serves on PostgreSQL and SQLite, and the expanded `OR` form for mixed directions.
@@ -1459,7 +1511,8 @@ every statement against its description:
 Only a **fixed-text statement** is described: an interpolated string passed directly to `QueryAsync`,
 `QueryFirstOrDefaultAsync`, `QuerySingleOrDefaultAsync`, `QueryUnbufferedAsync`, `QueryValueAsync`,
 `QueryValueOrDefaultAsync`, `QueryValuesAsync` or `ExecuteAsync`, or to one of the paging calls `QueryOffsetPageAsync`, `QueryKeysetPageAsync` and
-`QueryCountAsync` (described as the derived-table read the call runs, see [Described pages](#pages)), whose holes are
+`QueryCountAsync` (described as the derived-table read the call runs, see [Described pages](#pages)), or to a method of a
+[statement batch](#several-statements-in-one-round-trip), whose holes are
 values, collections, `SqlArray`, a record's `Table`, `Select` and column tokens, `Verbatim` of a constant, or
 `SqlStatement.Empty`. Its text is the same on every call, so the build knows it:
 
@@ -1952,6 +2005,11 @@ every command span nests under an `Elarion.Handlers` span — the dashboard read
 HTTP → `handle IngestReadings` → `INSERT INTO readings …`, so a slow query is attributed to its use
 case without any extra wiring. The [`samples/EdgeTelemetry`](https://github.com/swimmesberger/Elarion/tree/main/samples/EdgeTelemetry)
 host wires all of it (OTLP-gated) and its e2e test asserts the span nesting.
+
+A [statement batch](#several-statements-in-one-round-trip) is one Npgsql span with the texts of all its statements, so
+`batch.Failed` and not the span says which one failed. An `ISqlCommandListener` is told of each statement by itself. After
+a statement whose answer does not show that it is done, such as a `SET`, a lock taken with `Execute` or a write with `RETURNING`, the batch sends a
+short `SHOW server_version_num`; it appears in the span, and listeners do not see it.
 
 ## Non-goals
 

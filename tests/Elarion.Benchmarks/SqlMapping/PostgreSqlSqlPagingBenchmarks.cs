@@ -10,10 +10,10 @@ namespace Elarion.Benchmarks.SqlMapping;
 
 // Paging on the SQL session (spec 0031) against the hand-written paged statements it replaces, on real PostgreSQL
 // (Testcontainers; requires a Docker-compatible runtime), over 10,000 rows with an index on the sort. The hand-written
-// offset page counts and reads with two statements, as the session does; the hand-written keyset page seeks from
-// values it already holds, so the difference is what the session adds: the sort lookup, the derived table, and the
-// cursor it decodes and encodes. The gate (plan 0031): within noise in time, and the allocation difference is the
-// cursors and the page envelope.
+// offset page counts and reads with two statements one after another, where the session sends both in one round trip
+// (spec 0103); the hand-written keyset page seeks from values it already holds, so the difference is what the session
+// adds: the sort lookup, the derived table, and the cursor it decodes and encodes. The gate (plan 0031): not slower than
+// by hand, and the allocation difference is the cursors, the page envelope and the offset page's batch.
 //
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- --filter "*SqlPaging*"
 [MemoryDiagnoser]

@@ -94,9 +94,8 @@ internal static class SqlDbConnectionExtensions {
                     .RunReaderAsync(CommandBehavior.SingleResult | CommandBehavior.SingleRow, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
-                    return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
-                        ? mapper.Read(reader)
-                        : default;
+                    return await SqlRowReader.ReadFirstOrDefaultAsync(reader, mapper, cancellationToken)
+                        .ConfigureAwait(false);
                 }
             }
         }
@@ -207,14 +206,8 @@ internal static class SqlDbConnectionExtensions {
                 var reader = await command.RunReaderAsync(CommandBehavior.SingleResult, cancellationToken)
                     .ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false)) {
-                    if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return default;
-
-                    var result = mapper.Read(reader);
-                    if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                        throw new InvalidOperationException(
-                            "The query returned more than one row but a single row was expected.");
-
-                    return result;
+                    return await SqlRowReader.ReadSingleOrDefaultAsync(reader, mapper, cancellationToken)
+                        .ConfigureAwait(false);
                 }
             }
         }

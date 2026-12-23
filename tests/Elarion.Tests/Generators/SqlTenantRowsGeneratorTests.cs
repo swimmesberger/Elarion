@@ -431,6 +431,23 @@ public sealed class SqlTenantRowsGeneratorTests {
     }
 
     [Fact]
+    public void AStatementOfABatchOverTenantRows_WithoutTheTenantColumn_IsELSQL068() {
+        var result = Generate(Record(Records + """
+
+            public static class Queries {
+                public static void Add(ISqlStatementSession db, SqlBatch batch, string name) {
+                    batch.Query<Project>($"SELECT id, tenant_id, name FROM projects WHERE name = {name}");
+                    batch.Query<Project>($"SELECT id, tenant_id, name FROM projects WHERE tenant_id = {db.TenantId<Guid>()}");
+                    batch.Execute($"DELETE FROM users WHERE name = {name}");
+                }
+            }
+            """));
+
+        result.Diagnostics.Where(d => d.Id == "ELSQL068").Should().ContainSingle()
+            .Which.GetMessage().Should().Contain("'projects'");
+    }
+
+    [Fact]
     public void ADeclaredQueryOverTenantRows_WithoutTheTenantColumn_IsELSQL068_UnlessTheMethodSuppressesIt() {
         var source = Record(Records + """
 

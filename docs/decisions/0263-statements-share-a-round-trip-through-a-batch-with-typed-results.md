@@ -7,7 +7,7 @@ status: stable
 ---
 # ADR-0263: Statements share a round trip through a batch with typed results
 
-- Status: Accepted (2026-12-23, not built)
+- Status: Accepted (2026-12-23)
 - Date: 2026-12-23
 - Related: [ADR-0058](0058-aot-sql-row-mapping.md) (the SQL tier),
   [ADR-0138](0138-a-concurrency-failure-has-a-default-answer.md) (concurrency failures),
@@ -82,9 +82,11 @@ Run against PostgreSQL 18.7 with Npgsql 10.0.3, and Microsoft.Data.Sqlite 11.0.0
    code can compare and a log can print, with placeholders and never with values.
 
 5. **Results are matched through ADO.NET alone.** `Elarion.Sql` does not reference Npgsql. A statement that begins with
-   `INSERT`, `UPDATE`, `DELETE` or `MERGE` tells by its count that it is done, and a read of a query tells by its rows.
-   After any other statement, unless it is the last, the tier sends a marker statement, `SHOW server_version_num`, which
-   returns one known column and takes no snapshot. A prototype matched every result and every
+   `INSERT`, `UPDATE`, `DELETE` or `MERGE` without `RETURNING` tells by its count that it is done, and a read of a query
+   tells by its rows.
+   After any other statement the tier sends a marker statement, `SHOW server_version_num`, which returns one known column
+   and takes no snapshot. The last statement gets one too: without it, a constraint checked at the commit would be blamed
+   on it. A prototype matched every result and every
    failure this way, a constraint checked at the commit included. The marker cost 1 to 4 µs.
 
 6. **On SQLite the statements run one by one**, in the open transaction or in one of the batch's own. There is no network

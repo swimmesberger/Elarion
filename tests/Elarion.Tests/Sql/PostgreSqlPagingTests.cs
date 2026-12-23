@@ -71,6 +71,8 @@ public sealed class PostgreSqlPagingTests(PostgreSqlPagingFixture fixture)
 
     protected override string SkipReason => fixture.SkipReason;
 
+    protected override int StatementsOfAnEmptyOffsetPage => 2;
+
     private protected override SqlSession NewSession() {
         return new SqlSession(new DataSourceSqlDatabase(fixture.DataSource));
     }

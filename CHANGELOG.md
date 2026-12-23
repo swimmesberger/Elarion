@@ -9,6 +9,14 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **Several statements in one round trip** (`Elarion.Sql`, spec 0103, ADR-0263): `db.CreateBatch()` collects statements
+  that do not need each other's answers, and `await batch.RunAsync(ct)` sends them together. `Query`,
+  `QueryFirstOrDefault`, `QuerySingleOrDefault`, `QueryValue`, `QueryValueOrDefault`, `QueryValues` and `Execute` take what
+  the session's methods with `Async` take; each answers a `SqlBatchResult<T>` whose `Value` is there after the run. A batch
+  joins the open transaction, is all or nothing without one, throws the provider's exception unchanged and names the
+  statement that failed in `batch.Failed`. Its fixed-text statements are described and checked like the session's, so run
+  `db snapshot` after adding one. On SQLite the statements run one after another with the same results. `ELSQL079` warns
+  about a batch that is created and never run.
 - **Array parameters in declared queries** (`Elarion.Sql`, spec 0102, ADR-0194): a `[SqlQuery]` method takes a `T[]`,
   `List<T>`, `IReadOnlyList<T>` or `IReadOnlyCollection<T>` and binds it as one PostgreSQL array, for `id = ANY(@ids)`,
   `status <> ALL(@statuses)`, `@>`, `<@`, `&&` and `unnest(@ids, @names)`. Elements bind as single values do (typed ids,
@@ -1622,6 +1630,9 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **An offset page is one round trip on PostgreSQL** (`Elarion.Sql`, spec 0103, ADR-0263): `QueryOffsetPageAsync` sends
+  its count and its rows together, with the same answer and no change to the caller. An empty list now runs the page's
+  statement too, so a command listener or an Npgsql span sees both. SQLite is unchanged.
 - **Device keys rest encrypted** (`Elarion.Devices.PostgreSql`, spec 0101, ADR-0262) **[BREAKING]**:
   `elarion_device_keys` holds each device's HMAC key as a protected value bound to its device id, so a dump or a backup
   signs in as no device. The host needs an `IColumnProtector`, in Development too, or it does not start: reference

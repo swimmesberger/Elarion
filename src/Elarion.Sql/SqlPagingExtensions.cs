@@ -42,7 +42,8 @@ public static class SqlPagingExtensions {
     /// <summary>
     /// Reads one numbered page of <paramref name="sql"/> with the total number of its rows: the statement counted, then
     /// ordered by <paramref name="sort"/> as the request's <see cref="IOffsetPageRequest.Sort"/> names it (the default
-    /// key when it names none or one the map does not allow), skipped to the requested page and limited to its size.
+    /// key when it names none or one the map does not allow), skipped to the requested page and limited to its size. On
+    /// PostgreSQL both statements are sent in one round trip.
     /// </summary>
     /// <param name="session">The session the statements run on.</param>
     /// <param name="sql">The query: one <c>SELECT</c> of the record's columns, with no order, limit or offset.</param>
@@ -79,12 +80,23 @@ public static class SqlPagingExtensions {
         var offset = (long)(page - 1) * size;
         var order = sort.Resolve(request.Sort);
 
-        var total = await session.QueryCountAsync(sql, cancellationToken).ConfigureAwait(false);
-        // An empty list needs no second statement; a page past the end still runs it, as a hand-written pair would.
-        List<T> items = total == 0
-            ? []
-            : await session.QueryAsync<T>(OffsetStatement(sql, order, size, offset), cancellationToken)
-                .ConfigureAwait(false);
+        var rows = OffsetStatement(sql, order, size, offset);
+        long total;
+        List<T> items;
+        var connection = await session.GetConnectionAsync(cancellationToken).ConfigureAwait(false);
+        if (SqlBatch.IsSentAsOne(connection)) {
+            // One round trip for both (ADR-0263), which outweighs the page's statement an empty list would not need.
+            var batch = session.CreateBatch();
+            var counted = batch.QueryValue<long>(CountStatement(sql));
+            var read = batch.Query<T>(rows);
+            await batch.RunAsync(cancellationToken).ConfigureAwait(false);
+            (total, items) = (counted.Value, read.Value);
+        }
+        else {
+            total = await session.QueryCountAsync(sql, cancellationToken).ConfigureAwait(false);
+            // An empty list needs no second statement; a page past the end still runs it, as a hand-written pair would.
+            items = total == 0 ? [] : await session.QueryAsync<T>(rows, cancellationToken).ConfigureAwait(false);
+        }
 
         return new OffsetPage<T> {
             Items = items,
@@ -286,14 +298,18 @@ public static class SqlPagingExtensions {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(sql);
         sql.EnsureBuilt();
-        var statement = Wrap(sql, CountPrefix, CountSuffix, 0);
-        return await session.QueryValueAsync<long>(statement, cancellationToken).ConfigureAwait(false);
+        return await session.QueryValueAsync<long>(CountStatement(sql), cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc cref="QueryCountAsync(ISqlStatementSession, SqlStatement, CancellationToken)"/>
     public static Task<long> QueryCountAsync(
         this ISqlStatementSession session, SqlInterpolatedStringHandler sql, CancellationToken cancellationToken = default) {
         return session.QueryCountAsync(new SqlStatement(sql), cancellationToken);
+    }
+
+    // SELECT count(*) FROM (<sql>) AS elarion_count.
+    private static SqlStatement CountStatement(SqlStatement sql) {
+        return Wrap(sql, CountPrefix, CountSuffix, 0);
     }
 
     // SELECT * FROM (<sql>) AS elarion_page ORDER BY … LIMIT @size OFFSET @offset. The line breaks around the statement

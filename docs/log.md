@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+* **Update**: [spec 0103](../specs/0103-several-statements-in-one-round-trip.md) is built on both databases with the offset page on it; its plan and [ADR-0263](decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md) say what the build found: the last statement needs a marker too, and the time limit counts for the whole batch. The job claim waits for ADR-0260's change
 * **Update**: accepted [ADR-0263](decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md) and approved [spec 0103](../specs/0103-several-statements-in-one-round-trip.md) with its plan; neither is built yet
 * **Creation**: the proposed [ADR-0263](decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md) and the draft [spec 0103](../specs/0103-several-statements-in-one-round-trip.md) with its [plan](../specs/0103-several-statements-in-one-round-trip.plan.md): several hand-written statements in one round trip through a batch with typed results, after the samples and packages were read for the need and the driver's behaviour was run on PostgreSQL 18.7; [the SQL tier page](sql-tier.md) names it where it had left the question open, and the glossary gains *statement batch*
 * **Update**: approved [spec 0102](../specs/0102-sql-declared-query-arrays.md) and its plan; [ADR-0194](decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md) stays proposed

@@ -642,6 +642,13 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   `COPY` on PostgreSQL inside the unit of work (the batched insert on SQLite), written by the generator under
   `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]`; keep the schema snapshot current so each value goes out
   with its column's type. A violation fails the whole copy, so copy rows that cannot conflict.
+- **On the SQL tier, send unrelated statements together with a statement batch.** Two or more statements that do not need
+  each other's answers go into `var batch = db.CreateBatch();`: `var open = batch.Query<Order>($"…");`,
+  `var total = batch.QueryValue<long>($"…");`, `batch.Execute($"…");`, then `await batch.RunAsync(ct);` and only then
+  `open.Value`, `total.Value`. The methods are the session's without `Async`, for hand-written statements only (no
+  generated key statement, `InsertAsync` or declared query). It joins the unit of work, and is all or nothing outside
+  one; `batch.Failed` names the statement that failed. Not for a statement that needs an earlier answer, nor for many
+  rows. An offset page does this by itself. A batch that is never run does nothing (`ELSQL079`).
 - **On the SQL tier, write a selection with one call, never a loop of key statements.** `db.DeleteManyAsync(keys, ct)`,
   `db.UpdateManyAsync(keys, Order.Set.Status(…))`, `db.OverwriteManyAsync(rows, ct)`, and for a versioned record
   `db.UpdateManyAsync(rows, ct)`, which writes all rows at their versions or none and answers `concurrency.conflict`

@@ -557,7 +557,7 @@ Mapper generation for `[SqlRecord]` types (ADR-0058), checks on interpolated SQL
 ADR-0150), archive tables (`ELSQL031`–`ELSQL034`, ADR-0155), foreign keys (`ELSQL035`–`ELSQL036`, ADR-0157), and
 described statements, column tokens and the text spliced into SQL (`ELSQL037`–`ELSQL042`, ADR-0159), reads of
 another module's read surface the drift check cannot see (`ELSQL043`–`ELSQL045`, ADR-0171), unique constraints as
-declared errors (`ELSQL060`–`ELSQL062`, ADR-0173), row records from a statement (`ELSQL063`, `ELSQL064`, ADR-0176), the names of records shaped by the snapshot (`ELSQL065`, ADR-0185), rows per tenant (`ELSQL066`–`ELSQL068`, ADR-0190), and declared queries (`ELSQL069`–`ELSQL078`, ADR-0194, ADR-0197, spec 0044, spec 0047, spec 0102).
+declared errors (`ELSQL060`–`ELSQL062`, ADR-0173), row records from a statement (`ELSQL063`, `ELSQL064`, ADR-0176), the names of records shaped by the snapshot (`ELSQL065`, ADR-0185), rows per tenant (`ELSQL066`–`ELSQL068`, ADR-0190), declared queries (`ELSQL069`–`ELSQL078`, ADR-0194, ADR-0197, spec 0044, spec 0047, spec 0102), and statement batches (`ELSQL079`, ADR-0263).
 See [SQL mapping](/docs/capabilities/sql-mapping). There is deliberately no runtime
 fallback behind the mapper errors: an unmapped type has no mapper to call, so every gap surfaces at
 build time.
@@ -625,6 +625,7 @@ build time.
 | ELSQL076 | Error | A declared query reads its rows into a type it cannot build as a plain row type: abstract, a tuple, a collection, not accessible, no public constructor, several and none without parameters, a member that is not a single value, no member at all, or two members one column's name would both match (`UserId`, `User_Id`); with a current snapshot, also a member two described result columns both match. | Give the type one public constructor or a parameterless one, make each member a scalar, an enum or a converted type, or declare a record for the rows. |
 | ELSQL077 | Error | A declared query reads its rows into a plain row type, and the schema snapshot describes a result column no member of it reads. | Select only the columns the type reads, or name the column after a member with `AS`. |
 | ELSQL078 | Error | An [array parameter](/docs/capabilities/sql-mapping#arrays-in-a-declared-query) of a declared query stands as the list of an `IN`, or as an item of it (`IN (@ids)`, `IN @ids`), where the database expects single values. | Write `= ANY(@ids)`, or `<> ALL(@ids)` for `NOT IN`. |
+| ELSQL079 | Warning | A [statement batch](/docs/capabilities/sql-mapping#several-statements-in-one-round-trip) is created and neither run, returned nor passed on in the member that creates it, so none of its statements reaches the database. | `await batch.RunAsync(ct)` before its results are read. |
 | ELSQL064 | Warning | A row record from a statement has no readable snapshot, a stale one, one that describes no statement yet, or one without its statement's description; it has only the properties it declares, and no mapper if it declares none. Not an error under `TreatWarningsAsErrors`, so that the build `db snapshot` needs succeeds. | Run `db snapshot`. |
 
 ## ELWEBUI — Embedded web UI
