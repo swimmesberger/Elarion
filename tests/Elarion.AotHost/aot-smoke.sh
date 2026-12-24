@@ -106,7 +106,7 @@ equal "the session's identity" ada@example.com "$(json .sections.proxyIdentity.e
 call 200 POST /tokens "${person[@]}" "${as_json[@]}" --data '{"name":"Laptop"}'
 token=$(json .secret)
 token_id=$(json .id)
-[[ $token == aot_* ]] || fail "the token has no prefix"
+[[ $token =~ ^aot_[A-Za-z0-9_-]{43}[0-4][0-9A-Za-z]{5}$ ]] || fail "the token has another form than the published one"
 for credential in "Authorization: Bearer $token" "X-Api-Key: $token" \
   "Authorization: Basic $(printf 'any:%s' "$token" | openssl base64 -A)"; do
   call 200 GET /whoami -H "$credential"

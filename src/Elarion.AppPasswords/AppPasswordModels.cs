@@ -115,7 +115,10 @@ public sealed record AppPasswordIssued {
     /// <summary>The app password as it will be listed.</summary>
     public required AppPasswordInfo Password { get; init; }
 
-    /// <summary>The secret: the configured prefix and 256 random bits, base64url without padding.</summary>
+    /// <summary>
+    /// The secret: the configured prefix, 256 random bits as base64url without padding, and a checksum of both
+    /// (<see cref="AppPasswordSecrets.Generate"/>).
+    /// </summary>
     public required string Secret { get; init; }
 
     /// <summary>

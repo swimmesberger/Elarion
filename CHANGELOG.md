@@ -9,6 +9,12 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A new app password secret ends in a checksum** (`Elarion.AppPasswords`, ADR-0267, spec 0108): the prefix, 43 random
+  characters as before, and six characters computed from both, so a scanner for leaked secrets tells a real one from text
+  that looks like one without a request. `AppPasswordSecrets.HasValidChecksum(text)` checks it; the published page gives the
+  format, a pattern and the rule for other languages. Secrets issued before, and those moved over from an application's own
+  store, keep working: verification does not look at the checksum. Nothing stored changes. A new secret is six characters
+  longer, 54 with the default prefix, which matters only to code that expects the old length.
 - **An app password names what uses it for its owner** (`Elarion.AppPasswords`, `Elarion.AppPasswords.PostgreSql`,
   `Elarion.AppPasswords.AspNetCore`, ADR-0266, spec 0107). `AppPasswordCreateOptions.Holder` takes an
   `AppPasswordHolder`, a kind and an id in the application's words (`agent-session`, `build-job`). The owner stays the person
