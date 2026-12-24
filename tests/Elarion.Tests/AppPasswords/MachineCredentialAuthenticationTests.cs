@@ -370,6 +370,60 @@ public sealed class MachineCredentialAuthenticationTests {
         (await host.GetWithBearerAsync(Path, issued.Secret)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
+    [Fact]
+    public async Task Spec0107_FR005_FR006_TheHolder_IsTwoClaims_AndChangesNothingElse() {
+        var principals = new List<ClaimsPrincipal>();
+        await using var host = await StartAsync(options => options.Events.OnAuthenticated = context => {
+            principals.Add(context.Principal);
+            return ValueTask.CompletedTask;
+        });
+        var held = await host.CreateAsync("user-1", Ledger, options: new AppPasswordCreateOptions {
+            Holder = new AppPasswordHolder("agent-session", "8f3a"),
+        });
+        var without = await host.CreateAsync("user-1", Ledger);
+
+        (await host.GetWithBearerAsync(Path, held.Secret)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await host.GetWithBearerAsync(Path, without.Secret)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        principals[0].FindAll("elarion:app_password_holder_kind").Should().ContainSingle()
+            .Which.Value.Should().Be("agent-session");
+        principals[0].FindAll("elarion:app_password_holder_id").Should().ContainSingle().Which.Value.Should().Be("8f3a");
+        Others(principals[0]).Should().Equal(Others(principals[1]), "the owner, the scope and the ceiling are the same");
+        principals[1].Claims.Should().NotContain(static claim => claim.Type.Contains("holder"));
+
+        static IEnumerable<string> Others(ClaimsPrincipal principal) {
+            return principal.Claims
+                .Where(static claim => claim.Type != AppPasswordClaimTypes.Id && !claim.Type.Contains("holder"))
+                .Select(static claim => $"{claim.Type}={claim.Value}");
+        }
+    }
+
+    [Fact]
+    public async Task Spec0107_FR005_TheAppPasswordScheme_AndAReplacedVerifier_NameAHolderToo() {
+        AppPasswordHolder? seen = null;
+        await using var host = await StartAsync(
+            static options => options.Events.OnVerifyCredential = static _ => ValueTask.FromResult<AppPasswordMatch?>(
+                new AppPasswordMatch {
+                    Id = "x", UserId = "user-1", Scope = Ledger, Holder = new AppPasswordHolder("build-job", "42"),
+                }),
+            configureAppPasswords: options => options.Events.OnAuthenticated = context => {
+                seen = Holder(context.Principal);
+                return ValueTask.CompletedTask;
+            });
+        var dav = await host.CreateAsync("user-1", AppPasswordScope.Dav, options: new AppPasswordCreateOptions {
+            Holder = new AppPasswordHolder("agent-session", "8f3a"),
+        });
+
+        (await host.GetAsync("/dav/whoami", "user-1", dav.Secret)).StatusCode.Should().Be(HttpStatusCode.OK);
+        seen.Should().Be(new AppPasswordHolder("agent-session", "8f3a"));
+        (await host.GetWithBearerAsync(Path, "anything")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        static AppPasswordHolder Holder(ClaimsPrincipal principal) {
+            return new AppPasswordHolder(principal.FindFirst(AppPasswordClaimTypes.HolderKind)!.Value,
+                principal.FindFirst(AppPasswordClaimTypes.HolderId)!.Value);
+        }
+    }
+
     public static TheoryData<string, Action<ApiTokenAuthenticationOptions>> OptionsThatContradictThemselves => new() {
         { "*BasicUserName*AcceptBasic*", static options => options.BasicUserName = "token" },
         { "*TokenHeaders*Authorization*", static options => options.TokenHeaders.Add("authorization") },

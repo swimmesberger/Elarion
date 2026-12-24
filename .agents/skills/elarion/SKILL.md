@@ -433,7 +433,10 @@ Don't hand-roll API keys, a user for a machine or a second token table either. A
 24 h; `Overlap = TimeSpan.Zero` after a leak), never by revoking and creating. Tools that cannot send Bearer:
 `o.AcceptBasic = true` or `o.TokenHeaders.Add("X-Api-Key")`. A right that is no permission (a path pattern):
 `AppPasswordScope.Application(name, argument)` with `o.AcceptScope(name, check)`. A protocol's own `401` challenge:
-`o.Events.OnChallenge`. `ListAllAsync` and `RevokeAnyAsync` check no owner: administrators' handlers only.
+`o.Events.OnChallenge`. To record that an agent session or a build job acted for a person, name it when creating the app
+password (`new AppPasswordCreateOptions { Holder = new AppPasswordHolder("agent-session", id) }`), read
+`user.GetAppPasswordHolder()` in the handler and end it with `RevokeAllAsync(userId, holder)`; it grants nothing, and no
+table of your own is needed. `ListAllAsync` and `RevokeAnyAsync` check no owner: administrators' handlers only.
 
 Don't hand-roll a CalDAV server, a change log or an ICS feed endpoint — `Elarion.CalDav` publishes calendars
 (ADR-0111): `AddElarionPostgreSqlWebDav(section)` (the store on the SQL session; its tables come from its own migration stream),

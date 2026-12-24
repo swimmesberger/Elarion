@@ -204,7 +204,7 @@ public sealed class AppPasswordRotationTests {
 
         for (var i = 0; i < 10; i++)
             (await appPasswords.CreateAsync(User, $"{i}", AppPasswordScope.Dav, Ct)).Value.Secret
-                .Should().MatchRegex("^acme_[A-Za-z0-9_-]{43}$");
+                .Should().MatchRegex("^acme_[A-Za-z0-9_-]{49}$");
     }
 
     [Theory]

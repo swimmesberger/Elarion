@@ -12,7 +12,8 @@ namespace Elarion.AppPasswords;
 public interface IAppPasswordStore {
     /// <summary>
     /// Adds <paramref name="record"/> unless its owner already holds <paramref name="maxPerOwner"/> app passwords that were
-    /// not replaced. The check and the insert are one atomic step, so concurrent creations on several nodes cannot pass the
+    /// not replaced. Counted are only those of its class: the ones with an <see cref="AppPasswordRecord.Holder"/> for a record
+    /// that has one, the ones without for a record that has none (ADR-0266). The check and the insert are one atomic step, so concurrent creations on several nodes cannot pass the
     /// cap. The owner's app passwords that expired at or before the record's <see cref="AppPasswordRecord.CreatedAt"/> are
     /// removed first, in the same step, so they do not count (spec 0081, FR-005); a store that keeps them counts them, which
     /// refuses sooner, never later.
@@ -38,7 +39,10 @@ public interface IAppPasswordStore {
     /// <param name="id">The app password to replace.</param>
     /// <param name="successor">The one that takes its place.</param>
     /// <param name="validUntil">The end of the overlap; null for none.</param>
-    /// <param name="maxReplaced">The most replaced app passwords the owner may hold, the new one included.</param>
+    /// <param name="maxReplaced">
+    /// The most replaced app passwords the owner may hold, the new one included, counted by class as <see cref="AddAsync"/>
+    /// does.
+    /// </param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>
     /// <see cref="AppPasswordStoreOutcome.Stored"/>, <see cref="AppPasswordStoreOutcome.LimitReached"/>,
@@ -63,6 +67,14 @@ public interface IAppPasswordStore {
     /// </summary>
     /// <returns><see langword="true"/> when the app password was deleted.</returns>
     ValueTask<bool> RemoveAsync(AppPasswordOwner? owner, Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Deletes every app password with <paramref name="holder"/> that belongs to <paramref name="owner"/>, replaced ones
+    /// included; with a null <paramref name="owner"/>, whoever it belongs to (ADR-0266).
+    /// </summary>
+    /// <returns>How many were deleted.</returns>
+    ValueTask<int> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Finds the app password whose secret has <paramref name="hash"/>, with its

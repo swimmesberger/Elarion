@@ -359,6 +359,62 @@ Failed rows are recorded for **versioned** scripts only: a repeatable script tha
 was never recorded, so the next run simply retries them. A non-transactional **code** step likewise records
 nothing and is retried (see [Code steps](#code-steps)).
 
+### When a table is in use
+
+In a rolling deployment the first new node changes the schema while the old nodes serve requests. An `ALTER TABLE` that
+meets a long query has to wait for it, and PostgreSQL makes every later query on that table wait behind the
+`ALTER TABLE`, a plain read included. So on **PostgreSQL** a step waits only a short time
+([ADR-0264](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0264-a-migration-step-waits-a-short-time-for-a-lock-and-runs-again.md)):
+
+- **Two seconds for each lock**, for every kind of step (`StepLockTimeout`). That is longer than PostgreSQL needs to
+  cancel an autovacuum that is in the way, and shorter than the five seconds a
+  [command waits by default](/docs/concepts/persistence-and-transactions#declaring-the-transaction), so a command that
+  queued behind the step still succeeds.
+- **Then the step is rolled back and runs again.** The rollback frees every table the step had locked, and the waiting
+  queries run during the pause. The pauses are 1, 2, 4, 8 and 16 seconds and then 30 seconds each. Each one is logged as
+  a warning that names the step. A step that lost a deadlock with the application runs again in the same way.
+- **After ten runs, just under three minutes, the start fails.** Nothing of the step was applied and nothing has to be
+  resolved: the next start tries again.
+
+The other starting nodes wait for the migration lock meanwhile, as they do behind a long migration.
+
+A script that needs another limit sets it itself, for that script only. An EF Core migration does it with
+`migrationBuilder.Sql(…)`:
+
+```sql
+SET LOCAL lock_timeout = '10s';
+ALTER TABLE orders ADD COLUMN note text;
+```
+
+What to know when you write a step:
+
+- **Change one table per script.** The limit is per lock, so a script that changes several tables keeps the first one
+  locked while it waits for the next.
+- **A long backfill in one transaction may start over.** The limit covers row locks too: a row that another transaction
+  holds for more than two seconds rolls the whole step back. Give such a step a longer `lock_timeout`, or let it work in
+  batches outside a transaction.
+- **A code step may run several times in one start.** Each run gets a fresh service scope. What the step wrote through a
+  connection of its own is not rolled back, and that connection has no limit from the plan.
+- **The limit is for waiting, not for working.** A step that has its lock and rewrites a large table blocks the
+  application for as long as that takes.
+
+Outside a transaction the rules follow the statement:
+
+- Only the statement that waited runs again. The ones before it are committed.
+- A statement with `CONCURRENTLY` waits **without a limit**. Its wait blocks no reads or writes, and a build that is cut
+  short leaves an invalid index behind.
+- A `CALL`, a `DO` block and a statement with `CONCURRENTLY` are not run twice, because they can leave part of their work
+  behind.
+- When the script gives up before any statement but a `SET` got through, no `failed` row is recorded and the next start
+  runs it. Otherwise the `failed` row is recorded as described [above](#non-transactional-sql-scripts).
+- Such a script sets its own limit with a plain `SET lock_timeout`; `SET LOCAL` has no effect outside a transaction.
+
+The changes the plan itself makes to existing tables follow the same rules: row-level security for tenant-scoped tables,
+the ownership and grants of [module roles](#module-roles), and `db drop-stream`.
+
+On **SQLite** `StepLockTimeout` has no effect. SQLite has no queue in which a waiting schema change blocks later readers,
+and the one process that owns the file serves nothing before its migrations are done.
+
 ## Migrating into a schema
 
 By default everything lands in the connection's own default schema (`public` on a stock PostgreSQL). To
@@ -1034,7 +1090,8 @@ At least one step source is required. The neutral options apply to every provide
 | `AheadOfPlan` | `Deny` | `Deny` (refuse [a downgrade](#a-downgrade-is-refused)) or `Ignore` (plan without the newer rows, for one deployment) |
 | `ApplyOnStartup` | `true` | Register the migrate-before-ready hosted service |
 | `CommandTimeout` | none | Per-command timeout; long DDL is normal, so unlimited by default. **PostgreSQL only** — SQLite has no server-side statement timeout, so it is ignored there |
-| `LockTimeout` | none | How long to wait for the migration lock (unlimited: serialize behind a long migration) |
+| `LockTimeout` | none | How long to wait for the **migration lock**, which another starting node holds (unlimited: serialize behind a long migration) |
+| `StepLockTimeout` | 2 s | How long a step waits for each **lock its own statements take** before it is rolled back and runs again ([when a table is in use](#when-a-table-is-in-use)). Zero waits without a limit, `null` leaves the setting of the connection or the role. **PostgreSQL only** |
 
 The PostgreSQL provider adds two *registration* arguments rather than options: `advisoryLockKey` (a fixed
 constant by default) — distinct keys let two apps sharing one database migrate independent schemas

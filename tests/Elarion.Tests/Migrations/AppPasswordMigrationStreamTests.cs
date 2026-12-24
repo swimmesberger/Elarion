@@ -12,8 +12,9 @@ namespace Elarion.Tests.Migrations;
 
 /// <summary>
 /// The app-password store's migration stream (ADR-0143, ADR-0145): <c>elarion_app_passwords</c> is version 1 of
-/// <c>Elarion.AppPasswords</c>, version 3 adds <c>elarion_service_accounts</c> (ADR-0256), recorded in a history of its own; a database whose EF Core model created the table
-/// keeps it and its rows. Docker-gated; each test gets a database of its own.
+/// <c>Elarion.AppPasswords</c>, version 3 adds <c>elarion_service_accounts</c> (ADR-0256), version 4 the
+/// holder (ADR-0266), recorded in a history of its own; a database whose EF Core model created the table keeps it and its
+/// rows. Docker-gated; each test gets a database of its own.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class PostgreSqlAppPasswordMigrationStreamTests(PostgreSqlMigrationsFixture fixture)
@@ -52,13 +53,14 @@ public sealed class PostgreSqlAppPasswordMigrationStreamTests(PostgreSqlMigratio
             .Should().Equal(
                 ("Elarion.AppPasswords", "1", MigrationOutcome.Applied),
                 ("Elarion.AppPasswords", "2", MigrationOutcome.Applied),
-                ("Elarion.AppPasswords", "3", MigrationOutcome.Applied));
+                ("Elarion.AppPasswords", "3", MigrationOutcome.Applied),
+                ("Elarion.AppPasswords", "4", MigrationOutcome.Applied));
         (await ScalarAsync<long>(connectionString,
                 "SELECT count(*) FROM information_schema.tables WHERE table_name = 'elarion_app_passwords'"))
             .Should().Be(1);
         (await ScalarAsync<string>(connectionString,
                 "SELECT string_agg(version, ',' ORDER BY version) FROM elarion_app_passwords_schema_history"))
-            .Should().Be("1,2,3");
+            .Should().Be("1,2,3,4");
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_schema_history")).Should().Be(0);
     }
 
@@ -96,14 +98,15 @@ public sealed class PostgreSqlAppPasswordMigrationStreamTests(PostgreSqlMigratio
 
         await using var host = BuildHost(connectionString);
         (await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct)).Select(static result => result.Step.Version)
-            .Should().Equal("1", "2", "3");
+            .Should().Equal("1", "2", "3", "4");
 
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM elarion_app_passwords")).Should().Be(1);
-        // No second copy of an index the EF Core model created, and the two version 3 adds.
+        // No second copy of an index the EF Core model created, and the ones versions 3 and 4 add.
         (await ScalarAsync<string>(connectionString,
                 "SELECT string_agg(indexname, ',' ORDER BY indexname COLLATE \"C\") FROM pg_indexes "
                 + "WHERE tablename = 'elarion_app_passwords'"))
-            .Should().Be("IX_elarion_app_passwords_hash,IX_elarion_app_passwords_replaced_by_id,"
+            .Should().Be("IX_elarion_app_passwords_hash,IX_elarion_app_passwords_holder,"
+                         + "IX_elarion_app_passwords_replaced_by_id,"
                          + "IX_elarion_app_passwords_service_account_id,IX_elarion_app_passwords_user_id,"
                          + "PK_elarion_app_passwords");
 
@@ -158,7 +161,23 @@ public sealed class PostgreSqlAppPasswordMigrationStreamTests(PostgreSqlMigratio
         listed.Select(static password => password.Name).Should().Equal("Phone", "Script");
         listed.Should().OnlyContain(static password => password.ReplacedAt == null && password.ReplacedById == null);
         listed[1].ExpiresAt.Should().NotBeNull();
+        listed.Should().OnlyContain(static password => password.Holder == null, "version 4 (spec 0107, FR-014) names none");
         (await appPasswords.RotateAsync("user-1", listed[0].Id, cancellationToken: Ct)).IsSuccess.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("'agent-session'", "NULL")]
+    [InlineData("NULL", "'8f3a'")]
+    public async Task Spec0107_FR001_TheTable_TakesAWholeHolder_OrNone(string holderKind, string holderId) {
+        var connectionString = await CreateDatabaseAsync();
+        await using var host = BuildHost(connectionString);
+        await host.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        var half = () => ScalarAsync<int>(connectionString,
+            "INSERT INTO elarion_app_passwords (id, user_id, name, scope, hash, created_at, holder_kind, holder_id) "
+            + $"VALUES (gen_random_uuid(), 'user-1', 'x', 'dav', 'h', now(), {holderKind}, {holderId}) RETURNING 1");
+
+        (await half.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be(PostgresErrorCodes.CheckViolation);
     }
 
     [Fact]

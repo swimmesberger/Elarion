@@ -11,6 +11,8 @@ status: stable
 - Date: 2026-12-21
 - Amends: [ADR-0237](0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md) (decision 3: an API token
   may also arrive over HTTP Basic or in a named header)
+- Amended by: [ADR-0266](0266-an-app-password-names-its-holder-beside-its-owner.md) (a rotation also carries over
+  the holder, and app passwords with a holder have a cap of their own)
 - Related: [ADR-0111](0111-caldav.md) (app passwords),
   [ADR-0217](0217-modules-bundle-their-permissions-into-permission-sets-the-host-grants-to-roles.md) (roles and grants),
   [spec 0094](../../specs/0094-machine-credentials.md)

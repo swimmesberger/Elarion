@@ -20,7 +20,7 @@ public sealed class InMemoryAppPasswordStore : IAppPasswordStore, IServiceAccoun
                 && !_accounts.ContainsKey(Guid.Parse(record.UserId)))
                 return ValueTask.FromResult(AppPasswordStoreOutcome.NotFound);
             RemoveExpired(owner, record.CreatedAt);
-            if (_records.Count(existing => existing.GetOwner() == owner && existing.ReplacedAt is null) >= maxPerOwner)
+            if (_records.Count(existing => CountsWith(existing, record) && existing.ReplacedAt is null) >= maxPerOwner)
                 return ValueTask.FromResult(AppPasswordStoreOutcome.LimitReached);
             Insert(record);
             return ValueTask.FromResult(AppPasswordStoreOutcome.Stored);
@@ -41,7 +41,7 @@ public sealed class InMemoryAppPasswordStore : IAppPasswordStore, IServiceAccoun
                 _records.RemoveAll(record => record.Id == id || record.ReplacedById == id);
             }
             else {
-                if (_records.Count(record => record.GetOwner() == owner && record.ReplacedAt is not null) >= maxReplaced)
+                if (_records.Count(record => CountsWith(record, successor) && record.ReplacedAt is not null) >= maxReplaced)
                     return ValueTask.FromResult(AppPasswordStoreOutcome.LimitReached);
                 for (var i = 0; i < _records.Count; i++) {
                     if (_records[i].Id == id)
@@ -82,6 +82,8 @@ public sealed class InMemoryAppPasswordStore : IAppPasswordStore, IServiceAccoun
         lock (_gate) {
             IReadOnlyList<AppPasswordInfo> list = _records
                 .Where(record => (query.PrincipalKind is null || record.PrincipalKind == query.PrincipalKind)
+                                 && (query.Holder is null || record.Holder == query.Holder)
+                                 && (query.HolderKind is null || record.Holder?.Kind == query.HolderKind)
                                  && (query.After is not { } after || record.Id.CompareTo(after) > 0))
                 .OrderBy(record => record.Id)
                 .Take(query.Limit)
@@ -108,6 +110,16 @@ public sealed class InMemoryAppPasswordStore : IAppPasswordStore, IServiceAccoun
                 return ValueTask.FromResult(false);
             _records.RemoveAll(record => record.Id == id || record.ReplacedById == id);
             return ValueTask.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc />
+    public ValueTask<int> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(holder);
+        lock (_gate) {
+            return ValueTask.FromResult(_records.RemoveAll(record =>
+                record.Holder == holder && (owner is null || record.GetOwner() == owner)));
         }
     }
 
@@ -191,6 +203,11 @@ public sealed class InMemoryAppPasswordStore : IAppPasswordStore, IServiceAccoun
     private bool IsNameTaken(string name, Guid id) {
         return _accounts.Values.Any(account =>
             account.Id != id && string.Equals(account.Name, name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // App passwords with a holder and those without one have a cap each (ADR-0266).
+    private static bool CountsWith(AppPasswordRecord existing, AppPasswordRecord added) {
+        return existing.GetOwner() == added.GetOwner() && existing.Holder is null == added.Holder is null;
     }
 
     private void RemoveExpired(AppPasswordOwner owner, DateTimeOffset now) {

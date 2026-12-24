@@ -1298,9 +1298,15 @@ and whether it is disabled. It signs in only with an app password it owns, never
 (ADR-0256).
 _Avoid_: technical user, bot user, machine user, robot account, client (for the principal)
 
+**App password holder**:
+What uses an app password for its owner, such as an agent session or a build job: a kind and an id in the application's
+words, set at creation. It says who made a request and grants nothing; the owner stays the person or service account the
+request runs as (ADR-0266).
+_Avoid_: agent, delegate, subject, actor (an actor is something else here), on behalf of
+
 **Rotation**:
-Replacing an app password by a successor with the same owner, name and scope, while the replaced one keeps working for the
-**overlap**. Revoking is the other act: it ends an app password at once, without a successor (ADR-0256).
+Replacing an app password by a successor with the same owner, name, scope and holder, while the replaced one keeps working
+for the **overlap**. Revoking is the other act: it ends an app password at once, without a successor (ADR-0256).
 _Avoid_: renewal, regeneration, rollover; grace period (for the overlap)
 
 **Application scope**:
@@ -1363,6 +1369,12 @@ _Avoid_: metadata file, migration snapshot (the model snapshot is the one file f
 The one ordered sequence in which SQL scripts, C# code steps and EF migrations run, under one lock; roll-forward
 only. It is made of migration streams, each with one version sequence and one history.
 _Avoid_: migration set, changelog, schema history (which is one part of it)
+
+**Step lock timeout**:
+How long a step of the migration plan waits for each lock its statements request, on PostgreSQL: two seconds by default
+(`MigrationOptions.StepLockTimeout`). A step that waits longer is rolled back and runs again after a pause (ADR-0264).
+`MigrationOptions.LockTimeout` is another wait, the one for the migration lock.
+_Avoid_: lock timeout (that is a command's), table lock timeout (it covers row locks too), DDL timeout
 
 **Migration stream**:
 The steps of the migration plan that share a version sequence and a history. A module that declares its schema

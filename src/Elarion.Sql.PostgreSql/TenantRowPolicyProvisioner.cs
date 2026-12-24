@@ -19,6 +19,7 @@ namespace Elarion.Sql.PostgreSql;
 /// </remarks>
 internal sealed class TenantRowPolicyProvisioner(
     NpgsqlConnection connection,
+    PostgreSqlStepLocks locks,
     int commandTimeoutSeconds,
     ILogger logger) {
     /// <summary>The name of the policy on every tenant-scoped table.</summary>
@@ -52,7 +53,7 @@ internal sealed class TenantRowPolicyProvisioner(
             if (state.RowSecurity && state.Forced && state.Comment == signature) continue;
 
             var policy = Policy(column);
-            await AsOwnerAsync(state.Owner, [
+            await AsOwnerAsync($"Row-level security per tenant on {table}", state.Owner, [
                 $"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY",
                 $"ALTER TABLE {table} FORCE ROW LEVEL SECURITY",
                 $"DROP POLICY IF EXISTS {PolicyName} ON {table}",
@@ -63,7 +64,7 @@ internal sealed class TenantRowPolicyProvisioner(
         }
 
         foreach (var (oid, table, owner) in await OthersAsync(wanted.Keys, cancellationToken)) {
-            await AsOwnerAsync(owner, [
+            await AsOwnerAsync($"Taking the row-level security per tenant off {table}", owner, [
                 $"DROP POLICY IF EXISTS {PolicyName} ON {table}",
                 $"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY",
                 $"ALTER TABLE {table} DISABLE ROW LEVEL SECURITY"
@@ -130,14 +131,14 @@ internal sealed class TenantRowPolicyProvisioner(
     }
 
     // The statements in one transaction, as the table's owner unless the login is the owner or a superuser.
-    private async Task AsOwnerAsync(string owner, IReadOnlyList<string> statements, CancellationToken cancellationToken) {
+    private async Task AsOwnerAsync(string what, string owner, IReadOnlyList<string> statements,
+        CancellationToken cancellationToken) {
         var switchRole = !await ScalarAsync<bool>(
             "SELECT current_user = $1 OR (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)",
             cancellationToken, owner);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        if (switchRole) await ExecuteAsync("SET LOCAL ROLE " + ModuleRoleNames.Quote(owner), cancellationToken);
-        foreach (var statement in statements) await ExecuteAsync(statement, cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+        await locks.ExecuteInTransactionAsync(what,
+            switchRole ? ["SET LOCAL ROLE " + ModuleRoleNames.Quote(owner), .. statements] : statements,
+            cancellationToken);
     }
 
     private async Task ExecuteAsync(string statement, CancellationToken cancellationToken) {
