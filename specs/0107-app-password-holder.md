@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0107: The holder of an app password"
 description: "An application says what uses an app password for its owner, such as an agent session or a build job, as a kind and an id of its own; Elarion stores it, returns it in listings and in the match, gives it to the caller as claims, keeps it across a rotation, revokes by it, and counts such app passwords against a cap of their own. It grants nothing."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-24T10:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0107: The holder of an app password
 

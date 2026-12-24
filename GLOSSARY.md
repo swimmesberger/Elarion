@@ -1295,7 +1295,7 @@ _Avoid_: technical user, bot user, machine user, robot account, client (for the 
 **App password holder**:
 What uses an app password for its owner, such as an agent session or a build job: a kind and an id in the application's
 words, set at creation. It says who made a request and grants nothing; the owner stays the person or service account the
-request runs as (ADR-0266, proposed).
+request runs as (ADR-0266).
 _Avoid_: agent, delegate, subject, actor (an actor is something else here), on behalf of
 
 **Rotation**:

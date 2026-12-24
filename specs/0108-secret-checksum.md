@@ -3,7 +3,7 @@ type: Specification
 title: "Spec 0108: A checksum in new app password secrets"
 description: "A new app password secret ends in six characters computed from the rest, so a secret scanner tells a real secret from text that looks like one without asking the server; secrets without a checksum, or with a wrong one, are verified as before."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-24T12:00:00Z }
-status: draft
+status: stable
 ---
 # Spec 0108: A checksum in new app password secrets
 

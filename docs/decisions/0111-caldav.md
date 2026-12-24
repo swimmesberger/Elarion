@@ -11,7 +11,7 @@ status: stable
 - Date: 2026-11-26
 - Amended by: [ADR-0237](0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md) (an app password with
   the `api` scope signs in to the application's operations as a Bearer API token, and every app password may expire)
-- Amended by: [ADR-0267](0267-a-new-secret-ends-in-a-checksum-a-scanner-can-check.md) (proposed: a new secret ends in a
+- Amended by: [ADR-0267](0267-a-new-secret-ends-in-a-checksum-a-scanner-can-check.md) (a new secret ends in a
   checksum)
 - Related: [ADR-0109](0109-icalendar-model-reader-and-writer.md) (the iCalendar model, reader, writer and recurrence
   engine this builds on; `Elarion.Calendars`), [ADR-0110](0110-vcard-contacts.md) (vCard; CardDAV later reuses the

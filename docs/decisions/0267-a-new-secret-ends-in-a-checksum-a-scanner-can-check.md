@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0267: A new secret ends in a checksum a scanner can check"
 description: "A new app password secret is the prefix, 43 random base64url characters and six base-62 characters of the CRC-32 over both, so a scanner tells a real secret from look-alikes offline; verification never reads the checksum, because secrets issued before and secrets moved over from another store have none."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-24T12:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0267: A new secret ends in a checksum a scanner can check
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 - Amends: [ADR-0111](0111-caldav.md) (the form of a new secret; its hash and the lookup stay)
 - Related: [ADR-0237](0237-an-api-token-is-an-app-password-cut-to-the-permissions-it-names.md) (the prefix a scanner

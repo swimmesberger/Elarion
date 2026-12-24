@@ -3,11 +3,11 @@ type: Architecture Decision Record
 title: "ADR-0266: An app password names its holder beside its owner"
 description: "What uses an app password for its owner, such as an agent session or a build job, is an attribute of the app password, a kind and an id in the application's words, and no further kind of principal: it is returned in listings, in the match and as claims, survives a rotation, grants nothing, can be revoked by, and is counted against a cap of its own."
 generated: { by: claude-code/claude-opus-5-6, at: 2026-12-24T10:00:00Z }
-status: draft
+status: stable
 ---
 # ADR-0266: An app password names its holder beside its owner
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-24
 - Amends: [ADR-0256](0256-a-service-account-owns-app-passwords-and-a-rotation-overlaps.md) (a rotation also carries over
   the holder, and an app password with a holder counts against a cap of its own). Its refusal of an open set of principal
