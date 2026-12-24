@@ -24,6 +24,7 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
     private readonly ILogger _logger;
     private readonly ModuleRoleProvisioner? _roles;
     private readonly TenantRowPolicyProvisioner? _tenantRows;
+    private readonly PostgreSqlStepLocks _locks;
 
     internal PostgreSqlMigrationSession(
         NpgsqlConnection connection,
@@ -34,17 +35,19 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
         long advisoryLockKey,
         int lockTimeoutSeconds,
         ILogger logger,
+        PostgreSqlStepLocks locks,
         string? rolePrefix = null,
         string historyTableName = "elarion_schema_history",
         IReadOnlyList<string>? modulesWithoutSchema = null,
         bool tenantRows = false) {
         _connection = connection;
+        _locks = locks;
         // A host that enforces tenant rows (ADR-0190): the session works in the system scope and keeps the policies.
-        _tenantRows = tenantRows ? new TenantRowPolicyProvisioner(connection, commandTimeoutSeconds, logger) : null;
+        _tenantRows = tenantRows ? new TenantRowPolicyProvisioner(connection, locks, commandTimeoutSeconds, logger) : null;
         // A host with module roles (ADR-0172, ADR-0248): each stream runs under its module's database role.
         _roles = rolePrefix is null
             ? null
-            : new ModuleRoleProvisioner(connection, rolePrefix, schema, historyTableName, commandTimeoutSeconds, holdsLock,
+            : new ModuleRoleProvisioner(connection, locks, rolePrefix, schema, historyTableName, commandTimeoutSeconds, holdsLock,
                 logger, modulesWithoutSchema);
         _lifetime = lifetime;
         _commandTimeoutSeconds = commandTimeoutSeconds;
@@ -77,11 +80,20 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
         // Statement by statement: a multi-statement command travels as one simple-query message, which
         // PostgreSQL wraps in a single implicit transaction and which therefore breaks
         // CREATE INDEX CONCURRENTLY, the very statement the no-transaction directive exists for.
-        foreach (var statement in SqlStatementSplitter.Split(sql)) {
-            await using var command = new NpgsqlCommand(statement, _connection)
-                { CommandTimeout = _commandTimeoutSeconds };
-            await command.ExecuteNonQueryAsync(cancellationToken);
-        }
+        foreach (var statement in SqlStatementSplitter.Read(sql))
+            await _locks.ExecuteStatementAsync(statement, cancellationToken);
+    }
+
+    public Task BeginStepAsync(MigrationSessionStep step, CancellationToken cancellationToken) {
+        return _locks.BeginStepAsync(step, cancellationToken);
+    }
+
+    public Task EndStepAsync(MigrationSessionStep step) {
+        return _locks.EndStepAsync();
+    }
+
+    public MigrationLockConflict? FindLockConflict(Exception exception) {
+        return _locks.FindConflict(exception);
     }
 
     /// <summary>
@@ -156,12 +168,8 @@ internal sealed partial class PostgreSqlMigrationSession : IMigrationSession {
                 + "it is not dropped as a stream's schema. Drop the orphaned stream's tables and its history table "
                 + $"{PostgreSqlMigrationDatabaseTools.Quote(schema)}.{PostgreSqlMigrationDatabaseTools.Quote(history.TableName)} by hand.");
 
-        await using (var command = new NpgsqlCommand(
-                         $"DROP SCHEMA IF EXISTS {PostgreSqlMigrationDatabaseTools.Quote(schema)} CASCADE", _connection) {
-                         CommandTimeout = _commandTimeoutSeconds
-                     }) {
-            await command.ExecuteNonQueryAsync(cancellationToken);
-        }
+        await _locks.ExecuteInTransactionAsync($"Dropping schema '{schema}'",
+            [$"DROP SCHEMA IF EXISTS {PostgreSqlMigrationDatabaseTools.Quote(schema)} CASCADE"], cancellationToken);
 
         // The module's role goes with its schema (ADR-0172), once no other database of the cluster still holds its objects.
         if (_roles is not null && await _roles.DropRoleAsync(schema, cancellationToken))

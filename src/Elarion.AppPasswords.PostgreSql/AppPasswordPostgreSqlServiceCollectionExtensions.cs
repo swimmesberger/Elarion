@@ -43,6 +43,7 @@ public static class AppPasswordPostgreSqlServiceCollectionExtensions {
         services.AddCodeMigration<AppPasswordsTableMigration>();
         services.AddCodeMigration<AppPasswordsExpiryMigration>();
         services.AddCodeMigration<ServiceAccountsMigration>();
+        services.AddCodeMigration<AppPasswordHolderMigration>();
         return services;
     }
 }

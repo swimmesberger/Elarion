@@ -2,6 +2,7 @@
 
   <PropertyGroup>
     <Description>ASP.NET Core direct blob-upload endpoint for Elarion: a minimal pre-upload transport that produces pending blobs for the commit/garbage-collection lifecycle, compatible with FilePond's process/revert and plain fetch/form clients.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>

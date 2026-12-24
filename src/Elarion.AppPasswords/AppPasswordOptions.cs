@@ -33,8 +33,21 @@ public sealed class AppPasswordOptions {
     /// <summary>
     /// How many app passwords (of any scope) one owner, a person or a service account, may hold; creating one more fails.
     /// Default 10. One that was replaced by a rotation does not count; an owner holds at most this many of those as well.
+    /// One with a holder counts against <see cref="MaxHeldPerUser"/> instead.
     /// </summary>
     public int MaxPerUser { get; set; } = 10;
+
+    /// <summary>
+    /// How many app passwords with a <see cref="AppPasswordHolder"/>, such as those of agent sessions, one owner may hold;
+    /// creating one more fails. Default 100. They do not count against <see cref="MaxPerUser"/>, so many short sessions do
+    /// not keep a person from connecting a device. An owner holds at most this many replaced ones as well.
+    /// </summary>
+    public int MaxHeldPerUser { get; set; } = 100;
+
+    /// <summary>The cap an app password counts against, by whether it has a holder.</summary>
+    internal int MaxFor(AppPasswordHolder? holder) {
+        return holder is null ? MaxPerUser : MaxHeldPerUser;
+    }
 
     /// <summary>
     /// The shortest time between two writes of an app password's last use; a verification within it writes nothing.
@@ -58,6 +71,8 @@ public sealed class AppPasswordOptions {
                 $"AppPasswords:SecretPrefix must be at most {MaxSecretPrefixLength} ASCII letters, digits, '-' or '_'.";
         if (MaxPerUser < 1)
             yield return "AppPasswords:MaxPerUser must be at least 1.";
+        if (MaxHeldPerUser < 1)
+            yield return "AppPasswords:MaxHeldPerUser must be at least 1.";
         if (LastUseInterval < TimeSpan.Zero)
             yield return "AppPasswords:LastUseInterval must not be negative.";
         if (!IsOverlap(RotationOverlap))

@@ -91,6 +91,7 @@ internal sealed class PostgreSqlMigrationDatabase : IMigrationDatabase {
             _advisoryLockKey,
             LockTimeoutSeconds,
             _logger,
+            new PostgreSqlStepLocks(connection, CommandTimeoutSeconds, _options.StepLockTimeout, _options.Time, _logger),
             _rolePrefix,
             _options.HistoryTableName,
             _modulesWithoutSchema,

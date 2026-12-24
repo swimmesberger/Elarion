@@ -58,6 +58,30 @@ public sealed class PostgreSqlTenantRowPolicyTests(PostgreSqlMigrationsFixture f
         }
     }
 
+    // Spec 0106, FR-017: the plan's own change to a table the application uses waits in short runs, as a step does.
+    [Fact]
+    public async Task Migrate_WaitsInRuns_ForATableTheApplicationHolds_ToGiveItItsPolicy() {
+        var services = await MigratedAsync();
+        await ExecuteAsync(_ownerConnectionString!, "COMMENT ON POLICY elarion_tenant_rows ON tenant_projects IS 'older'");
+        await using var application = new NpgsqlConnection(_ownerConnectionString!);
+        await application.OpenAsync(Ct);
+        await using var transaction = await application.BeginTransactionAsync(Ct);
+        await using (var read = new NpgsqlCommand("SELECT count(*) FROM tenant_projects", application, transaction))
+            await read.ExecuteScalarAsync(Ct);
+        var clock = new PauseClock(pause => pause == 2 ? transaction.CommitAsync(Ct) : Task.CompletedTask);
+        var options = services.GetRequiredService<MigrationRunnerFactory>().Options;
+        options.StepLockTimeout = TimeSpan.FromMilliseconds(150);
+        options.Time = clock;
+
+        await services.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        clock.Failure.Should().BeNull();
+        clock.Pauses.Should().HaveCount(2);
+        (await ScalarAsync(_ownerConnectionString!,
+                "SELECT obj_description(oid, 'pg_policy') <> 'older' FROM pg_policy WHERE polrelid = 'tenant_projects'::regclass"))
+            .Should().Be(true);
+    }
+
     [Fact]
     public async Task AHandWrittenStatementWithoutThePredicate_SeesTheTenantsRowsOnly_AndARawConnectionNone() {
         var services = await MigratedAsync();
