@@ -20,6 +20,7 @@ namespace Elarion.Sql.PostgreSql;
 /// </remarks>
 internal sealed class ModuleRoleProvisioner(
     NpgsqlConnection connection,
+    PostgreSqlStepLocks locks,
     string prefix,
     string? schema,
     string historyTableName,
@@ -104,7 +105,8 @@ internal sealed class ModuleRoleProvisioner(
                 "Module stream '{Stream}' publishes {Schema}.{Relation} as its read surface, but its migrations did not " +
                 "create it; nothing is granted on it.", stream, module.Schema, missing);
 
-        await ExecuteInTransactionAsync(_plan.SurfaceStatements(module, existing), cancellationToken);
+        await ExecuteInTransactionAsync($"Granting the read surface of schema '{module.Schema}'",
+            _plan.SurfaceStatements(module, existing), cancellationToken);
     }
 
     public async Task EndAsync(CancellationToken cancellationToken) {
@@ -113,7 +115,8 @@ internal sealed class ModuleRoleProvisioner(
         if (_plan.DefaultSchema is { } defaultSchema) {
             await EnterAsync(null, cancellationToken);
             var history = await ExistingRelationsAsync(defaultSchema, [_plan.HistoryTableName], cancellationToken);
-            await ExecuteInTransactionAsync(_plan.SharedStatements(history.Count > 0), cancellationToken);
+            await ExecuteInTransactionAsync($"Granting the tables of schema '{defaultSchema}' to the module roles",
+                _plan.SharedStatements(history.Count > 0), cancellationToken);
         }
 
         await ResetAsync(cancellationToken);
@@ -139,13 +142,8 @@ internal sealed class ModuleRoleProvisioner(
         if (!await MayTakeOnAsync(role, cancellationToken)) return false;
 
         var quoted = ModuleRoleNames.Quote(role);
-        await ExecuteAsync("SET ROLE " + quoted, cancellationToken);
-        try {
-            await ExecuteAsync("DROP OWNED BY " + quoted, cancellationToken);
-        }
-        finally {
-            await ExecuteAsync("RESET ROLE", cancellationToken);
-        }
+        await ExecuteInTransactionAsync($"Dropping what the role {role} owns",
+            ["SET LOCAL ROLE " + quoted, "DROP OWNED BY " + quoted], cancellationToken);
 
         // DROP OWNED, run as the role, leaves the privileges the login granted it on schemas the login owns (USAGE on
         // the default schema and on the other modules' schemas): the login, which granted them, takes them back.
@@ -157,15 +155,11 @@ internal sealed class ModuleRoleProvisioner(
         foreach (var grantor in await RelationsGrantedToAsync(role, cancellationToken)) {
             if (!await MayTakeOnAsync(grantor.Key, cancellationToken)) continue;
 
-            await ExecuteAsync("SET ROLE " + ModuleRoleNames.Quote(grantor.Key), cancellationToken);
-            try {
-                foreach (var (sequence, relation) in grantor.Value)
-                    await ExecuteAsync($"REVOKE ALL ON {(sequence ? "SEQUENCE" : "TABLE")} {relation} FROM {quoted}",
-                        cancellationToken);
-            }
-            finally {
-                await ExecuteAsync("RESET ROLE", cancellationToken);
-            }
+            await ExecuteInTransactionAsync($"Taking back what {grantor.Key} granted the role {role}", [
+                "SET LOCAL ROLE " + ModuleRoleNames.Quote(grantor.Key),
+                .. grantor.Value.Select(granted =>
+                    $"REVOKE ALL ON {(granted.Sequence ? "SEQUENCE" : "TABLE")} {granted.Relation} FROM {quoted}")
+            ], cancellationToken);
         }
 
         try {
@@ -300,7 +294,7 @@ internal sealed class ModuleRoleProvisioner(
         if (objects.Count == 0) return;
 
         var quoted = ModuleRoleNames.Quote(role);
-        await ExecuteInTransactionAsync(
+        await ExecuteInTransactionAsync($"Handing the objects of schema '{schemaName}' to the role {role}",
             objects.Select(o => $"ALTER {o.Kind} {o.Name} OWNER TO {quoted}"), cancellationToken);
         logger.LogInformation("Handed {Count} object(s) of schema {Schema} to the database role {Role}.",
             objects.Count, schemaName, role);
@@ -371,18 +365,10 @@ internal sealed class ModuleRoleProvisioner(
         return found;
     }
 
-    private async Task ExecuteInTransactionAsync(IEnumerable<string> statements, CancellationToken cancellationToken) {
+    private async Task ExecuteInTransactionAsync(string what, IEnumerable<string> statements,
+        CancellationToken cancellationToken) {
         var list = statements.ToList();
-        if (list.Count == 0) return;
-
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        foreach (var statement in list) {
-            await using var command = new NpgsqlCommand(statement, connection, transaction)
-                { CommandTimeout = commandTimeoutSeconds };
-            await command.ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        await transaction.CommitAsync(cancellationToken);
+        if (list.Count > 0) await locks.ExecuteInTransactionAsync(what, list, cancellationToken);
     }
 
     private async Task ExecuteAsync(string statement, CancellationToken cancellationToken) {
