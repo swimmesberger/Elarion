@@ -17,6 +17,10 @@ minor releases may include breaking changes.
   statement that failed in `batch.Failed`. Its fixed-text statements are described and checked like the session's, so run
   `db snapshot` after adding one. On SQLite the statements run one after another with the same results. `ELSQL079` warns
   about a batch that is created and never run.
+- **Declared queries in a statement batch** (`Elarion.Sql`, spec 0103, ADR-0263): a `[SqlQuery]` method that takes a
+  `SqlBatch` instead of the session adds its query to the batch and answers a `SqlBatchResult<T>`, or `SqlBatchResult`
+  for a statement run for its effect. Optional filters, array parameters, plain row types and the checks at build time
+  work as on the session.
 - **Array parameters in declared queries** (`Elarion.Sql`, spec 0102, ADR-0194): a `[SqlQuery]` method takes a `T[]`,
   `List<T>`, `IReadOnlyList<T>` or `IReadOnlyCollection<T>` and binds it as one PostgreSQL array, for `id = ANY(@ids)`,
   `status <> ALL(@statuses)`, `@>`, `<@`, `&&` and `unnest(@ids, @names)`. Elements bind as single values do (typed ids,
@@ -2701,6 +2705,8 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **A declared query without parameters no longer stops the SQL generator** (`Elarion.Sql`). A `[SqlQuery]` method without
+  its session made the generator fail with `CS8785`, and with it every record's mapper; it is `ELSQL070` now.
 - **Many waiting jobs no longer slow the job worker down on PostgreSQL** (`Elarion.Jobs`, spec 0068). The planner
   charged the read a poll makes before it claims for every waiting job, so above some 12,000 of them the estimate passed
   `jit_above_cost`, and PostgreSQL compiled the statement at every poll: 30 to 250 ms for a read of a fraction of a

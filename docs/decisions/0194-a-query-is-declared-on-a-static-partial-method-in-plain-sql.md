@@ -38,8 +38,8 @@ call-site interception (Dapper.AOT): a call the interceptor cannot see compiles 
 A query can be declared as well as interpolated.
 
 1. **The declaration.** `[SqlQuery("…")]` on a `static partial` method of a `partial` type; the generator writes the
-   body. The first parameter is the SQL session, the last may be a `CancellationToken`, the others are the query's
-   values. The method answers a list of a SQL record, one record or `null`, or the number of rows changed.
+   body. The first parameter is the SQL session (or a statement batch, ADR-0263), the last may be a `CancellationToken`,
+   the others are the query's values. The method answers a list of a SQL record, one record or `null`, or the number of rows changed.
 2. **Plain SQL with `@name` placeholders.** The attribute holds the SQL as the database takes it, a placeholder naming
    a parameter by its exact spelling. It reads, highlights and runs in a SQL console as written, and the text the
    database receives is that text with the placeholders numbered, or a query variant of it (point 6). No interpolation holes and no generated fragments:

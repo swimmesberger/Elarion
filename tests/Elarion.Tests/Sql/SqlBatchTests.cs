@@ -50,7 +50,7 @@ internal sealed class BatchNameMapper : ISqlRowMapper<string> {
 /// The acceptance scenarios of spec 0103 (several statements in one round trip) that hold on every supported database,
 /// run by a derived class per database.
 /// </summary>
-public abstract class SqlBatchTests {
+public abstract partial class SqlBatchTests {
     internal const string Schema =
         """
         CREATE TABLE batch_rows (

@@ -12,12 +12,13 @@ namespace Elarion.Sql.Generators;
 /// <remarks>
 /// The rule looks at one member: a local that starts as <c>CreateBatch()</c>, and a batch no variable holds. A batch that
 /// leaves the member's sight (returned, passed on, stored, assigned to again) may be run elsewhere and is not reported, nor
-/// is one whose <c>RunAsync</c> only some paths reach.
+/// is one whose <c>RunAsync</c> only some paths reach. A declared query it is passed to only adds its statement.
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class SqlBatchNotRunAnalyzer : DiagnosticAnalyzer {
     private const string BatchMetadataName = "Elarion.Sql.SqlBatch";
     private const string ExtensionsMetadataName = "Elarion.Sql.SqlBatchExtensions";
+    private const string QueryMetadataName = "Elarion.Sql.SqlQueryAttribute";
     private const string CreateMethod = "CreateBatch";
     private const string RunMethod = "RunAsync";
 
@@ -45,7 +46,8 @@ public sealed class SqlBatchNotRunAnalyzer : DiagnosticAnalyzer {
         context.RegisterCompilationStartAction(static start => {
             var batch = start.Compilation.GetTypeByMetadataName(BatchMetadataName);
             var extensions = start.Compilation.GetTypeByMetadataName(ExtensionsMetadataName);
-            if (batch is null || extensions is null) return;
+            var query = start.Compilation.GetTypeByMetadataName(QueryMetadataName);
+            if (batch is null || extensions is null || query is null) return;
 
             start.RegisterOperationBlockStartAction(block => {
                 // A lambda or a local function is part of its member's block, so a batch that one of them runs counts.
@@ -58,7 +60,7 @@ public sealed class SqlBatchNotRunAnalyzer : DiagnosticAnalyzer {
 
                     var value = ThroughConversions(invocation);
                     if (value.Parent is IExpressionStatementOperation
-                        || (value.Parent is IInvocationOperation call && IsOnlyAdded(value, call, batch))) {
+                        || IsOnlyAdded(value, batch, query)) {
                         operation.ReportDiagnostic(Diagnostic.Create(BatchNotRun, invocation.Syntax.GetLocation()));
                     }
                     else if (value.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declarator }) {
@@ -68,7 +70,7 @@ public sealed class SqlBatchNotRunAnalyzer : DiagnosticAnalyzer {
                 block.RegisterOperationAction(operation => {
                     var reference = (ILocalReferenceOperation)operation.Operation;
                     if (!SymbolEqualityComparer.Default.Equals(reference.Local.Type, batch)) return;
-                    if (reference.Parent is IInvocationOperation call && IsOnlyAdded(reference, call, batch)) return;
+                    if (IsOnlyAdded(reference, batch, query)) return;
                     // What a batch says about itself does not run it.
                     if (reference.Parent is IPropertyReferenceOperation) return;
 
@@ -89,10 +91,16 @@ public sealed class SqlBatchNotRunAnalyzer : DiagnosticAnalyzer {
                && SymbolEqualityComparer.Default.Equals((method.ReducedFrom ?? method).ContainingType, extensions);
     }
 
-    // Whether the call uses the batch only to add a statement: a method of the batch's own other than RunAsync.
-    private static bool IsOnlyAdded(IOperation receiver, IInvocationOperation call, INamedTypeSymbol batch) {
-        return ReferenceEquals(call.Instance, receiver) && call.TargetMethod.Name != RunMethod
-               && SymbolEqualityComparer.Default.Equals(call.TargetMethod.ContainingType, batch);
+    // Whether the batch is used only to add a statement: by a method of its own other than RunAsync, or as the argument of a
+    // declared query.
+    private static bool IsOnlyAdded(IOperation used, INamedTypeSymbol batch, INamedTypeSymbol query) {
+        return used.Parent switch {
+            IInvocationOperation call => ReferenceEquals(call.Instance, used) && call.TargetMethod.Name != RunMethod
+                                         && SymbolEqualityComparer.Default.Equals(call.TargetMethod.ContainingType, batch),
+            IArgumentOperation { Parent: IInvocationOperation call } => call.TargetMethod.GetAttributes()
+                .Any(attribute => SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, query)),
+            _ => false
+        };
     }
 
     private static IOperation ThroughConversions(IOperation value) {

@@ -112,14 +112,16 @@ A record `ProjectRow` marked `[SqlTenantScoped]` over the table `projects`.
 - **FR-002**: The generator MUST write the body of a `[SqlQuery]` method that is `static partial`, declared in a type
   that is `partial` with every type around it, with any accessibility.
 - **FR-003**: The first parameter of a `[SqlQuery]` method MUST be of type `ISqlStatementSession` or a type that
-  implements it; a last parameter of type `CancellationToken` MAY follow the others and MUST NOT be a placeholder.
+  implements it; a last parameter of type `CancellationToken` MAY follow the others and MUST NOT be a placeholder. Spec
+  0103 adds a second form, whose method takes a `SqlBatch` first and no `CancellationToken` (FR-028 to FR-031 there).
 - **FR-004**: Every other parameter MUST be of a type a SQL record column binds as one value: a scalar the tier maps,
   an enum, a type with a SQL converter, or a nullable one of these.
 - **FR-005**: The SQL MUST be the attribute's constant string, sent as written apart from its placeholders, each
   placeholder `@name` naming a parameter of the method by its exact spelling; a name MAY appear more than once.
 - **FR-006**: A `[SqlQuery]` method MUST answer `Task<List<T>>`, `ValueTask<List<T>>`, `Task<T?>`, `ValueTask<T?>`,
   `Task<int>` or `ValueTask<int>`, where `T` is a SQL record of the compilation or of a referenced assembly. Spec 0047
-  widens the answers (FR-002 to FR-005 there): `T`, a single value, a plain row type, and no result.
+  widens the answers (FR-002 to FR-005 there): `T`, a single value, a plain row type, and no result. In a batch the
+  method answers a `SqlBatchResult` instead of a task (spec 0103, FR-029).
 - **FR-007**: A method answering a list MUST answer every row the statement reads, in its order, each read by `T`'s
   mapping.
 - **FR-008**: A method answering `T?` MUST answer the one row the statement reads, `null` when it reads none, and MUST

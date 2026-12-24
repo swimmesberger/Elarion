@@ -369,6 +369,7 @@ public sealed partial class ListOpenOrders(ISqlSession db)
   [converter](#converters-strongly-typed-ids-and-value-objects-of-one-value), nullable or not) or a collection of such
   values, bound as [one array](#arrays-in-a-declared-query). It answers `Task` or
   `ValueTask`; what of follows what its statement returns ([What a declared query answers](#what-a-declared-query-answers)).
+  A method that takes a statement batch instead [adds the query to it](#a-declared-query-in-a-batch).
 - **The placeholders.** `@name` binds the parameter spelled exactly so; a name used twice binds once. A placeholder
   without a parameter, or a parameter no placeholder names, is `ELSQL069`. An `@` inside a string, a quoted name, a
   comment or a dollar-quoted body is text. A `$1` the SQL numbers itself, or a second statement after a `;`, is
@@ -523,8 +524,8 @@ private static partial Task<int> ShipAllAsync(
   exclusion: `<> ALL` over an array that holds NULL is never true, so the query answers no row.
 - **Not an `IN` list.** `IN (@ids)` is `ELSQL078`: the text is fixed, so no list can grow in it. Write `= ANY(@ids)`, or
   `<> ALL(@ids)` for `NOT IN`; both also hold for an empty collection, which `IN` cannot express.
-- **PostgreSQL only.** On another provider the call throws `NotSupportedException` naming the query, before anything
-  runs and whatever the values. There, interpolate `IN {ids}`.
+- **PostgreSQL only.** On another provider the call, or the run of the batch it was added to, throws
+  `NotSupportedException` naming the query, before anything runs and whatever the values. There, interpolate `IN {ids}`.
 - **A null array in one text.** With `[assembly: UseElarionSql(Provider = SqlProvider.Npgsql)]` a null array is sent with
   its type. An assembly without it cannot name an array type; a folded filter never sends the null, but a query that runs
   as one text (`FoldOptionalFilters = false`, or `ELSQL072`) then casts the test, `@ids::uuid[] IS NULL`, or PostgreSQL
@@ -764,7 +765,8 @@ return new Response(open.Value, total.Value, seen.Value == 1);
 `Query`, `QueryFirstOrDefault`, `QuerySingleOrDefault`, `QueryValue`, `QueryValueOrDefault`, `QueryValues` and `Execute`
 take and answer what the session's methods of the same name with `Async` do, each statement with its own type. The answer
 is a `SqlBatchResult<T>`; its `Value` is there once the batch has run and throws before that. Statements can be added
-under a condition or in a loop. A batch runs once, one without statements runs without the database, and one that is
+under a condition or in a loop. A query whose text is fixed can be [declared](#a-declared-query-in-a-batch) as well.
+A batch runs once, one without statements runs without the database, and one that is
 created and never run does nothing, which the build reports in the simple case (`ELSQL079`).
 
 - **Order.** The statements run in the order they were added, each seeing what the ones before it wrote.
@@ -788,11 +790,39 @@ created and never run does nothing, which the build reports in the simple case (
 A batch saves waiting for the network, not work in the database. Do not use it for a statement that needs an earlier
 answer, for many rows of one record (`InsertManyAsync`, `CopyInAsync`), to speed up slow reads (they still run one after
 another, and no result is there before the last), or for `BEGIN` and `COMMIT`. One text per call: two statements separated
-by `;` are refused. The generated statements (by key, `InsertAsync`) and declared queries have no batch form.
+by `;` are refused. The generated statements (by key, `InsertAsync`) have no batch form.
 
 On SQLite there is no network to save: the statements run one after another, in the open transaction or in one of the
 batch's own, with the same results and the same `Failed`. Two things differ outside a transaction: a read that does not
 fit takes the batch's writes back too, and a batch waits for another writer even when it only reads.
+
+#### A declared query in a batch
+
+A [declared query](#declared-queries) says in its signature how it runs. One whose method takes a `SqlBatch` instead of
+the session adds its statement to that batch, and answers a `SqlBatchResult<T>` instead of a `Task<T>`:
+
+```csharp
+[SqlQuery("SELECT id, status, total FROM orders WHERE customer_id = @customerId ORDER BY created_at DESC LIMIT 5")]
+private static partial SqlBatchResult<List<OrderLine>> LatestOrders(SqlBatch batch, CustomerId customerId);
+
+[SqlQuery("SELECT count(*) FROM orders WHERE customer_id = @customerId")]
+private static partial SqlBatchResult<long> CountOrders(SqlBatch batch, CustomerId customerId);
+```
+
+```csharp
+var batch = db.CreateBatch();
+var latest = LatestOrders(batch, id);
+var total = CountOrders(batch, id);
+await batch.RunAsync(ct);
+```
+
+`T` is [what the statement returns](#what-a-declared-query-answers), and a statement run for its effect answers
+`SqlBatchResult` without a type argument. The method takes no `CancellationToken`, which goes to `RunAsync`. The values are
+taken when the method is called, and with them the variant of an [optional filter](#optional-filters); a list changed
+afterwards changes nothing. An array may be bound without a copy, so do not change one before the batch has run. The
+checks at build time, `db snapshot` and [array parameters](#arrays-in-a-declared-query) work as on the session. Declared
+and hand-written statements mix in one batch. A query needed both ways is declared twice, with its SQL in a `const`; the
+two methods may share a name.
 
 ### Insert many rows
 

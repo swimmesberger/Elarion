@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-24
+
+* **Update**: [spec 0103](../specs/0103-several-statements-in-one-round-trip.md) with its plan and [ADR-0263](decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md) let a declared query join a statement batch: its method takes the `SqlBatch` and answers a `SqlBatchResult<T>`, because fixed texts are declared and a batch must not force them off that form
+
 ## 2026-12-23
 
 * **Update**: [spec 0103](../specs/0103-several-statements-in-one-round-trip.md) is built on both databases with the offset page on it; its plan and [ADR-0263](decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md) say what the build found: the last statement needs a marker too, and the time limit counts for the whole batch. The job claim waits for ADR-0260's change

@@ -17,6 +17,11 @@ namespace Elarion.Sql;
 /// <see cref="ValueTask{TResult}"/>, where <c>T</c> is a <see cref="SqlRecordAttribute">[SqlRecord]</see>.
 /// </para>
 /// <para>
+/// A method that takes a <see cref="SqlBatch"/> instead of the session adds the query to that batch and sends nothing
+/// (spec 0103). It answers a <see cref="SqlBatchResult{T}"/> of the same <c>T</c>, or a <see cref="SqlBatchResult"/> for a
+/// statement run for its effect, and takes no cancellation token.
+/// </para>
+/// <para>
 /// A declared query is a fixed-text statement: <c>db snapshot</c> describes it and the build checks it and its record
 /// against the description (<c>ELSQL037</c>–<c>ELSQL041</c>). A placeholder without a parameter, or a parameter no
 /// placeholder names, is <c>ELSQL069</c>; a method the generator cannot implement is <c>ELSQL070</c>; positional
@@ -28,7 +33,7 @@ namespace Elarion.Sql;
 /// <c>id = ANY(@ids)</c>, <c>status &lt;&gt; ALL(@statuses)</c>, <c>unnest(@ids)</c>. An empty collection is an empty
 /// array, and a nullable one makes an optional filter. The text never follows its length, so <c>IN (@ids)</c> is
 /// <c>ELSQL078</c>. A provider without array parameters throws <see cref="NotSupportedException"/> when the query is
-/// called.
+/// called, or when the batch it was added to runs.
 /// </para>
 /// <para>
 /// An optional filter, a parenthesised group <c>(@p IS NULL OR condition)</c> where <c>p</c> is a nullable parameter, is

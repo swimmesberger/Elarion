@@ -25,6 +25,8 @@ public sealed class SqlBatchNotRunAnalyzerTests {
         public static class Handlers {
             private static SqlBatch? _kept;
             private static void Add(SqlBatch batch) { }
+            [SqlQuery("DELETE FROM t WHERE id = @id")]
+            private static SqlBatchResult<int> Delete(this SqlBatch batch, int id) => null!;
 
         """;
 
@@ -36,6 +38,10 @@ public sealed class SqlBatchNotRunAnalyzerTests {
     [InlineData("""var batch = db.CreateBatch(); batch.Execute($"DELETE FROM t"); Console.WriteLine(batch.Failed);""")]
     [InlineData("""db.CreateBatch().Execute($"DELETE FROM t");""")]
     [InlineData("db.CreateBatch();")]
+    // A declared query adds its statement to the batch it is passed (FR-022).
+    [InlineData("var batch = db.CreateBatch(); Delete(batch, 1);")]
+    [InlineData("var batch = db.CreateBatch(); batch.Delete(1);")]
+    [InlineData("Delete(db.CreateBatch(), 1);")]
     public async Task Flags_ABatchThatIsNeverRun(string body) {
         var flagged = (await AnalyzeAsync(body)).Should().ContainSingle().Subject;
 
@@ -52,6 +58,7 @@ public sealed class SqlBatchNotRunAnalyzerTests {
     [InlineData("""var batch = db.CreateBatch(); Func<Task> run = () => batch.RunAsync(ct); await run();""")]
     [InlineData("""var batch = db.CreateBatch(); await Run(); async Task Run() { await batch.RunAsync(ct); }""")]
     [InlineData("var batch = db.CreateBatch(); Add(batch);")]
+    [InlineData("var batch = db.CreateBatch(); batch.Delete(1); await batch.RunAsync(ct);")]
     [InlineData("var batch = db.CreateBatch(); _kept = batch;")]
     [InlineData("_kept = db.CreateBatch();")]
     [InlineData("Add(db.CreateBatch());")]

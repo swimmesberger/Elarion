@@ -629,9 +629,9 @@ public sealed partial class SqlRecordMapperGenerator {
         if (returnsRows == description.Columns.Count > 0) return true;
 
         diagnostics.Add(DiagnosticInfo.Create(QueryAnswerMismatch, location, declared.Label, answer.Display, returnsRows
-            ? "the schema snapshot describes its statement with no result column; answer Task without a result"
+            ? "the schema snapshot describes its statement with no result column; answer " + answer.WithoutResult
             : "the schema snapshot describes its statement with result columns, which it reads as returning none; "
-              + "answer Task without a result, or write the SQL so it returns the rows"));
+              + "answer " + answer.WithoutResult + ", or write the SQL so it returns the rows"));
         return false;
     }
 

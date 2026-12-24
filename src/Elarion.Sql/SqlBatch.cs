@@ -7,7 +7,8 @@ namespace Elarion.Sql;
 /// Several different statements that do not need each other's answers, sent to the database in one round trip (spec 0103,
 /// ADR-0263). Created by <see cref="SqlBatchExtensions.CreateBatch"/>; each method adds one statement and answers a
 /// <see cref="SqlBatchResult{T}"/>, whose <see cref="SqlBatchResult{T}.Value"/> is there once <see cref="RunAsync"/> has
-/// run them all. The methods take and answer what the session's methods of the same name do.
+/// run them all. The methods take and answer what the session's methods of the same name do. A
+/// <see cref="SqlQueryAttribute">declared query</see> whose method takes the batch adds its statement the same way.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -183,17 +184,23 @@ public sealed class SqlBatch {
     }
 
     private SqlBatchResult<T> Add<T>(SqlStatement sql, Func<DbDataReader, CancellationToken, ValueTask<T>>? read) {
-        ThrowUnlessCollecting(sql);
-        var result = new SqlBatchResult<T>(this, sql, _results.Count + 1, read);
+        ArgumentNullException.ThrowIfNull(sql);
+        ThrowUnlessCollecting();
+        sql.EnsureBuilt();
+        return AddBuilt(sql, read);
+    }
+
+    /// <summary>Adds a statement that is built; without <paramref name="read"/> its answer is the rows it changed.</summary>
+    internal SqlBatchResult<T> AddBuilt<T>(
+        ISqlBatchStatement statement, Func<DbDataReader, CancellationToken, ValueTask<T>>? read) {
+        ThrowUnlessCollecting();
+        var result = new SqlBatchResult<T>(this, statement, _results.Count + 1, read);
         _results.Add(result);
         return result;
     }
 
-    private void ThrowUnlessCollecting(SqlStatement sql) {
-        ArgumentNullException.ThrowIfNull(sql);
+    private void ThrowUnlessCollecting() {
         if (_state != State.Collecting) throw new InvalidOperationException(RunsOnce);
-
-        sql.EnsureBuilt();
     }
 
     // ---- Running ----------------------------------------------------------------------------------
@@ -214,8 +221,7 @@ public sealed class SqlBatch {
     /// A statement failed in the database: the exception it throws on its own, unchanged.
     /// </exception>
     public async Task RunAsync(CancellationToken cancellationToken = default) {
-        if (_state != State.Collecting) throw new InvalidOperationException(RunsOnce);
-
+        ThrowUnlessCollecting();
         _state = State.Running;
         try {
             if (_results.Count > 0) await RunOnSessionAsync(cancellationToken).ConfigureAwait(false);
@@ -469,7 +475,7 @@ public sealed class SqlBatch {
 
     // ---- Both -------------------------------------------------------------------------------------
 
-    // Only Execute adds a statement without a read, and it answers the count.
+    // A statement without a read answers the count.
     private static void SetAffected(SqlBatchResult result, int count) {
         ((SqlBatchResult<int>)result).SetValue(count);
     }

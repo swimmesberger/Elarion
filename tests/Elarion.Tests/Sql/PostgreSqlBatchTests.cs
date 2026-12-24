@@ -450,4 +450,37 @@ public sealed class PostgreSqlBatchTests(PostgreSqlBatchFixture fixture)
         await run.Should().ThrowAsync<Exception>();
         (await session.QueryValueAsync<int>($"SELECT 1", Ct)).Should().Be(1);
     }
+
+    // ---- Declared queries (FR-028, FR-031) ------------------------------------------------------------
+
+    [Fact]
+    public async Task ADeclaredQuery_BindsWhatItsCollectionHeldAtTheCall() {
+        SkipUnlessAvailable();
+        await SeedAsync("a", "b", "c");
+        await using var session = NewSession();
+        var batch = session.CreateBatch();
+        List<int> amounts = [1];
+        var first = BatchQueries.WithAmounts(batch, Run, amounts);
+        amounts.Clear();
+        amounts.AddRange([2, 3]);
+        var second = BatchQueries.WithAmounts(batch, Run, amounts);
+        amounts.Clear();
+
+        await batch.RunAsync(Ct);
+
+        first.Value.Should().Equal("a");
+        second.Value.Should().Equal("b", "c");
+    }
+
+    [Fact]
+    public async Task ADeclaredQueryWithoutItsCollection_FailsWhereItIsAdded() {
+        SkipUnlessAvailable();
+        await using var session = NewSession();
+        var batch = session.CreateBatch();
+
+        var add = () => BatchQueries.WithAmounts(batch, Run, null!);
+
+        add.Should().Throw<ArgumentNullException>().WithParameterName("amounts");
+        await batch.RunAsync(Ct);
+    }
 }

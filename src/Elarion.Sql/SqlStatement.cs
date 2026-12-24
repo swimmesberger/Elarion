@@ -36,7 +36,7 @@ namespace Elarion.Sql;
 /// var orders = await connection.QueryAsync&lt;Order&gt;($"{Order.Select} {where}", ct);
 /// </code>
 /// </example>
-public sealed class SqlStatement {
+public sealed class SqlStatement : ISqlBatchStatement {
     private readonly List<SqlSegment> _segments;
     private readonly int _textCapacityHint;
     private readonly int _valueCountHint;
@@ -178,28 +178,30 @@ public sealed class SqlStatement {
     /// <see cref="CreateCommandToRun"/> gives a command: positional parameters, and listeners see the named text.
     /// </summary>
     internal DbBatchCommand AddToRun(DbBatch batch, DbConnection connection) {
-        var command = batch.CreateBatchCommand();
         if (SqlCommandListeners.Any) {
-            // A listener is told of a command: the statement is bound on one, and its parameters move over. A
-            // parameter belongs to one collection at a time.
-            using var scratch = CreateCommandToRun(connection);
-            var parameters = new DbParameter[scratch.Parameters.Count];
-            scratch.Parameters.CopyTo(parameters, 0);
-            scratch.Parameters.Clear();
-            command.CommandText = scratch.CommandText;
-            foreach (var parameter in parameters) command.Parameters.Add(parameter);
+            // A listener is told of a command, so the statement is bound on one first.
+            using var shown = CreateCommandToRun(connection);
+            return ISqlBatchStatement.Move(shown, batch);
         }
-        else {
-            command.CommandText = PositionalText;
-            foreach (var value in _parameterValues!) {
-                var parameter = command.CreateParameter();
-                parameter.Value = value ?? DBNull.Value;
-                command.Parameters.Add(parameter);
-            }
+
+        var command = batch.CreateBatchCommand();
+        command.CommandText = PositionalText;
+        foreach (var value in _parameterValues!) {
+            var parameter = command.CreateParameter();
+            parameter.Value = value ?? DBNull.Value;
+            command.Parameters.Add(parameter);
         }
 
         batch.BatchCommands.Add(command);
         return command;
+    }
+
+    DbCommand ISqlBatchStatement.CreateCommandToRun(DbConnection connection) {
+        return CreateCommandToRun(connection);
+    }
+
+    DbBatchCommand ISqlBatchStatement.AddToRun(DbBatch batch, DbConnection connection) {
+        return AddToRun(batch, connection);
     }
 
     // The text with $1, $2 … in place of @p0, @p1 …; rendered on first use, beside the named text.

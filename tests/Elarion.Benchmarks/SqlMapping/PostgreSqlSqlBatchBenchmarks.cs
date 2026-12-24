@@ -15,7 +15,7 @@ namespace Elarion.Benchmarks.SqlMapping;
 [SimpleJob(warmupCount: 3, iterationCount: 10)]
 [GroupBenchmarksBy(BenchmarkDotNet.Configs.BenchmarkLogicalGroupRule.ByCategory)]
 [CategoriesColumn]
-public class PostgreSqlSqlBatchBenchmarks {
+public partial class PostgreSqlSqlBatchBenchmarks {
     private PostgreSqlContainer _container = null!;
     private NpgsqlConnection _connection = null!;
     private ISqlSession _db = null!;
@@ -58,6 +58,25 @@ public class PostgreSqlSqlBatchBenchmarks {
         await batch.RunAsync();
         return first.Value + second.Value + third.Value;
     }
+
+    [Benchmark, BenchmarkCategory("Reads")]
+    public async Task<int> ThreeReads_BatchOfDeclaredQueries() {
+        var batch = _db.CreateBatch();
+        var first = Quantity(batch, _id);
+        var second = Id(batch, _id);
+        var third = QuantityPlusOne(batch, _id);
+        await batch.RunAsync();
+        return first.Value + second.Value + third.Value;
+    }
+
+    [SqlQuery("SELECT quantity FROM batch_rows WHERE id = @id")]
+    private static partial SqlBatchResult<int> Quantity(SqlBatch batch, int id);
+
+    [SqlQuery("SELECT id FROM batch_rows WHERE id = @id")]
+    private static partial SqlBatchResult<int> Id(SqlBatch batch, int id);
+
+    [SqlQuery("SELECT quantity + 1 FROM batch_rows WHERE id = @id")]
+    private static partial SqlBatchResult<int> QuantityPlusOne(SqlBatch batch, int id);
 
     [Benchmark, BenchmarkCategory("Reads")]
     public async Task<int> ThreeReads_NpgsqlBatchByHand() {

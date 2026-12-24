@@ -8,8 +8,8 @@ status: stable
 # Plan 0103: several statements in one round trip
 
 How [spec 0103](0103-several-statements-in-one-round-trip.md) is built. The design and its rejected alternatives are
-in [ADR-0263](../docs/decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md). Steps 1
-and 2 are built; step 3 waits for ADR-0260's change. The driver's behavior was first checked with a throwaway program
+in [ADR-0263](../docs/decisions/0263-statements-share-a-round-trip-through-a-batch-with-typed-results.md). Steps 1,
+2 and 4 are built; step 3 waits for ADR-0260's change. The driver's behavior was first checked with a throwaway program
 against PostgreSQL 18.7 and Npgsql 10.0.3, and is now held by `PostgreSqlBatchTests`.
 
 ## Modules that change
@@ -17,7 +17,7 @@ against PostgreSQL 18.7 and Npgsql 10.0.3, and is now held by `PostgreSqlBatchTe
 - **`src/Elarion.Sql`**
   - `SqlBatchExtensions.CreateBatch(this ISqlStatementSession)`; `SqlBatch`, sealed, holding the session and its items;
     `SqlBatchResult`, abstract, with the position and the statement's text; `SqlBatchResult<T>`, sealed, with `Value`.
-  - An item is its `SqlStatement` and a reader, `Func<DbDataReader, CancellationToken, ValueTask<T>>`, static per kind of read, or none for `Execute`.
+  - An item is its statement (`SqlStatement`, or a declared query's, below) and a reader, `Func<DbDataReader, CancellationToken, ValueTask<T>>`, static per kind of read, or none for `Execute`.
     The bodies come from `SqlDbConnectionExtensions` and `SqlValueReader`: the reading part of each method moves into a
     function over a reader, and the session's method and the batch call the same one.
   - Adding calls `EnsureBuilt` and, for values, `SqlValueReader.EnsureReadable<T>`, so both fail where the statement is
@@ -32,7 +32,7 @@ against PostgreSQL 18.7 and Npgsql 10.0.3, and is now held by `PostgreSqlBatchTe
 - **`src/Elarion.Sql.Generators`**: `ExecuteMethodNames` and `ExecuteTypeNames` in
   `SqlRecordMapperGenerator.Statements.cs` gain the batch's methods and type; `RecordOf` works by the prefix `Query` as it
   is. An analyzer for a batch that is never run (`ELSQL079`, `SqlBatchNotRunAnalyzer`): a local initialized by `CreateBatch()`, used
-  in the member only as the receiver of the adding methods.
+  in the member only as the receiver of the adding methods or as the argument of a declared query.
 - **`src/Elarion.Generators`**: no change. `EntityWriterAnalyzer` looks at session methods that take a row, and the batch
   has none. It changes when `Insert` joins.
 - **`src/Elarion.Jobs`**: the claim, in the last step.
@@ -112,6 +112,24 @@ Each is a change of its own, measured, and none is needed for the spec:
 | `PostgreSqlPairingCodeStore` | two locks and the insert | under an advisory lock |
 | `JobQueues.ReadAsync`, `WorkflowRunBrowser.FindAsync` | three reads each | operator screens |
 
+## Declared queries in a batch
+
+- **The method** (`SqlRecordMapperGenerator.Queries.cs`): the first parameter decides the form. A `SqlBatch` gives the role
+  `Batch`, and the answer is read from `SqlBatchResult<T>` as it is from `Task<T>`; everything after that, the lexer, the
+  fit of answer and statement, the variants and the sites the descriptions see, is shared. A wrong pairing, or a
+  `CancellationToken`, is `ELSQL070`.
+- **The body** is not async. It computes the values, which throws a missing array where the method is called, chooses the
+  variant and hands `SqlDeclaredQueries.AddToBatch` the named text, a function that creates the bound command on a
+  connection, and a static reader. The command is created when the batch runs, because the form of its text and its
+  parameters depend on the provider. The body on the session does what it did.
+- **The runtime**: what a `SqlBatchResult` holds becomes `ISqlBatchStatement`, implemented by `SqlStatement` and by
+  `SqlDeclaredStatement`: a text, a command to run, and the entry it adds to a `DbBatch`. A declared query's entry takes
+  the parameters over from its command, as a statement with a listener does; Npgsql reuses that command, and the
+  measurement below shows less memory than an interpolated statement. The reading part of each helper in
+  `SqlDeclaredQueries` gets an overload over a reader, which the one over a command calls. A find by key on the session
+  still takes the time and memory of the command written by hand (185 µs and 1.4 KB, against 184 µs and 1.6 KB).
+- **The analyzer** (`ELSQL079`) treats an argument of a method with `[SqlQuery]` as a statement that was added.
+
 ## What the generated statements would need
 
 - **`InsertAsync`**: the tenant's stamp when the row is added, the row read back when the database generates a column, and
@@ -119,8 +137,6 @@ Each is a change of its own, measured, and none is needed for the spec:
 - **Find by key**: small, but a method per keyed record from the generator.
 - **Update and delete by key**: one statement when it succeeds; a miss runs a second one to tell a changed row from a
   missing one. In a batch that second statement would follow the run, or the answer would be weaker.
-- **Declared queries**: a `[SqlQuery]` method could take a `SqlBatch` first and answer `SqlBatchResult<T>`, so that its
-  signature says how it runs. The generator writes the second body.
 
 ## Steps
 
@@ -128,6 +144,8 @@ Each is a change of its own, measured, and none is needed for the spec:
 2. The offset page (FR-024).
 3. The job claim on the public form and the helper removed, after ADR-0260's change is on `main`. Bar: no lower rate than
    with the helper in the load mode of the jobs benchmark at one and at ten nodes.
+
+4. Declared queries in a batch (FR-028 to FR-031).
 
 ## Tests
 
@@ -145,6 +163,7 @@ Each is a change of its own, measured, and none is needed for the spec:
 | FR-020 | `PostgreSqlTenantRowPolicyTests` with a batch in two tenants on one pooled connection; the tenant store tests |
 | FR-021, FR-022 | generator and analyzer tests, and the incremental cache test |
 | FR-025 | the SQLite class, with a read that fails after a write |
+| FR-028 to FR-031 | generator tests for the generated body and each refusal; every answer against the same query on the session, on both databases; a variant with and without its value; a list changed before the run; a listener; the analyzer |
 | FR-026 | a batch in the EdgeTelemetry sample, which CI publishes with NativeAOT |
 
 ## Measured
@@ -168,6 +187,10 @@ sessions worked on the machine again; the three writes one by one spread most, b
 | Three reads by key | 486 µs, 5.9 KB | 182 µs, 5.3 KB | 182 µs, 2.5 KB |
 | Three writes by key, one by one in a transaction | 755 µs, 6.9 KB | 186 µs, 5.9 KB | |
 | Count and page of 20 out of 10,000 rows | 666 µs, 6.7 KB | 468 µs, 9.1 KB | |
+
+The same three reads as declared queries (2026-12-24, the machine shared again): 190 µs and 3.2 KB in one batch, against
+185 µs and 5.3 KB for the interpolated ones and 193 µs and 2.5 KB by hand. The text is not built per run, which is the
+memory saved.
 
 SC-002 asks for less than two thirds; the writes take a quarter, since `BEGIN` and `COMMIT` are round trips as well. The
 web benchmark runs on SQLite in memory, where the page still sends two statements, so it cannot show the round trip.

@@ -105,4 +105,19 @@ public sealed class SqliteBatchTests : SqlBatchTests, IDisposable {
             if (File.Exists(_path + suffix))
                 File.Delete(_path + suffix);
     }
+
+    // FR-030: a provider without array parameters refuses the statement before any runs.
+    [Fact]
+    public async Task ADeclaredQueryWithAnArray_IsRefusedByName_BeforeAnyStatementRuns() {
+        await using var session = NewSession();
+        var batch = session.CreateBatch();
+        batch.Execute(InsertRow("a", 1));
+        var refused = BatchQueries.WithAmounts(batch, Run, [1]);
+
+        var run = () => batch.RunAsync(Ct);
+
+        await run.Should().ThrowAsync<NotSupportedException>().WithMessage("*BatchQueries.WithAmounts*'amounts'*");
+        batch.Failed.Should().BeSameAs(refused);
+        (await StoredAsync()).Should().BeEmpty();
+    }
 }

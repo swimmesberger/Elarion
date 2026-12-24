@@ -434,6 +434,14 @@ public sealed class SqlTenantRowsGeneratorTests {
     public void AStatementOfABatchOverTenantRows_WithoutTheTenantColumn_IsELSQL068() {
         var result = Generate(Record(Records + """
 
+            public static partial class Declared {
+                [SqlQuery("DELETE FROM tasks WHERE title = @title")]
+                public static partial SqlBatchResult<int> Tasks(SqlBatch batch, string title);
+
+                [SqlQuery("DELETE FROM users WHERE name = @name")]
+                public static partial SqlBatchResult<int> Users(SqlBatch batch, string name);
+            }
+
             public static class Queries {
                 public static void Add(ISqlStatementSession db, SqlBatch batch, string name) {
                     batch.Query<Project>($"SELECT id, tenant_id, name FROM projects WHERE name = {name}");
@@ -443,8 +451,8 @@ public sealed class SqlTenantRowsGeneratorTests {
             }
             """));
 
-        result.Diagnostics.Where(d => d.Id == "ELSQL068").Should().ContainSingle()
-            .Which.GetMessage().Should().Contain("'projects'");
+        var messages = result.Diagnostics.Where(d => d.Id == "ELSQL068").Select(d => d.GetMessage()).ToList();
+        messages.Should().HaveCount(2).And.Contain(m => m.Contains("'projects'")).And.Contain(m => m.Contains("'tasks'"));
     }
 
     [Fact]

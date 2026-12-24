@@ -780,8 +780,8 @@ join its transaction; an EF Core context enlists in it (ADR-0142).
 _Avoid_: SQL unit of work, EF unit of work, DbSession, connection (the session owns one)
 
 **Statement batch** (SQL tier):
-Several different hand-written statements that are sent to the database in one round trip and answer one typed result
-each, `db.CreateBatch()` on a session. It runs in the session's transaction, or is all or nothing on its own (ADR-0263).
+Several different statements, written by hand or declared, that are sent to the database in one round trip and answer one
+typed result each, `db.CreateBatch()` on a session. It runs in the session's transaction, or is all or nothing on its own (ADR-0263).
 Not for many rows of one record, which is an insert of many rows or a copy-in.
 _Avoid_: multi-query, query futures, pipeline, bulk operation
 

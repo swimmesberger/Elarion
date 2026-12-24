@@ -7,7 +7,7 @@ namespace Elarion.Sql;
 /// compare with the result a call answered or to log.
 /// </summary>
 public abstract class SqlBatchResult {
-    private protected SqlBatchResult(SqlBatch batch, SqlStatement statement, int position) {
+    private protected SqlBatchResult(SqlBatch batch, ISqlBatchStatement statement, int position) {
         Batch = batch;
         Statement = statement;
         Position = position;
@@ -16,9 +16,9 @@ public abstract class SqlBatchResult {
     /// <summary>The statement's place in the batch, counted from 1.</summary>
     public int Position { get; }
 
-    internal SqlStatement Statement { get; }
+    internal ISqlBatchStatement Statement { get; }
 
-    /// <summary>Whether the statement was added to read rows; <see langword="false"/> for <see cref="SqlBatch.Execute(SqlStatement)"/>.</summary>
+    /// <summary>Whether the statement was added to read rows; <see langword="false"/> when its answer is the rows it changed, or nothing.</summary>
     internal abstract bool ReadsRows { get; }
 
     private protected SqlBatch Batch { get; }
@@ -42,12 +42,12 @@ public sealed class SqlBatchResult<T> : SqlBatchResult {
     private T _value = default!;
 
     internal SqlBatchResult(
-        SqlBatch batch, SqlStatement statement, int position, Func<DbDataReader, CancellationToken, ValueTask<T>>? read)
+        SqlBatch batch, ISqlBatchStatement statement, int position, Func<DbDataReader, CancellationToken, ValueTask<T>>? read)
         : base(batch, statement, position) {
         _read = read;
     }
 
-    /// <summary>What the session's method of the same name would have answered.</summary>
+    /// <summary>What the same statement would have answered on the session.</summary>
     /// <exception cref="InvalidOperationException">
     /// The batch has not run, or it failed; then the message names the statement that failed and the inner exception is
     /// the error.

@@ -645,8 +645,9 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
 - **On the SQL tier, send unrelated statements together with a statement batch.** Two or more statements that do not need
   each other's answers go into `var batch = db.CreateBatch();`: `var open = batch.Query<Order>($"…");`,
   `var total = batch.QueryValue<long>($"…");`, `batch.Execute($"…");`, then `await batch.RunAsync(ct);` and only then
-  `open.Value`, `total.Value`. The methods are the session's without `Async`, for hand-written statements only (no
-  generated key statement, `InsertAsync` or declared query). It joins the unit of work, and is all or nothing outside
+  `open.Value`, `total.Value`. The methods are the session's without `Async`; there is no generated key statement and no
+  `InsertAsync`. A fixed text is declared for a batch: a `[SqlQuery]` method that takes the `SqlBatch` first and answers
+  `SqlBatchResult<T>`, without a `CancellationToken`, called as `LatestOrders(batch, id)`. It joins the unit of work, and is all or nothing outside
   one; `batch.Failed` names the statement that failed. Not for a statement that needs an earlier answer, nor for many
   rows. An offset page does this by itself. A batch that is never run does nothing (`ELSQL079`).
 - **On the SQL tier, write a selection with one call, never a loop of key statements.** `db.DeleteManyAsync(keys, ct)`,
