@@ -3,8 +3,9 @@ namespace Elarion.AppPasswords;
 /// <summary>The stable codes of the <c>AppError</c>s <see cref="IAppPasswords"/> returns (ADR-0111).</summary>
 public static class AppPasswordErrorCodes {
     /// <summary>
-    /// The owner already holds <see cref="AppPasswordOptions.MaxPerUser"/> app passwords, or, for a rotation, that many
-    /// replaced ones that still work; a conflict whose data is an <see cref="AppPasswordLimitReachedData"/>.
+    /// The owner already holds <see cref="AppPasswordOptions.MaxPerUser"/> app passwords without a holder, or
+    /// <see cref="AppPasswordOptions.MaxHeldPerUser"/> with one, or, for a rotation, that many replaced ones that still
+    /// work; a conflict whose data is an <see cref="AppPasswordLimitReachedData"/>.
     /// </summary>
     public const string LimitReached = "app_password.limit_reached";
 
@@ -46,6 +47,9 @@ public sealed record AppPasswordUnknownPermissionData {
 /// the payload is in its error contract and its serializer context.
 /// </remarks>
 public sealed record AppPasswordLimitReachedData {
-    /// <summary>The most app passwords one owner may hold, <see cref="AppPasswordOptions.MaxPerUser"/>.</summary>
+    /// <summary>
+    /// The cap that was reached: <see cref="AppPasswordOptions.MaxPerUser"/>, or
+    /// <see cref="AppPasswordOptions.MaxHeldPerUser"/> for an app password with a holder.
+    /// </summary>
     public required int MaxPerUser { get; init; }
 }

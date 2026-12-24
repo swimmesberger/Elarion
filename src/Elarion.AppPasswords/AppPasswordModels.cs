@@ -11,6 +11,9 @@ public sealed record AppPasswordInfo {
     /// <summary>Whether its owner is a person or a service account.</summary>
     public AppPasswordPrincipalKind PrincipalKind { get; init; }
 
+    /// <summary>What uses it for its owner; null when the application named nothing.</summary>
+    public AppPasswordHolder? Holder { get; init; }
+
     /// <summary>The name the user gave it, such as <c>iPhone</c>.</summary>
     public required string Name { get; init; }
 
@@ -52,6 +55,13 @@ public sealed record AppPasswordCreateOptions {
     /// Verification refuses it from then on, whatever its scope (spec 0081).
     /// </summary>
     public DateTimeOffset? ExpiresAt { get; init; }
+
+    /// <summary>
+    /// What will use the app password for its owner, such as an agent session (ADR-0266); null (the default) for the owner
+    /// themself. It can not be changed later, a rotation carries it over, and it grants nothing. One with a holder counts
+    /// against <see cref="AppPasswordOptions.MaxHeldPerUser"/>.
+    /// </summary>
+    public AppPasswordHolder? Holder { get; init; }
 }
 
 /// <summary>The optional settings of a rotation, given to <see cref="IAppPasswords.RotateAsync(AppPasswordOwner, Guid, AppPasswordRotateOptions?, CancellationToken)"/>.</summary>
@@ -78,6 +88,15 @@ public sealed record AppPasswordQuery {
     /// <summary>Only those of people, or only those of service accounts; null (the default) for both.</summary>
     public AppPasswordPrincipalKind? PrincipalKind { get; init; }
 
+    /// <summary>Only those with this holder, whoever owns them; null (the default) for all.</summary>
+    public AppPasswordHolder? Holder { get; init; }
+
+    /// <summary>
+    /// Only those whose holder has this <see cref="AppPasswordHolder.Kind"/>, such as <c>agent-session</c>; null (the
+    /// default) for all.
+    /// </summary>
+    public string? HolderKind { get; init; }
+
     /// <summary>
     /// The <see cref="AppPasswordInfo.Id"/> of the last app password of the page before; null (the default) for the first
     /// page.
@@ -96,7 +115,10 @@ public sealed record AppPasswordIssued {
     /// <summary>The app password as it will be listed.</summary>
     public required AppPasswordInfo Password { get; init; }
 
-    /// <summary>The secret: the configured prefix and 256 random bits, base64url without padding.</summary>
+    /// <summary>
+    /// The secret: the configured prefix, 256 random bits as base64url without padding, and a checksum of both
+    /// (<see cref="AppPasswordSecrets.Generate"/>).
+    /// </summary>
     public required string Secret { get; init; }
 
     /// <summary>
@@ -134,6 +156,12 @@ public sealed record AppPasswordMatch {
     /// </summary>
     public ServiceAccount? ServiceAccount { get; init; }
 
+    /// <summary>
+    /// What uses the credential for its owner (ADR-0266), the values of the <see cref="AppPasswordClaimTypes.HolderKind"/>
+    /// and <see cref="AppPasswordClaimTypes.HolderId"/> claims; null when nothing was named. It changes no permission.
+    /// </summary>
+    public AppPasswordHolder? Holder { get; init; }
+
     /// <summary>The credential's scope; the value of the <see cref="AppPasswordClaimTypes.Scope"/> claim.</summary>
     public required AppPasswordScope Scope { get; init; }
 
@@ -162,6 +190,9 @@ public sealed record AppPasswordRecord {
     /// person's, and where a store only lists. Without it a service account's app password never verifies.
     /// </summary>
     public ServiceAccount? ServiceAccount { get; init; }
+
+    /// <summary>What uses it for its owner; null when the application named nothing.</summary>
+    public AppPasswordHolder? Holder { get; init; }
 
     /// <summary>The name the user gave it.</summary>
     public required string Name { get; init; }
@@ -196,8 +227,8 @@ public sealed record AppPasswordRecord {
     /// <summary>The record without its hash.</summary>
     public AppPasswordInfo ToInfo() {
         return new AppPasswordInfo {
-            Id = Id, UserId = UserId, PrincipalKind = PrincipalKind, Name = Name, Scope = Scope, CreatedAt = CreatedAt,
-            LastUsedAt = LastUsedAt, ExpiresAt = ExpiresAt, ReplacedAt = ReplacedAt, ReplacedById = ReplacedById,
+            Id = Id, UserId = UserId, PrincipalKind = PrincipalKind, Holder = Holder, Name = Name, Scope = Scope,
+            CreatedAt = CreatedAt, LastUsedAt = LastUsedAt, ExpiresAt = ExpiresAt, ReplacedAt = ReplacedAt, ReplacedById = ReplacedById,
         };
     }
 }

@@ -43,6 +43,12 @@ internal sealed partial record AppPasswordRow {
     /// <summary>The current app password that stands in its place; null for a current one (version 3 of the stream).</summary>
     public Guid? ReplacedById { get; init; }
 
+    /// <summary>The kind of its holder; null, with the id, when it has none (version 4 of the stream).</summary>
+    public string? HolderKind { get; init; }
+
+    /// <summary>The id of its holder; null when it has none (version 4 of the stream).</summary>
+    public string? HolderId { get; init; }
+
     /// <summary>The owner the row names.</summary>
     public AppPasswordOwner GetOwner() {
         return ServiceAccountId is { } account
@@ -65,16 +71,19 @@ internal sealed partial record AppPasswordRow {
             ExpiresAt = record.ExpiresAt,
             ReplacedAt = record.ReplacedAt,
             ReplacedById = record.ReplacedById,
+            HolderKind = record.Holder?.Kind,
+            HolderId = record.Holder?.Id,
         };
     }
 
-    /// <summary>The app password the row stores, with its scope already read.</summary>
-    public AppPasswordRecord ToRecord(AppPasswordScope scope) {
+    /// <summary>The app password the row stores, with its scope and its holder already read.</summary>
+    public AppPasswordRecord ToRecord(AppPasswordScope scope, AppPasswordHolder? holder) {
         var owner = GetOwner();
         return new AppPasswordRecord {
             Id = Id,
             UserId = owner.Id,
             PrincipalKind = owner.Kind,
+            Holder = holder,
             Name = Name,
             Scope = scope,
             Hash = Hash,
@@ -88,6 +97,13 @@ internal sealed partial record AppPasswordRow {
 
     /// <summary>The app password as listed.</summary>
     public AppPasswordInfo ToInfo() {
-        return ToRecord(AppPasswordScope.Parse(Scope)).ToInfo();
+        var holder = HolderKind is null ? null : new AppPasswordHolder(HolderKind, HolderId!);
+        return ToRecord(AppPasswordScope.Parse(Scope), holder).ToInfo();
+    }
+
+    /// <summary>The holder the row names, or null for none; false when it names one this version can not read.</summary>
+    public bool TryReadHolder(out AppPasswordHolder? holder) {
+        holder = null;
+        return (HolderKind is null && HolderId is null) || AppPasswordHolder.TryCreate(HolderKind, HolderId, out holder);
     }
 }

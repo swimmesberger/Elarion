@@ -41,7 +41,8 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
 
         await RemoveExpiredAsync(transaction, owner, record.CreatedAt, cancellationToken).ConfigureAwait(false);
         var held = await transaction.QueryValueAsync<long>(
-                $"SELECT count(*) FROM {AppPasswordRow.Table} {Of(owner)} AND replaced_at IS NULL", cancellationToken)
+                $"SELECT count(*) FROM {AppPasswordRow.Table} {Of(owner)} AND {OfClass(record.Holder)} AND replaced_at IS NULL",
+                cancellationToken)
             .ConfigureAwait(false);
         if (held >= maxPerOwner) return AppPasswordStoreOutcome.LimitReached;
 
@@ -71,7 +72,7 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
         await RemoveExpiredAsync(transaction, owner, successor.CreatedAt, cancellationToken).ConfigureAwait(false);
         if (validUntil is { } until) {
             var held = await transaction.QueryValueAsync<long>(
-                    $"SELECT count(*) FROM {AppPasswordRow.Table} {Of(owner)} AND replaced_at IS NOT NULL",
+                    $"SELECT count(*) FROM {AppPasswordRow.Table} {Of(owner)} AND {OfClass(successor.Holder)} AND replaced_at IS NOT NULL",
                     cancellationToken)
                 .ConfigureAwait(false);
             if (held >= maxReplaced) return AppPasswordStoreOutcome.LimitReached;
@@ -118,6 +119,9 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
             where.And(kind == AppPasswordPrincipalKind.ServiceAccount
                 ? new SqlStatement($"service_account_id IS NOT NULL")
                 : new SqlStatement($"user_id IS NOT NULL"));
+        if (query.Holder is { } holder)
+            where.And($"holder_kind = {holder.Kind} AND holder_id = {holder.Id}");
+        if (query.HolderKind is { } holderKind) where.And($"holder_kind = {holderKind}");
         if (query.After is { } after) where.And($"id > {after}");
 
         await using var scope = scopeFactory.CreateAsyncScope();
@@ -158,6 +162,29 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
     }
 
     /// <inheritdoc />
+    public async ValueTask<int> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(holder);
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var database = Database(scope);
+        if (owner is not null)
+            return await RemoveHeldAsync(database, owner, holder, cancellationToken).ConfigureAwait(false);
+
+        IReadOnlyList<AppPasswordRow> rows;
+        await using (var session = await database.OpenSessionAsync(cancellationToken).ConfigureAwait(false))
+            rows = await session.QueryAsync<AppPasswordRow>(
+                    $"{AppPasswordRow.Select} WHERE holder_kind = {holder.Kind} AND holder_id = {holder.Id}",
+                    cancellationToken)
+                .ConfigureAwait(false);
+
+        // A transaction per owner, so none waits for one owner's lock while it holds another's.
+        var removed = 0;
+        foreach (var each in rows.Select(static row => row.GetOwner()).Distinct())
+            removed += await RemoveHeldAsync(database, each, holder, cancellationToken).ConfigureAwait(false);
+        return removed;
+    }
+
+    /// <inheritdoc />
     public async ValueTask<AppPasswordRecord?> FindByHashAsync(string hash,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(hash);
@@ -166,10 +193,11 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
         var row = await session.QueryFirstOrDefaultAsync<AppPasswordRow>(
                 $"{AppPasswordRow.Select} WHERE hash = {hash}", cancellationToken)
             .ConfigureAwait(false);
-        // A row whose scope this version cannot read never authenticates: fail closed rather than guess.
-        if (row is null || !AppPasswordScope.TryParse(row.Scope, out var parsed)) return null;
+        // A row whose scope or holder this version cannot read never authenticates: fail closed rather than guess.
+        if (row is null || !AppPasswordScope.TryParse(row.Scope, out var parsed) || !row.TryReadHolder(out var holder))
+            return null;
 
-        var record = row.ToRecord(parsed);
+        var record = row.ToRecord(parsed, holder);
         if (row.ServiceAccountId is not { } accountId) return record;
         var account = await session.FindAsync(ServiceAccountRow.ByKey(accountId), cancellationToken)
             .ConfigureAwait(false);
@@ -218,6 +246,26 @@ internal sealed class PostgreSqlAppPasswordStore(IServiceScopeFactory scopeFacto
         await transaction.ExecuteAsync(
                 $"DELETE FROM {AppPasswordRow.Table} {Of(owner)} AND expires_at <= {now}", cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private static async ValueTask<int> RemoveHeldAsync(ISqlCatalogDatabase database, AppPasswordOwner owner,
+        AppPasswordHolder holder, CancellationToken cancellationToken) {
+        await using var transaction = await database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        if (!await LockOwnerAsync(transaction, owner, cancellationToken).ConfigureAwait(false)) return 0;
+        // A rotation carries the holder over, so the replaced ones are among these.
+        var removed = await transaction.ExecuteAsync(
+                $"""
+                 DELETE FROM {AppPasswordRow.Table} {Of(owner)} AND holder_kind = {holder.Kind} AND holder_id = {holder.Id}
+                 """,
+                cancellationToken)
+            .ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return removed;
+    }
+
+    // App passwords with a holder and those without one have a cap each (ADR-0266).
+    private static SqlStatement OfClass(AppPasswordHolder? holder) {
+        return holder is null ? new SqlStatement($"holder_kind IS NULL") : new SqlStatement($"holder_kind IS NOT NULL");
     }
 
     private static async ValueTask<int> RemoveWithReplacedAsync(ISqlTransaction transaction, Guid id,

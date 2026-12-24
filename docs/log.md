@@ -1,5 +1,11 @@
 # Update log
 
+## 2026-12-24
+
+* **Update**: accepted [ADR-0266](decisions/0266-an-app-password-names-its-holder-beside-its-owner.md) and [ADR-0267](decisions/0267-a-new-secret-ends-in-a-checksum-a-scanner-can-check.md) and approved [spec 0107](../specs/0107-app-password-holder.md) and [spec 0108](../specs/0108-secret-checksum.md)
+* **Creation**: [ADR-0267](decisions/0267-a-new-secret-ends-in-a-checksum-a-scanner-can-check.md) (proposed) and the draft [spec 0108](../specs/0108-secret-checksum.md): a new app password secret ends in a checksum a scanner checks offline, which verification ignores. Amends [ADR-0111](decisions/0111-caldav.md).
+* **Creation**: [ADR-0266](decisions/0266-an-app-password-names-its-holder-beside-its-owner.md) (proposed), the draft [spec 0107](../specs/0107-app-password-holder.md) with its plan, and the glossary term app password holder: an app password says what uses it for its owner, as an attribute and not as a further kind of principal. Amends [ADR-0256](decisions/0256-a-service-account-owns-app-passwords-and-a-rotation-overlaps.md), whose refusal of an open set of principal kinds stays.
+
 ## 2026-12-23
 
 * **Creation**: [ADR-0264](decisions/0264-a-migration-step-waits-a-short-time-for-a-lock-and-runs-again.md), [spec 0106](../specs/0106-step-lock-timeout.md) with its plan, approved and built, and the glossary term step lock timeout: a schema change that waits behind a long query makes every later query on the table wait too, and the runner bounds only the wait for its own lock; [the SQL tier](sql-tier.md) 2.6 points to them

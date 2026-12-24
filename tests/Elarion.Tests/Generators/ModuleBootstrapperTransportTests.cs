@@ -345,6 +345,70 @@ public sealed class ModuleBootstrapperTransportTests {
             ".WithMetadata(new global::Elarion.Abstractions.Dispatch.OperationClientMetadata { Module = \"Seats\", AllowAnonymous = true })");
     }
 
+    [Theory]
+    [InlineData("System.Collections.Generic.IReadOnlyList<string>")]
+    [InlineData("System.Collections.Generic.IEnumerable<string>")]
+    [InlineData("System.Collections.Generic.List<string>")]
+    [InlineData("System.Collections.Generic.IReadOnlyDictionary<string, int>")]
+    [InlineData("string[]")]
+    [InlineData("int")]
+    [InlineData("bool")]
+    [InlineData("string")]
+    [InlineData("System.Guid")]
+    [InlineData("System.DateTimeOffset")]
+    [InlineData("System.Text.Json.JsonElement")]
+    [InlineData("Color")]
+    [InlineData("IDerived")]
+    [InlineData("InvoiceId")]
+    [InlineData("Payload")]
+    public void AnEndpoint_WhoseResponseHoldsAValue_AnswersWithIt(string response) {
+        var generated = GenerateEndpointAnswering(response);
+
+        generated.Should().Contain("ElarionHttpResults.ToResult").And.NotContain("ToNoContentResult");
+        generated.Should().Contain("ProducesResponseTypeMetadata(200").And.NotContain("ProducesResponseTypeMetadata(204");
+    }
+
+    [Theory]
+    [InlineData("Elarion.Abstractions.Results.Unit")]
+    [InlineData("Nothing")]
+    public void AnEndpoint_WhoseResponseHoldsNothing_AnswersNoContent(string response) {
+        var generated = GenerateEndpointAnswering(response);
+
+        generated.Should().Contain("ToNoContentResult").And.Contain("ProducesResponseTypeMetadata(204");
+    }
+
+    private static string GenerateEndpointAnswering(string response) {
+        var source =
+            $$"""
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Elarion.Abstractions;
+            using Elarion.Abstractions.Modules;
+
+            namespace Sample.Answers {
+                [AppModule("Answers")]
+                public static class AnswersModule { }
+
+                public enum Color { Red }
+                public interface IBase { string Name { get; } }
+                public interface IDerived : IBase;
+                [System.Text.Json.Serialization.JsonConverter(typeof(InvoiceIdConverter))]
+                public readonly struct InvoiceId;
+                public abstract class InvoiceIdConverter : System.Text.Json.Serialization.JsonConverter<InvoiceId>;
+                public sealed record Payload(string Name);
+                public sealed record Nothing;
+
+                [Operation(Transports = OperationTransports.None)]
+                [HttpEndpoint("answer")]
+                public sealed class GetAnswer : IHandler<GetAnswer.Query, Result<{{response}}>> {
+                    public sealed record Query : IQuery;
+                    public ValueTask<Result<{{response}}>> HandleAsync(Query request, CancellationToken ct) => default;
+                }
+            }
+            """;
+        return RunGenerator([CompileToImage(source, "Sample.Contracts")], out _);
+    }
+
     private const string HttpApiSource =
         """
         using System.Threading;
