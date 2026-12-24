@@ -1,5 +1,25 @@
 namespace Elarion.Sql.PostgreSql;
 
+/// <summary>One statement of a script that runs outside a transaction.</summary>
+internal readonly record struct ScriptStatement {
+    public required string Text { get; init; }
+
+    /// <summary>A <c>SET</c>, which changes the session and nothing in the database.</summary>
+    public bool IsSet { get; init; }
+
+    /// <summary>A <c>SET lock_timeout</c> for the session. <c>SET LOCAL</c> has no effect outside a transaction.</summary>
+    public bool SetsSessionLockTimeout { get; init; }
+
+    /// <summary>Has the keyword <c>CONCURRENTLY</c>: its waits hold up no read or write of the table.</summary>
+    public bool IsConcurrent { get; init; }
+
+    /// <summary>
+    /// Can commit a part of its work before it fails: a concurrent index build leaves an invalid index, a procedure or a
+    /// <c>DO</c> block may commit on its own. It is never run twice.
+    /// </summary>
+    public bool MayLeavePart { get; init; }
+}
+
 /// <summary>
 /// Splits a <c>-- elarion: no-transaction</c> script into individual statements so each executes as its
 /// own implicit transaction — a multi-statement command travels as one simple-query message, which
@@ -10,7 +30,16 @@ namespace Elarion.Sql.PostgreSql;
 /// </summary>
 internal static class SqlStatementSplitter {
     public static List<string> Split(string sql) {
-        var statements = new List<string>();
+        return Read(sql).ConvertAll(static statement => statement.Text);
+    }
+
+    /// <summary>
+    /// The statements with what the rules for a wait for a lock need to know of each (ADR-0264), read from the words
+    /// outside comments, strings and quoted names.
+    /// </summary>
+    public static List<ScriptStatement> Read(string sql) {
+        var statements = new List<ScriptStatement>();
+        var words = new StatementWords();
         var start = 0;
         var significant = false;
         var i = 0;
@@ -100,11 +129,24 @@ internal static class SqlStatementSplitter {
             }
 
             if (c == ';') {
-                if (significant) statements.Add(sql[start..i].Trim());
+                if (significant) statements.Add(words.Describe(sql[start..i].Trim()));
 
                 i++;
                 start = i;
                 significant = false;
+                words = new StatementWords();
+                continue;
+            }
+
+            // A whole word at once; the character after it still finds the word's last one before it, which is what the
+            // checks for E'…' and for a '$' inside an identifier look at.
+            if (char.IsLetter(c) || c == '_') {
+                var end = i + 1;
+                while (end < n && IsIdentifierChar(sql[end])) end++;
+
+                words.Add(sql.AsSpan(i, end - i));
+                significant = true;
+                i = end;
                 continue;
             }
 
@@ -115,10 +157,45 @@ internal static class SqlStatementSplitter {
 
         if (significant) {
             var tail = sql[start..].Trim();
-            if (tail.Length > 0) statements.Add(tail);
+            if (tail.Length > 0) statements.Add(words.Describe(tail));
         }
 
         return statements;
+    }
+
+    private struct StatementWords {
+        private bool _any;
+        private bool _set;
+        private bool _block;
+        private bool _concurrently;
+        private bool _local;
+        private bool _lockTimeout;
+
+        public void Add(ReadOnlySpan<char> word) {
+            if (!_any) {
+                _any = true;
+                _set = Is(word, "SET");
+                _block = Is(word, "CALL") || Is(word, "DO");
+            }
+
+            _concurrently |= Is(word, "CONCURRENTLY");
+            _local |= Is(word, "LOCAL");
+            _lockTimeout |= Is(word, "lock_timeout");
+        }
+
+        public readonly ScriptStatement Describe(string text) {
+            return new ScriptStatement {
+                Text = text,
+                IsSet = _set,
+                SetsSessionLockTimeout = _set && _lockTimeout && !_local,
+                IsConcurrent = _concurrently,
+                MayLeavePart = _concurrently || _block
+            };
+        }
+
+        private static bool Is(ReadOnlySpan<char> word, string keyword) {
+            return word.Equals(keyword, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     /// <summary>An <c>E'…'</c>/<c>e'…'</c> string uses backslash escapes; the E must not itself end an identifier.</summary>

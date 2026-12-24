@@ -225,6 +225,19 @@ public sealed class SqliteMigrationRunnerIntegrationTests(SqliteMigrationsFixtur
         }
     }
 
+    // Spec 0106, FR-018: the option has a default, so a SQLite host always has a value; none of them does anything.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task StepLockTimeout_HasNoEffect(int? milliseconds) {
+        var connectionString = fixture.CreateConnectionString();
+        var limit = milliseconds is { } value ? TimeSpan.FromMilliseconds(value) : (TimeSpan?)null;
+
+        (await CreateRunner(connectionString, "Basic.", o => o.StepLockTimeout = limit).MigrateAsync(TestToken))
+            .Should().HaveCount(3);
+    }
+
     private static IMigrationRunner CreateRunner(
         string connectionString,
         string scenario,

@@ -11,7 +11,8 @@ namespace Elarion.Migrations;
 /// in dependency order and the application's last — and owns the roll-forward execution policy, driving a database
 /// <see cref="IMigrationDatabase"/> provider for the lock, the history-table SQL, and SQL execution. A
 /// transactional step runs in a transaction on the plan's connection and its history row commits in that same
-/// transaction, so a failed step leaves no trace and needs no repair.
+/// transaction, so a failed step leaves no trace and needs no repair. One that did not get a lock in time, or lost a
+/// deadlock, runs again after a pause (ADR-0264).
 /// <para>
 /// This class is the extension point for provider convenience façades (e.g.
 /// <c>PostgreSqlMigrationRunner</c>): a subclass wires a provider-specific <see cref="IMigrationDatabase"/>
@@ -494,23 +495,42 @@ public class MigrationRunner : IMigrationRunner {
         PlannedStep planned, int installedRank, CancellationToken cancellationToken) {
         var step = planned.Step;
         _logger.LogInformation("Applying migration {StepName} ({Kind}) of {Stream}…", step.Name, step.Kind,
-            planned.Stream is null ? "the application's stream" : $"stream '{planned.Stream}'");
-        var stopwatch = Stopwatch.StartNew();
+            StreamName(planned));
 
-        // A fresh scope per step: scoped services (a DbContext, an ISqlSession) never leak between steps.
+        for (var run = 1;; run++) {
+            // The duration is the run's that applied the step, without the runs and the pauses before it.
+            var stopwatch = Stopwatch.StartNew();
+            MigrationLockConflict conflict;
+            try {
+                var outcome = await RunStepInScopeAsync(session, history, planned, installedRank, stopwatch,
+                    cancellationToken);
+                _logger.LogInformation("Migration {StepName} {Outcome} in {DurationMs} ms.", step.Name,
+                    MigrationOutcomes.ToWire(outcome), stopwatch.ElapsedMilliseconds);
+                return new MigrationStepResult {
+                    Step = planned.ToInfo(), Outcome = outcome, Duration = stopwatch.Elapsed
+                };
+            }
+            catch (Exception ex) when (ex is not MigrationException and not OperationCanceledException) {
+                // The database rolled the step back, so running it again is what the next start would do. Outside a
+                // transaction only the session can tell which statement may run again, and it already did that.
+                if (session.FindLockConflict(ex) is not { } found || !step.UseTransaction || run == RepeatedRuns.Max)
+                    throw new MigrationExecutionException(step.Name,
+                        FailureMessage(planned, ex, session.FindLockConflict(ex), run), ex);
+
+                conflict = found;
+            }
+
+            await RepeatedRuns.PauseAsync(DisplayName(planned), conflict, run, _options.Time, _logger, cancellationToken);
+        }
+    }
+
+    // A fresh scope per run: scoped services (a DbContext, an ISqlSession) never leak between steps, nor from a run that
+    // was rolled back into the next.
+    private async Task<MigrationOutcome> RunStepInScopeAsync(IMigrationSession session, IMigrationHistory history,
+        PlannedStep planned, int installedRank, Stopwatch stopwatch, CancellationToken cancellationToken) {
         await using var scope = AsyncScope();
-        MigrationOutcome outcome;
-        try {
-            outcome = await RunStepAsync(session, history, planned, scope.ServiceProvider, installedRank, stopwatch,
-                cancellationToken);
-        }
-        catch (Exception ex) when (ex is not MigrationException and not OperationCanceledException) {
-            throw new MigrationExecutionException(step.Name, FailureMessage(planned, ex), ex);
-        }
-
-        _logger.LogInformation("Migration {StepName} {Outcome} in {DurationMs} ms.", step.Name,
-            MigrationOutcomes.ToWire(outcome), stopwatch.ElapsedMilliseconds);
-        return new MigrationStepResult { Step = planned.ToInfo(), Outcome = outcome, Duration = stopwatch.Elapsed };
+        return await RunStepAsync(session, history, planned, scope.ServiceProvider, installedRank, stopwatch,
+            cancellationToken);
     }
 
     private async Task<MigrationOutcome> RunStepAsync(IMigrationSession session, IMigrationHistory history,
@@ -534,6 +554,9 @@ public class MigrationRunner : IMigrationRunner {
             // row says baseline: it marks the versions it stands for as present, like BaselineAsync's row.
             var isBaseline = step is ScriptMigrationStep { IsBaseline: true };
             await using var transaction = await session.Connection.BeginTransactionAsync(cancellationToken);
+            await session.BeginStepAsync(
+                new MigrationSessionStep { DisplayName = DisplayName(planned), Transaction = transaction },
+                cancellationToken);
             await step.ExecuteAsync(new MigrationStepContext(step, services, session, transaction), cancellationToken);
             await history.InsertAsync(
                 Row(planned, installedRank, isBaseline ? MigrationOutcomes.Baseline : MigrationOutcomes.Applied,
@@ -542,11 +565,19 @@ public class MigrationRunner : IMigrationRunner {
             return isBaseline ? MigrationOutcome.Baseline : MigrationOutcome.Applied;
         }
 
+        var sessionStep = new MigrationSessionStep { DisplayName = DisplayName(planned) };
         try {
-            await step.ExecuteAsync(new MigrationStepContext(step, services, session, null), cancellationToken);
+            await session.BeginStepAsync(sessionStep, cancellationToken);
+            try {
+                await step.ExecuteAsync(new MigrationStepContext(step, services, session, null), cancellationToken);
+            }
+            finally {
+                await session.EndStepAsync(sessionStep);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException) {
-            if (planned.Version is not null && step.RecordsFailedRow)
+            if (planned.Version is not null && step.RecordsFailedRow
+                                            && !LeftNothing(step, session.FindLockConflict(ex)))
                 await RecordFailureAsync(history, planned, installedRank, stopwatch, cancellationToken);
 
             throw;
@@ -589,9 +620,44 @@ public class MigrationRunner : IMigrationRunner {
         };
     }
 
-    private static string FailureMessage(PlannedStep planned, Exception ex) {
+    // A script none of whose statements got through left no half-applied schema for a person to look at. Only a script
+    // runs all its statements through the session, which is what the session's answer is about.
+    private static bool LeftNothing(MigrationStep step, MigrationLockConflict? conflict) {
+        return step is ScriptMigrationStep && conflict is { LeavesChanges: false };
+    }
+
+    private static string StreamName(PlannedStep planned) {
+        return planned.Stream is null ? "the application's stream" : $"stream '{planned.Stream}'";
+    }
+
+    private static string DisplayName(PlannedStep planned) {
+        return $"Migration '{planned.Step.Name}' of {StreamName(planned)}";
+    }
+
+    private static string FailureMessage(PlannedStep planned, Exception ex, MigrationLockConflict? conflict, int run) {
         var step = planned.Step;
         var where = planned.Stream is null ? "" : $" of migration stream '{planned.Stream}'";
+        if (conflict is not null) {
+            var runs = Math.Max(run, conflict.Runs);
+            var reason = $"Migration '{step.Name}'{where} {RepeatedRuns.Reason(conflict)}, "
+                         + (runs == 1 ? "in its one run; " : $"in the last of {runs} runs; ");
+            if (step.UseTransaction)
+                return reason + "every run was rolled back and nothing of it was applied. The next start runs it again. "
+                              + $"Cause: {ex.Message}";
+
+            if (LeftNothing(step, conflict))
+                return reason + "nothing of it was applied and no history row was recorded. The next start runs it "
+                              + $"again. Cause: {ex.Message}";
+
+            if (step.Version is not null && step.RecordsFailedRow)
+                return reason + "it runs outside a transaction and may be half-applied, so a failed history row was "
+                              + "recorded and subsequent runs fail closed. Resolve it with "
+                              + $"{ResolveCall(planned.Stream, planned.Version!.Text)}. Cause: {ex.Message}";
+
+            return reason + "it runs outside a transaction, so what it wrote before remains; nothing was recorded and the "
+                          + $"next run retries it, so it must be idempotent. Cause: {ex.Message}";
+        }
+
         if (step.UseTransaction)
             return $"Migration '{step.Name}'{where} failed and was rolled back; no history row was recorded. "
                    + $"Fix the step and rerun. Cause: {ex.Message}";

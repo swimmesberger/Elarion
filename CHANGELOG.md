@@ -9,6 +9,16 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **A migration step waits a short time for a lock** (`Elarion.Migrations`, `Elarion.Sql.PostgreSql`, spec 0106,
+  ADR-0264): on PostgreSQL every step has a `lock_timeout` of two seconds by default, so a schema change that meets a
+  long query during a rolling deployment no longer makes every later query on that table wait. A step that does not get
+  its lock, or loses a deadlock, is rolled back and runs again after a pause, with a warning in the log; after ten runs,
+  just under three minutes, the start fails with nothing applied. A statement with `CONCURRENTLY` in a `no-transaction`
+  script waits without limit, and such a script that gives up before it changed anything leaves no `failed` row.
+  `MigrationOptions.StepLockTimeout` changes the limit, `TimeSpan.Zero` waits without one as before, and a script sets its
+  own with `SET LOCAL lock_timeout = '10s'`. A long backfill in one transaction that meets a row held for more than two
+  seconds now starts over: give it a longer limit. `LockTimeout` still bounds the wait for the migration lock alone. No
+  effect on SQLite.
 - **Array parameters in declared queries** (`Elarion.Sql`, spec 0102, ADR-0194): a `[SqlQuery]` method takes a `T[]`,
   `List<T>`, `IReadOnlyList<T>` or `IReadOnlyCollection<T>` and binds it as one PostgreSQL array, for `id = ANY(@ids)`,
   `status <> ALL(@statuses)`, `@>`, `<@`, `&&` and `unnest(@ids, @names)`. Elements bind as single values do (typed ids,
