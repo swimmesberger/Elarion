@@ -95,7 +95,7 @@ public abstract class JobClaimReasonsTests(IJobStoreFixture fixture) : JobStoreT
         (await DueAsync()).Should().BeTrue("the hold is over");
 
         async Task<bool> DueAsync(params string[] room) {
-            var reasons = await store.HasWorkAsync(Known(host), room.Length > 0 ? room : queues, [], DateTimeOffset.UtcNow, Ct);
+            var (reasons, _) = await store.HasWorkAsync(Known(host), room.Length > 0 ? room : queues, [], DateTimeOffset.UtcNow, Ct);
             return reasons.HasFlag(ClaimReasons.Due);
         }
     }
@@ -214,7 +214,11 @@ public abstract class JobClaimReasonsTests(IJobStoreFixture fixture) : JobStoreT
         const int places = 4;
         var host = await RunningHostAsync(configure: static services => {
             services.AddSingleton(HintedOnly);
-            services.Configure<JobsOptions>(static options => options.MaxConcurrentJobs = places);
+            services.Configure<JobsOptions>(static options => {
+                options.MaxConcurrentJobs = places;
+                // A limit across nodes: such a claim is alone (ADR-0260) and may wait for its lock for a while.
+                options.Queues["default"] = new JobQueueOptions { AcrossNodes = 100 };
+            });
         });
         var first = Enumerable.Range(0, places).Select(_ => Gated()).ToList();
         foreach (var tag in first) await host.EnqueueAsync(new NoTransactionJob(tag));
@@ -259,9 +263,12 @@ public abstract class JobClaimReasonsTests(IJobStoreFixture fixture) : JobStoreT
 
         host.Worker.Claims.Should().Be(1);
         sent.Should().NotContain(text => text.Contains(Sweep) || text.Contains(Lost));
-        // The read, the renewal (which takes the lock on PostgreSQL), the due jobs of the queues, the starts.
+        // The read, the renewal (which takes the lock on PostgreSQL), the due jobs of the queues, the starts. On PostgreSQL
+        // the claim for one queue is a batch, which begins its own transaction and looks for the jobs as it starts them.
         var queues = sent.Count(static text => text.Contains("SELECT j.id, j.job_key"));
-        sent.TakeWhile(static text => !text.Contains("attempt = attempt + 1")).Should().HaveCount(2 + queues);
+        if (IsPostgreSql) queues.Should().Be(0);
+        sent.Where(static text => text is not "BEGIN ISOLATION LEVEL READ COMMITTED")
+            .TakeWhile(static text => !text.Contains("attempt = attempt + 1")).Should().HaveCount(2 + queues);
     }
 
     [Fact]
@@ -387,8 +394,9 @@ public abstract class JobClaimReasonsTests(IJobStoreFixture fixture) : JobStoreT
         return [.. host.Services.GetRequiredService<JobCatalog>().All.SelectMany(static job => job.Aliases.Prepend(job.Name))];
     }
 
-    private static Task<ClaimReasons> ReasonsAsync(JobTestHost host, JobStoreWorker store, bool room = true, Guid? owned = null) {
-        return store.HasWorkAsync(Known(host), room ? ["default"] : [], owned is { } id ? [id] : [], DateTimeOffset.UtcNow, Ct);
+    private static async Task<ClaimReasons> ReasonsAsync(JobTestHost host, JobStoreWorker store, bool room = true, Guid? owned = null) {
+        return (await store.HasWorkAsync(Known(host), room ? ["default"] : [], owned is { } id ? [id] : [], DateTimeOffset.UtcNow, Ct))
+            .Reasons;
     }
 
     private static Task<ClaimResult> ClaimAsync(JobTestHost host, JobStoreWorker store, ClaimReasons reasons, Guid? owned = null,

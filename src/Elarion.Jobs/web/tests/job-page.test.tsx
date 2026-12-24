@@ -47,6 +47,20 @@ describe("a job's detail", () => {
     expect(screen.getByText("No error.")).toBeTruthy()
   })
 
+  it("shows a job of an ordered key as blocked, and one that holds the key up with what to do", async () => {
+    const behind = details({state: "Waiting", endedAt: null, lastError: null, blocked: true, role: "gateway"})
+    const first = renderPage(<JobPage jobId={behind.job.id}/>, {fetch: fakeServer({"jobs.get": () => behind}).fetch})
+    expect(await screen.findByText("Blocked", {selector: "[data-state]"})).toBeTruthy()
+    expect(screen.getByText(/^Waits behind another job of its key/)).toBeTruthy()
+    expect(screen.getByText("gateway")).toBeTruthy()
+    first.unmount()
+
+    const failed = details({state: "Failed", holdsKey: true})
+    renderPage(<JobPage jobId={failed.job.id}/>, {fetch: fakeServer({"jobs.get": () => failed}).fetch})
+    expect(await screen.findByText("Failed", {selector: "[data-state]"})).toBeTruthy()
+    expect(screen.getByText(/^Holds up the jobs of its key/)).toBeTruthy()
+  })
+
   it("shows a job that runs again as running, and leaves out a limit the node does not know", async () => {
     const answer = details({
       state: "Running", endedAt: null,

@@ -120,6 +120,25 @@ internal sealed partial record JobRow {
     /// <summary>What the handler said when it postponed the job last.</summary>
     public string? PostponedReason { get; init; }
 
+    /// <summary>The role whose holder alone runs the job (spec 0104), or <see langword="null"/>.</summary>
+    public string? Role { get; init; }
+
+    /// <summary>
+    /// The job's place among the jobs of its key (spec 0104): <see langword="null"/> where the key has no order, more than
+    /// zero while the job holds the place, negative once it gave it up. Zero, which only a statement writes, asks for one
+    /// (<see cref="JobOrder.AskForPlace"/>).
+    /// </summary>
+    public long? OrderNo { get; init; }
+
+    /// <summary>Whether a final failure of the job gives its place up (<c>ContinueAfterFailure</c>).</summary>
+    public bool OrderContinues { get; init; }
+
+    /// <summary>
+    /// The time the job is due once no job of its key is before it; <see langword="null"/> for a job that is not blocked.
+    /// <see cref="DueOnUtc"/> is <see cref="JobStatements.NotDue"/> meanwhile.
+    /// </summary>
+    public DateTimeOffset? BlockedDueOnUtc { get; init; }
+
     /// <summary>
     /// The row as <see cref="IJobs.GetAsync"/> answers it; the limit of its postponement is the one the job of
     /// <paramref name="catalog"/> declares.
@@ -130,10 +149,13 @@ internal sealed partial record JobRow {
             Name = Name,
             Key = JobKey,
             Queue = Queue,
+            Role = Role,
             State = JobStates.Parse(State),
             Attempts = Attempt,
             EnqueuedAt = EnqueuedOnUtc,
-            DueAt = DueOnUtc,
+            DueAt = BlockedDueOnUtc ?? DueOnUtc,
+            Blocked = BlockedDueOnUtc is not null,
+            HoldsKey = OrderNo > 0 && State is JobStates.Failed or JobStates.Interrupted,
             StartedAt = StartedOnUtc,
             EndedAt = EndedOnUtc,
             PlannedFor = PlannedFor,

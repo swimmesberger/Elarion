@@ -134,6 +134,12 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
         // generator's keyed registration) so multiple consumers of one event resolve distinctly; null for
         // method-form consumers, which resolve their concrete [Service] type and never collide.
         string? ConsumerKey,
+        // The class that declares the consumer, and the name and former names its deliveries are stored under; the name is
+        // empty for a consumer of domain events (spec 0104).
+        string ConsumerTypeFqn,
+        string Name,
+        EquatableArray<string> Aliases,
+        bool RunsInTransaction,
         LocationInfo Location);
 
     /// <summary>A discovered consumer: either a registration model or the diagnostics that rejected it.</summary>
@@ -196,6 +202,19 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
                     StringComparer.Ordinal);
                 consumers.RemoveAll(consumer => ids.Contains(BuildConsumerId(consumer)));
             }
+
+            // One name per consumer: a stored delivery must find the one it was written for.
+            foreach (var group in consumers
+                         .SelectMany(static consumer => consumer.Aliases.AsImmutableArray.Add(consumer.Name)
+                             .Where(static name => name.Length > 0)
+                             .Select(name => (Name: name, Consumer: consumer)))
+                         .GroupBy(static named => named.Name, StringComparer.Ordinal)
+                         .Where(static group => group.Count() > 1))
+            foreach (var (name, consumer) in group.Skip(1))
+                spc.ReportDiagnostic(DiagnosticInfo.Create(
+                    EventConsumerNames.UnusableName, consumer.Location, name, Declaration(consumer),
+                    $"'{Declaration(group.First().Consumer)}' has it too, and a stored delivery of it would run with either. "
+                    + "Give each a Name of its own").ToDiagnostic());
 
             if (consumers.Count == 0) return;
 
@@ -283,7 +302,7 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
             var methodName = $"Add{module.Name}EventConsumers";
             var ns = module.Namespace.Length > 0 ? module.Namespace : null;
 
-            var source = GenerateRegistration(ns, className, methodName, kvp.Value);
+            var source = GenerateRegistration(ns, className, methodName, module.Name, kvp.Value);
             spc.AddSource($"{module.Name}EventConsumerExtensions.g.cs", SourceText.From(source, Encoding.UTF8));
 
             var nsPrefix = module.Namespace.Length > 0 ? $"global::{module.Namespace}." : "global::";
@@ -398,6 +417,8 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
             ? containing.ToDisplayString()
             : string.Empty;
         var hintName = $"{GetHintName(containingType)}__{method.Name}__{GetHintName(eventType!)}";
+        var (name, aliases) = EventConsumerNames.Read(consumeAttribute,
+            $"{serviceFqn.Replace("global::", string.Empty)}.{method.Name}", plane == "Integration", location, diagnostics.Add);
 
         return new EventConsumerInfo(
             serviceFqn,
@@ -411,6 +432,10 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
             hintName,
             false,
             null,
+            serviceFqn,
+            name,
+            aliases,
+            false,
             LocationInfo.From(location));
     }
 
@@ -480,6 +505,9 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
             ? containing.ToDisplayString()
             : string.Empty;
         var hintName = $"{GetHintName(type)}__HandleAsync__{GetHintName(eventType!)}";
+        var typeFqn = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var (name, aliases) = EventConsumerNames.Read(consumeAttribute, typeFqn.Replace("global::", string.Empty),
+            plane == "Integration", location, diagnostics.Add);
 
         return new EventConsumerInfo(
             // The descriptor resolves the IHandler<,> interface so DI yields the decorated chain, keyed by the
@@ -494,7 +522,11 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
             ImmutableArray<ParameterKind>.Empty,
             hintName,
             true,
-            type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+            typeFqn,
+            typeFqn,
+            name,
+            aliases,
+            plane == "Integration" && !HandlerRegistrationGenerator.HasNoTransaction(type),
             LocationInfo.From(location));
     }
 
@@ -606,6 +638,7 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
         string? ns,
         string className,
         string methodName,
+        string moduleName,
         IReadOnlyList<EventConsumerInfo> consumers) {
         var sb = new StringBuilder();
         sb.AppendLine("// <auto-generated/>");
@@ -635,7 +668,7 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
                      .Distinct(StringComparer.Ordinal))
             sb.AppendLine($"        services.TryAddScoped<{serviceFqn}>();");
 
-        foreach (var consumer in consumers) AppendDescriptorRegistration(sb, consumer);
+        foreach (var consumer in consumers) AppendDescriptorRegistration(sb, moduleName, consumer);
 
         sb.AppendLine("        return services;");
         sb.AppendLine("    }");
@@ -644,7 +677,7 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
         return sb.ToString();
     }
 
-    private static void AppendDescriptorRegistration(StringBuilder sb, EventConsumerInfo consumer) {
+    private static void AppendDescriptorRegistration(StringBuilder sb, string moduleName, EventConsumerInfo consumer) {
         sb.AppendLine();
         sb.AppendLine(
             "        services.AddSingleton(new global::Elarion.Abstractions.Messaging.EventSubscriptionDescriptor");
@@ -655,13 +688,29 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
         sb.AppendLine($"            Plane = global::Elarion.Abstractions.Messaging.EventPlane.{consumer.Plane},");
         sb.AppendLine($"            ServiceType = typeof({consumer.ServiceTypeFqn}),");
 
+        sb.AppendLine($"            ConsumerType = typeof({consumer.ConsumerTypeFqn}),");
+        sb.AppendLine($"            Module = {FormatStringLiteral(moduleName)},");
         sb.AppendLine($"            Order = {consumer.Order},");
+        if (consumer.Name.Length > 0) {
+            sb.AppendLine($"            Name = {FormatStringLiteral(consumer.Name)},");
+            if (consumer.Aliases.Count > 0)
+                sb.AppendLine(
+                    $"            Aliases = [{string.Join(", ", consumer.Aliases.Select(FormatStringLiteral))}],");
+            if (consumer.RunsInTransaction) sb.AppendLine("            RunsInTransaction = true,");
+        }
+
         if (consumer.IsHandler)
             AppendHandlerSubscriberInvoke(sb, consumer);
         else
             AppendSubscriberInvoke(sb, consumer);
 
         sb.AppendLine("        });");
+    }
+
+    // What a person calls the consumer: its class, and the method when the class may have several.
+    private static string Declaration(EventConsumerInfo consumer) {
+        var type = consumer.ConsumerTypeFqn.Replace("global::", string.Empty);
+        return consumer.IsHandler ? type : $"{type}.{consumer.MethodName}";
     }
 
     private static string BuildConsumerId(EventConsumerInfo consumer) {
@@ -752,7 +801,7 @@ public sealed class EventConsumerRegistrationGenerator : IIncrementalGenerator {
         return string.Join(", ", consumer.Parameters.Select(parameter => parameter switch {
             ParameterKind.Message => $"({consumer.EventTypeFqn}){messageVariable}",
             ParameterKind.Context => "context",
-            // The typed view, not a cast: a bus that knows the event type only at runtime (the outbox) passes an
+            // The typed view, not a cast: a bus that knows the event type only at runtime (the job store) passes an
             // untyped context, and building a typed one there would need reflection.
             ParameterKind.ContextGeneric =>
                 $"global::Elarion.Abstractions.Messaging.EventContextExtensions.AsTyped<{consumer.EventTypeFqn}>(context)",

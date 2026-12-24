@@ -8,10 +8,11 @@ namespace Elarion.Abstractions.Messaging;
 /// </summary>
 /// <remarks>
 /// Both planes and every delivery tier (inline domain dispatch, the in-memory integration pump, the
-/// transactional outbox) emit through this one source/meter, so a host registers
+/// job store) emit through this one source/meter, so a host registers
 /// <see cref="ActivitySourceName"/> and <see cref="MeterName"/> once. Publish-time trace context is
 /// carried across the commit boundary, so an after-commit consumer span stays parented to the
-/// operation that published the event. Tags are bounded: event type name, plane, consumer service
+/// operation that published the event; where the job store delivers, that span is the job's, of the source of the
+/// jobs. Tags are bounded: event type name, plane, consumer service
 /// type name, and outcome — never event payloads. Runtime packages do not depend on the
 /// OpenTelemetry SDK.
 /// </remarks>
@@ -53,20 +54,6 @@ public static class EventTelemetry {
             "Duration of event consumer invocations",
             advice: DurationAdvice);
 
-    /// <summary>Counts outbox message deliveries by event type and outcome.</summary>
-    public static readonly Counter<long> DeliveryCount =
-        MeterInstance.CreateCounter<long>(
-            "messaging.delivery.count",
-            description: "Total number of after-commit message deliveries");
-
-    /// <summary>Records outbox message delivery duration in seconds.</summary>
-    public static readonly Histogram<double> DeliveryDuration =
-        MeterInstance.CreateHistogram<double>(
-            "messaging.delivery.duration",
-            "s",
-            "Duration of after-commit message deliveries",
-            advice: DurationAdvice);
-
     /// <summary>Records one published event tagged with bounded event type and plane names.</summary>
     public static void RecordPublish(string eventType, EventPlane plane) {
         PublishCount.Add(1, new TagList {
@@ -84,15 +71,5 @@ public static class EventTelemetry {
         };
         ConsumerCount.Add(1, tags);
         ConsumerDuration.Record(elapsed.TotalSeconds, tags);
-    }
-
-    /// <summary>Records one after-commit message delivery tagged with bounded event type and outcome names.</summary>
-    public static void RecordDelivery(string eventType, string outcome, TimeSpan elapsed) {
-        var tags = new TagList {
-            { "messaging.event.type", eventType },
-            { "messaging.delivery.outcome", outcome }
-        };
-        DeliveryCount.Add(1, tags);
-        DeliveryDuration.Record(elapsed.TotalSeconds, tags);
     }
 }

@@ -102,10 +102,10 @@ internal sealed class TenantJobs(
                 + "adds only what is missing; outside of one, a crash would leave some tenants without their work. "
                 + "Enqueue a job across tenants that hands the command out, or enqueue the command in one tenant with IJobs.");
 
-        var running = jobs.For(commandType);
-        if (!running.OwnStore)
+        // The delivery of an event has no command that names its job, and it belongs to the tenant of its publish.
+        if (!jobs.TryFor(commandType, out var running) || !running.OwnStore)
             throw new InvalidOperationException(
-                $"ITenantJobs.EnqueueInEachAsync cannot run in the job '{running.Name}': it is a job of the tenant it was "
+                $"ITenantJobs.EnqueueInEachAsync cannot run in {(running is null ? "the delivery of an event" : $"the job '{running.Name}'")}: it is a job of the tenant it was "
                 + "enqueued in, and the hand-out runs only in a job across tenants, once for the whole application. Mark "
                 + "the job [AcrossTenants] and [NoTransaction], or do only the work of the tenant the job runs in.");
 

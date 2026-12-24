@@ -36,7 +36,7 @@ public sealed partial class HandlerRegistrationGenerator {
         if (handler.HasValidation) yield return "Validation";
         if (handler.Cacheable is not null) yield return "Caching";
         if (handler.ResiliencePolicyName is not null) yield return "Resilience";
-        if (handler.Idempotent is not null) yield return "Idempotency";
+        if (handler.Idempotent is not null) yield return handler.Idempotent.Owner is null ? "Idempotency" : "EventConsumers";
         if (handler.Audit is not null) yield return "Auditing";
         if (handler.HasFeatureGates) yield return "FeatureFlags";
         if (handler.HasTransaction) yield return "Transactions";

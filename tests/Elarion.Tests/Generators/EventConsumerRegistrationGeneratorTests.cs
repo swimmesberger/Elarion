@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using AwesomeAssertions;
 using Elarion.Abstractions.Messaging;
 using Elarion.Generators;
@@ -608,6 +609,123 @@ public sealed class EventConsumerRegistrationGeneratorTests {
     }
 
     [Fact]
+    public void Spec0104_FR006_AnIntegrationConsumer_HasANameMadeOfItsDeclaration() {
+        var generated = AllGenerated(Generate(CreateSource(NamedConsumers(
+            "[Elarion.Abstractions.Messaging.ConsumeEvent]", "[Elarion.Abstractions.Messaging.ConsumeEvent]"))));
+
+        generated.Should().Contain("Name = \"events.Sample.Events.ProjectInvoice\"");
+        generated.Should().Contain("Name = \"events.Sample.Events.Mails.OnCreated\"");
+        generated.Should().Contain("ConsumerType = typeof(global::Sample.Events.ProjectInvoice)");
+        generated.Should().Contain("ConsumerType = typeof(global::Sample.Events.Mails)");
+        // Only the handler commits the end of its delivery with its own unit of work.
+        generated.Split("RunsInTransaction = true").Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void Spec0104_FR006_ADeclaredName_AndItsFormerNames_AreEmitted() {
+        var generated = AllGenerated(Generate(CreateSource(NamedConsumers(
+            "[Elarion.Abstractions.Messaging.ConsumeEvent(Name = \"invoices.project\", Aliases = new[] { \"invoices.old\", \"invoices.project\" })]",
+            "[Elarion.Abstractions.Messaging.ConsumeEvent(Name = \"invoices.mail\")]"))));
+
+        generated.Should().Contain("Name = \"invoices.project\"").And.Contain("Name = \"invoices.mail\"");
+        generated.Should().Contain("\"invoices.old\"").And.NotContain("events.Sample");
+    }
+
+    [Theory]
+    [InlineData("Name = \"\"")]
+    [InlineData("Name = \"has a blank\"")]
+    [InlineData("Aliases = new[] { \"has a blank\" }")]
+    public void Spec0104_FR006_AnUnusableName_IsAnError(string setting) {
+        var result = Generate(CreateSource(NamedConsumers(
+                $"[Elarion.Abstractions.Messaging.ConsumeEvent({setting})]", "[Elarion.Abstractions.Messaging.ConsumeEvent]")),
+            false, ["ELEVT008"]);
+
+        result.Diagnostics.Should().ContainSingle(static d => d.Id == "ELEVT008" && d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void Spec0104_FR006_ANameTwoConsumersShare_IsAnError() {
+        const string attribute = "[Elarion.Abstractions.Messaging.ConsumeEvent(Name = \"invoices.created\")]";
+
+        var result = Generate(CreateSource(NamedConsumers(attribute, attribute)), false, ["ELEVT008"]);
+
+        result.Diagnostics.Should().Contain(static d => d.Id == "ELEVT008" && d.GetMessage(null).Contains("invoices.created"));
+    }
+
+    [Theory]
+    [InlineData("IIntegrationEvent", "Order = 1", "Order")]
+    [InlineData("IDomainEvent", "Name = \"invoices.project\"", "Name")]
+    [InlineData("IDomainEvent", "Aliases = new[] { \"invoices.old\" }", "Aliases")]
+    public void Spec0104_FR007_ASettingWithoutEffect_IsAWarning(string plane, string setting, string named) {
+        var source = CreateSource(NamedConsumers($"[Elarion.Abstractions.Messaging.ConsumeEvent({setting})]",
+            "[Elarion.Abstractions.Messaging.ConsumeEvent]").Replace("IIntegrationEvent", plane, StringComparison.Ordinal));
+
+        var result = Generate(source);
+
+        result.Diagnostics.Should().ContainSingle(static d => d.Id == "ELEVT007").Which.Should().Match<Diagnostic>(d =>
+            d.Severity == DiagnosticSeverity.Warning && d.GetMessage(null).StartsWith($"'{named}'"));
+    }
+
+    [Fact]
+    public void Spec0104_FR007_AnOrderOnADomainConsumer_AndNoOrder_AreNotReported() {
+        var domain = NamedConsumers("[Elarion.Abstractions.Messaging.ConsumeEvent(Order = 2)]",
+            "[Elarion.Abstractions.Messaging.ConsumeEvent]").Replace("IIntegrationEvent", "IDomainEvent", StringComparison.Ordinal);
+
+        Generate(CreateSource(domain)).Diagnostics.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Spec0104_FR006_ANameMadeOfADeclaration_IsOneAJobMayHave() {
+        // Characters a name cannot have are replaced, and what is too long is cut with a hash that keeps two apart.
+        var tail = new string('a', 130);
+        var generated = AllGenerated(Generate(CreateSource(NamedConsumers(
+                "[Elarion.Abstractions.Messaging.ConsumeEvent]", "[Elarion.Abstractions.Messaging.ConsumeEvent]")
+            .Replace("ProjectInvoice", "_Größe" + tail, StringComparison.Ordinal)
+            .Replace("OnCreated", "On" + tail, StringComparison.Ordinal))));
+
+        var names = Regex.Matches(generated, "Name = \"(events[^\"]*)\"").Select(static match => match.Groups[1].Value).ToList();
+        names.Should().HaveCount(2).And.OnlyHaveUniqueItems();
+        names.Should().AllSatisfy(static name => {
+            name.Length.Should().BeLessThanOrEqualTo(128);
+            name.Should().MatchRegex(@"^[A-Za-z][A-Za-z0-9_\-]*(\.[A-Za-z][A-Za-z0-9_\-]*)*$");
+        });
+        names.Should().Contain(static name => name.StartsWith("events.Sample.Events.x_Gr__e"));
+    }
+
+    [Fact]
+    public void Spec0104_AnIrrelevantEdit_ReusesTheIntegrationConsumers() {
+        GeneratorCacheAssert.ReusesOutputsAfterIrrelevantEdit(
+            new EventConsumerRegistrationGenerator(),
+            CreateSource(NamedConsumers(
+                "[Elarion.Abstractions.Messaging.ConsumeEvent(Name = \"invoices.project\", Aliases = new[] { \"invoices.old\" })]",
+                "[Elarion.Abstractions.Messaging.ConsumeEvent]")),
+            "EventConsumers",
+            "EventConsumersCombined");
+    }
+
+    // An event with a consumer that is a handler and one that is a method, each under its own attribute.
+    private static string NamedConsumers(string handler, string method) {
+        return $$"""
+                 namespace Sample.Events {
+                     public sealed record InvoiceCreated(int Id) : Elarion.Abstractions.Messaging.IIntegrationEvent;
+
+                     {{handler}}
+                     public sealed class ProjectInvoice : Elarion.Abstractions.IHandler<InvoiceCreated> {
+                         public System.Threading.Tasks.ValueTask<Elarion.Abstractions.Result> HandleAsync(
+                             InvoiceCreated request, System.Threading.CancellationToken ct) =>
+                             System.Threading.Tasks.ValueTask.FromResult(Elarion.Abstractions.Result.Success());
+                     }
+
+                     [Elarion.Abstractions.Service]
+                     public sealed class Mails {
+                         {{method}}
+                         public void OnCreated(InvoiceCreated e) { }
+                     }
+                 }
+                 """;
+    }
+
+    [Fact]
     public void GenerateEventConsumers_IrrelevantEdit_ReusesPipeline() {
         var source = CreateSource(
             """
@@ -750,7 +868,7 @@ public sealed class EventConsumerRegistrationGeneratorTests {
             .Single(static d => d.EventType.Name == "Touched");
         var @event = Activator.CreateInstance(assembly.GetType("Sample.Events.Touched")!, 1)!;
 
-        // The delivery has no user, as the outbox's and the in-memory bus's have none.
+        // The delivery has no user, as the job worker's and the in-memory bus's have none.
         await using (var scope = provider.CreateAsyncScope())
             await descriptor.InvokeAsync!(scope.ServiceProvider, @event, new TestEventContext(@event),
                 TestContext.Current.CancellationToken);

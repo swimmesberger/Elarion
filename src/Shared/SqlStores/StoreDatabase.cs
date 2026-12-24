@@ -14,7 +14,7 @@ internal static class StoreDatabase {
     /// its first start which store needs PostgreSQL, instead of failing on the first claim.
     /// </summary>
     /// <param name="connection">The migration plan's connection.</param>
-    /// <param name="store">The store, as the message names it ("The Elarion outbox").</param>
+    /// <param name="store">The store, as the message names it ("The Elarion audit trail").</param>
     /// <param name="reason">Why the store needs PostgreSQL, as the message's parenthesis says it.</param>
     /// <exception cref="NotSupportedException">The connection is not an Npgsql connection.</exception>
     public static void ThrowUnlessPostgreSql(

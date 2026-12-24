@@ -1,5 +1,7 @@
 using Elarion.Abstractions.Hosting;
+using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.Settings;
+using Elarion.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Elarion.Hosting;
@@ -195,6 +197,9 @@ public static class ElarionHostRequirements {
                 .Where(descriptor => !descriptor.IsKeyedService && Provides(descriptor, provider.Service))
                 .Select(DescribeImplementation)
                 .ToList();
+            // A delivery that is a job ends in its consumer's transaction, so the consumer needs no inbox (spec 0104).
+            if (group.Key.Capability == ElarionCapability.EventConsumers && JobEventBus(services) is { } bus)
+                implementations = [bus];
             requirements.Add(new ElarionHostRequirement {
                 Module = group.Key.Module,
                 Kind = ElarionHostRequirementKind.Capability,
@@ -364,6 +369,13 @@ public static class ElarionHostRequirements {
                ?? "a factory";
     }
 
+    /// <summary>The host's bus of integration events when it is the one of the job store (spec 0104).</summary>
+    internal static string? JobEventBus(IServiceCollection services) {
+        var bus = services.LastOrDefault(static descriptor =>
+            !descriptor.IsKeyedService && descriptor.ServiceType == typeof(IIntegrationEventBus))?.ImplementationType;
+        return bus is not null && typeof(IJobEventBus).IsAssignableFrom(bus) ? bus.Name : null;
+    }
+
     // An open generic registration provides every constructed form of its service.
     private static bool Provides(ServiceDescriptor descriptor, Type service) {
         return descriptor.ServiceType == service
@@ -376,6 +388,7 @@ public static class ElarionHostRequirements {
             ElarionCapability.Caching => "handlers that cache their results",
             ElarionCapability.Resilience => "[Resilient] handlers",
             ElarionCapability.Idempotency => "idempotent handlers",
+            ElarionCapability.EventConsumers => "handlers that consume an integration event",
             ElarionCapability.Auditing => "[Auditable] handlers",
             ElarionCapability.FeatureFlags => "handlers behind a feature gate",
             ElarionCapability.Transactions => "handlers that run in a transaction",

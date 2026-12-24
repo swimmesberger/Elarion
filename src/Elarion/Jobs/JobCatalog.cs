@@ -24,7 +24,8 @@ public sealed class JobCatalog {
             throw new InvalidOperationException(first);
 
         foreach (var descriptor in all) {
-            _byCommand[descriptor.CommandType] = descriptor;
+            // The delivery of an event is no command a caller enqueues, and every consumer's has the same.
+            if (descriptor.EventType is null) _byCommand[descriptor.CommandType] = descriptor;
             _byName[descriptor.Name] = descriptor;
             foreach (var alias in descriptor.Aliases)
                 _byName[alias] = descriptor;
@@ -93,7 +94,8 @@ public sealed class JobCatalog {
                     + "would run with either. Rename one, and list a former name in the Aliases of one job only.");
             }
 
-        foreach (var group in descriptors.GroupBy(static d => d.CommandType).Where(static g => g.Count() > 1)) {
+        foreach (var group in descriptors.Where(static d => d.EventType is null).GroupBy(static d => d.CommandType)
+                     .Where(static g => g.Count() > 1)) {
             var jobs = group.ToList();
             conflicts.Add(
                 $"Job {Describe(jobs[1])} and job {Describe(jobs[0])} run the same command '{group.Key.FullName}': an "

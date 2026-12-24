@@ -20,7 +20,7 @@ namespace Elarion.Benchmarks.Jobs;
 // - Claim: one claim of the worker (lock, lease renewal, sweep, the claim of up to ten due jobs) with 100,000 jobs
 //   waiting in the queue. The claimed jobs stay running under the live worker, so each invocation claims the next ten;
 //   they go back to waiting before each iteration.
-// - Enqueue: a command's unit of work that publishes an outbox event, with and without a job enqueued beside it, so the
+// - Enqueue: a command's unit of work that publishes an event with one consumer, with and without a job enqueued beside it, so the
 //   difference is the enqueue's own cost on the request path.
 //
 //   dotnet run --project tests/Elarion.Benchmarks -c Release -- --filter "*JobStore*" --job short
@@ -47,9 +47,9 @@ public class JobStoreBenchmarks {
         services.AddElarionPostgreSql(_container.GetConnectionString());
         services.AddElarionMigrations(options => options.ApplyOnStartup = false);
         services.ConfigureElarionJson(options => options.TypeInfoResolvers.Add(JobBenchmarkJsonContext.Default));
-        services.AddElarionOutbox(options => options.RunDeliveryWorker = false);
         services.AddSingleton(new EventSubscriptionDescriptor {
             ConsumerId = "bench-consumer",
+            Name = "bench.consumer",
             EventType = typeof(JobBenchmarkEvent),
             Plane = EventPlane.Integration,
             ServiceType = typeof(JobStoreBenchmarks),
@@ -121,7 +121,7 @@ public class JobStoreBenchmarks {
     }
 
     [Benchmark(Baseline = true)]
-    public async Task OutboxPublishInACommand() {
+    public async Task PublishInACommand() {
         await using var scope = _services.CreateAsyncScope();
         var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         await using var unit = await unitOfWork.BeginAsync(new UnitOfWorkOptions(), CancellationToken.None);
@@ -131,7 +131,7 @@ public class JobStoreBenchmarks {
     }
 
     [Benchmark]
-    public async Task OutboxPublishAndEnqueueInACommand() {
+    public async Task PublishAndEnqueueInACommand() {
         await using var scope = _services.CreateAsyncScope();
         var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         await using var unit = await unitOfWork.BeginAsync(new UnitOfWorkOptions(), CancellationToken.None);

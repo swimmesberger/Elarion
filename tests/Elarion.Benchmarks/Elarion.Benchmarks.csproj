@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- Micro-benchmarks for framework hot paths (the Elarion.Actors call path — gating the ADR-0042
-       optimization roadmap — outbox publishing/consumer lookup, the PostgreSQL bulk insert, upsert and
+       optimization roadmap — the job store, the PostgreSQL bulk insert, upsert and
        read-back vs. comparable libraries and the baseline, gating ADR-0249, and
        the SQL row mapping vs. hand-written ADO.NET / Dapper / EF Core, gating ADR-0058, and the spreadsheet
        record writer and reader, SC-005 of spec 0003).
@@ -58,7 +58,6 @@
     <ProjectReference Include="../../src/Elarion.Actors/Elarion.Actors.csproj"/>
     <ProjectReference Include="../../src/Elarion.Connections.Tcp/Elarion.Connections.Tcp.csproj"/>
     <ProjectReference Include="../../src/Elarion.Connections.Simulation/Elarion.Connections.Simulation.csproj"/>
-    <ProjectReference Include="../../src/Elarion.Messaging.Outbox/Elarion.Messaging.Outbox.csproj"/>
     <ProjectReference Include="../../src/Elarion.Jobs/Elarion.Jobs.csproj"/>
     <ProjectReference Include="../../src/Elarion.Idempotency.PostgreSql/Elarion.Idempotency.PostgreSql.csproj"/>
     <ProjectReference Include="../../src/Elarion.DurableObjects/Elarion.DurableObjects.csproj"/>

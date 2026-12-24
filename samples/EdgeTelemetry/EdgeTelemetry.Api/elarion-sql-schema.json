@@ -4,17 +4,6 @@
   "defaultSchema": "public",
   "streams": [
     {
-      "name": "Elarion.Idempotency",
-      "history": "elarion_idempotency_schema_history",
-      "steps": [
-        {
-          "kind": "code",
-          "version": "1",
-          "name": "IdempotencyKeysTableMigration"
-        }
-      ]
-    },
-    {
       "name": "Elarion.Jobs",
       "history": "elarion_jobs_schema_history",
       "steps": [
@@ -57,6 +46,16 @@
           "kind": "code",
           "version": "8",
           "name": "JobPostponementMigration"
+        },
+        {
+          "kind": "code",
+          "version": "9",
+          "name": "JobRoleMigration"
+        },
+        {
+          "kind": "code",
+          "version": "10",
+          "name": "JobOrderMigration"
         }
       ]
     },
@@ -68,27 +67,6 @@
           "kind": "code",
           "version": "1",
           "name": "DurableObjectsTableMigration"
-        }
-      ]
-    },
-    {
-      "name": "Elarion.Outbox",
-      "history": "elarion_outbox_schema_history",
-      "steps": [
-        {
-          "kind": "code",
-          "version": "1",
-          "name": "OutboxTableMigration"
-        },
-        {
-          "kind": "code",
-          "version": "2",
-          "name": "OutboxTenantMigration"
-        },
-        {
-          "kind": "code",
-          "version": "3",
-          "name": "OutboxDueIndexMigration"
         }
       ]
     },
@@ -249,91 +227,6 @@
           "columns": [
             "tenant_id",
             "name",
-            "key"
-          ],
-          "primary": true
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "name": "elarion_idempotency_keys",
-      "stream": "Elarion.Idempotency",
-      "columns": [
-        {
-          "name": "operation",
-          "type": "varchar",
-          "nullable": false
-        },
-        {
-          "name": "scope",
-          "type": "varchar",
-          "nullable": false
-        },
-        {
-          "name": "owner",
-          "type": "varchar",
-          "nullable": false
-        },
-        {
-          "name": "key",
-          "type": "varchar",
-          "nullable": false
-        },
-        {
-          "name": "fingerprint",
-          "type": "varchar",
-          "nullable": false
-        },
-        {
-          "name": "completed",
-          "type": "bool",
-          "nullable": false
-        },
-        {
-          "name": "is_failure",
-          "type": "bool",
-          "nullable": false
-        },
-        {
-          "name": "payload",
-          "type": "text",
-          "nullable": true
-        },
-        {
-          "name": "created_on_utc",
-          "type": "timestamptz",
-          "nullable": false
-        },
-        {
-          "name": "completed_on_utc",
-          "type": "timestamptz",
-          "nullable": true
-        },
-        {
-          "name": "expires_on_utc",
-          "type": "timestamptz",
-          "nullable": true
-        },
-        {
-          "name": "version",
-          "type": "int4",
-          "nullable": false
-        }
-      ],
-      "primaryKey": [
-        "operation",
-        "scope",
-        "owner",
-        "key"
-      ],
-      "uniqueConstraints": [
-        {
-          "name": "pk_elarion_idempotency_keys",
-          "columns": [
-            "operation",
-            "scope",
-            "owner",
             "key"
           ],
           "primary": true
@@ -712,6 +605,27 @@
           "name": "postponed_reason",
           "type": "text",
           "nullable": true
+        },
+        {
+          "name": "role",
+          "type": "varchar",
+          "nullable": true
+        },
+        {
+          "name": "order_no",
+          "type": "int8",
+          "nullable": true
+        },
+        {
+          "name": "order_continues",
+          "type": "bool",
+          "nullable": false,
+          "default": "false"
+        },
+        {
+          "name": "blocked_due_on_utc",
+          "type": "timestamptz",
+          "nullable": true
         }
       ],
       "primaryKey": [
@@ -726,6 +640,14 @@
           "primary": true
         },
         {
+          "name": "ux_elarion_jobs_order",
+          "columns": [
+            "job_key",
+            "order_no"
+          ],
+          "partial": true
+        },
+        {
           "name": "ux_elarion_jobs_running_key",
           "columns": [
             "job_key"
@@ -735,100 +657,6 @@
         {
           "name": "ux_elarion_jobs_single_waiting",
           "partial": true
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "name": "elarion_outbox_messages",
-      "stream": "Elarion.Outbox",
-      "columns": [
-        {
-          "name": "id",
-          "type": "uuid",
-          "nullable": false
-        },
-        {
-          "name": "message_id",
-          "type": "uuid",
-          "nullable": false
-        },
-        {
-          "name": "occurred_on_utc",
-          "type": "timestamptz",
-          "nullable": false
-        },
-        {
-          "name": "event_type",
-          "type": "text",
-          "nullable": false
-        },
-        {
-          "name": "payload",
-          "type": "text",
-          "nullable": false
-        },
-        {
-          "name": "correlation_id",
-          "type": "uuid",
-          "nullable": false
-        },
-        {
-          "name": "trace_parent",
-          "type": "varchar",
-          "nullable": true
-        },
-        {
-          "name": "consumer_ids",
-          "type": "text",
-          "nullable": true
-        },
-        {
-          "name": "target_role",
-          "type": "varchar",
-          "nullable": true
-        },
-        {
-          "name": "attempts",
-          "type": "int4",
-          "nullable": false
-        },
-        {
-          "name": "processed_on_utc",
-          "type": "timestamptz",
-          "nullable": true
-        },
-        {
-          "name": "lock_id",
-          "type": "uuid",
-          "nullable": true
-        },
-        {
-          "name": "locked_until_utc",
-          "type": "timestamptz",
-          "nullable": true
-        },
-        {
-          "name": "error",
-          "type": "text",
-          "nullable": true
-        },
-        {
-          "name": "tenant_id",
-          "type": "text",
-          "nullable": true
-        }
-      ],
-      "primaryKey": [
-        "id"
-      ],
-      "uniqueConstraints": [
-        {
-          "name": "pk_elarion_outbox_messages",
-          "columns": [
-            "id"
-          ],
-          "primary": true
         }
       ]
     },

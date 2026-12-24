@@ -23,11 +23,10 @@
     <ProjectReference Include="..\..\..\src\Elarion.Migrations\Elarion.Migrations.csproj"/>
   </ItemGroup>
 
-  <!-- Integration events on the SQL session (ADR-0145): the transactional outbox, and the PostgreSQL idempotency store
-       as its consumers' inbox. Neither needs EF Core; each ships its table as a migration stream of its own. -->
+  <!-- Integration events on the SQL session (ADR-0145): the job store delivers each to its consumers as a
+       job. It needs no EF Core and ships its tables as a migration stream of its own. -->
   <ItemGroup>
-    <ProjectReference Include="..\..\..\src\Elarion.Messaging.Outbox\Elarion.Messaging.Outbox.csproj"/>
-    <ProjectReference Include="..\..\..\src\Elarion.Idempotency.PostgreSql\Elarion.Idempotency.PostgreSql.csproj"/>
+    <ProjectReference Include="..\..\..\src\Elarion.Jobs\Elarion.Jobs.csproj"/>
   </ItemGroup>
 
   <!-- Durable objects (spec 0074): DeviceSilence keeps each device's heartbeat and marks it silent with an alarm, a job of

@@ -56,6 +56,7 @@ public sealed partial class HandlerRegistrationGenerator {
         bool hasTransaction,
         bool hasIdempotency,
         bool hasExclusive,
+        bool isInboxed,
         System.Collections.Immutable.ImmutableArray<DiagnosticInfo>.Builder diagnostics) {
         AttributeData? attribute = null;
         foreach (var candidate in classSymbol.GetAttributes())
@@ -100,8 +101,9 @@ public sealed partial class HandlerRegistrationGenerator {
             }
 
         // Under idempotency the lock timeout of an exclusive command bounds the wait of the exclusive stage (ADR-0156),
-        // which takes its locks after the claim; without [Exclusive] it would apply to nothing.
-        if (hasIdempotency && lockTimeout is not null && !hasExclusive) {
+        // which takes its locks after the claim; without [Exclusive] it would apply to nothing. A consumer of an
+        // integration event keeps it: where its delivery is a job, the transaction stage runs it (spec 0104, FR-003).
+        if (hasIdempotency && !isInboxed && lockTimeout is not null && !hasExclusive) {
             diagnostics.Add(DiagnosticInfo.Create(TransactionLockTimeoutUnderIdempotencyDescriptor, location, handlerFqn));
             lockTimeout = null;
         }

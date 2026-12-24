@@ -36,7 +36,7 @@ public sealed partial class OverdueReminderJob(
 
     public async ValueTask<Result> HandleAsync(Command command, CancellationToken ct) {
         var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
-        // The job runs in the transaction of its command, on the scope's SQL session, which the outbox, the workflow store
+        // The job runs in the transaction of its command, on the scope's SQL session, which the events, the workflow store
         // and the durable objects write on too: a failed attempt leaves none of it for the next one.
         var overdue = await LockDueAsync(db, InvoiceStatus.Sent, today, ct);
         if (overdue.Count == 0) return Result.Success();

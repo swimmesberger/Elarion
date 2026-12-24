@@ -13,8 +13,8 @@ namespace Billing.Tests;
 
 /// <summary>
 /// The application's side of the TimeTracking packaged module (spec 0046): the Clients module supplies the clients as
-/// booking targets through the module's required port, a booking against a client is announced through the outbox
-/// because Invoicing consumes it, and Invoicing keeps the booked time as the client's unbilled time until an invoice
+/// booking targets through the module's required port, a booking against a client is announced to Invoicing,
+/// which consumes it, and Invoicing keeps the booked time as the client's unbilled time until an invoice
 /// bills it. Against real
 /// PostgreSQL; the tests skip without a container runtime.
 /// </summary>
@@ -58,7 +58,7 @@ public sealed class TimeTrackingAdoptionTests(BillingHost host) : IClassFixture<
     }
 
     [Fact]
-    public async Task BookingAgainstAClient_IsListed_AndAnnouncedThroughTheOutbox() {
+    public async Task BookingAgainstAClient_IsListed_AndAnnouncedToInvoicing() {
         host.SkipWhenUnavailable();
         await using var scope = await host.BeginScopeAsync(BillingHost.Admin, Ct);
         var acme = await CreateClientAsync(scope, "Acme Corporation", "acme@example.com");
@@ -67,11 +67,11 @@ public sealed class TimeTrackingAdoptionTests(BillingHost host) : IClassFixture<
             new BookTimeCommand { TargetId = acme.ToString(), Day = Monday, Minutes = 90, Note = "Kick-off" }, Ct);
         var listed = await scope.SendAsync<ListTimeEntriesQuery, OffsetPage<TimeEntry>>(new ListTimeEntriesQuery(), Ct);
         var announced = await scope.GetRequiredService<ISqlSession>().QueryValueAsync<long>(
-            $"SELECT count(*) FROM elarion_outbox_messages WHERE event_type = {typeof(TimeBooked).FullName}", Ct);
+            $"SELECT count(*) FROM elarion_jobs WHERE name = {"events." + typeof(BookedTimeConsumer).FullName}", Ct);
 
         booked.IsSuccess.Should().BeTrue();
         listed.Value.Items.Should().ContainSingle().Which.TargetName.Should().Be("Acme Corporation");
-        announced.Should().Be(1, "Invoicing consumes TimeBooked, so the booking writes it to the outbox");
+        announced.Should().Be(1, "Invoicing consumes TimeBooked, so the booking writes a job for its consumer");
     }
 
     [Fact]

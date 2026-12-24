@@ -99,10 +99,10 @@ public sealed class ArchiveInvoice(
 }
 ```
 
-The generator attaches the stage only where a new unit of work belongs — to **commands and `[AllowDuplicates]`
-integration-event consumers** — and skips queries, domain-event handlers (they run inline inside the publisher's
-transaction), commands marked `[NoTransaction]` (see below), `[Idempotent]` commands, and integration-event consumers
-under the default-on inbox (both own the boundary themselves, so a handler is never wrapped in two nested
+The generator attaches the stage only where a new unit of work belongs — to **commands and integration-event consumers** — and skips queries, domain-event handlers (they run inline
+inside the publisher's transaction), handlers marked `[NoTransaction]` (see below), `[Idempotent]` commands, and
+integration-event consumers under the [inbox of another bus](/docs/capabilities/events/consuming-events#the-inbox-on-another-bus)
+than the job store (both own the boundary themselves, so a handler is never wrapped in two nested
 transactions). It attaches only when an `IUnitOfWork` is registered, which the database registration does; a host
 without one runs its commands without a transaction step.
 
@@ -180,7 +180,7 @@ run is an application's translator asked and the answer `concurrency.contended` 
 
 What a repetition repeats is everything the handler did inside its transaction, and only that is safe:
 
-- **Database writes, the outbox and idempotency keys** are in the transaction, so they rolled back with it. An
+- **Database writes, jobs, integration events and idempotency keys** are in the transaction, so they rolled back with it. An
   integration event written by the failed run was never committed; the run that commits writes it again, and it is
   published once. A key the failed run claimed is gone, so the next run claims it again and stores its own outcome.
 - **A call to another system** made inside the transaction — an HTTP request, a mail — is made again. Move it to
@@ -299,7 +299,8 @@ public sealed class TestSmtp(ISmtpClient smtp) : IHandler<TestSmtp.Command, Resu
 
 The request stays an `ICommand`, so everything else the request kind decides is unchanged. Each `SaveChanges` then
 commits on its own; open a transaction in the handler around writes that must commit together. `[Idempotent]`
-commands and inboxed integration-event consumers own their transaction regardless.
+commands own their transaction regardless, and so do integration-event consumers under the
+[inbox of another bus](/docs/capabilities/events/consuming-events#the-inbox-on-another-bus) than the job store.
 
 Queries get no transaction, and nothing stops a query handler from writing: the request kind is a declaration the
 framework trusts. A test that scans the query handlers for `SaveChanges`, or a code review rule, is the guard.
@@ -386,7 +387,7 @@ public sealed class RenderInvoiceDocuments(AppDbContext db, InvoiceDocuments doc
   After-commit work is **best-effort and in-process**. It runs once, on the node that handled the request, and is lost
   if the process stops between the commit and the work. Anything that must happen — a mail that must go out, a document
   that must exist — is written in the transaction as durable work: a [durable job](/docs/capabilities/jobs), an
-  [integration event through the outbox](/docs/capabilities/events/backends) or a
+  [integration event](/docs/capabilities/events/backends) or a
   [leased-work](/docs/capabilities/coordination#leased-work-rows) item;
   [Work that runs later](/docs/concepts/background-work) says which. The two combine:
   write the durable record in the transaction and enqueue an after-commit attempt that does it at once; the durable
@@ -469,10 +470,11 @@ The lock timeout ends a wait; it does not cure what makes commands wait. Five se
 should have behind another at this scale, and shorter than the 30 to 60 seconds after which a proxy or an HTTP client
 gives up, so the caller gets `concurrency.locked`, a code it can act on, instead of a gateway timeout.
 
-The attribute also applies to the unit of work of an `[Idempotent]` command and of an inboxed integration-event
-consumer, which the idempotency stage owns: the level and the runs apply, but not the lock timeout. The claim of the
+The attribute also applies to the unit of work of an `[Idempotent]` command, which the idempotency stage owns: the level and the runs apply, but not the lock timeout. The claim of the
 key sets a short one of its own and then returns the transaction to the database's setting (`ELTX003` warns about a
-`LockTimeout` there, unless the command is [exclusive](#commands-that-exclude-each-other), whose wait it bounds). On a handler without a unit of work of its own — a query, a domain-event
+`LockTimeout` there, unless the command is [exclusive](#commands-that-exclude-each-other), whose wait it bounds). On a consumer
+of an integration event all of it applies where the job store delivers the event; under another bus's inbox it is as on
+an `[Idempotent]` command. On a handler without a unit of work of its own — a query, a domain-event
 consumer, a `[NoTransaction]` command — it is the build error `ELTX001`; an unreadable `LockTimeout` is `ELTX002`.
 
 A nested handler joins the outer transaction with a savepoint and cannot change its level, so a nested unit of work that
@@ -510,12 +512,12 @@ afresh.
 | **Settings** (`Elarion.Settings.Sql`) | `INSERT … ON CONFLICT` / `UPDATE` / `DELETE` on the session; change notification after commit | Yes |
 | **Audit trail** (`Elarion.Auditing.PostgreSql`) | an `INSERT` on the session after the session's participants flushed; failure records on a session of their own | Yes — the success record commits with the command |
 | **Resource grants** (`Elarion.Authorization.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` and `DELETE` on the session | Yes — the share commits with the command |
-| **Outbox capture** (`IIntegrationEventBus.PublishAsync`) | an `INSERT` on the session at publish time | Yes |
-| **Idempotency and the inbox** (`Elarion.Idempotency.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` on the session | Yes — the key commits with the command |
+| **Jobs and integration events** (`Elarion.Jobs`: `IJobs.EnqueueAsync`, `IIntegrationEventBus.PublishAsync`) | an `INSERT` on the session at once: one job, or one per consumer of the event | Yes |
+| **Idempotency** (`Elarion.Idempotency.PostgreSql`) | `INSERT … ON CONFLICT DO NOTHING` on the session | Yes — the key commits with the command |
 | **Blob store** (`Elarion.Blobs.PostgreSql`) | metadata via SQL on the session; content as `bytea` rows of a fixed size, written row by row via raw Npgsql on the session's connection and transaction | Yes — metadata + content together |
 | **Domain events** (`IDomainEventBus`) | dispatched inline in your scope | Yes — runs inside your transaction |
 | **Integration events** (in-memory) | a session participant: held while the transaction is open, delivered **after commit**, dropped on rollback; at once outside a transaction | Commit-gated (see below) |
-| **Outbox delivery** (`OutboxDeliveryService`) | runs on its own scope **after** commit | No — by design, post-commit |
+| **Job worker** (`Elarion.Jobs`), which also delivers events | runs each job on a scope of its own **after** commit | No — by design, post-commit. The end of a job commits with the job's own writes |
 | **Row and advisory locks** (a find by key with a `RowLockMode`, `LockRowAsync`, `AdvisoryLockAsync`) | on PostgreSQL a row-lock clause or `pg_advisory_xact_lock` on the session or the injected context; on SQLite the write transaction itself; refused outside a transaction | Yes — held until your transaction ends ([Coordination](/docs/capabilities/coordination#row-and-advisory-locks)) |
 
 The blob store opens its *own* transaction only when you have not started one, so a
@@ -530,8 +532,8 @@ Two things intentionally run **after** your transaction commits rather than insi
 - **Integration events** (`IIntegrationEventBus`) are recorded in your unit of work and
   delivered after commit — never on rollback. This is the cross-boundary notification
   plane.
-- **Outbox delivery** polls and dispatches durable messages on isolated scopes, so a
-  delivery failure never fails your command.
+- **The job worker** runs jobs and the deliveries of events on scopes of their own, so a
+  failure there never fails your command.
 
 <Callout type="info">
   The **in-memory** integration tier takes part in the SQL session's transaction itself, as the settings change
@@ -545,7 +547,7 @@ Two things intentionally run **after** your transaction commits rather than insi
   ```
 
   An event published **outside** a transaction is delivered at once, because the writes before it have committed. The
-  outbox does the same: it writes its row at once. A host on `UseInMemory()` has no transaction to wait for, so its
+  job store does the same: it writes its jobs at once. A host on `UseInMemory()` has no transaction to wait for, so its
   events are always delivered at once.
 
   A context that is **not** on the session (`AddDbContext`) runs transactions the session never sees. Its events wait
@@ -554,8 +556,8 @@ Two things intentionally run **after** your transaction commits rather than insi
   [Event backends](/docs/capabilities/events/backends#in-memory-integration-bus) and
   [ADR-0223](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0223-the-in-memory-integration-bus-takes-part-in-the-sql-session.md).
 
-  The durable [outbox](/docs/capabilities/events/backends) tier needs no buffer: it writes its row on the session, in
-  your transaction.
+  The durable [job store](/docs/capabilities/events/backends#the-job-store) needs no buffer: it writes one job per
+  consumer on the session, in your transaction.
 </Callout>
 
 ## Data that attaches to many kinds of records

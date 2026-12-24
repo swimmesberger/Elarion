@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Messaging;
 using Elarion.Hosting;
 using Elarion.Jobs;
 using Microsoft.Extensions.DependencyInjection;
@@ -63,6 +64,23 @@ public sealed class JobCatalogTests {
         var act = () => builder.Build();
 
         act.Should().Throw<InvalidOperationException>().WithMessage("The host cannot start:*share the job name 'stacks.deploy'*");
+    }
+
+    [Theory]
+    [InlineData("stacks.deploy", "*event consumer 'stacks.deploy' (Backup of module Backups) and the job 'stacks.deploy' (Deploy of module Stacks) share the name*")]
+    [InlineData("stacks.watch", "*event consumer 'stacks.watch' (Backup of module Backups) and the event consumer 'stacks.watch' (Deploy of module Stacks) share the name*")]
+    [InlineData("", "*The consumer Backup of the integration event StackDeployed has no name its deliveries could be stored under*")]
+    public void Spec0104_FR006_AConsumerWithoutANameOfItsOwn_StopsTheHostFromStarting(string name, string message) {
+        var builder = Builder();
+        builder.Services.AddSingleton(Descriptor<Deploy>("stacks.deploy", "Stacks"));
+        builder.Services.AddSingleton(Consumer<Deploy>("stacks.watch", "Stacks"));
+        builder.Services.AddSingleton(Consumer<Backup>(name, "Backups"));
+        builder.Services.AddElarionJobs();
+        Compose(builder);
+
+        var act = () => builder.Build();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage(message);
     }
 
     [Fact]
@@ -131,6 +149,20 @@ public sealed class JobCatalogTests {
             DispatchAsync = static (_, _, _) => ValueTask.FromResult<AppError?>(null)
         };
     }
+
+    private static EventSubscriptionDescriptor Consumer<TConsumer>(string name, string module) {
+        return new EventSubscriptionDescriptor {
+            ConsumerId = module + name,
+            EventType = typeof(StackDeployed),
+            Plane = EventPlane.Integration,
+            ServiceType = typeof(TConsumer),
+            Module = module,
+            Name = name,
+            InvokeAsync = static (_, _, _, _) => ValueTask.CompletedTask
+        };
+    }
+
+    private sealed record StackDeployed : IIntegrationEvent;
 
     private sealed record Deploy : ICommand;
 

@@ -248,13 +248,17 @@ public sealed partial class HandlerRegistrationGenerator {
                              && !HasNoTransaction(classSymbol)
                              && (RequestImplementsMarker(requestType, compilation, CommandMarkerMetadataName)
                                  || RequestImplementsMarker(requestType, compilation, IntegrationEventMetadataName));
+        // An integration-event consumer with [NoTransaction] has none where its delivery is a job (spec 0104), so it
+        // declares nothing about one; under [Idempotent] the attribute changes nothing.
+        var hasNoTransaction = HasNoTransaction(classSymbol);
+        var idempotencyOwnsUnit = idempotent is not null && !(idempotent.Owner is not null && hasNoTransaction);
         // [Transaction] (ADR-0147): what the command declares about its unit of work, for whichever stage owns it.
         var transaction = ParseTransaction(
-            classDecl, classSymbol, handlerFqn, hasTransaction, idempotent is not null, HasExclusive(classSymbol),
-            diagnostics);
+            classDecl, classSymbol, handlerFqn, hasTransaction, idempotencyOwnsUnit, HasExclusive(classSymbol),
+            idempotent?.Owner is not null, diagnostics);
         // [Exclusive] (ADR-0156): the advisory locks the exclusive stage takes inside the unit of work.
         var exclusive = ParseExclusive(
-            classDecl, classSymbol, requestType, handlerFqn, hasTransaction || idempotent is not null, isEventConsumer,
+            classDecl, classSymbol, requestType, handlerFqn, hasTransaction || idempotencyOwnsUnit, isEventConsumer,
             diagnostics);
         // [Job] and [JobKey] (ADR-0221): a command the job store enqueues and runs.
         var job = ParseJob(classDecl, classSymbol, requestType, compilation, handlerFqn, hasTransaction, diagnostics);
@@ -322,7 +326,8 @@ public sealed partial class HandlerRegistrationGenerator {
             errorUnion,
             hasOptionalSources,
             job,
-            isOperation);
+            isOperation,
+            hasNoTransaction);
     }
 
     private const string OptionalSourceAttributeMetadataName = "Elarion.Abstractions.Modules.OptionalSourceAttribute";

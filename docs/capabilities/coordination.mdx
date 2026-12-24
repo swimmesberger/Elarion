@@ -10,7 +10,7 @@ being coordinated:
 | --- | --- | --- |
 | Run recurring work once across the cluster | [Schedule](/docs/capabilities/schedules-and-timers) | Job + due time |
 | Run one piece of work once, or one at a time per thing | [Durable job](/docs/capabilities/jobs) | Job id, or job key |
-| Deliver one integration consumer invocation at a time | [Outbox delivery lease](/docs/capabilities/events/backends) | Message + consumer |
+| Deliver an integration event to each of its consumers | [Durable job](/docs/capabilities/events/backends#the-job-store), one per consumer | Message + consumer |
 | Work through your own queue table, one worker per row | [Leased work rows](#leased-work-rows) | Row id + lease token |
 | Serialize writers of one row or key inside a transaction | [Row and advisory locks](#row-and-advisory-locks) | Entity key, or scope + key |
 | Make exactly one instance hold a long-lived application role | **Role lease** | Role name |
@@ -23,7 +23,7 @@ releases immediately; a crashed holder fails over when its lease expires.
 <Callout type="warn">
   A role lease is **not a distributed-lock API**. Do not create one per tenant, record, or work item.
   An application should have a handful of stable roles. Use database constraints and optimistic
-  concurrency for rows, schedules and durable jobs for work, outbox leases for messages, and
+  concurrency for rows, schedules and durable jobs for work, integration events for facts, and
   leased work rows for your own queue tables.
 </Callout>
 
@@ -103,7 +103,7 @@ public sealed class DeviceRouter([FromKeyedServices("devices")] IRolePartition p
 ```
 
 Roles are named `devices:partition-0` through `devices:partition-15`. `IRoleLeaseRegistry` exposes all
-configured leases to infrastructure such as role-affine outbox claiming.
+configured leases to infrastructure such as the job worker, which runs a job bound to a role only while this process holds it.
 
 ## Gate every cycle
 
@@ -226,8 +226,7 @@ The full rationale and proxy design are recorded in
 When an application keeps its own queue-shaped table — outbound e-mail or SMS deliveries, webhook
 dispatches, a durable retry table — and workers on any instance must process each row one at a time,
 use the leased-work-row primitive from `Elarion.EntityFrameworkCore.LeasedWork`. It packages the rules
-such a queue has to keep, so a second table does not re-derive them from memory. The outbox keeps the same
-rules with a claim statement of its own:
+such a queue has to keep, so a second table does not re-derive them from memory:
 
 - **Claim is select → conditional stamp → re-read.** Candidates are read without locks; one
   `ExecuteUpdate` restating the whole eligibility predicate stamps a lease token and expiry onto the rows

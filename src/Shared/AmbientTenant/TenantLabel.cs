@@ -4,8 +4,8 @@ using Elarion.Sql;
 namespace Elarion.AmbientTenant;
 
 /// <summary>
-/// The label of a row that runs later (ADR-0224, point 7), compiled into each package that stores such rows (the jobs, the
-/// outbox): the ambient tenant is read when the row is written and entered when it runs, and a call that looks a row up
+/// The label of a row that runs later (ADR-0224, point 7), compiled into each package that stores such rows (the
+/// jobs): the ambient tenant is read when the row is written and entered when it runs, and a call that looks a row up
 /// compares the label with its own. The column that holds it stays <c>tenant_id</c>.
 /// </summary>
 internal static class TenantLabel {

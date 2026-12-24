@@ -23,7 +23,7 @@ namespace Elarion.Abstractions.Pipeline;
 /// </para>
 /// <para>
 /// This is <b>best-effort, in-process</b> work: it is lost if the process stops between the commit and the work. Work
-/// that must happen is written in the transaction as durable work instead (an outbox message or a leased-work item).
+/// that must happen is written in the transaction as durable work instead (a job, an integration event or a leased-work item).
 /// </para>
 /// </remarks>
 public interface IAfterCommit {

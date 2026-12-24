@@ -239,7 +239,7 @@ lossy. The trail also flushes pending writes before materializing the record, so
 `[Audited]` entities: modified properties as old → new pairs, creations and deletions as entity-level facts.
 
 Capture is **opt-in per entity** on purpose: auto-capturing every column is how password hashes end up in
-audit logs, and opt-in keeps framework tables (outbox, idempotency, the audit log itself) out of capture.
+audit logs, and opt-in keeps framework tables (jobs, idempotency, the audit log itself) out of capture.
 
 Contributors are **additive** (`IEnumerable<>` multi-registration, like `IHandlerContextEnricher`) — the
 composition levers are plain DI:

@@ -145,7 +145,7 @@ constraints, indexes, the SQL you write. The schema and the records live in the 
 provider registration (`UsePostgreSql` and the connection string) is the host's job.
 
 The session is the scope's unit of work: a command's statements run in one transaction that commits when its
-`Result` succeeds and rolls back otherwise, and the outbox and the audit trail write in the same transaction. There is
+`Result` succeeds and rolls back otherwise, and the job store and the audit trail write in the same transaction. There is
 no change tracker and no `SaveChanges`: a statement has run when its call returns.
 
 The records live in the shared-kernel `Domain` namespace, under no `[AppModule]`, because more than one module

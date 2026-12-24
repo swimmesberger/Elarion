@@ -88,6 +88,11 @@ internal sealed class SqlJobs(
                 "A job is due at a time or after a delay, not both: set JobOptions.DueAt or JobOptions.Delay.",
                 nameof(options));
 
+        if (options.Role is { } role && (string.IsNullOrWhiteSpace(role) || role.Length > JobRoles.MaxLength))
+            throw new ArgumentException(
+                $"The role of a job is the name of a role lease, not blank and at most {JobRoles.MaxLength} characters long; "
+                + "leave JobOptions.Role null for a job every node may run.", nameof(options));
+
         var descriptor = catalog.For(typeof(TCommand));
         // Spec 0084, FR-003: before anything is stored, also the key of a once-key.
         var queue = DeclaredQueues.Choose(descriptor, options.Queue, nameof(options));
@@ -97,12 +102,14 @@ internal sealed class SqlJobs(
             services.GetService(typeof(ICurrentUser)) is ICurrentUser { IsAuthenticated: true } user ? user.UserId : null,
             // The run enters the tenant of the enqueue; one of the system scope or of no tenant names none (ADR-0190), and
             // a job of the application's own store none either, whoever enqueued it (spec 0070, FR-001).
-            descriptor.OwnStore ? null : TenantLabel.Read(services), queue: queue);
+            descriptor.OwnStore ? null : TenantLabel.Read(services), queue: queue, role: options.Role);
 
         await using var store = JobStores.Open(services, session, database, descriptor.OwnStore, descriptor);
         if (options.OnceKey is { } onceKey) {
             var once = await EnqueueOnceAsync(store, row, descriptor, command, onceKey, ct).ConfigureAwait(false);
-            if (once.Outcome != EnqueueOutcome.AlreadyEnqueued) EnqueuedAfterCommit(store, row.Queue, row.DueOnUtc);
+            if (once.Outcome != EnqueueOutcome.AlreadyEnqueued && descriptor.InOrder)
+                await OrderChangedAsync(store, ct).ConfigureAwait(false);
+            if (once.Outcome != EnqueueOutcome.AlreadyEnqueued) EnqueuedAfterCommit(store, row.Queue, row.DueOnUtc, row.Role);
             if (once.Outcome == EnqueueOutcome.Created) ChangedAfterCommit(store, JobChange.Of(row, store.Key));
             return once;
         }
@@ -112,7 +119,8 @@ internal sealed class SqlJobs(
             WhenWaiting.Merge => await MergeAsync(store, row, descriptor, command, ct).ConfigureAwait(false),
             _ => await InsertAsync(store, row, ct).ConfigureAwait(false)
         };
-        EnqueuedAfterCommit(store, row.Queue, row.DueOnUtc);
+        if (descriptor.InOrder) await OrderChangedAsync(store, ct).ConfigureAwait(false);
+        EnqueuedAfterCommit(store, row.Queue, row.DueOnUtc, row.Role);
         // Spec 0082, FR-028: a new job. A job that was kept, replaced or merged into waited and still waits.
         if (enqueued.Outcome == EnqueueOutcome.Created) ChangedAfterCommit(store, JobChange.Of(row, store.Key));
         return enqueued;
@@ -131,14 +139,22 @@ internal sealed class SqlJobs(
         var tenant = TenantLabel.Read(services);
         var ofCaller = TenantLabel.Matches(tenant);
         await using var store = OpenForCaller();
+        // Also a failed or interrupted job that holds its place in an ordered key: skipped, so the next one goes on.
         var cancelled = await store.Session.ExecuteAsync(
                 $"""
                  UPDATE {store.Tables.Jobs} SET state = {JobStates.Cancelled}, ended_on_utc = {now}
-                 WHERE id = {id} AND state = {JobStates.Waiting}{ofCaller}
+                 WHERE id = {id} AND (state = {JobStates.Waiting}
+                   OR (state IN ({JobStates.Failed}, {JobStates.Interrupted}) AND order_no > 0)){ofCaller}
                  """,
                 ct)
             .ConfigureAwait(false);
         if (cancelled == 1) {
+            // The next job of an ordered key may be due now, which only the store knows.
+            if (catalog.All.Any(static job => job.InOrder)) {
+                await OrderChangedAsync(store, ct).ConfigureAwait(false);
+                WakeAfterCommit(store.Session, store.Services, wakeUp);
+            }
+
             await CancelledAsync(store, id, ct).ConfigureAwait(false);
             return JobCancelOutcome.Cancelled;
         }
@@ -192,6 +208,7 @@ internal sealed class SqlJobs(
                  UPDATE {store.Tables.Jobs}
                  SET state = {JobStates.Waiting}, due_on_utc = {now}, failures = 0, losses = 0, error = NULL,
                      ended_on_utc = NULL, cancel_requested = {false}, worker_id = NULL, name = {waitsAs},
+                     order_no = CASE WHEN order_no < 0 THEN {JobOrder.AskForPlace} ELSE order_no END,
                      {JobStatements.ClearPostponement}
                  WHERE id = {id} AND state = {row.State}
                  """,
@@ -201,8 +218,9 @@ internal sealed class SqlJobs(
 
         if (updated == 0) return JobRetryOutcome.NotRetryable;
 
+        if (row.OrderNo is not null) await OrderChangedAsync(store, ct).ConfigureAwait(false);
         // Due now, as a new job: the same wake-up.
-        EnqueuedAfterCommit(store, row.Queue, now);
+        EnqueuedAfterCommit(store, row.Queue, now, row.Role);
         ChangedAfterCommit(store, JobChange.Of(row, store.Key) with {
             Name = waitsAs, State = JobStates.Waiting, EndedAt = null, Postponed = false
         });
@@ -361,7 +379,7 @@ internal sealed class SqlJobs(
     /// </summary>
     internal static JobRow NewRow(JobDescriptor descriptor, object command, System.Text.Json.JsonSerializerOptions json,
         DateTimeOffset now, DateTimeOffset due, string? enqueuedBy, string? tenantId, DateTimeOffset? plannedFor = null,
-        string? scheduleName = null, string? queue = null) {
+        string? scheduleName = null, string? queue = null, string? role = null) {
         return new JobRow {
             Id = Guid.CreateVersion7(),
             Name = descriptor.Name,
@@ -380,7 +398,11 @@ internal sealed class SqlJobs(
             EnqueuedBy = enqueuedBy,
             TenantId = tenantId,
             PlannedFor = plannedFor,
-            ScheduleName = scheduleName
+            ScheduleName = scheduleName,
+            Role = role,
+            // The table's trigger gives the place, under the key's lock (spec 0104).
+            OrderNo = descriptor.InOrder ? JobOrder.AskForPlace : null,
+            OrderContinues = descriptor.ContinueAfterFailure
         };
     }
 
@@ -586,7 +608,7 @@ internal sealed class SqlJobs(
     // A new command clears what the job that waited saved and reported for the old one (spec 0082), and takes the queue
     // of the new enqueue (spec 0084, FR-007).
     private static readonly SqlStatement ReplaceWaiting = SqlStatement.Verbatim(
-        "command = excluded.command, due_on_utc = excluded.due_on_utc, queue = excluded.queue, failures = 0, losses = 0, "
+        "command = excluded.command, due_on_utc = excluded.due_on_utc, queue = excluded.queue, role = excluded.role, failures = 0, losses = 0, "
         + "error = NULL, "
         + "trace_parent = excluded.trace_parent, enqueued_by = excluded.enqueued_by, saved_state = NULL, "
         + "progress_percent = NULL, progress_text = NULL, progress_on_utc = NULL, "
@@ -609,7 +631,7 @@ internal sealed class SqlJobs(
                  """)
             : new SqlStatement(
                 $"""
-                 command = {row.Command}, due_on_utc = {row.DueOnUtc}, queue = {row.Queue}, failures = 0, losses = 0,
+                 command = {row.Command}, due_on_utc = {row.DueOnUtc}, queue = {row.Queue}, role = {row.Role}, failures = 0, losses = 0,
                  error = NULL, trace_parent = {row.TraceParent}, enqueued_by = {row.EnqueuedBy},
                  {JobStatements.ClearProgressAndState}, {JobStatements.ClearPostponement}
                  """);
@@ -657,7 +679,7 @@ internal sealed class SqlJobs(
                 var updated = await on.ExecuteAsync(
                         $"""
                          UPDATE {tables.Jobs}
-                         SET command = {text}, due_on_utc = {row.DueOnUtc}, queue = {row.Queue}, failures = 0,
+                         SET command = {text}, due_on_utc = {row.DueOnUtc}, queue = {row.Queue}, role = {row.Role}, failures = 0,
                              losses = 0, error = NULL, trace_parent = {row.TraceParent}, enqueued_by = {row.EnqueuedBy},
                              {JobStatements.ClearProgressAndState}, {JobStatements.ClearPostponement}
                          WHERE id = {waiting.Id} AND state = {JobStates.Waiting}
@@ -734,6 +756,17 @@ internal sealed class SqlJobs(
             });
     }
 
+    // A job of an ordered key was enqueued, retried or cancelled: when the caller's transaction reads an old snapshot, the
+    // worker looks for a first job that stayed blocked, once the transaction committed.
+    private async ValueTask OrderChangedAsync(JobStoreCall store, CancellationToken ct) {
+        if (store.Session.CurrentTransaction is not { } transaction) return;
+
+        var provider = await JobStatements.ProviderOfAsync(store.Session, ct).ConfigureAwait(false);
+        if (JobOrder.MayMiss(provider, transaction)
+            && store.Services.GetService(typeof(ISqlSessionEnlistment)) is ISqlSessionEnlistment enlistment)
+            ((JobsCommitted)store.Services.GetService(typeof(JobsCommitted))!).AddOrderMiss(enlistment);
+    }
+
     /// <summary>
     /// Wakes this node's worker once the caller's transaction committed, or now outside one: a worker that is woken before
     /// the commit would not see the job.
@@ -760,8 +793,8 @@ internal sealed class SqlJobs(
     // Spec 0073, FR-010: an enqueue that took effect wakes this node's worker once it committed, and, when that worker
     // cannot start the job, the workers of other nodes. Nothing is sent before the commit, nor after a rollback, nor in the
     // caller's transaction.
-    private static void EnqueuedAfterCommit(JobStoreCall store, string queue, DateTimeOffset due) {
-        EnqueuedAfterCommit(store.Session, store.Services, store.Key, queue, due);
+    private static void EnqueuedAfterCommit(JobStoreCall store, string queue, DateTimeOffset due, string? role) {
+        EnqueuedAfterCommit(store.Session, store.Services, store.Key, queue, due, role);
     }
 
     /// <summary>
@@ -781,14 +814,14 @@ internal sealed class SqlJobs(
     /// workers of other nodes when this one cannot start it (<see cref="JobHints"/>).
     /// </summary>
     internal static void EnqueuedAfterCommit(ISqlSession session, IServiceProvider services, string store, string queue,
-        DateTimeOffset due) {
+        DateTimeOffset due, string? role = null) {
         var hints = (JobHints)services.GetService(typeof(JobHints))!;
         if (session.CurrentTransaction is not null
             && services.GetService(typeof(ISqlSessionEnlistment)) is ISqlSessionEnlistment enlistment) {
-            ((JobsCommitted)services.GetService(typeof(JobsCommitted))!).Add(enlistment, store, queue, due);
+            ((JobsCommitted)services.GetService(typeof(JobsCommitted))!).Add(enlistment, store, queue, due, role);
             return;
         }
 
-        hints.Committed(store, queue, due);
+        hints.Committed(store, queue, due, role);
     }
 }

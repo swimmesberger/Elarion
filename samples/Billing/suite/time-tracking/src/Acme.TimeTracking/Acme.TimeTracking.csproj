@@ -7,15 +7,15 @@
     <Description>The TimeTracking packaged module: its handlers, its data in the time_tracking schema and that schema's migrations. A host references this assembly to compose the module; other modules reference its contract.</Description>
   </PropertyGroup>
 
-  <!-- The module references its contract, Elarion core, one persistence tier (the SQL session) and the outbox its booking
-       publishes to, and the validation that enforces the DataAnnotations on its requests; never another module's
-       implementation (ELMOD018). From NuGet these are the packages Elarion, Elarion.Sql, Elarion.Messaging.Outbox and
-       Elarion.Validation, which bring their generators with them. -->
+  <!-- The module references its contract, Elarion core, one persistence tier (the SQL session) and the
+       validation that enforces the DataAnnotations on its requests; never another module's
+       implementation (ELMOD018). From NuGet these are the packages Elarion, Elarion.Sql and Elarion.Validation, which bring
+       their generators with them. Its booking publishes an integration event through the contract; the application brings
+       the package that delivers it, Elarion.Jobs. -->
   <ItemGroup>
     <ProjectReference Include="..\Acme.TimeTracking.Contract\Acme.TimeTracking.Contract.csproj"/>
     <ProjectReference Include="..\..\..\..\..\..\src\Elarion\Elarion.csproj"/>
     <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Sql\Elarion.Sql.csproj"/>
-    <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Messaging.Outbox\Elarion.Messaging.Outbox.csproj"/>
     <ProjectReference Include="..\..\..\..\..\..\src\Elarion.Validation\Elarion.Validation.csproj"/>
   </ItemGroup>
 

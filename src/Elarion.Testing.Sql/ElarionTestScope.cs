@@ -15,8 +15,8 @@ namespace Elarion.Testing.Sql;
 /// </summary>
 /// <remarks>
 /// Only what runs in this scope is inside the transaction. An HTTP request, a background service and a handler sent
-/// from another scope each open a connection of their own and do not see these writes, and an outbox message the
-/// handlers wrote is never delivered; a test of such code commits and empties the tables instead
+/// from another scope each open a connection of their own and do not see these writes, and a job the
+/// handlers enqueued, the delivery of an event they published included, never runs; a test of such code commits and empties the tables instead
 /// (<see cref="ElarionTestFixture.ResetAsync"/>). A handler that declares an isolation level other than the provider's
 /// default cannot join the transaction and is refused.
 /// </remarks>

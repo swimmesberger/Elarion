@@ -34,6 +34,12 @@ public sealed record JobDescriptor {
     /// <summary>The command the job runs; a class that implements <see cref="ICommand"/>.</summary>
     public required Type CommandType { get; init; }
 
+    /// <summary>
+    /// The integration event whose delivery to one consumer the job is; <see langword="null"/> for a job a caller
+    /// enqueues. Such a job is made by a publish only: <see cref="HandlerType"/> is the consumer, and no command names it.
+    /// </summary>
+    public Type? EventType { get; init; }
+
     /// <summary>The queue the job waits in when its enqueue names none.</summary>
     public string Queue { get; init; } = JobAttribute.DefaultQueue;
 
@@ -78,6 +84,18 @@ public sealed record JobDescriptor {
     /// <see cref="JobKeyAttribute"/>; <see langword="null"/> when the job declares none.
     /// </summary>
     public Func<object, string>? Key { get; init; }
+
+    /// <summary>
+    /// Whether the jobs of one key run in the order in which their enqueues committed (<see cref="JobKeyAttribute.InOrder"/>).
+    /// Needs a <see cref="Key"/> and <see cref="WhenWaiting.Add"/>.
+    /// </summary>
+    public bool InOrder { get; init; }
+
+    /// <summary>
+    /// Whether the jobs behind one that failed for good go on (<see cref="JobKeyAttribute.ContinueAfterFailure"/>). Only
+    /// with <see cref="InOrder"/>.
+    /// </summary>
+    public bool ContinueAfterFailure { get; init; }
 
     /// <summary>
     /// The scope of the job's <see cref="JobKeyAttribute"/> when it names a member: what the key of a value given to

@@ -14,7 +14,9 @@ namespace Elarion.Abstractions.Pipeline;
 /// <para>
 /// The handler owns atomicity: open a transaction itself (<c>db.Database.BeginTransactionAsync</c>, or
 /// <c>IUnitOfWork.BeginAsync</c>) around the writes that must commit together. <c>[Idempotent]</c> commands and the
-/// inbox of integration-event consumers own their transaction regardless; the attribute does not change them.
+/// inbox of integration-event consumers own their transaction regardless; the attribute does not change them. Where the
+/// job store delivers the event there is no inbox: the consumer then runs in no transaction, its delivery ends after it
+/// returned, and a node lost in between runs it again.
 /// </para>
 /// </remarks>
 /// <example>

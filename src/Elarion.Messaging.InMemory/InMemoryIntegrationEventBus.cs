@@ -27,7 +27,7 @@ internal sealed class InMemoryIntegrationEventBus(EventDispatchScope scope, ITen
         EventTelemetry.RecordPublish(typeof(TEvent).Name, EventPlane.Integration);
 
         // The per-publish message id: the in-memory tier delivers each envelope once, but assigning the id keeps
-        // the consumer-visible contract (IEventContext.MessageId, the inbox key) identical to the outbox tier.
+        // the consumer-visible contract (IEventContext.MessageId, the inbox key) identical to the job store's.
         var context =
             new EventContext<TEvent>(@event, Guid.CreateVersion7(), EventPlane.Integration, Guid.CreateVersion7());
         // Capture the publisher's trace context and tenant now — delivery happens after commit on a pump thread

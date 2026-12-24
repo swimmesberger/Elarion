@@ -197,9 +197,15 @@ internal sealed class JobRun : IJobContext {
         };
     }
 
-    /// <summary>Whether <paramref name="request"/> is the very command instance the worker dispatched in this scope.</summary>
+    /// <summary>
+    /// Whether <paramref name="request"/> is the very command instance the worker dispatched in this scope, or the event a
+    /// delivery hands to its consumer. An event that is a struct has no instance the consumer's pipeline would keep, so it
+    /// is told by its value.
+    /// </summary>
     public bool IsDispatched(object? request) {
-        return _command is not null && ReferenceEquals(_command, request);
+        if (_command is not EventDelivery { Event: var delivered }) return _command is not null && ReferenceEquals(_command, request);
+
+        return ReferenceEquals(delivered, request) || delivered is ValueType && delivered.Equals(request);
     }
 
     /// <summary>Forgets an earlier completion, when the stage starts a run of the handler's transaction.</summary>

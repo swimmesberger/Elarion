@@ -55,7 +55,6 @@
     <Project Path="src/Elarion.Jobs/Elarion.Jobs.csproj"/>
     <Project Path="src/Elarion.Workflows/Elarion.Workflows.csproj"/>
     <Project Path="src/Elarion.DurableObjects/Elarion.DurableObjects.csproj"/>
-    <Project Path="src/Elarion.Messaging.Outbox/Elarion.Messaging.Outbox.csproj"/>
     <Project Path="src/Elarion.Paging/Elarion.Paging.csproj"/>
     <Project Path="src/Elarion.Resilience/Elarion.Resilience.csproj"/>
     <Project Path="src/Elarion.Settings/Elarion.Settings.csproj"/>

@@ -2,14 +2,17 @@ using System.Collections.Concurrent;
 using AwesomeAssertions;
 using Elarion.Abstractions;
 using Elarion.Abstractions.Jobs;
+using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Jobs;
 using Elarion.Sql;
 using Elarion.Sql.Sqlite;
+using Elarion.Tests.Events;
 using Elarion.Tests.Infrastructure;
 using Elarion.Tests.Migrations;
 using Elarion.Tests.SqlTenancy;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Elarion.Tests.Jobs;
@@ -62,6 +65,53 @@ public sealed class JobTenantStoreTests(SqliteMigrationsFixture fixture) : IClas
         }
         finally {
             await worker.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Spec0104_FR002_UnderAStorePerTenant_AnEventIsDeliveredInTheStoreAndTheTenantOfItsPublish_WhateverAnotherStoreDoes() {
+        var script = new EventScript();
+        var seen = new ConcurrentBag<(string Tag, string? Tenant)>();
+        script.Behavior = call => {
+            seen.Add((call.Event.Tag, call.Services.GetRequiredService<ITenantContext>().TenantId));
+            return Task.FromResult(Result.Success());
+        };
+        await using var host = TenantHost.Create(services => {
+            services.AddElarionSqliteTenantStores(_catalog, _directory);
+            services.AddLogging();
+            JobStoreRegistration.Add(services, StoreHost.Sql, new JobScript());
+            services.AddSingleton(script);
+            EventTestsModuleElarionModuleServices.ConfigureDefaultServices(services);
+        });
+        await host.MigrateAsync(Ct);
+        foreach (var tenant in new[] { "acme", "broken", "globex" }) await host.Stores.ProvisionAsync(tenant, cancellationToken: Ct);
+        // One store without its table fails at every read; the others are delivered.
+        await using (var broken = host.Enter("broken"))
+            await broken.ServiceProvider.GetRequiredService<ISqlSession>().ExecuteAsync($"DROP TABLE elarion_jobs", Ct);
+
+        await PublishAsync("acme", "wile");
+        await PublishAsync("globex", "hank");
+        var worker = host.Services.GetRequiredService<JobWorker>();
+        var logs = host.Services.GetRequiredService<JobLogs>();
+        await worker.StartAsync(Ct);
+        try {
+            await Wait.UntilAsync(() => seen.Count == 2 && logs.Has(LogLevel.Error, "broken"));
+        }
+        finally {
+            await worker.StopAsync(CancellationToken.None);
+        }
+
+        seen.Should().BeEquivalentTo([("wile", "acme"), ("hank", "globex")]);
+        logs.Has(LogLevel.Error, "acme").Should().BeFalse();
+        logs.Has(LogLevel.Error, "globex").Should().BeFalse();
+        // In no tenant there is no store the event could wait in.
+        await using var none = host.Services.CreateAsyncScope();
+        var act = () => none.ServiceProvider.GetRequiredService<IIntegrationEventBus>().PublishAsync(new OrderPaid("nobody"), Ct).AsTask();
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*tenant*");
+
+        async Task PublishAsync(string tenant, string tag) {
+            await using var scope = host.Enter(tenant);
+            await scope.ServiceProvider.GetRequiredService<IIntegrationEventBus>().PublishAsync(new OrderPaid(tag), Ct);
         }
     }
 

@@ -277,7 +277,7 @@ module's relation is `ELMOD021`), and leaves an orphaned stream rather than sile
 removed ([When the composition changes](/docs/capabilities/migrations#when-the-composition-changes)). The by-id
 reference discipline above is what keeps each promotion cheap. A module that owns its data collaborates with the
 rest of the system only through a [`[ModuleContract]`](/docs/concepts/cross-module-communication), its read
-surface and integration events (the outbox), exactly as modules already do, so promoting one is mostly moving
+surface and integration events, exactly as modules already do, so promoting one is mostly moving
 files and moving its tables into the new schema. Stage 3 adds a boundary enforced by the compiler
 (separate assemblies) rather than the analyzer, which is the heavier guarantee real data separation deserves.
 

@@ -33,7 +33,7 @@ The engine is **database-neutral**; a provider package supplies the SQL and lock
 | `Elarion.Sql.Sqlite` | `AddElarionSqlite` + `AddElarionMigrations` | Single-node / edge hosts on a local file (one file per node) | `Microsoft.Data.Sqlite` |
 
 Elarion is designed for PostgreSQL. SQLite is supported as a second-class database: some features work differently
-there, and others need PostgreSQL, the outbox for example
+there, and others need PostgreSQL, [durable objects](/docs/capabilities/durable-objects) for example
 ([ADR-0226](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0226-postgresql-first-sqlite-second.md)).
 
 Each provider package ships the migration engine **alongside the EF-free tier's access half** — generated
@@ -512,12 +512,11 @@ registers its stream and its steps in its registration call, so the host only ca
 streams keep their tables in the application's schema and name their history table instead
 (`MigrationStream.HistoryTableName`):
 
-The outbox, idempotency, actor-snapshot, audit-trail and job registrations are made by `builder.AddElarion(…)` when
+The idempotency, actor-snapshot, audit-trail and job registrations are made by `builder.AddElarion(…)` when
 their packages are referenced and the host names its database; the others are host calls.
 
 | Registration | Stream | History table | Tables |
 | --- | --- | --- | --- |
-| `AddElarionOutbox()` | `Elarion.Outbox` | `elarion_outbox_schema_history` | `elarion_outbox_messages` |
 | `AddElarionPostgreSqlIdempotency()` | `Elarion.Idempotency` | `elarion_idempotency_schema_history` | `elarion_idempotency_keys` |
 | `AddElarionJobs()` | `Elarion.Jobs` | `elarion_jobs_schema_history` | `elarion_jobs`, `elarion_job_workers`, `elarion_job_schedules`, `elarion_job_once` |
 | `AddElarionJobs()`, under a store per tenant | `Elarion.Jobs.Catalog` (catalog) | `elarion_catalog_jobs_schema_history` | `elarion_catalog_jobs`, `elarion_catalog_job_workers`, `elarion_catalog_job_schedules`, `elarion_catalog_job_once` |
@@ -688,7 +687,7 @@ schema to put it behind a boundary ([Module migration streams](#module-migration
    its read surface that exist; a relation that left the surface is taken back, and one the migrations did not create
    is a warning.
 6. At the end, lets every module role read and write the tables of the application's schema and use its sequences,
-   now and later, because the framework's stores (the outbox, idempotency records, the audit trail) are written by
+   now and later, because the framework's stores (the jobs, idempotency records, the audit trail) are written by
    every module; the application's history table stays the application's.
 
 A view runs with its owner's rights, so a reader reads the surface view without any right on the tables under it.
@@ -744,7 +743,7 @@ module, or a process that serves one module.
 - **Every connection of the host's data source carries the role**, the listening ones too: client events across the
   nodes (`Elarion.ClientEvents.PostgreSql`, which listens on the host's data source by default) and the hints that wake
   the job worker on other nodes. On a database that has no roles yet such a connection cannot open; every service that
-  opens one at start logs the failure and tries again (the listeners, the job worker, the outbox delivery, node timers,
+  opens one at start logs the failure and tries again (the listeners, the job worker, node timers,
   the settings refresher) or gives up a check it makes once (the login check under `EnforceTenantRows()`, the
   re-protection of secret settings, the Web Push key warm-up), and none stops the host.
 - **Some connections stay the login's, on purpose.** The migration's and `db drop-stream`'s, which create and drop the

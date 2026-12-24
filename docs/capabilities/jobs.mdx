@@ -332,8 +332,47 @@ member, the scope is one constant key and every job that names it runs alone: `[
   command.
 - The key holds for the whole run, so it also serializes `[NoTransaction]` jobs. It holds between jobs only, not for
   direct calls of the handler.
-- A key promises no order between the jobs that wait for it.
+- A key promises no order between the jobs that wait for it, unless it [declares one](#jobs-of-a-key-in-order).
 - A running job excludes every other job of its key across the tenants of one database, as `[Exclusive]` does.
+
+### Jobs of a key in order
+
+A warehouse must hear of an order's changes as they happened: created, paid, cancelled. `InOrder` runs the jobs of one
+key one after another, in the order in which their enqueues committed:
+
+```csharp
+[Job("orders.sync"), NoTransaction]
+[JobKey("order", nameof(Command.OrderId), InOrder = true)]
+public sealed class SyncOrder(/* … */) : IHandler<SyncOrder.Command> { /* … */ }
+```
+
+The jobs of order 42 follow one another; those of order 43 run beside them, on any node.
+
+- **A job keeps its place** while it waits, runs or waits for a retry, so nothing overtakes a failed attempt. A job with
+  a later due time holds up the jobs behind it as well.
+- **A job that failed for good blocks the jobs behind it,** and so does one that was interrupted. Correct the cause and
+  retry it with `RetryAsync`, or skip it with `CancelAsync`; then the next one runs. It is not deleted while it blocks
+  its key, however old it gets.
+- **`ContinueAfterFailure = true`** lets the jobs behind it go on instead. A retry then puts the failed job behind those
+  that wait, and so does the retry of a job that was skipped.
+- **A blocked job** is `Waiting` with `JobInfo.Blocked` set, and `DueAt` is the time it was enqueued for. It does not
+  count as overdue. `JobInfo.HoldsKey` marks the failed or interrupted job that stands in the way.
+- **The order holds among all jobs of the scope that declare it,** whatever their names and queues. A job of the scope
+  without `InOrder` is only kept apart from the running one.
+- **Only with `WhenWaiting.Add`,** the default: a job that is replaced or merged has no one place. Another value, and
+  `ContinueAfterFailure` without `InOrder`, is the build error `ELJOB006`.
+
+What the order costs, on PostgreSQL:
+
+- **Two enqueues of one key wait for each other's commit,** which is what gives them an order. While a transaction that
+  enqueued stays open, the end of the key's running job waits too. Keep the transaction short, and enqueue late in it.
+- **Two transactions that enqueue for the same two keys in different order can deadlock.** PostgreSQL ends one, and a
+  command [runs again](/docs/concepts/persistence-and-transactions#declaring-the-transaction). Enqueue in the order of
+  the keys to avoid it.
+- **Ordered jobs run a little slower:** with 100 keys one node ran about 2,400 per second where unordered jobs ran 2,750,
+  and ten nodes 3,400 instead of 5,550.
+- **Turning it on:** jobs that were enqueued before the key declared an order, or by a node of the former version, have
+  no place. They are kept apart from the running job and nothing more.
 
 ## One waiting job
 
@@ -483,6 +522,25 @@ await jobs.EnqueueAsync(
   keeps its own under `Keep`. See [One waiting job](#one-waiting-job).
 - **A schedule's job** waits in the job's own queue. A [hand-out to every tenant](#handing-work-out-to-every-tenant)
   names the queue in `TenantJobsOptions.Queue`.
+
+### Binding a job to a role
+
+A gateway holds the connections to its devices in one process, the holder of the
+[role](/docs/capabilities/coordination) `gateway`. A job that pushes firmware must run there and nowhere else, so the
+enqueue names the role:
+
+```csharp
+await jobs.EnqueueAsync(new PushFirmware.Command { DeviceId = id }, new JobOptions { Role = "gateway" }, ct);
+```
+
+- **Only the holder starts it.** While no process holds the role, the job waits. It uses up no attempt and holds up no
+  other job.
+- **The role is checked again right before the job starts.** When it moved to another node meanwhile, the job waits for
+  the new holder. A role that is lost while the job runs does not stop it.
+- **The job keeps its role** through a retry and a takeover after a crash, and `JobInfo.Role` tells it. Under
+  `WhenWaiting.Replace` and `Merge` the waiting job takes the role of the new enqueue, under `Keep` it keeps its own.
+- **The process needs the role's lease** ([`AddElarionPostgreSqlRoleLease`](/docs/capabilities/coordination)). A role that nobody
+  asks for has no holder, so its jobs wait for ever.
 
 ### A priority among queues
 
@@ -815,11 +873,12 @@ JobRetryOutcome retried = await jobs.RetryAsync(id, ct);
 ```
 
 - **`GetAsync`** answers the job as the store holds it, on every node: its state, attempts, due time, start, end,
-  last error, [postponement](#when-another-system-is-busy) and
+  last error, role, [place in its key](#jobs-of-a-key-in-order), [postponement](#when-another-system-is-busy) and
   [latest progress](#long-jobs-progress-and-saved-state). A job is `Waiting`, `Running`, `Succeeded`, `Failed`, `Interrupted`, `Cancelled` or `Superseded`.
 - **`CancelAsync`** answers `Cancelled` for a waiting job, which then never runs, and `StopRequested` for a running
   one: its cancellation token is cancelled on the node that runs it, and the job ends as cancelled when its handler
-  stops for it. A job that had ended answers `AlreadyEnded`.
+  stops for it. A failed or interrupted job that blocks its [ordered key](#jobs-of-a-key-in-order) is skipped and answers
+  `Cancelled` too. Any other job that had ended answers `AlreadyEnded`.
 - **`RetryAsync`** lets a failed, interrupted or cancelled job wait again, due now and with a fresh number of
   attempts. The job keeps its saved state, so it goes on where it stopped. It answers `NotRetryable` for a job that has not ended, succeeded or was superseded, and `NewerWaits` when
   a newer job of its tenant, name and key waits under `Keep`, `Replace` or `Merge`.
@@ -900,6 +959,7 @@ Jobs are designed for PostgreSQL and also work on SQLite, with these differences
 - On PostgreSQL, moving a job whose process died never waits long for a transaction of the application that still
   holds the job's row: the job stays as it is and is tried at the next poll. SQLite has no such case.
 - Nodes wake each other on PostgreSQL only. On SQLite the workers poll; all processes on one file are on one machine.
+- The order of a key holds on both. SQLite's one writer gives enqueues their order, so none waits for a lock of the key.
 - A once-key and the waiting job of a key work on both. On SQLite the keys of a deleted job go by a trigger as well,
   because a connection string can switch its foreign keys off.
 
@@ -911,10 +971,12 @@ Jobs are designed for PostgreSQL and also work on SQLite, with these differences
   [integration event](/docs/capabilities/events); see
   [Job, event or after-commit work](/docs/concepts/background-work#job-event-or-after-commit-work).
 - **Not a job engine for any volume.** The defaults target one to ten nodes on the one PostgreSQL the application
-  already runs. Workers claim one after another, so the database sets the ceiling and more nodes do not raise it: in
-  the [measurement behind the design](https://github.com/swimmesberger/Elarion/blob/main/specs/0068-durable-jobs.plan.md),
-  one PostgreSQL on a developer machine started 2,700 to 3,200 jobs per second with ten nodes and handlers that do
-  nothing.
+  already runs, which sets the ceiling: in the
+  [measurement behind the design](https://github.com/swimmesberger/Elarion/blob/main/specs/0068-durable-jobs.plan.md),
+  one PostgreSQL on a developer machine started about 5,500 jobs per second with ten nodes and handlers that do nothing.
+  Nodes take jobs side by side, except where a start is checked against what every node runs: jobs with a `[JobKey]`, and
+  queues with a limit across nodes (`AcrossNodes`), are taken by one node at a time. Where many starts per second matter,
+  give jobs with a key a queue of their own.
   Everything that runs as a job shares that ceiling: a [schedule](/docs/capabilities/schedules-and-timers)'s runs, every advance of
   a [workflow](/docs/capabilities/workflows) and each of its steps that is a job, and the alarm of a
   [durable object](/docs/capabilities/durable-objects). Beyond that tier, run a dedicated job engine beside Elarion.

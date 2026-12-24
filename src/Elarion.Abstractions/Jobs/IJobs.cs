@@ -81,7 +81,9 @@ public interface IJobs {
 
     /// <summary>
     /// Cancels the job with <paramref name="id"/>: a waiting job never runs; a running job's cancellation token is
-    /// cancelled on the node that runs it, and the job ends as cancelled when its handler stops for it.
+    /// cancelled on the node that runs it, and the job ends as cancelled when its handler stops for it. A job of an ordered
+    /// key (<see cref="JobKeyAttribute.InOrder"/>) that failed or was interrupted and blocks the jobs behind it is skipped:
+    /// it ends as cancelled, and the next one is due.
     /// </summary>
     /// <param name="id">The id an enqueue answered.</param>
     /// <param name="ct">Cancels the request, not the job.</param>
@@ -95,7 +97,9 @@ public interface IJobs {
     /// Lets a failed, interrupted or cancelled job wait again, due now and with a fresh number of attempts, as if it
     /// were new. For an operator who fixed what made it fail, or who decided that an interrupted job may run again. The
     /// job keeps the state it saved (<see cref="IJobContext.SaveAsync{T}"/>), so it goes on where it stopped, and its
-    /// last progress until it reports again.
+    /// last progress until it reports again. A job of an ordered key (<see cref="JobKeyAttribute.InOrder"/>) that blocks
+    /// the jobs behind it runs in its place; one that gave its place up, because it was cancelled or the key goes on after
+    /// a failure, goes behind the jobs of its key that wait.
     /// </summary>
     /// <param name="id">The id an enqueue answered.</param>
     /// <param name="ct">Cancels the request.</param>
@@ -233,6 +237,30 @@ public sealed record JobOptions {
     /// </code>
     /// </example>
     public string? Queue { get; init; }
+
+    /// <summary>
+    /// The role the job belongs to, or <see langword="null"/>, the default, for a job every node may run: only a process
+    /// that holds the role's lease (<see cref="Coordination.IRoleLease"/>) starts it, and while none holds it, the job
+    /// waits. For work that must run beside something only the holder of the role has, such as the connections of a
+    /// gateway.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The process looks at its lease again right before the job starts: when the role moved meanwhile, the job waits
+    /// again and no attempt is used up. A role lost while the job runs does not stop it.
+    /// </para>
+    /// <para>
+    /// The job keeps the role through a retry and a takeover after a crash. When a job of the same key waits,
+    /// <see cref="WhenWaiting.Replace"/> and <see cref="WhenWaiting.Merge"/> give it this role, and
+    /// <see cref="WhenWaiting.Keep"/> leaves it its own.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// await jobs.EnqueueAsync(new PushFirmware.Command { DeviceId = id }, new JobOptions { Role = "gateway" }, ct);
+    /// </code>
+    /// </example>
+    public string? Role { get; init; }
 }
 
 /// <summary>What an enqueue did: the job's id, and whether it created the job or changed one that waited.</summary>
@@ -313,6 +341,12 @@ public sealed record JobInfo {
     /// <summary>The queue the job waits in.</summary>
     public required string Queue { get; init; }
 
+    /// <summary>
+    /// The role whose holder alone runs the job (<see cref="JobOptions.Role"/>), or <see langword="null"/> when every node
+    /// may.
+    /// </summary>
+    public string? Role { get; init; }
+
     /// <summary>Where the job stands.</summary>
     public required JobState State { get; init; }
 
@@ -324,6 +358,19 @@ public sealed record JobInfo {
 
     /// <summary>The time before which the job does not start, or did not start.</summary>
     public required DateTimeOffset DueAt { get; init; }
+
+    /// <summary>
+    /// Whether the job waits behind another job of its ordered key (<see cref="JobKeyAttribute.InOrder"/>), whatever its
+    /// <see cref="DueAt"/> says: it starts once every job before it gave its place up.
+    /// </summary>
+    public bool Blocked { get; init; }
+
+    /// <summary>
+    /// Whether the job failed or was interrupted and keeps its place in its ordered key
+    /// (<see cref="JobKeyAttribute.InOrder"/>), so no job behind it starts until it is run again
+    /// (<see cref="IJobs.RetryAsync"/>) or skipped (<see cref="IJobs.CancelAsync"/>).
+    /// </summary>
+    public bool HoldsKey { get; init; }
 
     /// <summary>When the last attempt started; <see langword="null"/> before the first.</summary>
     public DateTimeOffset? StartedAt { get; init; }
@@ -403,7 +450,9 @@ public sealed record JobProgress {
 /// <summary>What <see cref="IJobs.CancelAsync"/> did. Written to JSON by its member name (spec 0082).</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<JobCancelOutcome>))]
 public enum JobCancelOutcome {
-    /// <summary>The job waited, and now never runs.</summary>
+    /// <summary>
+    /// The job waited, or it had failed and blocked the jobs of its ordered key, and now never runs.
+    /// </summary>
     Cancelled,
 
     /// <summary>The job runs, and its cancellation token is being cancelled; it ends as cancelled when its handler stops.</summary>

@@ -7,7 +7,7 @@ namespace Elarion.Abstractions.Auditing;
 /// </summary>
 /// <remarks>
 /// Capture is opt-in per entity on purpose (fail-closed): auto-capturing every column risks recording
-/// sensitive values, and opt-in keeps framework tables (outbox, idempotency, the audit log itself) out of
+/// sensitive values, and opt-in keeps framework tables (jobs, idempotency, the audit log itself) out of
 /// capture. Exclude individual properties with <see cref="AuditIgnoreAttribute"/>. Writes that bypass the
 /// change tracker (<c>ExecuteUpdate</c>/<c>ExecuteDelete</c>/raw SQL) are never captured automatically — the
 /// handler records those via <see cref="IAuditScope.AddChange"/> (ADR-0045).

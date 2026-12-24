@@ -308,10 +308,13 @@ export interface RpcMethods {
       name: string
       key?: string | null | undefined
       queue: string
+      role?: string | null | undefined
       state: "Waiting" | "Running" | "Succeeded" | "Failed" | "Interrupted" | "Cancelled" | "Superseded"
       attempts: number
       enqueuedAt: string
       dueAt: string
+      blocked: boolean
+      holdsKey: boolean
       startedAt?: string | null | undefined
       endedAt?: string | null | undefined
       plannedFor?: string | null | undefined
@@ -366,10 +369,13 @@ export interface RpcMethods {
       name: string
       key?: string | null | undefined
       queue: string
+      role?: string | null | undefined
       state: "Waiting" | "Running" | "Succeeded" | "Failed" | "Interrupted" | "Cancelled" | "Superseded"
       attempts: number
       enqueuedAt: string
       dueAt: string
+      blocked: boolean
+      holdsKey: boolean
       startedAt?: string | null | undefined
       endedAt?: string | null | undefined
       plannedFor?: string | null | undefined

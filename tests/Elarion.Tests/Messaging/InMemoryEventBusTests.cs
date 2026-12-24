@@ -135,14 +135,14 @@ public sealed class InMemoryEventBusTests {
         await provider.GetRequiredService<EventRecorder>().WaitForAsync(1, cts.Token);
 
         // The in-memory tier assigns a per-publish message id and seeds it into the delivery scope, so the
-        // consumer-visible contract (IEventContext.MessageId, the inbox key) matches the outbox tier.
+        // consumer-visible contract (IEventContext.MessageId, the inbox key) matches the job store's.
         contextMessageId.Should().NotBeNull();
         seededKey.Should().Be(contextMessageId!.Value.ToString("N"));
 
         await pump.StopAsync(cts.Token);
     }
 
-    // ADR-0166: the consumer runs in a scope inside the publisher's tenant, as the outbox delivers.
+    // ADR-0166: the consumer runs in a scope inside the publisher's tenant, as the job store delivers.
     [Theory]
     [InlineData("acme", "acme")]
     [InlineData(null, null)]

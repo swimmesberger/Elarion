@@ -89,17 +89,17 @@ await integrationEvents.PublishAsync(new InvoiceCreated(invoice.Id, client.Email
 ```
 
 `PublishAsync<TEvent> where TEvent : IIntegrationEvent` only **records** the event; the configured
-backend delivers it after commit. Because delivery happens later on its own scope, integration consumers
-run **at-least-once** and **without an ordering guarantee**. Handler-form consumers are deduped by the
-**built-in inbox** by default; write them order-independent, and see
-[Consuming events](/docs/capabilities/events/consuming-events#handling-duplicates) for what the inbox
-covers and when to opt out. Unlike a domain-event handler, an integration-event handler runs on a
-**fresh post-commit scope** with its own `DbContext` and transaction, so the full pipeline is exactly
-right (the inbox decorator owns that transaction, claiming the message id atomically with the consumer's
-writes).
+backend delivers it after commit. With the job store each consumer gets a [durable job](/docs/capabilities/jobs) of its
+own, which is retried alone and shown to the operator when it fails. An event nobody consumes writes nothing.
+
+Integration consumers run **without an ordering guarantee**, so write them order-independent. Unlike a domain-event
+handler, an integration-event handler runs on a **fresh post-commit scope** with its own `DbContext` and transaction, so
+the full pipeline is exactly right. Its delivery is marked done in that same transaction, so its database work takes
+effect once; a method-form consumer runs at least once. See
+[Handling duplicates](/docs/capabilities/events/consuming-events#handling-duplicates).
 
 This is the **only broker-portable plane**: an alternative backend implements *only*
-`IIntegrationEventBus`. Two backends ship — a best-effort in-memory tier and the durable transactional outbox.
+`IIntegrationEventBus`. Two backends ship — the durable job store and a best-effort in-memory tier.
 See [Event backends](/docs/capabilities/events/backends) for the choice and the wiring.
 
 ## Choosing a plane
@@ -138,10 +138,10 @@ whose namespace falls under no module is reported (`ELEVT003`, warning) so it is
 
 <Cards>
   <Card title="Consuming events" href="/docs/capabilities/events/consuming-events">
-    Declare consumers in the handler form or the method form, on either plane, and keep them idempotent.
+    Declare consumers in the handler form or the method form, on either plane, name them, and keep them idempotent.
   </Card>
   <Card title="Event backends" href="/docs/capabilities/events/backends">
-    Choose between the best-effort in-memory integration bus and the durable transactional outbox, and wire it.
+    How the durable job store delivers events, and when to take the best-effort in-memory bus instead.
   </Card>
   <Card title="Client events (near-realtime)" href="/docs/capabilities/events/client-events">
     Push after-commit facts to connected browsers as invalidation hints over Server-Sent Events.
@@ -150,6 +150,6 @@ whose namespace falls under no module is reported (`ELEVT003`, warning) so it is
     Use an actor-owned sequence with completion, bounded replay, and reconnect resume when every item matters.
   </Card>
   <Card title="Tutorial: Background work" href="/docs/tutorial/background-work">
-    Publish an integration event on invoice creation and deliver it durably through the outbox.
+    Publish an integration event on invoice creation and let the job store deliver it.
   </Card>
 </Cards>

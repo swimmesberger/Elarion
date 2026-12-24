@@ -135,7 +135,7 @@ internal sealed class ModuleRolePlan {
 
     /// <summary>
     /// What the application's role shares with the module roles, run as the application's role, which owns the objects:
-    /// the framework's stores are written in every module's transaction (the outbox, the idempotency record, the audit
+    /// the framework's stores are written in every module's transaction (the jobs, the idempotency record, the audit
     /// trail), so every module may read and write the tables of the application's schema and use its sequences, those
     /// created later included; the application stream's history stays the application's.
     /// </summary>

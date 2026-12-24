@@ -20,7 +20,7 @@ public enum ElarionCapability {
     /// <summary>A handler is <c>[Resilient]</c>: an <c>IResiliencePipelineRunner</c> (Elarion.Resilience).</summary>
     Resilience = 2,
 
-    /// <summary>A handler is <c>[Idempotent]</c> or an inbox consumer: an <c>IIdempotencyStore</c>.</summary>
+    /// <summary>A handler is <c>[Idempotent]</c>: an <c>IIdempotencyStore</c>.</summary>
     Idempotency = 3,
 
     /// <summary>A handler is <c>[Auditable]</c>: an <c>IAuditTrail</c> (Elarion.Auditing.PostgreSql).</summary>
@@ -60,7 +60,13 @@ public enum ElarionCapability {
     /// <c>Elarion.DurableObjects</c> registers on PostgreSQL, on the job store. The use names the object's class in
     /// <see cref="ElarionCapabilityUse.Handler"/>.
     /// </summary>
-    DurableObjects = 12
+    DurableObjects = 12,
+
+    /// <summary>
+    /// A handler consumes an integration event (<c>[ConsumeEvent]</c>, spec 0104) and is to take effect once per message:
+    /// the job store delivers it, or the host's other bus delivers it and an <c>IIdempotencyStore</c> keeps the inbox.
+    /// </summary>
+    EventConsumers = 13
 }
 
 /// <summary>

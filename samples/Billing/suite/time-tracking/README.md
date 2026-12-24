@@ -27,7 +27,7 @@ an application references the packages; inside the sample they build from source
   implementation is registered."
 - **Its schema**: tables `time_tracking.tasks` and `time_tracking.entries` and the view `time_tracking.entry_list`, in
   its own migration stream (ADR-0143). An entry keeps the target's name as it was when booked.
-- **Its event**: every booking publishes `TimeBooked` through the outbox. An application that does not consume it
+- **Its event**: every booking publishes `TimeBooked`, in the transaction of the booking. An application that does not consume it
   writes nothing (ADR-0195).
 - **Its schema snapshot**: a packaged module's records and statements are checked against the snapshot of an
   application that composes it. `suite/Directory.Build.props` points `SuiteSqlSchemaSnapshot` at it, so this folder

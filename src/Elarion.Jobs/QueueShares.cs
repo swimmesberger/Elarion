@@ -13,8 +13,21 @@ internal readonly record struct QueueRoom(
 /// Its queues with their room, priority and weight. One without room stays in the list, so that its turns pass while it is
 /// at its limit.
 /// </param>
-/// <param name="Places">How many jobs it may start, across queues.</param>
-internal sealed record NodeRoom(IReadOnlyList<QueueRoom> Queues, int Places);
+/// <param name="Places">How many jobs it may start, across <paramref name="Queues"/>.</param>
+internal sealed record NodeRoom(IReadOnlyList<QueueRoom> Queues, int Places) {
+    /// <summary>
+    /// The queue of the deliveries of events with its own room, which takes none of <see cref="Places"/> and no turn of the
+    /// other queues (spec 0104, FR-005); <see langword="null"/> when no event has a consumer.
+    /// </summary>
+    public QueueRoom? Events { get; init; }
+
+    /// <summary>How many jobs of <paramref name="queue"/> the node may start when it starts no other.</summary>
+    public int RoomOf(string queue) {
+        if (Events is { } events && events.Queue == queue) return events.Room;
+
+        return Math.Min(Places, Queues.FirstOrDefault(candidate => candidate.Queue == queue).Room);
+    }
+}
 
 /// <summary>
 /// How the queues of one store share the jobs this node starts there (ADR-0253): by priority, and among the queues of one

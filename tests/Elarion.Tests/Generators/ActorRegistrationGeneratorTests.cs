@@ -494,6 +494,9 @@ public sealed class ActorRegistrationGeneratorTests {
         generated.Should()
             .Contain(
                 "OrderFulfillment_OnShipped_EventRelayRegistration.AddOrderFulfillment_OnShipped_EventRelay(services)");
+        // Spec 0104: its deliveries are stored under the actor's method, and no transaction is held open around the turn.
+        generated.Should().Contain("Name = \"events.Sample.Orders.OrderFulfillmentActor.OnShipped\"");
+        generated.Should().NotContain("TransactionDecorator").And.NotContain("RunsInTransaction = true");
         // Spec 0088, FR-018: the delivery to the relay resolves the relay, and records no standing.
         generated.Should().Contain("serviceProvider.GetRequiredKeyedService<").And.NotContain("ApplicationCall");
     }

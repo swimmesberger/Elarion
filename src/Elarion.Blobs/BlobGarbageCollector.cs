@@ -13,8 +13,8 @@ namespace Elarion.Blobs;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Modeled on the outbox delivery worker: a <see cref="PeriodicTimer"/> drives sweeps, each on its own
-/// DI scope, and a full batch keeps draining without waiting. Unlike the outbox it needs no lease:
+/// A <see cref="PeriodicTimer"/> drives sweeps, each on its own
+/// DI scope, and a full batch keeps draining without waiting. It needs no lease:
 /// <see cref="IBlobLifecycle.DeleteExpiredPendingAsync"/> re-checks the pending state, so it is
 /// idempotent and self-coordinating — running multiple instances, or racing a concurrent commit, only
 /// ever deletes still-pending, still-expired blobs.

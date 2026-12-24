@@ -212,7 +212,7 @@ A packaged module meets its surroundings in four ways, each declared in its cont
 | Way | Direction | Backend | Frontend | When nothing is there |
 |---|---|---|---|---|
 | Module contract | others call it | a `[ModuleContract]` interface, implemented inside the module | its UI entry: components others may render, from its public entry | the caller requires the module (below) |
-| Integration event | it tells others | an `IIntegrationEvent` through the outbox | a client event topic | nobody listens; nothing breaks |
+| Integration event | it tells others | an `IIntegrationEvent`, delivered as one job per consumer | a client event topic | nobody listens; nothing breaks |
 | Extension point | others add to it | a contract the module consumes as a set | a token from `defineExtensionPoint` | a designed empty state |
 | Required port | the host gives it | an interface with exactly one implementation | a service of the shell contract (section 8.5) | the host refuses to start and names the module and the port |
 
@@ -668,8 +668,9 @@ Steps 3, 4, 5 and 6 are independent of each other. Step 7 needs step 5; step 9 n
   [ADR-0204](decisions/0204-modules-ask-the-people-directory-for-names-and-groups.md): the framework's people
   directory, which the host implements once. What a module needs beyond names and groups (a worker's contract, a
   picker that searches people) stays a required port of its own.
-- Whether integration events between packaged modules need the outbox's target groups
-  ([ADR-0062](decisions/0062-role-affine-routing-and-outbox-delivery.md)) or the default fan-out suffices.
+- Whether integration events between packaged modules need target groups of their own. Answered by
+  [ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md): each
+  consumer gets a job of its own.
 - Whether a module's README is generated from its contract: its required ports, extension points, settings and
   permissions.
 

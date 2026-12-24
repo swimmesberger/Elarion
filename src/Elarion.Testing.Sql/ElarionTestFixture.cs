@@ -19,7 +19,7 @@ namespace Elarion.Testing.Sql;
 /// <para>
 /// A test picks one of two clean states. A test that runs handlers in a <see cref="BeginScopeAsync">test scope</see>
 /// gets a transaction that is rolled back afterwards. A test whose code commits — HTTP requests, background services,
-/// the outbox — calls <see cref="ResetAsync"/> first, which empties the tables and writes the required data again. The
+/// jobs and integration events — calls <see cref="ResetAsync"/> first, which empties the tables and writes the required data again. The
 /// fixture remembers that a test committed, and the next test scope resets first, so the two kinds of test mix in one
 /// class.
 /// </para>

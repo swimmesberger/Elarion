@@ -16,7 +16,7 @@ public delegate ValueTask EventSubscriberInvokeDelegate(
 
 /// <summary>Resolves the coarse role that must execute one durable consumer delivery.</summary>
 /// <remarks>
-/// A <see langword="null"/> result means any outbox worker may claim the delivery. The resolver runs
+/// A <see langword="null"/> result means any node may run the delivery. The resolver runs
 /// while publishing, in the publisher's dependency-injection scope, and must not perform remote I/O.
 /// </remarks>
 public delegate string? EventDeliveryRoleResolver(IServiceProvider serviceProvider, object @event);
@@ -32,9 +32,18 @@ public delegate string? EventDeliveryRoleResolver(IServiceProvider serviceProvid
 /// </remarks>
 public sealed record EventSubscriptionDescriptor {
     /// <summary>
-    /// Stable identity of this consumer. Durable outbox fan-out stores it when one publish splits into target groups.
+    /// Identity of this consumer among the composed ones: its class, its method and the event.
     /// </summary>
     public string ConsumerId { get; init; } = string.Empty;
+
+    /// <summary>
+    /// The name the job store keeps the deliveries of an integration event to this consumer under
+    /// (<see cref="ConsumeEventAttribute.Name"/>); empty for a consumer of domain events.
+    /// </summary>
+    public string Name { get; init; } = string.Empty;
+
+    /// <summary>The names the consumer had before; a stored delivery under one of them runs with it.</summary>
+    public IReadOnlyList<string> Aliases { get; init; } = [];
 
     /// <summary>The message type this consumer handles (the dispatch address).</summary>
     public required Type EventType { get; init; }
@@ -42,10 +51,23 @@ public sealed record EventSubscriptionDescriptor {
     /// <summary>The dispatch plane this consumer participates in.</summary>
     public required EventPlane Plane { get; init; }
 
-    /// <summary>The <c>[Service]</c> type that declares the consumer method.</summary>
+    /// <summary>
+    /// The type the consumer is resolved by: the <c>[Service]</c> class that declares the method, or the handler interface
+    /// of a consumer that is a handler.
+    /// </summary>
     public required Type ServiceType { get; init; }
 
-    /// <summary>Ascending fan-out invocation order.</summary>
+    /// <summary>The class that declares the consumer; <see langword="null"/> in a descriptor written by hand.</summary>
+    public Type? ConsumerType { get; init; }
+
+    /// <summary>
+    /// Whether the consumer runs in a transaction of its own, which marks a stored delivery done when it commits: a handler
+    /// of an integration event without <c>[NoTransaction]</c>. The end of any other delivery is written after the consumer
+    /// returned, so it may run again.
+    /// </summary>
+    public bool RunsInTransaction { get; init; }
+
+    /// <summary>Ascending invocation order among the consumers of a domain event.</summary>
     public int Order { get; init; }
 
     /// <summary>

@@ -17,7 +17,9 @@ status: stable
   and the planned one-offs on the outbox; its scale positioning stays in `AGENTS.md`)
 - Amends: [ADR-0123](0123-after-commit-work.md) (a job is the durable form of after-commit work)
 - Amended by: [ADR-0252](0252-a-postponed-job-uses-up-no-attempt-and-may-hold-its-queue.md) (decision 7:
-  `JobError.RetryAfter` postpones the job and uses up no attempt)
+  `JobError.RetryAfter` postpones the job and uses up no attempt) and
+  [ADR-0260](0260-the-job-store-is-the-queue-and-its-claim-stops-waiting-for-the-store.md) (decision 12: claims of
+  jobs without a key, in queues without a limit across nodes, run side by side)
 
 ## Context
 

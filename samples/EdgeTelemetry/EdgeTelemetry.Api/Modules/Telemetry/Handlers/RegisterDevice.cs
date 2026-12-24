@@ -7,8 +7,8 @@ using Elarion.Sql;
 namespace EdgeTelemetry.Api.Modules.Telemetry.Handlers;
 
 /// <summary>
-/// Registers a device at version 1; the insert returns the row as stored. It announces the registration through the
-/// outbox, in the same transaction: the event is delivered only if the device row commits.
+/// Registers a device at version 1; the insert returns the row as stored. It announces the registration with an
+/// integration event, in the same transaction: the event is delivered only if the device row commits.
 /// </summary>
 /// <remarks>
 /// The handler checks that the device is new and then inserts it. Two registrations of one device at the same time would

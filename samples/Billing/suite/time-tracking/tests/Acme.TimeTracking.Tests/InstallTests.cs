@@ -46,7 +46,7 @@ public sealed class InstallTests(ReferenceHost host) : IClassFixture<ReferenceHo
     }   // rolled back
 
     [Fact]
-    public async Task Booking_InAnApplicationThatConsumesNoTimeBooked_Succeeds_AndWritesNoOutboxRow() {
+    public async Task Booking_InAnApplicationThatConsumesNoTimeBooked_Succeeds_AndWritesNoDelivery() {
         // The module announces TimeBooked whether or not the application reacts; composed alone, nobody does (ADR-0195).
         host.SkipWhenUnavailable();
         await using var scope = await host.BeginScopeAsync(ReferenceHost.Admin, Ct);
@@ -54,7 +54,7 @@ public sealed class InstallTests(ReferenceHost host) : IClassFixture<ReferenceHo
         var booked = await scope.SendAsync<BookTimeCommand, TimeEntry>(
             new BookTimeCommand { TargetId = "t-2", Day = Monday, Minutes = 30 }, Ct);
         var recorded = await scope.GetRequiredService<ISqlSession>().QueryValueAsync<long>(
-            $"SELECT count(*) FROM elarion_outbox_messages", Ct);
+            $"SELECT count(*) FROM elarion_jobs", Ct);
 
         Assert.True(booked.IsSuccess);
         Assert.Equal(0, recorded);

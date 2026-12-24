@@ -194,7 +194,7 @@ They are written once against the [SQL session](/docs/capabilities/sql-mapping#t
 work the same in an EF Core host and an EF-free one, and each brings its tables as a
 [migration stream of its own](/docs/capabilities/migrations#module-migration-streams). Those that take part in a
 request write on the session your context is enlisted in, so their rows commit with what the handler saved: the
-[outbox](/docs/capabilities/events/backends#transactional-outbox), [idempotency and the inbox](/docs/concepts/idempotency),
+[job store](/docs/capabilities/jobs) with its [integration events](/docs/capabilities/events/backends), [idempotency](/docs/concepts/idempotency),
 the [audit trail](/docs/concepts/auditing), the [resource grants](/docs/concepts/resource-authorization#sharing-with-users-and-roles),
 the [settings store](/docs/concepts/settings#the-database-store), the [Web Push stores](/docs/capabilities/web-push#wiring),
 the [WebDAV collection store](/docs/capabilities/caldav#the-published-collection-store), the
@@ -543,7 +543,7 @@ configurations apply in **registration order** — so the order of the `Add…` 
 | --- | --- | --- |
 | `AddElarionTenantScopingEntityFrameworkCore<T>()` | `SavingChanges` — stamps the tenant on added rows | before auditing, so the audit records the stamped tenant |
 | `AddElarionAuditChangeCapture<T>()` | `SavingChanges` — captures the field-level changes | after tenant scoping, so it records the final values |
-| The integration event bus / outbox | after the save or commit | anywhere — it reacts to the commit, not the change set |
+| The in-memory integration event bus | after the save or commit | anywhere — it reacts to the commit, not the change set |
 
 Interceptors added in `UseDbContext`'s delegate run at that call's registration position, which is usually
 first. That is the right place for an application soft-delete interceptor: it turns a deletion into an update

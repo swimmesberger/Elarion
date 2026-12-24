@@ -29,7 +29,11 @@ public sealed class JobsOptions {
     /// </summary>
     public bool RunWorker { get; set; } = true;
 
-    /// <summary>How many jobs this node runs at once, across its queues. Defaults to 10.</summary>
+    /// <summary>
+    /// How many jobs this node runs at once, across its queues. Defaults to 10. The deliveries of integration events, the
+    /// jobs of the queue <c>events</c>, have places of their own beside these: 10 unless <c>Queues:events:PerNode</c> says
+    /// otherwise, so long jobs never keep an event waiting.
+    /// </summary>
     public int MaxConcurrentJobs { get; set; } = 10;
 
     /// <summary>
@@ -62,6 +66,15 @@ public sealed class JobsOptions {
 
     /// <summary>The limits of the queues, by queue name; a queue without an entry is limited by <see cref="MaxConcurrentJobs"/> only.</summary>
     public Dictionary<string, JobQueueOptions> Queues { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// How many jobs of <paramref name="queue"/> this node runs at once, or <see langword="null"/> without a limit of its
+    /// own: the queue of the events has one also when none is set.
+    /// </summary>
+    internal int? PerNodeOf(string queue) {
+        return (Queues.TryGetValue(queue, out var limits) ? limits.PerNode : null)
+               ?? (queue == EventJobs.Queue ? EventJobs.DefaultPerNode : null);
+    }
 
     /// <summary>Reads the values <paramref name="section"/> sets; a value it does not set keeps what code gave it.</summary>
     internal void ReadFrom(IConfiguration section) {
@@ -155,7 +168,7 @@ public sealed class JobsOptions {
 public sealed class JobQueueOptions {
     /// <summary>
     /// How many of the queue's jobs one node runs at once; <see langword="null"/> for no limit of its own, <c>0</c> to keep
-    /// the node out of the queue.
+    /// the node out of the queue. The queue <c>events</c> has 10 places unless set.
     /// </summary>
     public int? PerNode { get; set; }
 
@@ -175,7 +188,7 @@ public sealed class JobQueueOptions {
     /// times.
     /// </para>
     /// <para>
-    /// The order is strict: under a steady load in a higher queue a lower one waits for as long as that load lasts, and
+    /// The queue <c>events</c> has places of its own, so its priority and its weight have no effect. The order is strict: under a steady load in a higher queue a lower one waits for as long as that load lasts, and
     /// <c>jobs.queues.list</c> shows how long by its oldest overdue job. To keep a share for the lower queue, give the
     /// higher one a <see cref="PerNode"/> limit below the node's places (<see cref="JobsOptions.MaxConcurrentJobs"/>): the
     /// places it may not take go to the queues below. A priority holds per node and, under a store per tenant, inside each
@@ -278,6 +291,12 @@ internal sealed record JobTimings {
     /// (FR-048). Every node counts, so the interval bounds what all of them add to the database.
     /// </summary>
     public TimeSpan WaitingRefresh { get; init; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// How often a worker whose application declares an ordered key looks for a first job of a key that is still blocked
+    /// (<see cref="JobOrder.FreeBlockedAsync"/>): what a transaction above read committed on another node can leave.
+    /// </summary>
+    public TimeSpan OrderCheckInterval { get; init; } = TimeSpan.FromSeconds(15);
 
     /// <summary>The defaults.</summary>
     public static readonly JobTimings Default = new();

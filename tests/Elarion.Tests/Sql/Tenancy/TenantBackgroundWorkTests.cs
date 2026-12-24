@@ -1,16 +1,13 @@
 using System.Collections.Concurrent;
-using System.Text.Json;
 using AwesomeAssertions;
 using Elarion.Abstractions.Idempotency;
 using Elarion.Abstractions.Messaging;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Auditing.PostgreSql;
 using Elarion.Idempotency.PostgreSql;
-using Elarion.Messaging.Outbox;
 using Elarion.Sql;
 using Elarion.Sql.Sqlite;
 using Elarion.Sql.Tenancy;
-using Elarion.Tests.Messaging;
 using Elarion.Tests.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -21,8 +18,7 @@ namespace Elarion.Tests.SqlTenancy;
 
 /// <summary>
 /// The framework's background work under a store per tenant (ADR-0164, spec 0033): the loop across stores visits every
-/// tenant store the node serves, with scopes inside the tenant; the outbox delivers each tenant's messages inside it,
-/// the purges run in every store, a tenant that fails does not stop the others, and a host with one database has no
+/// tenant store the node serves, with scopes inside the tenant; the purges run in every store, a tenant that fails does not stop the others, and a host with one database has no
 /// loop and runs its work once.
 /// </summary>
 public sealed class TenantBackgroundWorkTests(SqliteMigrationsFixture fixture)
@@ -59,7 +55,7 @@ public sealed class TenantBackgroundWorkTests(SqliteMigrationsFixture fixture)
         var seen = new ConcurrentBag<(string Tenant, string? First, string? Second)>();
 
         var results = await host.Services.GetRequiredService<IStoreLoop>().ForEachStoreAsync(async (scopes, token) => {
-            // Two scopes of one store, as the outbox opens one to claim and one per message: both inside the tenant.
+            // Two scopes of one store, as a worker opens one to find its work and one for a piece of it: both inside the tenant.
             await using var first = scopes.CreateAsyncScope();
             await using var second = scopes.CreateAsyncScope();
             var tenant = first.ServiceProvider.GetRequiredService<ITenantContext>().TenantId!;
@@ -74,52 +70,6 @@ public sealed class TenantBackgroundWorkTests(SqliteMigrationsFixture fixture)
         seen.Should().OnlyContain(s => s.First == s.Tenant && s.Second == s.Tenant);
         (await host.ContactsAsync("a", Ct)).Should().Equal("owner", "work-a");
         (await host.ContactsAsync("b", Ct)).Should().Equal("owner", "work-b");
-    }
-
-    [Fact]
-    public async Task TheOutboxDeliversEachTenantsMessagesInsideThatTenant() {
-        await using var host = await TwoTenantsAsync(services =>
-            services.AddScoped<IOutboxStore, SqliteTestOutboxStore>());
-        await SqliteTestOutboxStore.CreateAsync(host, "acme", Ct);
-        await SqliteTestOutboxStore.CreateAsync(host, "globex", Ct);
-        await SqliteTestOutboxStore.AppendAsync(host, "acme", new OutboxTestEvent(1, "wile"), Ct);
-        await SqliteTestOutboxStore.AppendAsync(host, "globex", new OutboxTestEvent(2, "hank"), Ct);
-        var consumed = new ConcurrentBag<(string? Tenant, string Name)>();
-
-        await using (var worker = await StartOutboxAsync(host, consumed)) {
-            // A message is marked processed after its consumer ran, so the worker stops once both marks are written.
-            await WaitUntilAsync(async () => consumed.Count >= 2
-                                             && await SqliteTestOutboxStore.PendingAsync(host, "acme", Ct) == 0
-                                             && await SqliteTestOutboxStore.PendingAsync(host, "globex", Ct) == 0);
-        }
-
-        consumed.Should().BeEquivalentTo([("acme", "wile"), ("globex", "hank")]);
-        // The consumer's writes went to the store the event was published in.
-        (await host.ContactsAsync("acme", Ct)).Should().Equal("event-wile", "owner");
-        (await host.ContactsAsync("globex", Ct)).Should().Equal("event-hank", "owner");
-        (await SqliteTestOutboxStore.PendingAsync(host, "acme", Ct)).Should().Be(0);
-        (await SqliteTestOutboxStore.PendingAsync(host, "globex", Ct)).Should().Be(0);
-    }
-
-    [Fact]
-    public async Task ATenantWhoseOutboxFailsDoesNotStopTheOthers() {
-        var logs = new CapturingLoggerProvider();
-        await using var host = await TwoTenantsAsync(services => {
-            services.AddScoped<IOutboxStore, SqliteTestOutboxStore>();
-            services.AddLogging(logging => logging.AddProvider(logs));
-        });
-        // Globex's store has no outbox table: its every claim fails.
-        await SqliteTestOutboxStore.CreateAsync(host, "acme", Ct);
-        await SqliteTestOutboxStore.AppendAsync(host, "acme", new OutboxTestEvent(1, "wile"), Ct);
-        var consumed = new ConcurrentBag<(string? Tenant, string Name)>();
-
-        await using (var worker = await StartOutboxAsync(host, consumed)) {
-            await WaitUntilAsync(() => consumed.Count >= 1 && logs.Errors.Any(e => e.Contains("globex")));
-        }
-
-        consumed.Should().ContainSingle().Which.Should().Be(("acme", "wile"));
-        logs.Errors.Should().Contain(e => e.Contains("Outbox delivery cycle failed in the store of tenant globex"));
-        logs.Errors.Should().NotContain(e => e.Contains("acme"));
     }
 
     [Fact]
@@ -198,38 +148,6 @@ public sealed class TenantBackgroundWorkTests(SqliteMigrationsFixture fixture)
         single.Services.GetService<IStoreLoop>().Should().BeNull();
     }
 
-    private async Task<OutboxWorker> StartOutboxAsync(TenantHost host,
-        ConcurrentBag<(string? Tenant, string Name)> consumed) {
-        var options = new OutboxOptions { PollingInterval = TimeSpan.FromMilliseconds(20) };
-        var dispatcher = new OutboxEventDispatcher(
-            new OutboxConsumerCatalog([
-                new EventSubscriptionDescriptor {
-                    ConsumerId = "consumer",
-                    EventType = typeof(OutboxTestEvent),
-                    Plane = EventPlane.Integration,
-                    ServiceType = typeof(object),
-                    InvokeAsync = async (services, @event, _, token) => {
-                        var name = ((OutboxTestEvent)@event).Name;
-                        await services.GetRequiredService<ISqlSession>()
-                            .ExecuteAsync($"INSERT INTO contacts (id, name) VALUES ({"event-" + name}, {name})", token);
-                        consumed.Add((services.GetRequiredService<ITenantContext>().TenantId, name));
-                    }
-                }
-            ]),
-            options,
-            OutboxTestJson.Instance,
-            host.Services.GetRequiredService<ILoggerFactory>().CreateLogger<OutboxEventDispatcher>());
-        var service = new OutboxDeliveryService(
-            host.Services.GetRequiredService<IServiceScopeFactory>(),
-            dispatcher,
-            options,
-            TimeProvider.System,
-            host.Services.GetRequiredService<ILoggerFactory>().CreateLogger<OutboxDeliveryService>(),
-            host.Services.GetRequiredService<IStoreLoop>());
-        await service.StartAsync(Ct);
-        return new OutboxWorker(service);
-    }
-
     private static async Task<List<string>> AuditIdsAsync(TenantHost host, string tenantId) {
         await using var scope = host.Enter(tenantId);
         var session = scope.ServiceProvider.GetRequiredService<ISqlSession>();
@@ -251,91 +169,6 @@ public sealed class TenantBackgroundWorkTests(SqliteMigrationsFixture fixture)
         while (!await condition()) {
             if (DateTime.UtcNow > deadline) throw new TimeoutException("The background work did not finish in time.");
             await Task.Delay(20, Ct);
-        }
-    }
-
-    private sealed class OutboxWorker(OutboxDeliveryService service) : IAsyncDisposable {
-        public async ValueTask DisposeAsync() {
-            await service.StopAsync(CancellationToken.None);
-            service.Dispose();
-        }
-    }
-
-    /// <summary>
-    /// An outbox of the test's own on the scope's SQL session, for SQLite: the shipped store's claim is PostgreSQL's. It
-    /// shows which store a scope of the worker reaches.
-    /// </summary>
-    private sealed class SqliteTestOutboxStore(ISqlSession session) : IOutboxStore {
-        public static async Task CreateAsync(TenantHost host, string tenantId, CancellationToken ct) {
-            await using var scope = host.Enter(tenantId);
-            await scope.ServiceProvider.GetRequiredService<ISqlSession>().ExecuteAsync(
-                $"CREATE TABLE test_outbox (id TEXT PRIMARY KEY, payload TEXT NOT NULL, processed INTEGER NOT NULL)", ct);
-        }
-
-        public static async Task AppendAsync(TenantHost host, string tenantId, OutboxTestEvent @event,
-            CancellationToken ct) {
-            await using var scope = host.Enter(tenantId);
-            var payload = JsonSerializer.Serialize(@event, OutboxTestJson.Instance.Options);
-            await scope.ServiceProvider.GetRequiredService<ISqlSession>().ExecuteAsync(
-                $"INSERT INTO test_outbox (id, payload, processed) VALUES ({Guid.CreateVersion7().ToString()}, {payload}, 0)",
-                ct);
-        }
-
-        public static async Task<long> PendingAsync(TenantHost host, string tenantId, CancellationToken ct) {
-            await using var scope = host.Enter(tenantId);
-            var connection = await scope.ServiceProvider.GetRequiredService<ISqlSession>().GetConnectionAsync(ct);
-            await using var command = connection.CreateCommand();
-            command.CommandText = "SELECT count(*) FROM test_outbox WHERE processed = 0";
-            return (long)(await command.ExecuteScalarAsync(ct))!;
-        }
-
-        public ValueTask AppendAsync(OutboxMessage message, CancellationToken ct) {
-            throw new NotSupportedException();
-        }
-
-        public async ValueTask<IReadOnlyList<OutboxMessage>> ClaimPendingAsync(Guid lockId, DateTimeOffset leaseUntil,
-            int batchSize, IReadOnlyCollection<string> heldRoles, CancellationToken ct) {
-            var connection = await session.GetConnectionAsync(ct);
-            await using var command = connection.CreateCommand();
-            command.CommandText = "SELECT id, payload FROM test_outbox WHERE processed = 0";
-            await using var reader = await command.ExecuteReaderAsync(ct);
-            var claimed = new List<OutboxMessage>();
-            while (await reader.ReadAsync(ct)) {
-                var id = Guid.Parse(reader.GetString(0));
-                claimed.Add(new OutboxMessage {
-                    Id = id,
-                    MessageId = id,
-                    OccurredOnUtc = DateTimeOffset.UnixEpoch,
-                    EventType = typeof(OutboxTestEvent).FullName!,
-                    Payload = reader.GetString(1),
-                    CorrelationId = id
-                });
-            }
-
-            return claimed;
-        }
-
-        public ValueTask<bool> ReleaseClaimAsync(Guid groupId, Guid lockId, CancellationToken ct) {
-            return ValueTask.FromResult(true);
-        }
-
-        public async ValueTask<bool> MarkProcessedAsync(Guid groupId, Guid lockId, DateTimeOffset processedOnUtc,
-            CancellationToken ct) {
-            await session.ExecuteAsync($"UPDATE test_outbox SET processed = 1 WHERE id = {groupId.ToString()}", ct);
-            return true;
-        }
-
-        public ValueTask<bool> MarkFailedAsync(Guid groupId, Guid lockId, string error, DateTimeOffset retryVisibleAfterUtc,
-            CancellationToken ct) {
-            return ValueTask.FromResult(true);
-        }
-
-        public ValueTask<bool> MarkPermanentlyFailedAsync(Guid groupId, Guid lockId, string error, CancellationToken ct) {
-            return ValueTask.FromResult(true);
-        }
-
-        public ValueTask<int> PurgeProcessedAsync(DateTimeOffset olderThanUtc, CancellationToken ct) {
-            return ValueTask.FromResult(0);
         }
     }
 

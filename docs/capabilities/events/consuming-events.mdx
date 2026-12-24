@@ -1,6 +1,6 @@
 ---
 title: Consuming events
-description: Declare event consumers as handlers or service methods, for both inline domain events and after-commit integration events, and keep them idempotent.
+description: Declare event consumers as handlers or service methods, for both inline domain events and after-commit integration events, name them, and keep them idempotent.
 ---
 
 `[ConsumeEvent]` is the **single, unified way to subscribe** — you never pick a bus or a plane on the
@@ -46,19 +46,24 @@ public sealed class SendInvoiceEmail(IEmailSender email) : IHandler<InvoiceCreat
 Because it *is* a handler, it runs through the **full handler decorator pipeline** — tracing, resilience,
 validation, cache-invalidation — exactly like a command or query handler, and it is discovered,
 registered, and feature-gated by its module like every other handler. The event bus simply becomes one
-more trigger for the same unit of business logic. Use `[ConsumeEvent(Order = n)]` to order fan-out
-subscribers; `Order` ascends, and equal-order consumers run in a stable, generator-determined sequence.
+more trigger for the same unit of business logic.
+
+`[ConsumeEvent(Order = n)]` orders the consumers of one **domain** event; `Order` ascends, and equal-order consumers run
+in a stable, generator-determined sequence. A consumer of an integration event gets a delivery of its own, which waits
+for no other, so an order has no effect there and the build warns (`ELEVT007`). When one reaction must follow another,
+publish an event at the end of the one that comes first.
 
 ### Every consumer is a fan-out subscriber
 
 The event bus is **pub/sub-only**, so a handler-form consumer always returns `Result<Unit>` — use the
 `IHandler<TEvent>` sugar, or the explicit `IHandler<TEvent, Result<Unit>>`. Every matching consumer runs —
 **any number of handler-form consumers may subscribe to one event** (each registers keyed by its own
-identity, so they never shadow one another), interleaved with method-form consumers by `Order`.
+identity, so they never shadow one another), beside the method-form consumers.
 A failed `Result` has no return channel to the publisher, so it surfaces as an
-`EventConsumerFailedException`, which each backend handles per its plane (the in-memory domain bus
-aggregates and rethrows, failing the command; the in-memory integration pump logs and isolates; the
-outbox dispatcher lets it propagate to trigger a retry).
+`EventConsumerFailedException`, which each backend handles per its plane: the domain bus
+aggregates and rethrows, failing the command; the job store ends or retries that consumer's delivery by the
+[kind of its error](/docs/capabilities/events/backends#each-consumer-is-a-job-of-its-own); the in-memory integration pump
+logs and isolates.
 
 A consumer that returns a non-`Unit` `Result<T>` is rejected (`ELEVT005`) on either plane — the bus has no
 response channel. When you need **one typed response** from a single target, that is request/reply, not
@@ -79,8 +84,8 @@ pub/sub: call the target handler directly instead of publishing an event (see
 
 The framework gets the transaction right on its own: the pipeline's
 [transaction stage](/docs/concepts/decorator-pipelines#the-transaction-stage) never wraps a domain-event
-handler, wraps an `[AllowDuplicates]` integration consumer, and leaves an inboxed integration consumer to the
-inbox, which owns its unit of work. Nothing is declared per handler.
+handler and wraps an integration consumer, whose delivery by the job store ends in the same transaction. On another bus
+the [inbox](#the-inbox-on-another-bus) owns that unit of work. Nothing is declared per handler.
 
 ```csharp
 // Domain-event handler: shares the publisher's DbContext and transaction. The transaction stage
@@ -123,13 +128,11 @@ event (see [calling a handler from other code](/docs/concepts/handlers#calling-a
 Beyond the message parameter, a method-form consumer may optionally declare — in any order — an
 `IEventContext` (or `IEventContext<TEvent>`) for the correlation id, the durable message id
 (`MessageId`, the dedup key on the integration plane), and the message, plus a `CancellationToken`.
-Both are supplied by the runtime; omit what you don't need, and use `[ConsumeEvent(Order = n)]` to order
-fan-out subscribers. (The handler form takes the event and an optional `CancellationToken`.)
+Both are supplied by the runtime; omit what you don't need. (The handler form takes the event and an optional
+`CancellationToken`.)
 
-The durable consumer identity is `{service}.{method}({event type})`. Runtime-supplied context and
-`CancellationToken` parameters are intentionally excluded, so adding or removing either does not orphan
-pending outbox deliveries or inbox claims. Two overloads on the same service with the same method name and
-event type would share that identity and are rejected by `ELEVT006`; rename or split one consumer.
+Two overloads on the same service with the same method name and event type would share one identity and are rejected by
+`ELEVT006`; rename or split one consumer.
 
 A class-level `[ConsumeEvent]` on a non-handler class, or a method-form consumer not on a `[Service]`, is
 reported (`ELEVT005`/`ELEVT001`); an invalid signature is `ELEVT002`.
@@ -155,98 +158,107 @@ with [`scope.SendAsApplicationAsync`](/docs/capabilities/testing#running-handler
   "wind down," not "the request was cancelled."
 </Callout>
 
+## The name of a consumer
+
+The job store keeps a delivery under its consumer's name, as it keeps a job under the name of its `[Job]`, and finds the
+consumer by it when the delivery runs. The name also stands on the Jobs page and in the telemetry. Unless you declare one
+it is `events.` and the consumer's full type name, with the method's name for a method form or an actor:
+`events.Billing.Invoicing.Events.ProjectInvoice`.
+
+```csharp
+[ConsumeEvent(Name = "invoices.project")]                       // stays when the class moves
+public sealed class ProjectInvoice(ISqlSession sql) : IHandler<InvoiceCreated> { /* … */ }
+
+// or, when a class without a name was renamed or moved:
+[ConsumeEvent(Aliases = ["events.Billing.Invoicing.Events.ProjectInvoice"])]
+public sealed class InvoiceProjection(ISqlSession sql) : IHandler<InvoiceCreated> { /* … */ }
+```
+
+- **Renaming or moving a class without a name changes its name.** Deliveries that wait at that moment, a retry among
+  them, then belong to a name no build knows. They are not lost and not run: the worker leaves them alone and logs a
+  warning, and `dotnet run -- jobs status` names them. List the former name in `Aliases`, and they run in the new class.
+- A name has the form of a job's name: dot-separated segments that start with a letter and hold letters, digits, `_` and
+  `-`. The build refuses another one (`ELEVT008`). A name that two consumers, jobs or workflows share refuses the start.
+- A domain event is never stored, so `Name` and `Aliases` have no effect on its consumers (`ELEVT007`).
+- An event type is stored inside the delivery as JSON. Change it as you change a job's command: a delivery that waits was
+  written by the version before.
+
 ## Handling duplicates
 
-Integration delivery is **at-least-once**: a consumer can see the same message more than once — a worker
-crash after the consumer ran but before its delivery was finalized, or a lease that expired under
-multiple instances — or a fan-out sibling that failed: consumers sharing a target group (in the common
-unbound case, every consumer of the event) share one retry boundary, so a retry re-runs the siblings that
-already completed. There is no exactly-once
-*delivery*; exactly-once *effect* comes from deduplication on the consumer side. Every redelivery carries
-the **same** `IEventContext.MessageId` (the durable message identity — for the outbox, the published
-message's id, shared by every target group of one publish), so
-that id is the deduplication key. (`CorrelationId` is a *tracing* identifier — don't key dedup on it.)
+With the [job store](/docs/capabilities/events/backends#the-job-store), what a consumer has to do depends on its
+transaction:
 
-**Handler-form consumers get this for free: the inbox is on by default.** Every handler-form consumer
-whose event is an `IIntegrationEvent` is wrapped in an inbox decorator that claims the pair
-*(consumer, message id)* in **the consumer's own transaction** — replacing the plain transaction
-decorator — so the claim commits atomically with the consumer's business writes. A redelivery finds the
-committed claim and is acknowledged as already-done without re-running the consumer; a failed `Result`
-rolls the claim back with the writes, so the message retries. When two workers race the same message,
-the loser waits on the winner's uncommitted claim and then replays it — only a *committed* claim is ever
-acknowledged.
+| Consumer | Its database work | What you do |
+|---|---|---|
+| Handler form (the default) | takes effect **once** | Nothing. The end of the delivery commits with the consumer's writes, so after a crash either both are there or neither is. |
+| Handler form with `[NoTransaction]`, method form, a method of an actor | **at least once** | Make a repeated run harmless, or turn the consumer into a handler. |
 
-Why this must live in *your* transaction rather than the outbox row: the outbox row has the wrong
-**grain**. It is one row per *event* (per target group), finalized by the delivery worker per **group**, on
-the worker's own connection, *after* your consumer's transaction has already committed — and only once
-**every** fan-out consumer in that group has run. Your effect is a fact per *(message, consumer)*, and only a write inside your
-consumer's own transaction can atomically couple "already processed" to the effect itself. The inbox is
-exactly that write, done for you.
+A failed `Result` rolls the consumer's writes back, and the retry starts from nothing. The consumers that succeeded do not
+run again when another one fails.
 
-Two things to know about the default:
-
-- **Durability follows the idempotency store.** The in-memory bus registers the in-memory store (process-local
-  dedup); the outbox registers none, so pair it with
-  [`Elarion.Idempotency.PostgreSql`](/docs/concepts/idempotency), which `builder.AddElarion(…)` registers when the
-  host names PostgreSQL, so inbox claims survive restarts — the outbox is durable, so its inbox should be too. A host
-  with inbox consumers and no store refuses to start.
-- **Retention outlives retries.** Inbox rows expire like idempotency keys after 24 h — comfortably above
-  the outbox's maximum retry window (≈43 minutes at the defaults). The margin matters: a still-retrying
-  message must never re-run because its claim was purged.
-
-The inbox dedups the consumer's **transactional effect**. A foreign side effect inside the consumer — an
-email, a payment API call — re-runs only in the narrow window where the process dies between the foreign
-call and the commit. To close that last window, pass the **message id** as the downstream's idempotency
-key and let it collapse duplicates too. A method-form consumer reads it from its `IEventContext`
-parameter; a handler-form consumer (which takes only the event) injects `IIdempotencyKeyAccessor` — in a
-delivery scope its key *is* the seeded message id:
+There is no exactly-once *delivery*, and one case stays open for every consumer: an effect **outside the database**, such
+as a mail or a payment, repeats when the process dies between the effect and the commit. Close it with a key the other
+system collapses duplicates by. Inject `IJobContext`: `Id` is the id of this delivery, the same in every attempt, and
+another one for each consumer:
 
 ```csharp
 [ConsumeEvent]
-public sealed class ChargeInvoice(IPaymentGateway payments, IIdempotencyKeyAccessor messageId)
-    : IHandler<InvoiceCreated> {
+public sealed class ChargeInvoice(IPaymentGateway payments, IJobContext job) : IHandler<InvoiceCreated> {
     public async ValueTask<Result> HandleAsync(InvoiceCreated e, CancellationToken ct) {
-        // The same id the inbox claims — stable across redeliveries, unique per message.
-        messageId.TryGetKey(out var key);
-        await payments.ChargeAsync(e.InvoiceId, idempotencyKey: key!, ct);
+        await payments.ChargeAsync(e.InvoiceId, idempotencyKey: job.Id.ToString("N"), ct);
         return Result.Success();
     }
 }
 ```
 
-**Opting out.** `[AllowDuplicates]` declares that redelivery is harmless to this consumer and removes the
-inbox (the plain transaction decorator returns) — the consumer-side mirror of `[AllowAnonymous]`
-switching off a default guard. Declare it when the effect is naturally idempotent, or when the only
-effect is a call to a downstream keyed on the message id:
+A method-form consumer reads `IEventContext.MessageId`, the id of the published message, which is the same for **every**
+consumer and every attempt (a handler-form consumer reads the same id from `IIdempotencyKeyAccessor`, where
+`AddElarionIdempotency` registered one); pair it with the consumer's name when several consumers call the same system.
+(`CorrelationId` is a *tracing* identifier — don't key dedup on it.)
+
+A method-form consumer has no pipeline, so no transaction either. Convert it to the handler form when its work must not
+repeat, or let the write itself absorb a repetition:
 
 ```csharp
 [ConsumeEvent]
-[AllowDuplicates] // "mark paid only if not already paid" converges by itself
-public sealed class MarkInvoicePaid(AppDbContext db) : IHandler<InvoicePaid> {
-    public async ValueTask<Result> HandleAsync(InvoicePaid e, CancellationToken ct) {
-        await db.Invoices
-            .Where(i => i.Id == e.InvoiceId && i.Status != InvoiceStatus.Paid)
-            .ExecuteUpdateAsync(s => s.SetProperty(i => i.Status, InvoiceStatus.Paid), ct);
-        return Result.Success();
-    }
+public async ValueTask OnInvoiceCreated(InvoiceCreated e, IEventContext context, CancellationToken ct) {
+    await sql.ExecuteAsync(
+        $"""
+         INSERT INTO invoice_feed (message_id, invoice_id) VALUES ({context.MessageId}, {e.InvoiceId})
+         ON CONFLICT (message_id) DO NOTHING
+         """, ct);
 }
 ```
 
-### Which one does my consumer need?
+### The inbox, on another bus
 
-The default is already correct — `[AllowDuplicates]` is an *optimization you may claim* when you can say out
-loud why re-running is harmless, never something correctness requires. By effect shape:
+A bus that is not the job store has no row the consumer could end in its transaction: the
+[in-memory bus](/docs/capabilities/events/backends#in-memory-integration-bus), or a broker behind an
+`IIntegrationEventBus` of your own. There a handler-form consumer is wrapped in an **inbox**: a decorator that claims the
+pair *(consumer, message id)* in the consumer's own transaction, so the claim commits with the consumer's writes. A
+redelivery finds the committed claim and is acknowledged without running the consumer; a failed `Result` rolls the claim
+back with the writes. When two workers race for one message, the loser waits for the winner's claim and then replays it.
+Nothing is declared for it, and where the job store delivers it does not run.
+
+- **Durability follows the idempotency store.** The inbox keeps its claims in the
+  [idempotency store](/docs/concepts/idempotency). The in-memory bus registers the in-memory one; a broker's bus wants
+  `Elarion.Idempotency.PostgreSql`, so the claims survive a restart. A host with such consumers and no store refuses to
+  start.
+- **Claims expire after 24 hours**, like idempotency keys. A broker that delivers a message again after that runs the
+  consumer again.
+- **`[AllowDuplicates]` opts out.** It declares that a second delivery is harmless to this consumer and brings the plain
+  transaction back. It changes nothing where the job store delivers, so an application on the job store has no use for it.
+  It also changes nothing on a domain-event or method-form consumer (`ELINBX001`).
+
+### What does my consumer need?
 
 | Consumer effect | Reach for | Why |
 |---|---|---|
-| Insert-per-event (audit row, projection append, notification record) | **default inbox** | Inserts don't converge — the "idempotent version" is a unique index on the message id, i.e. the inbox hand-rolled per table. |
-| Delta / increment ("stats.Total += amount") | **default inbox** | Deltas double-apply on redelivery. |
-| Recompute-from-source ("recalculate totals from the invoice table") | `[AllowDuplicates]` | Re-running recomputes the same result. |
-| Conditional transition / absolute set ("mark paid if not paid") | `[AllowDuplicates]` | Converges by itself. |
-| Foreign call only, provider takes a dedup key | `[AllowDuplicates]` + pass `MessageId` | The recipient collapses duplicates; the inbox would only save the wasted call. |
-| Foreign call only, keyless protocol (bare SMTP) | **default inbox** | Narrows duplicates to the crash window; accept the residual. |
-| Mixed DB writes + foreign call | **default inbox** + pass `MessageId` downstream | The inbox dedups the writes; the key dedups the send. |
-| Blob creation (`Elarion.Blobs`) | **default inbox** | The claim and the blob commit share the consumer's transaction; a crash-window orphan stays `Pending` and the blob GC reaps it. |
+| Insert, increment, status change in the application's database | the handler form | The write and the end of the delivery are one commit, so even `total += amount` counts once. |
+| A call to another system that takes an idempotency key | the handler form, and pass `IJobContext.Id` | The other system collapses the repetition the crash window allows. |
+| A call to another system without a key (bare SMTP) | the handler form | A repetition is left only when the process dies between the send and the commit; accept it, or use a provider with keys. |
+| A slow call that should hold no transaction | `[NoTransaction]` and the key, or a [job](/docs/concepts/background-work#a-fact-that-leads-to-slow-work) enqueued by the consumer | The run repeats after a crash, and the key makes that harmless. |
+| Blob creation (`Elarion.Blobs`) | the handler form | The blob's commit shares the consumer's transaction; an upload cut off by a crash stays `Pending` and the blob collector removes it. |
 
 ### A worked example: invoice creation, end to end
 
@@ -263,59 +275,23 @@ module's statistics current — maps onto the pieces like this:
 public sealed class CreateInvoiceHandler(AppDbContext db, IIntegrationEventBus events)
     : IHandler<CreateInvoiceCommand, Result<InvoiceResponse>> { /* insert + PublishAsync + save */ }
 
-// Default inbox (do nothing): the PDF blob, its link on the invoice, and the inbox claim commit
-// atomically in the consumer's transaction. A redelivery replays instead of generating a second PDF.
+// The PDF blob, its link on the invoice and the end of the delivery commit together: one PDF.
 [ConsumeEvent]
 public sealed class GenerateInvoicePdf(AppDbContext db, IBlobStore blobs) : IHandler<InvoiceCreated> { … }
 
-// Default inbox (do nothing): SMTP takes no dedup key, so keep the inbox — duplicates narrow to the
-// crash window between the send and the commit, an accepted residual for email. With a keyed provider
-// (Resend, Brevo, …) instead: declare [AllowDuplicates] and pass the message id as the provider's
-// idempotency key — the recipient dedups better than the inbox can.
+// A provider that takes a key gets the delivery's id, so a mail sent right before a crash is not sent again.
 [ConsumeEvent]
-public sealed class SendInvoiceEmail(IEmailSender email) : IHandler<InvoiceCreated> { … }
+public sealed class SendInvoiceEmail(IEmailSender email, IJobContext job) : IHandler<InvoiceCreated> { … }
 
-// [AllowDuplicates]: recomputes from the source table, so re-running converges on the same numbers.
-// If this were incremental ("stats.Total += e.Amount") it would NOT converge — keep the default inbox.
+// An increment ("stats.Total += e.Amount") is safe too: it commits with the end of the delivery.
 [ConsumeEvent]
-[AllowDuplicates]
-public sealed class RecalculateStatistics(StatsDbContext db) : IHandler<InvoiceCreated> { … }
+public sealed class UpdateStatistics(StatsDbContext db) : IHandler<InvoiceCreated> { … }
 ```
 
-The rule of thumb that falls out: **defaults need no justification; deviations must name their reason.**
-Write the consumer and ship it — the default inbox is safe; declare `[AllowDuplicates]` only when you can
-say why re-running is harmless. On the command side, model a **natural key + unique constraint** first, and
+When the mail provider is down, `SendInvoiceEmail` alone is retried and ends among the failed jobs if it stays down; the
+PDF and the statistics are done. On the command side, model a **natural key + unique constraint** first, and
 escalate to `[Idempotent]` only for a named reason — no natural key, replay-beats-rejection, money, or
 increments (see [when does a command need it](/docs/concepts/idempotency#when-does-a-command-need-it)).
-
-**Method-form consumers have no pipeline, so no inbox.** Convert to the handler form when dedup matters,
-or dedup by hand keyed on `(consumer, context.MessageId)` — a unique-constrained insert in the same
-transaction as the side effect, which is precisely what the inbox automates:
-
-```csharp
-[ConsumeEvent]
-public async ValueTask OnInvoiceCreated(
-    InvoiceCreated e, IEventContext context, CancellationToken ct) {
-    db.ProcessedEvents.Add(new ProcessedEvent {
-        Consumer = nameof(InvoiceNotifications),
-        MessageId = context.MessageId!.Value,   // unique index on (Consumer, MessageId)
-    });
-    DoTheSideEffect(e);
-    try {
-        await db.SaveChangesAsync(ct);
-    }
-    catch (DbUpdateException) {
-        // The unique constraint rejected a duplicate — already processed, so let the message finalize.
-    }
-}
-```
-
-<Callout type="info">
-  The case where the inbox earns its keep is **routine, not exotic**: when a message has several fan-out
-  consumers and one throws, the *whole* message is retried, so consumers that already succeeded run again
-  — on every backoff attempt. The inbox absorbs that automatically; an opted-out consumer must absorb it
-  itself (a naturally idempotent operation does so for free).
-</Callout>
 
 ## Subscribing without the generator (advanced)
 
@@ -332,7 +308,8 @@ using Microsoft.Extensions.DependencyInjection;
 
 builder.Services.AddScoped<InvoiceNotifications>();
 builder.Services.AddSingleton(new EventSubscriptionDescriptor {
-    ConsumerId  = "MyApp.InvoiceNotifications.OnInvoiceCreated(MyApp.InvoiceCreated)", // stable; the outbox requires it
+    ConsumerId  = "MyApp.InvoiceNotifications.OnInvoiceCreated(MyApp.InvoiceCreated)",
+    Name        = "invoices.notify",               // integration events: the job store keeps the deliveries under it
     EventType   = typeof(InvoiceCreated),
     Plane       = EventPlane.Integration,          // or EventPlane.Domain — same descriptor, either plane
     ServiceType = typeof(InvoiceNotifications),
@@ -354,7 +331,7 @@ hand-registered descriptor is also **always active** — module feature-gating h
 
 <Cards>
   <Card title="Event backends" href="/docs/capabilities/events/backends">
-    Where integration consumers run from: the in-memory pump or the durable transactional outbox.
+    Where integration consumers run from: the durable job store or the in-memory pump.
   </Card>
   <Card title="Decorator pipelines" href="/docs/concepts/decorator-pipelines">
     Which consumers the transaction stage wraps, and how `AppliesTo` keeps your own decorators off the wrong ones.

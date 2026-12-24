@@ -50,10 +50,9 @@ You do **not** write a transaction decorator. Every command runs in the framewor
 [transaction stage](/docs/concepts/decorator-pipelines#the-transaction-stage): it opens a unit of work through the
 `IUnitOfWork` seam (the SQL session the host registers in [Host the API](/docs/tutorial/hosting)), commits on a
 successful `Result`, and rolls back otherwise. Queries and domain-event handlers get no transaction, and neither do
-handlers whose pipeline already owns the unit of work: `[Idempotent]` commands (the idempotency decorator commits the
-key with the writes) and integration-event consumers (the default [inbox](/docs/capabilities/events/consuming-events)
-commits its claim with the writes). Validation runs before the transaction, so a bad request is rejected without ever
-opening one. Once the handler has succeeded the commit ignores cancellation, so a late cancel can never roll back
+`[Idempotent]` commands, whose pipeline already owns the unit of work (the idempotency decorator commits the
+key with the writes). The consumer of an integration event gets one of its own, as a command does. Validation runs
+before the transaction, so a bad request is rejected without ever opening one. Once the handler has succeeded the commit ignores cancellation, so a late cancel can never roll back
 completed work.
 
 The assembly needs no opt-in: it references Elarion, so the decorator is found and placed at build time.
@@ -136,8 +135,8 @@ command leaves no misleading "success" row) and capturing denied and failed atte
 The durable trail comes with the `Elarion.Auditing.PostgreSql` package you added to the host: because a handler is
 `[Auditable]` and the host names PostgreSQL, `builder.AddElarion(…)` registers it, writing on the same SQL session as
 the handler. A host without it refuses to start rather than run the handler unaudited. The `elarion_audit_log` table
-is not in your script: the migration plan creates it from the package's own migration stream, as it does the outbox's
-table.
+is not in your script: the migration plan creates it from the package's own migration stream, as it does the job store's
+tables.
 
 A handler opts in with `[Auditable]` (you'll see it on `CreateClient` next). Nothing on the SQL records is needed for
 the record *itself*. When a record should also say which fields changed, `old → new`, the handler adds them with

@@ -166,12 +166,12 @@ app.UseAuthorization();
 app.MapElarion().RequireAuthorization();            // every Elarion route: [HttpEndpoint], /rpc/{operation}, /session, MCP, OpenAPI
 ```
 
-Do not add `AddElarionValidation`, `AddElarionHandlerCaching`, `AddElarionResilience`, `AddElarionOutbox`, the
+Do not add `AddElarionValidation`, `AddElarionHandlerCaching`, `AddElarionResilience`, `AddElarionJobs`, the
 PostgreSQL idempotency/auditing/actor-snapshot stores, operation-wire or MCP registrations: referencing the package is
 the registration, and a composed module that uses a capability whose package is missing refuses the host at start
 with one line per gap (`The host cannot start:` …). The one choice MCP needs is which operations are tools:
 `UseMcp(mcp => mcp.Module("Clients").Except("clients.purge"))`, without which a host that references the MCP package
-fails its start; a module added later is a tool only when the host names it (ADR-0234). Options with a first-registration-wins shape (the outbox, the
+fails its start; a module added later is a tool only when the host names it (ADR-0234). Options with a first-registration-wins shape (the
 idempotency purge, audit retention) are set by calling that method *before* `AddElarion`. `MapElarion()` returns
 the route group, so `.RequireAuthorization()` on it guards every Elarion route at once; routes of
 `[AllowAnonymous]` operations carry `.AllowAnonymous()` and stay open — no path-prefix exception lists.
@@ -316,7 +316,7 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   `MinInterval` via your delegate — naturally `IClientEventPublisher.PublishAsync`; leading emit
   immediate, trailing emit so a quiet key never ends stale; idle keys retire). Typical owner: the actor
   holds both as activation state and disposes them in `OnDeactivateAsync`. Loss-tolerant by contract —
-  transactional data goes through handlers + outbox, not these.
+  transactional data goes through handlers, with jobs or integration events for what follows, not these.
 - Default is **non-reentrant** (one message start-to-finish; an actor→actor call cycle fails with a
   `TimeoutException` after ~30 s — that's the deadlock backstop, treat it as a design smell).
   `[Reentrant]` opts into Orleans-style interleaving at await points (never parallel); don't use
@@ -332,8 +332,8 @@ var result = await order.Ship(info, ct);                    // mailbox-serialize
   `ActorNotHomedException` (for HTTP endpoints, bridge with the role-holder proxy —
   `app.UseElarionRoleHolderProxy("actors", "/live-prefixes…")` before routing + `AddElarionInstanceAddress()`
   on every instance; installs nothing without a lease, and the prefix list is the future ingress rule), and
-  event delivery follows the lease automatically: each generated actor-consumer outbox target group records
-  the `"actors"` target role, so only the holder claims it (the plain outbox the host gets with its database, no gate to wire).
+  event delivery follows the lease automatically: the delivery of an event to such an actor is a job bound to the
+  `"actors"` role, so only the holder runs it (the plain job store the host gets with `Elarion.Jobs`, no gate to wire).
   Keyed actors that need spread instead use `Placement = ActorPlacementMode.VirtualShards` +
   `AddElarionPostgreSqlActorSharding()` (fixed `actors:partition-N` role leases, ADR-0061).
   Reads from any instance use `IActorStateReader.ReadAsync<TState>(key)` (snapshot, no activation).
@@ -599,8 +599,8 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   When a `[NoTransaction]` handler or a job needs its own transaction, begin it on the injected `IUnitOfWork`, not
   with `db.Database.BeginTransactionAsync()`. `OnModelCreating` calls the generated `ConfigureElarion(modelBuilder)`;
   Identity's tables come from `[GenerateElarionIdentity<TUser, TRole, TKey>]` on the context.
-- **The framework's stores are written on the SQL session and are not in your model.** The outbox, idempotency and
-  the inbox, the audit trail and the actor snapshots (registered by the composition entry when their package is
+- **The framework's stores are written on the SQL session and are not in your model.** The idempotency
+  keys, the audit trail and the actor snapshots (registered by the composition entry when their package is
   referenced), the job store, the resource grants
   (`AddElarionPostgreSqlResourceGrants()`), settings (`AddElarionSqlSettings()`), Web Push (`AddElarionSqlWebPush(…)`),
   WebDAV (`AddElarionPostgreSqlWebDav()`), the PostgreSQL blob stores (`AddElarionPostgreSqlBlobLifecycle()`,
@@ -731,8 +731,16 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   join it, and change it through a `[ModuleContract]` of that module (`ELMOD032`, `ELMOD033` report a write elsewhere,
   a static helper under no module included).
 - **Two event planes.** Same-transaction reaction → domain event (inline, a failure rolls the
-  command back). After-commit side effect → integration event (outbox, retried, deduped). Pub/sub
-  only — no request/reply over the bus.
+  command back). After-commit side effect → integration event. Pub/sub only — no request/reply over the bus.
+  With `Elarion.Jobs` referenced and the database named, each consumer of an integration event gets a durable job of its
+  own (queue `events`), written in the publisher's transaction, retried alone, visible on the Jobs page when it fails;
+  an event nobody consumes writes nothing. Write consumers as handlers (`[ConsumeEvent]` on an `IHandler<TEvent>`):
+  their database work takes effect once, no inbox or `[AllowDuplicates]` needed. A `[NoTransaction]`, method or actor
+  consumer runs at least once. For a call to another system pass `IJobContext.Id` as its idempotency key. Before you rename or
+  move a consumer class, give it `[ConsumeEvent(Name = "…")]` or list its former name in `Aliases`: waiting deliveries are kept under
+  the name. `Order` works for domain events only (`ELEVT007`). `AddElarionInMemoryEventBus()` **replaces** the durable
+  bus; for domain events beside it call `AddElarionDomainEventBus()`.
+  See <https://elarion.wimmesberger.dev/docs/capabilities/events/backends>.
 - **Work that must happen later is a durable job.** Which of job, schedule, node timer, after-commit work and
   integration event fits is on the page `concepts/background-work` ("Work that runs later"); read it before
   writing any of them.
@@ -742,8 +750,11 @@ signed-in user. While you develop, keep the Vite dev server and proxy the operat
   and takes it over after a crash (`Elarion.Jobs`, on the host's SQL database, nothing to register). Never enqueue it
   on `IAfterCommit` and never write a queue table or a background service for it. `[JobKey("stack",
   nameof(Command.StackId))]` runs one job per key at a time; `WhenWaiting.Keep`/`Replace`/`Merge` leave one waiting
-  job per key. A transactional job's database work takes effect once; a `[NoTransaction]` job runs at least once, so
-  pass `IJobContext.JobId` to the other system as the idempotency key. When that system answers "busy, come back
+  job per key. `InOrder = true` on the `[JobKey]` runs the jobs of a key in the order of their enqueues; one that failed
+  for good blocks those behind it until it is retried or cancelled, unless `ContinueAfterFailure = true`. Keep a
+  transaction that enqueues for such a key short. `new JobOptions { Role = "gateway" }` lets only the holder of that role
+  lease run the job. A transactional job's database work takes effect once; a `[NoTransaction]` job runs at least once, so
+  pass `IJobContext.Id` to the other system as the idempotency key. When that system answers "busy, come back
   later", answer `JobError.RetryAfter(delay, reason)`: the job waits and uses up no attempt, for
   `[Job(MaxPostponed = "3d")]` in all (one day by default). With `holdQueue: true` its whole queue waits, so give the
   jobs that call the system a queue of their own. A job has no user: no `[RequireResource]`, no
@@ -828,7 +839,7 @@ High-value pages (`<path>` in the URLs above):
 | Migrations, the schema snapshot, `db` commands | `capabilities/migrations`, `reference/commands` |
 | Bulk insert, upsert, read-back of generated keys (imports, backfills) | `capabilities/bulk-operations` |
 | Preview before commit (imports, bulk changes) | `concepts/previewable-commands` |
-| Events, outbox, idempotency | `capabilities/events/`, `concepts/idempotency` |
+| Events and their delivery, idempotency | `capabilities/events/`, `concepts/idempotency` |
 | Durable jobs (work that runs later and must not get lost) | `capabilities/jobs` |
 | Client events (live browser updates / SSE) | `capabilities/events/client-events` |
 | Web Push (notify closed apps / PWAs) | `capabilities/web-push` |

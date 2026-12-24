@@ -95,7 +95,7 @@ app.Run();
 ```
 
 There is no call for validation, authorization, the scheduler, resilience policies, caching, the unit of work,
-the outbox, auditing, actor snapshots or kernel services: `AddElarion` registers the default of every capability
+durable jobs and events, auditing, actor snapshots or kernel services: `AddElarion` registers the default of every capability
 the composed modules use. There is no `[assembly: GenerateModuleBootstrapper]`, no delegate handed to each
 transport and no branch for schema generation. `"Elarion.*"` reaches every source and meter once JSON-RPC's are
 renamed from `"JsonRpc"` to `"Elarion.JsonRpc"`; the others carry the prefix already.
@@ -173,7 +173,7 @@ public sealed partial class BillingDbContext(DbContextOptions<BillingDbContext> 
 ```
 
 `ConfigureElarion` applies the application's entity configurations. The context holds the application's domain
-model and nothing else: the tables of the outbox, the audit trail and the other framework stores are no longer
+model and nothing else: the tables of the job store, the audit trail and the other framework stores are no longer
 part of an EF model (decision 14).
 
 **The same host without EF Core** differs by one line, the `UseDbContext` call, and its handlers inject
@@ -300,7 +300,8 @@ Each is revisable and becomes an ADR when its slice begins. The slice that carri
       2026-12-05).
     - Section 4 holds the whole wire: where each member of the envelope goes, the errors, the reads, the
       description and what stays as it is.
-14. **A store is written once, against the SQL session** [G]. The outbox, idempotency, scheduling claims,
+14. **A store is written once, against the SQL session** [G]. The outbox (since replaced by the job store,
+    [ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md)), idempotency, scheduling claims,
     auditing, settings, blobs, actor snapshots, role leases and the stores of the other batteries are
     implemented on `ISqlSession` with generated mappers, and work unchanged in an EF host through decision 12.
     Their tables are steps of the one migration plan that the package ships, not part of an EF model. The

@@ -13,12 +13,24 @@ internal sealed class JobWakeUp {
     private readonly SemaphoreSlim _signal = new(0, 1);
     private readonly ConcurrentDictionary<string, byte> _stores = new(StringComparer.Ordinal);
     private int _everyStore;
+    private int _orderMisses;
     private volatile JobWorker? _worker;
 
     /// <summary>The worker whose loop runs on this node, or <see langword="null"/> while none does.</summary>
     public JobWorker? Worker {
         get => _worker;
         set => _worker = value;
+    }
+
+    /// <summary>
+    /// How often a transaction of this node that may have left the first job of an ordered key blocked committed
+    /// (<see cref="JobOrder"/>): a poll that finds the number changed frees such jobs first.
+    /// </summary>
+    public int OrderMisses => Volatile.Read(ref _orderMisses);
+
+    /// <summary>Such a transaction committed; the caller wakes the worker too.</summary>
+    public void OrderMissed() {
+        Interlocked.Increment(ref _orderMisses);
     }
 
     /// <summary>Wakes the worker to look into every store.</summary>
@@ -90,16 +102,26 @@ internal sealed class JobHints(JobWakeUp wakeUp, IOptionsMonitor<JobsOptions> op
 
     /// <summary>
     /// A job of <paramref name="queue"/> in <paramref name="store"/> that waits until <paramref name="due"/> committed:
-    /// wakes this node's worker, and the other nodes' when this one cannot start it.
+    /// wakes this node's worker, and the other nodes' when this one cannot start it, also because it does not hold the
+    /// job's <paramref name="role"/> (spec 0104).
     /// </summary>
-    public void Committed(string store, string queue, DateTimeOffset due) {
+    public void Committed(string store, string queue, DateTimeOffset due, string? role = null) {
         wakeUp.Signal();
         if (hints is null || due > time.GetUtcNow() || !options.CurrentValue.WakeOtherNodes) return;
 
-        if (wakeUp.Worker is { } worker && worker.CanStart(queue)) return;
+        if (wakeUp.Worker is { } worker && worker.CanStart(queue, role)) return;
 
         hints.Send(Channel, Name(store, queue));
         Interlocked.Increment(ref _sent);
+    }
+
+    /// <summary>
+    /// A transaction that may have left the first job of an ordered key blocked committed (<see cref="JobOrder"/>): this
+    /// node's worker looks for one.
+    /// </summary>
+    public void OrderMissed() {
+        wakeUp.OrderMissed();
+        wakeUp.Signal();
     }
 
     /// <summary>
@@ -141,17 +163,26 @@ internal sealed class JobHints(JobWakeUp wakeUp, IOptionsMonitor<JobsOptions> op
 /// the session's transaction as a participant, so it works for a handler's unit of work and for one a caller began alike.
 /// </summary>
 internal sealed class JobsCommitted(JobHints hints, JobChangeFeed? changes = null) : ISqlSessionParticipant {
-    private readonly List<(string Store, string Queue, DateTimeOffset Due)> _buffer = [];
+    private readonly List<(string Store, string Queue, DateTimeOffset Due, string? Role)> _buffer = [];
     private readonly List<JobChange> _changes = [];
 
     // The lengths of both buffers when each known savepoint was created, oldest first.
     private readonly List<(string Name, int Mark, int ChangeMark)> _savepoints = [];
     private bool _enlisted;
+    // Kept over a rollback to a savepoint: a look too many costs one statement.
+    private bool _orderMissed;
 
     /// <summary>Holds a job until the transaction ends, enlisting in it first.</summary>
-    public void Add(ISqlSessionEnlistment enlistment, string store, string queue, DateTimeOffset due) {
+    public void Add(ISqlSessionEnlistment enlistment, string store, string queue, DateTimeOffset due,
+        string? role = null) {
         Enlist(enlistment);
-        _buffer.Add((store, queue, due));
+        _buffer.Add((store, queue, due, role));
+    }
+
+    /// <summary>Tells the worker of an <see cref="JobHints.OrderMissed"/> once the transaction committed.</summary>
+    public void AddOrderMiss(ISqlSessionEnlistment enlistment) {
+        Enlist(enlistment);
+        _orderMissed = true;
     }
 
     /// <summary>Holds a change of a job until the transaction ends, enlisting in it first.</summary>
@@ -173,9 +204,11 @@ internal sealed class JobsCommitted(JobHints hints, JobChangeFeed? changes = nul
     /// <inheritdoc />
     public ValueTask LeaveAsync(bool committed, CancellationToken cancellationToken) {
         var told = committed ? _buffer.ToArray() : [];
+        var orderMissed = committed && _orderMissed;
         var changed = committed && changes is not null ? _changes.ToArray() : [];
         Discard();
-        foreach (var (store, queue, due) in told) hints.Committed(store, queue, due);
+        if (orderMissed) hints.OrderMissed();
+        foreach (var (store, queue, due, role) in told) hints.Committed(store, queue, due, role);
         foreach (var change in changed) changes!.Changed(change);
         return ValueTask.CompletedTask;
     }
@@ -211,6 +244,7 @@ internal sealed class JobsCommitted(JobHints hints, JobChangeFeed? changes = nul
     }
 
     private void Discard() {
+        _orderMissed = false;
         _buffer.Clear();
         _changes.Clear();
         _savepoints.Clear();

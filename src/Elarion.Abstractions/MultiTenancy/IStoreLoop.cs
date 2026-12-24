@@ -4,7 +4,7 @@ namespace Elarion.Abstractions.MultiTenancy;
 
 /// <summary>
 /// The loop across stores (ADR-0164): how the framework's background workers reach the store their data lives in. A
-/// worker whose store is written on the scope's SQL session (the outbox's delivery, the idempotency keys' purge, the audit
+/// worker whose store is written on the scope's SQL session (the idempotency keys' purge, the audit
 /// trail's retention, the blob and staged-upload sweeps, the settings' re-protection) runs each unit of its work through
 /// it.
 /// </summary>
@@ -17,7 +17,7 @@ namespace Elarion.Abstractions.MultiTenancy;
 /// </para>
 /// <para>
 /// The work is handed a scope factory, not a scope: every scope it creates is inside the store's tenant, so a worker
-/// that opens one scope to claim and another per message to deliver (the outbox) delivers inside the tenant too.
+/// that opens one scope to find its work and another for each piece of it stays inside the tenant too.
 /// </para>
 /// <para>
 /// Application jobs do not use it; a job that works across tenants uses <c>ITenantLoop</c>.

@@ -28,9 +28,9 @@ using OpenTelemetry.Trace;
 var builder = WebApplication.CreateSlimBuilder(args);
 
 // Schema before traffic: the hosted service applies pending embedded migrations and fails startup on error — an edge
-// node serving against a half-migrated schema is worse than one that does not start. The plan runs the outbox's and
-// the inbox's migration streams before the application's scripts. Registered before AddElarion, so it starts before
-// the outbox worker: hosted services start in registration order.
+// node serving against a half-migrated schema is worse than one that does not start. The plan runs the job
+// store's migration stream before the application's scripts. Registered before AddElarion, so it starts before
+// the job worker: hosted services start in registration order.
 builder.Services.AddElarionMigrations(
     options => options.AddScripts(typeof(Program).Assembly, "EdgeTelemetry.Api.Migrations."));
 
@@ -38,10 +38,9 @@ builder.Services.AddElarionMigrations(
 // shares, and the scoped SQL session that handlers inject and that is the unit of work of every request (ADR-0142).
 // Command logging is wired from the host's logger factory; parameter values stay out of logs unless
 // EnableParameterLogging is set, here in development only. Because the database is SQL and the packages are
-// referenced, the entry registers the outbox (RegisterDevice's DeviceRegistered commits with the device) and the
-// PostgreSQL inbox of the handler-form consumer (ProvisionDevice), the validator, the module's handlers, JSON metadata
-// and kernel services; Elarion.DurableObjects adds the durable object store and the job store that runs its alarms
-// (DeviceSilence). Every operation requires a signed-in caller holding the permission named like it (ADR-0141); the
+// referenced, the entry registers the job store, which delivers the integration events (RegisterDevice's
+// DeviceRegistered commits with the device) and runs the alarms of the durable objects (DeviceSilence), the durable
+// object store, the validator, the module's handlers, JSON metadata and kernel services. Every operation requires a signed-in caller holding the permission named like it (ADR-0141); the
 // consumer is no operation and takes none. The device role holds the Telemetry module's permissions and no others: the
 // job store brings the Jobs module, whose operations (list, cancel and retry jobs, pause queues) are for an operator,
 // not for every device that holds the shared key.
@@ -95,8 +94,8 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOIN
 
 // The database commands (ADR-0150): `dotnet run -- db status`, `db migrate`, `db snapshot`, `db dump`, `db reset` and
 // `migration add <name>` run here, with every registration above, and end the process with their exit code; any other
-// arguments start the host. `db snapshot` migrates a throwaway database with the plan, the outbox's and the idempotency
-// store's streams included, and writes elarion-sql-schema.json, which the build checks the [SqlRecord]s against.
+// arguments start the host. `db snapshot` migrates a throwaway database with the plan, the job store's
+// stream included, and writes elarion-sql-schema.json, which the build checks the [SqlRecord]s against.
 if (await builder.RunElarionCommandAsync(args) is { } exitCode) return exitCode;
 
 var app = builder.Build();

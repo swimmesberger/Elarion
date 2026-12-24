@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Diagnostics;
 using Elarion.Abstractions;
+using Elarion.Abstractions.Coordination;
 using Elarion.Abstractions.Jobs;
 using Elarion.Abstractions.MultiTenancy;
 using Elarion.Abstractions.Pipeline;
@@ -62,6 +63,8 @@ internal sealed class JobWorker : BackgroundService {
     // The work of packages on the job store, done in each store with the purge (IJobStoreUpkeep).
     private readonly IJobStoreUpkeep[] _upkeeps;
     private readonly HashSet<string> _knownSet;
+    // Spec 0104: the roles this process holds, whose jobs it runs beside those of no role.
+    private readonly JobRoles _roles;
 
     /// <summary>
     /// Whether this worker is the test support's drain (spec 0068, FR-049): its runs tell a workflow run to replay its
@@ -81,6 +84,7 @@ internal sealed class JobWorker : BackgroundService {
     private readonly List<string> _policyGaps = [];
     private readonly string[] _known;
     private readonly string[] _queues;
+    private readonly bool _ordered;
     private readonly CancellationTokenSource _renewalStop = new();
     private readonly CancellationTokenSource _crash = new();
     private readonly Func<IServiceScopeFactory, CancellationToken, Task> _poll;
@@ -113,8 +117,10 @@ internal sealed class JobWorker : BackgroundService {
         JobsOwnStoreTables? ownStoreTables = null,
         JobChangeFeed? changes = null,
         IEnumerable<IJobStoreUpkeep>? upkeeps = null,
-        IJobEndCount? endCount = null) {
+        IJobEndCount? endCount = null,
+        IRoleLeaseRegistry? roles = null) {
         _scopes = scopes;
+        _roles = new JobRoles(roles);
         _endCount = endCount;
         _upkeeps = upkeeps is null ? [] : [.. upkeeps];
         _catalog = catalog;
@@ -134,6 +140,7 @@ internal sealed class JobWorker : BackgroundService {
         _known = catalog.All.SelectMany(static job => job.Aliases.Prepend(job.Name)).Distinct(StringComparer.Ordinal)
             .ToArray();
         _queues = DeclaredQueues.All(catalog.All);
+        _ordered = catalog.All.Any(static job => job.InOrder);
         _knownSet = new HashSet<string>(_known, StringComparer.Ordinal);
         _knows = _knownSet.Contains;
         _main = new JobStoreKind(catalog.All, storeLoop is null ? null : false);
@@ -184,22 +191,23 @@ internal sealed class JobWorker : BackgroundService {
 
     /// <summary>
     /// Whether this worker would start a job of <paramref name="queue"/> now: its loop runs, it runs the queue, and it has
-    /// a free place for it (spec 0073, FR-010). Read without a lock; a place that is taken meanwhile costs a poll.
+    /// a free place for it (spec 0073, FR-010), and it holds the job's <paramref name="role"/> if it has one (spec 0104). Read without a lock; a place that is taken meanwhile costs a poll.
     /// </summary>
-    internal bool CanStart(string queue) {
-        if (_crashed || Array.BinarySearch(_queues, queue, StringComparer.Ordinal) < 0) return false;
+    internal bool CanStart(string queue, string? role = null) {
+        if (_crashed || !_roles.MayRun(role) || Array.BinarySearch(_queues, queue, StringComparer.Ordinal) < 0) return false;
 
         var options = _options.CurrentValue;
         var running = 0;
         var inQueue = 0;
         foreach (var run in _runs.Values) {
-            running++;
+            if (run.Job.Queue != EventJobs.Queue) running++;
             if (run.Job.Queue == queue) inQueue++;
         }
 
-        if (running >= options.MaxConcurrentJobs) return false;
+        // The deliveries of events have places of their own (spec 0104, FR-005).
+        if (queue != EventJobs.Queue && running >= options.MaxConcurrentJobs) return false;
 
-        return !options.Queues.TryGetValue(queue, out var limits) || limits.PerNode is not { } perNode || inQueue < perNode;
+        return options.PerNodeOf(queue) is not { } perNode || inQueue < perNode;
     }
 
     /// <summary>A hint of another node arrived: wakes the worker for the store it names if it has a place for its queue.</summary>
@@ -564,7 +572,11 @@ internal sealed class JobWorker : BackgroundService {
                 var next = await store.NextDueAsync(kind.Known, _time.GetUtcNow(),
                         queue => queues.TryGetValue(queue, out var options) ? options.Priority : 0, ct)
                     .ConfigureAwait(false);
-                if (next is not { } due) return reports;
+                if (next is not { } due) {
+                    if (_ordered && await store.FreeBlockedAsync(ct).ConfigureAwait(false) > 0) continue;
+
+                    return reports;
+                }
 
                 if (reports.Count >= maxRuns) {
                     var name = _catalog.TryGetByName(due.Name, out var descriptor) ? descriptor.Name : due.Name;
@@ -652,7 +664,7 @@ internal sealed class JobWorker : BackgroundService {
         await using var on = scopes.CreateAsyncScope();
         var provider = await JobStatements.ProviderOfAsync(on.ServiceProvider.GetRequiredService<ISqlSession>(), ct)
             .ConfigureAwait(false);
-        return _stores.GetOrAdd(key, new JobStoreWorker(key, scopes, provider, tables, _changes, _endCount));
+        return _stores.GetOrAdd(key, new JobStoreWorker(key, scopes, provider, tables, _changes, _endCount, _roles));
     }
 
     private async Task PollAsync(IServiceScopeFactory scopes, CancellationToken ct) {
@@ -667,19 +679,23 @@ internal sealed class JobWorker : BackgroundService {
         var now = _time.GetUtcNow();
         Interlocked.Increment(ref _polls);
         store.CountPoll();
+        if (_ordered) await store.FreeBlockedWhenDueAsync(_wakeUp.OrderMisses, _timings, ct).ConfigureAwait(false);
+
         // The jobs this store's runs own, taken before the read and the claim: a running job of this worker that is not
         // among them has no run, and the claim moves it (FR-033).
         var owned = running.Where(run => ReferenceEquals(run.Store, store)).Select(static run => run.Job.Id).ToHashSet();
         // An idle poll reads only: the claim's write transaction opens when the read finds work, or when the lease is due
         // for renewal, so the claim's renewal still gets past a long SQLite transaction first (FR-036). A claim that the
         // read asked for does what the read found; one for a schedule or the renewal was made without it and does everything.
-        var queuesWithRoom = Room(kind, options, running).Queues.Where(static room => room.Room > 0).Select(static room => room.Queue).ToList();
+        var free = Room(kind, options, running);
+        var queuesWithRoom = free.Queues.Append(free.Events.GetValueOrDefault()).Where(static room => room.Room > 0)
+            .Select(static room => room.Queue).ToList();
         // A schedule's time that is due by this node's copy of the rows makes the claim, which handles it under its lock;
         // while none is, the schedules send no statement (spec 0069).
         var schedules = await DueSchedulesAsync(store, now, ct).ConfigureAwait(false);
-        var reasons = schedules is null && !store.RenewalDue(_timings)
+        var (reasons, due) = schedules is null && !store.RenewalDue(_timings)
             ? await store.HasWorkAsync(kind.Known, queuesWithRoom, owned, now, ct).ConfigureAwait(false)
-            : ClaimReasons.All;
+            : PollRead.Skipped;
         if ((reasons & ~ClaimReasons.Cancels) == ClaimReasons.None) {
             if (reasons.HasFlag(ClaimReasons.Cancels))
                 StopForRequests(await store.ReadCancelRequestsAsync(ct).ConfigureAwait(false));
@@ -690,7 +706,7 @@ internal sealed class JobWorker : BackgroundService {
         var result = await store.ClaimAsync(
                 kind.Known, owned, _catalog, () => Room(kind, options, _runs.Values.ToList()),
                 queue => options.Queues.TryGetValue(queue, out var limits) ? limits.AcrossNodes : null,
-                _time, Random.Shared.NextDouble, _json.Options, _timings, schedules, ct, reasons)
+                _time, Random.Shared.NextDouble, _json.Options, _timings, schedules, ct, reasons, due)
             .ConfigureAwait(false);
         Interlocked.Increment(ref _claims);
         if (result.Schedules is { } scheduled) Scheduled(store, scheduled, now);
@@ -729,16 +745,22 @@ internal sealed class JobWorker : BackgroundService {
     // What this node may start while `running` run, those of every store: the limits are the node's (spec 0070). The
     // priorities and the weights are read at every claim as the limits are (specs 0084 and 0093).
     private static NodeRoom Room(JobStoreKind kind, JobsOptions options, List<JobRunState> running) {
-        var places = Math.Max(0, options.MaxConcurrentJobs - running.Count);
+        var places = Math.Max(0, options.MaxConcurrentJobs - running.Count(static run => run.Job.Queue != EventJobs.Queue));
         var queues = new List<QueueRoom>(kind.Queues.Length);
+        QueueRoom? events = null;
         foreach (var queue in kind.Queues) {
             options.Queues.TryGetValue(queue, out var limits);
-            var inQueue = running.Count(run => run.Job.Queue == queue);
-            var room = Math.Max(0, Math.Min((limits?.PerNode ?? int.MaxValue) - inQueue, places));
+            var left = Math.Max(0, (options.PerNodeOf(queue) ?? int.MaxValue) - running.Count(run => run.Job.Queue == queue));
+            if (queue == EventJobs.Queue) {
+                events = new QueueRoom(queue, left);
+                continue;
+            }
+
+            var room = Math.Min(left, places);
             queues.Add(new QueueRoom(queue, room, limits?.Priority ?? 0, limits?.Weight ?? JobQueueOptions.DefaultWeight));
         }
 
-        return new NodeRoom(queues, places);
+        return new NodeRoom(queues, places) { Events = events };
     }
 
     // The schedules whose time is due, decided on this node's copy of the rows and, when one is, on the rows as they are
@@ -969,6 +991,16 @@ internal sealed class JobWorker : BackgroundService {
     // Runs the attempt and writes its end: the attempt's outcome, or null when no end committed.
     private async Task<string?> AttemptAsync(JobRunState run) {
         var job = run.Job;
+        // Spec 0104, FR-010 and FR-011: the role may have moved since the claim. Its new holder takes the job, which
+        // counts no failure and keeps its due time, so its place in the queue.
+        if (!_roles.MayRun(job.Role)) {
+            _logger.LogDebug("The job {JobId} ({JobName}) waits again: this process no longer holds its role {Role}.",
+                job.Id, job.Name, job.Role);
+            return await WriteEndAsync(run, new JobNext {
+                State = JobStates.Waiting, DueAt = job.DueOnUtc, Failures = job.Failures, Losses = job.Losses
+            }, failedAttempt: false).ConfigureAwait(false);
+        }
+
         var descriptor = run.Descriptor;
         var policy = _policies.TryGetValue(descriptor.Name, out var named) ? named : JobRetryPolicy.Default;
         using var timeout = policy.Timeout is { } limit
@@ -1042,6 +1074,8 @@ internal sealed class JobWorker : BackgroundService {
 
             completedInTransaction = jobRun.CompletedInTransaction;
             completedAt = store.CompletedAt;
+            // The end of the run wakes the worker (RunAsync), whose next poll then frees the next job of the key.
+            if (descriptor.InOrder && completedInTransaction && store.MayHaveMissedOrder) _wakeUp.OrderMissed();
             failsForGood = jobRun.FailsForGood;
             endsCancelled = jobRun.EndsCancelled;
             wait = jobRun.Wait;

@@ -43,8 +43,8 @@ public static class ActorSnapshotServiceCollectionExtensions {
     /// — one heartbeat-renewed <c>"actors"</c> role on the app's database elects exactly one
     /// instance as the actor home, enforcing <c>[Actor(Placement = ActorPlacementMode.SingleHome)]</c>.
     /// The lease's table comes from the migration stream <c>Elarion.Coordination</c> (ADR-0145); the host runs the
-    /// plan with <c>AddElarionMigrations</c>. Generated actor event consumers record this role on their outbox target group, so
-    /// only the current home can claim it (ADR-0062).
+    /// plan with <c>AddElarionMigrations</c>. The delivery of an event to a generated actor consumer is a job of this role, so
+    /// only the current home runs it (ADR-0062).
     /// </summary>
     public static IServiceCollection AddElarionPostgreSqlActorHome(
         this IServiceCollection services,

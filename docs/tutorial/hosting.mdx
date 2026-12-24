@@ -5,7 +5,7 @@ description: Compose the modules in an ASP.NET Core host, serve each operation a
 
 The application project declared *what* the app does. The host says *how* it runs: the database, who may call,
 authentication, and telemetry. Everything the modules use (validation, durable jobs with their schedules, resilience, caching, the
-outbox, the audit trail, the operation wire and MCP) is registered by one call, because a module uses it and its package is
+delivery of events, the audit trail, the operation wire and MCP) is registered by one call, because a module uses it and its package is
 referenced. None of this leaks back into the modules.
 
 <Steps>
@@ -38,14 +38,12 @@ tutorial uses the multi-project split because it is the shape that grows well.
 
 ### Install the remaining host packages
 
-The host adds the durable idempotency store, authentication and OpenTelemetry on top of the Elarion packages from
-[the overview](/docs/tutorial#scaffold-the-solution). The invoicing module consumes integration events, and their
-[inbox](/docs/capabilities/events/consuming-events) keeps its keys in the idempotency store; without one the host
-refuses to start and says so.
+The host adds authentication and OpenTelemetry on top of the Elarion packages from
+[the overview](/docs/tutorial#scaffold-the-solution). `Elarion.Jobs`, which you added there, also delivers the
+integration events the invoicing module consumes; without a package that can, the host refuses to start and says so.
 
 ```bash
 cd src/Billing.Api
-dotnet add package Elarion.Idempotency.PostgreSql
 dotnet add package Microsoft.AspNetCore.Authentication.JwtBearer
 dotnet add package Microsoft.Bcl.Cryptography --version 10.0.16
 dotnet add package OpenTelemetry.Extensions.Hosting
@@ -85,17 +83,17 @@ var builder = WebApplication.CreateSlimBuilder(args);
 // The slim builder leaves HTTPS out; serve https://localhost, where Kestrel speaks HTTP/2.
 builder.WebHost.UseKestrelHttpsConfiguration();
 
-// The migration plan, applied when the host starts: the application's scripts, and the tables the outbox, the audit
-// trail and the idempotency store ship as migration streams of their own. Registered before AddElarion, so it runs
-// before the outbox's worker (hosted services start in registration order).
+// The migration plan, applied when the host starts: the application's scripts, and the tables the job store and the
+// audit trail ship as migration streams of their own. Registered before AddElarion, so it runs before the job worker
+// (hosted services start in registration order).
 builder.Services.AddElarionMigrations(
     migrations => migrations.AddScripts(typeof(CoreModule).Assembly, "Billing.Application.Migrations."));
 
 // The composition entry. The database is named once: PostgreSQL, whose scoped SQL session owns the connection and the
 // transaction of a request and is the unit of work behind every command's transaction stage. Because the modules use
-// them and their packages are referenced, this call also registers the outbox, the job store with its worker, the audit
-// trail, the idempotency store, the resilience runtime with the generated policies, the handler cache, the validator, the operation
-// wire and MCP. MCP serves the operations of the modules the host names as tools.
+// them and their packages are referenced, this call also registers the job store with its worker, which delivers the events
+// too, the audit trail, the resilience runtime with the generated policies, the handler cache, the validator, the
+// operation wire and MCP. MCP serves the operations of the modules the host names as tools.
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(builder.Configuration.GetConnectionString("billing"))
     .UseMcp(mcp => {

@@ -7,7 +7,7 @@ Elarion uses `System.Text.Json` source-generated metadata so serialization is AO
 module boundaries. Elarion's generator writes the metadata of each module's contract types, each module contributes
 the `JsonSerializerContext` classes under its namespace for the types the generator cannot describe, and the framework
 composes them into **one canonical `JsonSerializerOptions`** that every subsystem — the operation wire, MCP, idempotency,
-caching, the outbox, and settings — reads through the `IElarionJsonSerialization` accessor. You configure
+caching, the job store, and settings — reads through the `IElarionJsonSerialization` accessor. You configure
 the JSON type context **once**; you no longer build or thread `JsonSerializerOptions` into each subsystem.
 
 See [ADR-0023](https://github.com/swimmesberger/Elarion/blob/main/docs/decisions/0023-canonical-json-serialization.md)
