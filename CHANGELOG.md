@@ -2690,6 +2690,12 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **An `[HttpEndpoint]` whose response is an interface, a number or an enum answered `204` and dropped the value**
+  (`Elarion.Generators`): the generator took a response type without public properties of its own for one without a value,
+  which `IReadOnlyList<T>`, `IEnumerable<T>`, `int`, `bool`, an enum and a type with its own `[JsonConverter]` are not.
+  Such an endpoint answers `200` with the value now, as the operation wire always did, and the OpenAPI document and the
+  generated client say so. `204` stays for `Unit` and for a class or record without properties. Rebuild a module's
+  assembly to correct the endpoints it declares.
 - **Many waiting jobs no longer slow the job worker down on PostgreSQL** (`Elarion.Jobs`, spec 0068). The planner
   charged the read a poll makes before it claims for every waiting job, so above some 12,000 of them the estimate passed
   `jit_above_cost`, and PostgreSQL compiled the statement at every poll: 30 to 250 ms for a read of a fraction of a
