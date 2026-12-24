@@ -27,7 +27,7 @@ public sealed class AppPasswordsTests {
 
         issued.IsSuccess.Should().BeTrue();
         issued.Value.Secret.Should().StartWith("elap_");
-        issued.Value.Secret.Length.Should().Be("elap_".Length + 43);
+        issued.Value.Secret.Length.Should().Be("elap_".Length + 43 + 6);
         issued.Value.Password.Name.Should().Be("iPhone");
         issued.Value.Password.CreatedAt.Should().Be(time.GetUtcNow());
         issued.Value.ToString().Should().NotContain(issued.Value.Secret);
@@ -57,8 +57,8 @@ public sealed class AppPasswordsTests {
         var second = (await appPasswords.CreateAsync("user-1", "b", AppPasswordScope.Dav, Ct)).Value.Secret;
 
         first.Should().NotBe(second);
-        first.Should().MatchRegex("^[A-Za-z0-9_-]{43}$");
-        Convert.FromBase64String(first.Replace('-', '+').Replace('_', '/') + "=").Should().HaveCount(32);
+        first.Should().MatchRegex("^[A-Za-z0-9_-]{43}[0-4][0-9A-Za-z]{5}$");
+        Convert.FromBase64String(first[..43].Replace('-', '+').Replace('_', '/') + "=").Should().HaveCount(32);
     }
 
     [Fact]
@@ -308,6 +308,11 @@ public sealed class AppPasswordsTests {
         public ValueTask<bool> RemoveAsync(AppPasswordOwner? owner, Guid id,
             CancellationToken cancellationToken = default) {
             return _inner.RemoveAsync(owner, id, cancellationToken);
+        }
+
+        public ValueTask<int> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
+            CancellationToken cancellationToken = default) {
+            return _inner.RemoveHeldAsync(owner, holder, cancellationToken);
         }
 
         public ValueTask<AppPasswordRecord?> FindByHashAsync(string hash, CancellationToken cancellationToken = default) {

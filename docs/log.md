@@ -1,5 +1,11 @@
 # Update log
 
+## 2026-12-24
+
+* **Update**: accepted [ADR-0266](decisions/0266-an-app-password-names-its-holder-beside-its-owner.md) and [ADR-0267](decisions/0267-a-new-secret-ends-in-a-checksum-a-scanner-can-check.md) and approved [spec 0107](../specs/0107-app-password-holder.md) and [spec 0108](../specs/0108-secret-checksum.md)
+* **Creation**: [ADR-0267](decisions/0267-a-new-secret-ends-in-a-checksum-a-scanner-can-check.md) (proposed) and the draft [spec 0108](../specs/0108-secret-checksum.md): a new app password secret ends in a checksum a scanner checks offline, which verification ignores. Amends [ADR-0111](decisions/0111-caldav.md).
+* **Creation**: [ADR-0266](decisions/0266-an-app-password-names-its-holder-beside-its-owner.md) (proposed), the draft [spec 0107](../specs/0107-app-password-holder.md) with its plan, and the glossary term app password holder: an app password says what uses it for its owner, as an attribute and not as a further kind of principal. Amends [ADR-0256](decisions/0256-a-service-account-owns-app-passwords-and-a-rotation-overlaps.md), whose refusal of an open set of principal kinds stays.
+
 ## 2026-12-23
 
 * **Update**: [ADR-0232](decisions/0232-an-integration-event-is-delivered-as-one-job-per-consumer.md) and all steps of [ADR-0260](decisions/0260-the-job-store-is-the-queue-and-its-claim-stops-waiting-for-the-store.md) are built with [spec 0104](../specs/0104-events-roles-and-order-in-the-job-store.md): integration events are jobs, one per consumer, a job can be bound to a role, the jobs of a key can run in order, and the outbox is gone. Both records answer their open questions and hold the figures; [ADR-0022](decisions/0022-inbox-idempotent-event-consumers.md), [ADR-0062](decisions/0062-role-affine-routing-and-outbox-delivery.md) and [ADR-0145](decisions/0145-framework-stores-are-written-once-against-the-sql-session.md) name what it amends, and the [glossary](../GLOSSARY.md) loses *outbox* and gains *delivery*

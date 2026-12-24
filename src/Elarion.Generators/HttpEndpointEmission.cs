@@ -16,6 +16,7 @@ internal static partial class HttpEndpointEmission {
     private const string IdempotentAttributeFqn = "Elarion.Abstractions.Idempotency.IdempotentAttribute";
     private const string AllowAnonymousAttributeFqn = "Elarion.Abstractions.Authorization.AllowAnonymousAttribute";
     private const string HttpApiAttributeFqn = "Elarion.Abstractions.HttpApiAttribute";
+    private const string JsonConverterAttributeFqn = "System.Text.Json.Serialization.JsonConverterAttribute";
     private const string AsParametersAttributeFqn = "Microsoft.AspNetCore.Http.AsParametersAttribute";
     private const string BindingMetadataNamespace = "Microsoft.AspNetCore.Http.Metadata";
     private const string HttpNamespace = "Microsoft.AspNetCore.Http";
@@ -485,8 +486,21 @@ internal static partial class HttpEndpointEmission {
                && element.Name is "IFormFile" or "IFormFileCollection";
     }
 
+    // A response without a value answers 204: Unit, or a class or struct with no property to write. What JSON writes as
+    // something else than an object of its properties holds a value whatever its properties are: a number, an enum, a list,
+    // a type with a converter of its own. The operation wire decides the same from the type's JSON metadata.
     private static bool IsResponseEmpty(INamedTypeSymbol responseType) {
-        return !PublicInstanceProperties(responseType).Any();
+        if (responseType.SpecialType != SpecialType.None
+            || responseType.TypeKind is TypeKind.Enum
+            || responseType.AllInterfaces.Any(static implemented =>
+                implemented.SpecialType is SpecialType.System_Collections_IEnumerable)
+            || responseType.GetAttributes().Any(static attribute =>
+                attribute.AttributeClass?.ToDisplayString() == JsonConverterAttributeFqn))
+            return false;
+
+        return !PublicInstanceProperties(responseType).Any()
+               && !(responseType.TypeKind is TypeKind.Interface
+                    && responseType.AllInterfaces.Any(static implemented => PublicInstanceProperties(implemented).Any()));
     }
 
     private static IEnumerable<IPropertySymbol> PublicInstanceProperties(INamedTypeSymbol type) {

@@ -1304,9 +1304,15 @@ and whether it is disabled. It signs in only with an app password it owns, never
 (ADR-0256).
 _Avoid_: technical user, bot user, machine user, robot account, client (for the principal)
 
+**App password holder**:
+What uses an app password for its owner, such as an agent session or a build job: a kind and an id in the application's
+words, set at creation. It says who made a request and grants nothing; the owner stays the person or service account the
+request runs as (ADR-0266).
+_Avoid_: agent, delegate, subject, actor (an actor is something else here), on behalf of
+
 **Rotation**:
-Replacing an app password by a successor with the same owner, name and scope, while the replaced one keeps working for the
-**overlap**. Revoking is the other act: it ends an app password at once, without a successor (ADR-0256).
+Replacing an app password by a successor with the same owner, name, scope and holder, while the replaced one keeps working
+for the **overlap**. Revoking is the other act: it ends an app password at once, without a successor (ADR-0256).
 _Avoid_: renewal, regeneration, rollover; grace period (for the overlap)
 
 **Application scope**:

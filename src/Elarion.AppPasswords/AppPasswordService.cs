@@ -6,7 +6,7 @@ namespace Elarion.AppPasswords;
 
 /// <summary>The <see cref="IAppPasswords"/> over the registered <see cref="IAppPasswordStore"/>.</summary>
 /// <param name="store">Where the passwords are kept.</param>
-/// <param name="settings">The cap, the prefix, the last-use interval and the overlap of a rotation.</param>
+/// <param name="settings">The caps, the prefix, the last-use interval and the overlap of a rotation.</param>
 /// <param name="timeProvider">The clock of the creation time, the expiry and the last use.</param>
 /// <param name="permissions">
 /// The permission catalog an API scope's names are checked against; a host without one knows no name, so it issues no
@@ -37,14 +37,16 @@ internal sealed class AppPasswordService(
                 AppPasswordErrorCodes.UnknownPermission,
                 new AppPasswordUnknownPermissionData { Names = unknown });
 
-        var maxPerOwner = settings.Value.MaxPerUser;
-        var (record, secret) = NewRecord(owner, name, scope, now, options?.ExpiresAt);
+        var holder = options?.Holder;
+        var maxPerOwner = settings.Value.MaxFor(holder);
+        var (record, secret) = NewRecord(owner, name, scope, holder, now, options?.ExpiresAt);
         return await store.AddAsync(record, maxPerOwner, cancellationToken).ConfigureAwait(false) switch {
             AppPasswordStoreOutcome.Stored => new AppPasswordIssued { Password = record.ToInfo(), Secret = secret },
             AppPasswordStoreOutcome.NotFound => AppError.NotFound(
                 $"No service account '{owner.Id}' exists.", ServiceAccountErrorCodes.NotFound),
             _ => LimitReached(
-                $"The owner already holds the maximum of {maxPerOwner} app passwords; revoke one first.", maxPerOwner),
+                $"The owner already holds the maximum of {maxPerOwner} app passwords{(holder is null ? "" : " with a holder")}; "
+                + "revoke one first.", maxPerOwner),
         };
     }
 
@@ -72,8 +74,8 @@ internal sealed class AppPasswordService(
             throw new ArgumentOutOfRangeException(nameof(options), overlap,
                 $"An overlap must be 0 to {AppPasswordOptions.MaxRotationOverlap.TotalDays} days.");
 
-        // The name, the scope and the lifetime of an app password never change, so reading them before the store's atomic
-        // step is safe; that step decides again whether it is still there and not replaced.
+        // The name, the scope, the holder and the lifetime of an app password never change, so reading them before the
+        // store's atomic step is safe; that step decides again whether it is still there and not replaced.
         var replaced = await store.FindAsync(owner, id, cancellationToken).ConfigureAwait(false);
         if (replaced is null) return NotFound();
         if (replaced.ReplacedAt is not null) return AlreadyReplaced();
@@ -82,17 +84,19 @@ internal sealed class AppPasswordService(
         var expiresAt = options?.ExpiresAt ?? SameLifetime(replaced, now);
         if (expiresAt <= now) return InvalidExpiry();
 
-        var (successor, secret) = NewRecord(owner, replaced.Name, replaced.Scope, now, expiresAt);
+        var (successor, secret) = NewRecord(owner, replaced.Name, replaced.Scope, replaced.Holder, now,
+            expiresAt);
         DateTimeOffset? validUntil = overlap > TimeSpan.Zero ? now + overlap : null;
-        var outcome = await store.ReplaceAsync(id, successor, validUntil, configured.MaxPerUser, cancellationToken)
+        var maxReplaced = configured.MaxFor(replaced.Holder);
+        var outcome = await store.ReplaceAsync(id, successor, validUntil, maxReplaced, cancellationToken)
             .ConfigureAwait(false);
         if (outcome != AppPasswordStoreOutcome.Stored)
             return outcome switch {
                 AppPasswordStoreOutcome.NotFound => NotFound(),
                 AppPasswordStoreOutcome.AlreadyReplaced => AlreadyReplaced(),
                 _ => LimitReached(
-                    $"The owner already holds {configured.MaxPerUser} replaced app passwords that still work; revoke one, "
-                    + "or rotate without an overlap.", configured.MaxPerUser),
+                    $"The owner already holds {maxReplaced} replaced app passwords that still work; revoke one, "
+                    + "or rotate without an overlap.", maxReplaced),
             };
 
         var worksUntil = replaced.ExpiresAt < validUntil ? replaced.ExpiresAt : validUntil;
@@ -117,6 +121,18 @@ internal sealed class AppPasswordService(
         return await store.RemoveAsync(null, id, cancellationToken).ConfigureAwait(false)
             ? Result.Success()
             : NotFound();
+    }
+
+    public ValueTask<int> RevokeAllAsync(AppPasswordOwner owner, AppPasswordHolder holder,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(holder);
+        return store.RemoveHeldAsync(owner, holder, cancellationToken);
+    }
+
+    public ValueTask<int> RevokeAnyAsync(AppPasswordHolder holder, CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(holder);
+        return store.RemoveHeldAsync(null, holder, cancellationToken);
     }
 
     public async ValueTask<AppPasswordMatch?> VerifyAsync(string secret, Func<AppPasswordScope, bool> accepts,
@@ -144,18 +160,19 @@ internal sealed class AppPasswordService(
             await store.TouchAsync(record.Id, now, staleBefore, cancellationToken).ConfigureAwait(false);
         return new AppPasswordMatch {
             Id = record.Id.ToString(), UserId = record.UserId, PrincipalKind = record.PrincipalKind,
-            ServiceAccount = record.ServiceAccount, Scope = record.Scope, ExpiresAt = record.ExpiresAt,
-            ReplacedAt = record.ReplacedAt,
+            ServiceAccount = record.ServiceAccount, Holder = record.Holder, Scope = record.Scope,
+            ExpiresAt = record.ExpiresAt, ReplacedAt = record.ReplacedAt,
         };
     }
 
     private (AppPasswordRecord Record, string Secret) NewRecord(AppPasswordOwner owner, string name,
-        AppPasswordScope scope, DateTimeOffset now, DateTimeOffset? expiresAt) {
+        AppPasswordScope scope, AppPasswordHolder? holder, DateTimeOffset now, DateTimeOffset? expiresAt) {
         var secret = AppPasswordSecrets.Generate(settings.Value.SecretPrefix);
         return (new AppPasswordRecord {
             Id = Guid.CreateVersion7(),
             UserId = owner.Id,
             PrincipalKind = owner.Kind,
+            Holder = holder,
             Name = name,
             Scope = scope,
             Hash = AppPasswordSecrets.ComputeHash(secret),

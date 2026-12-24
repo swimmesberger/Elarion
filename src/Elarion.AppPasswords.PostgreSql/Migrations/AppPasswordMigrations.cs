@@ -130,3 +130,32 @@ internal sealed class ServiceAccountsMigration : ICodeMigration {
             cancellationToken);
     }
 }
+
+/// <summary>
+/// Version 4 of the app-password stream (spec 0107): what uses an app password for its owner, a kind and an id. A stored
+/// app password stays valid without one.
+/// </summary>
+internal sealed class AppPasswordHolderMigration : ICodeMigration {
+    /// <inheritdoc />
+    public string Version => "4";
+
+    /// <inheritdoc />
+    public string Description => "Add the app password holder";
+
+    /// <inheritdoc />
+    public Task ExecuteAsync(MigrationStepContext context, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(context);
+        StoreDatabase.ThrowUnlessPostgreSql(context.Connection, "The Elarion app-password store");
+        return context.ExecuteSqlAsync(
+            """
+            ALTER TABLE elarion_app_passwords ADD COLUMN IF NOT EXISTS holder_kind character varying(64);
+            ALTER TABLE elarion_app_passwords ADD COLUMN IF NOT EXISTS holder_id character varying(256);
+            ALTER TABLE elarion_app_passwords DROP CONSTRAINT IF EXISTS "CK_elarion_app_passwords_holder";
+            ALTER TABLE elarion_app_passwords ADD CONSTRAINT "CK_elarion_app_passwords_holder"
+                CHECK (num_nonnulls(holder_kind, holder_id) <> 1);
+            CREATE INDEX IF NOT EXISTS "IX_elarion_app_passwords_holder"
+                ON elarion_app_passwords (holder_kind, holder_id) WHERE holder_kind IS NOT NULL;
+            """,
+            cancellationToken);
+    }
+}

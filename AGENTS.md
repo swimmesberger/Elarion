@@ -16,7 +16,8 @@ here or in a pattern rule, never in a router, a mirror or a pointer file.
   npm workspace the root `package.json` declares.
 - `tests/`: `Elarion.Tests` (the one test project), `Elarion.Tests.Fixtures` (modules that `Elarion.Generators`
   builds as an application's assembly, for the tests and the benchmarks that need generated code), `Elarion.Benchmarks`,
-  and `Elarion.Benchmarks.WebApp`, the idiomatic application its end-to-end web benchmark runs.
+  `Elarion.Benchmarks.WebApp`, the idiomatic application its end-to-end web benchmark runs, and `Elarion.AotHost`, the
+  application CI publishes with Native AOT and calls (`aot-smoke.sh`) to check the packages no sample uses.
 - `samples/`: applications that show the intended use of the framework.
 - `docs/`: project knowledge beyond the code, and the content source of the documentation website. Two kinds
   of pages, told apart by extension: `.mdx` pages are published and describe shipped behavior; `.md` pages

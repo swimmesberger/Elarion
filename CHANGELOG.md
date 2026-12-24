@@ -23,6 +23,23 @@ minor releases may include breaking changes.
   role whose holder alone runs the job (`IRoleLease`). While nobody holds the role, the job waits without using up an
   attempt and without holding up another job; `JobInfo.Role` tells it. It is version 9 of the migration stream
   `Elarion.Jobs` and 7 of `Elarion.Jobs.Catalog`.
+- **A new app password secret ends in a checksum** (`Elarion.AppPasswords`, ADR-0267, spec 0108): the prefix, 43 random
+  characters as before, and six characters computed from both, so a scanner for leaked secrets tells a real one from text
+  that looks like one without a request. `AppPasswordSecrets.HasValidChecksum(text)` checks it; the published page gives the
+  format, a pattern and the rule for other languages. Secrets issued before, and those moved over from an application's own
+  store, keep working: verification does not look at the checksum. Nothing stored changes. A new secret is six characters
+  longer, 54 with the default prefix, which matters only to code that expects the old length.
+- **An app password names what uses it for its owner** (`Elarion.AppPasswords`, `Elarion.AppPasswords.PostgreSql`,
+  `Elarion.AppPasswords.AspNetCore`, ADR-0266, spec 0107). `AppPasswordCreateOptions.Holder` takes an
+  `AppPasswordHolder`, a kind and an id in the application's words (`agent-session`, `build-job`). The owner stays the person
+  or the service account, with the same permissions; the holder grants nothing. It is in `AppPasswordInfo` and
+  `AppPasswordMatch`, and a handler reads it with `ICurrentUser.GetAppPasswordHolder()` (claims
+  `elarion:app_password_holder_kind` and `elarion:app_password_holder_id`). A rotation carries it over.
+  `RevokeAllAsync(userId, holder)` ends all of a holder's app passwords, `RevokeAnyAsync(holder)` whoever owns them, and
+  `AppPasswordQuery.Holder` and `HolderKind` narrow the listing of all. App passwords with a holder count against
+  `AppPasswords:MaxHeldPerUser` (100 by default) instead of `MaxPerUser`. The table gets two columns with version 4 of its
+  stream. Create the first one with a holder once every node runs this version: an earlier node loses the holder when it
+  rotates the app password.
 - **A migration step waits a short time for a lock** (`Elarion.Migrations`, `Elarion.Sql.PostgreSql`, spec 0106,
   ADR-0264): on PostgreSQL every step has a `lock_timeout` of two seconds by default, so a schema change that meets a
   long query during a rolling deployment no longer makes every later query on that table wait. A step that does not get
@@ -1674,6 +1691,9 @@ minor releases may include breaking changes.
   2,662. Limits, keys, pauses and holds stay exact. A due job with a key can start one claim after jobs without one that are
   due later, and a job whose enqueue committed late can start up to a second later. SQLite is unchanged. What to do:
   nothing; give jobs with a key a queue of their own where many starts per second matter.
+- **`Elarion.Blobs`, `Elarion.Blobs.AspNetCore` and `Elarion.AspNetCore.ProxyIdentity` declare that they are AOT
+  compatible**: the trimming and AOT analyzers check them on every build, and CI publishes a host that uses them with the
+  PostgreSQL blob store, app passwords and service accounts as a Native AOT binary and calls it against PostgreSQL.
 - **Device keys rest encrypted** (`Elarion.Devices.PostgreSql`, spec 0101, ADR-0262) **[BREAKING]**:
   `elarion_device_keys` holds each device's HMAC key as a protected value bound to its device id, so a dump or a backup
   signs in as no device. The host needs an `IColumnProtector`, in Development too, or it does not start: reference
@@ -1972,8 +1992,9 @@ minor releases may include breaking changes.
 - **BREAKING: an app password has an owner that is a person or a service account** (`Elarion.AppPasswords`,
   `Elarion.AppPasswords.PostgreSql`, `Elarion.AppPasswords.AspNetCore`, ADR-0256, spec 0094). Calls of `IAppPasswords` with
   a user id and rows copied into `elarion_app_passwords` keep working. What changes: an implementation of
-  `IAppPasswords` or `IAppPasswordStore` implements the members with `AppPasswordOwner`, `ReplaceAsync`, `FindAsync` and
-  `ListAllAsync`, and `AddAsync` instead of `TryAddAsync`; `AppPasswordCredentialContext.RequiredKind` is
+  `IAppPasswords` or `IAppPasswordStore` implements the members with `AppPasswordOwner`, `ReplaceAsync`, `FindAsync`,
+  `ListAllAsync` and those for a holder (`RemoveHeldAsync` in a store, which also counts app passwords with a holder apart),
+  and `AddAsync` instead of `TryAddAsync`; `AppPasswordCredentialContext.RequiredKind` is
   `Accepts(scope)`, because a scheme no longer accepts one kind; the contexts' `Options` is `AppPasswordSchemeOptions`, the
   base of both schemes' options; `AppPasswordScopeKind.Other` is `Application`. `Elarion.AppPasswords.PostgreSql` now
   references `Npgsql`, and `Elarion.AppPasswords.AspNetCore` references `Elarion`. Run the migration plan before the new
@@ -2753,6 +2774,12 @@ minor releases may include breaking changes.
   see the `[Transaction]` entry under Changed.
 
 ### Fixed
+- **An `[HttpEndpoint]` whose response is an interface, a number or an enum answered `204` and dropped the value**
+  (`Elarion.Generators`): the generator took a response type without public properties of its own for one without a value,
+  which `IReadOnlyList<T>`, `IEnumerable<T>`, `int`, `bool`, an enum and a type with its own `[JsonConverter]` are not.
+  Such an endpoint answers `200` with the value now, as the operation wire always did, and the OpenAPI document and the
+  generated client say so. `204` stays for `Unit` and for a class or record without properties. Rebuild a module's
+  assembly to correct the endpoints it declares.
 - **Many waiting jobs no longer slow the job worker down on PostgreSQL** (`Elarion.Jobs`, spec 0068). The planner
   charged the read a poll makes before it claims for every waiting job, so above some 12,000 of them the estimate passed
   `jit_above_cost`, and PostgreSQL compiled the statement at every poll: 30 to 250 ms for a read of a fraction of a

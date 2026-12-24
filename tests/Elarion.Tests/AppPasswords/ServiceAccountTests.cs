@@ -251,6 +251,11 @@ public sealed class ServiceAccountTests {
             return inner.RemoveAsync(owner, id, cancellationToken);
         }
 
+        public ValueTask<int> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
+            CancellationToken cancellationToken = default) {
+            return inner.RemoveHeldAsync(owner, holder, cancellationToken);
+        }
+
         public async ValueTask<AppPasswordRecord?> FindByHashAsync(string hash,
             CancellationToken cancellationToken = default) {
             return await inner.FindByHashAsync(hash, cancellationToken) is { } record

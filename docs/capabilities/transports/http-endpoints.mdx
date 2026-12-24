@@ -53,8 +53,8 @@ public sealed class DeleteClient : IHandler<DeleteClient.Command, Result<DeleteC
 
 The generator reads the request and response from the `IHandler<TRequest, Result<TResponse>>`
 interface (the success type is unwrapped from `Result<T>`); the types may be nested or top-level. A
-`Response` with no properties returns
-`204 No Content`; a [`Result<ElarionFile>`](#files-downloads-and-uploads) response is served as a binary
+`Response` class or record with no properties, and `Unit`, return `204 No Content` (a list, a number or an enum is a
+value, whatever its type's properties); a [`Result<ElarionFile>`](#files-downloads-and-uploads) response is served as a binary
 file download, a [`Result<ElarionStreamedFile>`](#streamed-files-endpoints-off-the-operation-wire) response is streamed to the
 body; a [`Result<ElarionCreated<T>>`](#creation-responses-201--location) response returns
 `201 Created`; otherwise success returns `200 OK` with the JSON response body.

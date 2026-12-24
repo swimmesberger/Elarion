@@ -22,7 +22,7 @@ internal static class AppPasswordPrincipals {
     }
 
     /// <summary>
-    /// Adds the app password's id, scope and kind of owner, and one <see cref="PermissionCeiling.ClaimType"/> claim per
+    /// Adds the app password's id, scope, kind of owner and holder, if it has one, and one <see cref="PermissionCeiling.ClaimType"/> claim per
     /// name of <paramref name="ceiling"/> (spec 0081, FR-012), to an authenticated identity of <paramref name="principal"/>.
     /// An identity the application left unauthenticated would sign nobody in, so the scheme authenticates a copy of it under
     /// its own name.
@@ -43,6 +43,11 @@ internal static class AppPasswordPrincipals {
         Add(AppPasswordClaimTypes.PrincipalKind, match.PrincipalKind == AppPasswordPrincipalKind.ServiceAccount
             ? AppPasswordClaimTypes.ServiceAccountKind
             : AppPasswordClaimTypes.UserKind);
+        if (match.Holder is { } holder) {
+            Add(AppPasswordClaimTypes.HolderKind, holder.Kind);
+            Add(AppPasswordClaimTypes.HolderId, holder.Id);
+        }
+
         foreach (var name in ceiling) Add(PermissionCeiling.ClaimType, name);
         return principal;
 

@@ -84,7 +84,8 @@ public sealed class PostgreSqlAppPasswordIntegrationTests(PostgreSqlAppPasswordF
             "SELECT character_maximum_length FROM information_schema.columns "
             + "WHERE table_name = 'elarion_app_passwords' AND column_name = 'user_id'");
 
-        columns.Should().Be("created_at,expires_at,hash,id,last_used_at,name,replaced_at,replaced_by_id,scope,service_account_id,user_id");
+        columns.Should().Be("created_at,expires_at,hash,holder_id,holder_kind,id,last_used_at,name,"
+                            + "replaced_at,replaced_by_id,scope,service_account_id,user_id");
         uniqueIndexes.Should().Contain("(hash)");
         // Bounded like ASP.NET Core Identity's keys, so an Identity user id always fits.
         userIdLength.Should().Be(AppPasswordOptions.MaxUserIdLength).And.Be(256);
