@@ -1370,6 +1370,12 @@ The one ordered sequence in which SQL scripts, C# code steps and EF migrations r
 only. It is made of migration streams, each with one version sequence and one history.
 _Avoid_: migration set, changelog, schema history (which is one part of it)
 
+**Step lock timeout**:
+How long a step of the migration plan waits for each lock its statements request, on PostgreSQL: two seconds by default
+(`MigrationOptions.StepLockTimeout`). A step that waits longer is rolled back and runs again after a pause (ADR-0264).
+`MigrationOptions.LockTimeout` is another wait, the one for the migration lock.
+_Avoid_: lock timeout (that is a command's), table lock timeout (it covers row locks too), DDL timeout
+
 **Migration stream**:
 The steps of the migration plan that share a version sequence and a history. A module that declares its schema
 (`[AppModule("TimeTracking", Schema = "time_tracking")]`) has one, with its history in that schema; every step

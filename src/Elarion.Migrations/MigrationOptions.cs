@@ -69,9 +69,27 @@ public class MigrationOptions {
     /// How long to wait for the migration lock when another runner holds it. Defaults to
     /// <see langword="null"/> — wait indefinitely — so concurrent startups serialize behind a long
     /// migration instead of failing. Non-positive values (e.g. <see cref="Timeout.InfiniteTimeSpan"/>)
-    /// also mean wait indefinitely.
+    /// also mean wait indefinitely. The locks a step's own statements take are <see cref="StepLockTimeout"/>'s.
     /// </summary>
     public TimeSpan? LockTimeout { get; set; }
+
+    /// <summary>
+    /// How long a step waits for each lock its statements request on the plan's connection (ADR-0264, PostgreSQL's
+    /// <c>lock_timeout</c>). A schema change that waits behind a long query makes every later query on that table wait
+    /// too, so a step that runs out is rolled back, which frees the table, and runs again after a pause: ten runs in all,
+    /// then the run fails and nothing of the step is applied.
+    /// <para>
+    /// Defaults to two seconds: longer than the second PostgreSQL waits before it cancels an autovacuum that is in the
+    /// way, shorter than the five seconds a command waits by default. <see langword="null"/> sends no setting, so the
+    /// connection's or the role's applies; zero or a negative value waits without limit. A script changes it for itself
+    /// with <c>SET LOCAL lock_timeout = '10s'</c> (a plain <c>SET</c> in a <c>no-transaction</c> script). A statement with
+    /// <c>CONCURRENTLY</c> outside a transaction waits without limit. PostgreSQL only: on SQLite it has no effect.
+    /// </para>
+    /// </summary>
+    public TimeSpan? StepLockTimeout { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>The clock the pauses between a step's runs go by; a test replaces it.</summary>
+    internal TimeProvider Time { get; set; } = TimeProvider.System;
 
     /// <summary>
     /// Whether the provider's <c>AddElarion…Migrations</c> also registers the hosted service that runs

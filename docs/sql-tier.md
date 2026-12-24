@@ -360,6 +360,9 @@ The tier is a library. Rails and Laravel are a library and a command line, and t
   runs out fails and is run again by the next start; a transactional step left no row, and a step marked
   `no-transaction` has to be written so that it can run again, as today. It is the default lock timeout of
   [Concurrency control](concurrency.md) (section 4.3) applied to the plan.
+  [ADR-0264](decisions/0264-a-migration-step-waits-a-short-time-for-a-lock-and-runs-again.md) and
+  [spec 0106](../specs/0106-step-lock-timeout.md) settle it, built: two seconds, runs again within the same start, and
+  PostgreSQL's own `SET LOCAL lock_timeout` in place of a directive.
 - **A lint for unsafe steps**: an index created without `CONCURRENTLY`, a column added `NOT NULL` without a
   default, a constraint added without `NOT VALID`. Migrations run at start on one to ten nodes during a rolling
   deployment, so these are the steps that hurt. squawk checks exactly these in SQL files without a database, and

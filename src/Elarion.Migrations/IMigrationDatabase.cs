@@ -59,6 +59,36 @@ public interface IMigrationSession : IAsyncDisposable {
     }
 
     /// <summary>
+    /// A step is about to run (ADR-0264): a provider limits the wait for the locks its statements request here
+    /// (<see cref="MigrationOptions.StepLockTimeout"/>), for the step's transaction, or for the session until
+    /// <see cref="EndStepAsync"/> when the step has none. Called before every run of the step. The default does nothing.
+    /// </summary>
+    /// <param name="step">The step and its transaction.</param>
+    /// <param name="cancellationToken">Cancels the preparation.</param>
+    Task BeginStepAsync(MigrationSessionStep step, CancellationToken cancellationToken) {
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// The step that <see cref="BeginStepAsync"/> began without a transaction ended, however it ended: a provider takes
+    /// back what it set on the session. It does not throw, since the step's own failure matters more. Not called for a step
+    /// with a transaction, whose end takes the settings with it. The default does nothing.
+    /// </summary>
+    Task EndStepAsync(MigrationSessionStep step) {
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="exception"/> says that a step did not get a lock in time or lost a deadlock (ADR-0264),
+    /// and what is known of the step then. The runner runs a transactional step again after it; outside a transaction the
+    /// session has already repeated what may be repeated. The default knows no such failure.
+    /// </summary>
+    /// <returns>The conflict, or <see langword="null"/> for every other failure.</returns>
+    MigrationLockConflict? FindLockConflict(Exception exception) {
+        return null;
+    }
+
+    /// <summary>
     /// Every history table named <paramref name="tableName"/> in the database, without writing anything: where the
     /// connection points as a location without a schema, the way the application's stream names its own, and every
     /// other one with the schema it is in (SQLite: a table <c>{schema}_{tableName}</c> gives that schema). The runner
@@ -147,6 +177,32 @@ public sealed record MigrationSessionStream {
 
     /// <summary>Whether this operation runs the stream on this database (its set is the runner's).</summary>
     public bool Runs { get; init; }
+}
+
+/// <summary>One run of a step, as the session learns of it (<see cref="IMigrationSession.BeginStepAsync"/>).</summary>
+public sealed record MigrationSessionStep {
+    /// <summary>The step and its stream, as a log line names them.</summary>
+    public required string DisplayName { get; init; }
+
+    /// <summary>The step's transaction, or <see langword="null"/> for a step that runs without one.</summary>
+    public DbTransaction? Transaction { get; init; }
+}
+
+/// <summary>
+/// A run of a step that ended because another session was in the way (<see cref="IMigrationSession.FindLockConflict"/>).
+/// </summary>
+public sealed record MigrationLockConflict {
+    /// <summary>Whether the database ended a deadlock; otherwise a lock was not available in time.</summary>
+    public bool IsDeadlock { get; init; }
+
+    /// <summary>How many times the statement that ended ran; more than one only outside a transaction.</summary>
+    public int Runs { get; init; } = 1;
+
+    /// <summary>
+    /// Outside a transaction, whether a statement of the step may have changed the database and stays: one before the
+    /// statement that ended, or a part of that one. <see langword="true"/> when the session does not know.
+    /// </summary>
+    public bool LeavesChanges { get; init; } = true;
 }
 
 /// <summary>
