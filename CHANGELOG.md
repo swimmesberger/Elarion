@@ -9,6 +9,17 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **An app password names what uses it for its owner** (`Elarion.AppPasswords`, `Elarion.AppPasswords.PostgreSql`,
+  `Elarion.AppPasswords.AspNetCore`, ADR-0266, spec 0107). `AppPasswordCreateOptions.Holder` takes an
+  `AppPasswordHolder`, a kind and an id in the application's words (`agent-session`, `build-job`). The owner stays the person
+  or the service account, with the same permissions; the holder grants nothing. It is in `AppPasswordInfo` and
+  `AppPasswordMatch`, and a handler reads it with `ICurrentUser.GetAppPasswordHolder()` (claims
+  `elarion:app_password_holder_kind` and `elarion:app_password_holder_id`). A rotation carries it over.
+  `RevokeAllAsync(userId, holder)` ends all of a holder's app passwords, `RevokeAnyAsync(holder)` whoever owns them, and
+  `AppPasswordQuery.Holder` and `HolderKind` narrow the listing of all. App passwords with a holder count against
+  `AppPasswords:MaxHeldPerUser` (100 by default) instead of `MaxPerUser`. The table gets two columns with version 4 of its
+  stream. Create the first one with a holder once every node runs this version: an earlier node loses the holder when it
+  rotates the app password.
 - **Array parameters in declared queries** (`Elarion.Sql`, spec 0102, ADR-0194): a `[SqlQuery]` method takes a `T[]`,
   `List<T>`, `IReadOnlyList<T>` or `IReadOnlyCollection<T>` and binds it as one PostgreSQL array, for `id = ANY(@ids)`,
   `status <> ALL(@statuses)`, `@>`, `<@`, `&&` and `unnest(@ids, @names)`. Elements bind as single values do (typed ids,
@@ -1923,8 +1934,9 @@ minor releases may include breaking changes.
 - **BREAKING: an app password has an owner that is a person or a service account** (`Elarion.AppPasswords`,
   `Elarion.AppPasswords.PostgreSql`, `Elarion.AppPasswords.AspNetCore`, ADR-0256, spec 0094). Calls of `IAppPasswords` with
   a user id and rows copied into `elarion_app_passwords` keep working. What changes: an implementation of
-  `IAppPasswords` or `IAppPasswordStore` implements the members with `AppPasswordOwner`, `ReplaceAsync`, `FindAsync` and
-  `ListAllAsync`, and `AddAsync` instead of `TryAddAsync`; `AppPasswordCredentialContext.RequiredKind` is
+  `IAppPasswords` or `IAppPasswordStore` implements the members with `AppPasswordOwner`, `ReplaceAsync`, `FindAsync`,
+  `ListAllAsync` and those for a holder (`RemoveHeldAsync` in a store, which also counts app passwords with a holder apart),
+  and `AddAsync` instead of `TryAddAsync`; `AppPasswordCredentialContext.RequiredKind` is
   `Accepts(scope)`, because a scheme no longer accepts one kind; the contexts' `Options` is `AppPasswordSchemeOptions`, the
   base of both schemes' options; `AppPasswordScopeKind.Other` is `Application`. `Elarion.AppPasswords.PostgreSql` now
   references `Npgsql`, and `Elarion.AppPasswords.AspNetCore` references `Elarion`. Run the migration plan before the new

@@ -36,7 +36,8 @@ public interface IAppPasswords {
     }
 
     /// <summary>
-    /// Creates an app password as the other overload does, with the settings of <paramref name="options"/>: an expiry.
+    /// Creates an app password as the other overload does, with the settings of <paramref name="options"/>: an expiry and a
+    /// holder.
     /// Also fails with <see cref="AppPasswordErrorCodes.InvalidExpiry"/> when the expiry is not after now, and, for an
     /// API scope, with <see cref="AppPasswordErrorCodes.UnknownPermission"/> when it names a permission or permission set
     /// no enabled module declares. The user's expired app passwords are removed first, so they do not count toward
@@ -96,8 +97,8 @@ public interface IAppPasswords {
     }
 
     /// <summary>
-    /// Replaces the app password <paramref name="id"/> of <paramref name="owner"/> by a successor with the same name and
-    /// scope, and returns the successor with its secret, the only time it is readable (ADR-0256). The replaced one keeps
+    /// Replaces the app password <paramref name="id"/> of <paramref name="owner"/> by a successor with the same name, scope
+    /// and holder, and returns the successor with its secret, the only time it is readable (ADR-0256). The replaced one keeps
     /// working for the overlap, <see cref="AppPasswordOptions.RotationOverlap"/> unless <paramref name="options"/> says
     /// otherwise, so its clients can switch one after the other; <see cref="AppPasswordIssued.Replaced"/> says until when.
     /// </summary>
@@ -105,7 +106,8 @@ public interface IAppPasswords {
     /// Fails with <see cref="AppPasswordErrorCodes.NotFound"/>; with <see cref="AppPasswordErrorCodes.AlreadyReplaced"/> (a
     /// conflict) for one that was rotated before, also when two calls rotate the same one at once; with
     /// <see cref="AppPasswordErrorCodes.LimitReached"/> (a conflict) when the owner already holds
-    /// <see cref="AppPasswordOptions.MaxPerUser"/> replaced ones that still work; and with
+    /// <see cref="AppPasswordOptions.MaxPerUser"/> replaced ones that still work, or
+    /// <see cref="AppPasswordOptions.MaxHeldPerUser"/> when the app password has a holder; and with
     /// <see cref="AppPasswordErrorCodes.InvalidExpiry"/>. An expired app password can be rotated while it is listed; nothing
     /// overlaps then.
     /// </remarks>
@@ -146,6 +148,38 @@ public interface IAppPasswords {
     /// checks no owner, so guard the handler that calls it with a permission of its own.
     /// </summary>
     ValueTask<Result> RevokeAnyAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Revokes every app password of the person <paramref name="userId"/> with <paramref name="holder"/>, as the other
+    /// overload does.
+    /// </summary>
+    ValueTask<int> RevokeAllAsync(string userId, AppPasswordHolder holder, CancellationToken cancellationToken = default) {
+        return RevokeAllAsync(AppPasswordOwner.User(userId), holder, cancellationToken);
+    }
+
+    /// <summary>
+    /// Revokes (deletes) every app password of <paramref name="owner"/> with <paramref name="holder"/>, replaced ones
+    /// included: the end of an agent session (ADR-0266). The next request with any of them is refused.
+    /// </summary>
+    /// <param name="owner">The person or the service account.</param>
+    /// <param name="holder">What used the app passwords.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>How many were revoked. Zero is no failure: the holder may never have got one.</returns>
+    /// <example>
+    /// <code>
+    /// await appPasswords.RevokeAllAsync(user.UserId, new AppPasswordHolder("agent-session", session.Id.ToString()), ct);
+    /// </code>
+    /// </example>
+    ValueTask<int> RevokeAllAsync(AppPasswordOwner owner, AppPasswordHolder holder,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Revokes every app password with <paramref name="holder"/> whoever owns it, as <c>RevokeAllAsync</c> does: for an
+    /// administrator. It checks no owner, so guard the handler that calls it with a permission of its own. One created while
+    /// this runs may remain: stop issuing to the holder first.
+    /// </summary>
+    /// <returns>How many were revoked.</returns>
+    ValueTask<int> RevokeAnyAsync(AppPasswordHolder holder, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Checks <paramref name="secret"/> against the store and returns its match when it exists, has not expired and its

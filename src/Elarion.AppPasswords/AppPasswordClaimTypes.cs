@@ -18,6 +18,16 @@ public static class AppPasswordClaimTypes {
     /// </summary>
     public const string PrincipalKind = "elarion:principal_kind";
 
+    /// <summary>
+    /// The <see cref="AppPasswordHolder.Kind"/> of what uses the app password for its owner:
+    /// <c>elarion:app_password_holder_kind</c> (ADR-0266). Only on an app password with a holder; read it with
+    /// <see cref="AppPasswordCurrentUserExtensions.GetAppPasswordHolder"/>.
+    /// </summary>
+    public const string HolderKind = "elarion:app_password_holder_kind";
+
+    /// <summary>The <see cref="AppPasswordHolder.Id"/> of that holder: <c>elarion:app_password_holder_id</c>.</summary>
+    public const string HolderId = "elarion:app_password_holder_id";
+
     /// <summary>The <see cref="PrincipalKind"/> of a person: <c>user</c>.</summary>
     public const string UserKind = "user";
 

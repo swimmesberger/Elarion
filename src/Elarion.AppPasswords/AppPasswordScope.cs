@@ -289,14 +289,14 @@ public sealed class AppPasswordScope : IEquatable<AppPasswordScope> {
         return colons <= 1;
     }
 
-    private static bool IsName(ReadOnlySpan<char> name) {
+    internal static bool IsName(ReadOnlySpan<char> name) {
         foreach (var c in name)
             if (c is not ((>= 'a' and <= 'z') or (>= '0' and <= '9') or '-'))
                 return false;
         return !name.IsEmpty;
     }
 
-    private static bool IsArgument(ReadOnlySpan<char> argument) {
+    internal static bool IsArgument(ReadOnlySpan<char> argument) {
         return !argument.ContainsAnyExceptInRange('!', '~');
     }
 

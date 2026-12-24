@@ -310,6 +310,11 @@ public sealed class AppPasswordsTests {
             return _inner.RemoveAsync(owner, id, cancellationToken);
         }
 
+        public ValueTask<int> RemoveHeldAsync(AppPasswordOwner? owner, AppPasswordHolder holder,
+            CancellationToken cancellationToken = default) {
+            return _inner.RemoveHeldAsync(owner, holder, cancellationToken);
+        }
+
         public ValueTask<AppPasswordRecord?> FindByHashAsync(string hash, CancellationToken cancellationToken = default) {
             return _inner.FindByHashAsync(hash, cancellationToken);
         }

@@ -123,6 +123,20 @@ rotated=$(json .secret)
 call 401 GET /whoami -H "Authorization: Bearer $token"
 call 200 GET /whoami -H "Authorization: Bearer $rotated"
 
+# A token of the person's agent session: the person calls, the token says through which session, and ending it stops
+# the token a rotation left it.
+call 200 POST /tokens "${person[@]}" "${as_json[@]}" --data '{"name":"Agent","session":"8f3a"}'
+call 200 POST /tokens/rotate "${person[@]}" "${as_json[@]}" --data "$(jq -c '{id}' "$work/body")"
+session=$(json .secret)
+call 200 GET /whoami -H "Authorization: Bearer $session"
+equal "the session's caller" '["ada","agent-session/8f3a"]' "$(jq -c '[.userId, .heldBy]' "$work/body")"
+call 200 GET /whoami -H "Authorization: Bearer $rotated"
+equal "the person's own token" '["ada",null]' "$(jq -c '[.userId, .heldBy]' "$work/body")"
+call 200 POST /sessions/end "${person[@]}" "${as_json[@]}" --data '{"session":"8f3a"}'
+equal "the session's tokens" 1 "$(cat "$work/body")"
+call 401 GET /whoami -H "Authorization: Bearer $session"
+call 200 GET /whoami -H "Authorization: Bearer $rotated"
+
 # A service account signs in as itself until it is disabled.
 call 200 POST /service-accounts "${person[@]}" "${as_json[@]}" --data '{"name":"Build","roles":["robot"]}'
 robot=$(json .secret)

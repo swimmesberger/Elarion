@@ -38,6 +38,7 @@ public sealed class AppPasswordPostgreSqlRegistrationTests {
         provider.GetServices<ICodeMigration>().Select(static step => (step.GetType(), step.Version)).Should().Equal(
             (typeof(AppPasswordsTableMigration), "1"),
             (typeof(AppPasswordsExpiryMigration), "2"),
-            (typeof(ServiceAccountsMigration), "3"));
+            (typeof(ServiceAccountsMigration), "3"),
+            (typeof(AppPasswordHolderMigration), "4"));
     }
 }

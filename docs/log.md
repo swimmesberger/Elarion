@@ -1,5 +1,9 @@
 # Update log
 
+## 2026-12-24
+
+* **Creation**: [ADR-0266](decisions/0266-an-app-password-names-its-holder-beside-its-owner.md) (proposed), the draft [spec 0107](../specs/0107-app-password-holder.md) with its plan, and the glossary term app password holder: an app password says what uses it for its owner, as an attribute and not as a further kind of principal. Amends [ADR-0256](decisions/0256-a-service-account-owns-app-passwords-and-a-rotation-overlaps.md), whose refusal of an open set of principal kinds stays.
+
 ## 2026-12-23
 
 * **Update**: approved [spec 0102](../specs/0102-sql-declared-query-arrays.md) and its plan; [ADR-0194](decisions/0194-a-query-is-declared-on-a-static-partial-method-in-plain-sql.md) stays proposed
