@@ -65,6 +65,8 @@ client was refused. After this change the proxy forwards WebSockets too, and a d
 - Moving an open socket when the role moves: it stays with the node that accepted it, forwarded or not.
 - Other protocols that upgrade an HTTP request, and TCP endpoints.
 - Retrying or reopening a socket; the client reconnects.
+- What is spoken over the socket. The [research note on SocketCluster](../docs/research/2026-12-24-socketcluster-protocol.md),
+  whose question led to this change, looks at one such protocol and advises against a package for it.
 
 ## Decisions
 

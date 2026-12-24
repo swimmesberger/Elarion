@@ -358,6 +358,12 @@ adapter-tier requirements or explicit non-absorptions:
 - **Widening `HandlerTransports` per protocol** (`SignalR`, `Tcp`, …). Rejected — the flag gates a semantic
   exposure surface; one `Connection` flag covers all adapters, and an app that must distinguish adapters is
   hosting two conversations, not two flags.
+- **A foreign socket protocol as a package** (SocketCluster, looked at on 2026-12-24 in a
+  [research note](../research/2026-12-24-socketcluster-protocol.md)). Not built: most of its protocol would run as a
+  codec on the WebSocket adapter, but publishing by clients, a login that changes on an open socket and channels
+  invented at run time do not fit, and no application needs its clients. An application that has them can write the
+  codec itself. When one needs calls and events over one browser socket, that is JSON-RPC and client events over the
+  WebSocket adapter, with the client generated from the schema.
 - **Foundation-level reliability** (acks, redelivery, per-connection durable queues). Rejected — ADR-0043's
   broker-per-browser-tab argument; reliability beyond the primitives' stated guarantees is a product tier
   (Ably/Pusher/SignalR Service) or adapter-internal (TCP already is one).
