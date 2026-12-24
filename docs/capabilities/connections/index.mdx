@@ -147,8 +147,10 @@ indistinguishable).
   [digital-twin actor](/docs/concepts/actors) keyed by device id serialize the shared state —
   per-connection ordering comes from the receive loop, cross-channel consistency from the actor.
 - **The registry is node-local by design.** Multi-node deployments co-locate device ingress with the
-  single-homed twin (the role-holder proxy's prefix list); a replicated connection directory is the
-  point where you adopt a clustered runtime instead.
+  single-homed twin: put the socket route below a prefix of the
+  [role-holder proxy](/docs/capabilities/coordination#route-http-to-the-holder), which forwards a
+  WebSocket opened on any node to the home. TCP devices connect to the home directly. A replicated
+  connection directory is the point where you adopt a clustered runtime instead.
 - **Telemetry**: register the `Elarion.Connections` meter — `connection.active`,
   `connection.opened`/`connection.closed` (tagged `elarion.connection.transport`),
   `connection.identity_promotions` (tagged `elarion.connection.promotion.outcome`), and

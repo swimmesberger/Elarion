@@ -36,6 +36,11 @@ minor releases may include breaking changes.
   own with `SET LOCAL lock_timeout = '10s'`. A long backfill in one transaction that meets a row held for more than two
   seconds now starts over: give it a longer limit. `LockTimeout` still bounds the wait for the migration lock alone. No
   effect on SQLite.
+- **The role-holder proxy forwards WebSockets** (`Elarion.AspNetCore`, spec 0109, ADR-0050): a socket opened on any node
+  below a prefix of `UseElarionRoleHolderProxy` or `UseElarionPartitionHolderProxy` reaches the node that holds the role,
+  over HTTP/1.1 and HTTP/2, so devices and browsers can connect to every node of a fleet and still meet their
+  single-homed actor. Subprotocol, compression and close status are the holder's. Such a handshake was refused before.
+  What to do: nothing. An open socket does not move when the role does.
 - **Array parameters in declared queries** (`Elarion.Sql`, spec 0102, ADR-0194): a `[SqlQuery]` method takes a `T[]`,
   `List<T>`, `IReadOnlyList<T>` or `IReadOnlyCollection<T>` and binds it as one PostgreSQL array, for `id = ANY(@ids)`,
   `status <> ALL(@statuses)`, `@>`, `<@`, `&&` and `unnest(@ids, @names)`. Elements bind as single values do (typed ids,

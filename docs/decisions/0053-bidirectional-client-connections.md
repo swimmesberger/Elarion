@@ -228,10 +228,11 @@ Two multi-node deltas are acknowledged and deliberately deferred, not designed a
 
 - **Connection ingress must co-locate with the home.** A single-homed actor and a connection that landed
   on a different node do not meet (no actor forwarding by design, ADR-0048). The documented posture is
-  that connection routes belong under the ADR-0050 home-routed prefixes; whether the role-holder proxy
-  forwards a WebSocket *upgrade* (it streams SSE today) is unverified — until it is, the multi-node
-  answer for device links is "point devices at the home" and the single-node answer covers the target
-  tier (1–10 nodes, and the IoT shape is 1,000–3,000 devices — one node carries it).
+  that connection routes belong under the ADR-0050 home-routed prefixes; the role-holder proxy
+  forwards a WebSocket opened below them (since 2026-12-24, see ADR-0050's addendum), so a device may
+  connect to any node. TCP endpoints have no such proxy: point those devices at the home. The
+  single-node answer covers the target tier (1–10 nodes, and the IoT shape is 1,000–3,000 devices — one
+  node carries it).
 - **No actor placement or balancing.** Single-homing puts *all* actors of a role on the one lease-holding
   node; there is no "spread 3,000 device twins evenly across 3 nodes." That is sharding — a placement
   directory, rebalancing on membership change, and connection draining — and it will not grow out of the
