@@ -309,6 +309,16 @@ jobs:
     permissions:
       contents: read
 
+    # The database of the Elarion.AotHost smoke test.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -362,6 +372,24 @@ jobs:
         # The binary is copied into an empty folder: every file of the web UI, its caching and validators, the start page
         # for a route and 404 for what is missing come from the one file (spec 0098).
         run: samples/Notebook/web-ui-smoke.sh artifacts/notebook/Notebook.Api
+
+      - name: Publish Elarion.AotHost with NativeAOT
+        # A test host, not a sample: the packages no sample uses (the PostgreSQL blob store and its endpoints, app
+        # passwords with service accounts and their schemes, proxy identity) in one application.
+        run: |
+          dotnet publish tests/Elarion.AotHost --configuration Release --runtime linux-x64 \
+            --output artifacts/aot-host 2>&1 | tee publish-aot-host.log
+          if grep -E "IL[23][0-9]{3}" publish-aot-host.log; then
+            echo "::error::The NativeAOT publish reported trimming or AOT warnings."
+            exit 1
+          fi
+
+      - name: Run the Elarion.AotHost binary
+        # Against PostgreSQL: people signed in with a JWT of a proxy, API tokens over Bearer, HTTP Basic and a header,
+        # service accounts, a staged upload completed with its digest, and whole and ranged downloads.
+        env:
+          ConnectionStrings__Default: Host=localhost;Username=postgres;Password=postgres
+        run: tests/Elarion.AotHost/aot-smoke.sh artifacts/aot-host/Elarion.AotHost
 
   npm:
     name: npm

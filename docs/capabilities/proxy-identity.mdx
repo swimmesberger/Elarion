@@ -33,6 +33,7 @@ builder.Services.AddElarionProxyIdentity(builder.Configuration, builder.Environm
 builder.AddElarion(elarion => elarion
     .UsePostgreSql(connectionString)
     .UseAuthorization(grants => grants.GrantAll("admin")));
+builder.Services.AddAuthorization();   // ASP.NET Core's own policies, which app.UseAuthorization() needs
 
 var app = builder.Build();
 app.UseElarionCrossOriginProtection();   // the proxy's session cookie is an ambient credential (see below)

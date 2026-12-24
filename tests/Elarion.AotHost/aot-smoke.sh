@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# Runs the published Elarion.AotHost binary against a PostgreSQL and calls it as its clients do: people behind a proxy that
+# forwards a JWT, scripts and machines with API tokens, uploads and downloads of blobs. It proves that the packages the
+# host combines work without a JIT compiler and without reflection:
+#
+#   dotnet publish tests/Elarion.AotHost -c Release -r linux-x64 -o artifacts/aot-host
+#   ConnectionStrings__Default="Host=localhost;Username=postgres;Password=postgres" \
+#     tests/Elarion.AotHost/aot-smoke.sh artifacts/aot-host/Elarion.AotHost
+#
+# The database needs no preparation: the host creates its tables. The script leaves its rows, so give it a database of its
+# own. It makes a signing key of its own and serves its public half, the proxy's key set, on a local port. Needs curl, jq,
+# openssl and python3. Fails on the first answer that differs, or when the binary logs an error.
+set -euo pipefail
+
+binary=${1:?usage: aot-smoke.sh <path to the published Elarion.AotHost>}
+: "${ConnectionStrings__Default:?set ConnectionStrings__Default to an empty PostgreSQL database}"
+port=${PORT:-5241}
+keys_port=${KEYS_PORT:-5242}
+base="http://127.0.0.1:$port"
+issuer="https://proxy.test"
+work=$(mktemp -d)
+log="$work/host.log"
+pids=()
+cleanup() {
+  for pid in ${pids[@]+"${pids[@]}"}; do kill "$pid" 2>/dev/null || true; done
+  wait 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+fail() {
+  echo "FAIL: $*" >&2
+  echo "--- binary log" >&2
+  cat "$log" >&2 || true
+  exit 1
+}
+
+equal() { # equal WHAT EXPECTED ACTUAL
+  [[ $2 == "$3" ]] || fail "$1: expected '$2', got '$3'"
+}
+
+# The proxy: an RSA key, its public half as a JSON Web Key Set on a port of its own, and JWTs signed with the key.
+base64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/key.pem" 2>/dev/null
+mkdir "$work/keys"
+modulus=$(openssl rsa -in "$work/key.pem" -noout -modulus | cut -d= -f2 | python3 -c '
+import base64, sys
+print(base64.urlsafe_b64encode(bytes.fromhex(sys.stdin.read().strip())).rstrip(b"=").decode())')
+jq -n --arg n "$modulus" '{keys: [{kty: "RSA", use: "sig", alg: "RS256", kid: "test", n: $n, e: "AQAB"}]}' \
+  >"$work/keys/jwks.json"
+python3 -m http.server "$keys_port" --bind 127.0.0.1 --directory "$work/keys" >/dev/null 2>&1 &
+pids+=($!)
+
+jwt() { # jwt SUBJECT AUDIENCE SECONDS-UNTIL-EXPIRY [KEY]
+  local now header payload signed
+  now=$(date +%s)
+  header=$(printf '{"alg":"RS256","typ":"JWT","kid":"test"}' | base64url)
+  payload=$(jq -cn --arg iss "$issuer" --arg sub "$1" --arg aud "$2" --argjson iat "$((now - 7200))" \
+    --argjson exp "$((now + $3))" \
+    '{iss: $iss, sub: $sub, aud: $aud, iat: $iat, exp: $exp, email: "ada@example.com", email_verified: true,
+      name: "Ada", roles: ["member"]}' | base64url)
+  signed="$header.$payload"
+  printf '%s.%s' "$signed" "$(printf '%s' "$signed" | openssl dgst -sha256 -sign "${4:-$work/key.pem}" | base64url)"
+}
+
+export ASPNETCORE_URLS=$base ASPNETCORE_ENVIRONMENT=Production AppPasswords__SecretPrefix=aot_
+export ProxyIdentity__Enabled=true ProxyIdentity__Issuer=$issuer ProxyIdentity__Audiences__0=aot-host
+export ProxyIdentity__JwksUrl="http://127.0.0.1:$keys_port/jwks.json" ProxyIdentity__RequireHttpsMetadata=false
+export ProxyIdentity__TokenHeader=X-Proxy-Token
+env 'Logging__LogLevel__Microsoft.AspNetCore=Warning' "$binary" >"$log" 2>&1 &
+host=$!
+pids+=("$host")
+for _ in $(seq 1 100); do
+  curl -fsS "$base/healthz" >/dev/null 2>&1 && break
+  kill -0 "$host" 2>/dev/null || fail "the binary exited before it served"
+  sleep 0.2
+done
+curl -fsS "$base/healthz" >/dev/null || fail "the binary did not answer /healthz"
+
+# call STATUS METHOD PATH [curl arguments]: sends the request, checks the status, leaves the body in $work/body and the
+# headers in $work/headers, and prints the body when it is text.
+call() {
+  local expected=$1 method=$2 path=$3 status
+  shift 3
+  status=$(curl -sS -X "$method" "$base$path" -o "$work/body" -D "$work/headers" -w '%{http_code}' "$@")
+  [[ $status == "$expected" ]] || fail "$method $path: expected $expected, got $status: $(head -c 2000 "$work/body")"
+}
+header() { tr -d '\r' <"$work/headers" | awk -v name="$1" -F': ' 'tolower($1) == tolower(name) { print $2 }'; }
+json() { jq -r "$1" "$work/body"; }
+sha256() { openssl dgst -sha256 -r "$1" | cut -d' ' -f1; }
+as_json=(-H 'content-type: application/json')
+
+# A person signed in at the proxy: accepted, expired, for another application, signed by another key, and none at all.
+person=(-H "X-Proxy-Token: $(jwt ada aot-host 3600)")
+call 200 GET /whoami "${person[@]}"
+equal "the person" '["ada",false,false,["member"]]' "$(jq -c '[.userId, .isServiceAccount, .hasAppPassword, .roles]' "$work/body")"
+call 401 GET /whoami -H "X-Proxy-Token: $(jwt ada aot-host -3600)"
+call 401 GET /whoami -H "X-Proxy-Token: $(jwt ada another-application 3600)"
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/other.pem" 2>/dev/null
+call 401 GET /whoami -H "X-Proxy-Token: $(jwt ada aot-host 3600 "$work/other.pem")"
+call 401 GET /whoami
+call 200 GET /session "${person[@]}"
+equal "the session's identity" ada@example.com "$(json .sections.proxyIdentity.email)"
+
+# An API token of that person, over each way a client sends one, and refused ones.
+call 200 POST /tokens "${person[@]}" "${as_json[@]}" --data '{"name":"Laptop"}'
+token=$(json .secret)
+token_id=$(json .id)
+[[ $token == aot_* ]] || fail "the token has no prefix"
+for credential in "Authorization: Bearer $token" "X-Api-Key: $token" \
+  "Authorization: Basic $(printf 'any:%s' "$token" | openssl base64 -A)"; do
+  call 200 GET /whoami -H "$credential"
+  equal "the token's caller" '["ada",false,true]' "$(jq -c '[.userId, .isServiceAccount, .hasAppPassword]' "$work/body")"
+done
+call 401 GET /whoami -H "Authorization: Bearer ${token}x"
+[[ $(header WWW-Authenticate) == *'error="invalid_token"'* ]] || fail "the challenge of a refused token: $(header WWW-Authenticate)"
+call 403 POST /tokens -H "Authorization: Bearer $token" "${as_json[@]}" --data '{"name":"Not allowed by the token"}'
+call 200 GET /tokens "${person[@]}"
+equal "the listed token" '[["Laptop",true,false]]' "$(jq -c '[.[] | [.name, .used, .replaced]]' "$work/body")"
+rotate=$(jq -cn --arg id "$token_id" '{id: $id}')
+call 200 POST /tokens/rotate "${person[@]}" "${as_json[@]}" --data "$rotate"
+rotated=$(json .secret)
+call 401 GET /whoami -H "Authorization: Bearer $token"
+call 200 GET /whoami -H "Authorization: Bearer $rotated"
+
+# A service account signs in as itself until it is disabled.
+call 200 POST /service-accounts "${person[@]}" "${as_json[@]}" --data '{"name":"Build","roles":["robot"]}'
+robot=$(json .secret)
+robot_id=$(json .id)
+call 200 GET /whoami -H "Authorization: Bearer $robot"
+equal "the service account" "[\"$robot_id\",true,true,[\"robot\"]]" \
+  "$(jq -c '[.userId, .isServiceAccount, .hasAppPassword, .roles]' "$work/body")"
+disable=$(jq -cn --arg id "$robot_id" '{id: $id}')
+curl -fsS -X POST "$base/service-accounts/disable" "${person[@]}" "${as_json[@]}" --data "$disable" >/dev/null
+call 401 GET /whoami -H "Authorization: Bearer $robot"
+
+# A staged upload in three parts, 5 MiB in all and so several content rows, completed with the SHA-256 of the whole; then
+# the package's download endpoint, whole, in part and with HEAD.
+openssl rand -out "$work/package" 5242880
+digest=$(sha256 "$work/package")
+octets=(-H 'content-type: application/octet-stream')
+call 200 POST /staged "${person[@]}"
+upload=$(cat "$work/body")
+offset=0
+for size in 2097152 1048577 2097151; do
+  tail -c "+$((offset + 1))" "$work/package" | head -c "$size" >"$work/part" || true
+  call 200 PATCH "/staged/$upload?offset=$offset" "${person[@]}" "${octets[@]}" --data-binary "@$work/part"
+  offset=$((offset + size))
+  equal "the upload's offset" "$offset" "$(cat "$work/body")"
+done
+call 400 PUT "/staged/$upload?sha256=$(printf '0%.0s' {1..64})" "${person[@]}"
+equal "the digest a wrong one is answered with" "$digest" "$(cat "$work/body")"
+call 200 PUT "/staged/$upload?sha256=$digest" "${person[@]}"
+blob="/_elarion/blobs/$(cat "$work/body")"
+call 200 GET "$blob" "${person[@]}"
+equal "the download" "$digest" "$(sha256 "$work/body")"
+etag=$(header ETag)
+call 206 GET "$blob" "${person[@]}" -H 'Range: bytes=2097000-3145999'
+equal "the range" "bytes 2097000-3145999/5242880" "$(header Content-Range)"
+tail -c +2097001 "$work/package" | head -c 1049000 >"$work/part" || true
+equal "the ranged download" "$(sha256 "$work/part")" "$(sha256 "$work/body")"
+call 304 GET "$blob" "${person[@]}" -H "If-None-Match: $etag"
+curl -fsS --head "$base$blob" "${person[@]}" | tr -d '\r' | grep -qi '^content-length: 5242880$' || fail "HEAD of the blob"
+call 401 GET "$blob"
+
+# The package's own upload endpoint, raw and as a form, and its cancel.
+call 200 POST "/_elarion/blobs?fileName=notes.txt" "${person[@]}" -H 'content-type: text/plain' --data-binary 'raw notes'
+notes="/_elarion/blobs/$(cat "$work/body")"
+call 200 GET "$notes" "${person[@]}"
+equal "the raw upload" "raw notes" "$(cat "$work/body")"
+printf 'form notes' >"$work/part"
+call 200 POST /_elarion/blobs "${person[@]}" -F "file=@$work/part;type=text/plain;filename=form.txt"
+form="/_elarion/blobs/$(cat "$work/body")"
+call 200 GET "$form" "${person[@]}"
+equal "the form upload" "form notes" "$(cat "$work/body")"
+call 204 DELETE "$notes" "${person[@]}"
+call 404 GET "$notes" "${person[@]}"
+
+if grep -E '^(fail|crit):|Exception' "$log" >/dev/null; then fail "the binary logged an error"; fi
+echo "Elarion.AotHost smoke test passed against $binary"

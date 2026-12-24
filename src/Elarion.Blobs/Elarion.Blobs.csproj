@@ -2,6 +2,7 @@
 
   <PropertyGroup>
     <Description>Implementation-neutral blob storage contracts for Elarion applications, including the protocol-neutral staged (resumable) upload seam with its in-memory default, the provider-neutral garbage collectors, and the owner-checked reader that hands staged uploads to handlers.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
