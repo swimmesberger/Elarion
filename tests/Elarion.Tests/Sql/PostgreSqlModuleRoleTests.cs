@@ -112,6 +112,30 @@ public sealed class PostgreSqlModuleRoleTests(PostgreSqlMigrationsFixture fixtur
             .Should().Be(false);
     }
 
+    // Spec 0106, FR-017: handing a table to its role takes the table's lock, which the plan waits for in short runs.
+    [Fact]
+    public async Task Migrate_WaitsInRuns_ForATableTheApplicationHolds_ToHandItToItsRole() {
+        var services = await MigratedAsync();
+        await ScalarAsync(_connectionString!, "CREATE TABLE billing.by_hand (id int)");
+        await using var application = new NpgsqlConnection(_connectionString!);
+        await application.OpenAsync(Ct);
+        await using var transaction = await application.BeginTransactionAsync(Ct);
+        await using (var read = new NpgsqlCommand("SELECT count(*) FROM billing.by_hand", application, transaction))
+            await read.ExecuteScalarAsync(Ct);
+        var clock = new PauseClock(pause => pause == 2 ? transaction.CommitAsync(Ct) : Task.CompletedTask);
+        var options = services.GetRequiredService<MigrationRunnerFactory>().Options;
+        options.StepLockTimeout = TimeSpan.FromMilliseconds(150);
+        options.Time = clock;
+
+        await services.GetRequiredService<IMigrationRunner>().MigrateAsync(Ct);
+
+        clock.Failure.Should().BeNull();
+        clock.Pauses.Should().HaveCount(2);
+        (await ScalarAsync(_connectionString!,
+                "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'billing.by_hand'::regclass"))
+            .Should().Be(_prefix + "_billing");
+    }
+
     [Fact]
     public async Task DropStream_DropsTheModulesRole() {
         var services = await MigratedAsync();
