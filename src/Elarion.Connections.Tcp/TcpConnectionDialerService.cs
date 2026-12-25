@@ -15,8 +15,12 @@ internal sealed class TcpConnectionDialerService<THandler>(
     ElarionTcpDialerOptions options,
     IServiceProvider services) : BackgroundService
     where THandler : TcpConnectionHandler {
-    protected override Task ExecuteAsync(CancellationToken stoppingToken) {
-        return TcpEndpointLoops.RunDialerAsync(
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
+        // With the host, not with this service's own turn: hosted services stop one after the other, and a slow one
+        // before this would keep the clients connected to a node that is leaving.
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(
+            stoppingToken, services.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? default);
+        await TcpEndpointLoops.RunDialerAsync(
             options,
             services.GetRequiredService<THandler>(),
             services.GetRequiredService<IClientConnectionRegistry>(),
@@ -24,6 +28,6 @@ internal sealed class TcpConnectionDialerService<THandler>(
             services.GetService<TimeProvider>() ?? TimeProvider.System,
             services.GetService<ILoggerFactory>()?.CreateLogger(GetType().Namespace + ".TcpDialer")
             ?? (ILogger)NullLogger.Instance,
-            stoppingToken);
+            stopping.Token);
     }
 }

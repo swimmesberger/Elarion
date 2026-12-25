@@ -85,11 +85,13 @@ public sealed class TcpClientConnection : IClientConnectionSink {
         return _writer.SendAsync(state, serialize, ct);
     }
 
-    /// <summary>Requests a graceful server-side close: no new sends are admitted, admitted sends drain,
-    /// and the connection tears down once (codec close, unregistration, disposal). Safe to call on an
-    /// already-closed link.</summary>
-    public ValueTask CloseAsync() {
-        _lifetime.RequestGracefulClose(null);
+    /// <inheritdoc />
+    /// <remarks>The peer sees the stream end, never the reason: a byte stream has no place for it, so a codec that wants
+    /// to say more sends its own farewell first. What has not ended after
+    /// <see cref="ElarionTcpConnectionOptions.ShutdownGracePeriod"/> is cut off.</remarks>
+    public ValueTask CloseAsync(
+        ClientConnectionCloseReason reason = ClientConnectionCloseReason.Requested, CancellationToken ct = default) {
+        _lifetime.RequestGracefulClose(reason);
         return ValueTask.CompletedTask;
     }
 

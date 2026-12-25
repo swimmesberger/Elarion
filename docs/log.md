@@ -1,5 +1,12 @@
 # Update log
 
+## 2026-12-25
+
+* **Update**: [ADR-0053](decisions/0053-bidirectional-client-connections.md) and [ADR-0054](decisions/0054-device-identity-and-provisioning.md) name the decisions that amend them, and [ADR-0268](decisions/0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md) says that the application hears of an end before the client answers: the first part of spec 0110 is built
+* **Update**: approved [spec 0110](../specs/0110-controlled-connections.md) and [spec 0111](../specs/0111-device-identity.md), and accepted the decisions they rest on, [ADR-0268](decisions/0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md) and [ADR-0269](decisions/0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md)
+* **Creation**: the draft [spec 0110](../specs/0110-controlled-connections.md) and [spec 0111](../specs/0111-device-identity.md) with their plans, the proposed [ADR-0268](decisions/0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md) and [ADR-0269](decisions/0269-a-device-is-a-row-paired-in-the-callers-unit-of-work.md), and the glossary terms device, device kind, hardware id, device token and close reason: the first two slices of [Devices](devices.md), connections the server ends and devices it knows. They amend ADR-0053 and ADR-0054
+* **Creation**: [Devices](devices.md), a proposed direction that makes a device a thing the framework knows: registry, one identity on every endpoint, configuration, commands, an operator's page and firmware updates, in seven slices. It would reverse two non-goals of [ADR-0054](decisions/0054-device-identity-and-provisioning.md), inventory and firmware, because a consuming application had to build both by hand
+
 ## 2026-12-24
 
 * **Update**: accepted [ADR-0266](decisions/0266-an-app-password-names-its-holder-beside-its-owner.md) and [ADR-0267](decisions/0267-a-new-secret-ends-in-a-checksum-a-scanner-can-check.md) and approved [spec 0107](../specs/0107-app-password-holder.md) and [spec 0108](../specs/0108-secret-checksum.md)

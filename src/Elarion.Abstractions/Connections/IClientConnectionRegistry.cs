@@ -38,8 +38,9 @@ public interface IClientConnectionRegistry {
     /// id is unknown (idempotent — see remarks).
     /// </summary>
     /// <param name="connectionId">The id reported by the disconnecting transport.</param>
+    /// <param name="end">How the connection ended, passed on to the observers.</param>
     /// <param name="ct">A cancellation token observed while notifying observers.</param>
-    ValueTask UnregisterAsync(string connectionId, CancellationToken ct = default);
+    ValueTask UnregisterAsync(string connectionId, ClientConnectionEnd end, CancellationToken ct = default);
 
     /// <summary>
     /// Atomically promotes one registered anonymous connection to the authenticated

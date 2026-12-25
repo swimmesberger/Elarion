@@ -241,10 +241,13 @@ partial frame may have corrupted stream boundaries — at-most-once covers loss,
 
 One internal lifetime controller owns every connection's `Open → Closing → Closed` transition: peer
 EOF, `CloseAsync`, codec failures, endpoint reconfiguration, and host shutdown all funnel into one
-first-reason-wins close that quiesces I/O, settles every admitted send exactly once (drain on a clean
-close, fault on failure), runs the codec's `OnClosedAsync` once with the first reason and the latest
-identity, unregisters once, and disposes the transport once. Endpoint stop — hosted shutdown,
+first-cause-wins close that stops reading, settles every admitted send exactly once (drain on a clean
+close, fault on failure), runs the codec's `OnClosedAsync` once with how the connection
+[ended](/docs/capabilities/connections#ending-a-connection) and the latest identity, unregisters once, and disposes the
+transport once. A message being handled when the server closes may finish; its token is cancelled, and the transport
+aborted, when `ShutdownGracePeriod` has passed since the close. Endpoint stop — hosted shutdown,
 `RemoveAsync`, or a reconfiguring `Apply…` — stops accepting/redialing, requests graceful close
-everywhere, waits the endpoint's `ShutdownGracePeriod` (5 s default), force-aborts the stragglers' raw
+everywhere (as `ServerStopping`, and when the host stops as soon as it begins to), waits the endpoint's
+`ShutdownGracePeriod` (5 s default), force-aborts the stragglers' raw
 transports, and then **awaits every connection task**: no connection is ever silently abandoned, and
 the registry holds none of the endpoint's connections when stop returns.

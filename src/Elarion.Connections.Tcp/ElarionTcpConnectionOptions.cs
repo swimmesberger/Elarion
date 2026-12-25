@@ -55,8 +55,9 @@ public class ElarionTcpConnectionOptions {
     public int MaxPendingSends { get; set; } = 256;
 
     /// <summary>
-    /// How long a closing connection may drain its admitted outbound sends — and endpoint shutdown may
-    /// wait for graceful connection teardown — before the raw transport is force-aborted (default 5 s).
+    /// How long a closing connection may take: the message being handled finishes and the admitted outbound sends drain
+    /// before the codec's token is cancelled and the raw transport is force-aborted (default 5 s). It counts from the
+    /// call that closes the connection, and endpoint shutdown waits no longer for graceful teardown.
     /// Shutdown never abandons a connection task: after this grace period stragglers are aborted and then
     /// awaited to completion.
     /// </summary>

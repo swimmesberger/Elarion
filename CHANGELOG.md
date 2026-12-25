@@ -9,6 +9,15 @@ minor releases may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- **The server ends a connection, with a reason and a deadline** (`Elarion.Abstractions`, `Elarion.Connections`,
+  `Elarion.Connections.AspNetCore`, `Elarion.Connections.Tcp`, `Elarion.Connections.Simulation`, spec 0110, ADR-0268).
+  `IClientConnectionSink.CloseAsync(reason)` closes on every transport, with `Requested`, `Replaced`, `Revoked` or
+  `ServerStopping`, which a WebSocket client receives as `1000`, `4001`, `1008` or `1012`. No message is handled after the
+  call, one being handled may finish, and a client that does not answer is cut off after `CloseTimeout` (new on
+  `ElarionConnectionSocketOptions` and `WebSocketConnectionSettings`, 3 seconds) or TCP's `ShutdownGracePeriod`. The codec
+  and the observers learn how a connection ended from a `ClientConnectionEnd`, and the metric `connection.closed` carries
+  it as `elarion.connection.end`. A stopping host closes its connections as soon as it begins to stop, instead of waiting
+  its whole shutdown timeout for WebSocket clients, and refuses new WebSockets with `503` and `Retry-After`.
 - **A new app password secret ends in a checksum** (`Elarion.AppPasswords`, ADR-0267, spec 0108): the prefix, 43 random
   characters as before, and six characters computed from both, so a scanner for leaked secrets tells a real one from text
   that looks like one without a request. `AppPasswordSecrets.HasValidChecksum(text)` checks it; the published page gives the
@@ -1654,6 +1663,15 @@ minor releases may include breaking changes.
   [Generated metadata](https://elarion.wimmesberger.dev/docs/capabilities/serialization#generated-metadata-for-a-modules-contract-types).
 
 ### Changed
+- **The connection contracts say how a connection ended** (spec 0110, ADR-0268) **[BREAKING]**. Write instead:
+  `IClientConnectionProtocol.OnClosedAsync(connection, ClientConnectionEnd end, ct)` for `(connection, Exception? reason, ct)`,
+  where `end.Failure` is the former `reason`; `IClientConnectionObserver.OnDisconnectedAsync(connection, end, ct)`;
+  `IClientConnectionRegistry.UnregisterAsync(id, end, ct)`. A sink of your own implements `CloseAsync`.
+  `WebSocketClientConnection.CloseAsync(ct)` and `TcpClientConnection.CloseAsync()` are now `CloseAsync(reason, ct)`. In
+  tests, `SimulatedClientConnection.Close()` is `CloseAsync()`, and `AwaitableConnectionObserver.Disconnected` completes with
+  the connection and its end. The token a codec receives is no longer cancelled when a close begins but when the link is
+  lost or the close timeout has passed. A TCP codec that throws an `OperationCanceledException` of its own now counts, and is
+  logged, as a failure.
 - **`Elarion.Blobs`, `Elarion.Blobs.AspNetCore` and `Elarion.AspNetCore.ProxyIdentity` declare that they are AOT
   compatible**: the trimming and AOT analyzers check them on every build, and CI publishes a host that uses them with the
   PostgreSQL blob store, app passwords and service accounts as a Native AOT binary and calls it against PostgreSQL.

@@ -26,31 +26,31 @@ namespace Elarion.Tests.Connections;
 /// </summary>
 public sealed class TcpConnectionLifecycleTests {
     [Fact]
-    public void Lifetime_FirstCloseReasonWins_AndLaterInitiatorsAreNoOps() {
-        using var lifetime = new TcpConnectionLifetime(new DisposeRecorder(), CancellationToken.None);
+    public void Lifetime_FirstCauseWins_AndLaterInitiatorsAreNoOps() {
+        using var lifetime = new TcpConnectionLifetime(new DisposeRecorder(), TimeSpan.FromSeconds(5), TimeProvider.System);
         var first = new InvalidOperationException("first");
 
-        lifetime.TryBeginClose(first).Should().BeTrue();
-        lifetime.TryBeginClose(new InvalidOperationException("second")).Should().BeFalse();
-        lifetime.TryBeginClose(null).Should().BeFalse();
+        lifetime.TryBeginClose(ClientConnectionEnd.Failed(first)).Should().BeTrue();
+        lifetime.TryBeginClose(ClientConnectionEnd.ByServer(ClientConnectionCloseReason.Revoked)).Should().BeFalse();
+        lifetime.TryBeginClose(ClientConnectionEnd.ByClient).Should().BeFalse();
 
-        lifetime.CloseReason.Should().BeSameAs(first);
+        lifetime.End!.Failure.Should().BeSameAs(first);
         lifetime.ReceiveToken.IsCancellationRequested.Should().BeTrue();
     }
 
     [Fact]
     public void Lifetime_RepeatedCloseAndAbort_AreIdempotent_AndDisposeTransportOnce() {
         var transport = new DisposeRecorder();
-        using var lifetime = new TcpConnectionLifetime(transport, CancellationToken.None);
+        using var lifetime = new TcpConnectionLifetime(transport, TimeSpan.FromSeconds(5), TimeProvider.System);
 
-        lifetime.RequestGracefulClose(null);
-        lifetime.RequestGracefulClose(null);
+        lifetime.RequestGracefulClose(ClientConnectionCloseReason.Requested);
+        lifetime.RequestGracefulClose(ClientConnectionCloseReason.Requested);
         lifetime.WasForced.Should().BeFalse();
 
-        lifetime.Abort(null);
+        lifetime.ForceDown();
         lifetime.Abort(new InvalidOperationException("late"));
         lifetime.WasForced.Should().BeTrue();
-        lifetime.CloseReason.Should().BeNull();
+        lifetime.End.Should().Be(ClientConnectionEnd.ByServer(ClientConnectionCloseReason.Requested));
         transport.Disposals.Should().Be(1);
 
         lifetime.DisposeTransport();
@@ -212,7 +212,7 @@ public sealed class TcpConnectionLifecycleTests {
         await stream.WaitForEnteredWritesAsync(1, ct);
         var queued = connection.SendTextAsync("draining-1", ct).AsTask();
 
-        await connection.CloseAsync();
+        await connection.CloseAsync(ct: ct);
         var rejected = async () => await connection.SendTextAsync("late", ct);
         await rejected.Should().ThrowAsync<ClientConnectionClosedException>();
 
@@ -313,7 +313,7 @@ public sealed class TcpConnectionLifecycleTests {
 
         registry.Connections.Should().BeEmpty();
         handler.Protocol!.ClosedCalls.Should().Be(1);
-        handler.Protocol.CloseReason.Should().BeNull();
+        handler.Protocol.End.Should().Be(ClientConnectionEnd.ByServer(ClientConnectionCloseReason.ServerStopping));
     }
 
     [Fact]
@@ -789,7 +789,7 @@ public sealed class TcpConnectionLifecycleTests {
     private sealed class RecordingLifecycleProtocol(TaskCompletionSource opened) : IClientConnectionProtocol {
         public int ClosedCalls { get; private set; }
 
-        public Exception? CloseReason { get; private set; }
+        public ClientConnectionEnd? End { get; private set; }
 
         public ValueTask OnOpenedAsync(ClientConnection connection, CancellationToken ct) {
             opened.TrySetResult();
@@ -800,9 +800,9 @@ public sealed class TcpConnectionLifecycleTests {
             return ValueTask.CompletedTask;
         }
 
-        public ValueTask OnClosedAsync(ClientConnection connection, Exception? reason, CancellationToken ct) {
+        public ValueTask OnClosedAsync(ClientConnection connection, ClientConnectionEnd end, CancellationToken ct) {
             ClosedCalls++;
-            CloseReason = reason;
+            End = end;
             return ValueTask.CompletedTask;
         }
     }

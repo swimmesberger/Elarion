@@ -320,7 +320,7 @@ public sealed class TcpConnectionAdapterTests {
     }
 
     [Fact]
-    public async Task Codec_OnClosedAsync_RunsWithNullReasonOnCleanClose() {
+    public async Task Codec_OnClosedAsync_HearsThatTheClientClosed() {
         var ct = TestContext.Current.CancellationToken;
         await using var provider = new ServiceCollection().AddElarionConnections().BuildServiceProvider();
         var registry = provider.GetRequiredService<IClientConnectionRegistry>();
@@ -335,9 +335,9 @@ public sealed class TcpConnectionAdapterTests {
         }
 
         // Disposing the link closes the client end: the server observes EOF — a clean close.
-        var (connection, reason) = await handler.Protocol!.Closed.Task.WaitAsync(ct);
+        var (connection, end) = await handler.Protocol!.Closed.Task.WaitAsync(ct);
         connection.PrincipalId.Should().Be("closed-1");
-        reason.Should().BeNull();
+        end.Should().Be(ClientConnectionEnd.ByClient);
     }
 
     [Fact]
@@ -356,8 +356,8 @@ public sealed class TcpConnectionAdapterTests {
 
         // The codec throws on this message: the connection tears down with that failure as the reason.
         await link.Client.SendTextAsync("boom", ct);
-        var (_, reason) = await handler.Protocol!.Closed.Task.WaitAsync(ct);
-        reason.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("codec parse failure");
+        var (_, end) = await handler.Protocol!.Closed.Task.WaitAsync(ct);
+        end.Failure.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("codec parse failure");
 
         // The recording OnClosedAsync itself threw — unregistration must still complete.
         await link.ServerCompletion.WaitAsync(ct);
@@ -837,7 +837,7 @@ public sealed class TcpConnectionAdapterTests {
             Principal = new ClaimsPrincipal(new ClaimsIdentity()),
             ConnectedAt = DateTimeOffset.UtcNow
         };
-        var lifetime = new TcpConnectionLifetime(stream, CancellationToken.None);
+        var lifetime = new TcpConnectionLifetime(stream, TimeSpan.FromSeconds(5), TimeProvider.System);
         var writer = new TcpOutboundWriter(
             stream, framer, initialSendBufferBytes, maxOutboundMessageBytes, maxPendingSends,
             identity.ConnectionId, identity.Transport, lifetime);
@@ -1019,11 +1019,11 @@ public sealed class TcpConnectionAdapterTests {
 
     private sealed class ModeSwitchingEchoProtocol(TcpClientConnection connection, ScramblingTcpFramer framer)
         : IClientConnectionProtocol {
-        public TaskCompletionSource<Exception?> Closed { get; } =
+        public TaskCompletionSource<ClientConnectionEnd> Closed { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public ValueTask OnClosedAsync(ClientConnection closed, Exception? reason, CancellationToken ct) {
-            Closed.TrySetResult(reason);
+        public ValueTask OnClosedAsync(ClientConnection closed, ClientConnectionEnd end, CancellationToken ct) {
+            Closed.TrySetResult(end);
             return ValueTask.CompletedTask;
         }
 
@@ -1141,7 +1141,7 @@ public sealed class TcpConnectionAdapterTests {
 
     private sealed class ClosureRecordingProtocol(bool throwOnMessage, bool throwOnClosed)
         : IClientConnectionProtocol {
-        public TaskCompletionSource<(ClientConnection Connection, Exception? Reason)> Closed { get; } =
+        public TaskCompletionSource<(ClientConnection Connection, ClientConnectionEnd End)> Closed { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public ValueTask OnBinaryAsync(ReadOnlyMemory<byte> message, CancellationToken ct) {
@@ -1150,8 +1150,8 @@ public sealed class TcpConnectionAdapterTests {
                 : ValueTask.CompletedTask;
         }
 
-        public ValueTask OnClosedAsync(ClientConnection connection, Exception? reason, CancellationToken ct) {
-            Closed.TrySetResult((connection, reason));
+        public ValueTask OnClosedAsync(ClientConnection connection, ClientConnectionEnd end, CancellationToken ct) {
+            Closed.TrySetResult((connection, end));
             if (throwOnClosed) throw new InvalidOperationException("teardown failure");
 
             return ValueTask.CompletedTask;
@@ -1473,7 +1473,8 @@ public sealed class TcpConnectionAdapterTests {
             throw new InvalidOperationException("duplicate connection id");
         }
 
-        public ValueTask UnregisterAsync(string connectionId, CancellationToken ct = default) {
+        public ValueTask UnregisterAsync(string connectionId, ClientConnectionEnd end,
+            CancellationToken ct = default) {
             UnregisterCalls++;
             return ValueTask.CompletedTask;
         }

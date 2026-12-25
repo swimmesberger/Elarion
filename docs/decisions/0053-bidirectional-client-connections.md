@@ -9,6 +9,8 @@ status: stable
 - Status: Accepted (foundation + WebSocket and TCP adapters + conversation helpers + idle hook shipped;
   SignalR adapter and a JSON-RPC-over-connection protocol deliberately deferred until demand)
 - Date: 2026-07-13
+- Amended by: [ADR-0268](0268-the-server-ends-a-connection-with-a-reason-and-a-deadline.md)
+  (the neutral sink also closes, with a reason and a deadline)
 - Related: [ADR-0044](0044-streaming-requests-and-responses.md) (pre-decided: bidirectional arrives as a
   whole transport over the dispatch seam, never grown default complexity),
   [ADR-0043](0043-client-events.md) (server→client facts; SignalR rejected as the *default*),

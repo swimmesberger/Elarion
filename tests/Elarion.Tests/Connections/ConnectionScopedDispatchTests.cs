@@ -285,6 +285,11 @@ public sealed class ConnectionScopedDispatchTests {
     }
 
     private sealed class SimulatedSink(ClientConnection connection) : IClientConnectionSink {
+        public ValueTask CloseAsync(
+            ClientConnectionCloseReason reason = ClientConnectionCloseReason.Requested, CancellationToken ct = default) {
+            throw new NotSupportedException();
+        }
+
         public ClientConnectionState ConnectionState { get; } = new(connection);
 
         public ClientConnection Connection => ConnectionState.Current;
@@ -302,6 +307,11 @@ public sealed class ConnectionScopedDispatchTests {
     }
 
     private sealed class MutableSink(ClientConnection connection) : IClientConnectionSink {
+        public ValueTask CloseAsync(
+            ClientConnectionCloseReason reason = ClientConnectionCloseReason.Requested, CancellationToken ct = default) {
+            throw new NotSupportedException();
+        }
+
         public ClientConnectionState ConnectionState { get; } = new(connection);
 
         public ClientConnection Current { get; set; } = connection;

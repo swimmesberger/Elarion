@@ -33,7 +33,9 @@ namespace Elarion.Connections.Tcp;
 public sealed class TcpConnectionEndpoints(IServiceProvider services) : IHostedService {
     private readonly Dictionary<string, Endpoint> _endpoints = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _mutation = new(1, 1);
-    private readonly CancellationTokenSource _shutdown = new();
+    // Linked, so that the connections close when the host begins to stop and not when this service gets its turn.
+    private readonly CancellationTokenSource _shutdown = CancellationTokenSource.CreateLinkedTokenSource(
+        services.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? default);
 
     /// <summary>Fires on every endpoint state transition (from the endpoint's own loop — treat it like an
     /// event handler: fast, non-throwing). The subscription point for advertising binding health.</summary>

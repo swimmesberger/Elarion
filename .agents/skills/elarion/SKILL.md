@@ -370,7 +370,10 @@ public sealed class GatewaySession(...) : WebSocketConnectionSession {      // p
 Set `PrincipalId` to the device id — a device's parallel channels all register under it
 (`registry.GetForPrincipal(deviceId)`), and a digital-twin **actor keyed by device id** serializes the
 shared state across channels and user-triggered commands. Facts still travel as client events, even
-over a connection; the sink (`SendAsync`/`InvokeAsync`) is for conversation traffic only.
+over a connection; the sink (`SendAsync`/`InvokeAsync`) is for conversation traffic only. End a connection with
+`sink.CloseAsync(ClientConnectionCloseReason.Revoked)` (or `Requested`, `Replaced`) on any transport: no further message
+is handled, and a client that does not answer is cut off after the close timeout. `OnClosedAsync` and
+`OnDisconnectedAsync` receive a `ClientConnectionEnd`: `CloseReason`, `Failure`, or neither when the client left.
 
 Raw TCP devices use `Elarion.Connections.Tcp` — same authenticator/codec seams over
 `AddElarionTcpConnectionListener/Dialer<THandler>` (or `TcpConnectionEndpoints.Apply*` for

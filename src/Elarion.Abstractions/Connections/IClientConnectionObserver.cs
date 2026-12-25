@@ -26,8 +26,9 @@ public interface IClientConnectionObserver {
 
     /// <summary>Called after a connection ended, for any reason — graceful close, drop, or node shutdown.</summary>
     /// <param name="connection">The identity of the connection that ended.</param>
+    /// <param name="end">How it ended: closed by this server, by a failure, or by the client.</param>
     /// <param name="ct">A cancellation token.</param>
-    ValueTask OnDisconnectedAsync(ClientConnection connection, CancellationToken ct = default);
+    ValueTask OnDisconnectedAsync(ClientConnection connection, ClientConnectionEnd end, CancellationToken ct = default);
 
     /// <summary>
     /// Called after an anonymous connection identity was atomically promoted. The registry has already

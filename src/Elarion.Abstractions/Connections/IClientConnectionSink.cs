@@ -4,7 +4,7 @@ namespace Elarion.Abstractions.Connections;
 /// The per-connection outbound port, implemented by the transport adapter: push a named payload to this one
 /// client (<see cref="SendAsync"/>), or address it and await its answer (<see cref="InvokeAsync"/> —
 /// server→client RPC). Framing, correlation, and encoding are adapter-owned; the seam defines only <i>what</i>
-/// travels: a wire name plus a typed payload.
+/// travels: a wire name plus a typed payload. <see cref="CloseAsync"/> ends the connection.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -74,4 +74,21 @@ public interface IClientConnectionSink {
         ClientInvokeOptions? options = null,
         CancellationToken ct = default)
         where TRequest : class;
+
+    /// <summary>
+    /// Ends the connection and tells the codec and the observers why (ADR-0268). It does not ask the client: no further
+    /// message reaches the codec, sends made after the call fault with <see cref="ClientConnectionClosedException"/>, and
+    /// the transport is forced down when the adapter's close timeout has passed, whether the client answered or not.
+    /// </summary>
+    /// <remarks>
+    /// The call returns without waiting for the end, so a codec may close its own connection while it handles a message
+    /// and an observer may refuse a new arrival. A message being handled may finish until the close timeout, and sends
+    /// admitted before the call still go out. A second call changes nothing: the first reason stays.
+    /// </remarks>
+    /// <param name="reason">Why; an adapter whose wire can carry it tells the client.</param>
+    /// <param name="ct">Observed only by an adapter that has to wait to hand the request over; the shipped adapters do
+    /// not, and close even when it is already cancelled.</param>
+    ValueTask CloseAsync(
+        ClientConnectionCloseReason reason = ClientConnectionCloseReason.Requested,
+        CancellationToken ct = default);
 }

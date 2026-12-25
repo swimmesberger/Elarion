@@ -59,8 +59,10 @@ internal sealed class ClientConnectionRegistry(
         await notification;
     }
 
-    public async ValueTask UnregisterAsync(string connectionId, CancellationToken ct = default) {
+    public async ValueTask UnregisterAsync(string connectionId, ClientConnectionEnd end,
+        CancellationToken ct = default) {
         ArgumentException.ThrowIfNullOrEmpty(connectionId);
+        ArgumentNullException.ThrowIfNull(end);
         if (!_connections.TryGetValue(connectionId, out var registration)) return;
 
         ThrowIfReentrantLifecycleMutation(registration);
@@ -74,10 +76,10 @@ internal sealed class ClientConnectionRegistry(
 
             final = registration.Connection.Connection;
             notification =
-                registration.EnqueueNotification(() => NotifyDisconnectedAsync(final, connectionId, ct).AsTask());
+                registration.EnqueueNotification(() => NotifyDisconnectedAsync(final, end, connectionId, ct).AsTask());
         }
 
-        ConnectionTelemetry.RecordClosed(final.Transport);
+        ConnectionTelemetry.RecordClosed(final.Transport, end);
         await notification;
     }
 
@@ -175,11 +177,11 @@ internal sealed class ClientConnectionRegistry(
             }
     }
 
-    private async ValueTask NotifyDisconnectedAsync(ClientConnection connection, string connectionId,
-        CancellationToken ct) {
+    private async ValueTask NotifyDisconnectedAsync(ClientConnection connection, ClientConnectionEnd end,
+        string connectionId, CancellationToken ct) {
         foreach (var observer in _observers)
             try {
-                await observer.OnDisconnectedAsync(connection, ct);
+                await observer.OnDisconnectedAsync(connection, end, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                 throw;

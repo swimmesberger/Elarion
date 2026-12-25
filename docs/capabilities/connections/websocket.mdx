@@ -80,6 +80,16 @@ Everything after the handshake is framework: the connection is minted (v7 id, `T
 "websocket"`), registered, observed, pumped, and unregistered on every exit path — client close,
 abrupt death, oversized message (`MessageTooBig`), codec exception (logged, closed), host shutdown.
 
+## Closing and shutdown
+
+`CloseAsync(reason)` on the connection sends a close frame whose status says why, stops the dispatch of messages, and
+cuts the client off after `CloseTimeout` (3 s by default, per endpoint or per connection) when it does not answer — see
+[Ending a connection](/docs/capabilities/connections#ending-a-connection). The codec and the observers hear of the end as
+soon as the close frame is out, not when the client has answered it: a device that lost its network never does.
+
+A host that begins to stop sends every client `1012` and refuses a new socket with `503` and `Retry-After`. A client
+should come back after a `1012`, and not by itself after a `4001`, which says that another connection took its place.
+
 ## Required opening work
 
 `IClientConnectionObserver.OnConnectedAsync` remains best-effort: observers are deliberately
@@ -99,10 +109,10 @@ handshake, codec, and close path — see [Simulation & testing](/docs/capabiliti
 Settings can vary **per connection on one route**: `CreateSessionAsync(HttpContext, …)` resolves the
 binding configuration from the upgrade request (route values, query, headers) before the socket is
 accepted, and the session's `Settings` returns `WebSocketConnectionSettings` (size cap, idle window,
-keep-alive interval, transport tag — nulls inherit the endpoint options). And where the
+keep-alive interval, close timeout, transport tag — nulls inherit the endpoint options). And where the
 [TCP adapter](/docs/capabilities/connections/tcp) needs a runtime endpoint manager (ports are OS
 resources), WebSocket **bindings-as-data are just routing**: map one wildcard route
 (`/gateway/{binding}/ws`) and let `CreateSessionAsync` consult the binding row per connection — an
 unknown or disabled binding returns `null` and the request is rejected with `403` before the socket is
 even accepted; a changed binding takes effect the next time the device connects (close its current
-connections via the registry to force it).
+connections with `CloseAsync` on the sinks of `registry.GetForPrincipal(…)` to force it).

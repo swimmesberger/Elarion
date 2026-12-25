@@ -100,8 +100,13 @@ expired, unknown, and used codes all redeem as the same `null` result.
 
 Expired codes are tiny rows swept by `IPairingCodeStore.DeleteExpiredAsync` — run it from a
 [scheduled job](/docs/capabilities/schedules-and-timers). Revoking established credentials is
-still `IDeviceKeyStore.RemoveAsync(deviceId)`: the device can no longer authenticate (to force the point immediately, look up its live connections with
-`registry.GetForPrincipal(deviceId)` and close each adapter connection).
+still `IDeviceKeyStore.RemoveAsync(deviceId)`: the device can no longer authenticate. A connection it already has stays
+until you end it, on each node that holds one:
+
+```csharp
+foreach (var sink in registry.GetForPrincipal(deviceId))
+    await sink.CloseAsync(ClientConnectionCloseReason.Revoked, ct);
+```
 
 ## Connect-time authentication
 

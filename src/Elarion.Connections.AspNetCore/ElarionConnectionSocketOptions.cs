@@ -38,4 +38,16 @@ public sealed class ElarionConnectionSocketOptions {
     /// that never authenticates must not hold a slot forever.
     /// </summary>
     public TimeSpan HandshakeTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// How long a connection may take to end once it closes (default 3 s): a message being handled may finish, admitted
+    /// sends and the close frame go out, and the client may answer. What is left after that is cancelled and the socket
+    /// is aborted. A host that stops waits at most this long for its connected clients.
+    /// </summary>
+    public TimeSpan CloseTimeout { get; set; } = TimeSpan.FromSeconds(3);
+
+    internal static void ValidateCloseTimeout(TimeSpan closeTimeout) {
+        // Infinite is refused as well: the timeout is what makes the end certain.
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(closeTimeout, TimeSpan.Zero, nameof(CloseTimeout));
+    }
 }

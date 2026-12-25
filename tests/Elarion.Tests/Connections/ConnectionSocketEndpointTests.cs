@@ -63,7 +63,7 @@ public sealed class ConnectionSocketEndpointTests {
 
         await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", ct);
         var disconnected = await host.Observer.Disconnected.Task.WaitAsync(ct);
-        disconnected.ConnectionId.Should().Be(connected.ConnectionId);
+        disconnected.Connection.ConnectionId.Should().Be(connected.ConnectionId);
         host.Registry.Connections.Should().BeEmpty();
     }
 
@@ -132,7 +132,7 @@ public sealed class ConnectionSocketEndpointTests {
     }
 
     [Fact]
-    public async Task Codec_OnClosedAsync_RunsWithNullReasonOnCleanSocketClose() {
+    public async Task Codec_OnClosedAsync_HearsThatTheClientClosed() {
         var ct = TestContext.Current.CancellationToken;
         await using var host = await StartAsync<ClosureRecordingHandler>(ct);
         using var socket = await host.ConnectAsync(ct);
@@ -143,9 +143,9 @@ public sealed class ConnectionSocketEndpointTests {
         await host.Observer.Disconnected.Task.WaitAsync(ct);
 
         var handler = host.Services.GetRequiredService<ClosureRecordingHandler>();
-        var (connection, reason) = await handler.Protocol!.Closed.Task.WaitAsync(ct);
+        var (connection, end) = await handler.Protocol!.Closed.Task.WaitAsync(ct);
         connection.PrincipalId.Should().Be("dev-closed");
-        reason.Should().BeNull();
+        end.Should().Be(ClientConnectionEnd.ByClient);
         host.Registry.Connections.Should().BeEmpty();
     }
 
@@ -160,7 +160,7 @@ public sealed class ConnectionSocketEndpointTests {
         var protocol = host.Services.GetRequiredService<OpeningFailureHandler>().Protocol!;
         protocol.Opened.Should().Be(1);
         protocol.Messages.Should().Be(0);
-        (await protocol.Closed.Task.WaitAsync(ct)).ConnectionId.Should().Be(disconnected.ConnectionId);
+        (await protocol.Closed.Task.WaitAsync(ct)).ConnectionId.Should().Be(disconnected.Connection.ConnectionId);
         host.Registry.Connections.Should().BeEmpty();
     }
 
@@ -316,11 +316,11 @@ public sealed class ConnectionSocketEndpointTests {
     }
 
     private sealed class ClosureRecordingProtocol : IClientConnectionProtocol {
-        public TaskCompletionSource<(ClientConnection Connection, Exception? Reason)> Closed { get; } =
+        public TaskCompletionSource<(ClientConnection Connection, ClientConnectionEnd End)> Closed { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public ValueTask OnClosedAsync(ClientConnection connection, Exception? reason, CancellationToken ct) {
-            Closed.TrySetResult((connection, reason));
+        public ValueTask OnClosedAsync(ClientConnection connection, ClientConnectionEnd end, CancellationToken ct) {
+            Closed.TrySetResult((connection, end));
             return ValueTask.CompletedTask;
         }
     }
@@ -367,7 +367,7 @@ public sealed class ConnectionSocketEndpointTests {
             return ValueTask.CompletedTask;
         }
 
-        public ValueTask OnClosedAsync(ClientConnection connection, Exception? reason, CancellationToken ct) {
+        public ValueTask OnClosedAsync(ClientConnection connection, ClientConnectionEnd end, CancellationToken ct) {
             Closed.TrySetResult(connection);
             return ValueTask.CompletedTask;
         }

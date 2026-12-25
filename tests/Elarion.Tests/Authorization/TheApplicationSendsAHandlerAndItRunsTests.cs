@@ -164,7 +164,7 @@ public sealed partial class TheApplicationSendsAHandlerAndItRunsTests {
         await registry.RegisterAsync(ClientConnectionRegistryTests.AnonymousSink("conn-1"), Ct);
 
         (await _answers.NextAsync()).Should().Be(ApplicationSends.WithoutAUser);
-        await registry.UnregisterAsync("conn-1", Ct);
+        await registry.UnregisterAsync("conn-1", ClientConnectionEnd.ByClient, Ct);
     }
 
     // The contributor runs in the scope of the session's call, whose user is ed: the resource rule is asked for ed.
@@ -312,7 +312,8 @@ public sealed partial class TheApplicationSendsAHandlerAndItRunsTests {
             answers.Add(await ApplicationSends.SendAsync(scope.ServiceProvider, ct));
         }
 
-        public ValueTask OnDisconnectedAsync(ClientConnection connection, CancellationToken ct = default) {
+        public ValueTask OnDisconnectedAsync(ClientConnection connection, ClientConnectionEnd end,
+            CancellationToken ct = default) {
             return ValueTask.CompletedTask;
         }
 

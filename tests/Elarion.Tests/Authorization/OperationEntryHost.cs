@@ -222,6 +222,11 @@ internal sealed class OperationEntryHost : IAsyncDisposable {
     }
 
     private sealed class Sink(ClaimsPrincipal principal) : IClientConnectionSink {
+        public ValueTask CloseAsync(
+            ClientConnectionCloseReason reason = ClientConnectionCloseReason.Requested, CancellationToken ct = default) {
+            throw new NotSupportedException();
+        }
+
         public ClientConnectionState ConnectionState { get; } = new(new ClientConnection {
             ConnectionId = "c1",
             Transport = "test",

@@ -87,8 +87,9 @@ public static class InMemoryTcpLink {
             Registered.TrySetResult(connection);
         }
 
-        public ValueTask UnregisterAsync(string connectionId, CancellationToken ct = default) {
-            return inner.UnregisterAsync(connectionId, ct);
+        public ValueTask UnregisterAsync(string connectionId, ClientConnectionEnd end,
+            CancellationToken ct = default) {
+            return inner.UnregisterAsync(connectionId, end, ct);
         }
 
         public ValueTask<ClientConnectionPromotionStatus> PromoteAsync(

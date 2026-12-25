@@ -57,9 +57,9 @@ public sealed class ClientConnectionRegistryTests {
         var registry = provider.GetRequiredService<IClientConnectionRegistry>();
         await registry.RegisterAsync(Sink("conn-1", "user-1"), ct);
 
-        await registry.UnregisterAsync("conn-1", ct);
-        await registry.UnregisterAsync("conn-1", ct);
-        await registry.UnregisterAsync("never-registered", ct);
+        await registry.UnregisterAsync("conn-1", ClientConnectionEnd.ByClient, ct);
+        await registry.UnregisterAsync("conn-1", ClientConnectionEnd.ByClient, ct);
+        await registry.UnregisterAsync("never-registered", ClientConnectionEnd.ByClient, ct);
 
         observer.Disconnected.Should().ContainSingle().Which.ConnectionId.Should().Be("conn-1");
     }
@@ -75,7 +75,7 @@ public sealed class ClientConnectionRegistryTests {
         await registry.RegisterAsync(Sink("conn-1", "user-1"), ct);
         observer.VisibleOnConnect.Should().BeTrue();
 
-        await registry.UnregisterAsync("conn-1", ct);
+        await registry.UnregisterAsync("conn-1", ClientConnectionEnd.ByClient, ct);
         observer.VisibleOnDisconnect.Should().BeFalse();
     }
 
@@ -87,7 +87,7 @@ public sealed class ClientConnectionRegistryTests {
         var registry = provider.GetRequiredService<IClientConnectionRegistry>();
 
         await registry.RegisterAsync(Sink("conn-1", "user-1"), ct);
-        await registry.UnregisterAsync("conn-1", ct);
+        await registry.UnregisterAsync("conn-1", ClientConnectionEnd.ByClient, ct);
 
         recording.Connected.Should().ContainSingle();
         recording.Disconnected.Should().ContainSingle();
@@ -278,7 +278,7 @@ public sealed class ClientConnectionRegistryTests {
 
         var promote = registry.PromoteAsync("conn-1", AuthenticatedIdentity("user-1"), ct).AsTask();
         await observer.PromotionEntered.Task.WaitAsync(ct);
-        var unregister = registry.UnregisterAsync("conn-1", ct).AsTask();
+        var unregister = registry.UnregisterAsync("conn-1", ClientConnectionEnd.ByClient, ct).AsTask();
         observer.AllowPromotion.SetResult();
         await Task.WhenAll(promote, unregister);
 
@@ -295,7 +295,7 @@ public sealed class ClientConnectionRegistryTests {
         await registry.RegisterAsync(sink, ct);
         await registry.PromoteAsync("conn-1", AuthenticatedIdentity("user-1"), ct);
 
-        await registry.UnregisterAsync("conn-1", ct);
+        await registry.UnregisterAsync("conn-1", ClientConnectionEnd.ByClient, ct);
 
         observer.Disconnected.Should().ContainSingle().Which.PrincipalId.Should().Be("user-1");
         observer.Disconnected.Single().IdentityRevision.Should().Be(1);
@@ -368,7 +368,7 @@ public sealed class ClientConnectionRegistryTests {
         var registry = provider.GetRequiredService<IClientConnectionRegistry>();
 
         await registry.RegisterAsync(Sink("conn-t", "user-1"), ct);
-        await registry.UnregisterAsync("conn-t", ct);
+        await registry.UnregisterAsync("conn-t", ClientConnectionEnd.ByClient, ct);
 
         var byInstrument = meters.Measurements
             .Where(m => m.HasTag("elarion.connection.transport", "test"))
@@ -421,7 +421,8 @@ public sealed class ClientConnectionRegistryTests {
             return ValueTask.CompletedTask;
         }
 
-        public ValueTask OnDisconnectedAsync(ClientConnection connection, CancellationToken ct = default) {
+        public ValueTask OnDisconnectedAsync(ClientConnection connection, ClientConnectionEnd end,
+            CancellationToken ct = default) {
             Disconnected.Add(connection);
             return ValueTask.CompletedTask;
         }
@@ -449,7 +450,8 @@ public sealed class ClientConnectionRegistryTests {
             return ValueTask.CompletedTask;
         }
 
-        public ValueTask OnDisconnectedAsync(ClientConnection connection, CancellationToken ct = default) {
+        public ValueTask OnDisconnectedAsync(ClientConnection connection, ClientConnectionEnd end,
+            CancellationToken ct = default) {
             VisibleOnDisconnect = _registry!.TryGet(connection.ConnectionId, out _);
             return ValueTask.CompletedTask;
         }
@@ -467,7 +469,8 @@ public sealed class ClientConnectionRegistryTests {
             throw new InvalidOperationException("observer failure");
         }
 
-        public ValueTask OnDisconnectedAsync(ClientConnection connection, CancellationToken ct = default) {
+        public ValueTask OnDisconnectedAsync(ClientConnection connection, ClientConnectionEnd end,
+            CancellationToken ct = default) {
             throw new InvalidOperationException("observer failure");
         }
 
@@ -484,7 +487,8 @@ public sealed class ClientConnectionRegistryTests {
             return ValueTask.CompletedTask;
         }
 
-        public ValueTask OnDisconnectedAsync(ClientConnection connection, CancellationToken ct = default) {
+        public ValueTask OnDisconnectedAsync(ClientConnection connection, ClientConnectionEnd end,
+            CancellationToken ct = default) {
             return ValueTask.CompletedTask;
         }
 
@@ -516,7 +520,8 @@ public sealed class ClientConnectionRegistryTests {
             return new ValueTask(ObservePromotionAsync());
         }
 
-        public ValueTask OnDisconnectedAsync(ClientConnection connection, CancellationToken ct = default) {
+        public ValueTask OnDisconnectedAsync(ClientConnection connection, ClientConnectionEnd end,
+            CancellationToken ct = default) {
             Edges.Add("disconnected");
             return ValueTask.CompletedTask;
         }
@@ -535,7 +540,8 @@ public sealed class ClientConnectionRegistryTests {
             return ValueTask.CompletedTask;
         }
 
-        public ValueTask OnDisconnectedAsync(ClientConnection connection, CancellationToken ct = default) {
+        public ValueTask OnDisconnectedAsync(ClientConnection connection, ClientConnectionEnd end,
+            CancellationToken ct = default) {
             return ValueTask.CompletedTask;
         }
 
